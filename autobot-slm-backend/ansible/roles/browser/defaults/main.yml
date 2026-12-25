@@ -13,8 +13,9 @@ browser_install_dir: "{{ autobot.base_dir }}/autobot-browser-worker"
 
 # VNC configuration  (#1363: opt-in, not installed by default)
 install_vnc: false
-vnc_port: 5901
 vnc_display: ":1"
+# Display N listens on the base port plus N, the rule of the vnc role (roles/vnc/vars/main.yml) (#23827).
+vnc_rfb_port: "{{ vnc_rfb_base_port | int + (vnc_display | string | replace(':', '') | int) }}"
 
 # Playwright configuration
 playwright_port: 9001

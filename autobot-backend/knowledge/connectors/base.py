@@ -286,9 +286,7 @@ class AbstractConnector(ABC):
             value = redis.get(key)
             if hasattr(value, "__await__"):
                 value = await value
-            if isinstance(value, bytes):
-                return value.decode("utf-8")
-            return value
+            return decode_redis_value(value)
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None

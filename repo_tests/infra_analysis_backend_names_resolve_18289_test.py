@@ -32,7 +32,6 @@ SCRIPTS = "autobot-infrastructure/shared/scripts"
 ANALYSIS = f"{SCRIPTS}/analysis"
 #: The tools #18289 repaired or classified as backend tools in the analysis folder.
 _ANALYSIS_TOOLS = (
-    "debug_circuit_breaker",
     "demo_secure_web_research",
     "main",
     "simple_kb_test",

@@ -236,7 +236,7 @@ show_summary() {
     log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"
     log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
-    log "INFO" "  VNC Server:  vnc://${AUTOBOT_BROWSER_SERVICE_HOST}:5901"
+    log "INFO" "  VNC Server:  vnc://${AUTOBOT_VNC_SERVER_HOST}:${AUTOBOT_VNC_SERVER_PORT}"
     log "INFO" ""
     log "INFO" "Management:"
     log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST}"
@@ -307,7 +307,7 @@ start_services() {
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=started enabled=yes" --become
     sleep 5
 
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=started enabled=yes" --become
+    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=started enabled=yes" --become
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=started enabled=yes" --become
 
     success "All services started"
@@ -318,7 +318,7 @@ stop_services() {
 
     # Stop services in reverse order
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=stopped" --become || true
+    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=stopped" --become || true
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=nginx state=stopped" --become || true

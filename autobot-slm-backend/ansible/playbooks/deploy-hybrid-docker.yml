@@ -10,6 +10,9 @@
 # or more hosts (co-located or distributed). Requirements are a supported OS +
 # hardware; the deployment is hypervisor-agnostic. Retained for reference and
 # legacy migrations — do not delete.
+#
+# Ports: deploy-hybrid.sh passes the configured ones with -e; started without it, the
+# inventory's apply. Only the ports inside a container are written here (#23823).
 
 - name: Deploy Docker Containers to VMs
   hosts: all
@@ -20,6 +23,10 @@
     docker_compose_version: "2.29.1"
     autobot_repo: "https://github.com/autobot/autobot.git"
     autobot_dir: "{{ autobot.base_dir }}"
+  # vnc_rfb_port: the port of the VNC display, derived there (#22211); no second copy here.
+  vars_files:
+    - ../roles/vnc/defaults/main.yml
+    - ../roles/vnc/vars/main.yml
 
   tasks:
     - name: Install Docker on all VMs
@@ -92,27 +99,27 @@
     - name: Configure firewall for each service
       ufw:
         rule: allow
-        port: "{{ item.port }}"
+        # by name: each host defines only the ports of its own services
+        port: "{{ lookup('vars', item.port) }}"
         proto: tcp
         comment: "{{ item.name }}"
       loop: "{{ service_ports[inventory_hostname_short] | default([]) }}"
       vars:
         service_ports:
           'autobot-frontend':
-            - { name: 'Vue Frontend', port: '5173' }
-            - { name: 'Nginx HTTP', port: '80' }
-            - { name: 'Nginx HTTPS', port: '443' }
+            - { name: 'Vue Frontend', port: frontend_port }
+            - { name: 'Nginx HTTP', port: nginx_port }
+            - { name: 'Nginx HTTPS', port: nginx_ssl_port }
           'autobot-database':
-            - { name: 'Redis', port: '6379' }
-            - { name: 'RedisInsight', port: '8002' }
+            - { name: 'Redis', port: redis_port }
+            - { name: 'RedisInsight', port: redis_insight_port }
           'autobot-aiml':
-            - { name: 'AI Stack', port: '8080' }
-            - { name: 'NPU Worker', port: '8081' }
+            - { name: 'AI Stack', port: ai_stack_port }
+            - { name: 'NPU Worker', port: npu_worker_port }
           'autobot-browser':
-            - { name: 'Playwright', port: '{{ playwright_port | default(9001) }}' }
-            - { name: 'VNC', port: '5900' }
+            - { name: 'Playwright', port: playwright_port }
+            - { name: 'VNC', port: vnc_rfb_port }
 
----
 # Deploy Redis Stack on VM3 (Database VM)
 - name: Deploy Redis Stack
   hosts: database
@@ -131,8 +138,10 @@
               container_name: {{ container_name }}
               restart: unless-stopped
               ports:
-                - "6379:6379"
-                - "8002:8001"  # RedisInsight
+                - target: 6379
+                  published: {{ redis_port }}
+                - target: 8001
+                  published: {{ redis_insight_port }}  # RedisInsight
               volumes:
                 - redis_data:/data
                 - redis_logs:/var/log/redis
@@ -163,7 +172,7 @@
         group: autobot
 
     - name: Start Redis Stack
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - redis-docker-compose.yml
@@ -172,7 +181,7 @@
 
     - name: Wait for Redis to be ready
       wait_for:
-        port: 6379
+        port: "{{ redis_port }}"
         host: "{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}"
         delay: 5
         timeout: 60
@@ -191,7 +200,6 @@
       debug:
         msg: "Redis Status: {{ redis_test.stdout }}"
 
----
 # Deploy Frontend on VM1
 - name: Deploy Frontend
   hosts: frontend
@@ -210,9 +218,12 @@
               container_name: {{ container_name }}
               restart: unless-stopped
               ports:
-                - "5173:5173"
-                - "80:80"
-                - "443:443"
+                - target: 5173
+                  published: {{ frontend_port }}
+                - target: 80
+                  published: {{ nginx_port }}
+                - target: 443
+                  published: {{ nginx_ssl_port }}
               volumes:
                 - frontend_dist:/app/dist
                 - frontend_logs:/var/log/nginx
@@ -256,22 +267,21 @@
       delegate_to: localhost
 
     - name: Build and start Frontend
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - frontend-docker-compose.yml
-        build: true
+        build: always
         state: present
       become_user: autobot
 
     - name: Wait for Frontend to be ready
       wait_for:
-        port: 5173
+        port: "{{ frontend_port }}"
         host: "{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}"
         delay: 10
         timeout: 120
 
----
 # Deploy AI Stack and NPU Worker on VM4
 - name: Deploy AI Stack and NPU Worker
   hosts: aiml
@@ -298,7 +308,8 @@
               container_name: {{ ai_container }}
               restart: unless-stopped
               ports:
-                - "8080:8080"
+                - target: 8080
+                  published: {{ ai_stack_port }}
               volumes:
                 - ai_models:/app/models
                 - ai_data:/app/data
@@ -307,10 +318,11 @@
                 - AI_SERVER_HOST=0.0.0.0
                 - AI_SERVER_PORT=8080
                 - REDIS_HOST={{ hostvars['autobot-database']['ansible_host'] }}
-                - REDIS_PORT=6379
+                - REDIS_PORT={{ redis_port }}
                 - REDIS_PASSWORD={{ autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) }}
                 - REDIS_USERNAME={{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') if autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) else '' }}
-                - OLLAMA_HOST=http://localhost:11434
+                # the port published below: localhost is this container
+                - OLLAMA_HOST=http://{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}:{{ ollama_port }}
               build:
                 context: /tmp/autobot
                 dockerfile: docker/ai-stack/Dockerfile
@@ -327,7 +339,8 @@
               container_name: {{ npu_container }}
               restart: unless-stopped
               ports:
-                - "8081:8081"
+                - target: 8081
+                  published: {{ npu_worker_port }}
               volumes:
                 - npu_models:/app/models
                 - npu_data:/app/data
@@ -336,6 +349,7 @@
                 - NPU_SERVER_HOST=0.0.0.0
                 - NPU_SERVER_PORT=8081
                 - REDIS_HOST={{ hostvars['autobot-database']['ansible_host'] }}
+                - REDIS_PORT={{ redis_port }}
                 - DEVICE=CPU  # Change to NPU when available
               build:
                 context: /tmp/autobot
@@ -353,7 +367,8 @@
               container_name: autobot-ollama
               restart: unless-stopped
               ports:
-                - "11434:11434"
+                - target: 11434
+                  published: {{ ollama_port }}
               volumes:
                 - ollama_models:/root/.ollama
               environment:
@@ -388,11 +403,11 @@
       delegate_to: localhost
 
     - name: Build and start AI Stack and NPU Worker
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - aiml-docker-compose.yml
-        build: true
+        build: always
         state: present
       become_user: autobot
 
@@ -418,17 +433,20 @@
         delay: 10
         timeout: 120
       loop:
-        - 8080  # AI Stack
-        - 8081  # NPU Worker
-        - 11434 # Ollama
+        - "{{ ai_stack_port }}"
+        - "{{ npu_worker_port }}"
+        - "{{ ollama_port }}"
 
----
 # Deploy Browser Service on VM5
 - name: Deploy Browser Service
   hosts: browser
   become: true
   vars:
     container_name: autobot-browser
+  # vnc_rfb_port: the port of the VNC display, derived there (#22211); no second copy here.
+  vars_files:
+    - ../roles/vnc/defaults/main.yml
+    - ../roles/vnc/vars/main.yml
 
   tasks:
     - name: Install X11 and VNC dependencies
@@ -452,20 +470,21 @@
               container_name: {{ container_name }}
               restart: unless-stopped
               ports:
-                - "{{ playwright_port | default(9001) }}:{{ playwright_port | default(9001) }}"
-                - "5900:5900"
+                - "{{ playwright_port }}:{{ playwright_port }}"
+                - target: {{ vnc_rfb_base_port }}
+                  published: {{ vnc_rfb_port }}
               volumes:
                 - browser_data:/app/data
                 - browser_logs:/app/logs
               environment:
-                - PLAYWRIGHT_SERVER_PORT={{ playwright_port | default(9001) }}
+                - PLAYWRIGHT_SERVER_PORT={{ playwright_port }}
                 - DISPLAY=:99
                 - REDIS_HOST={{ hostvars['autobot-database']['ansible_host'] }}
               command: >
                 sh -c "Xvfb :99 -screen 0 1920x1080x24 &
-                       npx playwright run-server --port {{ playwright_port | default(9001) }} --host 0.0.0.0"
+                       npx playwright run-server --port {{ playwright_port }} --host 0.0.0.0"
               healthcheck:
-                test: ["CMD", "curl", "-f", "http://localhost:{{ playwright_port | default(9001) }}/health"]
+                test: ["CMD", "curl", "-f", "http://localhost:{{ playwright_port }}/health"]
                 interval: 30s
                 timeout: 10s
                 retries: 3
@@ -484,7 +503,7 @@
         group: autobot
 
     - name: Start Browser Service
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - browser-docker-compose.yml
@@ -493,12 +512,11 @@
 
     - name: Wait for Browser service to be ready
       wait_for:
-        port: "{{ playwright_port | default(9001) }}"
+        port: "{{ playwright_port }}"
         host: "{{ ansible_facts['default_ipv4'].address | default(ansible_host) }}"
         delay: 10
         timeout: 120
 
----
 # Final validation and configuration
 - name: Validate All Services
   hosts: all
@@ -515,21 +533,21 @@
 
     - name: Test service endpoints
       uri:
-        url: "{{ item.url }}"
+        url: "http://localhost:{{ lookup('vars', item.port) }}{{ item.path | default('') }}"
         method: GET
         status_code: "{{ item.expected_status | default(200) }}"
       loop: "{{ service_tests[inventory_hostname_short] | default([]) }}"
       vars:
         service_tests:
           'autobot-frontend':
-            - { url: 'http://localhost:5173', name: 'Frontend' }
+            - { port: frontend_port, name: 'Frontend' }
           'autobot-database':
-            - { url: 'http://localhost:8002', name: 'RedisInsight' }
+            - { port: redis_insight_port, name: 'RedisInsight' }
           'autobot-aiml':
-            - { url: 'http://localhost:8080/health', name: 'AI Stack' }
-            - { url: 'http://localhost:8081/health', name: 'NPU Worker' }
+            - { port: ai_stack_port, path: '/health', name: 'AI Stack' }
+            - { port: npu_worker_port, path: '/health', name: 'NPU Worker' }
           'autobot-browser':
-            - { url: 'http://localhost:{{ playwright_port | default(9001) }}/health', name: 'Browser Service' }
+            - { port: playwright_port, path: '/health', name: 'Browser Service' }
       # Endpoint tests are informational; services may still be starting (#2950)
       failed_when: false
 

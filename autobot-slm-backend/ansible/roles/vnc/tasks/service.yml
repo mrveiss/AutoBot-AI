@@ -1,0 +1,13 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The VNC unit is active (#23827). health-check.yml runs this: only the role knows the unit's name.
+
+- name: vnc | Check the VNC server unit
+  ansible.builtin.systemd:
+    name: "{{ vnc_service_name }}"
+  register: vnc_service_status
+  # GATE: an inactive or failed unit is an unhealthy deployment.
+  failed_when: vnc_service_status is failed or vnc_service_status.status.ActiveState | default('unknown') != 'active'

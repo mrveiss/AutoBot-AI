@@ -38,7 +38,7 @@ _CAPS = {"embedder": ["embedding"], "chatty": ["completion", "tools"], "nocaps":
 
 
 def _tasks(rel: str) -> list[dict]:
-    """Every top-level item of every document (deploy-hybrid-docker.yml is multi-document)."""
+    """Every top-level item of every document."""
     docs = yaml.safe_load_all((repo_root() / rel).read_text(encoding="utf-8"))
     return [item for doc in docs if doc for item in doc]
 

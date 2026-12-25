@@ -43,6 +43,8 @@ before relying on it (see the PR's own commit messages).
 
 from __future__ import annotations
 
+import re
+
 from repo_tests._paths import repo_root
 
 REPO_ROOT = repo_root()
@@ -221,3 +223,9 @@ def test_the_password_read_task_has_no_log() -> None:
         "'Read VNC password from secrets file' must carry no_log: true -- its stdout is the "
         "plaintext password, and #16299 added a real consumer of it (#16299 review)"
     )
+
+
+def test_the_password_goes_to_the_backend_on_this_node_only() -> None:
+    """The request has no TLS. The host variable it used was defined nowhere, so the task could not run (#23827)."""
+    hosts = re.findall(r'url: "http://(.*?):', _text(_VNC_REGISTER_TASKS))
+    assert hosts == ["{{ slm_loopback_ipv4 }}"] * 2

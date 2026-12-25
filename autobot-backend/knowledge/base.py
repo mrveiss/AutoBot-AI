@@ -548,6 +548,10 @@ class KnowledgeBaseCore:
             raise RuntimeError("KnowledgeBase.redis() called before initialize() completed")
         return self._aioredis_client
 
+    def redis_ready(self) -> bool:
+        """Whether ``redis()`` has a client to return; never raises (#23547)."""
+        return bool(getattr(self, "_aioredis_client", None))
+
     async def ping_redis(self) -> str:
         """Test Redis connection"""
         self.ensure_initialized()
@@ -580,12 +584,7 @@ class KnowledgeBaseCore:
             return []
 
         try:
-            keys = []
-            async for key in self.redis().scan_iter(match=pattern):
-                if isinstance(key, bytes):
-                    keys.append(key.decode("utf-8"))
-                else:
-                    keys.append(str(key))
+            keys = [decode_redis_value(key) async for key in self.redis().scan_iter(match=pattern)]
 
             logger.debug("Scanned %d keys matching pattern '%s'", len(keys), pattern)
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys

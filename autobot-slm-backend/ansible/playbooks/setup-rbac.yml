@@ -32,8 +32,8 @@
   vars:
     # autobot.base_dir comes from inventory/group_vars/all.yml, the one definition (#18880).
     python_venv: "{{ slm_backend_dir }}/venv"
-    # The SLM unit's PYTHONPATH (autobot-slm-backend.service.j2): the backend, autobot_shared, the base dir.
-    slm_python_path: "{{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+    # The SLM unit's PYTHONPATH (autobot-slm-backend.service.j2): the backend, then the base dir (#23161).
+    slm_python_path: "{{ slm_backend_dir }}:{{ slm_base_dir }}"
     # Source the same env files the service reads, so the DB host and password match the live service.
     slm_env_source: >-
       set -a ;

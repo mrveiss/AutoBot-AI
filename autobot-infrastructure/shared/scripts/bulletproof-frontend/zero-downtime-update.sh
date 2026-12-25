@@ -67,7 +67,7 @@ validate_prerequisites() {
 
     # Verify current service is running
     if ! ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" \
-         "curl -s -f http://localhost:5173 >/dev/null"; then
+         "curl -s -f http://localhost:${AUTOBOT_FRONTEND_PORT} >/dev/null"; then
         log_warn "Current service is not responding - zero-downtime not possible"
         read -p "Continue with standard deployment? (y/N): " -n 1 -r
         echo
@@ -186,19 +186,19 @@ start_staging_service() {
         set -euo pipefail
 
         next_dir=\$(cat /tmp/next-deployment-dir)
-        staging_port=5174
+        staging_port=$((AUTOBOT_FRONTEND_PORT + 1))
 
         echo "Starting staging service in: \$next_dir"
 
         cd "\$next_dir"
 
         # Kill any existing staging service
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*$((AUTOBOT_FRONTEND_PORT + 1))" || true
         sleep 2
 
         # Set environment for staging
         export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
         # Start staging service
@@ -240,10 +240,10 @@ EOF
 test_staging_service() {
     log_info "Testing staging service thoroughly..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         set -euo pipefail
 
-        staging_port=5174
+        staging_port="${STAGING_PORT}"
         staging_url="http://localhost:$staging_port"
 
         echo "Running comprehensive tests on staging service..."
@@ -350,17 +350,17 @@ perform_zero_downtime_swap() {
         if [ -n "\$current_pid" ]; then
             kill "\$current_pid" || true
         fi
-        pkill -f "vite.*5173" || true
+        pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
 
         sleep 3
 
         # Start new primary service
         export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
         mkdir -p logs
-        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
 
         new_pid=\$!
         echo \$new_pid > /tmp/frontend.pid
@@ -373,7 +373,7 @@ perform_zero_downtime_swap() {
         attempt=1
 
         while [ \$attempt -le \$max_attempts ]; do
-            if curl -s -f "http://localhost:${AUTOBOT_FRONTEND_PORT:-5173}" >/dev/null 2>&1; then
+            if curl -s -f "http://localhost:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
                 echo "New primary service is responding"
                 break
             fi
@@ -403,7 +403,7 @@ EOF
 verify_production_service() {
     log_info "Verifying production service after swap..."
 
-    local frontend_url="http://$FRONTEND_VM:5173"
+    local frontend_url="http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}"
     local max_attempts=20
     local attempt=1
 
@@ -457,7 +457,7 @@ rollback_deployment() {
                 echo "Rolling back to: \$latest_backup"
 
                 # Stop current service
-                pkill -f "vite.*5173" || true
+                pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
                 sleep 2
 
                 # Remove current symlink/directory
@@ -470,10 +470,10 @@ rollback_deployment() {
                 # Restart service
                 cd "/opt/autobot/src/autobot-slm-frontend"
                 export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
-                export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+                export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
                 export NODE_ENV=development
 
-                nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+                nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
                 echo \$! > /tmp/frontend.pid
 
                 echo "Rollback completed"
@@ -494,9 +494,9 @@ EOF
 cleanup_staging() {
     log_info "Cleaning up staging environment..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         # Kill any remaining staging processes
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*${STAGING_PORT}" || true
 
         # Clean up temporary files
         rm -f /tmp/current-deployment
@@ -523,7 +523,7 @@ generate_deployment_report() {
 **Status:** $status
 **Timestamp:** $timestamp
 **Frontend VM:** $FRONTEND_VM
-**Service URL:** http://$FRONTEND_VM:5173
+**Service URL:** http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}
 
 ## Deployment Timeline
 $(cat "$DEPLOYMENT_STATUS" 2>/dev/null || echo "No status log available")
@@ -535,8 +535,8 @@ $(cat "$DEPLOYMENT_STATUS" 2>/dev/null || echo "No status log available")
 - **Log Location:** /opt/autobot/src/autobot-slm-frontend/logs/frontend.log
 
 ## Verification Results
-- Service responding: $(curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
-- API proxy working: $(curl -s -f "http://$FRONTEND_VM:5173/api/health" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
+- Service responding: $(curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
+- API proxy working: $(curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}/api/health" >/dev/null 2>&1 && echo "✓ YES" || echo "✗ NO")
 
 ---
 Generated by Zero-Downtime Frontend Update System
@@ -593,7 +593,7 @@ main() {
         generate_deployment_report "✅ SUCCESS"
         log_info "========================================"
         log_info "🎉 ZERO-DOWNTIME UPDATE COMPLETED SUCCESSFULLY"
-        log_info "Frontend URL: http://$FRONTEND_VM:5173"
+        log_info "Frontend URL: http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}"
         log_info "Report: /tmp/zero-downtime-deployment-report.md"
         log_info "========================================"
     else

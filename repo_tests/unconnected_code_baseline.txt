@@ -183,7 +183,6 @@ route:autobot-backend/api/ai_stack_integration.py:POST /rag/analyze-documents	#1
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/query	#10603
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/reformulate	#10603
 route:autobot-backend/api/ai_stack_multi_agent.py:POST /orchestrate/multi-agent-query	#10603
-route:autobot-backend/api/alertmanager_webhook.py:GET /alertmanager/health	#10603
 route:autobot-backend/api/analytics.py:GET /dashboard/overview/status/{task_id}	#10603
 route:autobot-backend/api/analytics.py:GET /performance/metrics	#10603
 route:autobot-backend/api/analytics.py:GET /realtime/metrics	#10603
@@ -1366,7 +1365,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
-frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue	#21629

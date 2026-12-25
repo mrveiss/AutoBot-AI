@@ -14,10 +14,9 @@ parent-child relationships and path-based lookups.
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 from autobot_shared.logging_manager import get_logger
@@ -59,7 +58,7 @@ class CategoriesMixin(CategorySearchMixin):
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
 
     # =========================================================================
     # CATEGORY CRUD OPERATIONS (Issue #411)
@@ -134,7 +133,7 @@ class CategoriesMixin(CategorySearchMixin):
         color: str | None = None,
     ) -> Dict[str, Any]:
         """Create a new category in the hierarchy (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -180,7 +179,7 @@ class CategoriesMixin(CategorySearchMixin):
         Returns:
             Dict with success status and category data
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -209,7 +208,7 @@ class CategoriesMixin(CategorySearchMixin):
         Returns:
             Dict with success status and category data
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -281,7 +280,7 @@ class CategoriesMixin(CategorySearchMixin):
         color: str | None = None,
     ) -> Dict[str, Any]:
         """Update category metadata (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -379,7 +378,7 @@ class CategoriesMixin(CategorySearchMixin):
         reassign_to: str | None = None,
     ) -> Dict[str, Any]:
         """Delete a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -443,7 +442,7 @@ class CategoriesMixin(CategorySearchMixin):
         include_fact_counts: bool = True,
     ) -> Dict[str, Any]:
         """Get full category tree structure (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -473,7 +472,7 @@ class CategoriesMixin(CategorySearchMixin):
         Returns:
             Dict with list of child categories
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -519,7 +518,7 @@ class CategoriesMixin(CategorySearchMixin):
         Returns:
             Dict with list of ancestors from root to parent
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -580,7 +579,7 @@ class CategoriesMixin(CategorySearchMixin):
 
     async def assign_fact_to_category(self, fact_id: str, category_id: str) -> Dict[str, Any]:
         """Assign a fact to a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -630,7 +629,7 @@ class CategoriesMixin(CategorySearchMixin):
         offset: int = 0,
     ) -> Dict[str, Any]:
         """Get all facts in a category (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -667,7 +666,7 @@ class CategoriesMixin(CategorySearchMixin):
 
     async def search_categories_by_path(self, path_pattern: str, limit: int = 50) -> Dict[str, Any]:
         """Search categories by path pattern (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:

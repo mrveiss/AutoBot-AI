@@ -72,7 +72,6 @@
 1|other|autobot-backend/agents/kb_librarian_agent.py|"user"
 2|other|autobot-backend/agents/knowledge_retrieval_agent.py|"system"
 2|other|autobot-backend/agents/knowledge_retrieval_agent.py|"user"
-2|other|autobot-backend/agents/knowledge_retrieval_agent.py|10
 2|other|autobot-backend/agents/librarian_assistant.py|"user"
 3|other|autobot-backend/agents/llm_failsafe_agent.py|"system"
 2|other|autobot-backend/agents/llm_failsafe_agent.py|"user"
@@ -89,7 +88,6 @@
 1|other|autobot-backend/agents/web_researcher.py|https://duckduckgo.com/
 1|other|autobot-backend/agents/web_researcher.py|https://www.bing.com/
 1|other|autobot-backend/agents/web_researcher.py|https://www.google.com/
-1|other|autobot-backend/ai_hardware_accelerator.py|10
 1|other|autobot-backend/api/admin_event_logs.py|100
 1|other|autobot-backend/api/agent.py|"user"
 1|other|autobot-backend/api/agent_org.py|50
@@ -126,7 +124,6 @@
 4|other|autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py|100
 1|other|autobot-backend/api/codebase_analytics/endpoints/sources.py|https://github.com/{repo}
 1|other|autobot-backend/api/codebase_analytics/endpoints/sources.py|https://github.com/{repo}/commit/{lines[0]}
-1|other|autobot-backend/api/conversation_files.py|50
 1|other|autobot-backend/api/data_storage.py|100
 1|other|autobot-backend/api/documents.py|50
 1|other|autobot-backend/api/error_monitoring.py|10
@@ -142,7 +139,6 @@
 2|other|autobot-backend/api/knowledge_audit.py|100
 1|other|autobot-backend/api/knowledge_grounding.py|offset=0
 2|other|autobot-backend/api/knowledge_mcp.py|"user"
-1|other|autobot-backend/api/knowledge_mcp.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|50
 2|other|autobot-backend/api/knowledge_ownership.py|50
@@ -157,11 +153,7 @@
 1|other|autobot-backend/api/npu_workers.py|http://192.168.1.100:8082
 2|other|autobot-backend/api/openai_compat.py|"assistant"
 2|other|autobot-backend/api/process_management.py|offset=0
-2|other|autobot-backend/api/redis_mcp/router.py|10
-2|other|autobot-backend/api/redis_mcp/vector_search.py|10
 1|other|autobot-backend/api/schemas_code.py|5
-1|other|autobot-backend/api/schemas_knowledge.py|10
-1|other|autobot-backend/api/schemas_knowledge.py|50
 1|other|autobot-backend/api/schemas_workflows.py|50
 1|other|autobot-backend/api/security.py|100
 1|other|autobot-backend/api/security.py|50
@@ -220,7 +212,6 @@
 1|other|autobot-backend/content_reach/sources/reddit.py|https://www.reddit.com/search.json
 1|other|autobot-backend/conversation_context.py|"assistant"
 1|other|autobot-backend/conversation_context.py|"user"
-1|other|autobot-backend/conversation_file_manager.py|50
 1|other|autobot-backend/enterprise_feature_manager.py|30
 2|other|autobot-backend/enterprise_feature_manager.py|60
 1|other|autobot-backend/error_handler.py|10
@@ -283,7 +274,6 @@
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://oauth2.googleapis.com/token
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://www.googleapis.com/auth/drive.readonly
 1|other|autobot-backend/knowledge/connectors/onedrive.py|https://graph.microsoft.com/v1.0
-1|other|autobot-backend/knowledge/connectors/web_crawler.py|30
 1|other|autobot-backend/knowledge/index.py|offset=0
 1|other|autobot-backend/knowledge/metadata.py|50
 1|other|autobot-backend/knowledge/pipeline/cognifiers/causal_relationship_extractor.py|"user"
@@ -295,14 +285,12 @@
 1|other|autobot-backend/knowledge/pipeline/cognifiers/recursive_summarizer.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/relationship_extractor.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/summarizer.py|"user"
-1|other|autobot-backend/knowledge/relations.py|10
-2|other|autobot-backend/knowledge/search.py|10
+1|other|autobot-backend/knowledge/search.py|10
 3|other|autobot-backend/knowledge/search_components/agentic_search.py|5
 1|ssot|autobot-backend/knowledge/search_components/agentic_search.py|llama3.2:latest
 1|other|autobot-backend/knowledge/search_components/retrieval_learner.py|100
 1|other|autobot-backend/knowledge/tags.py|50
 1|other|autobot-backend/knowledge/temporal_search.py|100
-1|other|autobot-backend/knowledge/vector_search_engine.py|10
 1|other|autobot-backend/knowledge/versioning.py|10
 1|other|autobot-backend/llc/adapters/claude_code_adapter.py|120
 1|other|autobot-backend/llc/adapters/claude_code_adapter.py|3600
@@ -318,9 +306,7 @@
 1|other|autobot-backend/llc/kb/decision_log.py|50
 2|other|autobot-backend/llc/kb/handoff_brief.py|"system"
 2|other|autobot-backend/llc/kb/handoff_brief.py|"user"
-2|other|autobot-backend/llc/kb/inheritance.py|10
 1|other|autobot-backend/llc/kb/sprint_summarizer.py|"user"
-1|other|autobot-backend/llc/services/activity_log.py|50
 1|other|autobot-backend/llc/services/backlog.py|50
 2|other|autobot-backend/llc/services/findings_verify.py|"user"
 2|other|autobot-backend/llc/services/routine_service.py|50
@@ -395,7 +381,6 @@
 1|other|autobot-backend/resources/knowledge/tools/web_search.yaml|https://docs.python.org/3/library/asyncio.html
 1|other|autobot-backend/routers/code_completion.py|100
 1|other|autobot-backend/security/enterprise/sso_integration.py|"user"
-2|other|autobot-backend/security/threat_intelligence.py|10
 1|other|autobot-backend/security/threat_intelligence.py|http://example-malware-test.com
 1|other|autobot-backend/security/threat_intelligence.py|https://github.com
 1|other|autobot-backend/security/threat_intelligence.py|https://google.com
@@ -452,12 +437,10 @@
 1|other|autobot-backend/services/knowledge/kb_synthesizer.py|"system"
 2|other|autobot-backend/services/knowledge/kb_synthesizer.py|"user"
 1|other|autobot-backend/services/knowledge/synthesis_provenance.py|50
-1|other|autobot-backend/services/knowledge_base_adapter.py|10
 1|other|autobot-backend/services/llm_service.py|"system"
 4|other|autobot-backend/services/llm_service.py|"user"
 1|other|autobot-backend/services/load_balancer.py|300
 2|other|autobot-backend/services/mcp_dispatch.py|"user"
-1|other|autobot-backend/services/mcp_isolated_runtime.py|30
 2|other|autobot-backend/services/nl_database_service.py|"sqlite:///"
 1|other|autobot-backend/services/nl_database_service.py|"user"
 1|other|autobot-backend/services/nl_database_service.py|50
@@ -475,7 +458,6 @@
 1|other|autobot-backend/services/research/synthesizer.py|"system"
 1|other|autobot-backend/services/research/synthesizer.py|"user"
 1|other|autobot-backend/services/skill_management/skill_extractor.py|"user"
-1|other|autobot-backend/services/slm_client.py|30
 1|other|autobot-backend/services/task_decomposition_service.py|300
 1|other|autobot-backend/services/telegram_bot_service.py|https://api.telegram.org/bot{bot_token}
 1|other|autobot-backend/services/telegram_bot_service.py|https://api.telegram.org/file/bot{self.bot_token}/{file_path}
@@ -506,7 +488,6 @@
 1|other|autobot-backend/services/workflow_automation/routes.py|300
 1|other|autobot-backend/services/workflow_automation/safety_limits.py|10
 1|other|autobot-backend/services/workflow_automation/templates.py|https://deb.nodesource.com/setup_lts.x
-3|other|autobot-backend/services/workflow_automation/vision_step_handler.py|30
 1|other|autobot-backend/services/workflow_permission_service.py|100
 1|other|autobot-backend/skills/builtin/community_growth.py|https://api.twitter.com/2/tweets
 1|other|autobot-backend/skills/builtin/community_growth.py|https://reddit.com{comment.permalink}
@@ -530,8 +511,6 @@
 1|other|autobot-backend/utils/agent_command_helpers.py|60
 1|other|autobot-backend/utils/async_chromadb_client.py|10
 1|other|autobot-backend/utils/claude_api_integration.py|"user"
-2|other|autobot-backend/utils/claude_api_integration.py|30
-3|other|autobot-backend/utils/gpu_vector_search.py|10
 1|other|autobot-backend/utils/long_running_operations/types.py|30
 5|other|autobot-backend/utils/long_running_operations/types.py|3600
 1|ssot|autobot-backend/utils/model_optimizer.py|gemma:2b
@@ -667,7 +646,6 @@
 1|other|autobot-infrastructure/shared/config/logging/loki/grafana-datasources.yml|http://loki:3100
 1|other|autobot-infrastructure/shared/config/npu_workers.example.yaml|300
 1|other|autobot-infrastructure/shared/config/npu_workers.example.yaml|60
-10|ssot|autobot-infrastructure/shared/config/prometheus/alertmanager.yml|:8001
 2|other|autobot-infrastructure/shared/config/rollback.yml|120
 1|other|autobot-infrastructure/shared/config/rollback.yml|30
 1|other|autobot-infrastructure/shared/config/rollback.yml|300
@@ -694,32 +672,27 @@
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/deploy-bulletproof-frontend.sh|"/opt/autobot/src/autobot-slm-frontend
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/deploy-bulletproof-frontend.sh|"/opt/autobot/staging/autobot-slm-frontend
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/deploy-bulletproof-frontend.sh|"/tmp/autobot-frontend-deploy-$$
-4|ssot|autobot-infrastructure/shared/scripts/bulletproof-frontend/deploy-bulletproof-frontend.sh|:5173
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|"/opt/autobot/backups
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|"/opt/autobot/src
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|"/opt/autobot/src/autobot-slm-frontend
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|"/opt/autobot/src/autobot-slm-frontend/$file
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|"/opt/autobot/src/test-staging-$$
-8|ssot|autobot-infrastructure/shared/scripts/bulletproof-frontend/test-bulletproof-architecture.sh|:5173
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/backups
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/backups/\$latest_backup
 1|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/config/nginx-proxy.conf
 12|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/src/autobot-slm-frontend
 2|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/src/autobot-slm-frontend-primary
 3|other|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|"/opt/autobot/src/autobot-slm-frontend-staging
-5|ssot|autobot-infrastructure/shared/scripts/bulletproof-frontend/zero-downtime-update.sh|:5173
 1|other|autobot-infrastructure/shared/scripts/capture_browser_errors.js|http://127.0.0.3:5173
 1|other|autobot-infrastructure/shared/scripts/capture_browser_errors.js|http://127.0.0.3:5173...\n
 2|ssot|autobot-infrastructure/shared/scripts/capture_browser_errors.js|:5173
 2|ssot|autobot-infrastructure/shared/scripts/check_ai_stack_health.sh|:8080
-1|ssot|autobot-infrastructure/shared/scripts/check_status.sh|:6379
 1|other|autobot-infrastructure/shared/scripts/comprehensive_code_profiler.py|60
 1|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:6379
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8080
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8081
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|120
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|300
-1|ssot|autobot-infrastructure/shared/scripts/infrastructure/deploy_browser_vnc_services.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|"/opt/autobot
 2|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|http://backend;
 1|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|http://slm/;
@@ -735,7 +708,6 @@
 1|other|autobot-infrastructure/shared/scripts/install-slm.sh|https://apt.grafana.com/gpg.key
 1|other|autobot-infrastructure/shared/scripts/install-slm.sh|https://github.com/mrveiss/AutoBot-AI.git
 1|ssot|autobot-infrastructure/shared/scripts/install-slm.sh|:3000
-2|ssot|autobot-infrastructure/shared/scripts/install-slm.sh|:8001
 3|ssot|autobot-infrastructure/shared/scripts/install-slm.sh|:9090
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
@@ -757,15 +729,7 @@
 1|ssot|autobot-infrastructure/shared/scripts/setup/verify_installation.sh|llama3.2-uncensored:1b
 1|ssot|autobot-infrastructure/shared/scripts/setup/verify_installation.sh|llama3.2-uncensored:3b
 4|other|autobot-infrastructure/shared/scripts/setup_browser_vnc.sh|/home/autobot
-2|ssot|autobot-infrastructure/shared/scripts/setup_browser_vnc.sh|:6080
-1|other|autobot-infrastructure/shared/scripts/test_startup_coordinator.sh|http://127.0.0.3:8001/api/system/health
-1|ssot|autobot-infrastructure/shared/scripts/test_startup_coordinator.sh|:8001
-1|ssot|autobot-infrastructure/shared/scripts/testing/test_desktop_setup.sh|:5173
-1|ssot|autobot-infrastructure/shared/scripts/testing/test_desktop_setup.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/testing/test_file_upload.sh|"/tmp/autobot_upload_test.txt
-2|ssot|autobot-infrastructure/shared/scripts/testing/test_file_upload.sh|:3000
-5|ssot|autobot-infrastructure/shared/scripts/testing/test_file_upload.sh|:8001
-1|ssot|autobot-infrastructure/shared/scripts/utilities/activate-mcp-bridges.sh|:5173
 1|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|:11434
 3|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|:8001
 1|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|deepseek-r1:14b
@@ -781,7 +745,6 @@
 1|ssot|autobot-infrastructure/shared/scripts/utilities/npu_worker_design.py|qwen3.5:9b
 6|ssot|autobot-infrastructure/shared/scripts/utilities/optimize_gpu_usage.py|llama3.2:1b
 3|ssot|autobot-infrastructure/shared/scripts/utilities/optimize_gpu_usage.py|mistral:7b-instruct
-1|ssot|autobot-infrastructure/shared/scripts/utilities/prevent-local-frontend.sh|:5173
 1|other|autobot-infrastructure/shared/scripts/utilities/run_unit_tests.py|60
 1|ssot|autobot-infrastructure/shared/scripts/utilities/settings_diagnostic_utility.py|qwen3.5:9b
 4|other|autobot-infrastructure/shared/scripts/utilities/sync-frontend.sh|/home/autobot
@@ -808,7 +771,6 @@
 1|ssot|autobot-infrastructure/shared/tests/quick_frontend_test.js|:8001
 2|ssot|autobot-infrastructure/shared/tests/reproduce_frontend_error.js|:8001
 1|ssot|autobot-infrastructure/shared/tests/run-frontend-test.js|:5173
-1|ssot|autobot-infrastructure/shared/tests/run_phase9_tests.sh|:6080
 2|ssot|autobot-infrastructure/shared/tests/screenshots/test-browser-console-errors.js|:5173
 1|ssot|autobot-infrastructure/shared/tests/screenshots/test-chat-delete-complete-fix.js|:3000
 1|ssot|autobot-infrastructure/shared/tests/screenshots/test-chat-delete-complete-fix.js|:5173
@@ -864,7 +826,6 @@
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-native-deploy.log
 1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-migration
-1|ssot|autobot-slm-backend/ansible/deploy-hybrid.sh|:8001
 1|other|autobot-slm-backend/ansible/deploy-native.sh|"/tmp/autobot-native-deployment
 1|other|autobot-slm-backend/ansible/deploy.sh|"/tmp/autobot-deployment
 1|ssot|autobot-slm-backend/ansible/enable-tls.yml|:8443
@@ -941,9 +902,9 @@
 1|other|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|https://download.docker.com/linux/ubuntu/gpg
 1|other|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|https://github.com/autobot/autobot.git
 1|other|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|https://github.com/docker/compose/releases/download/v{{
-2|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:5173
-2|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:8080
-2|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:8081
+1|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:5173
+1|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:8080
+1|ssot|autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml|:8081
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|'/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|120
@@ -1017,7 +978,6 @@
 3|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|300
 1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|chown autobot:autobot
-1|other|autobot-slm-backend/ansible/roles/browser/vars/main.yml|30
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/loki
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/promtail/positions.yaml
 2|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|https://github.com/grafana/loki/releases/download/v{{
@@ -1081,11 +1041,9 @@
 1|ssot|autobot-slm-backend/models/manifest.py|:8443
 1|other|autobot-slm-backend/monitoring/performance_benchmark.py|"/tmp/autobot_disk_benchmark.tmp
 1|ssot|autobot-slm-backend/scripts/verify_endpoints.py|:8080
-1|other|autobot-slm-backend/services/agent_seeder.py|30
 3|other|autobot-slm-backend/services/backup.py|30
 2|other|autobot-slm-backend/services/backup.py|300
 1|other|autobot-slm-backend/services/backup.py|60
-1|other|autobot-slm-backend/services/blue_green.py|30
 1|other|autobot-slm-backend/services/blue_green.py|300
 1|other|autobot-slm-backend/services/hf_token_validator.py|https://huggingface.co/api/whoami-v2
 1|other|autobot-slm-backend/services/jwks_verifier.py|"user"

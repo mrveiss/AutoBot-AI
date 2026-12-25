@@ -124,7 +124,6 @@ _PINNED: dict[str, tuple[str, ...]] = {
     ),
     "autobot-slm-backend/ansible/roles/common/defaults/main.yml": (r"^  browser: (\d+)$",),
     "autobot-slm-backend/ansible/roles/browser/defaults/main.yml": (r"^playwright_port: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/browser/vars/main.yml": (r"^playwright_port: (\d+)$",),
     "autobot-slm-backend/ansible/roles/backend/defaults/main.yml": (r"^backend_browser_port: (\d+)\b",),
     "autobot-slm-backend/ansible/roles/backend/templates/backend.env.j2": (r"browser_port \| default\((\d+)\)",),
     "autobot-slm-backend/ansible/roles/distributed_setup/defaults/main.yml": (r"^browser_service_port: (\d+)\b",),
@@ -149,9 +148,6 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/tests/screenshots/test-visible-browser.js": (
         r"process\.env\.AUTOBOT_BROWSER_SERVICE_PORT \|\| '(\d+)'",
     ),
-    "autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml": (
-        r"playwright_port \| default\((\d+)\)",
-    ),  # #19418
     "autobot-slm-backend/ansible/playbooks/health-check.yml": (
         r"browser_port \| default\((\d+)\)",
         r"127\.0\.0\.1:\{\{ browser_port \| default\((\d+)\) \}\}/health",  # #19432: the probe task
