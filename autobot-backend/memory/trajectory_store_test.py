@@ -15,7 +15,7 @@ Tests cover:
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -71,6 +71,7 @@ def _store_entry(
         "id": f"traj_{idx:04d}",
         "task_text": task_text,
         "metadata": {
+            "user_id": "u1",
             "start_state_hash": "",
             "action_sequence_json": json.dumps(_ACTIONS),
             "outcome": outcome,
@@ -279,7 +280,7 @@ async def test_find_similar_returns_results():
     col = _make_collection(stored)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task text", top_k=3, min_reward=0.0)
+    results = await store.find_similar_trajectories("task text", top_k=3, min_reward=0.0, user_id="u1")
     assert len(results) == 3
 
 
@@ -293,7 +294,7 @@ async def test_find_similar_filters_by_min_reward():
     col = _make_collection(stored)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task text", top_k=5, min_reward=0.6)
+    results = await store.find_similar_trajectories("task text", top_k=5, min_reward=0.6, user_id="u1")
     assert all(r["reward"] >= 0.6 for r in results)
     assert len(results) == 1
 
@@ -311,7 +312,7 @@ async def test_find_similar_result_shape():
     col = _make_collection(stored)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task", top_k=1, min_reward=0.0)
+    results = await store.find_similar_trajectories("task", top_k=1, min_reward=0.0, user_id="u1")
     assert len(results) == 1
     r = results[0]
     assert "trajectory_id" in r
@@ -329,7 +330,7 @@ async def test_find_similar_similarity_order():
     col = _make_collection(stored)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task", top_k=3, min_reward=0.0)
+    results = await store.find_similar_trajectories("task", top_k=3, min_reward=0.0, user_id="u1")
     similarities = [r["similarity"] for r in results]
     assert similarities == sorted(similarities, reverse=True)
 
@@ -340,7 +341,7 @@ async def test_find_similar_top_k_respected():
     col = _make_collection(stored)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task", top_k=2, min_reward=0.0)
+    results = await store.find_similar_trajectories("task", top_k=2, min_reward=0.0, user_id="u1")
     assert len(results) <= 2
 
 
@@ -368,6 +369,7 @@ async def test_retrieval_10_trajectories_for_similar_task():
         task_text="Deploy service X to staging environment",
         top_k=10,
         min_reward=0.7,
+        user_id="u1",
     )
 
     assert len(results) == 10
@@ -429,6 +431,7 @@ async def test_capture_tags_tenant_and_user():
 
 
 @pytest.mark.asyncio
+@patch("memory.trajectory_store._USER_SCOPED_RETRIEVAL", False)
 async def test_find_similar_scoped_to_tenant_excludes_other_tenants():
     """A tenant-scoped query never returns another tenant's trajectory (#11015)."""
     stored = [
@@ -447,6 +450,7 @@ async def test_find_similar_scoped_to_tenant_excludes_other_tenants():
 
 
 @pytest.mark.asyncio
+@patch("memory.trajectory_store._USER_SCOPED_RETRIEVAL", False)
 async def test_find_similar_passes_where_filter_to_chromadb():
     """The tenant is pushed down as a ChromaDB `where` filter (primary guard)."""
     seen = {}
@@ -465,20 +469,23 @@ async def test_find_similar_passes_where_filter_to_chromadb():
 
 
 @pytest.mark.asyncio
-async def test_find_similar_unscoped_returns_all_and_no_where():
-    """No tenant_id → unchanged behaviour: no `where` filter, all tenants visible."""
-    seen = {}
-    stored = [_store_entry_tenant(0, "org-A"), _store_entry_tenant(1, "org-B")]
-    col = _make_collection(stored)
-    orig = col.query
-
-    async def _spy(**kwargs):
-        seen.update(kwargs)
-        return await orig(**kwargs)
-
-    col.query = _spy
+@pytest.mark.parametrize(
+    "user_scoped,ids",
+    [
+        (True, {}),
+        (True, {"tenant_id": "org-A"}),
+        (False, {}),
+        (False, {"user_id": "user-0"}),
+    ],
+)
+async def test_find_similar_without_a_scope_returns_nothing(user_scoped, ids):
+    """#23812: no bound on whose turns to search means none are searched."""
+    col = _make_collection([_store_entry_tenant(0, "org-A"), _store_entry_tenant(1, "org-B")])
+    col.query = AsyncMock(wraps=col.query)
     store = await _store_with_collection(col)
 
-    results = await store.find_similar_trajectories("task", top_k=10, min_reward=0.0)
-    assert "where" not in seen or seen.get("where") is None
-    assert len(results) == 2
+    with patch("memory.trajectory_store._USER_SCOPED_RETRIEVAL", user_scoped):
+        results = await store.find_similar_trajectories("task", top_k=10, min_reward=0.0, **ids)
+
+    assert results == []
+    col.query.assert_not_awaited()

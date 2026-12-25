@@ -98,6 +98,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CHAT_TRAJECTORY_TASK_CHARS",
+        type=int,
+        default=1000,
+        description=(
+            "Characters of each past task kept in the pre-answer trajectory block. It bounds the "
+            "content firewall's scan, which the search timeout cannot interrupt (#23812)."
+        ),
+        component="ai",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CHAT_TRAJECTORY_TOP_K",
         type=int,
         default=3,
