@@ -76,7 +76,7 @@ def test_the_library_sets_every_port_the_scripts_read() -> None:
 def _ports_not_given(text: str) -> list[str]:
     """Port variables that a quoted remote block reads and neither its command line nor the block sets."""
     missing = []
-    for command, body in re.findall(r"^([^\n]*)<< 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL):
+    for command, _, body in re.findall(r"^([^\n]*)<<-?\s*'(\w+)'\n(.*?)^\s*\2$", text, re.MULTILINE | re.DOTALL):
         for name in re.findall(r"\$\{?(\w*_PORT)\b", body):
             if not re.search(rf"\b{name}=", command + body):
                 missing.append(name)
@@ -92,6 +92,7 @@ def test_a_quoted_remote_block_is_given_its_ports(rel: str) -> None:
 def test_a_quoted_block_without_its_port_is_reported() -> None:
     """Control: a local variable, and a block whose command line lost the assignment."""
     assert _ports_not_given("ssh vm << 'EOF'\n  echo ${AUTOBOT_FRONTEND_PORT}\nEOF\n") == ["AUTOBOT_FRONTEND_PORT"]
+    assert _ports_not_given("ssh vm <<'END'\n  echo $FRONTEND_PORT\nEND\n") == ["FRONTEND_PORT"]
     block = ' bash -s" << \'EOF\'\n  pkill -f "vite.*${STAGING_PORT}"\nEOF\n'
     assert _ports_not_given('ssh vm "' + block) == ["STAGING_PORT"]
     given = 'ssh vm "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1))' + block
