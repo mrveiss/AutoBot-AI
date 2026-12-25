@@ -17,6 +17,7 @@ from typing import List, Optional
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.diarization_service import SpeakerSegment, get_diarization_service, is_diarization_available
+from media.audio.disk_reserve import MediaLimitError
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.recorded_model import tracking_models
 from transcriber.database import Database, get_transcriber_db
@@ -274,7 +275,9 @@ def _run_metadata(draft: Draft, models: list) -> dict:
 
 
 def _failure_reason(exc: Exception) -> str:
-    """User-facing reason; provider outages are named (#17778), everything else stays generic."""
+    """User-facing reason; a media limit and provider outages are named (#17778), everything else stays generic."""
+    if isinstance(exc, MediaLimitError):
+        return str(exc)
     if isinstance(exc, TranscriptionUnavailableError):
         return "No speech provider could transcribe this recording — " + "; ".join(exc.reasons)
     return "Processing failed — see backend logs"
