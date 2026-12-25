@@ -12,10 +12,10 @@
 # repo_tests/cache_scripts_flush_only_caches_23855_test.py. Every other database holds data.
 AUTOBOT_REDIS_CACHE_NAMES="cache analytics"
 
-# clear_redis_caches -- flush each cache database on this host; non-zero if one was not flushed.
+# clear_redis_caches -- flush each cache database on the configured Redis host; non-zero if one was not flushed.
 clear_redis_caches() {
     local name number reply failed=0
-    local -a client=(redis-cli -p "${AUTOBOT_REDIS_PORT}")
+    local -a client=(redis-cli -h "${AUTOBOT_REDIS_HOST}" -p "${AUTOBOT_REDIS_PORT}")
     if [ -n "${AUTOBOT_REDIS_PASSWORD:-}" ]; then
         local -x REDISCLI_AUTH="${AUTOBOT_REDIS_PASSWORD}"
         client+=(--user "${AUTOBOT_REDIS_USERNAME:-default}")

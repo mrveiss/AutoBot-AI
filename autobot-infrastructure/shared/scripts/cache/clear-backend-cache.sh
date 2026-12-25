@@ -18,6 +18,14 @@ source "${SCRIPT_DIR}/../lib/redis-caches.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+# Every "find ." and relative "rm -rf" below works on the current folder, so it must be the project.
+# Without a .env the project lookup can end at "/", which must never be cleaned.
+if [ ! -d "${PROJECT_ROOT}/autobot-infrastructure" ]; then
+    echo "FATAL: '${PROJECT_ROOT}' is not an AutoBot project folder -- nothing was cleared (#23855)" >&2
+    exit 1
+fi
+cd "${PROJECT_ROOT}"
+
 CLEAR_PIP=false
 CLEAR_REDIS=false
 REDIS_FAILED=false

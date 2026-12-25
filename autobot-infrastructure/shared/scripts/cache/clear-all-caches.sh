@@ -106,6 +106,7 @@ done
 
 STEP_FAILED=false
 REDIS_FAILED=false
+CLEARED_ITEMS=()
 
 # Function to run script with error handling
 run_cache_script() {
@@ -125,7 +126,9 @@ run_cache_script() {
             return 1
         fi
     else
-        echo "❌ $description - SCRIPT NOT FOUND: $script"
+        echo "❌ $description - SCRIPT NOT FOUND: $script" >&2
+        STEP_FAILED=true
+        return 1
     fi
 
     echo ""
@@ -165,7 +168,9 @@ echo ""
 
 # Frontend cache clearing
 if [ "$FRONTEND_CACHE" = true ]; then
-    run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" "" || true
+    if run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" ""; then
+        CLEARED_ITEMS+=("Frontend caches")
+    fi
 fi
 
 # Backend cache clearing
@@ -174,13 +179,20 @@ if [ "$BACKEND_CACHE" = true ]; then
     [ "$REDIS_CACHE" = true ] && backend_options="$backend_options --redis"
     [ "$DOCKER_CACHE" = true ] && backend_options="$backend_options --docker"
 
-    run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options" || REDIS_FAILED=true
+    if run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"; then
+        CLEARED_ITEMS+=("Backend caches")
+    else
+        # Redis was part of this step only when it was asked for
+        REDIS_FAILED="$REDIS_CACHE"
+    fi
 fi
 
 # System cache clearing
 if [ "$SYSTEM_CACHE" = true ]; then
     system_options="--system"
-    run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options" || true
+    if run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options"; then
+        CLEARED_ITEMS+=("System caches")
+    fi
 fi
 
 # Additional Docker operations
@@ -256,14 +268,10 @@ echo ""
 
 # Final summary
 echo "============================================"
-echo "✅ AutoBot Master Cache Clearing COMPLETED!"
+echo "AutoBot Master Cache Clearing finished"
 echo ""
 
 # Show cache clearing statistics
-CLEARED_ITEMS=()
-[ "$FRONTEND_CACHE" = true ] && CLEARED_ITEMS+=("Frontend caches")
-[ "$BACKEND_CACHE" = true ] && CLEARED_ITEMS+=("Backend caches")
-[ "$SYSTEM_CACHE" = true ] && CLEARED_ITEMS+=("System caches")
 [ "$DOCKER_CACHE" = true ] && CLEARED_ITEMS+=("Docker caches")
 [ "$REDIS_CACHE" = true ] && [ "$REDIS_FAILED" = false ] && CLEARED_ITEMS+=("Redis caches")
 

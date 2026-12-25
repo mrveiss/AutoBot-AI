@@ -37,6 +37,19 @@ run_command() {
     echo ""
 }
 
+# Copy a file to a backup that does not exist yet. An existing backup is the one an operator would
+# restore, so it stays; a copy that fails leaves nothing behind that could pass for a backup.
+backup_once() {
+    local original="$1" backup="$2" partial
+    [ -e "$backup" ] && return 0
+    partial="$(mktemp "${backup}.XXXXXX")" || return 1
+    if cp -p "$original" "$partial" && mv "$partial" "$backup"; then
+        return 0
+    fi
+    rm -f "$partial"
+    return 1
+}
+
 # DNS Cache Clearing
 echo "🌐 Clearing DNS caches..."
 
@@ -51,8 +64,7 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
     echo "🪟 Detected WSL2 environment..."
     run_command "echo 'WSL2 detected - Windows host DNS cache may need clearing'" "WSL2 DNS notice"
 
-    # Keep an existing backup: it is the one an operator would restore
-    run_command "[ -e /etc/resolv.conf.bak ] || sudo cp /etc/resolv.conf /etc/resolv.conf.bak" "Backing up WSL2 DNS config" "true"
+    run_command "backup_once /etc/resolv.conf /etc/resolv.conf.bak" "Backing up WSL2 DNS config" "true"
 fi
 
 # Browser cache clearing (user-level)
