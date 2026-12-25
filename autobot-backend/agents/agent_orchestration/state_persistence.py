@@ -22,6 +22,7 @@ from typing import Dict, Optional, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -115,25 +116,25 @@ async def load_task_state(
     try:
         raw_assign = await redis.hgetall(_assign_key(deployment_id))
         for k, v in raw_assign.items():
-            tid = k.decode() if isinstance(k, bytes) else k
+            tid = decode_redis_value(k)
             try:
-                assigned[tid] = datetime.fromisoformat(v.decode() if isinstance(v, bytes) else v)
+                assigned[tid] = datetime.fromisoformat(decode_redis_value(v))
             except (ValueError, AttributeError):
                 logger.warning("state_persistence: bad assigned_at value for task %s", tid)
 
         raw_progress = await redis.hgetall(_progress_key(deployment_id))
         for k, v in raw_progress.items():
-            tid = k.decode() if isinstance(k, bytes) else k
+            tid = decode_redis_value(k)
             try:
-                progress[tid] = datetime.fromisoformat(v.decode() if isinstance(v, bytes) else v)
+                progress[tid] = datetime.fromisoformat(decode_redis_value(v))
             except (ValueError, AttributeError):
                 logger.warning("state_persistence: bad progress value for task %s", tid)
 
         raw_reassign = await redis.hgetall(_reassign_key(deployment_id))
         for k, v in raw_reassign.items():
-            tid = k.decode() if isinstance(k, bytes) else k
+            tid = decode_redis_value(k)
             try:
-                reassign[tid] = int(v.decode() if isinstance(v, bytes) else v)
+                reassign[tid] = int(decode_redis_value(v))
             except (ValueError, AttributeError):
                 logger.warning("state_persistence: bad reassign_count value for task %s", tid)
 
@@ -177,7 +178,7 @@ async def cleanup_orphaned_task_state(
         raw_assign = await redis.hgetall(_assign_key(deployment_id))
         stale_ids = []
         for k in raw_assign:
-            tid = k.decode() if isinstance(k, bytes) else k
+            tid = decode_redis_value(k)
             if tid not in active_task_ids:
                 stale_ids.append(tid)
 

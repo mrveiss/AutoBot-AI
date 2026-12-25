@@ -544,8 +544,7 @@ class CollectionsMixin(CollectionBulkMixin):
 
             facts = []
             for fid in fact_ids:
-                if isinstance(fid, bytes):
-                    fid = fid.decode("utf-8")
+                fid = decode_redis_value(fid)
                 export_fact = await self._export_single_fact(fid, include_content, include_metadata)
                 if export_fact:
                     facts.append(export_fact)

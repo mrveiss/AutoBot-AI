@@ -135,16 +135,16 @@ class TestConfigManager:
         cm = ConfigManager()
 
         # Set new value
-        cm.set("test.new.value", "test_data")
-        assert cm.get("test.new.value") == "test_data"
+        cm.set_nested("test.new.value", "test_data")
+        assert cm.get_nested("test.new.value") == "test_data"
 
         # Override existing value
-        cm.set("redis.port", 8888)
-        assert cm.get("redis.port") == 8888
+        cm.set_nested("redis.port", 8888)
+        assert cm.get_nested("redis.port") == 8888
 
         # Set nested structure
-        cm.set("test.nested.deep.value", {"key": "data"})
-        assert cm.get("test.nested.deep.value") == {"key": "data"}
+        cm.set_nested("test.nested.deep.value", {"key": "data"})
+        assert cm.get_nested("test.nested.deep.value") == {"key": "data"}
 
     def test_get_section(self):
         """Test getting entire configuration sections via get_config_section()

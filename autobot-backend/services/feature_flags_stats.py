@@ -11,6 +11,7 @@ size ceiling; behaviour is unchanged.
 import json
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from services.feature_flags_cache import ENDPOINT_KEY_PREFIX
 
 logger = get_logger(__name__)
@@ -23,8 +24,7 @@ class FeatureFlagStatsMixin:
         """Parse raw history entries from Redis. (Issue #315 - extracted)"""
         history = []
         for entry in history_raw:
-            if isinstance(entry, bytes):
-                entry = entry.decode()
+            entry = decode_redis_value(entry)
             try:
                 history.append(json.loads(entry))
             except Exception as e:
@@ -37,11 +37,9 @@ class FeatureFlagStatsMixin:
         for key, mode_val in zip(endpoint_keys, mode_values):
             if not mode_val:
                 continue
-            if isinstance(key, bytes):
-                key = key.decode()
+            key = decode_redis_value(key)
             endpoint = key.replace(ENDPOINT_KEY_PREFIX, "")
-            if isinstance(mode_val, bytes):
-                mode_val = mode_val.decode()
+            mode_val = decode_redis_value(mode_val)
             endpoint_overrides[endpoint] = mode_val
         return endpoint_overrides
 

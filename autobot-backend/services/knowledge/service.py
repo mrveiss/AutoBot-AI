@@ -18,7 +18,6 @@ from autobot_shared.ssot_config import config
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
-from security.content_firewall import inspect_rag_context
 from services.rag_service import RAGService
 
 from .context_enhancer import get_context_enhancer
@@ -135,10 +134,11 @@ async def budget_grounded_context(
         )
         context, results = compressed, trimmed
 
-    fw_verdict = await inspect_rag_context(context, context_label=context_label)
-    if fw_verdict.blocked or fw_verdict.escalated:
+    # #23706: a quarantined context also scrubs the citations returned with it.
+    should_block, context = await inspect_and_quarantine(context, context_label=context_label, citation_lists=[results])
+    if should_block:
         return "", []
-    return fw_verdict.content, results
+    return context, results
 
 
 # Issue #556: Standard knowledge categories for chat RAG

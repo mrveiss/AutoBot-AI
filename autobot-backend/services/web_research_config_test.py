@@ -4,7 +4,9 @@
 # Author: mrveiss
 """services/web_research_config.py — the one home of the web research settings (#19226)."""
 
-from typing import Any, Dict
+import copy
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator
 
 import pytest
 
@@ -12,7 +14,7 @@ from services import web_research_config as wrc
 
 
 class FakeConfigManager:
-    """The get_nested/set_nested/save_settings surface of config_manager, over a dict."""
+    """The ``ConfigManagerLike`` surface of config_manager, over a dict."""
 
     def __init__(self, data: Dict[str, Any] | None = None):
         self.data = data or {}
@@ -32,6 +34,15 @@ class FakeConfigManager:
         for key in parents:
             node = node.setdefault(key, {})
         node[leaf] = value
+
+    @contextmanager
+    def settings_write(self) -> Iterator[None]:
+        before = copy.deepcopy(self.data)
+        try:
+            yield
+        except BaseException:
+            self.data = before
+            raise
 
     def save_settings(self) -> None:
         self.saves += 1

@@ -32,6 +32,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
@@ -80,10 +81,8 @@ async def _fetch_facts_from_redis(fact_ids: List[str], redis, include_title_only
             content = fact_data.get(b"content") or fact_data.get("content")
             metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata")
 
-            if isinstance(content, bytes):
-                content = content.decode("utf-8")
-            if isinstance(metadata_raw, bytes):
-                metadata_raw = metadata_raw.decode("utf-8")
+            content = decode_redis_value(content)
+            metadata_raw = decode_redis_value(metadata_raw)
 
             metadata = parse_fact_metadata(fact_id, metadata_raw) if metadata_raw else {}
 
@@ -147,8 +146,7 @@ async def _fetch_fact_metadata(fact_id: str, redis) -> Dict:
     fact_data = await redis.hget(f"fact:{fact_id}", "metadata")
     if not fact_data:
         raise fact_not_found()
-    if isinstance(fact_data, bytes):
-        fact_data = fact_data.decode("utf-8")
+    fact_data = decode_redis_value(fact_data)
     return parse_fact_metadata(fact_id, fact_data)  # #18220: non-object or malformed reads as unreadable
 
 

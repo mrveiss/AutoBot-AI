@@ -61,7 +61,7 @@ from typing import Any
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 
 logger = get_logger(__name__)
 
@@ -213,7 +213,7 @@ def _truthy(reply: Any) -> bool:
 
 
 def _decode(raw: Any) -> KeyClaim:
-    text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    text = str(decode_redis_value(raw))
     if text.startswith(_IN_FLIGHT):
         return KeyClaim(in_flight=True)
     try:
