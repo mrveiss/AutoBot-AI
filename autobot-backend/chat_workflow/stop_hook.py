@@ -36,7 +36,7 @@ async def on_turn_complete(
     """Enqueue memory tasks for a completed chat turn (fire-and-forget).
 
     This coroutine is called via ``asyncio.create_task()`` from
-    ``chat_workflow.turn_identity.start_stop_hook`` (both chat paths) so it never
+    ``chat_workflow.turn_identity.start_stop_hook`` (the older chat path) so it never
     blocks the response stream.
 
     Args:

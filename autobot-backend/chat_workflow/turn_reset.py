@@ -27,7 +27,6 @@ KEPT_ACROSS_TURNS: Dict[str, str] = {
     "terminal_session_id": "initialize_session sets it from this turn's session",
     "user_wants_exit": "initialize_session sets it from this turn's message",
     "turn_id": "initialize_session mints it for this turn",
-    "turn_asker": "initialize_session records it from this turn's context",
     "iteration_context": "no node sets it",
 }
 

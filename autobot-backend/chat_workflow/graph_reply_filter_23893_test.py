@@ -24,7 +24,6 @@ async def _stored(replies: list) -> tuple:
     manager = SimpleNamespace(
         get_or_create_session=AsyncMock(return_value=SimpleNamespace(metadata={}, conversation_history=[])),
         _persist_turn=AsyncMock(return_value=None),
-        _fire_stop_hook=AsyncMock(),
     )
     state = {"session_id": "s", "user_message": "q", "all_llm_responses": replies}
     with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):

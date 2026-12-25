@@ -28,7 +28,6 @@ from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_utils import decode_redis_value
-from chat_workflow.turn_identity import EPHEMERAL_TURN_KEY
 from orchestration.agent_registry import get_default_agents
 
 logger = get_logger(__name__)
@@ -97,11 +96,7 @@ def _drop_body_identity(context: dict, scope: "dict | None") -> dict:
     """Replace the body's own ``user_id`` / ``tenant_id`` / ``org_id`` with the verified ones, or drop them (#16692).
 
     A body value that disagrees with the authenticated principal is ignored and logged; none ever reaches a reader.
-    A request (one that comes with a *scope*) also cannot mark its turn ephemeral (#23822): only a server-side
-    caller, which passes none, can.
     """
-    if scope is not None:
-        context.pop(EPHEMERAL_TURN_KEY, None)
     verified = {
         **dict.fromkeys(_BODY_USER_KEYS, (scope or {}).get("user_id")),
         **dict.fromkeys(_BODY_COMPANY_KEYS, (scope or {}).get("org_id")),

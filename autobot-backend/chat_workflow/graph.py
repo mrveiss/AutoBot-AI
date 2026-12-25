@@ -66,7 +66,7 @@ from chat_workflow.tool_call_loop import (
     _append_loop_abort_message,
     planned_loop_update,
 )
-from chat_workflow.turn_identity import asker_state, start_stop_hook, turn_kb_principal
+from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
 
@@ -104,7 +104,6 @@ class ChatState(TypedDict, total=False):
     session_id: str
     user_message: str
     context: Dict[str, Any]
-    turn_asker: Dict[str, Any]  # #23822: who began the turn; a resume's context names whoever answered
 
     # Session (set by initialize node)
     terminal_session_id: str
@@ -211,7 +210,6 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             "user_wants_exit": user_wants_exit,
             "turn_id": str(uuid.uuid4()),  # #21904: scopes the stored reply ids to this turn; survives a resume
             **fresh_turn_state(),  # #23891: the checkpoint would otherwise carry the last turn's values
-            **asker_state(state),
         }
     except Exception as exc:
         logger.error("initialize_session failed: %s", exc, exc_info=True)
@@ -1011,8 +1009,6 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
             history=state.get("execution_history", []),
             user_message=state.get("user_message", ""),
         )
-        if asker := state.get("turn_asker"):  # a turn paused before askers were recorded has no owner: not saved
-            start_stop_hook(manager, session_id, state["user_message"], combined_response, asker, wf_messages)
 
         logger.info("Persisted conversation for session=%s, messages=%d", session_id, len(wf_messages))
 
