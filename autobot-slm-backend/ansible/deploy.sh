@@ -307,7 +307,7 @@ start_services() {
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=started enabled=yes" --become
     sleep 5
 
-    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name=vnc-server state=started enabled=yes" --become
+    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=started enabled=yes" --become
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=started enabled=yes" --become
 
     success "All services started"
@@ -318,7 +318,7 @@ stop_services() {
 
     # Stop services in reverse order
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name=vnc-server state=stopped" --become || true
+    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=stopped" --become || true
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=nginx state=stopped" --become || true

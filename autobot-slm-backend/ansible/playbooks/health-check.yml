@@ -435,14 +435,11 @@
     # ==========================================
 
     - name: Check VNC server service
-      systemd:
-        name: vnc-server  # vnc_service_name of the vnc role
-      register: vnc_service_status
-      # GATE: an inactive/failed unit is an unhealthy deploy — fail loud.
-      failed_when: >-
-        vnc_service_status is defined and vnc_service_status.status is defined
-        and vnc_service_status.status.ActiveState is defined
-        and vnc_service_status.status.ActiveState != 'active'
+      ansible.builtin.include_role:
+        name: vnc
+        tasks_from: service
+        apply:
+          tags: [browser, services]
       when: is_vnc | bool
       tags: [browser, services]
 

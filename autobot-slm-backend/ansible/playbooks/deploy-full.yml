@@ -182,10 +182,36 @@
   gather_facts: true
   vars:
     deployment_phase: "browser"
-    phase_description: "Playwright, VNC server, desktop environment"
+    phase_description: "Playwright and its browser"
   roles:
     - role: browser
       tags: ['browser']
+
+# Phase 6b: VNC Desktop -- the same steps as provision-fleet-roles.yml (#23836)
+- name: "Phase 6b: VNC Desktop"
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    deployment_phase: "vnc"
+    phase_description: "VNC server and noVNC, on the nodes with the vnc role"
+  tasks:
+    - name: Deploy the VNC desktop
+      ansible.builtin.include_role:
+        name: vnc
+        apply:
+          tags: ['vnc']
+      when: role_vnc_active | default(false) | bool
+      tags: ['vnc']
+
+    - name: Open the VNC ports
+      ansible.builtin.include_role:
+        name: vnc
+        tasks_from: firewall
+        apply:
+          tags: ['vnc']
+      when: role_vnc_active | default(false) | bool
+      tags: ['vnc']
 
 # Phase 7: Data Migration
 - name: "Phase 7: Data Migration"
@@ -297,15 +323,6 @@
       when: inventory_hostname in groups['browser']
       become: true
 
-    - name: Start the VNC desktop (Phase 4)
-      systemd:
-        name: vnc-server  # vnc_service_name of the vnc role
-        state: started
-        enabled: true
-        daemon_reload: true
-      when: role_vnc_active | default(false) | bool
-      become: true
-
 # Phase 9: Health Validation
 - name: "Phase 9: Health Check and Validation"
   import_playbook: health-check.yml
@@ -333,10 +350,12 @@
     _npu_worker_port: "{{ npu_worker_port }}"
     _browser_port: "{{ browser_port }}"
     # The health check above records the port on the node that runs the desktop; no node, or no check, has none (#23827).
-    _vnc_node: "{{ groups['vnc_nodes'] | default([]) | first | default('') }}"
     _vnc_access: >-
-      {{ 'vnc://' ~ (hostvars[_vnc_node]['ansible_host'] | default(_vnc_node)) ~ ':' ~ hostvars[_vnc_node]['vnc_verified_rfb_port']
-         if _vnc_node and 'vnc_verified_rfb_port' in hostvars[_vnc_node] else 'not checked in this run' }}
+      {%- set _checked = [] -%}
+      {%- for _node in groups['all'] | default([]) if hostvars[_node]['vnc_verified_rfb_port'] is defined -%}
+      {%- set _ = _checked.append('vnc://' ~ (hostvars[_node]['ansible_host'] | default(_node)) ~ ':' ~ hostvars[_node]['vnc_verified_rfb_port']) -%}
+      {%- endfor -%}
+      {{ _checked | join(', ') or 'not checked in this run' }}
 
   tasks:
     - name: Calculate deployment duration

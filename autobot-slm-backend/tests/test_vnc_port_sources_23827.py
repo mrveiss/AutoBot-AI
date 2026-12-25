@@ -43,15 +43,16 @@ def test_the_old_read_is_seen() -> None:
 
 def _vnc_access(**variables: Any) -> str:
     (play,) = [p["vars"] for p in _load("playbooks/deploy-full.yml") if "_vnc_access" in p.get("vars", {})]
-    return _render(play["_vnc_access"], _vnc_node=_render(play["_vnc_node"], **variables), **variables).strip()
+    return _render(play["_vnc_access"], **variables).strip()
 
 
 def test_the_summary_names_the_node_that_serves_the_desktop() -> None:
-    verified = {"desk": {"ansible_host": "desk.invalid", "vnc_verified_rfb_port": 5907}}
-    assert _vnc_access(groups={"vnc_nodes": ["desk"]}, hostvars=verified) == "vnc://desk.invalid:5907"
+    """By the port its check recorded, so a desktop declared with the role and not in ``vnc_nodes`` counts too."""
+    hosts = {"web": {}, "desk": {"ansible_host": "desk.invalid", "vnc_verified_rfb_port": 5907}}
+    assert _vnc_access(groups={"all": list(hosts)}, hostvars=hosts) == "vnc://desk.invalid:5907"
 
 
-@pytest.mark.parametrize("groups", [{}, {"vnc_nodes": []}, {"vnc_nodes": ["desk"]}])
+@pytest.mark.parametrize("groups", [{}, {"all": []}, {"all": ["desk"]}])
 def test_the_summary_does_not_fail_without_a_checked_desktop(groups: dict[str, list[str]]) -> None:
     assert _vnc_access(groups=groups, hostvars={"desk": {}}) == "not checked in this run"
 
@@ -59,19 +60,37 @@ def test_the_summary_does_not_fail_without_a_checked_desktop(groups: dict[str, l
 def test_the_health_check_tests_vnc_only_where_the_role_is_active() -> None:
     (play,) = [p for p in _load("playbooks/health-check.yml") if "is_vnc" in p.get("vars", {})]
     assert "role_vnc_active" in play["vars"]["is_vnc"]
-    include = {"name": "vnc", "tasks_from": "verify"}
-    ports = [t for t in play["tasks"] if include.items() <= t.get("ansible.builtin.include_role", {}).items()]
-    service = [t for t in play["tasks"] if t.get("register") == "vnc_service_status"]
-    assert [t["when"] for t in ports + service] == ["is_vnc | bool"] * 2
+    included = {t["ansible.builtin.include_role"]["tasks_from"]: t["when"] for t in _vnc_includes(play)}
+    assert included == {"service": "is_vnc | bool", "verify": "is_vnc | bool"}
 
 
-def test_the_playbooks_name_the_service_the_role_installs() -> None:
-    installed = _load("roles/vnc/defaults/main.yml")["vnc_service_name"]
+def _vnc_includes(play: dict[str, Any]) -> list[dict[str, Any]]:
+    return [t for t in play.get("tasks", []) if t.get("ansible.builtin.include_role", {}).get("name") == "vnc"]
+
+
+def test_the_full_deployment_installs_the_desktop_before_it_checks_it() -> None:
+    plays = _load("playbooks/deploy-full.yml")
+    (install,) = [i for i, play in enumerate(plays) if _vnc_includes(play)]
+    (check,) = [i for i, play in enumerate(plays) if play.get("import_playbook") == "health-check.yml"]
+    assert install < check
+    steps = [t["ansible.builtin.include_role"].get("tasks_from", "main") for t in _vnc_includes(plays[install])]
+    assert steps == ["main", "firewall"]
+
+
+def test_no_playbook_names_the_vnc_service_itself() -> None:
+    """An inventory may rename the unit, and only the role knows the name."""
+    stated = re.compile(r"name[:=] ?[\w-]*vnc-server\b")
     files = [_ANSIBLE / "deploy.sh", *(_ANSIBLE / "playbooks").glob("*.yml")]
-    found = {
-        name for p in files for name in re.findall(r"name[:=] ?([\w-]*vnc-server)\b", p.read_text(encoding="utf-8"))
-    }
-    assert found == {installed}
+    assert [p.name for p in files if stated.search(p.read_text(encoding="utf-8"))] == []
+    assert stated.search("        name: vnc-server") and stated.search('-a "name=autobot-vnc-server state=started"')
+    installed = _load("roles/vnc/defaults/main.yml")["vnc_service_name"]
+    fallback = re.findall(r"vnc_service_name \| default\('([\w-]+)'\)", files[0].read_text(encoding="utf-8"))
+    assert fallback == [installed] * 2
+
+
+def test_the_browser_desktop_listens_on_the_port_its_firewall_rule_opens() -> None:
+    unit = (_ANSIBLE / "roles/browser/templates/vnc.service.j2").read_text(encoding="utf-8")
+    assert "-rfbport {{ vnc_rfb_port }} " in unit
 
 
 @pytest.mark.parametrize("display", [":1", ":3", 1])
