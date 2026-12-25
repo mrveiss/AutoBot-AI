@@ -137,6 +137,16 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 **Boundary:** a token with the `code` scope vs. the code graph, which is stored per source (#21010): `source_id` is required on every `code.*` call. Tokens record no minting principal (#22437), so there is no call-time owner re-check.
 **Invariant:** `code.*` authorizes as an ownerless principal: only sources readable without an owner identity are served: unowned and public ones. An owned source that is private or shared is refused, because the ownerless principal maps to a sentinel id (`shared.py` `caller_owner_id`) that `source_storage.py` `_is_visible` admits to a shared source only if it is in `shared_with`, which it never is.
 
+## 8. Untrusted content into the model
+
+**Boundary:** MCP results, tool output, web pages and RAG documents vs. the model, gated by
+[`content_firewall.py`](../../autobot-backend/security/content_firewall.py).
+**Invariant (#23706):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked
+and escalated are withheld; quarantined is cleaned, rated again, and withheld if still flagged.
+Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
+**Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
+base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
+
 ## Cross-cutting
 
 - **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
