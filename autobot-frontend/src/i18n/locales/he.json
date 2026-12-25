@@ -2021,7 +2021,6 @@
       "collectionsFailed": "לא ניתן היה לטעון את האוספים.",
       "added": "נוסף למאגר הידע: {indexed} חדשים, {duplicate} כבר היו שם.",
       "alreadyStored": "ההקלטה כבר נמצאת במאגר הידע.",
-      "addedNoCollection": "נוסף למאגר הידע, ללא אוסף.",
       "partialFailed": "רק חלק נוסף: {failed} מתוך {segments} מקטעים נכשלו.",
       "allFailed": "לא ניתן היה להוסיף דבר למאגר הידע.",
       "handoverFailed": "התמלול מוכן, אך ההוספה למאגר הידע נכשלה."

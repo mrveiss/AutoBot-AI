@@ -102,9 +102,10 @@ describe('KbPushButton: what each push answer says (#22861)', () => {
     expect(lines).toEqual(['Only part was added: 1 of 3 segments failed.', KB.collectionNotJoined])
   })
 
-  it('partial without a chosen collection is not reported as a lost collection', async () => {
-    const lines = await pushInto('none', outcome({ status: 'partial', collection: { added: 0, already_present: 0, missing: 3 } }))
-    expect(lines).toEqual([KB.addedNoCollection])
+  it('sends no collection id when none is chosen, and reports a plain success', async () => {
+    const lines = await pushInto('', outcome({}))
+    expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, undefined)
+    expect(lines).toEqual(['Added to the knowledge base: 2 new, 1 already there.'])
   })
 
   it('failed says nothing was added', async () => {
@@ -121,7 +122,7 @@ describe('KbPushButton: what each push answer says (#22861)', () => {
     expect(wrapper.find('.kb-add-failed').text()).toContain(KB.handoverFailed)
     await wrapper.find('.kb-retry').trigger('click')
     await flushPromises()
-    expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, 'none')
+    expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, undefined)
     expect(wrapper.emitted('pushed')).toHaveLength(1)
   })
 })

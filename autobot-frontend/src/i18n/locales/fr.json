@@ -5522,7 +5522,6 @@
       "collectionsFailed": "Impossible de charger les collections.",
       "added": "Ajouté à la base de connaissances : {indexed} nouveaux, {duplicate} déjà présents.",
       "alreadyStored": "Cet enregistrement est déjà dans la base de connaissances.",
-      "addedNoCollection": "Ajouté à la base de connaissances, sans collection.",
       "partialFailed": "Ajout partiel : {failed} segments sur {segments} ont échoué.",
       "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
       "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué."

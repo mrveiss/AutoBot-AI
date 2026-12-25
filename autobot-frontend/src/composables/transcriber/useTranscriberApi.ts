@@ -251,8 +251,9 @@ export function useTranscriberApi() {
     //
     // Note the ratchet's detector is a regex over raw file text, so writing the
     // call-site form in a comment counts as one. Do not name it here.
-    kbPush: (recordingId: number, collectionId: string): Promise<KbPushResult> =>
-      api.post(`${base}/recordings/${recordingId}/kb/push`, { collection_id: collectionId }),
+    // Without a collection id the transcript joins none.
+    kbPush: (recordingId: number, collectionId?: string): Promise<KbPushResult> =>
+      api.post(`${base}/recordings/${recordingId}/kb/push`, collectionId ? { collection_id: collectionId } : {}),
     kbStatus: (recordingId: number) =>
       api.get<KbPushStatus>(`${base}/recordings/${recordingId}/kb/status`),
 

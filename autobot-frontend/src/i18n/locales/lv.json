@@ -4857,7 +4857,6 @@
       "collectionsFailed": "Kolekcijas neizdevās ielādēt.",
       "added": "Pievienots zināšanu bāzei: {indexed} jauni, {duplicate} jau bija.",
       "alreadyStored": "Šis ieraksts jau ir zināšanu bāzē.",
-      "addedNoCollection": "Pievienots zināšanu bāzei, nevienā kolekcijā neievietojot.",
       "partialFailed": "Pievienota tikai daļa: neizdevās {failed} no {segments} segmentiem.",
       "allFailed": "Zināšanu bāzei neko neizdevās pievienot.",
       "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei."

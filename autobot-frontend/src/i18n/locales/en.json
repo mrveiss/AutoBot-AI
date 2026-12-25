@@ -11401,7 +11401,6 @@
       "collectionsFailed": "The collections could not be loaded.",
       "added": "Added to the knowledge base: {indexed} new, {duplicate} already there.",
       "alreadyStored": "This recording is already in the knowledge base.",
-      "addedNoCollection": "Added to the knowledge base, not to any collection.",
       "partialFailed": "Only part was added: {failed} of {segments} segments failed.",
       "allFailed": "Nothing could be added to the knowledge base.",
       "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed."

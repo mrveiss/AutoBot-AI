@@ -233,7 +233,8 @@ class AiAskRequest(BaseModel):
 
 
 class KbPushRequest(BaseModel):
-    collection_id: str = Field(min_length=1, max_length=200)
+    #: The collection to join; left out, the transcript joins none.
+    collection_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class KbCollectionOutcome(BaseModel):

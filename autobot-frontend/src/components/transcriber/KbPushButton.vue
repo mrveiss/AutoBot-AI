@@ -10,9 +10,6 @@ import { useTranscriberApi, type KbPushResult } from '@/composables/transcriber/
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 
-/** The push requires an id, and every real one is a UUID: this one joins no collection. */
-const NO_COLLECTION = 'none'
-
 const logger = createLogger('KbPushButton')
 const { t } = useI18n()
 const props = defineProps<{
@@ -28,7 +25,7 @@ const { collections, failed: collectionsFailed, load } = useKbCollections()
 
 const pushing = ref(false)
 const showForm = ref(false)
-const collectionId = ref(NO_COLLECTION)
+const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
 
@@ -47,9 +44,7 @@ const messages = computed(() => {
   const list = []
   if (failed) list.push({ bad: true, text: t('transcriber.kbPush.partialFailed', { failed, segments }) })
   const joined = collection.added + collection.already_present
-  if (collectionId.value === NO_COLLECTION) {
-    if (!failed) list.push({ bad: false, text: t('transcriber.kbPush.addedNoCollection') })
-  } else if (!joined || collection.missing) {
+  if (collectionId.value && (!joined || collection.missing)) {
     list.push({ bad: true, text: t('transcriber.kbPush.collectionNotJoined') })
   }
   return list
@@ -64,7 +59,7 @@ async function push() {
   pushFailed.value = false
   result.value = null
   try {
-    result.value = await api.kbPush(props.recordingId, collectionId.value)
+    result.value = await api.kbPush(props.recordingId, collectionId.value || undefined)
     await refresh()
     if (result.value?.status === 'ok') showForm.value = false
     emit('pushed')
@@ -107,7 +102,7 @@ onMounted(() => {
       <label v-if="collections.length" class="flex items-center gap-2 text-sm">
         {{ t('transcriber.kbPush.collection') }}
         <select v-model="collectionId" class="rounded border border-autobot-border bg-autobot-bg-card p-1">
-          <option :value="NO_COLLECTION">{{ t('transcriber.kbPush.noCollection') }}</option>
+          <option value="">{{ t('transcriber.kbPush.noCollection') }}</option>
           <option v-for="item in collections" :key="item.id" :value="item.id">{{ item.name }}</option>
         </select>
       </label>

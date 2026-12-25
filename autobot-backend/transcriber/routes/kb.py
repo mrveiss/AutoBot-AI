@@ -68,14 +68,15 @@ async def kb_push(
     if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
         raise HTTPException(400, missing_transcript_detail(rec))
     caller = caller_id_of(request)
+    collection_id = body.collection_id or ""  # "" is how "no collection" is passed on and stored
     if "kb" in (handover_of(rec) or {}):  # its own entry, with its title, category and tags (#23731)
-        return await _push_handed_over(db, rec, body.collection_id, caller)
+        return await _push_handed_over(db, rec, collection_id, caller)
     segments = await build_segment_list(recording_id, db)
     result = await push_to_kb(
         recording_id=recording_id,
         recording_filename=rec["filename"],
         segments=segments,
-        collection_id=body.collection_id,
+        collection_id=collection_id,
         pushed_by=caller,
     )
     # A row here is what /kb/status reports as "pushed", so it is written only once
@@ -85,9 +86,9 @@ async def kb_push(
     # a method that does not exist, was every push it could ever have made (#17022).
     landed = result["indexed"] + result["duplicate"]
     if landed:
-        await db.create_kb_push(recording_id, body.collection_id, caller)
+        await db.create_kb_push(recording_id, collection_id, caller)
     return {
-        "status": _push_outcome(result, body.collection_id),
+        "status": _push_outcome(result, collection_id),
         "segments": result["segments"],
         "indexed": result["indexed"],
         "duplicate": result["duplicate"],
@@ -107,6 +108,6 @@ async def kb_status(recording_id: int, request: Request, db: Database = Depends(
     return KbPushStatus(
         pushed=True,
         pushed_at=push["pushed_at"],
-        kb_collection_id=push["kb_collection_id"],
+        kb_collection_id=push["kb_collection_id"] or None,
         pushed_by=push["pushed_by"],
     )

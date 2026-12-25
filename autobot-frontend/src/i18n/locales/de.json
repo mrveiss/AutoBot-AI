@@ -6021,7 +6021,6 @@
       "collectionsFailed": "Die Sammlungen konnten nicht geladen werden.",
       "added": "Zur Wissensdatenbank hinzugefügt: {indexed} neu, {duplicate} bereits vorhanden.",
       "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
-      "addedNoCollection": "Zur Wissensdatenbank hinzugefügt, ohne Sammlung.",
       "partialFailed": "Nur ein Teil wurde hinzugefügt: {failed} von {segments} Segmenten sind fehlgeschlagen.",
       "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
       "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden."

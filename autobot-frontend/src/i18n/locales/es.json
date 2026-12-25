@@ -6029,7 +6029,6 @@
       "collectionsFailed": "No se pudieron cargar las colecciones.",
       "added": "Añadido a la base de conocimiento: {indexed} nuevos, {duplicate} ya existentes.",
       "alreadyStored": "Esta grabación ya está en la base de conocimiento.",
-      "addedNoCollection": "Añadido a la base de conocimiento, sin ninguna colección.",
       "partialFailed": "Solo se añadió una parte: fallaron {failed} de {segments} segmentos.",
       "allFailed": "No se pudo añadir nada a la base de conocimiento.",
       "handoverFailed": "La transcripción está lista, pero no se pudo añadir a la base de conocimiento."
