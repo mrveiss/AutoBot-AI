@@ -10,13 +10,14 @@ migrations:
 
 * no ``session.delete`` / ``session.merge`` of a protected row, no collection removal from one;
 * no bulk ``delete()`` / ``update()`` (also ``Model.__table__``, ``query(Model)``, upsert) on a
-  protected model, except ``update()`` in the transition module;
+  protected model (nor ``bulk_update_mappings``), except ``update()`` in the transition module;
 * no raw SQL ``DELETE`` / ``UPDATE`` / ``TRUNCATE`` naming a protected table;
-* no attribute write on a protected row outside the transition module, except the sites recorded
-  in :data:`RECORDED_WRITES`.
+* no attribute write (also ``setattr``, ``flag_modified``) on a protected row outside the transition
+  module, except as often as :data:`RECORDED_WRITES` records for that function.
 
 ``TaskApprovalLink`` is not protected: unlinking a task deletes the link, not the approval.
-A target whose model cannot be resolved is reported, never passed (:data:`REVIEWED_UNRESOLVED`).
+A ``delete``, bulk statement or interpolated SQL whose target cannot be resolved is reported, not
+passed (:data:`REVIEWED_UNRESOLVED`). Attribute writes are NOT covered by that promise; see below.
 
 WHAT THIS CANNOT SEE
 --------------------
@@ -25,8 +26,9 @@ WHAT THIS CANNOT SEE
 * A ``session.delete`` of such a row in a module that never names a protected model, when the
   variable's name does not say "approval".
 * A session reached through a receiver not named ``*session*``, ``db``, ``sess`` or ``s``.
-* A statement built by reflection (``getattr``), a table object looked up by name, SQL whose verb
-  is assembled from parts, and database-side effects (cascades, triggers, hand-run SQL).
+* ``bulk_save_objects``, a statement built by reflection (``getattr``) or on a table object held in a
+  variable other than through ``update()`` / ``delete()``, SQL whose verb is assembled from parts,
+  and database-side effects (cascades, triggers, hand-run SQL).
 * Code outside ``autobot-backend`` and ``autobot_shared``.
 """
 
@@ -35,6 +37,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Callable
 
@@ -50,36 +53,35 @@ _ROOTS = ("autobot-backend", "autobot_shared")
 TRANSITION_MODULE = "autobot-backend/services/approval_lifecycle.py"
 PROTECTED = frozenset({"Approval", "ApprovalComment", "LLCApproval"})
 _COLUMNS = frozenset(
-    "approval_id approval_type author author_type body company_id context decided_at decided_by_agent_id "
-    "decided_by_user description expires_at owner_user payload payload_hash requested_by_agent "
+    "approval_id approval_type author author_type body company_id context created_at decided_at "
+    "decided_by_agent_id decided_by_user description expires_at id owner_user payload payload_hash "
+    "requested_by_agent updated_at "
     "requested_by_agent_id resume_ref risk_tier source status title type workflow_id workflow_step".split()
 )
 
-#: Attribute writes that exist today, ``(module, function, column)``. Each changes a row's content, not who
-#: decided it: a pending proposal's preview or plan being refreshed, and the outcome of an executed cleanup
-#: written back to its approval. Whether they may stay is an owner decision; the list only shrinks.
-RECORDED_WRITES = frozenset(
-    {
-        ("autobot-backend/llc/scheduler/workspace_lease_sweep.py", "_execute_approved", "context"),
-        ("autobot-backend/services/kb_wipe_action.py", "refresh_pending_plan", "context"),
-        ("autobot-backend/services/project_backfill_proposal.py", "propose_project_backfill", "context"),
-        ("autobot-backend/services/project_backfill_proposal.py", "propose_project_backfill", "description"),
-    }
-)
+#: Attribute writes that exist today, ``(module, function, column): how many``. Each changes a row's content, not
+#: who decided it: a pending proposal's preview or plan being refreshed, and the outcome of an executed cleanup
+#: written back to its approval. Whether they may stay is an owner decision; the counts only go down.
+RECORDED_WRITES = {
+    ("autobot-backend/llc/scheduler/workspace_lease_sweep.py", "_execute_approved", "context"): 1,
+    ("autobot-backend/services/kb_wipe_action.py", "refresh_pending_plan", "context"): 1,
+    ("autobot-backend/services/project_backfill_proposal.py", "propose_project_backfill", "context"): 1,
+    ("autobot-backend/services/project_backfill_proposal.py", "propose_project_backfill", "description"): 1,
+}
+
+_EXECUTOR = "autobot-backend/services/workflow_automation/executor.py"
 
 #: Sites the name "approval" catches that are not an approval row, or not a column of one.
-NOT_APPROVAL_ROWS = frozenset(
-    {
-        # SkillApproval, a table of its own
-        ("autobot-backend/api/skills_governance.py", "decide_approval", "status"),
-        # an in-memory workflow plan, never stored in an approval table
-        ("autobot-backend/services/workflow_automation/executor.py", "present_plan_for_approval", "status"),
-        ("autobot-backend/services/workflow_automation/executor.py", "wait_for_plan_approval", "status"),
-        ("autobot-backend/services/workflow_automation/executor.py", "handle_plan_approval_response", "status"),
-        # a private attribute that is never persisted (the verified decider)
-        ("autobot-backend/services/approval_execution.py", "set_verified_decider", "setattr"),
-    }
-)
+NOT_APPROVAL_ROWS = {
+    # SkillApproval, a table of its own
+    ("autobot-backend/api/skills_governance.py", "decide_approval", "status"): 1,
+    # an in-memory workflow plan, never stored in an approval table
+    (_EXECUTOR, "present_plan_for_approval", "status"): 1,
+    (_EXECUTOR, "wait_for_plan_approval", "status"): 1,
+    (_EXECUTOR, "handle_plan_approval_response", "status"): 3,
+    # a private attribute that is never persisted (the verified decider)
+    ("autobot-backend/services/approval_execution.py", "set_verified_decider", "setattr"): 1,
+}
 
 #: Targets whose model is chosen at run time, read and found not to reach an approval table.
 REVIEWED_UNRESOLVED = frozenset(
@@ -183,12 +185,24 @@ def _chain_classes(node: ast.AST, names: set[str], aliases: dict[str, str]) -> s
     found: set[str] = set()
     while isinstance(node, (ast.Call, ast.Attribute)):
         if isinstance(node, ast.Call):
-            if _dotted_tail(node.func) in names and node.args:
+            verb = _dotted_tail(node.func)
+            if aliases.get(verb, verb) in names and node.args:
                 found |= {_class_of(node.args[0], aliases)}
             node = node.func
         else:
             node = node.value
     return found - {None}
+
+
+def _flattened(targets: list[ast.AST]) -> list[ast.AST]:
+    """Assignment targets with tuple, list and starred forms opened up."""
+    found: list[ast.AST] = []
+    for target in targets:
+        if isinstance(target, (ast.Tuple, ast.List)):
+            found += _flattened(target.elts)
+        else:
+            found.append(target.value if isinstance(target, ast.Starred) else target)
+    return found
 
 
 def _label(verb: str, target: ast.AST) -> str:
@@ -213,7 +227,7 @@ class _Module:
         self._scope(tree, "<module>", dict)
 
     def _scope(self, scope: ast.AST, name: str, outer: Callable[[], dict]) -> None:
-        nodes = list(owned_nodes(scope))
+        nodes = list(owned_nodes(scope, enter=(ast.Lambda,)))
         # built on first use: almost no scope reaches anything that needs a model resolved
         env = functools.lru_cache(maxsize=1)(lambda: _environment(nodes, outer(), self.aliases))
         docstring = scope.body[0].value if ast.get_docstring(scope) is not None else None
@@ -258,6 +272,11 @@ class _Module:
         elif tail in {"remove", "clear", "pop"} and _dotted_tail(on) == "comments":
             if _resolve(getattr(on, "value", None), env(), self.aliases) & PROTECTED:
                 self._add("delete", function, ast.unparse(func))
+        elif tail == "bulk_update_mappings" and first is not None and _class_of(first, self.aliases) in PROTECTED:
+            self._add("bulk", function, tail)
+        elif tail == "flag_modified" and first is not None:
+            if self._is_row(first, env):
+                self._add("write", function, tail)
         elif tail == "setattr" and len(call.args) == 3 and self._is_column(call.args[1]):
             if self._is_row(first, env):
                 self._add("write", function, "setattr")
@@ -267,14 +286,14 @@ class _Module:
         return not isinstance(name, ast.Constant) or name.value in _COLUMNS
 
     def _is_row(self, node: ast.AST, env: Callable[[], dict]) -> bool:
-        if not isinstance(node, ast.Name):
+        if not isinstance(node, (ast.Name, ast.Attribute)):
             return False
-        models = env().get(node.id, set())
-        return bool(models & PROTECTED) or (not models and "approval" in node.id.lower())
+        models = _resolve(node, env(), self.aliases)
+        return bool(models & PROTECTED) or (not models and "approval" in _dotted_tail(node).lower())
 
     def _write(self, node: ast.AST, function: str, env: Callable[[], dict]) -> None:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
+        for target in _flattened(targets):
             if isinstance(target, ast.Attribute) and target.attr in _COLUMNS | {"comments"}:
                 if self._is_row(target.value, env) and self.rel != TRANSITION_MODULE:
                     self._add("write", function, target.attr)
@@ -361,10 +380,10 @@ def test_no_code_deletes_or_rewrites_an_approval_row() -> None:
 
 
 def test_attribute_writes_outside_the_transition_module_are_the_recorded_ones() -> None:
-    found = {(rel, function, detail) for _, rel, function, detail in _of("write")}
-    listed = RECORDED_WRITES | NOT_APPROVAL_ROWS
+    found = Counter((rel, function, detail) for _, rel, function, detail in _of("write"))
+    listed = Counter(RECORDED_WRITES | NOT_APPROVAL_ROWS)
     assert not found - listed, f"#17043: new write to an approval row: {sorted(found - listed)}"
-    assert not listed - found, f"remove from RECORDED_WRITES / NOT_APPROVAL_ROWS: {sorted(listed - found)}"
+    assert not listed - found, f"lower or remove in RECORDED_WRITES / NOT_APPROVAL_ROWS: {sorted(listed - found)}"
 
 
 def test_every_unresolved_target_has_been_read() -> None:
@@ -403,6 +422,18 @@ def test_planted_violations_are_found() -> None:
     assert _planted("await session.execute(text('update approval_comments set body = :b'))") == {"sql"}
     assert _planted("approval.status = 'approved'") == {"write"}
     assert _planted("approval.comments.clear()") == {"delete"}
+    assert _planted("self.approval.status = 'approved'") == {"write"}
+    assert _planted("approval.status, key = 'approved', 1") == {"write"}
+    assert _planted("approval.id = key") == {"write"}
+    assert _planted("approval.updated_at = key") == {"write"}
+    assert _planted("flag_modified(approval, 'context')") == {"write"}
+    assert _planted("run(lambda: session.delete(approval))") == {"delete"}
+    assert _planted("await session.run_sync(lambda s: s.bulk_update_mappings(Approval, key))") == {"bulk"}
+
+
+def test_two_writes_in_one_function_count_twice() -> None:
+    source = _HEAD + "async def f(approval: Approval):\n    approval.context = 1\n    approval.context = 2\n"
+    assert len(findings("autobot-backend/services/x.py", source)) == 2
 
 
 def test_an_unresolved_target_is_reported_not_passed() -> None:
