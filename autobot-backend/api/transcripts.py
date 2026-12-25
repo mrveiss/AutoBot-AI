@@ -42,6 +42,7 @@ from services.llm_fallback_chain import ProviderNotAllowed, only_external
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
 from transcriber.ai.context import (
+    SELECTED_MODEL_UNAVAILABLE,
     Transcript,
     analyse_parts,
     chosen_llm_provider,
@@ -162,7 +163,8 @@ async def _stream_analysis(
     except ChatBudgetExceeded as exc:
         yield f"\n\n[ERROR: {exc.message}]"  # the refusal text is written for the user (#16845)
     except ProviderNotAllowed as exc:
-        yield f"\n\n[ERROR: {exc}]"
+        logger.warning("Analysis refused: %s", exc)
+        yield f"\n\n[ERROR: {SELECTED_MODEL_UNAVAILABLE}]"
     except Exception as e:
         # Security: Log full error but only send generic message to client
         logger.error("Analysis streaming failed: %s", e, exc_info=True)

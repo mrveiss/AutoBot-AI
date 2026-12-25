@@ -47,11 +47,12 @@ async def issue_media_ticket(
     recording = await db.get_recording(recording_id)
     if not recording or not caller_can_access(recording, request):
         raise HTTPException(404, "Recording not found")
+    owned_id = int(recording["id"])  # the stored row's own id, not the request's text, names the cookie
     lifetime = media_ticket.lifetime_seconds()
     https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     response.set_cookie(
-        ticket_cookie(recording_id),
-        media_ticket.issue(caller_id_of(request), recording_id, is_admin=caller_is_admin(request)),
+        ticket_cookie(owned_id),
+        media_ticket.issue(caller_id_of(request), owned_id, is_admin=caller_is_admin(request)),
         max_age=lifetime,
         path=_cookie_path(request),
         httponly=True,

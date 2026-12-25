@@ -16,6 +16,8 @@ from services.chat_budget_gate import ChatBudgetExceeded
 from services.llm_fallback_chain import ProviderNotAllowed
 from transcriber.util import format_timestamp as _fmt_ts
 
+#: Shown when only a service nobody selected could answer; the exception's own text goes to the log.
+SELECTED_MODEL_UNAVAILABLE = "The selected language model is not reachable, and nothing was sent to another service."
 _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]+)?")
 
 
