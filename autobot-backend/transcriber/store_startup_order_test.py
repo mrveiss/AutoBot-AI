@@ -71,6 +71,7 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
     monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: store)
     monkeypatch.setattr(transfer, "apply_staged_store", lambda new: calls.append(new) or True)
     monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "_recopies", [])
     survivor = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(survivor, fcntl.LOCK_SH)  # a surviving worker holds the store open
     try:
@@ -80,6 +81,7 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
         os.close(store_startup._held_fd)
         monkeypatch.setattr(store_startup, "_held_fd", None)
         assert store_startup._apply_staged_relocation() is True and calls == [store], "contrast: first worker swaps"
+        assert [ok for ok, _text in store_startup._recopies] == [True], "the swap is noted for the approval"
     finally:
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)

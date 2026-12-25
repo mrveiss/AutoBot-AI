@@ -122,7 +122,7 @@ async def _open_store(app) -> None:
     logger.info("Transcriber DB initialized")
 
 
-#: ``(ok, text)`` of the copy taken again at this start, until it is recorded on its approval.
+#: ``(ok, text)`` of what this start did with a staged copy, until it is recorded on its approval.
 _recopies: list[tuple[bool, str]] = []
 
 
@@ -139,6 +139,24 @@ def _refresh_copy(store: Path) -> None:
     if outcome is not None:
         text = f"Copied the store again at startup: {outcome.files_copied} files, verified by hash."
         _recopies.append((True, text))
+
+
+def _apply_and_note(store: Path, apply_staged_store) -> bool:
+    """Apply the staged copy and note what came of it, for the approval's comment and audit row (#23526)."""
+    from services.transcriber_store_transfer import is_staged
+
+    staged = is_staged(store)
+    try:
+        applied = apply_staged_store(store)
+    except Exception as exc:
+        _recopies.append((False, f"Putting the staged store in place at startup failed: {type(exc).__name__}"))
+        raise
+    if applied:
+        _recopies.append((True, "The staged copy was put in place at startup. The old store is untouched."))
+    elif staged:
+        text = "The staged copy was NOT put in place at startup: the new location was used after it was staged."
+        _recopies.append((False, text))
+    return applied
 
 
 async def _record_recopies() -> bool:
@@ -178,7 +196,7 @@ def _apply_staged_relocation() -> bool:
         return False  # another worker has the store open (a replacement worker): the swap waits for a full start
     try:
         _refresh_copy(store)
-        return apply_staged_store(store)
+        return _apply_and_note(store, apply_staged_store)
     finally:
         fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
 
