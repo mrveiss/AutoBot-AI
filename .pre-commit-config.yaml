@@ -666,6 +666,18 @@ repos:
         stages: [pre-commit]
         description: "Extensions/skills/plugins must import from autobot_shared/ or own package — not core internals (#7372)"
 
+  # AutoBot custom: #22290 backend layer imports and environment reads outside the config SSOT, as a
+  # shrink-only ratchet. The matrix is in the checker's docstring; a changed baseline sweeps the tree.
+  - repo: local
+    hooks:
+      - id: layer-boundaries
+        name: Backend layers import downwards; only the config SSOT reads the environment (#22290)
+        entry: tools/lint/check_layer_boundaries.py
+        language: python
+        files: ^(autobot-backend/.*\.py|autobot_shared/.*\.py|repo_tests/layer_boundaries_baseline\.txt)$
+        stages: [pre-commit]
+        description: "Fails on a new cross-layer import or os.environ/os.getenv read, and on a stale baseline row"
+
   # Python-specific checks
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.5.0
