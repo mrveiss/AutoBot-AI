@@ -78,6 +78,9 @@ class ApprovalGateService:
         The keyword-only record fields (#13421) are for server-side emitters; they are validated
         by ``record_fields`` and are deliberately not accepted from the HTTP create route.
         """
+        if company_id is not None and expires_at is not None:
+            # No sweep or decision path handles a scoped expiry, so the row would block its work for good.
+            raise ValueError("a company-scoped approval cannot carry expires_at yet")
         approval = await add_pending_approval(
             self.session,
             **({"id": approval_id} if approval_id else {}),
@@ -517,6 +520,8 @@ class ApprovalGateService:
     ) -> None:
         """Publish the notification: the approval on ``global``, its workflow identity on ``workflow:{id}``.
 
+        A company-scoped approval goes to ``company:{id}`` instead of ``global``: only its members may subscribe.
+
         ``global`` reaches every authenticated client, so it carries no workflow id (#17354); a subscriber that is
         entitled to a workflow reads those two fields from that workflow's own channel.
         """
@@ -524,7 +529,7 @@ class ApprovalGateService:
             from events.bus import PersistStrategy, publish_event
 
             await publish_event(
-                "global",
+                "global" if approval.company_id is None else f"company:{approval.company_id}",
                 event_type=event_type,
                 payload={
                     "approval_id": str(approval.id),
