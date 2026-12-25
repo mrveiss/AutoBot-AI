@@ -1188,18 +1188,8 @@ class RedisConnectionManager(PoolParamsMixin):
     def reset_async_pools(self) -> None:
         """Discard stale async pools and the pool builds in flight.
 
-        Must be called from synchronous code (before entering a new event loop)
-        whenever the previous event loop that owned the async pools has been
-        closed.  This happens in two scenarios:
-
-        1. Celery prefork: the parent process creates the singleton before
-           forking; after fork the child process inherits pools and builds that
-           reference the parent's (now-dead) event loop.
-
-        2. ``_run_async_in_loop`` callers: each call creates a fresh event loop,
-           runs a coroutine, then closes the loop.  Any async pool that was
-           created during that loop is now stale; the next call must start from
-           a clean slate.
+        Called once in each forked Celery worker (``worker_process_init``): the child inherits
+        the parent's pools and builds, and no loop of the child can use them.
 
         Sync pools are unaffected — they use a threading.Lock and are
         loop-independent.

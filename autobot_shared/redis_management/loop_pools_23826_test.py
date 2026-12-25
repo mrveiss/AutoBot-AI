@@ -158,6 +158,22 @@ def test_close_all_closes_the_pools_of_other_loops_at_the_same_time():
     assert sorted(closed) == ["first", "second"]
 
 
+def test_a_pool_that_fails_to_close_does_not_stop_the_others():
+    mgr = _private_manager()
+    broken = MagicMock(aclose=AsyncMock(side_effect=ConnectionError("gone")))
+    sound = MagicMock(aclose=AsyncMock())
+
+    async def _close():
+        mgr._async_pools.add(asyncio.get_running_loop(), "main", broken)
+        mgr._async_pools.add(asyncio.get_running_loop(), "cache", sound)
+        await mgr.close_all()
+
+    asyncio.run(_close())
+
+    broken.aclose.assert_awaited_once()
+    sound.aclose.assert_awaited_once()
+
+
 def test_close_all_has_closed_the_sync_pools_before_it_waits_for_an_async_one():
     mgr = _private_manager()
     sync_pool = MagicMock()
