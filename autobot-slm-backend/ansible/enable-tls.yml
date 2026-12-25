@@ -113,13 +113,13 @@
       block:
         - name: Read the frontend's nginx site
           ansible.builtin.slurp:
-            src: /etc/nginx/sites-available/autobot-frontend
+            src: /etc/nginx/sites-enabled/autobot-frontend
           register: frontend_site_before
           when: frontend_sites.results[0].stat.exists
 
         - name: Point the frontend's nginx site at the certificate and key
           ansible.builtin.replace:
-            path: /etc/nginx/sites-available/autobot-frontend
+            path: /etc/nginx/sites-enabled/autobot-frontend
             regexp: '^(\s*{{ item.directive }})\s+[^;]+;'
             replace: '\1 {{ item.file }};'
           loop:
@@ -137,8 +137,9 @@
         - name: Put the frontend's nginx site back
           ansible.builtin.copy:
             content: "{{ frontend_site_before.content | b64decode }}"
-            dest: /etc/nginx/sites-available/autobot-frontend
+            dest: /etc/nginx/sites-enabled/autobot-frontend
             mode: "0644"
+            follow: true  # the enabled site is a link to the one in sites-available
           when: frontend_site_before.content is defined
 
         - name: Stop, nginx did not accept the change
