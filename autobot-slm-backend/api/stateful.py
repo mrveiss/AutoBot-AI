@@ -650,9 +650,7 @@ def _build_redis_checks_from_result(returncode: int, stdout: bytes, stderr: byte
 
 async def _verify_redis(host: str) -> dict:
     """Verify Redis data integrity."""
-    checks = []
-    details = {}
-    is_healthy = True
+    checks, details = [], {}
 
     try:
         returncode, stdout, stderr = await _run_redis_ssh_check(host)
@@ -676,8 +674,4 @@ async def _verify_redis(host: str) -> dict:
             }
         )
 
-    return {
-        "is_healthy": is_healthy,
-        "checks": checks,
-        "details": details,
-    }
+    return {"is_healthy": is_healthy, "checks": checks, "details": details}

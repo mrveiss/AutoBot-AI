@@ -98,16 +98,14 @@ async def get_redis_status() -> dict:
 async def _fetch_redis_info() -> tuple[int | None, int | None, int | None, int | None]:
     """Fetch uptime/memory/clients with redis-cli; return Nones on any failure."""
     try:
-        auth = redis_cli_auth()
+        argv, env = redis_cli_auth().local("INFO", "server", "memory", "clients")
         proc = await asyncio.create_subprocess_exec(
-            "/bin/sh",
-            "-c",
-            auth.remote("INFO server memory clients"),
-            stdin=asyncio.subprocess.PIPE,
+            *argv,
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        raw_out, _ = await communicate_or_kill(proc, timeout=5.0, input=auth.stdin)
+        raw_out, _ = await communicate_or_kill(proc, timeout=5.0)
     except Exception:
         return None, None, None, None
 

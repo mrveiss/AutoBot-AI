@@ -539,6 +539,18 @@ class MTLSMigration:
                 # rollback restored a file the migration never wrote.
                 config_path = REDIS_STACK_CONFIG_PATH
 
+                # #23851: the sed below edits one exact port line. A missing line (Redis then opens 6379) or
+                # another port would leave the plain port open, so stop before anything is changed.
+                ports = f"port (0|{_PLAIN_PORT})"
+                found = await conn.run(
+                    f"sudo grep -qxE '{ports}' {config_path}"
+                    f" && ! sudo grep -E '^port ' {config_path} | grep -qvxE '{ports}'"
+                )
+                if found.returncode != 0:
+                    # Not an exception: the handler below would roll back a cutover that never began.
+                    logger.error(f"ABORT: {config_path} does not set the configured plain port {_PLAIN_PORT}")
+                    return False
+
                 await conn.run(
                     f"sudo cp {config_path} {config_path}.pre-mtls-final",
                     check=True,

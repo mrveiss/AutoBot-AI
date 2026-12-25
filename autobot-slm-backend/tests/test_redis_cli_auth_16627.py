@@ -78,6 +78,19 @@ def test_an_explicit_value_wins_and_an_explicit_empty_one_means_no_auth(canonica
     assert _mod.redis_cli_auth("").stdin is None
 
 
+def test_a_local_command_names_the_port_and_keeps_the_credential_out_of_its_argv(canonical, monkeypatch):
+    """#23851: the SLM host's own status check, without a shell between the service and redis-cli."""
+    monkeypatch.delenv("REDISCLI_AUTH", raising=False)
+    canonical(_SAMPLE, "ops user")
+    argv, env = _mod.redis_cli_auth().local("INFO", "server")
+    assert argv == ["/usr/bin/redis-cli", "-p", str(_PORT), "--user", "ops user", "INFO", "server"]
+    assert env["REDISCLI_AUTH"] == _SAMPLE
+    canonical(None)
+    argv, env = _mod.redis_cli_auth().local("PING")
+    assert argv == ["/usr/bin/redis-cli", "-p", str(_PORT), "PING"]
+    assert "REDISCLI_AUTH" not in env
+
+
 # --- replication and backup no longer grep a config file or put it in argv -----------
 
 _CALLERS = ["services/replication.py", "services/backup.py", "api/stateful.py", "api/redis_service.py"]

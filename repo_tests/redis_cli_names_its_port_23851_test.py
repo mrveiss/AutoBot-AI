@@ -4,10 +4,10 @@
 # Author: mrveiss
 """A ``redis-cli`` command names its port; without ``-p`` it asks 6379 whatever the server listens on (#23851).
 
-The scan reads one line at a time, so a command split over several lines or built from separate list
-items is not seen. The Ansible tree has its own check
-(``autobot-slm-backend/tests/test_redis_port_one_home_23838.py``). Test files, prose and the CI
-workflows, whose Redis containers always listen on 6379, are out of scope.
+Not seen: a command split over several lines, built from separate list items, or starting with a word
+that ``_COMMAND`` does not list; and files with another suffix than ``_SUFFIXES``. Out of scope: test
+files, prose, the Ansible tree (#23838 checks it) and the CI workflows, whose Redis containers always
+listen on 6379.
 """
 
 from __future__ import annotations
@@ -29,9 +29,10 @@ _OUT_OF_SCOPE = re.compile(
 )
 
 #: ``redis-cli`` followed by something it would run or an option, not by prose about the program.
-_COMMAND = re.compile(
-    r"redis-cli(?= +(?:-|\{|\$|(?:ping|info|shutdown|monitor|flush\w+|config|dbsize|save|bgsave)\b))", re.I
+_VERBS = (
+    "ping|info|shutdown|monitor|flush\\w+|config|dbsize|save|bgsave|keys|scan|get|set|del|acl|memory|slowlog|client"
 )
+_COMMAND = re.compile(rf"""redis-cli(?= +(?:-|\{{|"?\$|(?:{_VERBS})\b))""", re.I)
 _PORT = re.compile(r"\s-p\s*\S")
 
 #: The database stack in ``autobot-database/templates`` ships its own ``redis.conf``, which sets this port.
@@ -62,11 +63,13 @@ def portless(text: str) -> list[str]:
     """Lines with a ``redis-cli`` command that names no port; a container's own client is not one."""
     found = []
     for line in text.splitlines():
-        if line.lstrip().startswith(("#", "//")) or "docker exec" in line:
+        if line.lstrip().startswith(("#", "//")):
             continue
-        commands = _COMMAND.split(line)[1:]
-        if any(not _PORT.search(re.split(r"&&|\|\||[;|]", command)[0]) for command in commands):
-            found.append(line.strip())
+        for command in re.split(r"&&|\|\||[;|]", line):
+            match = _COMMAND.search(command)
+            if match and "docker exec" not in command and not _PORT.search(command[match.end() :]):
+                found.append(line.strip())
+                break
     return found
 
 
@@ -97,6 +100,8 @@ def test_the_exempt_stack_still_sets_the_default_port() -> None:
         "redis-cli -n 2 FLUSHDB",
         "redis-cli -p 1 PING && redis-cli DBSIZE",
         "redis-cli PING | grep -p x",
+        'redis-cli "$@"',
+        "docker exec c redis-cli ping && redis-cli ping",
     ],
 )
 def test_a_command_without_a_port_is_seen(command: str) -> None:
