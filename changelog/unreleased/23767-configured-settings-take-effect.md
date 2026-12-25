@@ -1,0 +1,6 @@
+---
+type: fix
+scope: config
+issue: 23767
+---
+Settings in `config.yaml` and `settings.json` that the backend looked up by a dotted name, such as `orchestrator.max_parallel_tasks` or `backend.streaming`, now take effect. Before, the backend ignored them and used a built-in default, so check your own files for values you set and never saw applied. This includes `memory.chromadb.path` and `memory.chromadb.collection_name`; the `AUTOBOT_CHROMADB_PATH`, `AUTOBOT_CHROMADB_COLLECTION` and `AUTOBOT_HNSW_*` variables override the files. If the configured path or name would leave existing knowledge base vectors behind, the knowledge base does not start and the log gives the reason. Nothing is deleted. To start it again, set the path back to `data/chromadb` or the name back to `autobot_memory`, and check that the matching variable is not set. To use another name, migrate the index to it first; to use another path, move the collections there first, because a copy is not enough. A knowledge base wipe is refused in the same cases, and after a change to these settings until the backend restarts. The backend no longer accepts the `X-User-Role` header as a login, not even with `development.debug` on; scripts that sent it need a login token.

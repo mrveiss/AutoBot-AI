@@ -222,7 +222,7 @@ class NPUSemanticSearch:
                 "NPU Worker configuration missing: AUTOBOT_NPU_WORKER_HOST and "
                 "AUTOBOT_NPU_WORKER_PORT environment variables must be set"
             )
-        self.npu_worker_url = cfg.get("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
+        self.npu_worker_url = cfg.get_nested("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
 
         # ChromaDB multi-modal collections
         self.chroma_client = None
@@ -238,7 +238,7 @@ class NPUSemanticSearch:
 
         # Issue #387: GPU-accelerated hybrid vector search
         self.hybrid_search: HybridVectorSearch | None = None
-        self.use_gpu_search = cfg.get("vector_search.use_gpu", True)
+        self.use_gpu_search = cfg.get_nested("vector_search.use_gpu", True)
 
         # Issue #8159: L1/L2 embedding cache hit counters (per-worker, reset on restart)
         self._l1_hits: int = 0
