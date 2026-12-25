@@ -45,6 +45,7 @@ from initialization import (
     load_optional_routers,
     register_root_endpoints,
 )
+from initialization.config_file_handlers import register_config_file_handlers
 from initialization.credential_handlers import register_credential_handlers
 from initialization.integrity_handlers import register_integrity_handlers
 from initialization.memory_graph_handlers import register_memory_graph_handlers
@@ -71,6 +72,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     # flattened into a 500 (#15775).
     register_integrity_handlers(app)
     register_registry_handlers(app)
+    register_config_file_handlers(app)  # a refused config write names its file (#23738)
     register_credential_handlers(app)
     register_memory_graph_handlers(app)
     register_session_lease_handlers(app)  # a busy chat session is a 409 on every route (#20862)

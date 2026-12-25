@@ -8,10 +8,14 @@ LLM and model configuration management.
 """
 
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
+from copy import deepcopy
 from typing import Any, Dict, Tuple
 
+from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
+from config.loader import require_loadable
+from config.sync_ops import reload_if_repaired, restored_on_failure
 from services.config_write_lock import locked_config_write
 
 logger = logging.getLogger(__name__)
@@ -82,12 +86,16 @@ class ModelConfigMixin:
         """Update the selected LLM model in config.yaml (GUI integration)"""
         logger.info("UNIFIED CONFIG: Updating selected model to '%s'", model_name)
 
-        # Update the configuration in memory
-        self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
-
-        # Save both settings.json and config.yaml
-        self.save_settings()
-        self.save_config_to_yaml()
+        # The set and both saves run under one hold of the locks (#23721). The YAML file lock comes first, as in
+        # ConfigService: taking it inside settings_write() would reverse the order and could deadlock.
+        # If the YAML save fails, settings.json is put back, so the model reported as failed never takes effect.
+        with exclusive_file_lock(self.base_config_file):
+            require_loadable(self.base_config_file)  # before either save, so a refusal writes neither (#23738)
+            reload_if_repaired(self)  # before the set, which a reload would drop
+            with self.settings_write(), restored_on_failure(self.settings_file):
+                self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
+                self.save_settings()
+                self.save_config_to_yaml()
 
         logger.info("Model updated to '%s' in unified configuration", model_name)
 
@@ -177,13 +185,13 @@ class ModelConfigMixin:
 
     def get_llm_config(self) -> Dict[str, Any]:
         """Get LLM configuration with correct model reading"""
-        # Get the full backend.llm configuration
-        backend_llm = self.get_nested("backend.llm", {})
+        # A copy: filling in defaults below must not become a change the next save writes (#23725)
+        with self._get_sync_lock():  # no writer may change the section while it is being copied
+            backend_llm = deepcopy(self.get_nested("backend.llm", {}))
 
         # Ensure we have proper structure
         if not backend_llm:
             backend_llm = self._create_default_llm_structure()
-            self.set_nested("backend.llm", backend_llm)
 
         # CRITICAL: Always use the selected model from config, not hardcoded values
         selected_model = self.get_selected_model()

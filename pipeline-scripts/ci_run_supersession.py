@@ -303,9 +303,9 @@ def concurrency_group_key(
     on ``github.run_id`` (*run_specific*) is its own group per run: it never has a predecessor.
 
     A dispatch whose group depends on ``inputs.*`` (*input_keyed*) is reconstructed from its run name when that
-    names the group (``PR #<n> @ ..`` holds ``pr-<n>``; ``stack <ref> @ ..`` has no pull request number and holds
-    the ref group; a title equal to the *ref_fallback* name holds it too). Anything else is ambiguous and is its
-    own group (#22946).
+    names the group (``PR #<n> @ ..`` holds ``pr-<n>``; ``stack <ref> @ ..`` or ``stack <ref>: PRs ..`` has no pull
+    request number and holds the ref group; a title equal to the *ref_fallback* name holds it too). Anything else is
+    ambiguous and is its own group (#22946).
     """
     path = str(run.get("path") or "")
     if run_specific and run.get("event") in run_specific.get(path, ()):
@@ -328,7 +328,7 @@ def _input_keyed_group(run: Dict[str, Any], fallback_title: Optional[str]) -> Tu
     pr = re.match(r"PR #(\d+) @ ", title)
     if pr:
         return (run.get("workflow_id"), f"pr-{pr.group(1)}", run.get("event"))
-    if re.match(r"stack \S+ @ ", title) or (fallback_title is not None and title == fallback_title):
+    if re.match(r"stack [^\s:]+(?: @ |: PRs )", title) or (fallback_title is not None and title == fallback_title):
         return (run.get("workflow_id"), run.get("head_branch"), run.get("event"))
     return (run.get("workflow_id"), f"run:{run.get('id')}", run.get("event"))
 

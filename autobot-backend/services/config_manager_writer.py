@@ -14,7 +14,7 @@ from services.config_write_lock import locked_config_write
 
 
 @locked_config_write
-def set_nested_and_save(config_manager, key: str, value) -> None:
+def set_nested_and_save(config_manager, key: str | tuple[str, ...], value) -> None:
     """Write *value* at *key* and save, as one locked operation; a failed save leaves nothing pending."""
     with config_manager.settings_write():
         config_manager.set_nested(key, value)

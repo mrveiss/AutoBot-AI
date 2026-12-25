@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP, assert_company_access
 from user_management.services import TenantContext
 
@@ -67,7 +68,7 @@ async def get_activity_log(
     from_date: datetime | None = Query(None),
     to_date: datetime | None = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+    page_size: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),

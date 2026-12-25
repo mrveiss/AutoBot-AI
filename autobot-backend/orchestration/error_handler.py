@@ -31,6 +31,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_30_DAYS
@@ -266,8 +267,8 @@ class WorkflowCheckpointManager:
 
         result: Dict[str, StepCheckpoint] = {}
         for step_id_bytes, value_bytes in raw_map.items():
-            step_id = step_id_bytes.decode() if isinstance(step_id_bytes, bytes) else step_id_bytes
-            raw = value_bytes.decode() if isinstance(value_bytes, bytes) else value_bytes
+            step_id = decode_redis_value(step_id_bytes)
+            raw = decode_redis_value(value_bytes)
             try:
                 result[step_id] = StepCheckpoint.from_dict(json.loads(raw))
             except (json.JSONDecodeError, KeyError) as exc:

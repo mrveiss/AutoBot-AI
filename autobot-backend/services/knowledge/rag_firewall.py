@@ -17,7 +17,7 @@ review split, to keep service.py under its file-size ceiling).
 
 from typing import Any, Dict, List, Sequence, Tuple
 
-from security.content_firewall import FirewallAction, inspect_rag_context
+from security.content_firewall import FirewallAction, apply_verdict, inspect_rag_context
 
 # Replaces a quarantined citation's raw content; the combined context string
 # itself is replaced by the firewall's own sanitized ``verdict.content``.
@@ -68,4 +68,4 @@ async def inspect_and_quarantine(
         return True, ""
     if verdict.action == FirewallAction.QUARANTINE:
         quarantine_citations(*citation_lists)
-    return False, verdict.content
+    return False, apply_verdict(verdict, context)

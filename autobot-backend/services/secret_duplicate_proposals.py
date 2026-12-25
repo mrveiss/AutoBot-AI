@@ -12,7 +12,8 @@ never expires into approval. It names ``"secret_duplicate_cleanup"``, which
 ``services/secret_duplicate_cleanup_action.py`` runs once a human approves.
 
 The proposal holds ids and a reason code only -- no name, no value. A group with a pending, rejected or
-revision-requested proposal is not proposed again: a denial is a person's decision and stays one.
+revision-requested proposal is not proposed again: a denial is a person's decision and stays one. Two concurrent
+requests are settled by ``uq_approvals_pending_secret_duplicate_cleanup`` (migration 20261225_139).
 """
 
 from __future__ import annotations

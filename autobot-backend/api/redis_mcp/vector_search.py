@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_constants import QueryDefaults
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -191,7 +192,7 @@ async def handle_redis_vector_search(
     query_vector: List[float] | None = None,
     query_text: str | None = None,
     index_name: str = "idx:agent_memory",
-    top_k: int = 10,
+    top_k: int = QueryDefaults.DEFAULT_TOP_K,
     return_fields: List[str] | None = None,
     database: str = "memory",
 ) -> Metadata:
@@ -214,7 +215,7 @@ async def handle_redis_hybrid_search(
     query_text: str | None = None,
     filter_expression: str = "",
     index_name: str = "idx:agent_memory",
-    top_k: int = 10,
+    top_k: int = QueryDefaults.DEFAULT_TOP_K,
     return_fields: List[str] | None = None,
     database: str = "memory",
 ) -> Metadata:

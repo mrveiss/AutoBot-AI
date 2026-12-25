@@ -24,7 +24,7 @@ import aiohttp
 import psutil
 from metrics_types import DatabaseMetrics, HostPerformanceMetrics, InterVMMetrics, ServiceMetrics
 
-from autobot_shared.log_dir import FirstWriteFileHandler
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ollama_urls import ollama_version_url
 from autobot_shared.redis_client import get_redis_client
@@ -78,7 +78,7 @@ SERVICE_ENDPOINTS = {
 class FleetPerformanceMonitor:
     """Main performance monitoring class for AutoBot distributed system."""
 
-    def __init__(self, log_level: str = "INFO"):
+    def __init__(self, log_level: str = DEFAULT_LOG_LEVEL):
         self.setup_logging(log_level)
         self.logger = logging.getLogger(__name__)
         self.monitoring_active = False
@@ -702,7 +702,7 @@ async def main():
     parser = argparse.ArgumentParser(description="AutoBot Performance Monitor")
     parser.add_argument("--interval", type=int, default=30, help="Monitoring interval in seconds")
     parser.add_argument("--once", action="store_true", help="Run once and exit")
-    parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    parser.add_argument("--log-level", default=DEFAULT_LOG_LEVEL, choices=["DEBUG", "INFO", "WARNING", "ERROR"])
 
     args = parser.parse_args()
 

@@ -423,8 +423,11 @@ def run_bug_prediction_analysis(self, source_id: str, include_pattern: str, limi
 
 @celery_app.task(bind=True, name="analytics.run_security_analysis")
 @_binds_task_id
-def run_security_analysis(self, path: str) -> dict:
-    """Celery wrapper for security score background analysis (#6505)."""
+def run_security_analysis(self, path: str, source_id: str | None = None) -> dict:
+    """Celery wrapper for security score background analysis (#6505).
+
+    The result names *source_id*, never the server *path* that was scanned (#23164).
+    """
     started = datetime.now(tz=timezone.utc).isoformat()
     _progress(self, "Initializing security analyzer", 10.0, started)
 
@@ -442,7 +445,7 @@ def run_security_analysis(self, path: str) -> dict:
         return {
             "status": "success",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "path": path,
+            "source_id": source_id,
             "security_score": score,
             "grade": get_grade_from_score(score),
             "risk_level": summary["risk_level"],

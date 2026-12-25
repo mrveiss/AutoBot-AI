@@ -10,11 +10,8 @@
  * and toggle logic. Extracted from useCodeIntelAnalysis (Issue #2260).
  * Migrated from useAnalyticsFetch to useFetchEndpoint (Issue #5208).
  *
- * Most `/code-intelligence/*` endpoints take the raw repo path directly
- * (no `source_id` needed), so they keep the default `scopeToSource: false`.
- * The Redis health endpoint is the exception — the pre-migration code
- * wrapped its URL with `withSourceId()`, so its migrated form passes
- * `scopeToSource: true` to preserve parity.
+ * The score and findings routes answer for one registered source (#23164): each
+ * is scoped by `source_id`, so nothing is requested when none is selected.
  *
  * #5235 additionally routes the two remaining hand-rolled fetchers
  * (`loadRedisHealth`, `loadCachedSecurityScore`) through `useFetchEndpoint`,
@@ -38,8 +35,11 @@ import type {
   RedisOptimization,
 } from './codeIntelTypes'
 import { getApiBase } from '@/config/ssot-config'
+import type { components } from '@/types/generated/api'
 
 const logger = createLogger('useCodeIntelScores')
+
+type Schemas = components['schemas']
 
 interface PerfScoreRaw {
   status: string
@@ -52,13 +52,8 @@ interface PerfScoreRaw {
   issue_type_breakdown?: Record<string, number>
 }
 
-interface FindingsRaw<T> {
-  status: string
-  findings?: T[]
-}
-
 export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
-  const { rootPath, withSourceId } = deps
+  const { sourceIdQuery, withSourceId } = deps
 
   // --- Security score (useTaskLoader — polling, different pattern) ---
 
@@ -90,13 +85,15 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     },
   )
 
-  // --- Performance score (GET; scopeToSource: false for /code-intelligence/*) ---
+  // --- Performance score (GET, source-scoped) ---
 
   const performanceScoreEndpoint = useFetchEndpoint<
     PerfScoreRaw,
     PerformanceScoreResult
   >({
     path: '/api/code-intelligence/performance/score',
+    scopeToSource: true,
+    requireSource: true,
     pickData: (r) =>
       r.status === 'success'
         ? {
@@ -109,7 +106,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
             issue_type_breakdown: r.issue_type_breakdown ?? {},
           }
         : null,
-  })
+  }, { withSourceId })
 
   // --- Redis health (#5235: migrated via useFetchEndpoint `onResponse`) ---
 
@@ -129,6 +126,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     {
       path: '/api/code-intelligence/redis/health-score',
       scopeToSource: true,
+      requireSource: true,
       label: 'Redis health endpoint',
       pickData: (r) =>
         r.status === 'success'
@@ -137,7 +135,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
                 r.health_score ?? r.redis_health_score ?? 0,
               grade: r.grade || 'N/A',
               status_message: r.status_message || '',
-              total_files: r.total_files || 0,
+              total_files: r.total_files,
               total_issues: r.total_optimizations || r.total_issues || 0,
               files_with_issues: r.files_with_issues || 0,
             }
@@ -164,36 +162,42 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   // --- Detailed findings (POST with body factory) ---
 
   const securityFindingsEndpoint = useFetchEndpoint<
-    FindingsRaw<SecurityFindingDetail>,
+    Schemas['SecurityAnalyzeResultResponse'],
     SecurityFindingDetail[]
   >({
     path: '/api/code-intelligence/security/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
-    pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
+    pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+  }, { withSourceId })
   const showSecurityDetails = ref(false)
 
   const performanceFindingsEndpoint = useFetchEndpoint<
-    FindingsRaw<PerformanceFindingDetail>,
+    Schemas['PerformanceAnalyzeResultResponse'],
     PerformanceFindingDetail[]
   >({
     path: '/api/code-intelligence/performance/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
-    pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
+    pickData: (r) => (r.status === 'success' ? (r.findings ?? []) : []),
+  }, { withSourceId })
   const showPerformanceDetails = ref(false)
 
   const redisOptimizationsEndpoint = useFetchEndpoint<
-    FindingsRaw<RedisOptimization>,
+    Schemas['RedisAnalyzeResultResponse'],
     RedisOptimization[]
   >({
     path: '/api/code-intelligence/redis/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
-    pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
+    pickData: (r) => (r.status === 'success' ? (r.optimizations ?? []) : []),
+  }, { withSourceId })
   const showRedisDetails = ref(false)
 
   // Set once a live scan succeeds after a failed stored read; cleared by the next stored read.
@@ -202,47 +206,35 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   // --- Score loaders ---
 
   const loadSecurityScore = async () => {
-    if (!rootPath.value) return
-    const result = await _loadSecurityScoreTask(undefined, { path: rootPath.value })
+    if (!sourceIdQuery.value.source_id) return
+    const result = await _loadSecurityScoreTask(undefined, sourceIdQuery.value)
     // A successful live scan supersedes an earlier failed stored read.
     if (result && !liveSecurityScoreError.value) cachedReadSuperseded.value = true
   }
 
   const loadPerformanceScore = async () => {
-    if (!rootPath.value) return
-    await performanceScoreEndpoint.load({ path: rootPath.value })
+    await performanceScoreEndpoint.load()
   }
 
   const loadRedisHealth = async () => {
-    if (!rootPath.value) return
-    if (
-      rootPath.value === '/opt/autobot' ||
-      rootPath.value.includes('/data/code-sources/')
-    ) {
-      logger.debug(
-        'Skipping Redis health scan for large/remote path:',
-        rootPath.value,
-      )
-      return
-    }
-    await redisHealthEndpoint.load({ path: rootPath.value })
+    await redisHealthEndpoint.load()
   }
 
-  // --- Detailed findings loaders ---
+  // --- Detailed findings loaders; each answers whether the load succeeded ---
 
   const loadSecurityFindings = async () => {
-    if (!rootPath.value) return
     await securityFindingsEndpoint.load()
+    return !securityFindingsEndpoint.error.value
   }
 
   const loadPerformanceFindings = async () => {
-    if (!rootPath.value) return
     await performanceFindingsEndpoint.load()
+    return !performanceFindingsEndpoint.error.value
   }
 
   const loadRedisOptimizations = async () => {
-    if (!rootPath.value) return
     await redisOptimizationsEndpoint.load()
+    return !redisOptimizationsEndpoint.error.value
   }
 
   // --- Toggle functions ---

@@ -37,6 +37,7 @@ from redis.exceptions import ConnectionError, ResponseError
 
 import autobot_shared.redis_management.endpoint as _endpoint
 from autobot_shared.redis_management.config import (
+    SOCKET_TIMEOUT_S,
     PoolConfig,
     RedisConfigLoader,
     RedisDbConfig,
@@ -55,6 +56,7 @@ from autobot_shared.redis_management.types import ConnectionState, RedisDatabase
 from autobot_shared.retry_mechanism import RetryMechanism as _RetryMechanism
 from autobot_shared.retry_mechanism import RetryPolicy as _RetryPolicy
 from autobot_shared.retry_mechanism import RetryStrategy as _RetryStrategy
+from autobot_shared.ssot_constants import RetryConfig
 
 # Lazy imports for backend-specific modules (#2313): optional — present under
 # autobot-backend, absent in other contexts (SLM backend, standalone scripts).
@@ -64,9 +66,7 @@ _metrics_manager_getter = None
 # Locks for thread-safe lazy initialization of module-level globals (#2854).
 _metrics_manager_lock = Lock()
 
-# Retry/timing defaults (previously from constants.threshold_constants)
-_DEFAULT_RETRIES = 3
-_BACKOFF_BASE = 2.0
+# Pause between checks while Redis loads its dataset
 _STANDARD_DELAY = 1.0
 
 
@@ -371,10 +371,10 @@ class RedisConnectionManager(PoolParamsMixin):
             port=self._config["port"],
             password=self._config.get("password"),
             username=self._config.get("username"),
-            socket_timeout=timeout_config.get("socket_timeout", 5.0),
-            socket_connect_timeout=timeout_config.get("socket_connect_timeout", 5.0),
+            socket_timeout=timeout_config.get("socket_timeout", SOCKET_TIMEOUT_S),
+            socket_connect_timeout=timeout_config.get("socket_connect_timeout", SOCKET_TIMEOUT_S),
             retry_on_timeout=timeout_config.get("retry_on_timeout", True),
-            max_retries=timeout_config.get("max_retries", _DEFAULT_RETRIES),
+            max_retries=timeout_config.get("max_retries", RetryConfig.DEFAULT_RETRIES),
             socket_keepalive_options=(self._tcp_keepalive_options if hasattr(self, "_tcp_keepalive_options") else None),
         )
         if "main" not in self._configs:
@@ -463,7 +463,7 @@ class RedisConnectionManager(PoolParamsMixin):
             max_attempts=5,
             base_delay=2.0,
             max_delay=30.0,
-            backoff_multiplier=2.0,
+            backoff_multiplier=RetryConfig.BACKOFF_BASE,
             jitter=False,
             strategy=_RetryStrategy.EXPONENTIAL_BACKOFF,
             retryable_exceptions=(ConnectionError, asyncio.TimeoutError),

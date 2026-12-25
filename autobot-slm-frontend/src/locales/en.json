@@ -295,6 +295,8 @@
     "waiting": "Waiting for the update to write its log."
   },
   "codeSyncView": {
+    "syncEndUnknown": "The server was restarted during the sync and kept no record of it, so how the sync ended is not known. Check the versions of the nodes, and sync again if needed.",
+    "optionalStepFailed": "{step} did not finish on {node} ({reason}). The update itself succeeded; the next update tries again.",
     "nodesOfflineAfterUpdate": "The update of {time} finished, but {offline} of the {total} nodes online before it are still offline. They may need attention.",
     "actions": "Actions",
     "addSchedule": "Add Schedule",
@@ -4149,7 +4151,8 @@
         "pathToDirectory": "/path/to/directory",
         "permissions": "Permissions",
         "refresh": "Refresh",
-        "size": "Size"
+        "size": "Size",
+        "rootsFailed": "Failed to load the browse roots"
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
@@ -4295,10 +4298,30 @@
     },
     "toolsLayout": {
       "infrastructureAndManagementTools": "Infrastructure and management tools",
-      "tools": "Tools"
+      "tools": "Tools",
+      "tabs": {
+        "fleet": "Fleet Tools",
+        "terminal": "Terminal",
+        "files": "File Browser",
+        "browser": "Browser",
+        "novnc": "noVNC",
+        "advancedControl": "Advanced Control",
+        "voice": "Voice",
+        "mcp": "MCP",
+        "agents": "Agents",
+        "vision": "Vision",
+        "batch": "Batch"
+      }
     },
     "batch": {
       "jobTypeAndId": "{type} - ID: {id}"
+    },
+    "nodeServices": {
+      "fetchServicesFailed": "Failed to fetch services",
+      "startServiceFailed": "Failed to start service",
+      "stopServiceFailed": "Failed to stop service",
+      "restartServiceFailed": "Failed to restart service",
+      "fetchLogsFailed": "Failed to fetch logs"
     }
   },
   "toolsView": {

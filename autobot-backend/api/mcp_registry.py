@@ -49,6 +49,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
@@ -224,8 +225,7 @@ class MCPBridgeToggleService(AsyncRedisClientMixin):
             value = await redis.get(f"mcp_bridge:enabled:{name}")
             if value is None:
                 return True
-            if isinstance(value, bytes):
-                value = value.decode()
+            value = decode_redis_value(value)
             return value.lower() != "false"
         except Exception as e:
             logger.error("Failed to read bridge enabled state for %s: %s", name, e)
@@ -244,8 +244,7 @@ class MCPBridgeToggleService(AsyncRedisClientMixin):
                 if value is None:
                     result[name] = True
                 else:
-                    if isinstance(value, bytes):
-                        value = value.decode()
+                    value = decode_redis_value(value)
                     result[name] = value.lower() != "false"
             return result
         except Exception as e:
