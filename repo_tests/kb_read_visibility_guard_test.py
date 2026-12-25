@@ -53,7 +53,7 @@ from repo_tests._reach import declare
 from repo_tests.kb_read_visibility_allowlist import ALLOWLIST
 
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
+from tools.lint._own_scope import owned_nodes, scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 REPO_ROOT = repo_root()
@@ -282,8 +282,8 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 def _own_calls(func: ast.AST) -> list[ast.Call]:
-    """Calls in *func*'s own body, its lambdas' included -- nested functions and classes are attributed to themselves."""
-    return [node for node in scope_nodes(func, enter=(ast.Lambda,)) if isinstance(node, ast.Call)]
+    """Calls in *func*'s header and body, lambdas included -- a nested def's are attributed to that def."""
+    return [node for node in owned_nodes(func, enter=(ast.Lambda,)) if isinstance(node, ast.Call)]
 
 
 def _called_name(call: ast.Call) -> str | None:
@@ -586,3 +586,10 @@ def test_an_offloaded_read_through_a_local_kb_handle_is_found_anywhere():
         "    return await asyncio.to_thread(c.query, query_texts=['x'])\n"
     )
     assert kb_reads(src, "autobot-backend/knowledge/elsewhere.py") == [("q", 4, False)]
+
+
+def test_a_read_in_a_defs_own_header_is_that_defs_read_and_only_its():
+    assert kb_reads("def f(kb, facts=kb.search('q')):\n    return facts\n") == [("f", 1, False)]
+    assert kb_reads("@cached(kb.search('q'))\ndef f():\n    pass\n") == [("f", 1, False)]
+    nested = "def f(kb):\n    def g(q=kb.search('q')):\n        pass\n"
+    assert kb_reads(nested) == [("f.g", 2, False)]

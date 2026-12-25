@@ -33,7 +33,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
+from tools.lint._own_scope import owned_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "autobot-backend/utils/command_utils.py"
@@ -92,7 +92,7 @@ def _mapping_functions(source: str) -> set[str]:
     for fn in ast.walk(parse_cache.parse(source)):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        own = list(scope_nodes(fn, enter=(ast.ClassDef,)))
+        own = list(owned_nodes(fn, enter=(ast.ClassDef,)))
         if not any(_is_subprocess_run(n) for n in own):
             continue
         handlers = [n for n in own if isinstance(n, ast.ExceptHandler)]
@@ -158,6 +158,11 @@ def run(cmd):
     r = subprocess.run(cmd, capture_output=True)
     return r.stdout.decode("utf-8", errors="replace")
 """
+_RUN_IN_DEFAULT = """
+import subprocess
+def run(r=subprocess.run(["x"], capture_output=True)):
+    return r.stdout.decode("utf-8", errors="replace")
+"""
 _PLAIN_PROBE = """
 import subprocess
 def probe(cmd):
@@ -191,6 +196,7 @@ def outer():
         ("a dict mapping around subprocess.run", _DICT_MAPPING, {"run"}),
         ("a tuple mapping around subprocess.run", _TUPLE_MAPPING, {"run"}),
         ("a decode with errors=", _DECODE_MAPPING, {"run"}),
+        ("a run in the def's own default", _RUN_IN_DEFAULT, {"run"}),
         ("a bool probe", _PLAIN_PROBE, set()),
         ("a mapping with no subprocess.run", _MAPPING_WITHOUT_A_RUN, set()),
         ("a run in a nested function, mapping in the outer", _NESTED_RUN_ONLY, set()),

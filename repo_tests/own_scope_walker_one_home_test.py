@@ -9,17 +9,15 @@ counted a lambda's or a nested class's bindings as the enclosing function's.
 
 **What is flagged.** A function that (1) reads ``ast.iter_child_nodes`` / ``ast.iter_fields``,
 (2) drives its own traversal, with a ``while`` loop or by calling itself, and (3) stops at a function:
-an ``isinstance`` test naming ``FunctionDef`` / ``AsyncFunctionDef`` (directly, or through a module
-constant or ``SCOPE_NODES``) that abandons the node (``continue``, an empty ``return``, or a work list
-fed only in the ``else``), or whose negation is what lets the walk go on into it.
+an ``isinstance`` test naming ``FunctionDef`` / ``AsyncFunctionDef`` (directly, through a module
+constant or ``SCOPE_NODES``, or held in a name) that abandons the node (``continue``, an empty ``return``, or a work list
+fed only in the ``else``), or that reads the children on the non-function side only.
 
 **Zero tolerance, no file list.** A traversal that is a DIFFERENT question says so on the line above
-its ``def``: ``# scope-walk: <what it answers instead>``. One structural exemption: a reader typed
-``ast.Module`` that skips function bodies only, which is "what does this module run", not one scope.
+its ``def``: ``# scope-walk: <what it answers instead>``. Only the home itself is not swept.
 
 **Limits.** ``ast.NodeVisitor`` subclasses, ``ast.walk`` with a set of excluded nodes, ``match``
-statements, a ``for`` over a growing list, a test held in a variable, a conditional expression or a helper
-predicate, and a traversal split across two functions are not seen. An enclosing-name labeller is not flagged: it enters every scope.
+statements, a ``for`` over a growing list, a test hidden in a helper predicate, and a traversal split across two functions are not seen. An enclosing-name labeller is not flagged: it enters every scope.
 """
 
 from __future__ import annotations
@@ -36,6 +34,7 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
+HOME = "tools/lint/_own_scope.py"
 _WALKS = frozenset({"iter_child_nodes", "iter_fields"})
 _DEF_NAMES = frozenset({"FunctionDef", "AsyncFunctionDef"})
 _WIDER_NAMES = frozenset({"Lambda", "ClassDef"})
@@ -65,17 +64,31 @@ def _constants(tree: ast.Module) -> dict:
     return table
 
 
-def _scope_tests(test: ast.expr, constants: dict, negated: bool = False):
-    """``(negated, type names)`` of every ``isinstance`` in *test* that names a function type."""
+def _scope_tests(test: ast.expr, known: tuple, negated: bool = False):
+    """``(negated, type names)`` of every function-type test in *test*: an ``isinstance``, or a name holding one."""
+    constants, flags = known
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        yield from _scope_tests(test.operand, constants, not negated)
+        yield from _scope_tests(test.operand, known, not negated)
     elif isinstance(test, ast.BoolOp):
         for value in test.values:
-            yield from _scope_tests(value, constants, negated)
+            yield from _scope_tests(value, known, negated)
+    elif isinstance(test, ast.Name):
+        yield from ((negated != inner, names) for inner, names in flags.get(test.id, ()))
     elif isinstance(test, ast.Call) and getattr(test.func, "id", "") == "isinstance" and len(test.args) == 2:
         names = _type_names(test.args[1], constants)
         if names & _DEF_NAMES:
             yield negated, names
+
+
+def _flags(nodes: list, constants: dict) -> dict:
+    """Names assigned from a function-type test (``nested = isinstance(node, ...)``), in source order."""
+    flags: dict = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            tests = list(_scope_tests(node.value, (constants, flags)))
+            if tests:
+                flags[node.targets[0].id] = tests
+    return flags
 
 
 def _leaves(body: list, name: str) -> bool:
@@ -107,17 +120,36 @@ def _descends(body: list, name: str) -> bool:
     return any(_called(call) in _WALKS | {name} for call in calls)
 
 
+def _skipped_by_if(node: ast.If, name: str, known: tuple) -> set:
+    otherwise = (_queues(node.orelse) or _descends(node.orelse, name)) and not _descends(node.body, name)
+    skipped: set = set()
+    for negated, names in _scope_tests(node.test, known):
+        if _descends(node.body, name) if negated else _leaves(node.body, name) or otherwise:
+            skipped |= names
+    return skipped
+
+
+def _skipped_by_choice(node: ast.IfExp, name: str, known: tuple) -> set:
+    """A conditional expression that reads the children on the non-function side only."""
+    skipped: set = set()
+    for negated, names in _scope_tests(node.test, known):
+        function_side, other = (node.orelse, node.body) if negated else (node.body, node.orelse)
+        if _descends([other], name) and not _descends([function_side], name):
+            skipped |= names
+    return skipped
+
+
 def _pruned(fn: ast.AST, nodes: list, constants: dict) -> set:
     """The type names *fn* refuses to descend into, empty when it prunes at no function."""
+    known = (constants, _flags(nodes, constants))
     skipped: set = set()
     for node in nodes:
         if isinstance(node, ast.If):
-            otherwise = _queues(node.orelse) and not _descends(node.body, fn.name)
-            for negated, names in _scope_tests(node.test, constants):
-                if _descends(node.body, fn.name) if negated else _leaves(node.body, fn.name) or otherwise:
-                    skipped |= names
+            skipped |= _skipped_by_if(node, fn.name, known)
+        elif isinstance(node, ast.IfExp):
+            skipped |= _skipped_by_choice(node, fn.name, known)
         elif isinstance(node, ast.comprehension):
-            tests = (found for test in node.ifs for found in _scope_tests(test, constants))
+            tests = (found for test in node.ifs for found in _scope_tests(test, known))
             skipped |= {name for negated, names in tests if negated for name in names}
     return skipped
 
@@ -125,12 +157,6 @@ def _pruned(fn: ast.AST, nodes: list, constants: dict) -> set:
 def _drives_itself(fn: ast.AST, nodes: list) -> bool:
     calls = {_called(node) for node in nodes if isinstance(node, ast.Call)}
     return bool(calls & _WALKS) and (fn.name in calls or any(isinstance(node, ast.While) for node in nodes))
-
-
-def _reads_a_module(fn: ast.AST, skipped: set) -> bool:
-    """A reader of what a MODULE runs: typed ``ast.Module`` and entering class and lambda bodies."""
-    typed = any(a.annotation is not None and ast.unparse(a.annotation) == "ast.Module" for a in fn.args.args)
-    return typed and not skipped & _WIDER_NAMES
 
 
 def _marked(fn: ast.AST, lines: list) -> bool:
@@ -150,7 +176,7 @@ def private_walkers(source: str) -> list:
         if not _drives_itself(fn, nodes):
             continue
         skipped = _pruned(fn, nodes, constants)
-        if skipped and not _reads_a_module(fn, skipped) and not _marked(fn, lines):
+        if skipped and not _marked(fn, lines):
             found.append((fn.name, fn.lineno))
     return sorted(found, key=lambda pair: pair[1])
 
@@ -185,6 +211,8 @@ def test_no_private_own_scope_walker() -> None:
     files = REACH.examined(root)
     found = []
     for rel in files:
+        if rel == HOME:
+            continue
         source = (root / rel).read_text(encoding="utf-8", errors="replace")
         if any(walk in source for walk in _WALKS):
             found.extend(f"{rel}:{line} {name}" for name, line in private_walkers(source))
@@ -247,6 +275,16 @@ PRIVATE_COPIES = {
         "            else:\n"
         "                stack.append(child)\n"
     ),
+    "the shared walker's own shape": (
+        "def _walk(nodes, enter):\n"
+        "    stack = list(nodes)\n"
+        "    while stack:\n"
+        "        node = stack.pop()\n"
+        "        yield node\n"
+        "        nested = isinstance(node, SCOPE_NODES) and not isinstance(node, enter)\n"
+        "        children = enclosing_parts(node) if nested else list(ast.iter_child_nodes(node))\n"
+        "        stack.extend(children[::-1])\n"
+    ),
     "statement list, skipped before yield": (
         "def _walk(body):\n"
         "    todo = list(body)\n"
@@ -279,7 +317,6 @@ NOT_A_PRIVATE_COPY = {
         "    return [c for c in ast.iter_child_nodes(tree) if not isinstance(c, ast.FunctionDef)]\n"
     ),
     "reasoned marker": "# scope-walk: import-time code\n" + _STACK.format(types="ast.FunctionDef"),
-    "module reader": _STACK.format(types="ast.FunctionDef").replace("(scope):", "(scope: ast.Module):"),
 }
 
 
@@ -292,9 +329,14 @@ def test_what_is_not_a_private_copy_is_left_alone(source: str) -> None:
     "source",
     [
         "# scope-walk:\n" + _STACK.format(types="ast.FunctionDef"),
-        _STACK.format(types="(ast.FunctionDef, ast.ClassDef)").replace("(scope):", "(scope: ast.Module):"),
+        _STACK.format(types="ast.FunctionDef").replace("(scope):", "(scope: ast.Module):"),
     ],
-    ids=["marker without a reason", "module type that also skips classes"],
+    ids=["marker without a reason", "typed as a module reader"],
 )
 def test_the_exemptions_do_not_stretch(source: str) -> None:
     assert [name for name, _ in private_walkers(source)] == ["_walk"]
+
+
+def test_the_detector_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
+    """A real-code floor: the home walks in a shape the guard refuses anywhere else."""
+    assert private_walkers((repo_root() / HOME).read_text(encoding="utf-8"))

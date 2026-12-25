@@ -12,6 +12,7 @@ nested scope too, and each private copy of a narrower walk disagreed about which
 **What is yielded**, in source order (depth first, a node before its children):
 
 * The root is NOT yielded; a caller that wants it chains it in front.
+* A caller that judges each def by itself, header included, uses :func:`owned_nodes`.
 * For a ``def`` / ``lambda`` root: its parameters (``ast.arg``) and its body. For a ``class`` root:
   its body. For any other root (a module, a statement): all of its children.
 * A nested scope met on the way: the node itself (it binds a name here), then the parts Python
@@ -35,9 +36,11 @@ Stdlib only: hooks and lint rules import this with neither ``autobot_shared`` no
 from __future__ import annotations
 
 import ast
+from itertools import chain
 from typing import Iterable, Iterator
 
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 _Enter = tuple[type[ast.AST], ...]
 
@@ -60,24 +63,47 @@ def enclosing_parts(scope: ast.AST) -> list[ast.AST]:
     return parts
 
 
-def block_nodes(nodes: Iterable[ast.AST], *, enter: _Enter = ()) -> Iterator[ast.AST]:
-    """*nodes* (a statement list, say) and everything under them that belongs to the current scope."""
+def _walk(nodes: Iterable[ast.AST], enter: _Enter, headers: bool) -> Iterator[ast.AST]:
+    """The traversal; without *headers* a nested def's enclosing parts are left to the def itself."""
     stack = list(nodes)[::-1]
     while stack:
         node = stack.pop()
         yield node
-        nested = isinstance(node, SCOPE_NODES) and not isinstance(node, enter)
-        children = enclosing_parts(node) if nested else list(ast.iter_child_nodes(node))
+        if isinstance(node, SCOPE_NODES) and not isinstance(node, enter):
+            left_to_it = not headers and isinstance(node, _DEFS)
+            children = [] if left_to_it else enclosing_parts(node)
+        else:
+            children = list(ast.iter_child_nodes(node))
         stack.extend(children[::-1])
+
+
+def _scope(scope: ast.AST, enter: _Enter, headers: bool) -> Iterator[ast.AST]:
+    if not isinstance(scope, SCOPE_NODES):
+        return _walk(ast.iter_child_nodes(scope), enter, headers)
+    params: list[ast.arg] = [] if isinstance(scope, ast.ClassDef) else _parameters(scope.args)
+    body = [scope.body] if isinstance(scope, ast.Lambda) else scope.body
+    return chain(params, _walk(body, enter, headers))
+
+
+def block_nodes(nodes: Iterable[ast.AST], *, enter: _Enter = ()) -> Iterator[ast.AST]:
+    """*nodes* (a statement list, say) and everything under them that belongs to the current scope."""
+    return _walk(nodes, enter, headers=True)
 
 
 def scope_nodes(scope: ast.AST, *, enter: _Enter = ()) -> Iterator[ast.AST]:
     """Every node of *scope*'s own scope; the module docstring is the contract."""
-    if not isinstance(scope, SCOPE_NODES):
-        return block_nodes(ast.iter_child_nodes(scope), enter=enter)
-    head: list[ast.AST] = [] if isinstance(scope, ast.ClassDef) else list(_parameters(scope.args))
-    body = [scope.body] if isinstance(scope, ast.Lambda) else scope.body
-    return block_nodes(head + body, enter=enter)
+    return _scope(scope, enter, headers=True)
+
+
+def owned_nodes(scope: ast.AST, *, enter: _Enter = ()) -> Iterator[ast.AST]:
+    """For a caller that judges every def by itself: a def's own header goes with that def.
+
+    A def yields its :func:`enclosing_parts` and then its scope. A nested def is yielded without
+    its parts, here and from a module or class, so no node is judged twice. It differs from
+    :func:`scope_nodes` only in who a decorator, default or annotation is attributed to.
+    """
+    header = enclosing_parts(scope) if isinstance(scope, _DEFS) else []
+    return chain(_walk(header, enter, headers=False), _scope(scope, enter, headers=False))
 
 
 def comprehension_target_ids(nodes: Iterable[ast.AST]) -> set[int]:

@@ -224,9 +224,19 @@ def _read_parts(call: ast.Call):
     return None
 
 
-def _scopes(tree: ast.AST):
-    units = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    return [n for n in ast.walk(tree) if isinstance(n, units)]
+def _scopes(scope: ast.AST, outer: frozenset[str] = frozenset()):
+    """``(scope, definitely-None names)`` for *scope* and each def and class under it.
+
+    A class body also sees the ``None`` names of the nearest function or module around it, unless it binds them.
+    """
+    none_names = _none_names(scope)
+    if isinstance(scope, ast.ClassDef):
+        none_names |= outer - _other_bindings(scope, list(scope_nodes(scope)), set())
+    yield scope, none_names
+    passed = outer if isinstance(scope, ast.ClassDef) else frozenset(none_names)
+    for node in scope_nodes(scope, enter=(ast.Lambda,)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield from _scopes(node, passed)
 
 
 def collection_gets(source: str) -> list[tuple[int, bool]]:
@@ -234,8 +244,7 @@ def collection_gets(source: str) -> list[tuple[int, bool]]:
     tree = parse_cache.parse(source)
     known = _assigned_collections(tree, _collection_params(tree))
     reads: list[tuple[int, bool]] = []
-    for scope in _scopes(tree):
-        none_names = _none_names(scope)
+    for scope, none_names in _scopes(tree):
         # A read in a lambda is judged with the names of the scope around it; only that scope binds them.
         for node in scope_nodes(scope, enter=(ast.Lambda,)):
             parts = _read_parts(node) if isinstance(node, ast.Call) else None

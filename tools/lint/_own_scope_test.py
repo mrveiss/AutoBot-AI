@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 
-from tools.lint._own_scope import block_nodes, comprehension_target_ids, scope_nodes
+from tools.lint._own_scope import block_nodes, comprehension_target_ids, owned_nodes, scope_nodes
 
 
 def _root(source: str) -> ast.AST:
@@ -88,3 +88,13 @@ def test_comprehensions_are_entered_and_their_targets_can_be_told_apart() -> Non
     assert _names(nodes).count("call") == 1
     assert {n.id for n in nodes if isinstance(n, ast.Name) and id(n) in local} == {"i"}
     assert _stored(n for n in nodes if id(n) not in local) == {"out", "w"}
+
+
+def test_owned_nodes_leaves_each_defs_header_to_that_def() -> None:
+    module = ast.parse(
+        "@deco\ndef outer(p: note = dflt):\n    @inner_deco\n    def inner(q=inner_dflt):\n        deep\n    body\n"
+    )
+    outer = module.body[0]
+    assert _names(owned_nodes(outer)) == ["deco", "dflt", "note", "body"]
+    assert _names(owned_nodes(outer.body[0])) == ["inner_deco", "inner_dflt", "deep"]
+    assert _names(owned_nodes(module)) == []
