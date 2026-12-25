@@ -62,7 +62,7 @@
       tags: [verify]
 
     - name: Check Redis connectivity
-      command: redis-cli -h {{ ansible_host }} ping
+      command: redis-cli -h {{ ansible_host }} -p {{ redis_port }} ping
       register: redis_ping
       failed_when: false
       changed_when: false

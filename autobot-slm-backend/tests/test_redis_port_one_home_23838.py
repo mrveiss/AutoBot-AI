@@ -71,6 +71,52 @@ def test_each_form_of_a_second_statement_is_seen(line: str) -> None:
     assert _statements("f", f"  # {line}\nport: 16379\nport: 63790\n") == []
 
 
+def _portless(text: str) -> list[str]:
+    """``redis-cli`` commands that name no port, so they ask 6379 whatever the server listens on.
+
+    Not a command here: a container's own client (``docker exec``), a version or presence check, a title, a path.
+    """
+    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
+    other = re.compile(r"docker exec|redis-cli --version|which redis-cli|make redis-cli|^\s*(- )?(name|msg|path): ")
+    found = []
+    for i, line in enumerate(lines):
+        if not re.search(r"redis-cli(\s|$)", line) or other.search(line):
+            continue
+        # a folded command (``cmd: >``) goes on below a line that holds only the program name
+        command = " ".join(lines[i : i + 4]) if line.strip() == "redis-cli" else line
+        if not re.search(r" -p \S|REDIS_CLI_ARGS", command):
+            found.append(line.strip())
+    return found
+
+
+def test_every_redis_cli_command_names_the_port() -> None:
+    files = _files()
+    assert sum(len(re.findall(r"redis-cli .*-p ", text)) for text in files.values()) > 20, "the scan is broken"
+    assert {rel: hits for rel, text in files.items() if (hits := _portless(text))} == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cmd: redis-cli ping",
+        'command: "redis-cli --rdb"',
+        "      redis-cli\n      INFO replication",
+        "x redis-cli -h h ping",
+    ],
+)
+def test_a_command_without_a_port_is_seen(command: str) -> None:
+    assert len(_portless(command + "\n")) == 1
+    assert _portless(command.replace("redis-cli", "redis-cli -p {{ redis_port }}") + "\n") == []
+    assert _portless("docker exec c redis-cli ping\nredis-cli --version\n# redis-cli ping\n") == []
+
+
+def test_every_runner_uses_the_shared_environment() -> None:
+    """Each module that starts ansible-playbook with its own environment takes it from ``ansible_config_env``."""
+    for rel in ("services/playbook_executor.py", "services/deployment.py", "api/infrastructure.py"):
+        text = (_BACKEND / rel).read_text(encoding="utf-8")
+        assert re.search(r"^\s+\*\*ansible_config_env\(", text, re.MULTILINE), rel
+
+
 @pytest.mark.parametrize(("given", "expected"), [("", _PORT), ("6400", "6400")])
 def test_the_home_follows_the_environment(given: str, expected: str) -> None:
     jinja2 = pytest.importorskip("jinja2")
@@ -86,7 +132,7 @@ def test_the_home_follows_the_environment(given: str, expected: str) -> None:
 
 
 def _ansible_utils():
-    """The real module: the root conftest stubs ``services.ansible_utils``."""
+    """The module under a name of its own, whatever a conftest put under ``services``."""
     spec = importlib.util.spec_from_file_location("_real_23838", _BACKEND / "services" / "ansible_utils.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -103,7 +149,7 @@ def _detached_allowlist() -> tuple[str, ...]:
     return ast.literal_eval(value)
 
 
-def test_every_way_the_slm_starts_ansible_carries_the_ssot_port(monkeypatch, tmp_path) -> None:
+def test_the_shared_builders_carry_the_ssot_port(monkeypatch, tmp_path) -> None:
     utils = _ansible_utils()
     monkeypatch.setattr(config.port, "redis", 6400)
     assert utils.ansible_config_env(tmp_path)["AUTOBOT_REDIS_PORT"] == "6400"

@@ -247,7 +247,13 @@ class AutoBotInventory:
             "aiml": {"hosts": ["autobot-aiml"], "vars": {}},
             "browser": {"hosts": ["autobot-browser"], "vars": {}},
             "backend": {"hosts": ["autobot-host"], "vars": {}},
-            "all": {"vars": {"backend_port": BACKEND_PORT, "backend_nginx_port": BACKEND_NGINX_PORT}},
+            "all": {
+                "vars": {
+                    "backend_port": BACKEND_PORT,
+                    "backend_nginx_port": BACKEND_NGINX_PORT,
+                    "redis_port": self.redis_port,
+                }
+            },
         }
 
     def list_inventory(self) -> str:
@@ -262,6 +268,7 @@ class AutoBotInventory:
         # The GUI's backend port, as the static inventory states it (#19821).
         self.inventory.setdefault("all", {}).setdefault("vars", {})["backend_port"] = BACKEND_PORT
         self.inventory["all"]["vars"]["backend_nginx_port"] = BACKEND_NGINX_PORT
+        self.inventory["all"]["vars"]["redis_port"] = self.redis_port  # no group_vars beside this one (#23838)
         return json.dumps(self.inventory, indent=2)
 
     def host_vars(self, hostname: str) -> str:

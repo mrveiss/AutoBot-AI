@@ -7,6 +7,8 @@
 # Supports both inventory files:
 #   inventory.yml:       frontend, backend, npu, redis, ai, browser, slm
 #   inventory/hosts.yml: frontend, backend, npu_workers, database, ai_stack
+# inventory.yml has no group_vars beside it, so with it pass the ports that live there:
+#   -e redis_port=<port> -e ai_stack_port=<port>
 
 - name: "AutoBot Health Check and Validation"
   hosts: all

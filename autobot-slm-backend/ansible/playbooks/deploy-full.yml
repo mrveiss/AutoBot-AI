@@ -462,7 +462,7 @@
           - "   - Check system resources: htop on each VM"
           - ""
           - "3. 💾 Data Verification:"
-          - "   - Verify Redis data: redis-cli -h {{ _redis_ip }}"
+          - "   - Verify Redis data: redis-cli -h {{ _redis_ip }} -p {{ _redis_port }}"
           - "   - Check model files: ls -la /var/lib/autobot-ai/models"
           - "   - Validate knowledge base: API call to /api/knowledge"
           - ""
