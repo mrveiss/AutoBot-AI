@@ -224,8 +224,9 @@ sudo chown -R autobot-service:autobot-service /opt/autobot/src/autobot-slm-front
 
 # Restart service
 cd /opt/autobot/src/autobot-slm-frontend
-pkill -f "vite.*<AUTOBOT_FRONTEND_PORT>"
-npm run dev -- --host 0.0.0.0 --port <AUTOBOT_FRONTEND_PORT>
+FRONTEND_PORT="[value of AUTOBOT_FRONTEND_PORT]"
+pkill -f "vite.*${FRONTEND_PORT}"
+npm run dev -- --host 0.0.0.0 --port "${FRONTEND_PORT}"
 ```
 
 ### Cache Emergency Clear

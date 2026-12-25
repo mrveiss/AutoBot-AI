@@ -34,8 +34,10 @@ _SCRIPTS = (
     f"{_SHARED}/scripts/utilities/prevent-local-frontend.sh",
     f"{_SHARED}/tests/run_phase9_tests.sh",
 )
+_FRONTEND_SCRIPTS = [rel for rel in _SCRIPTS if "/bulletproof-frontend/" in rel]
 _PORTS = {
-    str(PortConfig.model_fields[name].default) for name in ("backend", "frontend", "redis", "npu", "ollama", "vnc")
+    str(PortConfig.model_fields[name].default)
+    for name in ("backend", "frontend", "redis", "npu", "ollama", "vnc", "vnc_server")
 }
 _STATED = re.compile(rf"(?<!\d)(?:{'|'.join(sorted(_PORTS))})(?!\d)")
 
@@ -58,7 +60,7 @@ def test_the_script_loads_the_settings_and_states_no_port(rel: str) -> None:
 
 def test_a_stated_port_is_reported() -> None:
     """Control: the forms the scripts used before."""
-    assert len(_PORTS) == 6
+    assert len(_PORTS) == 7
     before = 'pkill -f "vite.*5173"\ncurl "http://$VM:5173/api"\n--port ${AUTOBOT_FRONTEND_PORT:-5173}\n'
     assert len(_stated_ports(before)) == 3
     assert _stated_ports('curl "http://$VM:${AUTOBOT_FRONTEND_PORT}/api"\nid=15173\n') == []
@@ -71,29 +73,52 @@ def test_the_library_sets_every_port_the_scripts_read() -> None:
     assert read - defined == set()
 
 
-def _quoted_heredocs(text: str) -> list[str]:
-    """Bodies the shell does not expand before they are sent."""
-    return re.findall(r"<< 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL)
+def _ports_not_given(text: str) -> list[str]:
+    """Port variables that a quoted remote block reads and neither its command line nor the block sets."""
+    missing = []
+    for command, body in re.findall(r"^([^\n]*)<< 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL):
+        for name in re.findall(r"\$\{?(\w*_PORT)\b", body):
+            if not re.search(rf"\b{name}=", command + body):
+                missing.append(name)
+    return missing
 
 
-@pytest.mark.parametrize("rel", [rel for rel in _SCRIPTS if "/bulletproof-frontend/" in rel])
-def test_no_quoted_remote_block_reads_a_local_port_variable(rel: str) -> None:
-    """The remote shell has no ``AUTOBOT_*`` variable: a quoted block has to be given the port."""
-    blocks = _quoted_heredocs(_text(rel))
-    assert [body for body in blocks if re.search(r"AUTOBOT_\w+_PORT", body)] == []
+@pytest.mark.parametrize("rel", _FRONTEND_SCRIPTS)
+def test_a_quoted_remote_block_is_given_its_ports(rel: str) -> None:
+    """The local shell does not expand such a block, and the remote one has none of these variables."""
+    assert _ports_not_given(_text(rel)) == []
 
 
-def test_a_quoted_block_with_a_local_variable_is_seen() -> None:
-    """Control for the scan above."""
-    assert _quoted_heredocs("ssh vm << 'EOF'\n  echo ${AUTOBOT_FRONTEND_PORT}\nEOF\n") != []
+def test_a_quoted_block_without_its_port_is_reported() -> None:
+    """Control: a local variable, and a block whose command line lost the assignment."""
+    assert _ports_not_given("ssh vm << 'EOF'\n  echo ${AUTOBOT_FRONTEND_PORT}\nEOF\n") == ["AUTOBOT_FRONTEND_PORT"]
+    block = ' bash -s" << \'EOF\'\n  pkill -f "vite.*${STAGING_PORT}"\nEOF\n'
+    assert _ports_not_given('ssh vm "' + block) == ["STAGING_PORT"]
+    given = 'ssh vm "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1))' + block
+    assert _ports_not_given(given) == []
+    assert _ports_not_given('ssh vm "' + block + given) == ["STAGING_PORT"], "only the last block is read"
 
 
-def test_the_novnc_unit_listens_on_the_port_the_script_prints() -> None:
+@pytest.mark.parametrize("rel", _FRONTEND_SCRIPTS)
+def test_the_staging_port_follows_the_frontend_port(rel: str) -> None:
+    default = PortConfig.model_fields["frontend"].default + 1
+    assert re.findall(rf"(?<!\d){default}(?!\d)", _text(rel)) == []
+
+
+@pytest.mark.parametrize(
+    ("unit", "pattern", "configured"),
+    [
+        ("browser-vnc.service", r"-rfbport [0-9]*", "-rfbport ${AUTOBOT_VNC_SERVER_PORT}"),
+        ("browser-vnc-websockify.service", r"0\.0\.0\.0:[0-9]*", "0.0.0.0:${AUTOBOT_VNC_PORT}"),
+        ("browser-vnc-websockify.service", r"localhost:[0-9]*", "localhost:${AUTOBOT_VNC_SERVER_PORT}"),
+    ],
+)
+def test_the_installed_vnc_units_use_the_ports_the_script_prints(unit: str, pattern: str, configured: str) -> None:
     infra = f"{_SHARED}/scripts/infrastructure"
-    unit = _text(f"{infra}/browser-vnc-websockify.service")
-    pattern = r"0\.0\.0\.0:[0-9]*"
-    assert len(re.findall(pattern, unit)) == 1
-    assert f"sed -i 's|{pattern}|0.0.0.0:${{AUTOBOT_VNC_PORT}}|'" in _text(f"{infra}/deploy_browser_vnc_services.sh")
+    assert len(re.findall(pattern, _text(f"{infra}/{unit}"))) == 1
+    script = _text(f"{infra}/deploy_browser_vnc_services.sh")
+    rewrite = script.index(f"sed -i 's|{pattern}|{configured}|' /tmp/{unit}")
+    assert rewrite < script.index(f"sudo mv /tmp/{unit}"), "the unit is installed before its port is set"
 
 
 def test_the_installer_fills_in_the_backend_address() -> None:
