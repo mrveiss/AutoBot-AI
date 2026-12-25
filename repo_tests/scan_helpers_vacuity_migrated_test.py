@@ -46,10 +46,11 @@ def _ssot_source(live_default: bool, calls: int = _FIELD_CALLS) -> str:
 
 
 def _getenv_sites(drift: bool) -> str:
-    """Ten comparable call sites (above ``GETENV_CALL_FLOOR``); the last one disagrees when *drift*."""
-    other = "other" if drift else "v9"
-    lines = [f'os.getenv("AUTOBOT_PLANT_{i}", "v{i}")' for i in range(9)]
-    return "import os\n\n" + "\n".join(lines) + f'\nos.getenv("AUTOBOT_PLANT_9", "{other}")\n'
+    """Comparable call sites above ``GETENV_CALL_FLOOR``; the last one disagrees when *drift*."""
+    last = check_getenv_ssot_drift.GETENV_CALL_FLOOR + 5
+    lines = [f'os.getenv("AUTOBOT_PLANT_{i}", "v{i}")' for i in range(last)]
+    other = "other" if drift else f"v{last}"
+    return "import os\n\n" + "\n".join(lines) + f'\nos.getenv("AUTOBOT_PLANT_{last}", "{other}")\n'
 
 
 def _fork_sites(fork: bool, reads: int = FORK_READ_FLOOR + 5) -> dict[str, str]:
@@ -156,8 +157,8 @@ def test_a_repository_without_ssot_config_exits_two(tmp_path: Path, checker: str
     [
         # field_defaults: 5 Field calls against FIELD_CALL_FLOOR (200); it has no file floor.
         ("check_field_defaults.py", 5, 0, "floor is 200"),
-        # getenv: PY_FLOOR files and 320 field defaults both clear, zero comparable
-        # pairs against GETENV_CALL_FLOOR (8) is what is left to refuse.
+        # getenv: PY_FLOOR files and 320 field defaults both clear, zero env reads
+        # against GETENV_CALL_FLOOR is what is left to refuse.
         ("check_getenv_ssot_drift.py", _FIELD_CALLS, PY_FLOOR, f"floor is {check_getenv_ssot_drift.GETENV_CALL_FLOOR}"),
         # env-forks: no literal-fallback reads against FORK_READ_FLOOR.
         ("check_env_forks.py", 5, 0, f"env fallback read(s); floor is {FORK_READ_FLOOR}"),
