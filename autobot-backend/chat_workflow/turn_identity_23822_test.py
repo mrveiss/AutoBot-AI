@@ -17,6 +17,7 @@ from chat_workflow import trajectory_context as tc
 from chat_workflow.live_entry_uses_planner_20846_test import _drive, _manager
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.session_role import apply_auth_role
+from eval.live_turn import run_context
 from memory.trajectory_store import TrajectoryStore
 
 pytestmark = pytest.mark.asyncio
@@ -255,3 +256,30 @@ async def test_the_graph_knowledge_search_reads_as_this_turns_user():
         await graph_module.perform_knowledge_search(state, {"configurable": {"manager": manager}})
 
     assert seen["principal"].user_id == _ALICE
+
+
+async def test_an_eval_turn_is_not_saved_on_either_path():
+    """The live eval drives the real graph on a throwaway session and leaves nothing behind."""
+    older, graph = _older_path_manager(), _persisting_manager()
+    older._fire_stop_hook = AsyncMock()
+    state = {"session_id": "eval", "user_message": _QUESTION, "context": run_context("m")}
+    state["turn_asker"] = graph_module.asker_state(state)["turn_asker"]
+
+    await _older_turn(older, run_context("m"))
+    with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):
+        await graph_module.persist_conversation(state, {"configurable": {"manager": graph}})
+
+    older._fire_stop_hook.assert_not_called()
+    graph._fire_stop_hook.assert_not_called()
+
+
+async def test_the_graph_path_saves_no_echoed_internal_prompt():
+    """The older path filters each reply before saving; the graph path's replies arrive here unfiltered."""
+    manager = _persisting_manager()
+    echo = "**ORIGINAL USER REQUEST (analyze this to determine what's needed):**"
+    state = {"session_id": "shared", "user_message": _QUESTION, "all_llm_responses": [f"{echo} rotate them weekly"]}
+
+    with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):
+        await graph_module.persist_conversation(state, {"configurable": {"manager": manager}})
+
+    assert manager._fire_stop_hook.call_args.args[2] == "rotate them weekly"

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from chat_workflow.session_work_item import SessionWorkItemBinding
 
 
@@ -69,6 +70,7 @@ async def _capture_system_prompt(handler, session, message):
                         session,
                         message,
                         use_knowledge=False,
+                        context={VERIFIED_USER_KEY: "user-a"},  # #18825: L2 reads only within this turn's user
                     )
     return params["system_prompt"]
 
@@ -77,7 +79,7 @@ def _session():
     session = MagicMock()
     session.session_id = "s-1"
     session.conversation_history = []
-    session.metadata = {"user_id": "user-a"}  # #18825: L2 reads the graph only within the principal's scope
+    session.metadata = {}
     return session
 
 

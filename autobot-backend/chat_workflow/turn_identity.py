@@ -19,6 +19,11 @@ from typing import Any, List, Mapping
 
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.async_compat import fire_and_forget
+from chat_workflow.models import filter_internal_prompts
+
+#: Context key of a turn that must leave nothing behind (the live eval's throwaway turns): the stop hook is not run.
+#: A request that sets it only stops its own turn being saved.
+EPHEMERAL_TURN_KEY = "ephemeral_turn"
 
 
 def turn_identity(context: Mapping[str, Any] | None) -> tuple[str, str]:
@@ -37,7 +42,10 @@ def turn_kb_principal(context: Mapping[str, Any] | None):
 def asker_state(state: Mapping[str, Any]) -> dict:
     """The graph state update recording who began this turn; written every turn, so none is inherited."""
     user_id, company_id = turn_identity(state.get("context"))
-    return {"turn_asker": {VERIFIED_USER_KEY: user_id, VERIFIED_COMPANY_KEY: company_id}}
+    asker = {VERIFIED_USER_KEY: user_id, VERIFIED_COMPANY_KEY: company_id}
+    if (state.get("context") or {}).get(EPHEMERAL_TURN_KEY):
+        asker[EPHEMERAL_TURN_KEY] = True
+    return {"turn_asker": asker}
 
 
 def start_stop_hook(
@@ -51,8 +59,12 @@ def start_stop_hook(
     """Start the stop hook of one completed turn, without blocking it. Both chat paths save through here.
 
     *identity* is the turn's context, or the graph's ``turn_asker``. The company is the tenant of what is saved.
+    Echoed internal prompts are filtered from *response* here: the graph path hands it over unfiltered.
     """
+    if (identity or {}).get(EPHEMERAL_TURN_KEY):
+        return
     user_id, company_id = turn_identity(identity)
     turn = len([m for m in workflow_messages if m.type == "response"])
-    hook = manager._fire_stop_hook(session_id, message, response, user_id or None, turn, company_id or None)
+    reply = filter_internal_prompts(response)
+    hook = manager._fire_stop_hook(session_id, message, reply, user_id or None, turn, company_id or None)
     fire_and_forget(hook, name=f"chat-stop-hook:{session_id}")

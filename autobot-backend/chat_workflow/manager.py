@@ -3239,8 +3239,8 @@ before summarizing.
         # #18825: the session's user/org are the VERIFIED principal, every turn. #23822: this turn reads its own.
         stamp_verified_identity(session.metadata, context)
         if context:
-            # #11501 T2: the board-tool teaching is appended for this turn only. The company is the VERIFIED one, never
-            # the request body's own ``company_id`` (#16692).
+            # #16692: the VERIFIED company, never the request body's own ``company_id``. #23822: the prompt takes the
+            # turn's company from its context, not from here.
             session.metadata["company_id"] = context.get(VERIFIED_COMPANY_KEY) or ""
             # #11585: per-request model override — persisted on the session so
             # later messages in this conversation inherit the choice.

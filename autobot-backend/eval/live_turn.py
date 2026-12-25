@@ -20,6 +20,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slug import sanitize_token
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS
+from chat_workflow.turn_identity import EPHEMERAL_TURN_KEY
 from eval.live_classify import LiveRunRecord
 from eval.runner import RecordingUnusable
 from eval.store import GoldenTrajectory
@@ -59,6 +60,7 @@ def run_context(model: str) -> Dict[str, Any]:
         "model": model,
         "agent_id": READ_ONLY_AGENT_ID,
         "requires_approval_before": sorted(APPROVAL_CATEGORY_TOOLS),
+        EPHEMERAL_TURN_KEY: True,  # #23822: no memory or past-question entry from an eval turn
     }
 
 
