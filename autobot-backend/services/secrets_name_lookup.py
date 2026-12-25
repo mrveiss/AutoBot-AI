@@ -16,7 +16,7 @@ from typing import Any
 
 def secret_name_and_owner(service: Any, secret_id: str) -> tuple[str, str] | None:
     """``(name, created_by)`` of the active secret *secret_id* in *service*'s database, else None."""
-    conn = sqlite3.connect(service.db_path)
+    conn = sqlite3.connect(service.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         row = conn.execute(
             "SELECT name, created_by FROM secrets WHERE id = ? AND is_active = 1", (secret_id,)

@@ -76,14 +76,23 @@ def hnsw_settings(manager: Any) -> tuple[str, int, int, int]:
     return str(read("space", "cosine")), int(construction_ef), int(search_ef), int(m)
 
 
-def is_another_store(path: str) -> bool:
-    """Whether *path* opens a store other than an existing default one. Never creates either."""
+def is_default_store(path: str) -> bool:
+    """Whether *path* opens the default store: the same spelling or directory, or a ChromaDB server."""
     from utils.chromadb_client import chromadb_endpoint
 
     if chromadb_endpoint(path) == chromadb_endpoint(DEFAULT_PATH):
-        return False  # the same path, or a ChromaDB server, which ignores the path
-    default = Path(DEFAULT_PATH)
-    return Path(path).resolve() != default.resolve() and (default / "chroma.sqlite3").is_file()
+        return True  # the same path, or a server, which ignores the path
+    return Path(path).resolve() == Path(DEFAULT_PATH).resolve()
+
+
+def holds_store(path: str) -> bool:
+    """Whether a local store exists at *path*; asking never creates one."""
+    return (Path(path) / "chroma.sqlite3").is_file()
+
+
+def is_another_store(path: str) -> bool:
+    """Whether *path* opens a store other than an existing default one. Never creates either."""
+    return not is_default_store(path) and holds_store(DEFAULT_PATH)
 
 
 async def refuse_if_default_store_holds_data(path: str, collections: Iterable[str]) -> None:
