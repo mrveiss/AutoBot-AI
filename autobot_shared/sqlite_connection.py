@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """The one place SQLite connection pragmas are set (#22328).
 
-Every SQLite connection path calls ``apply_sqlite_pragmas`` (sync) or ``apply_sqlite_pragmas_async`` (aiosqlite),
-so the same database gets the same settings whichever path opened it.
+The rule, held by ``repo_tests/sqlite_pragmas_one_home_test.py`` (#23400): a production ``sqlite3.connect`` or
+``aiosqlite.connect`` applies this set to its connection in the same function (``apply_sqlite_pragmas``,
+``apply_sqlite_pragmas_async``), goes through ``connect_sqlite``, or carries ``# sqlite-defaults: <reason>`` on the
+call or directly above it. A marked connection stays on SQLite's defaults on purpose: a database AutoBot does not
+own, one that is copied as a single file, or one where these settings would change durability or what a delete does.
 
 ``cache_size`` is negative: SQLite reads a negative value as KiB of memory, so -64000 is about 64 MB whatever the
 page size. A positive value is a page count whose memory depends on the page size (10000 pages is about 40 MB at the
@@ -13,6 +16,7 @@ default 4 KiB), which is why the former pool value of 10000 and the migration's 
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from autobot_shared.env_registry import env
@@ -54,6 +58,17 @@ def apply_sqlite_pragmas(conn: sqlite3.Connection) -> None:
     """Apply the canonical pragma set to a sync connection."""
     for statement in SQLITE_PRAGMAS:
         conn.execute(statement)
+
+
+def connect_sqlite(database: str | Path, **kwargs: Any) -> sqlite3.Connection:
+    """Open *database* with the canonical pragma set; a connection the pragmas fail on is closed, not returned."""
+    conn = sqlite3.connect(database, **kwargs)
+    try:
+        apply_sqlite_pragmas(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
 async def apply_sqlite_pragmas_async(conn: Any) -> None:

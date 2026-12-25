@@ -116,7 +116,7 @@ class SecretsService:
 
     def _init_database(self) -> None:
         """Initialize the SQLite database with secrets table"""
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         self._create_secrets_table(cursor)
@@ -264,7 +264,7 @@ class SecretsService:
         encrypted_value = self._encrypt_value(value)
         now = now_utc().isoformat()
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         try:
@@ -354,7 +354,7 @@ class SecretsService:
 
         lookup = AuditLookup(name=name, secret_id=secret_id, scope=scope, chat_id=chat_id, performed_by=accessed_by)
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         try:
@@ -447,7 +447,7 @@ class SecretsService:
         """List secrets based on filters"""
         query, params = self._build_list_secrets_query(scope, chat_id, secret_type, include_expired)
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         try:
@@ -508,7 +508,7 @@ class SecretsService:
 
         query = f"UPDATE secrets SET {', '.join(updates)} WHERE id = ? AND is_active = 1"  # nosec B608  # column names
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         try:
@@ -528,7 +528,7 @@ class SecretsService:
         deleted_by: str | None = None,
     ) -> bool:
         """Delete or deactivate a secret"""
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         if hard_delete:
@@ -559,7 +559,7 @@ class SecretsService:
         transferred_by: str | None = None,
     ) -> bool:
         """Transfer a secret between scopes"""
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         # Verify secret exists and matches from_scope
@@ -603,7 +603,7 @@ class SecretsService:
         cleaned_by: str | None = None,
     ) -> Metadata:
         """Clean up secrets when a chat is deleted"""
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
         cursor = conn.cursor()
 
         # Get all secrets for the chat

@@ -142,6 +142,7 @@ _MODULE_BLOCKING_CALLS = {
     ("subprocess", "check_output"): "subprocess.*",
     ("subprocess", "Popen"): "subprocess.*",
     ("sqlite3", "connect"): "sqlite3.connect",
+    ("autobot_shared", "connect_sqlite"): "sqlite3.connect",  # the shared opener (#23400)
     ("time", "sleep"): "time.sleep",
     ("os", "system"): "os.system",
 }

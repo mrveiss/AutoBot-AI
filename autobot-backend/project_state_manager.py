@@ -22,12 +22,12 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.sqlite_connection import connect_sqlite
 from autobot_shared.ssot_config import config
 from constants.network_constants import NetworkConstants
 from constants.path_constants import PATH
 from utils.service_registry import get_service_url
 
-# Get centralized logger
 logger = get_logger(__name__, "backend")
 
 # Cache for project status with 60-second TTL
@@ -189,7 +189,7 @@ class ProjectStateManager:
 
     def _init_database(self):
         """Initialize SQLite database for state tracking"""
-        with sqlite3.connect(self.db_path) as conn:
+        with connect_sqlite(self.db_path) as conn:
             cursor = conn.cursor()
             self._create_project_phases_table(cursor)
             self._create_phase_capabilities_table(cursor)
@@ -425,7 +425,7 @@ class ProjectStateManager:
     def _load_state(self):
         """Load project state from database (Issue #315 - refactored depth 5 to 3)."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_sqlite(self.db_path) as conn:
                 cursor = conn.cursor()
                 self._load_current_phase(cursor)
                 self._load_phase_status(cursor)
@@ -497,7 +497,7 @@ class ProjectStateManager:
     def save_state(self):
         """Save current project state to database"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with connect_sqlite(self.db_path) as conn:
                 cursor = conn.cursor()
                 self._save_current_phase(cursor)
                 for phase, info in self.phases.items():

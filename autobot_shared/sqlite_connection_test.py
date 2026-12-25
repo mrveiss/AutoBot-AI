@@ -25,6 +25,36 @@ def test_apply_sets_the_pragmas_on_a_connection(tmp_path):
     conn.close()
 
 
+def test_connect_sqlite_keeps_an_existing_database_readable(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(str(path))  # a rollback-journal database written before the opener existed
+    old.execute("CREATE TABLE t (v TEXT)")
+    old.execute("INSERT INTO t VALUES ('kept')")
+    old.commit()
+    old.close()
+
+    conn = mod.connect_sqlite(path)
+
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0].upper() == "WAL"
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("SELECT v FROM t").fetchall() == [("kept",)]
+    conn.close()
+
+
+def test_connect_sqlite_closes_a_connection_the_pragmas_fail_on(tmp_path, monkeypatch):
+    opened = []
+
+    def fail(conn):
+        opened.append(conn)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(mod, "apply_sqlite_pragmas", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        mod.connect_sqlite(tmp_path / "t.db")
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")
+
+
 @pytest.mark.asyncio
 async def test_async_apply_matches_sync(tmp_path):
     import aiosqlite

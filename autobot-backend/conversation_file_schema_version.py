@@ -6,15 +6,15 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
+from autobot_shared.sqlite_connection import connect_sqlite
 from constants.threshold_constants import TimingConstants
 
 
 def query_schema_version(db_path: Path) -> str:
     """Thread-safe database query for the schema version; ``"unknown"`` when none is recorded."""
-    connection = sqlite3.connect(
+    connection = connect_sqlite(
         str(db_path),
         timeout=TimingConstants.SHORT_TIMEOUT,
         check_same_thread=False,
