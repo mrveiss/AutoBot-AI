@@ -287,7 +287,7 @@ class FFmpegService:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await _communicate_bounded(process)
 
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")
