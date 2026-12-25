@@ -23,9 +23,9 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-import config as config  # noqa: E402
 from agents.classification_agent import ClassificationAgent  # noqa: E402
 from async_chat_workflow import process_chat_message_with_timeout  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 
 # Setup logging
 logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -89,8 +89,7 @@ def test_backend_api():
     logger.info("\n🌐 Testing Backend API...")
 
     try:
-        # Get the backend URL from config
-        backend_url = config.config_manager.get_nested("backend.api_endpoint", "http://127.0.0.3:8001")
+        backend_url = config.backend_url
 
         # Test the chat endpoint
         url = f"{backend_url}/api/chat"

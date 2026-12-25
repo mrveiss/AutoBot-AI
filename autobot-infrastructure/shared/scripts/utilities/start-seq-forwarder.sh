@@ -5,15 +5,14 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+# Loads the installation's .env, so the forwarder sees AUTOBOT_LOG_VIEWER_URL (#23856).
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 echo "🚀 Starting Seq Log Forwarder..."
-
-# Check if Seq is running
-if ! curl -s http://localhost:5341/api > /dev/null; then
-    echo "❌ Error: Seq is not running at http://localhost:5341"
-    echo "   Please start Seq first with: docker-compose up -d seq"
-    exit 1
-fi
 
 # (#15127) This used to `pip install aiohttp` into whichever interpreter
 # happened to be first on PATH -- a log-forwarding helper must not mutate the
@@ -37,7 +36,11 @@ fi
 
 echo "✅ Starting log forwarder..."
 echo "   Forwarder: ${FORWARDER}"
-echo "   To Seq at: http://localhost:5341"
 echo ""
 
-python3 "${FORWARDER}" --tail-and-forward
+# The forwarder names Seq's address, and stops when nothing answers there.
+if ! python3 "${FORWARDER}" --tail-and-forward; then
+    echo "❌ Error: the log forwarder stopped, see the message above" >&2
+    echo "   If Seq is not running, start it with: docker-compose up -d seq" >&2
+    exit 1
+fi

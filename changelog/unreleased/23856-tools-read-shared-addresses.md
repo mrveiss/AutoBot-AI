@@ -1,0 +1,6 @@
+---
+type: fix
+scope: infrastructure
+issue: 23856
+---
+The log viewer tools, `port_forwarder.py` and `test_chat_debug.py` use the configured backend and log viewer addresses. Seven scripts stated their own, so on an install with another host or port they talked to the wrong place. `seq_auth_setup.py` no longer ignores `--seq-url` and `--username`, and both Seq setup tools find their query files again.
