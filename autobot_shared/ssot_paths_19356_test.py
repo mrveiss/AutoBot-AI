@@ -17,11 +17,12 @@ import pytest
 from autobot_shared import paths, ssot_paths
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.logging_once import reset_log_once
+from autobot_shared.testfile_names import is_test_filename
 
 _REPO = Path(__file__).resolve().parents[1]
 
 #: Every ``ssot*.py`` settings module, not only the two that used to hold the constant.
-_SSOT_MODULES = sorted(p for p in (_REPO / "autobot_shared").glob("ssot_*.py") if not p.name.endswith("_test.py"))
+_SSOT_MODULES = sorted(p for p in (_REPO / "autobot_shared").glob("ssot_*.py") if not is_test_filename(p.name))
 
 _PROBE = """
 import autobot_shared.paths as paths
