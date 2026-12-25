@@ -14,7 +14,6 @@ the transcriber already loads. A filename language token only breaks the tie whe
 language applies only when the audio could not be heard at all.
 """
 
-import asyncio
 import os
 import re
 from dataclasses import dataclass
@@ -23,7 +22,13 @@ from typing import Optional
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
-from media.audio.pipeline import LanguageGuess, get_whisper_pipeline, identify_language_path
+from media.audio.pipeline import (
+    LanguageGuess,
+    TranscriptionEngineHung,
+    get_whisper_pipeline,
+    identify_language_path,
+    run_inference,
+)
 from voice_processing.providers import AUTO_LANGUAGE
 
 logger = get_logger(__name__)
@@ -138,9 +143,9 @@ class LanguageDetectionService:
     async def _hear(audio_path: str) -> Optional[LanguageGuess]:
         """Whisper's guess off the event loop; a model that cannot run is logged and treated as not heard."""
         try:
-            return await asyncio.to_thread(_hear_blocking, audio_path)
-        except ModelIntegrityError:
-            raise  # a tampered model is never degraded into "not heard" (#17778)
+            return await run_inference(_hear_blocking, audio_path)
+        except (ModelIntegrityError, TranscriptionEngineHung):
+            raise  # a tampered model or a hung engine is never degraded into "not heard" (#17778, #23121)
         except Exception:
             logger.warning("Language identification could not run on %s", audio_path, exc_info=True)
             return None
