@@ -21,6 +21,7 @@ from autobot_shared.env_registry import REGISTRY
 from autobot_shared.ssot_config import PortConfig
 from autobot_shared.ssot_log_viewer import LogViewerSettings
 from autobot_shared.testkit.module_loader import load_module_from_path
+from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
 _SCRIPTS = _ROOT / "autobot-infrastructure" / "shared" / "scripts"
@@ -30,33 +31,29 @@ _SEQ_TOOLS = ("setup/analytics/seq_auth_setup.py", "setup/analytics/setup_seq_an
 _ENV_WRITER = "autobot-infrastructure/shared/scripts/generate-env-files.py"
 
 
-def _sources(root: Path) -> list[Path]:
-    return [
-        *sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.py")),
-        *sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.sh")),
-    ]
+def _sources() -> list[str]:
+    folder = _SCRIPTS.relative_to(_ROOT).as_posix()
+    return tracked_paths(_ROOT, f"{folder}/*.py", f"{folder}/*.sh")
 
 
-def _stating(root: Path, port: int) -> set[str]:
+def _stating(root: Path, files: list[str], port: int) -> set[str]:
     number = re.compile(rf"(?<!\d){port}(?!\d)")
-    return {
-        p.relative_to(root).as_posix()
-        for p in _sources(root)
-        if number.search(p.read_text(encoding="utf-8", errors="replace"))
-    }
+    return {name for name in files if number.search((root / name).read_text(encoding="utf-8", errors="replace"))}
 
 
 def test_no_script_states_the_log_viewers_port() -> None:
-    assert len(_sources(_ROOT)) >= 200, "the scan did not reach the script tree"
-    assert _stating(_ROOT, urlsplit(REGISTRY[_VIEWER].default).port) == {_ENV_WRITER}
+    files = _sources()
+    assert len(files) >= 200, "the scan did not reach the script tree"
+    assert _stating(_ROOT, files, urlsplit(REGISTRY[_VIEWER].default).port) == {_ENV_WRITER}
 
 
 def test_a_stated_port_is_seen(tmp_path: Path) -> None:
     tool = tmp_path / _SCRIPTS.relative_to(_ROOT) / "x.py"
     tool.parent.mkdir(parents=True)
     tool.write_text('URL = "http://seq.invalid:5341"\nOTHER = 15341\n', encoding="utf-8")
-    assert _stating(tmp_path, 5341) == {"autobot-infrastructure/shared/scripts/x.py"}
-    assert _stating(tmp_path, 534) == set()
+    files = [tool.relative_to(tmp_path).as_posix()]
+    assert _stating(tmp_path, files, 5341) == set(files)
+    assert _stating(tmp_path, files, 534) == set()
 
 
 _ADDRESS = re.compile(r"https?://[\w.]|\b\d{1,3}(?:\.\d{1,3}){3}\b|localhost")

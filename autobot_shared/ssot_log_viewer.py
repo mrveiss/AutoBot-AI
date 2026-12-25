@@ -12,14 +12,14 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_registry import REGISTRY
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 
 class LogViewerSettings(BaseSettings):
     """The log viewer's address; the registry entry holds the one default."""
 
     model_config = SettingsConfigDict(
-        env_file=str(project_root() / ".env"), env_file_encoding="utf-8", env_ignore_empty=True, extra="ignore"
+        env_file=ssot_env_file(), env_file_encoding="utf-8", env_ignore_empty=True, extra="ignore"
     )
 
     url: str = Field(default=REGISTRY["AUTOBOT_LOG_VIEWER_URL"].default, alias="AUTOBOT_LOG_VIEWER_URL")
