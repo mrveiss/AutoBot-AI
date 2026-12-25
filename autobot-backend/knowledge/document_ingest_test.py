@@ -230,3 +230,22 @@ async def test_the_outcome_names_the_fact_of_every_chunk_also_of_one_already_sto
     expected = [chunk_fact_id("doc-7", i) for i in range(result["chunks_total"])]
     expected[1] = "earlier"
     assert result["fact_ids"] == expected and result["duplicate_chunks"] == [(1, "earlier")]
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_ingest_names_the_ids_the_first_attempt_got():
+    kb = _FakeKB(delay=0.03)
+    original = kb._add_document_internal
+
+    async def first_is_known(content, metadata=None, doc_id=None):
+        answer = await original(content, metadata, doc_id)
+        return {"status": "duplicate", "fact_id": "earlier"} if doc_id == "doc-8" else answer
+
+    kb._add_document_internal = first_is_known
+    with _budget(0.1):
+        first = await kb.add_document(_transcript(), doc_id="doc-8")
+    assert first["status"] == "partial"
+    kb.delay = 0.0
+    second = await kb.add_document(_transcript(), doc_id="doc-8")
+    assert second["status"] == "success" and second["fact_ids"][0] == "earlier"
+    assert len(second["fact_ids"]) == second["chunks_total"]

@@ -5,6 +5,7 @@
 """What the worker does for a handed-over recording: fetch its link, then add it to the knowledge base (#23731)."""
 
 import asyncio
+import contextlib
 import errno
 import fcntl
 import json
@@ -12,7 +13,9 @@ import os
 import re
 import shutil
 import time
+import uuid
 from pathlib import Path
+from typing import BinaryIO
 
 from autobot_shared.doc_chunking import chunk_plain_text
 from autobot_shared.env_registry import env
@@ -104,18 +107,30 @@ def part_path(dest: Path) -> Path:
     return dest.with_name(f".{dest.name}.part")
 
 
+def _open_locked(part: Path) -> BinaryIO:
+    """*part* opened, locked and only then emptied; one removed or replaced while waiting is opened anew."""
+    while True:
+        out = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o666), "wb")
+        fcntl.flock(out, fcntl.LOCK_EX)
+        with contextlib.suppress(FileNotFoundError):
+            if os.path.samestat(os.fstat(out.fileno()), os.stat(part)):
+                out.truncate()
+                return out
+        out.close()
+
+
 def _copy_across(source: str, dest: Path) -> None:
     """Copy onto another volume by way of a partial file, held locked while it is written. BLOCKING."""
     require_disk_reserve(str(dest.parent), os.path.getsize(source))
     part = part_path(dest)
-    with open(part, "wb") as out, open(source, "rb") as src:
-        fcntl.flock(out, fcntl.LOCK_EX)
+    with _open_locked(part) as out, open(source, "rb") as src:
         try:
             shutil.copyfileobj(src, out)
             out.flush()
             os.replace(part, dest)
-        finally:
-            part.unlink(missing_ok=True)
+        except BaseException:
+            part.unlink(missing_ok=True)  # still ours: the lock is held
+            raise
 
 
 def _move_into_store(source: str, dest: Path) -> str:
@@ -246,24 +261,44 @@ async def _holds_text(kb, fact_id: str, text: str) -> bool:
     return bool(fact) and fact["content"] == sanitize_fact_content(text, {})[0]
 
 
+async def _keep_claim(db: Database, recording_id: int, owner: str, every: float) -> None:
+    """Refresh the claim while the add goes on, so that only a dead process's claim grows old."""
+    while True:
+        await asyncio.sleep(every)
+        try:
+            await db.refresh_kb_add(recording_id, owner, time.time())
+        except Exception:
+            logger.warning("Could not refresh the claim on recording %s", recording_id, exc_info=True)
+
+
 async def add_handed_over(
-    db: Database, recording: dict, collection_id: str, pushed_by: str, *, only_unpushed: bool = False
+    db: Database,
+    recording: dict,
+    collection_id: str,
+    pushed_by: str,
+    *,
+    owner: str | None = None,
+    only_unpushed: bool = False,
 ) -> dict | None:
     """Add the entry the recording was handed over for, and keep the outcome on the recording.
 
-    One process at a time: raises ``KbAddRunning`` while another adds it. With *only_unpushed*, one already
-    pushed is left as it is. Raises when it was not stored whole; adding it again stores the same text once.
+    One owner at a time: raises ``KbAddRunning`` while another adds it. *owner* names a worker's run, which
+    takes its own claim over when it is handed out again; without one the caller is a new owner. With
+    *only_unpushed*, one already pushed is left as it is. Raises when it was not stored whole.
     """
+    owner = owner or uuid.uuid4().hex
     now = time.time()
     lasts = float(env("AUTOBOT_TRANSCRIBER_KB_CLAIM_SECONDS"))
-    if not await db.claim_kb_add(recording["id"], now, stale_before=now - lasts):
+    if not await db.claim_kb_add(recording["id"], owner, now, stale_before=now - lasts):
         raise KbAddRunning()
+    keeper = asyncio.ensure_future(_keep_claim(db, recording["id"], owner, lasts / 3))
     try:
         if only_unpushed and await db.get_latest_kb_push(recording["id"]) is not None:
             return None
         return await _add_and_record(db, recording, collection_id, pushed_by)
     finally:
-        await db.release_kb_add(recording["id"], now)
+        keeper.cancel()
+        await db.release_kb_add(recording["id"], owner)
 
 
 async def _add_and_record(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
@@ -293,10 +328,13 @@ async def deliver_to_kb(db: Database, recording_id: int) -> bool:
     if not note or "kb" not in note:
         return False
     if await db.get_latest_kb_push(recording_id) is None:
+        owner = f"run:{recording['run_id']}"
         try:
-            await add_handed_over(db, recording, "", recording["user_id"], only_unpushed=True)
+            await add_handed_over(db, recording, "", recording["user_id"], owner=owner, only_unpushed=True)
         except KbAddRunning:
-            logger.info("Recording %s is already being added to the knowledge base", recording_id)
+            # Not done: should the other one die, the recording says that it was not added.
+            logger.warning("Recording %s is being added to the knowledge base by another", recording_id)
+            await db.fail_held_kb_add(recording_id, owner, KB_FAILURE_STAGE, KB_FAILURE_REASON)
         except Exception:
             logger.error("Recording %s was not added to the knowledge base", recording_id, exc_info=True)
     return True

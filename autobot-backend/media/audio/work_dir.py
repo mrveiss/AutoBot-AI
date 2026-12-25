@@ -12,6 +12,7 @@ a copy made for decoding is, and a download still on its way into the store.
 import asyncio
 import contextlib
 import fcntl
+import logging
 import os
 import shutil
 import tempfile
@@ -19,18 +20,42 @@ from typing import Callable, Iterator
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
+from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
 
 _PREFIX = "autobot-decode-"
 _LOCK_NAME = ".in-use"
+_WORK_SUBDIR = "media-work"
+
+
+def _default_root() -> str | None:
+    """``media-work`` under the data directory, private; None, said once, when it cannot be had."""
+    root = str((config.path.data_path / _WORK_SUBDIR).resolve())
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        if os.access(root, os.W_OK | os.X_OK):
+            return root
+        reason = "not writable"
+    except OSError as exc:
+        reason = type(exc).__name__
+    log_once(
+        logger,
+        logging.WARNING,
+        "media-work-dir",
+        "No media work directory under the data directory (%s): long media is decoded in the system temporary "
+        "directory, which may be held in memory. Set AUTOBOT_MEDIA_WORK_DIR.",
+        reason,
+    )
+    return None
 
 
 def _work_root() -> str | None:
-    """The configured media work directory, created; None for the system's temporary directory."""
+    """The media work directory, created; None for the system's temporary directory."""
     root = str(env("AUTOBOT_MEDIA_WORK_DIR") or "").strip()
     if not root:
-        return None
+        return _default_root()
     os.makedirs(root, mode=0o700, exist_ok=True)
     return root
 

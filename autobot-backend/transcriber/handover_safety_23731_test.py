@@ -122,10 +122,23 @@ async def test_a_refused_owner_leaves_no_file(store):
 
 
 @pytest.mark.asyncio
-async def test_two_first_uploads_at_once_share_one_project(store):
+async def test_two_first_uploads_at_once_share_one_project(store, monkeypatch):
+    """A lookup of its own before the insert would be caught here: both are held until both have looked."""
+    listed, both = store.db.list_projects, asyncio.Event()
+    looked = []
+
+    async def look_together(*args, **kwargs):
+        found = await listed(*args, **kwargs)
+        looked.append(1)
+        if len(looked) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 5)
+        return found
+
+    monkeypatch.setattr(store.db, "list_projects", look_together)
     with patch(_TASK):
         await asyncio.gather(*(handover.queue_if_long(store.request, _USER, _WAV, "a.wav") for _ in range(2)))
-    assert len(await store.db.list_projects("u1")) == 1
+    assert len(await listed("u1")) == 1
 
 
 @pytest.mark.asyncio
@@ -145,7 +158,7 @@ async def test_a_failed_hand_over_does_not_touch_a_later_run(store, monkeypatch)
 @pytest.mark.asyncio
 async def test_one_add_at_a_time_and_a_failed_one_gives_its_claim_back(store):
     recording_id = await _transcribed(store)
-    assert await store.db.claim_kb_add(recording_id, 10**10, stale_before=0)
+    assert await store.db.claim_kb_add(recording_id, "other", 10**10, stale_before=0)
     recording = await store.db.get_recording(recording_id)
     with patch.object(handover_run, "_add_to_kb", AsyncMock(side_effect=AssertionError("added twice"))):
         with pytest.raises(handover_run.KbAddRunning):
@@ -153,7 +166,7 @@ async def test_one_add_at_a_time_and_a_failed_one_gives_its_claim_back(store):
         with pytest.raises(HTTPException) as busy:
             await kb_routes.kb_push(recording_id, KbPushRequest(collection_id="c1"), store.request, store.db)
     assert busy.value.status_code == 409
-    await store.db.release_kb_add(recording_id, 10**10)
+    await store.db.release_kb_add(recording_id, "other")
     with patch.object(handover_run, "_add_to_kb", AsyncMock(side_effect=RuntimeError("down"))):
         for _ in range(2):
             with pytest.raises(RuntimeError, match="down"):
@@ -163,9 +176,9 @@ async def test_one_add_at_a_time_and_a_failed_one_gives_its_claim_back(store):
 @pytest.mark.asyncio
 async def test_a_claim_left_by_a_dead_process_is_taken_over(store):
     recording_id = await _transcribed(store)
-    assert await store.db.claim_kb_add(recording_id, 100.0, stale_before=0)
-    assert not await store.db.claim_kb_add(recording_id, 200.0, stale_before=50.0)
-    assert await store.db.claim_kb_add(recording_id, 200.0, stale_before=150.0)
+    assert await store.db.claim_kb_add(recording_id, "dead", 100.0, stale_before=0)
+    assert not await store.db.claim_kb_add(recording_id, "new", 200.0, stale_before=50.0)
+    assert await store.db.claim_kb_add(recording_id, "new", 200.0, stale_before=150.0)
 
 
 @pytest.mark.asyncio
@@ -230,3 +243,90 @@ def test_at_startup_only_an_unheld_partial_copy_is_removed(tmp_path):
         fcntl.flock(writer, fcntl.LOCK_EX)
         assert handover_run.remove_abandoned_parts(tmp_path) == 1
     assert not left.exists() and held.exists() and all(path.exists() for path in others)
+
+
+@pytest.mark.asyncio
+async def test_a_run_handed_out_again_takes_over_its_own_claim(store):
+    recording_id = await _transcribed(store)
+    run_id = (await store.db.get_recording(recording_id))["run_id"]
+    assert await store.db.claim_kb_add(recording_id, f"run:{run_id}", 10**10, stale_before=0)  # it died mid-add
+    with patch.object(handover_run, "_add_to_kb", AsyncMock(return_value={"status": "success"})) as added:
+        assert await handover_run.deliver_to_kb(store.db, recording_id) is True
+    added.assert_awaited_once()
+    assert await store.db.get_latest_kb_push(recording_id)
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_that_finds_anothers_claim_says_the_recording_was_not_added(store):
+    recording_id = await _transcribed(store)
+    assert await store.db.claim_kb_add(recording_id, "other", 10**10, stale_before=0)
+    with patch.object(handover_run, "_add_to_kb", AsyncMock(side_effect=AssertionError("added twice"))):
+        assert await handover_run.deliver_to_kb(store.db, recording_id) is True
+    recording = await store.db.get_recording(recording_id)
+    assert recording["failure_reason"] == handover_run.KB_FAILURE_REASON
+
+
+@pytest.mark.asyncio
+async def test_releasing_or_refreshing_anothers_claim_changes_nothing(store):
+    recording_id = await _transcribed(store)
+    assert await store.db.claim_kb_add(recording_id, "mine", 100.0, stale_before=0)
+    await store.db.release_kb_add(recording_id, "theirs")
+    await store.db.refresh_kb_add(recording_id, "theirs", 900.0)
+    assert not await store.db.claim_kb_add(recording_id, "theirs", 200.0, stale_before=50.0)
+    assert await store.db.claim_kb_add(recording_id, "theirs", 200.0, stale_before=150.0)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_add_gives_its_claim_back(store):
+    recording_id = await _transcribed(store)
+    recording = await store.db.get_recording(recording_id)
+    entered = asyncio.Event()
+
+    async def hang(*_args):
+        entered.set()
+        await asyncio.Event().wait()
+
+    with patch.object(handover_run, "_add_to_kb", hang):
+        adding = asyncio.ensure_future(handover_run.add_handed_over(store.db, recording, "", "u1"))
+        await asyncio.wait_for(entered.wait(), 5)
+        adding.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await adding
+    assert await store.db.claim_kb_add(recording_id, "next", 1.0, stale_before=0)
+
+
+@pytest.mark.asyncio
+async def test_a_push_that_finished_before_the_claim_is_not_repeated(store, monkeypatch):
+    recording_id = await _transcribed(store)
+    claim = store.db.claim_kb_add
+
+    async def another_finished_first(*args, **kwargs):
+        await store.db.create_kb_push(recording_id, "", "u1")
+        return await claim(*args, **kwargs)
+
+    monkeypatch.setattr(store.db, "claim_kb_add", another_finished_first)
+    with patch.object(handover_run, "_add_to_kb", AsyncMock(side_effect=AssertionError("added twice"))):
+        assert await handover_run.deliver_to_kb(store.db, recording_id) is True
+    assert (await store.db.get_recording(recording_id))["failure_reason"] is None
+
+
+def _bytes_of(path: Path) -> bytes:
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("removed_while_waiting", [False, True])
+def test_a_partial_file_is_emptied_only_once_it_is_locked(tmp_path, monkeypatch, removed_while_waiting):
+    part = tmp_path / f".{_STORED}.part"
+    part.write_bytes(b"another writer's")
+    seen, lock = [], fcntl.flock
+
+    def spy(handle, operation):
+        lock(handle, operation)
+        seen.append(part.read_bytes())
+        if removed_while_waiting and len(seen) == 1:
+            part.unlink()
+
+    monkeypatch.setattr(handover_run.fcntl, "flock", spy)
+    with handover_run._open_locked(part) as out:
+        out.write(b"mine")
+    assert seen[0] == b"another writer's" and _bytes_of(part) == b"mine"

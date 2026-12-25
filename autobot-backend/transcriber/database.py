@@ -271,20 +271,40 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
 
-    async def claim_kb_add(self, recording_id: int, now: float, *, stale_before: float) -> bool:
-        """True when this caller alone may add the recording; a claim older than *stale_before* is taken over."""
+    async def claim_kb_add(self, recording_id: int, owner: str, now: float, *, stale_before: float) -> bool:
+        """True when *owner* alone may add the recording: it is free, already *owner*'s, or older than
+        *stale_before*."""
         async with self._write() as conn:
             cur = await conn.execute(
-                "UPDATE recordings SET kb_claimed_at=? WHERE id=? AND (kb_claimed_at IS NULL OR kb_claimed_at<?)",
-                (now, recording_id, stale_before),
+                "UPDATE recordings SET kb_claimed_at=?, kb_claimed_by=? "
+                "WHERE id=? AND (kb_claimed_at IS NULL OR kb_claimed_at<? OR kb_claimed_by=?)",
+                (now, owner, recording_id, stale_before, owner),
             )
         return cur.rowcount == 1
 
-    async def release_kb_add(self, recording_id: int, claimed_at: float) -> None:
-        """Give the claim made at *claimed_at* back; one since taken over is left alone."""
+    async def refresh_kb_add(self, recording_id: int, owner: str, now: float) -> None:
+        """Say that *owner* is still adding the recording."""
         async with self._write() as conn:
             await conn.execute(
-                "UPDATE recordings SET kb_claimed_at=NULL WHERE id=? AND kb_claimed_at=?", (recording_id, claimed_at)
+                "UPDATE recordings SET kb_claimed_at=? WHERE id=? AND kb_claimed_by=?", (now, recording_id, owner)
+            )
+
+    async def release_kb_add(self, recording_id: int, owner: str) -> None:
+        """Give *owner*'s claim back; another's is left alone."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=NULL, kb_claimed_by=NULL WHERE id=? AND kb_claimed_by=?",
+                (recording_id, owner),
+            )
+
+    async def fail_held_kb_add(self, recording_id: int, owner: str, stage: str, reason: str) -> None:
+        """Keep a failure for *owner*, who found the add held by another; nothing once that one has stored it."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET failure_stage=?, failure_reason=? "
+                "WHERE id=? AND kb_claimed_by IS NOT NULL AND kb_claimed_by<>? "
+                "AND NOT EXISTS (SELECT 1 FROM kb_pushes p WHERE p.recording_id=recordings.id)",
+                (stage, reason, recording_id, owner),
             )
 
     async def create_kb_push(self, recording_id: int, kb_collection_id: str, pushed_by: str) -> int:

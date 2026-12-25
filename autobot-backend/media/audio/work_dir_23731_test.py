@@ -4,6 +4,7 @@
 
 import fcntl
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,19 @@ def test_compose_mounts_the_work_directory_where_the_variable_points():
     for volume in ("backend_media_work", "worker_media_work"):
         assert f"- {volume}:{path}\n" in compose
     assert compose.count(f"- AUTOBOT_MEDIA_WORK_DIR={path}\n") == 2
+
+
+def test_the_default_work_directory_is_private_and_under_the_data_directory(tmp_path, monkeypatch):
+    monkeypatch.delenv("AUTOBOT_MEDIA_WORK_DIR", raising=False)
+    monkeypatch.setattr(work_dir.config.path, "data_dir", str(tmp_path / "data"))
+    with work_dir.decode_work_dir() as path:
+        root = Path(path).parent
+    assert root == (tmp_path / "data" / "media-work").resolve() and root.stat().st_mode & 0o777 == 0o700
+
+
+def test_without_a_data_directory_the_system_one_is_used(tmp_path, monkeypatch):
+    monkeypatch.delenv("AUTOBOT_MEDIA_WORK_DIR", raising=False)
+    (tmp_path / "data").write_bytes(b"a file, not a directory")
+    monkeypatch.setattr(work_dir.config.path, "data_dir", str(tmp_path / "data"))
+    with work_dir.decode_work_dir() as path:
+        assert Path(path).parent == Path(tempfile.gettempdir())

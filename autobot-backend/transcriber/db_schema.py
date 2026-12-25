@@ -277,4 +277,12 @@ FROM recordings WHERE status='complete' OR EXISTS
 # A recording another route handed over to the background run (transcriber/handover.py, #23731).
 MIGRATIONS.append((13, "ALTER TABLE recordings ADD COLUMN handover TEXT;"))
 # Who is adding the recording to the knowledge base now, so that two processes never add it at once (#23731).
-MIGRATIONS.append((14, "ALTER TABLE recordings ADD COLUMN kb_claimed_at REAL;"))
+MIGRATIONS.append(
+    (
+        14,
+        """
+ALTER TABLE recordings ADD COLUMN kb_claimed_at REAL;
+ALTER TABLE recordings ADD COLUMN kb_claimed_by TEXT;
+""",
+    )
+)

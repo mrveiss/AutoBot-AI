@@ -7,4 +7,4 @@ A long recording is transcribed by the background run. Where the transcriber sto
 
 `AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS` is replaced by `AUTOBOT_WHISPER_LOAD_STALL_SECONDS`, and the meaning changed: it was the longest a whole model load could take, and it is now the longest a load may go without download progress. Setting the old name only logs a warning at startup.
 
-Decoding goes to `AUTOBOT_MEDIA_WORK_DIR` when set; the compose files give the backend and the worker each a volume for it.
+Downloads and decoding go to `AUTOBOT_MEDIA_WORK_DIR`, by default `media-work` under the data directory, no longer the system temporary directory; the compose files give the backend and the worker each a volume for it.
