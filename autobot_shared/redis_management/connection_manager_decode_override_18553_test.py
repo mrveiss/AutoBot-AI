@@ -83,10 +83,10 @@ def test_the_async_registry_holds_one_pool_per_decode_mode():
         await m._ensure_async_pool_exists("temp", True)
         await m._ensure_async_pool_exists("temp", False)
         await m._ensure_async_pool_exists("temp", False)  # reuses the bytes pool
+        return len(m._async_pools)  # counted while the loop is alive: the store does not keep a finished one
 
-    asyncio.run(_run())
+    assert asyncio.run(_run()) == 2
     assert made == [("temp", True), ("temp", False)]
-    assert len(m._async_pools) == 2
 
 
 def test_pool_statistics_are_grouped_by_database_with_a_decode_field():

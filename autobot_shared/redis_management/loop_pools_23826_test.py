@@ -90,10 +90,12 @@ def test_a_pool_left_by_a_closed_loop_is_not_handed_out_without_a_reset():
 
     with patch.object(mgr, "_create_async_pool", _connected):
         assert asyncio.run(mgr._ensure_async_pool_exists("main")) is old_pool
-    with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=new_pool)):
-        assert asyncio.run(mgr._ensure_async_pool_exists("main")) is new_pool
 
-    assert len(mgr._async_pools) == 1
+    async def _ensure_and_count():  # counted while the loop is alive: the store does not keep a finished one
+        return await mgr._ensure_async_pool_exists("main"), len(mgr._async_pools)
+
+    with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=new_pool)):
+        assert asyncio.run(_ensure_and_count()) == (new_pool, 1)
 
 
 def test_close_all_closes_each_pool_on_the_loop_that_owns_it():

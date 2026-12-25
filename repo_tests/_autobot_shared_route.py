@@ -29,6 +29,7 @@ import re
 from typing import Callable, Iterable, Iterator
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import strip_trailing_comment
 
 _SHARED_PACKAGE = "autobot_shared"
 #: Trees that run as their own service: a bare name there resolves against that tree only.
@@ -45,7 +46,8 @@ _DIR_VARIABLE = re.compile(
 )
 _PATH_SETTING = re.compile(r"""(?i)(?:\bENV\s+PYTHONPATH\s+|\w*python_?path\w*["']?\s*[=:])(?P<value>.*)$""")
 _ROUTE_JINJA = re.compile(r"\{\{(.*?)\}\}")
-_ROUTE_COMMENT = re.compile(r"(^|\s)#.*$")
+#: Every file kind the guard reads for a path setting comments with ``#``.
+_HASH_MARKER = ("#",)
 _TOKEN_SPLIT = re.compile(r"""[:\s"',;=\[\]]+""")
 
 
@@ -224,7 +226,7 @@ def _setting_value(lines: list[str], index: int, value: str) -> str:
     for line in lines[index + 1 :]:
         if not line.strip() or len(line) - len(line.lstrip()) <= indent:
             break
-        parts.append(_ROUTE_COMMENT.sub("", line))
+        parts.append(strip_trailing_comment(line, _HASH_MARKER))
     return " ".join(parts)
 
 
@@ -239,9 +241,7 @@ def path_entries(text: str, variables: frozenset[str]) -> list[int]:
     lines = text.splitlines()
     found = []
     for index, raw in enumerate(lines):
-        if raw.lstrip().startswith("#"):
-            continue
-        match = _PATH_SETTING.search(_ROUTE_COMMENT.sub("", raw))
+        match = _PATH_SETTING.search(strip_trailing_comment(raw, _HASH_MARKER))
         if not match:
             continue
         value = _ROUTE_JINJA.sub(expand, _setting_value(lines, index, match.group("value")))
