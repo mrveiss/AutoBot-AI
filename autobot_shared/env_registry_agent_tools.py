@@ -8,7 +8,7 @@ A sibling of ``env_registry_agent_runtime.py``, which sat too close to the file-
 to take them; it imports this module. It also holds the chat-graph and ask-human vars
 (autobot_shared/ssot_chat_graph_settings.py, #21024); ``AUTOBOT_ASK_HUMAN_TIMEOUT_SECONDS`` stays
 registered in ``env_registry_agent_runtime.py`` (one registration). The third-party reader / search vars
-(autobot_shared/ssot_third_party_reach.py, #21850) are registered at the end, with their URL defaults.
+(autobot_shared/ssot_web_research.py, #21850) are registered at the end, with their URL defaults.
 """
 
 from __future__ import annotations
@@ -389,7 +389,7 @@ register_env_var(
     )
 )
 
-#: One home for the two destinations: ``ssot_third_party_reach.py`` reads them back from here, so the
+#: One home for the two destinations: ``ssot_web_research.py`` reads them back from here, so the
 #: registry, the SSOT field defaults and the generated docs table cannot drift apart.
 THIRD_PARTY_URL_DEFAULTS = {
     "AUTOBOT_THIRD_PARTY_READER_BASE_URL": "https://r.jina.ai/",
