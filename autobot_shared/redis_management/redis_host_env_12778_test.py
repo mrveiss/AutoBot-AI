@@ -88,7 +88,7 @@ class TestLoadRedisConfigPrecedence:
     """Order must be: env > NetworkConstants fallback; the config manager is not a tier (#21570)."""
 
     def _mgr(self):
-        return _cm.RedisConnectionManager.__new__(_cm.RedisConnectionManager)
+        return object.__new__(_cm.RedisConnectionManager)
 
     def test_env_used_when_config_manager_is_unavailable(self, monkeypatch):
         """The agent's actual situation: no importable config layer."""
