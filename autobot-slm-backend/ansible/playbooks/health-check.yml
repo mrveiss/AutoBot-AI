@@ -222,14 +222,14 @@
       tags: [database, services]
 
     - name: Test Redis connectivity (Database)
-      command: redis-cli -h 127.0.0.1 -p 6379 ping
+      command: redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} ping
       register: redis_ping_test
       changed_when: false
       when: is_database | bool
       tags: [database, services]
 
     - name: Check Redis memory usage (Database)
-      command: redis-cli -h 127.0.0.1 -p 6379 info memory
+      command: redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} info memory
       register: redis_memory_info
       changed_when: false
       when: is_database | bool
@@ -238,7 +238,7 @@
     - name: Check Redis database sizes (Database)
       shell: |
         for db in {0..9} 15; do
-          size=$(redis-cli -h 127.0.0.1 -p 6379 -n $db dbsize)
+          size=$(redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} -n $db dbsize)
           echo "DB $db: $size keys"
         done
       register: redis_db_sizes

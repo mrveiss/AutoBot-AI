@@ -169,8 +169,7 @@ all:
             - model-storage
             - backup-service
       vars:
-        # Database-specific configuration
-        redis_port: 6379
+        # Database-specific configuration (redis_port: `all` above, where the clients read it too)
         redis_insight_port: 8002
         redis_memory_limit: "6gb"
         redis_persistence: true
