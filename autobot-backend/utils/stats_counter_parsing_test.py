@@ -27,8 +27,8 @@ class TestStatsCounterParsing:
         from knowledge.stats import StatsMixin
 
         # Create a simple class that inherits from StatsMixin for testing.
-        # ``_aioredis_client`` stays as an attribute (read by the guard in
-        # ``_get_all_stats``) and ``redis()`` returns the same mock so that
+        # ``_aioredis_client`` stays as an attribute (read by ``redis_ready()``)
+        # and ``redis()`` returns the same mock so that
         # ``self.redis().hgetall(...)`` in production resolves to the same
         # AsyncMock the tests configure below. This matches the shim pattern
         # used by ``_FakeKB`` in ``tests/test_knowledge_boards.py`` after the
@@ -37,6 +37,9 @@ class TestStatsCounterParsing:
             def __init__(self):
                 self._aioredis_client = AsyncMock()
                 self._stats_key = "kb:stats"  # Required by _get_all_stats()
+
+            def redis_ready(self):
+                return bool(self._aioredis_client)
 
             def redis(self):
                 return self._aioredis_client
@@ -125,11 +128,11 @@ class TestStatsCounterParsing:
 
     @pytest.mark.asyncio
     async def test_get_all_stats_returns_empty_dict_without_client(self):
-        """Test that an empty dict is returned when _aioredis_client is None."""
+        """Test that an empty dict is returned when Redis is not ready."""
         from knowledge.stats import StatsMixin
 
         instance = object.__new__(StatsMixin)
-        instance._aioredis_client = None
+        instance.redis_ready = lambda: False
 
         result = await instance._get_all_stats()
 

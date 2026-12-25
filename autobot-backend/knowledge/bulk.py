@@ -33,7 +33,6 @@ from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, Quarant
 from services.audit.taxonomy import AuditAction
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 logger = get_logger(__name__)
@@ -140,7 +139,6 @@ class BulkOperationsMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: Any
 
     async def _get_export_facts(

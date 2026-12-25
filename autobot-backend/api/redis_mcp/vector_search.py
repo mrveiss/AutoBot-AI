@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
 from type_defs.common import Metadata
 
@@ -276,9 +277,7 @@ def _parse_ft_search_results(raw) -> List[Dict[str, Any]]:
     results = []
     i = 1
     while i < len(raw) - 1:
-        doc_id = raw[i]
-        if isinstance(doc_id, bytes):
-            doc_id = doc_id.decode("utf-8")
+        doc_id = decode_redis_value(raw[i])
         fields_raw = raw[i + 1]
         fields = _pairs_to_dict(fields_raw)
         fields["_id"] = doc_id
@@ -293,13 +292,7 @@ def _pairs_to_dict(flat_list) -> Dict[str, Any]:
     if not flat_list:
         return result
     for idx in range(0, len(flat_list) - 1, 2):
-        key = flat_list[idx]
-        val = flat_list[idx + 1]
-        if isinstance(key, bytes):
-            key = key.decode("utf-8")
-        if isinstance(val, bytes):
-            val = val.decode("utf-8")
-        result[key] = val
+        result[decode_redis_value(flat_list[idx])] = decode_redis_value(flat_list[idx + 1])
     return result
 
 

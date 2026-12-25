@@ -32,10 +32,10 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.retry_mechanism import BackoffStrategy, RetryMechanism, RetryPolicy
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_30_DAYS
-from retry_mechanism import BackoffStrategy, RetryMechanism, RetryPolicy
 
 logger = get_logger(__name__)
 
@@ -70,7 +70,7 @@ class StepErrorAction(str, Enum):
     ABORT = "abort"
 
 
-# BackoffStrategy is imported from retry_mechanism (Issue #3830).
+# BackoffStrategy is imported from autobot_shared.retry_mechanism (Issue #3830).
 # The local enum is removed; callers use retry_mechanism.BackoffStrategy directly.
 
 # ---------------------------------------------------------------------------

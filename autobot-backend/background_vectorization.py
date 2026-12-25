@@ -21,6 +21,7 @@ from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.token_count import estimate_nonzero
 from constants.threshold_constants import TimingConstants
 from knowledge.vector_membership import vectorized_ids
@@ -108,10 +109,8 @@ class BackgroundVectorizer:
             logger.debug("Embedding usage tracking failed (non-critical): %s", e)
 
     def _decode_bytes(self, value: bytes, default: str = "") -> str:
-        """Decode bytes to string (Issue #336 - extracted helper)."""
-        if isinstance(value, bytes):
-            return value.decode("utf-8")
-        return str(value) if value else default
+        """Decoded text of *value*; *default* for ``None`` and other empty non-bytes values (#336)."""
+        return str(decode_redis_value(value)) if value or value == b"" else default
 
     async def _get_vectorization_status(self, kb, batch: list) -> list | None:
         """Which facts in *batch* ChromaDB actually holds a vector for (#15663).

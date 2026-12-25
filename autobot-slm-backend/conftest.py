@@ -117,10 +117,9 @@ _stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM
 # outgrown "eight" twice already (#15462), and a stale number reads as a rule.
 import importlib.util as _importlib_util  # noqa: E402
 
-# #16281: the SLM's top-level status vocabulary (#15495), loaded by path. On
-# pytest.ini's pythonpath `autobot_shared/` itself is a root, so a bare
-# `import status_enums` finds autobot_shared/status_enums.py -- a different
-# module with no NodeStatus. Production resolves the SLM's own; so does the suite.
+# #16281: the SLM's top-level status vocabulary (#15495), loaded by path: the SLM
+# directory is not on pytest.ini's pythonpath, so a bare `import status_enums` would
+# not reach it. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
 for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")

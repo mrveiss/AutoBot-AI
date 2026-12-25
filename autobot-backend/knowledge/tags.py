@@ -14,7 +14,6 @@ import json
 from typing import TYPE_CHECKING, Any, Dict, List
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -44,7 +43,6 @@ class TagsMixin(TagStyleMixin):
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
 
     def _normalize_tags(self, tags: List[str]) -> List[str]:
         """Normalize tags to lowercase and strip whitespace (Issue #398: extracted)."""

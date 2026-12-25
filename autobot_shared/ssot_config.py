@@ -61,6 +61,7 @@ from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -72,15 +73,11 @@ from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansib
 )
 from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
+from autobot_shared.ssot_web_research import ThirdPartyReachSettings
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
 # A root-relative URL path: one leading slash however the env value is written (#22144).
 _RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
-# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
-# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
-# without importing this module, which builds every pydantic settings model. Keeping one implementation
-# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
-PROJECT_ROOT = project_root()
 
 
 # Default model constants - single source of truth for fallback values (#2553)
@@ -160,7 +157,7 @@ class VMConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -183,7 +180,7 @@ class VMConfig(RedactedSettings):
 class PortConfig(RedactedSettings):
     """Service port configuration."""
 
-    model_config = SettingsConfigDict(env_file=str(PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     backend: int = Field(default=8001, alias="AUTOBOT_BACKEND_PORT")
     frontend: int = Field(default=5173, alias="AUTOBOT_FRONTEND_PORT")  # Vite dev server only (#19326)
@@ -552,7 +549,7 @@ class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -700,7 +697,7 @@ class RedisConfig(RedactedSettings):
     """Redis database configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -742,7 +739,7 @@ class CacheCoordinatorConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -775,7 +772,7 @@ class CacheRedisConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -809,7 +806,7 @@ class CacheL1Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -869,7 +866,7 @@ class CacheL2Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -939,7 +936,7 @@ class CacheConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -959,7 +956,7 @@ class AuthConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1104,7 +1101,7 @@ class PermissionConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1183,7 +1180,7 @@ class DatabasePoolConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1227,7 +1224,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings, ClaudeCliSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1354,7 +1351,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     NON_CREDENTIAL_FIELDS: ClassVar[FrozenSet[str]] = frozenset({"speculation_num_tokens"})
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1660,82 +1657,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     redis_memory_db: str = Field(default="", alias="AUTOBOT_REDIS_MEMORY_DB")
     redis_task_db: str = Field(default="", alias="AUTOBOT_REDIS_TASK_DB")
     redis_url: str = Field(default="", alias="AUTOBOT_REDIS_URL")
-    # #11834: restore pre-#7437 defaults — checkpoints were enabled by default
-    # ("true") with a 300s timeout; False/0 silently disabled HITL checkpoints.
-    research_checkpoints_enabled: bool = Field(default=True, alias="AUTOBOT_RESEARCH_CHECKPOINTS_ENABLED")
-    research_checkpoint_timeout: int = Field(default=300, alias="AUTOBOT_RESEARCH_CHECKPOINT_TIMEOUT")
-    # #12622: ResearchOrchestrator (/research) budget bounds — hard caps so a
-    # single request can never cascade into an unbounded fetch/LLM-call chain.
-    research_max_sources: int = Field(default=5, alias="AUTOBOT_RESEARCH_MAX_SOURCES")
-    research_max_content_chars: int = Field(default=8000, alias="AUTOBOT_RESEARCH_MAX_CONTENT_CHARS")
-    research_fetch_timeout_seconds: float = Field(default=15.0, alias="AUTOBOT_RESEARCH_FETCH_TIMEOUT_SECONDS")
-    # Quarantine collection name (design doc §5/§9): web-research facts land
-    # here, invisible to general chat/RAG, until Phase 1's promotion gate.
-    research_quarantine_collection: str = Field(default="research", alias="AUTOBOT_RESEARCH_QUARANTINE_COLLECTION")
-    # #12623: N-source corroboration + promotion gate. Every tunable number is
-    # a config field (never a literal in services/claim_verifier.py or
-    # services/research/orchestrator.py). K = minimum independent agreeing
-    # sources before a claim can ever be marked verified — single-source
-    # claims are never promoted regardless of confidence (design §9 Phase 1).
-    research_corroboration_min_sources: int = Field(default=2, alias="AUTOBOT_RESEARCH_CORROBORATION_MIN_SOURCES")
-    # Confidence assigned when exactly K independent sources agree.
-    research_corroboration_confidence_base: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_BASE"
-    )
-    # Confidence increment per additional agreeing independent source beyond K.
-    research_corroboration_confidence_per_source: float = Field(
-        default=0.05, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_PER_SOURCE"
-    )
-    # Hard cap so confidence never reaches false certainty (1.0).
-    research_corroboration_confidence_cap: float = Field(
-        default=0.95, alias="AUTOBOT_RESEARCH_CORROBORATION_CONFIDENCE_CAP"
-    )
-    # Minimum corroboration confidence required to promote a fact out of quarantine.
-    research_promotion_confidence_threshold: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_PROMOTION_CONFIDENCE_THRESHOLD"
-    )
-    # Collection metadata value written on promoted facts (must differ from
-    # ``research_quarantine_collection`` so the chat-RAG ``$ne`` filter admits it).
-    research_promoted_collection: str = Field(default="general", alias="AUTOBOT_RESEARCH_PROMOTED_COLLECTION")
-    # How many candidate corroborating facts to retrieve per material claim.
-    research_corroboration_search_top_k: int = Field(default=5, alias="AUTOBOT_RESEARCH_CORROBORATION_SEARCH_TOP_K")
-    # Timeout for the adversarial agreement-classification LLM call.
-    research_corroboration_classify_timeout_seconds: float = Field(
-        default=20.0, alias="AUTOBOT_RESEARCH_CORROBORATION_CLASSIFY_TIMEOUT_SECONDS"
-    )
-    # #12624: Planner loop (decompose / skip-known / prune / saturation stop).
-    # Every bound below is enforced by the loop's own control flow, not merely
-    # consulted (design: a mis-scored branch or a garbage LLM response must
-    # never cause unbounded iteration/spend).
-    # Hard round cap — the backstop that terminates the loop even if
-    # plateau detection never fires (e.g. every branch keeps scoring high).
-    research_planner_max_rounds: int = Field(default=5, alias="AUTOBOT_RESEARCH_PLANNER_MAX_ROUNDS")
-    # Branch-count limit: max sub-questions the LLM decomposition may return
-    # per round (also the fallback-safe truncation point for a garbage/over-long
-    # LLM response).
-    research_planner_max_subquestions_per_round: int = Field(
-        default=4, alias="AUTOBOT_RESEARCH_PLANNER_MAX_SUBQUESTIONS_PER_ROUND"
-    )
-    # Expected-value threshold below which a decomposed sub-question is pruned
-    # before spending a search on it (design §4.3).
-    research_planner_prune_threshold: float = Field(default=0.3, alias="AUTOBOT_RESEARCH_PLANNER_PRUNE_THRESHOLD")
-    # Skip-known confidence threshold: a sub-question is skipped only when an
-    # existing KB fact answers it at >= this confidence. Kept as its own
-    # tunable (distinct from the #12623 promotion threshold) because skipping
-    # is a correctness risk in the opposite direction from pruning — too low a
-    # value lets a wrong/stale fact suppress real re-investigation.
-    research_planner_skip_known_confidence_threshold: float = Field(
-        default=0.75, alias="AUTOBOT_RESEARCH_PLANNER_SKIP_KNOWN_CONFIDENCE_THRESHOLD"
-    )
-    # Saturation/plateau: consecutive no-new-fact rounds required to stop early.
-    research_planner_plateau_window: int = Field(default=2, alias="AUTOBOT_RESEARCH_PLANNER_PLATEAU_WINDOW")
-    # Total search/fetch budget for one /research run across ALL rounds — the
-    # hard ceiling that bounds real spend regardless of round/branch counts.
-    research_planner_max_total_sources: int = Field(default=15, alias="AUTOBOT_RESEARCH_PLANNER_MAX_TOTAL_SOURCES")
-    # Timeout for the decomposition LLM call.
-    research_planner_decompose_timeout_seconds: float = Field(
-        default=20.0, alias="AUTOBOT_RESEARCH_PLANNER_DECOMPOSE_TIMEOUT_SECONDS"
-    )
     routing_model: str = Field(default="", alias="AUTOBOT_ROUTING_MODEL")
     run_jwt: str = Field(default="", alias="AUTOBOT_RUN_JWT")
     schema_dir: str = Field(default="", alias="AUTOBOT_SCHEMA_DIR")
@@ -1779,16 +1700,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     novnc_bind_host: str = Field(default="127.0.0.1", alias="AUTOBOT_NOVNC_BIND_HOST")  # per-session websockify
     vosk_model_path: str = Field(default="", alias="AUTOBOT_VOSK_MODEL_PATH")
     weak_cache_size: int = Field(default=128, alias="AUTOBOT_WEAK_CACHE_SIZE")
-    web_fetch_cache_ttl: str = Field(default="", alias="AUTOBOT_WEB_FETCH_CACHE_TTL")
-    web_fetch_max_bytes: int = Field(default=0, alias="AUTOBOT_WEB_FETCH_MAX_BYTES")
-    # #13019: bounds redirect-hop count for the pinned-redirect SSRF fetch path
-    # shared by web_fetch/fetcher.py and media/link/pipeline.py.
-    web_fetch_max_redirects: int = Field(default=0, alias="AUTOBOT_WEB_FETCH_MAX_REDIRECTS")
-    # #13021: caps media/link/pipeline.py's BeautifulSoup fallback fetch body
-    # size (streamed/enforced during read, not post-hoc) — distinct from the
-    # generic web_fetch_max_bytes cap above since this pipeline's fallback is
-    # a smaller, dedicated 1 MB HTML-download bound.
-    link_pipeline_max_content_bytes: int = Field(default=1_000_000, alias="AUTOBOT_LINK_PIPELINE_MAX_CONTENT_BYTES")
     celery_broker_url: str = Field(default="", alias="CELERY_BROKER_URL")
     celery_result_backend: str = Field(default="", alias="CELERY_RESULT_BACKEND")
     ci: str = Field(default="", alias="CI")
@@ -2010,11 +1921,11 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     vnc_resolution: str = Field(default="", alias="VNC_RESOLUTION")
 
 
-class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
+class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags, ThirdPartyReachSettings):
     """Feature flags configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2094,7 +2005,7 @@ class CostModelConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2199,7 +2110,7 @@ class TelemetryConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2238,7 +2149,7 @@ class AutoBotConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(  # type: ignore[typeddict-unknown-key]  # GH#7105: env_ignore valid pydantic-settings key, not yet in stubs  # noqa: E501
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
         # Issue #858: Ignore uvicorn's env vars to prevent conflicts
@@ -3098,7 +3009,6 @@ __all__ = [
     "get_ollama_url",
     "get_ollama_url_for_model",
     "get_default_llm_model",
-    "PROJECT_ROOT",
     # Agent-specific configuration (EXPLICIT - NO FALLBACKS)
     "AgentConfigurationError",
     "get_agent_llm_config_explicit",
