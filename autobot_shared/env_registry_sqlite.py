@@ -47,6 +47,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_SQLITE_JOURNAL_RETRY_MS",
+        type=int,
+        default=2000,
+        description=(
+            "How long, in milliseconds, a SQLite connection retries its journal_mode statement when another "
+            "connection holds the database; 0 tries once. SQLite can refuse that statement without waiting (#23871)."
+        ),
+        component="backend",
+        range=(0, 60000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_SQLITE_SYNCHRONOUS",
         type=str,
         default="NORMAL",

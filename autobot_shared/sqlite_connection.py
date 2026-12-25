@@ -17,11 +17,18 @@ a power loss can cost them their last commits: ``conversation_files.db``, access
 ``cache_size`` is negative: SQLite reads a negative value as KiB of memory, so -64000 is about 64 MB whatever the
 page size. A positive value is a page count whose memory depends on the page size (10000 pages is about 40 MB at the
 default 4 KiB), which is why the former pool value of 10000 and the migration's -64000 were not the same cache.
+
+Two connections that open a database not yet in WAL mode at the same moment can make SQLite refuse one of them at
+once, without the wait the connection's timeout gives other statements. Both helpers therefore retry the
+journal-mode statement, and only that one, for up to ``AUTOBOT_SQLITE_JOURNAL_RETRY_MS`` (#23871).
 """
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -48,11 +55,17 @@ SQLITE_SYNCHRONOUS = _choice("AUTOBOT_SQLITE_SYNCHRONOUS", _SYNCHRONOUS)
 SQLITE_TEMP_STORE = _choice("AUTOBOT_SQLITE_TEMP_STORE", _TEMP_STORES)
 SQLITE_CACHE_SIZE = int(env("AUTOBOT_SQLITE_CACHE_SIZE"))
 SQLITE_MMAP_SIZE = int(env("AUTOBOT_SQLITE_MMAP_SIZE"))
+#: How long a refused journal-mode switch is retried, in milliseconds; 0 tries once.
+SQLITE_JOURNAL_RETRY_MS = int(env("AUTOBOT_SQLITE_JOURNAL_RETRY_MS"))
+_FIRST_RETRY_PAUSE_S = 0.005
+_LONGEST_RETRY_PAUSE_S = 0.1
+
+_JOURNAL_STATEMENT = f"PRAGMA journal_mode = {SQLITE_JOURNAL_MODE}"
 
 # The single pragma set. Values are validated or integer, never free text, so they are safe to interpolate.
 SQLITE_PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys = ON",
-    f"PRAGMA journal_mode = {SQLITE_JOURNAL_MODE}",
+    _JOURNAL_STATEMENT,
     f"PRAGMA synchronous = {SQLITE_SYNCHRONOUS}",
     f"PRAGMA cache_size = {SQLITE_CACHE_SIZE}",
     f"PRAGMA temp_store = {SQLITE_TEMP_STORE}",
@@ -60,10 +73,62 @@ SQLITE_PRAGMAS: tuple[str, ...] = (
 )
 
 
+def _is_lock_refusal(exc: sqlite3.OperationalError) -> bool:
+    """Whether SQLite reported busy or locked; the low byte is the primary code of an extended one."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def _retry_pauses(started: float) -> Iterator[float]:
+    """The seconds to wait before each retry; it ends ``SQLITE_JOURNAL_RETRY_MS`` after *started*.
+
+    *started* is taken before the first attempt: SQLite can also wait out the connection's timeout before it
+    refuses, and an attempt that has already waited that long is not repeated.
+    """
+    deadline = started + SQLITE_JOURNAL_RETRY_MS / 1000
+    pause = _FIRST_RETRY_PAUSE_S
+    while (left := deadline - time.monotonic()) > 0:
+        yield min(pause, left)
+        pause = min(pause * 2, _LONGEST_RETRY_PAUSE_S)
+
+
+def _pause_after(exc: sqlite3.OperationalError, statement: str, pauses: Iterator[float]) -> float | None:
+    """The wait before *statement* is tried again, or ``None`` when *exc* belongs to the caller."""
+    if statement != _JOURNAL_STATEMENT or not _is_lock_refusal(exc):
+        return None
+    return next(pauses, None)
+
+
+def _execute_pragma(conn: sqlite3.Connection, statement: str) -> None:
+    pauses = _retry_pauses(time.monotonic())
+    while True:
+        try:
+            conn.execute(statement)
+            return
+        except sqlite3.OperationalError as exc:
+            pause = _pause_after(exc, statement, pauses)
+            if pause is None:
+                raise
+        time.sleep(pause)
+
+
+async def _execute_pragma_async(conn: Any, statement: str) -> None:
+    pauses = _retry_pauses(time.monotonic())
+    while True:
+        try:
+            await conn.execute(statement)
+            return
+        except sqlite3.OperationalError as exc:
+            pause = _pause_after(exc, statement, pauses)
+            if pause is None:
+                raise
+        await asyncio.sleep(pause)
+
+
 def apply_sqlite_pragmas(conn: sqlite3.Connection) -> None:
-    """Apply the canonical pragma set to a sync connection."""
+    """Apply the canonical pragma set to a sync connection; a lock on the journal-mode switch is retried."""
     for statement in SQLITE_PRAGMAS:
-        conn.execute(statement)
+        _execute_pragma(conn, statement)
 
 
 def connect_sqlite(database: str | Path, **kwargs: Any) -> sqlite3.Connection:
@@ -78,6 +143,6 @@ def connect_sqlite(database: str | Path, **kwargs: Any) -> sqlite3.Connection:
 
 
 async def apply_sqlite_pragmas_async(conn: Any) -> None:
-    """Apply the canonical pragma set to an ``aiosqlite`` connection."""
+    """:func:`apply_sqlite_pragmas` for an ``aiosqlite`` connection; the event loop runs on while it waits."""
     for statement in SQLITE_PRAGMAS:
-        await conn.execute(statement)
+        await _execute_pragma_async(conn, statement)
