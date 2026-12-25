@@ -221,7 +221,6 @@ def test_concurrent_bounded_saves_share_one_pass_and_a_finished_pass_is_not_reus
         return 0
 
     monkeypatch.setattr(env.mod, "drain_pending", slow_pass)
-    monkeypatch.setattr(env.mod, "_save_pass", None)
 
     async def run() -> None:
         await asyncio.gather(*(env.mod.drain_pending_quietly(bounded=True) for _ in range(3)))
@@ -247,7 +246,6 @@ def test_a_row_recorded_after_the_live_pass_read_the_table_is_drained_by_the_fol
             return await real()
 
         monkeypatch.setattr(env.mod, "drain_pending", paused_pass)
-        monkeypatch.setattr(env.mod, "_save_pass", None)
         first = asyncio.create_task(env.mod.drain_pending_quietly(bounded=True))
         await asyncio.sleep(0.01)
         _pending(env, uuid.uuid4())  # recorded after the first pass read the (empty) table
@@ -263,27 +261,27 @@ def test_a_row_recorded_after_the_live_pass_read_the_table_is_drained_by_the_fol
 
 def test_a_pass_task_left_by_another_loop_is_replaced_not_awaited(env, monkeypatch):
     stale = SimpleNamespace(done=lambda: False, get_loop=lambda: object())  # a live-looking task of a dead loop
-    monkeypatch.setattr(env.mod, "_save_pass", stale)
+    env.mod._passes._tasks[None] = stale
     monkeypatch.setattr(env.mod, "drain_pending", AsyncMock(return_value=0))
 
     asyncio.run(env.mod.drain_pending_quietly(bounded=True))
 
     env.mod.drain_pending.assert_awaited_once()
-    assert env.mod._save_pass is None  # the replacement ran and cleared itself
+    assert env.mod._passes.current(None) is None  # the replacement ran and left the slot
 
 
 def test_a_finishing_pass_leaves_a_replacement_task_in_place(env, monkeypatch):
     sentinel = SimpleNamespace(done=lambda: False)
 
     async def pass_that_is_replaced() -> int:
-        monkeypatch.setattr(env.mod, "_save_pass", sentinel)  # another task took the slot while this one ran
+        env.mod._passes._tasks[None] = sentinel  # another task took the slot while this one ran
         return 0
 
     monkeypatch.setattr(env.mod, "drain_pending", pass_that_is_replaced)
 
     asyncio.run(env.mod._save_pass_run())
 
-    assert env.mod._save_pass is sentinel
+    assert env.mod._passes.current(None) is sentinel
 
 
 @contextmanager
