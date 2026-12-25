@@ -5,8 +5,8 @@
 """Where media is decoded, and how a killed run's leftovers are told apart from work in progress (#23731).
 
 Each decode directory holds a lock its process keeps for as long as it uses it. At startup only a directory with
-this module's name prefix AND a lock file nobody holds is removed. Uploads and recordings are never put in one;
-a copy made for decoding is.
+this module's name prefix AND a lock file nobody holds is removed. Stored uploads and recordings are never put in one;
+a copy made for decoding is, and a download still on its way into the store.
 """
 
 import asyncio
