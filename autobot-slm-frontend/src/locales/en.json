@@ -295,6 +295,8 @@
     "waiting": "Waiting for the update to write its log."
   },
   "codeSyncView": {
+    "syncEndUnknown": "The server was restarted during the sync and kept no record of it, so how the sync ended is not known. Check the versions of the nodes, and sync again if needed.",
+    "optionalStepFailed": "{step} did not finish on {node} ({reason}). The update itself succeeded; the next update tries again.",
     "nodesOfflineAfterUpdate": "The update of {time} finished, but {offline} of the {total} nodes online before it are still offline. They may need attention.",
     "actions": "Actions",
     "addSchedule": "Add Schedule",
