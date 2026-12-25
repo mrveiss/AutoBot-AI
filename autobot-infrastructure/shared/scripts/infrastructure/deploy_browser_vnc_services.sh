@@ -53,6 +53,8 @@ echo "✓ Service files copied"
 # Step 2: Install services to systemd
 echo "[2/5] Installing systemd services..."
 run_on_browser_vm "sudo mv /tmp/browser-vnc.service /etc/systemd/system/"
+# The unit ships with the default noVNC port; it listens on the configured one (#23821).
+run_on_browser_vm "sed -i 's|0\.0\.0\.0:[0-9]*|0.0.0.0:${AUTOBOT_VNC_PORT}|' /tmp/browser-vnc-websockify.service"
 run_on_browser_vm "sudo mv /tmp/browser-vnc-websockify.service /etc/systemd/system/"
 run_on_browser_vm "sudo mv /tmp/browser-playwright.service /etc/systemd/system/"
 run_on_browser_vm "sudo chmod 644 /etc/systemd/system/browser-*.service"

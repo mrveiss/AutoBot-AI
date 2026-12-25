@@ -99,7 +99,7 @@ Options:
   --unattended          Run without prompts, use defaults
   --git-source=SOURCE   Code source: github or sync (default: github)
   --branch=BRANCH       Git branch (default: main)
-  --dev-host=HOST       Dev machine IP for sync (default: localhost)
+  --dev-host=HOST       AutoBot backend's address, also the sync source (default: localhost)
   --admin-user=USER     Admin username (default: admin)
   --admin-pass=PASS     Admin password (auto-generated if not set)
   --expose-grafana      Expose Grafana directly (default: proxied)

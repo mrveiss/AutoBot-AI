@@ -186,14 +186,14 @@ start_staging_service() {
         set -euo pipefail
 
         next_dir=\$(cat /tmp/next-deployment-dir)
-        staging_port=5174
+        staging_port=$((AUTOBOT_FRONTEND_PORT + 1))
 
         echo "Starting staging service in: \$next_dir"
 
         cd "\$next_dir"
 
         # Kill any existing staging service
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*$((AUTOBOT_FRONTEND_PORT + 1))" || true
         sleep 2
 
         # Set environment for staging
@@ -240,10 +240,10 @@ EOF
 test_staging_service() {
     log_info "Testing staging service thoroughly..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         set -euo pipefail
 
-        staging_port=5174
+        staging_port="${STAGING_PORT}"
         staging_url="http://localhost:$staging_port"
 
         echo "Running comprehensive tests on staging service..."
@@ -494,9 +494,9 @@ EOF
 cleanup_staging() {
     log_info "Cleaning up staging environment..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1)) bash -s" << 'EOF'
         # Kill any remaining staging processes
-        pkill -f "vite.*5174" || true
+        pkill -f "vite.*${STAGING_PORT}" || true
 
         # Clean up temporary files
         rm -f /tmp/current-deployment

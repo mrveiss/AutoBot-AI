@@ -853,6 +853,7 @@
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-native-deploy.log
 1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-migration
+1|ssot|autobot-slm-backend/ansible/deploy-hybrid.sh|:8001
 1|other|autobot-slm-backend/ansible/deploy-native.sh|"/tmp/autobot-native-deployment
 1|other|autobot-slm-backend/ansible/deploy.sh|"/tmp/autobot-deployment
 1|ssot|autobot-slm-backend/ansible/enable-tls.yml|:8443

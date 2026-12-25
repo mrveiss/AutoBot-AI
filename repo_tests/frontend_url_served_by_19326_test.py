@@ -66,6 +66,7 @@ PINNED: tuple[Pin, ...] = (
     Pin("dev", ".env.example", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("dev", ".env.base", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("dev", _SHELL_SSOT, r"AUTOBOT_FRONTEND_PORT:=(\d+)", 1),
+    Pin("dev", f"{_ANSIBLE}/deploy-hybrid.sh", r"^AUTOBOT_FRONTEND_PORT=(\d+)$", 1),
     Pin("http", ".env.example", r"^AUTOBOT_FRONTEND_HTTP_PORT=(\d+)$", 1),
     Pin("http", _SHELL_SSOT, r"AUTOBOT_FRONTEND_HTTP_PORT:=(\d+)", 1),
     Pin("http", f"{_ANSIBLE}/roles/backend/defaults/main.yml", r"^frontend_http_port: (\d+)$", 1),

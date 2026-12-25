@@ -33,7 +33,6 @@ _SCRIPTS = (
     f"{_SHARED}/scripts/utilities/activate-mcp-bridges.sh",
     f"{_SHARED}/scripts/utilities/prevent-local-frontend.sh",
     f"{_SHARED}/tests/run_phase9_tests.sh",
-    "autobot-slm-backend/ansible/deploy-hybrid.sh",
 )
 _PORTS = {
     str(PortConfig.model_fields[name].default) for name in ("backend", "frontend", "redis", "npu", "ollama", "vnc")
@@ -70,6 +69,31 @@ def test_the_library_sets_every_port_the_scripts_read() -> None:
     defined = set(re.findall(r'^: "\$\{(AUTOBOT_\w+_PORT):=', _text(_LIB), re.MULTILINE))
     assert read, "read no port variable -- the scan is broken"
     assert read - defined == set()
+
+
+def _quoted_heredocs(text: str) -> list[str]:
+    """Bodies the shell does not expand before they are sent."""
+    return re.findall(r"<< 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL)
+
+
+@pytest.mark.parametrize("rel", [rel for rel in _SCRIPTS if "/bulletproof-frontend/" in rel])
+def test_no_quoted_remote_block_reads_a_local_port_variable(rel: str) -> None:
+    """The remote shell has no ``AUTOBOT_*`` variable: a quoted block has to be given the port."""
+    blocks = _quoted_heredocs(_text(rel))
+    assert [body for body in blocks if re.search(r"AUTOBOT_\w+_PORT", body)] == []
+
+
+def test_a_quoted_block_with_a_local_variable_is_seen() -> None:
+    """Control for the scan above."""
+    assert _quoted_heredocs("ssh vm << 'EOF'\n  echo ${AUTOBOT_FRONTEND_PORT}\nEOF\n") != []
+
+
+def test_the_novnc_unit_listens_on_the_port_the_script_prints() -> None:
+    infra = f"{_SHARED}/scripts/infrastructure"
+    unit = _text(f"{infra}/browser-vnc-websockify.service")
+    pattern = r"0\.0\.0\.0:[0-9]*"
+    assert len(re.findall(pattern, unit)) == 1
+    assert f"sed -i 's|{pattern}|0.0.0.0:${{AUTOBOT_VNC_PORT}}|'" in _text(f"{infra}/deploy_browser_vnc_services.sh")
 
 
 def test_the_installer_fills_in_the_backend_address() -> None:

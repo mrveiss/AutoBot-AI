@@ -149,7 +149,7 @@ Run comprehensive tests to verify bulletproof status:
 ### Environment Variables
 ```bash
 VITE_BACKEND_HOST=172.16.168.20
-VITE_BACKEND_PORT=8001
+VITE_BACKEND_PORT=<AUTOBOT_BACKEND_PORT>
 NODE_ENV=development
 ```
 
@@ -224,8 +224,8 @@ sudo chown -R autobot-service:autobot-service /opt/autobot/src/autobot-slm-front
 
 # Restart service
 cd /opt/autobot/src/autobot-slm-frontend
-pkill -f "vite.*5173"
-npm run dev -- --host 0.0.0.0 --port 5173
+pkill -f "vite.*<AUTOBOT_FRONTEND_PORT>"
+npm run dev -- --host 0.0.0.0 --port <AUTOBOT_FRONTEND_PORT>
 ```
 
 ### Cache Emergency Clear
