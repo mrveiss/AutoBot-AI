@@ -17,6 +17,7 @@ from typing import Any, Dict, FrozenSet, List
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 logger = get_logger(__name__)
@@ -98,7 +99,7 @@ async def enforce_key_cap(redis: Any, prefix: str, task_type: str) -> str:
         while True:
             cursor, keys = await redis.scan(cursor, match=pattern, count=100)
             for k in keys:
-                key = k.decode() if isinstance(k, bytes) else k
+                key = decode_redis_value(k)
                 suffix = key[len(prefix) :]
                 if suffix.endswith(":history"):
                     continue
@@ -439,7 +440,7 @@ class TaskPatternLearner(AsyncRedisClientMixin):
             while True:
                 cursor, keys = await redis.scan(cursor, match=pattern, count=100)
                 for k in keys:
-                    key = k.decode() if isinstance(k, bytes) else k
+                    key = decode_redis_value(k)
                     types.append(key.replace(prefix, "", 1))
                 if cursor == 0:
                     break

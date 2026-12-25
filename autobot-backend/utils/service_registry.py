@@ -105,27 +105,20 @@ class ServiceRegistry:
     # Host resolution patterns from unified config - NO HARDCODED VALUES
     @classmethod
     def get_host_patterns(cls):
-        """Get host patterns from unified config (cached)"""
+        """The configured host of every service, and Docker Compose's container names (cached).
+
+        A mode without container names of its own reads the configured hosts (#23766).
+        """
         if cls._cached_host_patterns is not None:
             return cls._cached_host_patterns
+        configured = {name: d.host for name, d in SERVICE_DEFINITIONS.items()}
         cls._cached_host_patterns = {
-            DeploymentMode.LOCAL: {
-                # DEFAULT HYBRID: Backend/frontend on localhost, Docker services on localhost ports
-                "default": config.get("infrastructure.defaults.localhost"),
-                **{name: d.host for name, d in SERVICE_DEFINITIONS.items()},
-                "lmstudio": "localhost",
-            },
+            **{mode: configured for mode in DeploymentMode},
             DeploymentMode.DOCKER_LOCAL: {
                 "default": "autobot-{service}",
                 "redis": "autobot-redis",
                 "ai-stack": "autobot-ai-stack",
                 "npu-worker": "autobot-npu-worker",
-            },
-            DeploymentMode.DISTRIBUTED: {
-                "default": "{service}.{domain}",
-                "redis": "redis.{domain}",
-                "ai-stack": "ai-stack.{domain}",
-                "npu-worker": "npu-worker.{domain}",
             },
         }
         return cls._cached_host_patterns
@@ -136,7 +129,8 @@ class ServiceRegistry:
         self.services: Dict[str, ServiceConfig] = {}
         self.health_status: Dict[str, ServiceHealth] = {}
         self.deployment_mode = self._detect_deployment_mode()
-        self.domain = config.get("deployment.domain", "autobot.local")
+        # Empty unless the installation names one: a made-up domain hid the configured hosts (#23766).
+        self.domain = config.get_nested("deployment.domain") or ""
 
         # Load configuration from unified config
         self._load_default_services()
@@ -167,8 +161,10 @@ class ServiceRegistry:
                 health_endpoint=svc_def["health_endpoint"],
                 scheme=svc_def["schemes"].get(self.deployment_mode.value.split("_")[0], "http"),
                 timeout=config.get_timeout("service_registry", "default"),
-                retries=config.get("service_registry.retries", 3),
-                circuit_breaker_threshold=config.get("circuit_breaker.service_registry.failure_threshold", 5),
+                retries=config.get_nested("service_registry.retries", 3),
+                circuit_breaker_threshold=int(
+                    config.get_nested("circuit_breaker.service_registry.failure_threshold") or 5
+                ),
                 circuit_breaker_timeout=config.get_timeout("circuit_breaker", "recovery"),
             )
 
@@ -176,29 +172,17 @@ class ServiceRegistry:
             self.health_status[service_name] = ServiceHealth(status=RegistryServiceStatus.UNKNOWN, last_check=0)
 
     def _resolve_host(self, service_name: str) -> str:
-        """Resolve hostname based on deployment mode and service"""
-        # PRIORITY 1: Check deployment mode patterns first (for LOCAL mode overrides)
-        patterns = self.get_host_patterns().get(self.deployment_mode, {})
+        """The host of *service_name*: its name under the configured domain, else its configured host.
 
-        # For LOCAL mode, always use the localhost patterns for Ollama and LMStudio
-        if self.deployment_mode == DeploymentMode.LOCAL and service_name in patterns:
-            pattern = patterns[service_name]
-            return pattern.format(service=service_name, domain=self.domain)
+        The domain applies in distributed mode and only when ``deployment.domain`` is configured. A host
+        configured for one service wins over both: ``_load_environment_config`` applies it.
+        """
+        if self.domain and self.deployment_mode == DeploymentMode.DISTRIBUTED:
+            return f"{service_name}.{self.domain}"
 
-        # PRIORITY 2: Check for explicit host configuration
-        service_key = service_name.replace("-", "_")
-        explicit_host = config.get(f"services.{service_key}.host")
-        if explicit_host:
-            return explicit_host
-
-        # PRIORITY 3: Use deployment mode patterns from unified config
-        if service_name in patterns:
-            pattern = patterns[service_name]
-        else:
-            pattern = patterns.get("default", config.get("infrastructure.defaults.localhost"))
-
-        # Replace placeholders
-        return pattern.format(service=service_name, domain=self.domain)
+        patterns = self.get_host_patterns()[self.deployment_mode]
+        pattern = patterns[service_name] if service_name in patterns else patterns["default"]
+        return pattern.format(service=service_name)
 
     def _load_config_file(self, config_file: str):
         """Load services from configuration file"""
@@ -249,11 +233,13 @@ class ServiceRegistry:
                 # Keep the LOCAL mode host pattern, don't override with explicit config
                 pass
             else:
-                service.host = config.get(f"services.{service_key}.host", service.host)
-            service.port = config.get(f"services.{service_key}.port", service.port)
-            service.scheme = config.get(f"services.{service_key}.scheme", service.scheme)
-            service.path = config.get(f"services.{service_key}.path", service.path)
-            service.health_endpoint = config.get(f"services.{service_key}.health_endpoint", service.health_endpoint)
+                service.host = config.get_nested(f"services.{service_key}.host") or service.host
+            service.port = int(config.get_nested(f"services.{service_key}.port") or service.port)
+            service.scheme = config.get_nested(f"services.{service_key}.scheme") or service.scheme
+            service.path = config.get_nested(f"services.{service_key}.path") or service.path
+            service.health_endpoint = (
+                config.get_nested(f"services.{service_key}.health_endpoint") or service.health_endpoint
+            )
 
     def _pin_redis_to_endpoint(self) -> None:
         """Report Redis where the canonical client dials it (#19232).

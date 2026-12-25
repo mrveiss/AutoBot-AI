@@ -39,11 +39,14 @@ FRONTEND_SRC = "autobot-frontend/src"
 MIN_SITES_EXAMINED = 30
 
 #: ``/analytics/codebase/<path>`` (group 1 is ``<path>``), and the routes outside it that also require a source:
-#: ``/reporting`` ``report`` / ``summary`` and ``/code-intelligence`` ``security/score/cached`` / ``analyze``
-#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463).
+#: ``/reporting`` ``report`` / ``summary`` and the ``/code-intelligence`` routes that require a source
+#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463, #23164). A sub-path of one of
+#: those is another route, and a trailing slash is not: ``_normalise`` strips it.
 LITERAL = re.compile(
     r"(?:/api|\$\{getApiBase\(\)\})/(?:analytics/codebase/|(?=reporting/(?:report|summary)\b)"
-    r"|(?=code-intelligence/security/score/(?:cached|analyze)\b))([A-Za-z0-9_\-/{}$.]+)"
+    r"|(?=code-intelligence/(?:security/score(?:/(?:cached|analyze))?|analyze|health-score|redis/analyze"
+    r"|redis/health-score|security/analyze|security/report|performance/analyze|performance/score"
+    r"|performance/report)\b(?!/+[\w\-{$.])))([A-Za-z0-9_\-/{}$.]+)"
 )
 #: A constant that holds one source-required route's literal: its USES are the call sites, its definition is not.
 ROUTE_CONSTANTS = {"CACHED_SECURITY_SCORE_PATH": "code-intelligence/security/score/cached"}
@@ -386,7 +389,20 @@ def test_control_a_scoped_reporting_call_passes_and_an_optional_one_is_not_exami
     assert scan_text("apiClient.get('/api/reporting/trends')") == (0, [])
 
 
-CODE_INTEL_ROUTES = ("security/score/cached", "security/score/analyze")
+CODE_INTEL_ROUTES = (
+    "security/score",
+    "security/score/cached",
+    "security/score/analyze",
+    "security/report",
+    "performance/report",
+    "analyze",
+    "health-score",
+    "redis/analyze",
+    "redis/health-score",
+    "security/analyze",
+    "performance/analyze",
+    "performance/score",
+)
 
 
 @pytest.mark.parametrize("route", CODE_INTEL_ROUTES)
@@ -394,6 +410,8 @@ def test_control_a_bare_code_intelligence_source_route_is_flagged(route):
     for snippet in (
         f"apiClient.get('/api/code-intelligence/{route}')",
         f"post(`${{getApiBase()}}/code-intelligence/{route}`)",
+        f"apiClient.get('/api/code-intelligence/{route}/')",
+        f"apiClient.get('/api/code-intelligence/{route}/?x=1')",
     ):
         examined, violations = scan_text(snippet)
         assert examined == 1 and len(violations) == 1, snippet
@@ -404,13 +422,12 @@ def test_control_a_scoped_code_intelligence_source_route_passes(route):
     assert scan_text(f"apiClient.get(withSourceId('/api/code-intelligence/{route}'))") == (1, [])
 
 
-def test_control_code_intelligence_routes_that_take_a_path_not_a_source_are_not_examined():
+def test_control_code_intelligence_routes_that_need_no_source_are_not_examined():
     text = "\n".join(
         [
-            "api.get('/api/code-intelligence/security/score')",
-            "api.post('/api/code-intelligence/security/analyze', body)",
+            "api.get('/api/code-intelligence/security/vulnerability-types')",
             "api.get(`${getApiBase()}/code-intelligence/security/score/status/${id}`)",
-            "api.get('/api/code-intelligence/health-score')",
+            "api.get('/api/code-intelligence/analysis/abc')",
         ]
     )
     assert scan_text(text) == (0, [])
