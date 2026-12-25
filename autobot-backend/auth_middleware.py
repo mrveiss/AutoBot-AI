@@ -616,28 +616,6 @@ class AuthenticationMiddleware:
         user_data = {**session["user_data"], "auth_method": "session"}
         return with_session_issue_time(user_data, session)
 
-    def _extract_user_from_dev_header(self, request: Request) -> Dict | None:
-        """
-        Extract user from development mode X-User-Role header.
-
-        Only works when debug mode is enabled.
-        Issue #620.
-        """
-        dev_mode = config.get("development.debug", False)
-        if not dev_mode:
-            return None
-
-        user_role = (request.headers.get("X-User-Role") or "").strip().lower()  # canonical spelling (#18263)
-        if not user_role:
-            return None
-
-        return {
-            "username": f"dev_{user_role}",
-            "role": user_role,
-            "email": f"dev_{user_role}@{ssot_config.auth.domain}",
-            "auth_method": "development",
-        }
-
     async def _extract_user_from_run_jwt(self, request: Request) -> Dict | None:
         """Try to authenticate the request with a run-scoped JWT (SEC-2 #6473).
 
@@ -669,7 +647,7 @@ class AuthenticationMiddleware:
     async def _extract_user_from_device_jwt(self, request: Request) -> Dict | None:
         """Try to authenticate the request with a device-scoped JWT (GH#9493).
 
-        Called as a fallback when user-JWT, session, dev-header, and run-JWT
+        Called as a fallback when user-JWT, session and run-JWT
         auth all fail. Validates the device JWT signature and checks that the
         device still exists in the database (revocation on unpair).
 
@@ -706,7 +684,7 @@ class AuthenticationMiddleware:
         """
         Extract and validate user from request using multiple authentication methods.
 
-        Priority: JWT token -> Session ID -> Development mode header.
+        Priority: JWT token -> Session ID. No header names a role (#23767).
         Issue #620, #960.
         """
         if not self.enable_auth:
@@ -718,10 +696,6 @@ class AuthenticationMiddleware:
             return user
 
         user = self._extract_user_from_session(request)
-        if user:
-            return user
-
-        user = self._extract_user_from_dev_header(request)
         if user:
             return user
 
@@ -843,7 +817,7 @@ get_auth_middleware = lazy_singleton(AuthenticationMiddleware)
 
 
 async def resolve_human_user(request: Request) -> Dict | None:
-    """The human a request's JWT / session / dev header names, or None; reads no internal key (#18688)."""
+    """The human a request's JWT or session names, or None; reads no internal key (#18688)."""
     return await resolve_human_user_via(get_auth_middleware(), request)
 
 
@@ -863,7 +837,7 @@ async def get_current_user(request: Request) -> Dict:
 
     middleware = get_auth_middleware()
 
-    user_data = await resolve_human_user(request)  # primary: user JWT / session / dev header
+    user_data = await resolve_human_user(request)  # primary: user JWT / session
     if user_data:
         return user_data
 

@@ -29,6 +29,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import owned_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -113,26 +114,14 @@ def _is_pid_read(node: ast.AST) -> bool:
     )
 
 
-def _own_nodes(scope: ast.AST) -> list[ast.AST]:
-    """The nodes of *scope*, not those inside a nested function (that is its own scope)."""
-    found: list[ast.AST] = []
-    pending = list(ast.iter_child_nodes(scope))
-    while pending:
-        node = pending.pop()
-        if isinstance(node, _FUNCTIONS):
-            continue
-        found.append(node)
-        pending.extend(ast.iter_child_nodes(node))
-    return found
-
-
 def identity_sites(source: str) -> list[int]:
     """Line numbers of each scope that reads a host name and a pid, as the first pid read."""
     tree = parse_cache.parse(source)
     scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, _FUNCTIONS))]
     lines: list[int] = []
     for scope in scopes:
-        nodes = _own_nodes(scope)
+        # Lambdas and class bodies are not scopes of their own here: their reads count where they are written.
+        nodes = list(owned_nodes(scope, enter=(ast.Lambda, ast.ClassDef)))
         pids = sorted(n.lineno for n in nodes if _is_pid_read(n))
         if pids and any(_is_host_read(n) for n in nodes):
             lines.append(pids[0])
@@ -195,6 +184,7 @@ def test_a_planted_identity_fails_the_sweep(tmp_path: Path) -> None:
         "import os\n\ndef f():\n    return os.uname()[1], os.getpid()\n",
         "import os, platform\n\ndef f():\n    return platform.uname().node, os.getpid()\n",
         "import os, socket\n\ndef f():\n    return socket.getfqdn(), os.getpid()\n",
+        "import os, socket\n\ndef f(pid=os.getpid()):\n    return socket.gethostname(), pid\n",
     ],
     ids=[
         "uname-nodename",
@@ -203,6 +193,7 @@ def test_a_planted_identity_fails_the_sweep(tmp_path: Path) -> None:
         "uname-subscript",
         "uname-node",
         "getfqdn",
+        "pid-in-a-default",
     ],
 )
 def test_each_spelling_of_the_pair_is_caught(source: str) -> None:

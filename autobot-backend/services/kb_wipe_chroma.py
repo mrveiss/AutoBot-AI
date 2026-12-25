@@ -39,8 +39,9 @@ def kb_collection_names() -> list[str]:
     active collection from the plan, and the validation at execution reads the same way.
     """
     from config.manager import get_config_manager
+    from knowledge.chroma_settings import configured_collection
 
-    names = [get_config_manager().get("memory.chromadb.collection_name", "autobot_memory")]
+    names = [configured_collection(get_config_manager())]
     space = read_embedding_space_strict()
     if space is not None and space.collection:
         names.append(space.collection)
@@ -64,9 +65,24 @@ async def default_chroma_client():
     """The same async client the KB uses, at the KB's configured persist path."""
     from config.manager import get_config_manager
     from knowledge.backends import get_async_default_client
+    from knowledge.chroma_settings import configured_path
 
-    path = get_config_manager().get("memory.chromadb.path", "data/chromadb")
-    return await get_async_default_client(db_path=str(path))
+    return await get_async_default_client(db_path=configured_path(get_config_manager()))
+
+
+async def refuse_where_the_kb_would_not_start(names: list[str]) -> None:
+    """Raise where the KB would refuse to start, or still uses the store it had before a settings change (#23767).
+
+    A wipe there would clear Redis and leave those vectors behind. Called while planning and again before an
+    approved wipe deletes anything, never between the two halves of one. *names* is :func:`kb_collection_names`.
+    """
+    from config.manager import get_config_manager
+    from knowledge.chroma_settings import configured_path, refuse_if_changed, refuse_if_vectors_would_be_hidden
+
+    manager = get_config_manager()
+    refuse_if_changed(manager)
+    path = configured_path(manager)
+    await refuse_if_vectors_would_be_hidden(path, configured=names[0], bound=names[-1])
 
 
 async def plan_chroma(names: list[str], client_factory: ChromaFactory | None = None) -> list[dict]:

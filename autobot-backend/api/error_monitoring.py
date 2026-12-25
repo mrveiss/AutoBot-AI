@@ -301,7 +301,7 @@ async def test_error_system(request: TestErrorRequest):
     """Test the error boundary system (development only)"""
     try:
         # Only allow in development mode
-        if config.get("environment.mode", "development") != "development":
+        if config.get_nested("environment.mode", "development") != "development":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Test endpoints only available in development mode",

@@ -4,8 +4,6 @@
 # Author: mrveiss
 """A resubmit that would make a second pending proposal for one target is a 409 that changes nothing (#23552)."""
 
-import uuid
-
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select, text
@@ -19,7 +17,8 @@ from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalT
 
 pytestmark = pytest.mark.asyncio
 
-_ADMIN = str(uuid.uuid4())
+# Fixed: it is part of a parametrize id, and every xdist worker must collect the same ids.
+_ADMIN = "7f0d3c52-6a1e-4b7e-9c55-2f8f0e1b2352"
 _USER = {"id": _ADMIN, "username": "admin", "role": "admin"}
 
 

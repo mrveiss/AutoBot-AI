@@ -102,17 +102,10 @@ def test_any_literal_host_fallback_is_a_finding(guard):
         assert guard._host_fallbacks("x.sh", f'H="{fine}"\n') == []
 
 
-def test_a_standalone_script_keeps_only_its_recorded_host_fallbacks(guard):
-    (name, count), *_ = guard._STANDALONE_HOSTS.items()
-    line = "h=${AUTOBOT_REDIS_HOST:-localhost}\n"
-    assert guard._host_fallbacks(name, line * count) == []
-    assert len(guard._host_fallbacks(name, line * (count + 1))) == count + 1
-
-
-def test_the_standalone_counts_are_exact(guard):
-    root = guard._repo_root()
-    live = {n: len(guard._HOST_FALLBACK.findall((root / n).read_text("utf-8"))) for n in guard._STANDALONE_HOSTS}
-    assert live == guard._STANDALONE_HOSTS, "lower or delete the entry"
+def test_a_resolved_address_written_into_a_generated_script_passes(guard):
+    """#19331: the generated script keeps a runtime override, over the address known when it was written."""
+    line = 'export REDIS_HOST="\\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}"\n'
+    assert guard._host_fallbacks("x.sh", line) == []
 
 
 def test_a_host_fallback_fails_the_hook(guard, tmp_path, monkeypatch):

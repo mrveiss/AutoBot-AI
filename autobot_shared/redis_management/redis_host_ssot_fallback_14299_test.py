@@ -57,7 +57,7 @@ from autobot_shared.redis_management import endpoint as _endpoint  # noqa: E402
 
 
 def _mgr():
-    return _cm.RedisConnectionManager.__new__(_cm.RedisConnectionManager)
+    return object.__new__(_cm.RedisConnectionManager)
 
 
 @pytest.fixture(autouse=True)

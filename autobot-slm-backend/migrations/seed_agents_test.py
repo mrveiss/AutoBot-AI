@@ -185,6 +185,21 @@ def test_migrate_writes_the_configured_fields_per_agent(monkeypatch, real_agent_
     assert store["chat"]["llm_model"] == chat_cfg["llm_model"]
 
 
+def test_migrate_writes_the_configured_timeout_and_temperature(monkeypatch, real_agent_seeder):
+    """This runs before the startup seeder on a fresh database, so its values are the ones that stay (#19730)."""
+    from autobot_shared.ssot_config import get_config
+
+    monkeypatch.setattr(get_config().timeout, "llm", 61.0)
+    monkeypatch.setattr(get_config().misc, "llm_temperature", 0.2)
+    store: dict = {}
+    monkeypatch.setattr(seed_agents, "get_connection", lambda db_url: _FakeConnection(store))
+    monkeypatch.setattr(seed_agents, "table_exists", lambda cursor, name: True)
+
+    seed_agents.migrate("postgresql://fake/slm")
+
+    assert {(row["llm_timeout"], row["llm_temperature"]) for row in store.values()} == {(61, 0.2)}
+
+
 def test_migrate_is_idempotent_on_a_second_run(monkeypatch, real_agent_seeder):
     """Mirrors the SLM migration gate's pass (b): re-running against an
     already-seeded table must not duplicate or error."""
