@@ -17,6 +17,7 @@ from typing import Any, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_WORKING_MEMORY_DEFAULT
 
 logger = get_logger(__name__)
@@ -97,7 +98,7 @@ class WorkingMemoryService(AsyncRedisClientMixin):
             prefix_len = len(f"autobot:session:{session_id}:memory:")
             keys: List[str] = []
             async for raw_key in redis.scan_iter(match=pattern):
-                decoded = raw_key.decode() if isinstance(raw_key, bytes) else raw_key
+                decoded = decode_redis_value(raw_key)
                 keys.append(decoded[prefix_len:])
             return keys
         except Exception as exc:

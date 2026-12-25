@@ -29,6 +29,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -55,8 +56,7 @@ class CancelOutcome:
 
 
 def _decode(raw: Any) -> dict:
-    if isinstance(raw, (bytes, bytearray)):
-        raw = raw.decode("utf-8")
+    raw = decode_redis_value(raw)
     return json.loads(raw)
 
 

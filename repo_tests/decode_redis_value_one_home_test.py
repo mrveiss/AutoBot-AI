@@ -11,14 +11,26 @@ is a private copy that can drift from it (179 in 87 files on main when they were
 The tolerance is ZERO and there is no exemption list: the home file is the only place the spelling may
 appear. A site that cannot import ``autobot_shared`` is reported to the maintainers, never allowlisted here.
 
-Covered spelling, exactly: ``<x>.decode("utf-8")`` (or ``'utf-8'`` / ``"utf8"``) followed by
-``if isinstance(<x>, bytes) else``, on one line or wrapped over several. NOT covered, and still present
-outside this PR's files (tracked as part B of #22825, not allowlisted here): the no-argument
-``.decode() if isinstance(x, bytes) else x``; ``isinstance(x, (bytes, bytearray))`` (``decode_redis_value``
-passes a ``bytearray`` through, so it is not behaviour-identical); and the two-statement
-``if isinstance(x, bytes): x = x.decode(...)``. Widening the regex to a spelling is done in the PR that
-converts the last copy of it. This reads text, so a differently shaped decode (``try/except
-UnicodeDecodeError``, ``str(x, "utf-8")``) is not seen either.
+Covered spellings:
+
+* ``<x>.decode("utf-8")`` (or ``'utf-8'`` / ``"utf8"``) followed by ``if isinstance(<x>, bytes) else``;
+* the same ternary testing ``(bytes, bytearray)``, with the utf-8 argument or with none;
+* the two statements ``if isinstance(<x>, (bytes, bytearray)):`` then ``<x> = <x>.decode(...)``, utf-8 or
+  no argument. redis-py yields only ``bytes`` or ``str``, so the tuple was never needed for a reply.
+
+Each is matched on one line or wrapped over several.
+
+NOT covered, because copies remain (part B of #22825, not allowlisted here; counted 2026-12-25):
+
+* the no-argument ``.decode() if isinstance(x, bytes) else x`` -- 23 copies in 12 files: files held by
+  open PRs, files at their size ceiling that the added import would push over it, and one over-long function
+  that any edit would have to split first;
+* the two statements ``if isinstance(x, bytes): x = x.decode(...)`` -- 5 copies in 2 files held by open PRs.
+
+Widening the regex to a spelling is done in the PR that converts the last copy of it. A lossy
+``errors="replace"`` or a non-utf-8 decode is a different contract and is never matched. This reads text,
+so a differently shaped decode (``return`` inside the ``if``, ``try`` inside the ``if``,
+``x if isinstance(x, str) else x.decode()``, ``str(x, "utf-8")``) is not seen either.
 """
 
 from __future__ import annotations
@@ -33,13 +45,22 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 HOME = "autobot_shared/redis_utils.py"
 THIS_FILE = "repo_tests/decode_redis_value_one_home_test.py"
 
-#: ``<x>.decode("utf-8") if isinstance(<...>, bytes) else`` -- the copied spelling, however it wraps lines.
-INLINE_DECODE = re.compile(r"\.decode\(\s*[\"']utf-?8[\"']\s*\)\s+if\s+isinstance\(\s*[^()]*?,\s*bytes\s*\)\s+else\b")
+_UTF8 = r"[\"']utf-?8[\"']"
+_STRICT_ARG = rf"\(\s*(?:{_UTF8})?\s*\)"
+_TUPLE = r"\(\s*(?:bytes\s*,\s*bytearray|bytearray\s*,\s*bytes)\s*,?\s*\)"
+_SUBJECT = r"\s*[^()]*?,\s*"
+
+#: The copied spellings, however they wrap lines: the two ternaries, then the two-statement tuple form.
+INLINE_DECODES = (
+    re.compile(rf"\.decode\(\s*{_UTF8}\s*\)\s+if\s+isinstance\({_SUBJECT}bytes\s*\)\s+else\b"),
+    re.compile(rf"\.decode{_STRICT_ARG}\s+if\s+isinstance\({_SUBJECT}{_TUPLE}\s*\)\s+else\b"),
+    re.compile(rf"\bif\s+isinstance\(\s*([\w.]+)\s*,\s*{_TUPLE}\s*\)\s*:\s+\1\s*=\s*\1\.decode{_STRICT_ARG}"),
+)
 
 
 def inline_copies(text: str) -> int:
     """How many inline decode copies *text* holds."""
-    return len(INLINE_DECODE.findall(text))
+    return sum(len(pattern.findall(text)) for pattern in INLINE_DECODES)
 
 
 def _discover(root) -> list[str]:
@@ -87,6 +108,10 @@ def test_matcher_flags_every_spelling_that_was_copied() -> None:
         '{(k.decode("utf-8") if isinstance(k, bytes) else k): 1 for k in ks}',
         'a = raw.decode("utf-8")\n    if isinstance(raw, bytes) else raw',
         'return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)',
+        'x = v.decode("utf-8") if isinstance(v, (bytes, bytearray)) else str(v)',
+        "x = v.decode() if isinstance(v, (bytes, bytearray)) else v",
+        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("utf-8")',
+        "if isinstance(self.raw, (bytearray, bytes)): self.raw = self.raw.decode()",
     )
     for text in flagged:
         assert inline_copies(text) == 1, text
@@ -98,6 +123,9 @@ def test_matcher_ignores_what_is_not_the_copied_spelling() -> None:
         'x = v.decode("utf-8")',
         'x = v.decode("latin-1") if isinstance(v, bytes) else v',
         "x = v if isinstance(v, bytes) else None",
+        "x = str(decode_redis_value(v))",
+        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("utf-8", errors="replace")',
+        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("latin-1")',
     )
     for text in clean:
         assert inline_copies(text) == 0, text

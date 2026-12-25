@@ -246,9 +246,7 @@ class ServiceMessageBus:
     @staticmethod
     def _decode(value: Any) -> str:
         """Decode bytes to str if necessary."""
-        if isinstance(value, bytes):
-            return value.decode("utf-8")
-        return str(value)
+        return str(decode_redis_value(value))
 
     @staticmethod
     def _deserialize(raw: Any) -> ServiceMessage | None:
