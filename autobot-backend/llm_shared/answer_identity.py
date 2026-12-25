@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Dict
 
 from autobot_shared.endpoint_identity import endpoint_without_credentials
@@ -63,4 +64,4 @@ class AnswerIdentity:
             return None
         from .provider_oauth_credentials import sign_in_source  # noqa: PLC0415  # lazy: DB stack
 
-        return await sign_in_source(self.provider_name)
+        return await sign_in_source(self.provider_name, partial(provider_base_url, self))

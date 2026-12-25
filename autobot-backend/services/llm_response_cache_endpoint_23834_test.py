@@ -9,6 +9,7 @@ The providers are real; only ``chat_completion`` is replaced, so what each one s
 
 from __future__ import annotations
 
+import socket
 import sys
 from contextlib import asynccontextmanager
 from types import ModuleType
@@ -283,3 +284,18 @@ async def test_a_failed_sign_in_lookup_shares_nothing(service, monkeypatch):
 
     assert provider.chat_completion.await_count == 2
     assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resolves_to,walked", [("93.184.216.34", False), ("10.1.2.3", True)], ids=["external", "own"])
+async def test_no_sign_in_is_looked_up_for_a_call_the_external_api_switch_refuses(monkeypatch, resolves_to, walked):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    walk = AsyncMock(return_value=None)
+    monkeypatch.setattr(oauth_mod, "first_usable_sign_in", walk)
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_kw: [(socket.AF_INET, 0, 0, "", (resolves_to, 0))])
+
+    with llm_principal_scope("u1", "org-a"):
+        source = await _provider("http://gateway.example.test/v1").credential_source()
+
+    assert (walk.await_count, source) == ((1, "") if walked else (0, None))

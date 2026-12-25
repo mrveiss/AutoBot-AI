@@ -24,8 +24,9 @@ single-flight and backed off on failure (``provider_token_refresh``); an
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
+from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 
 from .llm_oauth_registry import (
@@ -47,6 +48,7 @@ from .provider_auth import (
     org_vault_subject,
     user_vault_subject,
 )
+from .provider_egress import assert_provider_egress_allowed
 from .provider_token_refresh import (
     RefreshNotSent,
     RefreshWaitTimeout,
@@ -239,23 +241,27 @@ def sign_in_configured(provider_name: str) -> bool:
     return provider_name in LLM_OAUTH_PROVIDER_LABELS and not missing_settings(build_provider(provider_name))
 
 
-async def sign_in_source(provider_name: str) -> str | None:
+async def sign_in_source(provider_name: str, address: Callable[[], str | None]) -> str | None:
     """Whose credential a call for this task's principal runs on, for whoever wants to share its reply (#23876).
 
     ``""`` is the configured API key; otherwise the vault subject of the organisation's (or the legacy system)
-    sign-in, never a token. None means do not share: the user holds a sign-in of their own, or the lookup failed.
+    sign-in, never a token. None means do not share: the user holds a sign-in of their own, or the lookup failed, or
+    the external-API switch refuses a provider at *address*, so no token is looked up or refreshed for it.
     It walks the same :func:`first_usable_sign_in` the send does, and reads nothing where sign-in is not configured.
     """
     user_id, org_id = request_principal()
     try:
         if not sign_in_configured(provider_name):
             return ""
+        await assert_provider_egress_allowed(provider_name, address())
         from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
 
         async with db_session_context() as session:
             if user_id and _usable(await _read(session, provider_name, user_vault_subject(user_id))):
                 return None
             found = await first_usable_sign_in(session, provider_name, "", org_id)
+    except EgressBlockedError:  # the call itself is refused: nothing to look up, nothing to share
+        return None
     except Exception as exc:  # unknown source: the reply is then not shared
         logger.warning("%s: the sign-in in use could not be told (%s)", provider_name, type(exc).__name__)
         return None
