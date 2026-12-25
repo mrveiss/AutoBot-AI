@@ -308,12 +308,13 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_FRONTEND_PORT",
         default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback
         default_port=config.port.frontend,
-        systemd_service="autobot-frontend",
+        systemd_service="autobot-frontend-dev",
         health_check_type="http",
         requires_sudo=True,
         # Distinct from the "frontend" entry above, which is the nginx-served
-        # production surface. This is the unit the frontend role ships.
-        description="Frontend dev server unit (autobot-frontend.service)",
+        # production surface. Only playbooks/deploy-development-services.yml installs this unit;
+        # no role does, and a production node has none (#23862).
+        description="Frontend dev server unit (autobot-frontend-dev.service)",
     ),
 }
 

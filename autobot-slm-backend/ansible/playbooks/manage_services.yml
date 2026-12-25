@@ -12,6 +12,11 @@
   vars:
     service_action: "{{ action | default('status') }}"
     valid_actions: ['start', 'stop', 'restart', 'status', 'enable', 'disable']
+    # systemd's word for each action that changes a state (#23867). The others pass none.
+    service_states:
+      start: started
+      stop: stopped
+      restart: restarted
     # Role detection — works with either inventory naming convention
     is_frontend: "{{ 'frontend' in group_names }}"
     is_database: "{{ 'database' in group_names or 'redis' in group_names }}"
@@ -42,11 +47,10 @@
     - name: "Manage Frontend Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
-        - nginx
-        - autobot-frontend
+        - nginx  # serves the built frontend; no role installs a frontend unit (#23862)
       when: is_frontend | bool
       register: frontend_service_result
       ignore_errors: true
@@ -54,9 +58,10 @@
 
     - name: "Manage Redis Service"
       systemd:
-        name: redis-stack-server
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        name: "{{ item }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+      loop: [redis-stack-server]
       when: is_database | bool
       register: redis_service_result
       ignore_errors: true
@@ -64,9 +69,10 @@
 
     - name: "Manage NPU Worker Service"
       systemd:
-        name: autobot-npu-worker
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        name: "{{ item }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+      loop: [autobot-npu-worker]
       when: is_npu | bool
       register: npu_service_result
       ignore_errors: true
@@ -75,7 +81,7 @@
     - name: "Manage AI Stack Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - ollama
@@ -88,7 +94,7 @@
     - name: "Manage SLM Backend Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - autobot-slm-backend
@@ -101,7 +107,7 @@
     - name: "Manage Browser Services"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - autobot-vnc
@@ -112,21 +118,31 @@
       tags: ['browser']
 
   post_tasks:
-    - name: "Get service status (when action is status)"
-      systemd:
-        name: "{{ item }}"
-      register: service_status
-      loop: "{{ services | default([]) }}"
-      when: service_action == 'status'
-      ignore_errors: true
+    # Each service task goes on after a failure, so that one missing unit does not leave the others unmanaged.
+    - name: "Collect the result of every service (#23867)"
+      set_fact:
+        service_results: >-
+          {{ [frontend_service_result | default({}), redis_service_result | default({}),
+          npu_service_result | default({}), ai_service_result | default({}),
+          slm_service_result | default({}), browser_service_result | default({})]
+          | map(attribute='results', default=[]) | flatten | rejectattr('skipped', 'defined') | list }}
+      tags: ['always']
 
-    - name: "Display service management summary"
+    - name: "Display service status (when action is status)"
       debug:
-        msg:
-          - "========================================"
-          - "Service Management Complete"
-          - "========================================"
-          - "Host: {{ inventory_hostname }}"
-          - "Action: {{ service_action }}"
-          - "Status: Operation completed"
+        msg: "{{ item.item }}: {{ (item.status | default({})).ActiveState | default('unknown') }}"
+      loop: "{{ service_results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: service_action == 'status'
+      tags: ['always']
+
+    - name: "Fail when a service could not be managed (#23867)"
+      assert:
+        that: failed_services | length == 0
+        fail_msg: "{{ service_action }} failed on {{ inventory_hostname }} for: {{ failed_services | join(', ') }}"
+        success_msg: "{{ service_action }} done on {{ inventory_hostname }}"
+      vars:
+        failed_services: >-
+          {{ service_results | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='item') | list }}
       tags: ['always']
