@@ -9,9 +9,9 @@
 # The agent then reports the new version to the SLM server,
 # which can coordinate deployments to fleet nodes.
 #
-# Installation:
-#   ln -sf /home/kali/Desktop/AutoBot/scripts/hooks/slm-post-commit .git/hooks/post-commit
-#   chmod +x .git/hooks/post-commit
+# Installation: enroll-node.yml copies it to a code-source node's .git/hooks/post-commit.
+# By hand, from the repository root:
+#   install -m 0755 autobot-infrastructure/shared/scripts/hooks/slm-post-commit .git/hooks/post-commit
 #
 
 set -e
@@ -19,15 +19,13 @@ set -e
 # Get the new commit hash
 COMMIT_HASH=$(git rev-parse HEAD)
 COMMIT_SHORT=$(git rev-parse --short HEAD)
-COMMIT_MESSAGE=$(git log -1 --pretty=%B | head -1)
+# A quote or backslash in the subject or the author's name would make the JSON below invalid.
+json_text() { tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+COMMIT_MESSAGE=$(git log -1 --pretty=%s | json_text)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
-AUTHOR=$(git log -1 --pretty=%an)
+AUTHOR=$(git log -1 --pretty=%an | json_text)
 
-# SLM agent socket/API endpoint (local)
-SLM_AGENT_URL="${SLM_AGENT_URL:-http://localhost:8000}"
 SLM_CODE_SOURCE="${SLM_CODE_SOURCE:-true}"
-# SLM server URL for direct notification (fallback when agent not running)
-SLM_SERVER_URL="${SLM_SERVER_URL:-http://172.16.168.19:8000}"
 # #19322: this node's own registered id. An exported SLM_NODE_ID wins; otherwise the
 # deployed agent config's node_id (slm_agent role: {{ slm_agent_dir }}/config.yaml), since
 # a git shell never inherits the agent unit's environment. The old literal fallback, a
@@ -38,6 +36,26 @@ agent_node_id() {
     sed -n 's/^node_id:[[:space:]]*"\{0,1\}\([A-Za-z0-9_-]*\)"\{0,1\}[[:space:]]*$/\1/p' "$1" | head -n 1
 }
 SLM_NODE_ID="${SLM_NODE_ID:-$(agent_node_id "$SLM_AGENT_CONFIG")}"
+
+# #14836: no address or port is stated here. An exported value wins; otherwise the environment file that
+# enroll-node.yml writes beside this hook, then the agent's own config. With none of them the hook says so and
+# fails: a notification sent to the wrong host is worse than one that is not sent.
+SLM_AGENT_ENV_FILE="${SLM_AGENT_ENV_FILE:-/etc/slm-agent/environment}"
+env_file_value() {
+    [ -r "$2" ] || return 0
+    sed -n "s/^$1=\(.*\)\$/\1/p" "$2" | tail -n 1
+}
+agent_admin_url() {
+    [ -r "$1" ] || return 0
+    sed -n 's/^admin_url:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}[[:space:]]*$/\1/p' "$1" | head -n 1
+}
+# The local agent listens on this node's loopback only.
+SLM_NOTIFY_PORT="${SLM_NOTIFY_PORT:-$(env_file_value SLM_NOTIFY_PORT "$SLM_AGENT_ENV_FILE")}"
+SLM_AGENT_URL="${SLM_AGENT_URL:-${SLM_NOTIFY_PORT:+http://localhost:$SLM_NOTIFY_PORT}}"
+# The SLM server, for a direct notification when the agent is not running.
+SLM_SERVER_URL="${SLM_SERVER_URL:-$(env_file_value SLM_ADMIN_URL "$SLM_AGENT_ENV_FILE")}"
+SLM_SERVER_URL="${SLM_SERVER_URL:-$(agent_admin_url "$SLM_AGENT_CONFIG")}"
+HOOK_STATUS=0
 
 # Only notify if this is marked as a code source node
 if [ "$SLM_CODE_SOURCE" != "true" ]; then
@@ -67,7 +85,7 @@ AGENT_NOTIFIED=false
 if [ -S "/var/run/slm-agent/notify.sock" ]; then
     # Use Unix socket if available
     echo "$PAYLOAD" | nc -U /var/run/slm-agent/notify.sock 2>/dev/null && AGENT_NOTIFIED=true
-elif curl -s -X POST \
+elif [ -n "$SLM_AGENT_URL" ] && curl -s -X POST \
         -H "Content-Type: application/json" \
         -d "$PAYLOAD" \
         "${SLM_AGENT_URL}/api/code-change" \
@@ -80,6 +98,9 @@ fi
 # If local agent not available, notify SLM server directly
 if [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_NODE_ID" ]; then
     echo "[SLM] Warning: agent not reachable and no node id (SLM_NODE_ID / $SLM_AGENT_CONFIG) -- SLM not notified"
+elif [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_SERVER_URL" ]; then
+    echo "[SLM] ERROR: agent not reachable and no SLM address configured: set SLM_SERVER_URL, or SLM_ADMIN_URL in $SLM_AGENT_ENV_FILE, or admin_url in $SLM_AGENT_CONFIG -- SLM not notified" >&2
+    HOOK_STATUS=1
 elif [ "$AGENT_NOTIFIED" != "true" ]; then
     # Create server notification payload (different schema)
     SERVER_PAYLOAD=$(cat <<EOFSERVER
@@ -119,4 +140,4 @@ EOF
     echo "[SLM] Updated version.json: $COMMIT_SHORT"
 fi
 
-exit 0
+exit "$HOOK_STATUS"
