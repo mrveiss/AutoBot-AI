@@ -29,7 +29,7 @@ User={{ slm_user }}
 Group={{ slm_group }}
 WorkingDirectory={{ slm_backend_dir }}
 Environment="PATH={{ slm_backend_dir }}/venv/bin:/usr/local/bin:/usr/bin:/bin"
-Environment="PYTHONPATH={{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+Environment="PYTHONPATH={{ slm_backend_dir }}:{{ slm_base_dir }}"
 Environment="PYTHONUNBUFFERED=1"
 # #14544/#14575: neither slm_base_dir nor slm_shared_dir carries a .env or a
 # .git, so autobot_shared.paths.project_root() cannot infer the root by

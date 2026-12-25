@@ -1832,7 +1832,7 @@
       print('cognition_store seeded:', count, 'chunks')"
     chdir: "{{ backend_code_dir }}"
   environment:
-    PYTHONPATH: "{{ backend_code_dir }}:{{ backend_shared_standalone_dir }}"
+    PYTHONPATH: "{{ backend_code_dir }}:{{ backend_shared_standalone_dir | dirname }}"
   become: true
   become_user: "{{ backend_service_account }}"
   when: _cognition_seed_manifest.stat.exists

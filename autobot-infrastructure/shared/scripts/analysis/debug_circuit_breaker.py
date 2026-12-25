@@ -22,7 +22,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-from circuit_breaker import get_circuit_breaker_manager  # noqa: E402
+from autobot_shared.circuit_breaker import get_circuit_breaker_manager  # noqa: E402
 
 
 async def check_circuit_breaker_state():
