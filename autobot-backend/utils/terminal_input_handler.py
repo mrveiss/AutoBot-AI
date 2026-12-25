@@ -59,7 +59,7 @@ def _get_config_default(key: str, fallback: str) -> str:
     except Exception:
         logger.warning("Could not read terminal_input.%s, using its default", key, exc_info=True)
         return fallback
-    return fallback if value is None else str(value)
+    return fallback if value in (None, "") else str(value)
 
 
 class InputTimeoutError(Exception):

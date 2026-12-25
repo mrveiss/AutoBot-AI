@@ -477,7 +477,7 @@ def test_a_configured_terminal_input_setting_is_used(monkeypatch):
 
 
 def test_a_setting_that_is_absent_or_empty_keeps_the_default(monkeypatch):
-    for section in ({}, None, {"default_command": None}):
+    for section in ({}, None, {"default_command": None}, {"default_command": ""}):
         log = _use_settings(monkeypatch, return_value=section)
         assert _answer() == "help"
         log.warning.assert_not_called()
