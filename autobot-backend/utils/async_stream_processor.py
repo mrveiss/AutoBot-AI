@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Any, AsyncIterator, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import ModelConfig
 from llm_shared import streaming
 from llm_shared.usage import ollama_usage
 
@@ -53,7 +54,7 @@ class StreamProcessingResult:
 class StreamProcessor:
     """Base stream processor for different LLM providers"""
 
-    def __init__(self, provider: str, max_chunks: int = 1000):
+    def __init__(self, provider: str, max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS):
         """Initialize stream processor with provider and chunk limit."""
         self.provider = provider
         self.max_chunks = max_chunks
@@ -81,7 +82,7 @@ class StreamProcessor:
 class OllamaStreamProcessor(StreamProcessor):
     """Ollama-specific stream processor"""
 
-    def __init__(self, max_chunks: int = 1000):
+    def __init__(self, max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS):
         """Initialize Ollama stream processor."""
         super().__init__("ollama", max_chunks)
         self.expecting_done = False
@@ -160,7 +161,7 @@ class OllamaStreamProcessor(StreamProcessor):
 class OpenAIStreamProcessor(StreamProcessor):
     """OpenAI-specific stream processor"""
 
-    def __init__(self, max_chunks: int = 1000):
+    def __init__(self, max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS):
         """Initialize OpenAI stream processor."""
         super().__init__("openai", max_chunks)
 
@@ -353,7 +354,7 @@ class StreamProcessorFactory:
     """Factory for creating provider-specific processors"""
 
     @staticmethod
-    def create_processor(provider: str, max_chunks: int = 1000) -> StreamProcessor:
+    def create_processor(provider: str, max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS) -> StreamProcessor:
         """Create appropriate processor for provider"""
         provider_lower = provider.lower()
 
@@ -406,7 +407,7 @@ def _log_stream_completion(
 async def process_llm_stream(
     response,
     provider: str = "ollama",
-    max_chunks: int = 1000,
+    max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS,
     max_buffer_size: int = 10 * 1024 * 1024,  # 10MB default
     usage_sink: Dict[str, int] | None = None,
     max_total_chunks: int | None = None,
@@ -469,7 +470,7 @@ async def process_llm_stream(
 async def iter_llm_stream(
     response,
     provider: str = "ollama",
-    max_chunks: int = 1000,
+    max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS,
     max_buffer_size: int = 10 * 1024 * 1024,
     usage_sink: Dict[str, int] | None = None,
     max_total_chunks: int | None = None,
@@ -499,7 +500,7 @@ async def iter_llm_stream(
 
 
 async def process_stream_with_cancellation(
-    response, cancellation_token, provider: str = "ollama", max_chunks: int = 1000
+    response, cancellation_token, provider: str = "ollama", max_chunks: int = ModelConfig.DEFAULT_MAX_CHUNKS
 ) -> StreamProcessingResult:
     """
     Process stream with cancellation support.

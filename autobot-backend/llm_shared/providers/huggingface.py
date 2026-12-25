@@ -149,7 +149,7 @@ class HuggingFaceProvider(BaseProvider):
         payload["stream"] = True
         try:
             http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+            timeout = aiohttp.ClientTimeout(total=None, connect=config.timeout.connect, sock_read=None)
             async with await http_client.post(
                 url,
                 headers=self._build_headers(await self._signed_in_token()),

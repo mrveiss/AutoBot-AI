@@ -35,46 +35,10 @@ from fastapi import HTTPException, Query
 from pydantic import Field
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.source_id import SOURCE_ID_PATTERN, require_source_id
 from autobot_shared.time_utils import parse_utc_iso
 
 logger = get_logger(__name__)
-
-#: A source id is a UUID string (``source_models.py:48``). This is deliberately
-#: wider than a UUID pattern -- a legacy or seeded id need not be one -- and
-#: deliberately narrower than "non-empty":
-#:
-#: * ``*``, ``?``, ``[``, ``]`` are Redis glob metacharacters, and these values
-#:   reach ``SCAN MATCH`` patterns. ``source_id=*`` builds ``codebase:*:*``,
-#:   which matches every project -- and on the delete path deletes them. That is
-#:   #17758's destructive variant re-entered through the *value* rather than
-#:   through the absence, so rejecting only the empty string does not close it.
-#: * ``:`` is excluded so a source id can never spell a dimension tag. Prefixes
-#:   are built as ``{prefix}{dimension}:{value}:``, and without this a crafted
-#:   id could land in another dimension's namespace.
-#: * ``/`` and ``\`` are excluded because these values also reach filesystem
-#:   path joins via the source-root resolvers.
-_SOURCE_ID_SHAPE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
-
-
-def require_source_id(source_id: "str | None", what: str) -> str:
-    """Return *source_id*, or raise because an unscoped *what* is not an option.
-
-    ``what`` names the thing that would otherwise be built unscoped, so the error
-    says which boundary refused rather than only that one did.
-
-    Rejects a malformed id as well as a missing one -- see ``_SOURCE_ID_SHAPE``.
-    A route can enforce the shape with ``SourceIdQuery``, but an internal caller
-    bypasses the route, and the destructive paths are reached from both.
-    """
-    if not source_id:
-        raise ValueError(f"refusing to build an unscoped {what} without a source_id (#17758)")
-    if not _SOURCE_ID_SHAPE.match(source_id):
-        raise ValueError(
-            f"refusing to build a {what} from a malformed source_id (#17758): "
-            "glob metacharacters, separators and colons are not permitted"
-        )
-    return source_id
-
 
 #: The query parameter, declared once. Every analytics route that scopes by
 #: source uses this rather than spelling `Query(...)` again -- the reported
@@ -84,18 +48,18 @@ SourceIdQuery = Annotated[
     str,
     Query(
         min_length=1,
-        pattern=r"^[A-Za-z0-9_.-]{1,128}$",
+        pattern=SOURCE_ID_PATTERN,
         description="Required (#17758): the code source this result belongs to",
     ),
 ]
 
 
 #: For a route that also has a source-free mode (inline code): its handler refuses the source mode without it (#23164).
-OptionalSourceIdQuery = Annotated[str | None, Query(min_length=1, pattern=_SOURCE_ID_SHAPE.pattern)]
+OptionalSourceIdQuery = Annotated[str | None, Query(min_length=1, pattern=SOURCE_ID_PATTERN)]
 
 
 #: The same required source id for a request BODY: a model field spells this, not `source_id: str = ""` (#20402).
-SourceIdBody = Annotated[str, Field(pattern=_SOURCE_ID_SHAPE.pattern, description="Required: the code source")]
+SourceIdBody = Annotated[str, Field(pattern=SOURCE_ID_PATTERN, description="Required: the code source")]
 
 
 #: ``openapi_extra`` for the routes whose result is not about one source: the source
@@ -133,7 +97,7 @@ def analysis_scope(root_path: str) -> str:
 
 def is_analysis_scope(source_id: str) -> bool:
     """Whether *source_id* is a root-derived analysis scope; registered sources are UUIDs and never match."""
-    return bool(_ANALYSIS_SCOPE.match(source_id))
+    return bool(_ANALYSIS_SCOPE.fullmatch(source_id))
 
 
 def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:
