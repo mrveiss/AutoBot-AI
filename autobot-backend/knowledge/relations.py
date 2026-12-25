@@ -32,6 +32,7 @@ from autobot_memory_graph.core import (
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import QueryDefaults
 from constants.rag_graph_constants import RAG_GRAPH_TRAVERSAL_DEPTH, RAG_RELATION_DEPTH
 from knowledge.fact_delete import FACT_NOT_FOUND
 
@@ -319,7 +320,7 @@ class RelationsMixin:
     async def hybrid_search(
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         expand_relations: bool = True,
         relation_depth: int = RAG_RELATION_DEPTH,
         relation_types: List[str] | None = None,

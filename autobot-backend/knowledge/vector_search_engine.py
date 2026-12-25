@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.embedding_model import raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import QueryDefaults
 
 logger = get_logger(__name__)
 
@@ -268,7 +269,7 @@ class VectorSearchEngine:
     async def search(
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         filters: Dict[str, Any] | None = None,
         hardware_backend: str = "auto",
         reranker: RerankerCallable | None = None,
