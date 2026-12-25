@@ -78,6 +78,7 @@ from typing import Iterator
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _check_harness import VacuousScan, format_finding, run_anchored  # noqa: E402
+from _comment_syntax import strip_trailing_comment  # noqa: E402
 from _parse_cache import parse  # noqa: E402
 from _scan_helpers import tracked_paths  # noqa: E402
 
@@ -330,9 +331,10 @@ def parse_layer_baseline(text: str, known_rules: frozenset[str] | None = ALL_RUL
     """
     allowed: dict[tuple[str, str], int] = {}
     for number, line in enumerate(text.splitlines(), start=1):
-        if not line.strip() or line.startswith("#"):
+        row = strip_trailing_comment(line, ("#",))
+        if not row.strip():
             continue
-        parts = line.split("\t")
+        parts = row.split("\t")
         valid = (
             len(parts) == 3
             and (known_rules is None or parts[1] in known_rules)
