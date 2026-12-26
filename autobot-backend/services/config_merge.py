@@ -9,9 +9,11 @@ from typing import Any, Callable, Dict, Iterable, Tuple
 
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock
 from config import config_manager
 from config.loader import deep_merge
 from config.settings_merge import apply_changes, edited_only, merge_into_settings_file
+from services.config_masks import restore_masks
 
 
 def _load_persisted_raw() -> Dict[str, Any]:
@@ -45,11 +47,15 @@ def full_view(service: Any) -> Dict[str, Any]:
 def edited_payload(
     payload: Dict[str, Any], service: Any, merge: bool, chosen: Iterable[Tuple[str, ...]] = ()
 ) -> Dict[str, Any]:
-    """What a full-config save is to store (#23716).
+    """What a full-config save is to store (#23716). Call under the file lock.
 
-    A merged save keeps only what was edited; a replacing save (rollback) already holds the file's content.
+    A merged save puts echoed masks back and keeps only what was edited, both against one fresh view; a replacing
+    save (rollback) already holds the file's content.
     """
-    return edited_only(payload, full_view(service), chosen) if merge else payload
+    if not merge:
+        return payload
+    view = full_view(service)
+    return edited_only(restore_masks(payload, view), view, chosen)
 
 
 def changed_values(submitted: Dict[str, Any], view: Dict[str, Any]) -> Dict[str, Any]:
@@ -65,17 +71,16 @@ def with_section_edits(section: str, submitted: Dict[str, Any], view: Dict[str, 
     """The persisted config with *section* changed as *submitted* changes *view*; a key it dropped is removed."""
     content = _load_persisted_raw()
     held = content.get(section) if isinstance(content.get(section), dict) else {}
-    apply_changes(held, view, submitted, set())
+    apply_changes(held, view, restore_masks(submitted, view), set())
     content[section] = held
     return content
 
 
 def merge_sync_into_settings(path: Path, changes: Dict[str, Any], service: Any) -> None:
     """Merge what a settings sync edits into ``settings.json``; echoes and masked values are not stored. BLOCKING."""
-    from services.config_rollback import keep_live_secrets  # here: that module imports this one
-
-    view = full_view(service)
-    merge_into_settings_file(path, edited_only(keep_live_secrets(changes, view), view))
+    with exclusive_file_lock(config_manager.base_config_file):  # before the settings lock, as every writer takes it
+        view = full_view(service)
+        merge_into_settings_file(path, edited_only(restore_masks(changes, view), view))
 
 
 def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:

@@ -56,6 +56,7 @@ def live(monkeypatch):
     # No disk in this stub: the store is both the file and the view
     monkeypatch.setattr(config_rollback, "merge_into_persisted", lambda edits: deep_merge(store.config, edits))
     monkeypatch.setattr(config_rollback, "full_view", lambda service: store.config)
+    monkeypatch.setattr(config_rollback, "read_fresh", lambda service, read: read())
     monkeypatch.setattr(config_rollback, "exclusive_file_lock", lambda path: contextlib.nullcontext())
     return store
 

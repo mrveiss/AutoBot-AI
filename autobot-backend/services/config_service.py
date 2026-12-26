@@ -437,7 +437,7 @@ class ConfigService:
     def update_llm_config(config_data: Metadata) -> Dict[str, str]:
         """Update LLM configuration using unified config system"""
         try:
-            logger.info(f"UNIFIED CONFIG SERVICE: Updating LLM configuration with: {config_data}")
+            logger.info("UNIFIED CONFIG SERVICE: Updating LLM configuration, keys: %s", sorted(config_data))
 
             # Handle Ollama model updates through unified config
             if "ollama" in config_data and "model" in config_data["ollama"]:
@@ -488,7 +488,7 @@ class ConfigService:
             # Reload the global config manager
             config_manager.reload()
 
-            logger.info("Updated Redis configuration: %s", config_data)
+            logger.info("Updated Redis configuration, keys: %s", sorted(config_data))
             return {
                 "status": "success",
                 "message": "Redis configuration updated successfully",

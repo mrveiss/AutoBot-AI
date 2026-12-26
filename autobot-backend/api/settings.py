@@ -699,7 +699,7 @@ async def update_hardware_priority(
     from config.loader import deep_merge
 
     merged_config = deep_merge(copy.deepcopy(before_config), patch)
-    ConfigService.save_full_config(merged_config, chosen=leaf_paths(patch))
+    ConfigService.save_full_config(patch, chosen=leaf_paths(patch))  # the patch alone (#23716)
     ConfigService.clear_cache()
 
     # Apply in-memory so the running process respects the new ordering
@@ -771,11 +771,11 @@ async def _persist_telemetry_patch(
     from config.loader import deep_merge
 
     before_config: dict = ConfigService.get_full_config()
-    # get_full_config() does not carry the telemetry section; the save merges over the persisted file (#19802), so
-    # this only keeps the audit revision's before/after snapshots complete.
+    # get_full_config() does not carry the telemetry section; the merged copy is for the audit revision only: the
+    # save gets the patch alone, so a cached view never overwrites another worker's change (#23716).
     before_config.setdefault("telemetry", telemetry_settings.persisted_telemetry())
     merged_config = deep_merge(copy.deepcopy(before_config), {"telemetry": fields})
-    ConfigService.save_full_config(merged_config, chosen=leaf_paths({"telemetry": fields}))
+    ConfigService.save_full_config({"telemetry": fields}, chosen=leaf_paths({"telemetry": fields}))
     ConfigService.clear_cache()
 
     changed = _compute_flat_diff(before_config, merged_config)
