@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from config.loader import ConfigFileUnloadableError
+from services.config_masks import MaskedValueError
 
 
 def register_config_file_handlers(app: FastAPI) -> None:
@@ -20,3 +21,8 @@ def register_config_file_handlers(app: FastAPI) -> None:
     @app.exception_handler(ConfigFileUnloadableError)
     async def _config_file_unloadable(request: Request, exc: ConfigFileUnloadableError) -> JSONResponse:
         return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+    @app.exception_handler(MaskedValueError)
+    async def _masked_value(request: Request, exc: MaskedValueError) -> JSONResponse:
+        """A save that would have stored a redaction mask (#23716); the message names the key only."""
+        return JSONResponse(status_code=400, content={"detail": str(exc)})

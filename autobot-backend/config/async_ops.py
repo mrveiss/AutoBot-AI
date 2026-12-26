@@ -215,7 +215,7 @@ class AsyncOperationsMixin:
                 # Same lock and re-entry guard as the sync readers (#18661).
                 with self._get_sync_lock():
                     self._refresh_if_stale()
-                    return self._config.copy()
+                    return copy.deepcopy(self._config)  # a caller's edit never reaches the live one
 
             # Try Redis cache first for other config types
             if use_cache:
