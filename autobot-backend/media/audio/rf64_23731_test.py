@@ -146,6 +146,13 @@ def test_the_levels_of_an_rf64_recording_are_measured(tmp_path):
     assert energy.seconds == 1.0 and energy.levels.max() == pytest.approx(0.5)
 
 
+def _is_file_backed(array) -> bool:
+    """Whether *array* is a view, however indirect, of a memory-mapped file."""
+    while array is not None and not isinstance(array, np.memmap):
+        array = getattr(array, "base", None)
+    return array is not None
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["ends", "raises"])
 def test_the_separation_waveform_is_a_file_removed_on_every_exit(tmp_path, monkeypatch, fails):
     monkeypatch.setenv("AUTOBOT_MEDIA_WORK_DIR", str(tmp_path / "work"))
@@ -157,7 +164,7 @@ def test_the_separation_waveform_is_a_file_removed_on_every_exit(tmp_path, monke
     with contextlib.suppress(RuntimeError):
         with diarization_service._audio_input(path) as audio:
             waveform = audio["waveform"]
-            assert isinstance(waveform.base, np.memmap) and waveform.flags.writeable
+            assert _is_file_backed(waveform) and waveform.flags.writeable
             np.testing.assert_allclose(waveform, samples.reshape(-1, 2).T / 32768.0)
             assert [name for _, _, names in os.walk(tmp_path / "work") for name in names].count("waveform.f32") == 1
             if fails:
