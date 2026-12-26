@@ -15,7 +15,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import PATH_OLLAMA_GENERATE, ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConstants
-from autobot_shared.ssot_ollama_host import configured_ollama_url
+from autobot_shared.ssot_ollama_host import chosen_ollama_host, configured_ollama_url
 from config.loader import require_loadable
 from config.sync_ops import reload_if_repaired, restored_on_failure
 from services.config_write_lock import locked_config_write
@@ -152,17 +152,20 @@ class ModelConfigMixin:
         return self._resolve_default_ollama_endpoint()
 
     def _default_ollama_url(self, last_resort: Any = None) -> str:
-        """``config.ollama_url``; when that is only the shipped default, the ``config.yaml`` infrastructure host,
-        and when that says nothing either, *last_resort* (the legacy endpoint in the defaults' shape).
+        """``config.ollama_url``; when that is only the shipped default, the chosen or ``config.yaml`` host, and
+        when that says nothing either, *last_resort* (the legacy endpoint in the defaults' shape).
+
+        A host named by ``AUTOBOT_OLLAMA_HOST`` is a choice even when it is the default, so no *last_resort*
+        replaces it. A default-shaped ``config.yaml`` or registry host is not one.
         """
         if configured_ollama_url(config, config.ollama_url, "ollama_url"):
             return config.ollama_url
-        host, port = self.get_host("ollama"), self.get_port("ollama")
-        return (
-            configured_ollama_url(config, host, "infrastructure.hosts.ollama", port)
-            or configured_ollama_url(config, last_resort, "backend.llm.local.providers.ollama.endpoint")
-            or config.ollama_url
-        )
+        chosen = chosen_ollama_host(config)
+        host, port = chosen or self.get_host("ollama"), self.get_port("ollama")
+        url = configured_ollama_url(config, host, "infrastructure.hosts.ollama", port)
+        if not url and not chosen:
+            url = configured_ollama_url(config, last_resort, "backend.llm.local.providers.ollama.endpoint")
+        return url or config.ollama_url
 
     def _resolve_default_ollama_endpoint(self) -> str:
         """Get the default (CPU) Ollama endpoint URL."""

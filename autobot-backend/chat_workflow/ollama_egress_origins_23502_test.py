@@ -34,6 +34,7 @@ def _providers(monkeypatch):
     monkeypatch.setattr(config.llm, "ollama_endpoint", "http://127.0.0.1:11434")
     monkeypatch.setattr(config.vm, "ollama", "127.0.0.1")
     monkeypatch.setattr(config.port, "ollama", 11434)
+    monkeypatch.setattr(config.ollama_inputs, "_chosen_host", None)
     monkeypatch.setattr(mod.ConfigRegistry, "peek", classmethod(lambda cls, key, default=None: default))
     yield
     al.reset_internal_origin_state()
@@ -151,8 +152,18 @@ async def test_a_non_default_port_without_a_yaml_host_is_trusted_as_dialled(monk
     await assert_egress_policy("http://127.0.0.1:11500/api/generate")
 
 
+async def test_an_explicit_loopback_variable_beats_the_last_resort(monkeypatch):
+    """Chat dials the chosen node, so the stored legacy address is neither dialled nor trusted."""
+    monkeypatch.setattr(config.ollama_inputs, "_chosen_host", "127.0.0.1")  # as from the environment or .env
+    _loaded(monkeypatch, {_LEGACY: CONFIGURED + "/api/generate"})
+
+    assert mod._resolved_url(mod.provide_config_manager()) == "http://127.0.0.1:11434"
+    await _refused(CONFIGURED)
+
+
 async def test_an_explicit_loopback_variable_is_trusted_at_the_port_chat_dials(monkeypatch):
     monkeypatch.setenv("AUTOBOT_OLLAMA_HOST", "127.0.0.1")
+    monkeypatch.setattr(config.ollama_inputs, "_chosen_host", "127.0.0.1")
     _loaded(monkeypatch, {_HOST: "10.0.0.8", _PORT: 11500})
 
     await assert_egress_policy("http://127.0.0.1:11500/api/generate")

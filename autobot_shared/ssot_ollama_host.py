@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.logging_once import log_once
@@ -67,6 +67,8 @@ class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
 
     legacy_host: str = Field(default="", alias="OLLAMA_HOST")
     client_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
+    #: The host ``AUTOBOT_OLLAMA_HOST`` chose, kept because ``vm.ollama`` is overwritten with the node.
+    _chosen_host: str | None = PrivateAttr(default=None)
 
 
 def without_blank_ollama_host(cls: type[BaseSettings], data: dict[str, object]) -> dict[str, object]:
@@ -256,8 +258,18 @@ def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     return node
 
 
+def chosen_ollama_host(config: AutoBotConfig) -> str | None:
+    """The host ``AUTOBOT_OLLAMA_HOST`` names (environment or ``.env``), also when it equals the default.
+
+    None when it is blank, absent or unusable.
+    """
+    return config.ollama_inputs._chosen_host
+
+
 def apply_ollama_address(config: AutoBotConfig) -> None:
     """Write the URL to dial and the node to the fields their readers use."""
+    if "ollama" in config.vm.model_fields_set:  # read before the node is written over it
+        config.ollama_inputs._chosen_host = _primary_host(config.vm.ollama)
     target = resolve_ollama_address(config)
     config.vm.ollama, config.port.ollama = target.host, target.port
     config.llm.ollama_endpoint = target.url  # ``ollama_url`` and the per-model and per-provider defaults

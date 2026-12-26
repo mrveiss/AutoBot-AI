@@ -12,3 +12,5 @@ Credentials embedded in a `config.yaml` Ollama endpoint (`user:password@host`) a
 Not changed here, so these do not follow a gateway URL: chat (`llm_handler.py` and the chat API) and the native deployment check.
 
 Chat trusts every Ollama address the config manager can choose, including the older `local` provider endpoint and `infrastructure.hosts.ollama`, so the outbound policy no longer refuses one of those on a private network.
+
+A host named by `AUTOBOT_OLLAMA_HOST`, in the environment or `.env`, now wins over a remote address left only in the legacy `/api/generate` setting, even when it is `127.0.0.1`. Some installers write that value themselves: an installation that relied on the legacy address must set `AUTOBOT_OLLAMA_HOST` to the remote node or blank it.

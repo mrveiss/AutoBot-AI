@@ -13,7 +13,7 @@ import pytest
 
 from autobot_shared.logging_once import reset_log_once
 from autobot_shared.ssot_config import AutoBotConfig, LLMConfig, PortConfig, VMConfig
-from autobot_shared.ssot_ollama_host import OllamaAddressSettings
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, chosen_ollama_host
 from autobot_shared.ssot_ollama_host import logger as resolver_logger
 
 _VARIABLES = (
@@ -274,3 +274,28 @@ def test_a_bind_all_legacy_url_keeps_the_port_it_implies(monkeypatch, legacy, au
     config = _config(monkeypatch, OLLAMA_HOST=legacy, AUTOBOT_OLLAMA_PORT=autobot_port)
 
     assert (config.ollama_url, config.vm.ollama) == (url, "127.0.0.1")
+
+
+@pytest.mark.parametrize(
+    ("written", "chosen"), [("127.0.0.1", "127.0.0.1"), ("node.example.test", "node.example.test"), ("  ", None)]
+)
+def test_the_chosen_host_is_remembered_from_the_process_environment(monkeypatch, written, chosen):
+    assert chosen_ollama_host(_config(monkeypatch, AUTOBOT_OLLAMA_HOST=written)) == chosen
+
+
+@pytest.mark.parametrize(("line", "chosen"), [("127.0.0.1", "127.0.0.1"), ("", None)])
+def test_the_chosen_host_is_remembered_from_an_env_file(monkeypatch, tmp_path, line, chosen):
+    for name in _VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(f"AUTOBOT_OLLAMA_HOST={line}\n", encoding="utf-8")
+
+    config = AutoBotConfig(
+        _env_file=None,
+        vm=VMConfig(_env_file=env),
+        port=PortConfig(_env_file=None),
+        llm=LLMConfig(_env_file=None),
+        ollama_inputs=OllamaAddressSettings(_env_file=None),
+    )
+
+    assert chosen_ollama_host(config) == chosen
