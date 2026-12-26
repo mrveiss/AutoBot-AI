@@ -600,6 +600,20 @@
       "novnc": "Remotedesktop",
       "ariaLabel": "Chat-Bereiche"
     },
+    "contentNotice": {
+      "flagged": "Inhalt wurde zurückgehalten (Quelle: {source}), weil die Sicherheitsprüfung ihn als möglichen Versuch eingestuft hat, dem Assistenten Anweisungen zu geben oder einen schädlichen Befehl auszuführen.",
+      "unchecked": "Inhalt wurde zurückgehalten (Quelle: {source}), weil die Sicherheitsprüfung dafür nicht durchgeführt werden konnte.",
+      "source": {
+        "mcp": "ein verbundenes Werkzeug",
+        "web": "eine Webseite",
+        "web_title": "der Titel einer Webseite",
+        "rag": "die Wissensdatenbank",
+        "history": "frühere Unterhaltungen",
+        "file": "eine Datei",
+        "stdout": "die Ausgabe eines Werkzeugs",
+        "unknown": "eine externe Quelle"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "Eine angehängte Datei wurde in dieser Unterhaltung nicht gefunden und wurde nicht verwendet.",
       "too_many": "Nur die ersten {limit} angehängten Dateien wurden verwendet; die übrigen wurden weggelassen.",

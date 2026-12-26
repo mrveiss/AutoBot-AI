@@ -615,6 +615,20 @@
       "novnc": "Attālā darbvirsma",
       "ariaLabel": "Tērzēšanas sadaļas"
     },
+    "contentNotice": {
+      "flagged": "Saturs tika aizturēts (avots: {source}), jo drošības pārbaude to novērtēja kā iespējamu mēģinājumu dot norādījumus asistentam vai izpildīt kaitīgu komandu.",
+      "unchecked": "Saturs tika aizturēts (avots: {source}), jo tam neizdevās veikt drošības pārbaudi.",
+      "source": {
+        "mcp": "pievienots rīks",
+        "web": "tīmekļa lapa",
+        "web_title": "tīmekļa lapas virsraksts",
+        "rag": "zināšanu bāze",
+        "history": "agrākas sarunas",
+        "file": "fails",
+        "stdout": "rīka izvade",
+        "unknown": "ārējs avots"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "Pievienotais fails šajā sarunā netika atrasts, tāpēc tas netika izmantots.",
       "too_many": "Tika izmantoti tikai pirmie {limit} pievienotie faili; pārējie tika izlaisti.",

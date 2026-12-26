@@ -610,6 +610,20 @@
       "novnc": "Escritorio remoto",
       "ariaLabel": "Secciones del chat"
     },
+    "contentNotice": {
+      "flagged": "Se retuvo contenido (origen: {source}) porque la comprobación de seguridad lo calificó como un posible intento de dar instrucciones al asistente o de ejecutar un comando dañino.",
+      "unchecked": "Se retuvo contenido (origen: {source}) porque no se pudo realizar la comprobación de seguridad.",
+      "source": {
+        "mcp": "una herramienta conectada",
+        "web": "una página web",
+        "web_title": "el título de una página web",
+        "rag": "la base de conocimientos",
+        "history": "conversaciones anteriores",
+        "file": "un archivo",
+        "stdout": "la salida de una herramienta",
+        "unknown": "una fuente externa"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "No se encontró un archivo adjunto en esta conversación, así que no se usó.",
       "too_many": "Solo se usaron los primeros {limit} archivos adjuntos; el resto se omitió.",

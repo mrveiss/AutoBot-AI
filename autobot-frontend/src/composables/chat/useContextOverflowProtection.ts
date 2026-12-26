@@ -11,6 +11,7 @@ import { useContextWindow, type ContextWindowState } from './useContextWindow'
 import { createLogger } from '@/utils/debugUtils'
 import { useApiClient } from '@/plugins/api'
 import { isContextSummary } from '@/utils/contextSummary'
+import { isNoticeType } from '@/utils/attachmentNotice'
 
 const logger = createLogger('useContextOverflowProtection')
 
@@ -135,7 +136,7 @@ export function useContextOverflowProtection(
 
       // Get the oldest messages (excluding system messages)
       const oldestMessages = messages
-        .filter(msg => msg.sender !== 'system')
+        .filter(msg => msg.sender !== 'system' && !isNoticeType(msg.type)) // #17820: a notice is not history
         .slice(0, messagesToSummarizeCount)
 
       if (oldestMessages.length === 0) {

@@ -600,6 +600,20 @@
       "novnc": "Bureau à distance",
       "ariaLabel": "Sections du chat"
     },
+    "contentNotice": {
+      "flagged": "Du contenu a été retenu (source : {source}), car le contrôle de sécurité l'a évalué comme une possible tentative de donner des instructions à l'assistant ou d'exécuter une commande nuisible.",
+      "unchecked": "Du contenu a été retenu (source : {source}), car le contrôle de sécurité n'a pas pu être effectué.",
+      "source": {
+        "mcp": "un outil connecté",
+        "web": "une page web",
+        "web_title": "le titre d'une page web",
+        "rag": "la base de connaissances",
+        "history": "des conversations précédentes",
+        "file": "un fichier",
+        "stdout": "la sortie d'un outil",
+        "unknown": "une source externe"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "Un fichier joint est introuvable dans cette conversation et n'a pas été utilisé.",
       "too_many": "Seuls les {limit} premiers fichiers joints ont été utilisés ; les autres ont été ignorés.",

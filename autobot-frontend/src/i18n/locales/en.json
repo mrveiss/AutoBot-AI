@@ -955,6 +955,20 @@
       "novnc": "Remote Desktop",
       "ariaLabel": "Chat sections"
     },
+    "contentNotice": {
+      "flagged": "Content was held back (source: {source}), because the safety check rated it as a possible attempt to instruct the assistant or to run a harmful command.",
+      "unchecked": "Content was held back (source: {source}), because the safety check could not be run on it.",
+      "source": {
+        "mcp": "a connected tool",
+        "web": "a web page",
+        "web_title": "a web page's title",
+        "rag": "the knowledge base",
+        "history": "earlier conversations",
+        "file": "a file",
+        "stdout": "a tool's output",
+        "unknown": "an outside source"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "An attached file could not be found in this conversation, so it was not used.",
       "too_many": "Only the first {limit} attached files were used; the rest were left out.",

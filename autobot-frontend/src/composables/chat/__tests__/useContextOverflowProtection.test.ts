@@ -50,10 +50,10 @@ const okReply = {
   data: { summary: 'What was said.', original_message_count: 3, summary_token_count: 7, timestamp: '2026-12-26T10:00:00Z' },
 }
 
-async function summarize() {
+async function summarize(arrange = (messages: ChatMessage[]) => messages) {
   const store = useChatStore()
   const id = store.createNewSession('Long chat', 'chat-1')
-  store.sessions[0].messages = history()
+  store.sessions[0].messages = arrange(history())
   const scope = effectScope()
   scope.run(() =>
     useContextOverflowProtection({
@@ -85,6 +85,15 @@ describe('useContextOverflowProtection', () => {
       message_ids: ['stored-a', 'stored-c'],
       target_length: 500,
     })
+    scope.stop()
+  })
+
+  it('leaves a notice out of what is summarised (#17820)', async () => {
+    const { scope } = await summarize((messages) => [
+      message('n', { sender: 'assistant', type: 'content_notice', message_id: 'stored-n' }),
+      ...messages,
+    ])
+    expect(post.mock.calls[0][1].message_ids).not.toContain('stored-n')
     scope.stop()
   })
 

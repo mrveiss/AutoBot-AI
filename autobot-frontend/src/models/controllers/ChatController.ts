@@ -10,7 +10,7 @@ import i18n from '@/i18n'
 import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
-import { showAttachmentNotice } from '@/utils/attachmentNotice'
+import { showStreamNotice } from '@/utils/attachmentNotice'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
@@ -399,7 +399,7 @@ export class ChatController {
         logger.debug('Stream ended:', data.type)
         return fallbackMessageId
       }
-      if (data.type === 'attachment_notice') { showAttachmentNotice(data.metadata); return fallbackMessageId } // #20195
+      if (showStreamNotice(data.type, data.metadata)) return fallbackMessageId // #20195, #17820: a toast, no bubble
       if (data.type === 'segment_complete') {
         logger.debug(`Segment complete: ${data.metadata?.completed_type}`)
         const backendId = data.metadata?.message_id
