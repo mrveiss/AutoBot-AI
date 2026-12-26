@@ -110,7 +110,7 @@ test_basic_connectivity() {
     local attempt=1
 
     while [ $attempt -le $max_attempts ]; do
-        if curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1; then
+        if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
             return 0
         fi
         sleep 2
@@ -156,14 +156,14 @@ test_cache_busting() {
     log_debug "Testing cache busting system..."
 
     # Get initial response
-    local initial_response=$(curl -s "http://$FRONTEND_VM:5173" 2>/dev/null || echo "")
+    local initial_response=$(curl -s "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" 2>/dev/null || echo "")
 
     if [ -z "$initial_response" ]; then
         return 1
     fi
 
     # Check for cache-busting headers
-    local headers=$(curl -I -s "http://$FRONTEND_VM:5173" 2>/dev/null || echo "")
+    local headers=$(curl -I -s "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" 2>/dev/null || echo "")
 
     if grep -q "Cache-Control.*no-cache" <<<"$headers"; then
         return 0
@@ -177,7 +177,7 @@ test_cache_busting() {
 test_router_health() {
     log_debug "Testing router health monitoring..."
 
-    local html_content=$(curl -s "http://$FRONTEND_VM:5173" 2>/dev/null || echo "")
+    local html_content=$(curl -s "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" 2>/dev/null || echo "")
 
     # Check for router-view presence
     if grep -q "router-view\|<router-view" <<<"$html_content"; then
@@ -192,7 +192,7 @@ test_router_health() {
 test_api_proxy() {
     log_debug "Testing API proxy functionality..."
 
-    if curl -s -f "http://$FRONTEND_VM:5173/api/health" >/dev/null 2>&1; then
+    if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}/api/health" >/dev/null 2>&1; then
         return 0
     else
         echo "API proxy test failed"
@@ -205,7 +205,7 @@ test_websocket_proxy() {
     log_debug "Testing WebSocket proxy..."
 
     # Simple WebSocket connection test
-    if timeout 5 bash -c "</dev/tcp/$FRONTEND_VM/5173" 2>/dev/null; then
+    if timeout 5 bash -c "</dev/tcp/$FRONTEND_VM/${AUTOBOT_FRONTEND_PORT}" 2>/dev/null; then
         return 0
     else
         echo "WebSocket proxy connection failed"
@@ -217,9 +217,9 @@ test_websocket_proxy() {
 test_service_process() {
     log_debug "Testing service process health..."
 
-    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << 'EOF'
+    ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" "FRONTEND_PORT=${AUTOBOT_FRONTEND_PORT} bash -s" << 'EOF'
         # Check if frontend process is running
-        if pgrep -f "vite.*5173" >/dev/null; then
+        if pgrep -f "vite.*${FRONTEND_PORT}" >/dev/null; then
             echo "Frontend process is running"
 
             # Check if PID file exists and is valid
@@ -250,7 +250,7 @@ test_cache_poisoning_recovery() {
     # This test would typically involve injecting stale cache content
     # For now, we test the detection mechanism
 
-    local html_content=$(curl -s "http://$FRONTEND_VM:5173" 2>/dev/null || echo "")
+    local html_content=$(curl -s "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" 2>/dev/null || echo "")
 
     # Check if AutoBot content is present (indicating no cache poisoning)
     if grep -q "AutoBot" <<<"$html_content"; then
@@ -268,16 +268,16 @@ test_service_restart_recovery() {
     # Kill the service and check if it recovers
     ssh -i "$SSH_KEY" "$FRONTEND_USER@$FRONTEND_VM" << EOF
         echo "Killing frontend service for restart test..."
-        pkill -f "vite.*5173" || true
+        pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
         sleep 3
 
         # Start service again
         cd /opt/autobot/src/autobot-slm-frontend
         export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
-        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
         echo \$! > /tmp/frontend.pid
 
         echo "Service restarted"
@@ -291,7 +291,7 @@ EOF
     local attempt=1
 
     while [ $attempt -le $max_attempts ]; do
-        if curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1; then
+        if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
             return 0
         fi
         sleep 2
@@ -313,7 +313,7 @@ test_performance_under_load() {
     for i in $(seq 1 $concurrent_requests); do
         {
             for j in $(seq 1 $((total_requests / concurrent_requests))); do
-                if curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1; then
+                if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
                     echo "SUCCESS" >> "$TEST_RESULTS_DIR/load-test-results.tmp"
                 else
                     echo "FAILURE" >> "$TEST_RESULTS_DIR/load-test-results.tmp"

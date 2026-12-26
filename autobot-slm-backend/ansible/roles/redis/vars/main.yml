@@ -1,9 +1,9 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 ---
-# Redis role variables (can be overridden in group_vars or inventory)
+# Values this role does not let an inventory change: role vars outrank group_vars and host_vars, and only
+# --extra-vars, set_fact or include_vars win over them. What an operator may set is in defaults/main.yml (#17854).
 
-redis_port: 6379
 redis_insight_port: 8002
 redis_memory_limit: "6gb"
 # #19124: the systemd cap derives from redis_memory_limit -- MemoryHigh throttles,
@@ -31,6 +31,3 @@ redis_backup_retention_days: 30
 # role does; the literal lived in both, so renaming the unit meant editing two
 # files and the play would have kept writing to the old directory silently.
 redis_systemd_override_dir: "/etc/systemd/system/redis-stack-server.service.d"
-
-# Authentication - vault password with safe fallback
-redis_password: "{{ vault_redis_password | default('') }}"

@@ -25,7 +25,7 @@
 # DELIBERATELY EXCLUDED — every artifact whose content depends on
 # `redis_password`: /etc/redis-stack.conf (`requirepass`) and the redis_exporter
 # unit (`REDIS_PASSWORD`). `redis_password` resolves from `vault_redis_password`
-# (roles/redis/vars/main.yml), which no inventory in this repository defines, so
+# (roles/redis/defaults/main.yml), which no inventory in this repository defines, so
 # a code-only render would emit both files WITHOUT the credential. On a host
 # that has one, that silently strips authentication from the live data store —
 # the exact class of regression this whole delivery mechanism exists to prevent.
