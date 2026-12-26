@@ -25,6 +25,7 @@ WHAT THIS CANNOT SEE
   its own scope nor has "approval" in its name (a row returned by a helper and called ``row``).
 * A ``session.delete`` of such a row in a module that never names a protected model, when the
   variable's name does not say "approval".
+* ``m.__table__.delete()`` with *m* chosen at run time: no ``query`` or ``insert`` names a target.
 * A session reached through a receiver not named ``*session*``, ``db``, ``sess`` or ``s``.
 * ``bulk_save_objects``, a statement built by reflection (``getattr``) or on a table object held in a
   variable other than through ``update()`` / ``delete()``, SQL whose verb is assembled from parts,
@@ -41,6 +42,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
+import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -93,12 +95,19 @@ REVIEWED_UNRESOLVED = frozenset(
     }
 )
 
-_TABLE = r"(?:only\s+)?(?:\w+\.)?\"?(?:approvals|approval_comments|llc_approvals)\b\"?"
+_SCHEMA = r"(?:\"?\w+\"?\.)?"  # quoted or not
+_TABLE = rf"(?:only\s+)?{_SCHEMA}\"?(?:approvals|approval_comments|llc_approvals)\b\"?"
+#: The targets a ``TRUNCATE`` lists before the one that matched.
+_EARLIER = rf"(?:(?:only\s+)?{_SCHEMA}(?:\"?\w+\"?|\{{\?\}})\s*\*?\s*,\s*)*"
 _SQL_WRITE = re.compile(
-    rf"\bdelete\s+from\s+{_TABLE}|\btruncate\s+(?:table\s+)?{_TABLE}|\bupdate\s+{_TABLE}(?:\s+(?:as\s+)?\w+)?\s+set\b",
+    rf"\bdelete\s+from\s+{_TABLE}|\btruncate\s+(?:table\s+)?{_EARLIER}{_TABLE}"
+    rf"|\bupdate\s+{_TABLE}(?:\s+(?:as\s+)?\w+)?\s+set\b",
     re.IGNORECASE,
 )
-_SQL_UNRESOLVED = re.compile(r"\b(DELETE\s+FROM|TRUNCATE\s+TABLE|UPDATE(?=\s+\{\?\}\s+SET))\s+(?:\{\?\}|$)")
+_SQL_UNRESOLVED = re.compile(
+    rf"\b(DELETE\s+FROM|TRUNCATE\s+TABLE|UPDATE(?=\s+\{{\?\}}\s+SET\b))\s+(?:{_EARLIER}\{{\?\}}|$)",
+    re.IGNORECASE,
+)
 _PASSTHROUGH = frozenset(
     "all execution_options filter filter_by first join limit offset one one_or_none options order_by "
     "scalar_one scalar_one_or_none scalars unique where with_for_update".split()
@@ -166,6 +175,9 @@ def _environment(nodes: list[ast.AST], outer: dict, aliases: dict[str, str]) -> 
     for node in nodes:
         if isinstance(node, ast.arg):
             env[node.arg] = _annotated(node.annotation, aliases)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if declared := _annotated(node.annotation, aliases):
+                env[node.target.id] = env.get(node.target.id, set()) | declared
     for _ in range(4):  # a chain statement -> result -> row -> loop variable
         for node in nodes:
             for target, value in _bindings(node):
@@ -180,18 +192,18 @@ def _is_session(node: ast.AST) -> bool:
     return "session" in tail or tail in _SESSION_NAMES
 
 
-def _chain_classes(node: ast.AST, names: set[str], aliases: dict[str, str]) -> set[str]:
-    """Classes named by a call to one of *names* anywhere down a method chain."""
-    found: set[str] = set()
+def _chain_targets(node: ast.AST, names: set[str], aliases: dict[str, str]) -> list[ast.AST]:
+    """What each call to one of *names* takes first, anywhere down a method chain."""
+    found: list[ast.AST] = []
     while isinstance(node, (ast.Call, ast.Attribute)):
         if isinstance(node, ast.Call):
             verb = _dotted_tail(node.func)
             if aliases.get(verb, verb) in names and node.args:
-                found |= {_class_of(node.args[0], aliases)}
+                found.append(node.args[0])
             node = node.func
         else:
             node = node.value
-    return found - {None}
+    return found
 
 
 def _flattened(targets: list[ast.AST]) -> list[ast.AST]:
@@ -267,13 +279,18 @@ class _Module:
         elif tail in {"delete", "update", "on_conflict_do_update"} and on is not None:
             names = {"insert"} if tail == "on_conflict_do_update" else {"query"}
             table = {_class_of(on, self.aliases)} if _dotted_tail(on) == "__table__" else set()
-            if (table | _chain_classes(on, names, self.aliases)) & PROTECTED:
+            targets = _chain_targets(on, names, self.aliases)
+            classes = (table | {_class_of(target, self.aliases) for target in targets}) - {None}
+            if classes & PROTECTED:
                 self._add("bulk", function, ast.unparse(func))
+            elif targets and not classes:  # a query or insert whose model is chosen at run time
+                self._add("unresolved", function, ast.unparse(func))
         elif tail in {"remove", "clear", "pop"} and _dotted_tail(on) == "comments":
             if _resolve(getattr(on, "value", None), env(), self.aliases) & PROTECTED:
                 self._add("delete", function, ast.unparse(func))
-        elif tail == "bulk_update_mappings" and first is not None and _class_of(first, self.aliases) in PROTECTED:
-            self._add("bulk", function, tail)
+        elif tail == "bulk_update_mappings" and first is not None:
+            model = _class_of(first, self.aliases)
+            self._judge("bulk", function, {model} if model else set(), _label(tail, first))
         elif tail == "flag_modified" and first is not None:
             if self._is_row(first, env):
                 self._add("write", function, tail)
@@ -454,3 +471,46 @@ def test_the_allowed_forms_pass() -> None:
     assert _planted("await session.execute(select(Approval).where(Approval.status == 'pending'))") == set()
     assert _planted("x = 'you may delete from approvals nowhere'") == {"sql"}
     assert _planted("# delete from approvals\nx = 'update approvals list'") == set()
+
+
+def _sql_kinds(statement: str) -> set[str]:
+    return _planted(f"await session.execute(text({statement!r}))")
+
+
+def test_a_quoted_schema_does_not_hide_the_table() -> None:
+    assert _sql_kinds('UPDATE "public"."approvals" SET status = :s') == {"sql"}
+    assert _sql_kinds('UPDATE "public".approvals SET status = :s') == {"sql"}
+    assert _sql_kinds('UPDATE "public"."approvals_archive" SET status = :s') == set()
+
+
+def test_every_target_of_a_truncate_is_read() -> None:
+    assert _sql_kinds("TRUNCATE TABLE approvals, task_approval_links CASCADE") == {"sql"}
+    assert _sql_kinds('TRUNCATE TABLE task_approval_links, "public"."approvals" CASCADE') == {"sql"}
+    assert _sql_kinds("TRUNCATE TABLE task_approval_links, users CASCADE") == set()
+    assert _planted("await session.execute(text(f'TRUNCATE TABLE users, {key}'))") == {"unresolved"}
+
+
+@pytest.mark.parametrize("verb", ["delete from", "truncate table", "update"])
+def test_a_lower_case_statement_with_a_run_time_table_is_reported(verb: str) -> None:
+    tail = " set a = 1" if verb == "update" else ""
+    assert _planted(f"await session.execute(text(f'{verb} {{key}}{tail}'))") == {"unresolved"}
+    assert _planted(f"await session.execute(text(f'{verb} users{tail}'))") == set()
+
+
+def test_a_local_annotation_names_the_row() -> None:
+    assert _planted("row: Approval = await load(key)\nrow.status = 'approved'") == {"write"}
+    assert _planted("row: TaskApprovalLink = await load(key)\nrow.status = 'approved'") == set()
+
+
+@pytest.mark.parametrize(
+    "chain",
+    ["session.query({}).delete()", "insert({}).on_conflict_do_update()", "session.bulk_update_mappings({}, key)"],
+)
+def test_a_bulk_write_to_a_run_time_model_is_reported(chain: str) -> None:
+    assert _planted(chain.format("key")) == {"unresolved"}
+    assert _planted(chain.format("Approval")) == {"bulk"}
+    assert _planted(chain.format("TaskApprovalLink")) == set()
+
+
+def test_a_dictionary_update_is_not_a_bulk_write() -> None:
+    assert _planted("cache.update(key)\ncache.delete()") == set()

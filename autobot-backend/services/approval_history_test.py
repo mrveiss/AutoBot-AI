@@ -78,6 +78,30 @@ async def test_a_resubmit_does_not_overwrite_a_decision_committed_after_the_row_
         assert (await session.get(Approval, approval_id)).status == ApprovalStatus.APPROVED.value
 
 
+async def test_a_resubmit_between_the_two_claim_updates_does_not_refuse_the_decision(engine) -> None:
+    approval_id = await _stored(engine, ApprovalStatus.REVISION_REQUESTED)
+    async with _session(engine) as decider, _session(engine) as resubmitter:
+        service = ApprovalGateService(decider)
+        held = await service.get(approval_id)  # held: the session forgets a row nobody refers to, and reads it fresh
+        run, moved = decider.execute, []
+
+        async def run_then_resubmit(statement, *args, **kwargs):
+            result = await run(statement, *args, **kwargs)
+            if statement.is_update and not moved:  # the "from pending" UPDATE, which matched nothing
+                moved.append(True)
+                # PostgreSQL holds no lock after an UPDATE that matched nothing; SQLite does until the commit.
+                await decider.commit()
+                await ApprovalGateService(resubmitter).resubmit(approval_id, actor="alice")
+            return result
+
+        with patch.object(decider, "execute", run_then_resubmit):
+            await service.approve(approval_id, "bob", author_type="human")
+        assert held.id == approval_id and moved
+    async with _session(engine) as session:
+        assert (await session.get(Approval, approval_id)).status == ApprovalStatus.APPROVED.value
+    assert "Status pending -> approved by bob." in [c.body for c in await _history(engine)]
+
+
 async def test_the_resubmit_check_sees_the_fresh_row(engine) -> None:
     approval_id = await _stored(engine, ApprovalStatus.REVISION_REQUESTED, requested_by_agent="first")
     seen = []

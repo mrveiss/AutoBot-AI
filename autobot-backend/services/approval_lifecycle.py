@@ -110,25 +110,32 @@ async def claim_approval_transition(
 ) -> bool:
     """Atomically move a row to *new_status*; True only for the caller that won (#18413).
 
-    One conditional UPDATE keyed on the allowed source statuses, so two concurrent decisions
-    cannot both pass: the loser matches no row.
+    One conditional UPDATE per allowed source status, so two concurrent decisions cannot both pass,
+    and the one that matches says which status the row left. A row that moved from one allowed
+    status to another between those UPDATEs matches none of them. Its status is then read under a
+    row lock and claimed from there.
     """
     allowed_from = [src for src, targets in APPROVAL_TRANSITIONS.items() if new_status.value in targets]
-    # One conditional UPDATE per source status: the one that matches says which status the row left.
+    conditions = [Approval.id == approval_id, approval_scope_clause(scope)]
+    if unexpired_only:
+        conditions.append(approval_unexpired_clause())
+    values = {"status": new_status.value, "decided_by_user": decided_by, "decided_at": now_utc()}
+
+    async def claim_from(source: str) -> bool:
+        stmt = update(Approval).where(*conditions, Approval.status.in_([source])).values(**values)
+        if (await session.execute(stmt.returning(Approval.id))).first() is None:
+            return False
+        record_approval_transition(session, approval_id, source, new_status.value, decided_by or "system")
+        return True
+
     for source in allowed_from:
-        conditions = [Approval.id == approval_id, approval_scope_clause(scope), Approval.status.in_([source])]
-        if unexpired_only:
-            conditions.append(approval_unexpired_clause())
-        stmt = (
-            update(Approval)
-            .where(*conditions)
-            .values(status=new_status.value, decided_by_user=decided_by, decided_at=now_utc())
-            .returning(Approval.id)
-        )
-        if (await session.execute(stmt)).first() is not None:
-            record_approval_transition(session, approval_id, source, new_status.value, decided_by or "system")
+        if await claim_from(source):
             return True
-    return False
+    if len(allowed_from) < 2:
+        return False
+    locked_read = select(Approval.status).where(*conditions, Approval.status.in_(allowed_from)).with_for_update()
+    held = (await session.execute(locked_read)).scalar_one_or_none()
+    return held is not None and await claim_from(held)
 
 
 async def lock_approval_for_decision(session: AsyncSession, approval_id: uuid.UUID) -> Approval | None:
