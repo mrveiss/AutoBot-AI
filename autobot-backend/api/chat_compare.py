@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 from llm_shared.types import LLMType
+from services.llm_default_route import route_request
 from services.llm_usage_recording import recorded_stream, spend_attribution
 
 logger = get_logger(__name__)
@@ -95,8 +96,13 @@ async def _resolve_provider(model_spec: str, llm_request):
     from llm_shared import get_provider_registry
 
     provider_name, _ = _parse_provider_model(model_spec)
+    registry = get_provider_registry()
+    if not provider_name:  # #23730: a spec naming no provider follows the switch
+        registry, failure = await route_request(registry, llm_request, named_model=llm_request.model_name)
+        if failure:
+            return None, _sse({"model": model_spec, "error": failure, "done": True})
     try:
-        provider = await get_provider_registry().get_provider_for_request(
+        provider = await registry.get_provider_for_request(
             provider_name=provider_name or None,
             request=llm_request,
         )

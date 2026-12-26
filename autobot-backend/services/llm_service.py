@@ -55,15 +55,16 @@ from llm_shared.tiered_routing.base_strategy import RoutingStrategy
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.types import LLMType
 from services.chat_budget_gate import chat_budget_refusal, enforce_chat_budget
+from services.llm_default_route import DefaultRoute, active_provider, default_route
 from services.llm_fallback_chain import (
     StreamRetry,
     apply_rate_limit_fallback,
     emit_exhausted_fallback,
     emit_fallback_success,
-    resolve_attempt_provider,
     track_attempt,
 )
 from services.llm_optimized_prompt import build_optimized_system_prompt, vllm_default_model
+from services.llm_provider_switch import SwitchStore, save_switch, service_switch_store
 from services.llm_response_cache_mixin import LLMResponseCacheMixin
 from services.llm_task_defaults import apply_task_defaults, task_request_kwargs
 from services.llm_usage_recording import record_response_usage, recorded_stream
@@ -124,7 +125,7 @@ class LLMService(LLMResponseCacheMixin):
     individual BaseProvider implementations.
     """
 
-    def __init__(self, registry: ProviderRegistry | None = None) -> None:
+    def __init__(self, registry: ProviderRegistry | None = None, switch_store: SwitchStore | None = None) -> None:
         self._registry = registry or get_provider_registry()
         self._request_count = 0
         self._error_count = 0
@@ -136,8 +137,8 @@ class LLMService(LLMResponseCacheMixin):
         # would miss every later config change. Pinned to min_length_to_compress=0 so this instance never gates on a
         # stale threshold of its own.
         self._prompt_compressor = PromptCompressor(CompressionConfig(min_length_to_compress=0))
-        # Runtime provider override set via switch_provider() (#3185).
-        self._active_provider: str | None = None
+        # The switch names providers of the shared registry; a service over its own registry keeps its own (#23730).
+        self._switch = service_switch_store(registry, switch_store)
         # Tiered routing (#3185) via the strategy registry: routing_strategy applies (#18297).
         try:
             self._tier_router: RoutingStrategy | None = get_active_router()
@@ -210,10 +211,11 @@ class LLMService(LLMResponseCacheMixin):
         selected_model = model_name or self._select_chat_model(messages, resolved_type)
         messages = self._compress_messages(messages)
 
+        route = await self._route(provider_name, model_name, conversation_id, selected_model)
         request = LLMRequest(
             messages=messages,
             llm_type=resolved_type,
-            model_name=selected_model,
+            model_name=route.model_name,
             temperature=temp,
             max_tokens=tokens,
             max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
@@ -223,7 +225,7 @@ class LLMService(LLMResponseCacheMixin):
 
         # #10597: serve identical requests from the L1/L2 response cache before asking a provider;
         # ``_is_cacheable`` says which requests may be reused.
-        resolve = partial(resolve_attempt_provider, self._registry, provider_name, conversation_id)
+        resolve = partial(route.resolve, self._registry, route.provider_name, conversation_id)
         cached, cache_slot = await self._check_response_cache(request, resolve, use_cache, start_time)
         if cached is not None:
             return cached
@@ -233,12 +235,12 @@ class LLMService(LLMResponseCacheMixin):
         # GH#8998: Track attempted models to avoid infinite loops
         attempted_models: List[str] = []
         fallback_manager = get_fallback_chain_manager()
-        current_provider_name = provider_name
-        current_model = selected_model
+        current_provider_name = route.provider_name
+        current_model = route.model_name
         max_fallback_attempts = 10  # Safety limit
 
         while len(attempted_models) < max_fallback_attempts:
-            provider, failure = await resolve_attempt_provider(self._registry, current_provider_name, conversation_id)
+            provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
                 logger.error("No available provider for chat request")
@@ -310,11 +312,12 @@ class LLMService(LLMResponseCacheMixin):
         resolved_type = _normalize_llm_type(llm_type)
         temp, tokens = apply_task_defaults(resolved_type, temperature, max_tokens)
         messages = self._compress_messages(messages)
+        route = await self._route(provider_name, model_name, conversation_id)
 
         request = LLMRequest(
             messages=messages,
             llm_type=resolved_type,
-            model_name=model_name,
+            model_name=route.model_name,
             temperature=temp,
             max_tokens=tokens,
             max_tokens_explicit=max_tokens is not None,  # the caller's own cap, before task defaults (#23416)
@@ -327,12 +330,12 @@ class LLMService(LLMResponseCacheMixin):
         # GH#8998: Track attempted models to avoid infinite loops
         attempted_models: List[str] = []
         fallback_manager = get_fallback_chain_manager()
-        current_provider_name = provider_name
-        current_model = model_name
+        current_provider_name = route.provider_name
+        current_model = route.model_name
         max_fallback_attempts = 10  # Safety limit
 
         while len(attempted_models) < max_fallback_attempts:
-            provider, failure = await resolve_attempt_provider(self._registry, current_provider_name, conversation_id)
+            provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
                 raise RuntimeError(failure or "No available LLM provider for streaming request")
@@ -569,42 +572,36 @@ class LLMService(LLMResponseCacheMixin):
     # ------------------------------------------------------------------
 
     async def switch_provider(self, provider: str, model: str = "", validate: bool = False) -> Dict[str, Any]:
-        """Switch the active LLM provider at runtime, until this process restarts.
-
-        Nothing is saved: the persisted choice is the one made in Settings (``resolve_active_llm``, #23728).
-        Requests do not read the switch yet, only the status routes do (#23730).
-        Ported from ``LLMInterface.switch_provider`` (interface.py line 469).
-
-        Args:
-            provider: Provider name registered in the ProviderRegistry.
-            model: Optional model identifier, returned and logged with the switch; it is not stored.
-            validate: When True, run a health check before switching; the
-                switch is aborted if the provider is unreachable.
-
-        Returns:
-            ``{"success": True, "provider": …, "model": …}`` on success, or
-            ``{"success": False, "error": …, "available": […]}`` on failure.
+        """Switch the provider that default requests go to, for every worker, until cleared (#23730).
+        Returns ``{"success": True, "provider": …, "model": …}``, or ``{"success": False, "error": …}`` for an
+        unknown (or, with *validate*, unhealthy) provider. Raises ``SwitchStoreUnavailable`` if not saved.
         """
-        registered = {entry["name"] for entry in self._registry.list_providers()}
-        if provider not in registered:
-            return {
-                "success": False,
-                "error": f"Unknown provider: {provider}",
-                "available": sorted(registered),
-            }
+        return await save_switch(self._registry, self._switch, provider, model, validate)
 
-        if validate:
-            health = await self._registry.health_check_all()
-            if not health.get(provider, False):
-                return {
-                    "success": False,
-                    "error": f"{provider} failed health check",
-                }
+    async def clear_provider_switch(self) -> None:
+        """Return default requests to the configured default."""
+        await self._switch.clear()
 
-        self._active_provider = provider
+    async def get_active_provider(self) -> Dict[str, Any]:
+        """``{"active_provider", "switched", "switch_error"}`` as default requests are served now."""
+        return await active_provider(self._switch, self._registry)
 
-        logger.info("Switched LLM provider to %s (model=%s)", provider, model)
-        return {"success": True, "provider": provider, "model": model}
+    async def _route(
+        self,
+        provider_name: str | None,
+        model_name: str | None,
+        conversation_id: str | None,
+        routed_model: str | None = None,
+    ) -> DefaultRoute:
+        return await default_route(
+            self._switch,
+            self._registry,
+            get_fallback_chain_manager(),
+            provider_name=provider_name,
+            model_name=model_name,
+            conversation_id=conversation_id,
+            routed_model=routed_model,
+        )
 
     async def get_all_provider_status(self) -> Dict[str, Any]:
         """Return health and activity status for every registered provider.
@@ -617,13 +614,14 @@ class LLMService(LLMResponseCacheMixin):
             ``{"available": bool, "active": bool, "error": str | None}``.
         """
         health = await self._registry.health_check_all()
+        active = (await self.get_active_provider())["active_provider"]
         statuses: Dict[str, Any] = {}
         for entry in self._registry.list_providers():
             name = str(entry["name"])
             available = health.get(name, False)
             statuses[name] = {
                 "available": available,
-                "active": name == self._active_provider,
+                "active": name == active,
                 "error": None if available else f"{name} reported as unavailable",
             }
         return statuses
