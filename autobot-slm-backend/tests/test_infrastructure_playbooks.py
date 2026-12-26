@@ -118,12 +118,36 @@ def _files_of(playbook_file: str) -> dict[Path, str]:
     return found
 
 
+#: Ansible fields whose value is an expression without braces.
+_CONDITION = re.compile(r"(\s*(?:- )?)(?:when|that|until|changed_when|failed_when|loop|var)\s*:(.*)")
+_JINJA = re.compile(r"\{\{.*?\}\}|\{%.*?%\}", re.DOTALL)
+_NO_READER = re.compile(r"\s*(?:#|(?:- )?(?:name|register)\s*:)")
+
+
+def _conditions(lines: list[str]) -> list[str]:
+    """The values of the expression fields, with the list or the folded lines below each."""
+    found: list[str] = []
+    indent: int | None = None
+    for line in lines:
+        own = len(line) - len(line.lstrip())
+        if match := _CONDITION.match(line):
+            indent = len(match[1])
+            found.append(match[2])
+        elif indent is not None and (own > indent or (own == indent and line.lstrip().startswith("- "))):
+            found.append(line)
+        elif line.strip():
+            indent = None
+    return found
+
+
 def _is_read(variable: str, texts) -> bool:
-    """Whether a line mentions *variable* other than to set it, to register it, in a name or in a comment."""
-    mention = re.compile(rf"\b{re.escape(variable)}\b(?!\s*:)")
-    no_reader = re.compile(r"\s*(?:#|(?:- )?(?:name|register)\s*:)")
-    lines = (line.split(" #")[0] for text in texts for line in text.splitlines() if not no_reader.match(line))
-    return any(mention.search(line) for line in lines)
+    """Whether an expression uses *variable*: Jinja, or a field such as ``when``; a name or a comment does not count."""
+    use = re.compile(rf"\b{re.escape(variable)}\b(?!\s*:)")
+    for text in texts:
+        lines = [line.split(" #")[0] for line in text.splitlines() if not _NO_READER.match(line)]
+        if any(use.search(part) for part in _JINJA.findall("\n".join(lines)) + _conditions(lines)):
+            return True
+    return False
 
 
 @pytest.mark.parametrize("playbook", [p for p in _CATALOG if p.variables], ids=lambda p: p.id)
@@ -151,6 +175,14 @@ def test_a_role_that_is_only_mentioned_is_not_run():
 def test_setting_a_variable_is_not_reading_it():
     assert not _is_read("limit", ["limit: 4gb  # not {{ limit }}\n# {{ limit }}\n- name: limit\n  register: limit\n"])
     assert _is_read("limit", ["maxmemory {{ limit }}\n"]) and _is_read("limit", ["when: limit == 1\n"])
+    assert _is_read("limit", ["  when:\n    - ready\n    - limit == 1\n"]) and _is_read(
+        "limit", ["{{ a\n | default(limit) }}"]
+    )
+
+
+def test_mentioning_a_variable_in_a_message_is_not_reading_it():
+    assert not _is_read("limit", ['msg: "limit is unused"\n', "  when: ready\n  msg: limit is unused\n"])
+    assert _is_read("limit", ['msg: "the limit is {{ limit }}"\n'])
 
 
 def test_setup_ai_stack_provisions_chromadb_on_the_ssot_port():

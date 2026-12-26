@@ -84,11 +84,29 @@ def test_the_firewall_opens_the_configured_grafana_port_to_the_slm_only() -> Non
     assert rule.startswith('ufw allow from "${AUTOBOT_SLM_HOST}" to any port "${AUTOBOT_GRAFANA_PORT}" proto tcp')
 
 
+def _shows_a_password(line: str) -> bool:
+    """A ``(user/password)`` pair, or the shell putting the password's value there; its name alone is fine."""
+    return bool(re.search(r"\(\w+/\w+\)|\$\{?GRAFANA_ADMIN_PASSWORD", line))
+
+
 def test_the_logging_check_prints_no_password() -> None:
     lines = _text(f"{_INFRA}/shared/scripts/logging/quick-deploy-verification.sh").splitlines()
     (address,) = [line for line in lines if "Grafana Logs:" in line]
     assert "password GRAFANA_ADMIN_PASSWORD from" in address
-    assert not re.search(r"\(\w+/\w+\)", address)
+    assert not _shows_a_password(address)
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ('echo "user admin, password GRAFANA_ADMIN_PASSWORD from docker/.env.secrets"', False),
+        ('echo "password $GRAFANA_ADMIN_PASSWORD"', True),
+        ('echo "password ${GRAFANA_ADMIN_PASSWORD:-unset}"', True),
+        ('echo "(user/password)"', True),
+    ],
+)
+def test_an_expanded_password_is_told_from_its_name(line: str, shown: bool) -> None:
+    assert _shows_a_password(line) is shown
 
 
 def test_the_shell_library_gives_the_backends_https_port_its_one_default() -> None:
