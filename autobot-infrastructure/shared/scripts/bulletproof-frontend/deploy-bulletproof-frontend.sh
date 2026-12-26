@@ -204,7 +204,7 @@ restart_frontend_service() {
 
         # Kill existing Vite processes
         echo "Stopping existing frontend processes..."
-        pkill -f "vite.*5173" || true
+        pkill -f "vite.*${AUTOBOT_FRONTEND_PORT}" || true
         pkill -f "npm.*dev" || true
 
         # Wait for processes to terminate
@@ -216,11 +216,11 @@ restart_frontend_service() {
 
         # Set environment variables
         export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
-        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
+        export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
         export NODE_ENV=development
 
         # Start with logging
-        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT:-5173} > logs/frontend.log 2>&1 &
+        nohup npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT} > logs/frontend.log 2>&1 &
 
         echo \$! > /tmp/frontend.pid
 
@@ -248,8 +248,8 @@ verify_deployment() {
     while [ $attempt -le $max_attempts ]; do
         log_debug "Health check attempt $attempt/$max_attempts"
 
-        if curl -s -f "http://$FRONTEND_VM:5173" >/dev/null 2>&1; then
-            log_info "✓ Frontend service is responding on port 5173"
+        if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" >/dev/null 2>&1; then
+            log_info "✓ Frontend service is responding on port ${AUTOBOT_FRONTEND_PORT}"
             break
         fi
 
@@ -264,7 +264,7 @@ verify_deployment() {
 
     # Verify router-view presence
     log_info "Verifying router-view presence in DOM..."
-    local html_content=$(curl -s "http://$FRONTEND_VM:5173" 2>/dev/null || echo "")
+    local html_content=$(curl -s "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}" 2>/dev/null || echo "")
 
     if grep -q "router-view\|<router-view" <<<"$html_content"; then
         log_info "✓ Router-view found in DOM"
@@ -273,7 +273,7 @@ verify_deployment() {
     fi
 
     # Test API proxy
-    if curl -s -f "http://$FRONTEND_VM:5173/api/health" >/dev/null 2>&1; then
+    if curl -s -f "http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}/api/health" >/dev/null 2>&1; then
         log_info "✓ API proxy working correctly"
     else
         log_warn "⚠ API proxy test failed (backend may be unavailable)"
@@ -374,7 +374,7 @@ main() {
 
     log_info "========================================="
     log_info "✅ BULLETPROOF DEPLOYMENT COMPLETED SUCCESSFULLY"
-    log_info "Frontend URL: http://$FRONTEND_VM:5173"
+    log_info "Frontend URL: http://$FRONTEND_VM:${AUTOBOT_FRONTEND_PORT}"
     log_info "Service Directory: $SERVICE_DIR"
     log_info "========================================="
 }

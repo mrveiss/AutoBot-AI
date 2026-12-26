@@ -83,14 +83,15 @@ def _chat(mock_rag_service, template, *texts):
     handler.knowledge_service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
     stale = [{"content": "a previous turn's source"}]
     session = MagicMock(session_id="s-1", conversation_history=[], metadata={"last_citations": stale})
-    session.kb_principal.return_value = SYSTEM_SCOPE
     return handler, session
 
 
 async def _turn(mock_rag_service, template, *texts):
     """The retrieval step of one chat turn. Returns (context, citations, session metadata)."""
     handler, session = _chat(mock_rag_service, template, *texts)
-    context, citations = await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", True, False)
+    context, citations = await handler._retrieve_prompt_knowledge(
+        session, QUESTION, "test-model", True, False, SYSTEM_SCOPE
+    )
     return context, citations, session.metadata
 
 
@@ -179,7 +180,9 @@ async def test_a_turn_that_skips_retrieval_drops_the_previous_sources(
 ):
     handler, session = _chat(mock_rag_service, sample_search_results[0], MARKED)
 
-    result = await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", use_knowledge, lightweight)
+    result = await handler._retrieve_prompt_knowledge(
+        session, QUESTION, "test-model", use_knowledge, lightweight, SYSTEM_SCOPE
+    )
 
     assert result == ("", [])
     assert "last_citations" not in session.metadata

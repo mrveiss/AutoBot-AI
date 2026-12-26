@@ -37,7 +37,7 @@ tts_hf_token: "{{ vault_hf_token | default('') }}"
 
 # Redis connection
 tts_redis_host: "{{ redis_host | default('127.0.0.1') }}"
-tts_redis_port: 6379
+tts_redis_port: "{{ redis_port | default(6379) }}"
 tts_redis_password: ""
 
 # AudioSeal watermark on synthesized speech (#23316). Set by the SLM admin TTS Worker page: its stored

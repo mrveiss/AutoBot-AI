@@ -32,7 +32,7 @@ REDISINSIGHT_PORT="8002"
 AI_STACK_PORT="${AUTOBOT_AI_STACK_PORT}"
 NPU_WORKER_PORT="${AUTOBOT_NPU_WORKER_PORT:-8081}"
 PLAYWRIGHT_PORT="${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
-VNC_PORT="5901"
+VNC_PORT="${AUTOBOT_VNC_SERVER_PORT}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -258,7 +258,7 @@ main_health_check() {
         overall_status=1
     fi
 
-    if ! check_port "$BROWSER_HOST" "$VNC_PORT" "VNC Server"; then
+    if ! check_port "$AUTOBOT_VNC_SERVER_HOST" "$VNC_PORT" "VNC Server"; then
         overall_status=1
     fi
 

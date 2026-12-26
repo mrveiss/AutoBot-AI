@@ -2060,7 +2060,7 @@
     - name: "[PLAY 2] Browser | Wait for service to be ready"
       wait_for:
         host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(9001) }}"
+        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
         timeout: 60
         delay: 5
       delegate_to: localhost
