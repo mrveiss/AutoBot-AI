@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Deleting a chat deletes its saved memory: verbatim turns and past questions (#23894).
+"""Deleting a chat deletes its saved memory: verbatim turns, past questions and graph facts (#23894, #23904).
 
 Both happen under the session lease, memory first, and only for a chat that is stored: a
 refused delete touches nothing, and a store that cannot be cleared keeps the chat so the
@@ -27,6 +27,38 @@ from autobot_shared.logging_manager import get_logger
 logger = get_logger(__name__)
 
 CHAT_KEPT = "The chat could not be deleted and is still there, but its saved memory is already gone. Try again."
+_ERROR_KEYS = (
+    ("verbatim_error", "verbatim turns"),
+    ("past_questions_error", "past questions"),
+    ("graph_facts_error", "memory graph facts"),
+)
+_graph = None
+
+
+class _ChatOwners:
+    """The identities a stored chat records as its owner, read once: the chat is gone on the second pass."""
+
+    def __init__(self, manager, session_id: str) -> None:
+        self._manager, self._session_id, self._owners = manager, session_id, None
+
+    async def __call__(self) -> set:
+        if self._owners is None:
+            from chat_history.owner_keys import GRAPH_OWNER_KEYS
+
+            metadata = await self._manager._stored_metadata(self._session_id) or {}
+            self._owners = {str(metadata[key]) for key in GRAPH_OWNER_KEYS if metadata.get(key)}
+        return self._owners
+
+
+async def _chat_graph():
+    global _graph
+    if _graph is None:
+        from autobot_memory_graph import AutoBotMemoryGraph
+
+        graph = AutoBotMemoryGraph()
+        await graph.initialize()
+        _graph = graph
+    return _graph
 
 
 async def _delete_verbatim(session_id: str) -> int:
@@ -41,8 +73,11 @@ async def _delete_past_questions(session_id: str) -> int:
     return await (await get_trajectory_store()).delete_session(session_id)
 
 
-async def purge_chat_memory(session_id: str) -> dict:
-    """Delete one chat's rows from both stores; a store that fails is reported, the other still runs."""
+async def purge_chat_memory(session_id: str, owners: _ChatOwners | None = None) -> dict:
+    """Delete one chat's memory from every store; one that fails is reported, the others still run.
+
+    *owners* names whose graph facts may go; without it the graph is left alone.
+    """
     result = MemoryCleanupResult().model_dump()
     if not session_id:
         return result
@@ -56,6 +91,14 @@ async def purge_chat_memory(session_id: str) -> dict:
         except Exception as exc:  # the type only: a store's message may quote what it holds
             logger.error("Could not delete the %s of session %s (%s)", label, session_id, type(exc).__name__)
             result[error_key] = f"the {label} could not be deleted"
+    if owners is not None:
+        try:
+            identities = await owners()
+            if identities:
+                result["graph_facts_deleted"] = await (await _chat_graph()).forget_chat(session_id, identities)
+        except Exception as exc:
+            logger.error("Could not delete the graph facts of session %s (%s)", session_id, type(exc).__name__)
+            result["graph_facts_error"] = "the memory graph facts could not be deleted"
     return result
 
 
@@ -72,12 +115,13 @@ async def purge_memory_before_delete(manager, session_id: str) -> dict | None:
     """
     if not session_id or not await _chat_is_stored(manager, session_id):
         return None
-    result = await purge_chat_memory(session_id)
-    errors = [result[key] for key in ("verbatim_error", "past_questions_error") if result[key]]
+    owners = _ChatOwners(manager, session_id)
+    result = await purge_chat_memory(session_id, owners)
+    errors = [result[key] for key, _store in _ERROR_KEYS if result.get(key)]
     if errors:
         detail = f"The chat was not deleted: {' and '.join(errors)}. Try deleting it again."
         raise HTTPException(status_code=503, detail=detail)
-    return result
+    return {**result, "owners": owners}
 
 
 @asynccontextmanager
@@ -111,12 +155,12 @@ async def purge_memory_after_delete(session_id: str, before: dict | None) -> dic
     """Sweep what was saved while the chat was being deleted, and add it to the first pass."""
     if before is None:
         return MemoryCleanupResult().model_dump()
-    after = await purge_chat_memory(session_id)
-    for key, store in (("verbatim_error", "verbatim turns"), ("past_questions_error", "past questions")):
-        if after[key]:  # the chat is gone, so nothing will retry this
+    after = await purge_chat_memory(session_id, before.get("owners"))
+    for key, store in _ERROR_KEYS:
+        if after.get(key):  # the chat is gone, so nothing will retry this
             logger.error("Deleted session %s may have rows left in the %s store", session_id, store)
-    for key in ("verbatim_turns_deleted", "past_questions_deleted"):
-        after[key] += before[key]
+    for key in ("verbatim_turns_deleted", "past_questions_deleted", "graph_facts_deleted"):
+        after[key] = after.get(key, 0) + before.get(key, 0)
     return after
 
 

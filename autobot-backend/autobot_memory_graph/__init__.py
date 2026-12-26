@@ -32,6 +32,7 @@ Backward Compatibility:
   `from autobot_memory_graph import AutoBotMemoryGraph`
 """
 
+from .chat_provenance import ChatProvenanceMixin
 from .conversation_entities import ConversationEntityMixin
 from .core import (  # noqa: F401 - re-exports for package API
     CORE_RELATION_TYPES,
@@ -72,6 +73,7 @@ from .user_session import UserSessionMixin
 
 class AutoBotMemoryGraph(
     PropertyGraphMixin,
+    ChatProvenanceMixin,
     EntityOperationsMixin,
     ConversationEntityMixin,
     RelationOperationsMixin,

@@ -12,6 +12,7 @@ from api.schemas_chat import ActivityCreate
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.logging_manager import get_logger
+from memory.deleted_chat_writes import undone_if_chat_deleted
 
 logger = get_logger(__name__)
 
@@ -50,7 +51,7 @@ async def _store_single_activity(
     Returns:
         Entity creation result dict
     """
-    return await memory_graph.create_activity_entity(
+    entity = await memory_graph.create_activity_entity(
         activity_type=f"{activity.type}_activity",
         session_id=session_id,
         user_id=user_id,
@@ -63,6 +64,11 @@ async def _store_single_activity(
             **(activity.metadata or {}),
         },
     )
+    # #23904: an activity that arrives after its chat was deleted takes itself back.
+    await undone_if_chat_deleted(
+        session_id, "memory graph", lambda: memory_graph.remove_owned_entity(entity, [user_id])
+    )
+    return entity
 
 
 async def _try_store_activity(

@@ -380,6 +380,8 @@ class EntityOperationsMixin:
         self: AutoBotMemoryGraphCore,
         entity_name: str,
         observations: List[str],
+        *,
+        chat_id: str | None = None,
     ) -> Dict[str, Any]:
         """
         Add new observations to an existing entity.
@@ -387,6 +389,7 @@ class EntityOperationsMixin:
         Args:
             entity_name: Name of entity to update
             observations: List of new observations to add
+            chat_id: The chat doing the write; None records a writer that is not a chat (#23904)
 
         Returns:
             Updated entity data
@@ -410,6 +413,7 @@ class EntityOperationsMixin:
             entity_id = entity["id"]
             entity_key = f"memory:entity:{entity_id}"
 
+            await self.record_chat_writer(entity, chat_id)  # before the write: a crash keeps the entity
             await self._append_observations_to_entity(entity_key, observations)
             await self._refresh_entity_embedding(entity_id, entity_key)
 

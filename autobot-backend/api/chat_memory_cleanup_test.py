@@ -117,6 +117,8 @@ async def test_the_delete_route_removes_this_chats_memory_and_no_other(world):
         "verbatim_error": None,
         "past_questions_deleted": 1,
         "past_questions_error": None,
+        "graph_facts_deleted": 0,
+        "graph_facts_error": None,
     }
     assert data["memory_cleanup"] == expected
     assert SessionDeleteData(session_id=SID, deleted=True, memory_cleanup=expected).model_dump()["memory_cleanup"] == (
