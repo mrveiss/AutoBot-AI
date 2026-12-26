@@ -510,7 +510,7 @@ def _rollback_route():
         service.return_value.get_revision = AsyncMock(return_value=None)
         service.return_value.rollback_to_revision = AsyncMock(side_effect=_refuse)
         asyncio.run(
-            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), current_user={}, session=None)
+            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), actor="admin", session=None)
         )
 
 
