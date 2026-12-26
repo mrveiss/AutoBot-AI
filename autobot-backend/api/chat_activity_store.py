@@ -12,7 +12,7 @@ from api.schemas_chat import ActivityCreate
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.logging_manager import get_logger
-from memory.deleted_chat_writes import undone_if_chat_deleted
+from chat_history.conversation_tombstone import chat_was_deleted
 
 logger = get_logger(__name__)
 
@@ -65,9 +65,8 @@ async def _store_single_activity(
         },
     )
     # #23904: an activity that arrives after its chat was deleted takes itself back.
-    await undone_if_chat_deleted(
-        session_id, "memory graph", lambda: memory_graph.remove_owned_entity(entity, [user_id])
-    )
+    if await chat_was_deleted(session_id):  # a failure raises: the activity is reported as not stored
+        await memory_graph.remove_owned_entity(entity, [user_id])
     return entity
 
 

@@ -40,6 +40,7 @@ class _ChatOwners:
 
     def __init__(self, manager, session_id: str) -> None:
         self._manager, self._session_id, self._owners = manager, session_id, None
+        self.kept: set = set()  # entities this chat wrote that stay, over both passes
 
     async def __call__(self) -> set:
         if self._owners is None:
@@ -57,6 +58,8 @@ async def _chat_graph():
 
         graph = AutoBotMemoryGraph()
         await graph.initialize()
+        if graph.redis_client is None:  # initialize() does not raise then; keeping it would fail every delete
+            raise ConnectionError("the memory graph has no store connection")
         _graph = graph
     return _graph
 
@@ -93,9 +96,9 @@ async def purge_chat_memory(session_id: str, owners: _ChatOwners | None = None) 
             result[error_key] = f"the {label} could not be deleted"
     if owners is not None:
         try:
-            identities = await owners()
-            if identities:
-                result["graph_facts_deleted"] = await (await _chat_graph()).forget_chat(session_id, identities)
+            removed, kept = await (await _chat_graph()).forget_chat(session_id, await owners())
+            owners.kept |= kept
+            result["graph_facts_deleted"], result["graph_facts_kept"] = removed, len(owners.kept)
         except Exception as exc:
             logger.error("Could not delete the graph facts of session %s (%s)", session_id, type(exc).__name__)
             result["graph_facts_error"] = "the memory graph facts could not be deleted"
@@ -162,6 +165,17 @@ async def purge_memory_after_delete(session_id: str, before: dict | None) -> dic
     for key in ("verbatim_turns_deleted", "past_questions_deleted", "graph_facts_deleted"):
         after[key] = after.get(key, 0) + before.get(key, 0)
     return after
+
+
+def kept_facts_notice(result: dict | None) -> str | None:
+    """What to tell the user when entities this chat wrote to stay in the memory graph; None when none do."""
+    kept = (result or {}).get("graph_facts_kept")
+    if not kept:
+        return None
+    return (
+        f"The chat was deleted, but memory graph entries it wrote to were kept ({kept}): "
+        "another writer or owner, or not provably this chat's alone."
+    )
 
 
 def memory_cleanup_of(response: Any) -> dict:

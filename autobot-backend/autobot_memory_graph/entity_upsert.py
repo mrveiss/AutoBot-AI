@@ -80,7 +80,7 @@ async def adopt_legacy_entity(graph: AutoBotMemoryGraphCore, name: str) -> Dict[
     """Index an exact-name entity that predates the index. The lookup is strict: it raises."""
     # Name-index maintenance, not a read for a caller: the owner check happens in get_or_create.
     legacy = await graph.get_entity(entity_name=name, strict=True, owner=UNSCOPED_ALL_USERS)
-    if not legacy or legacy.get("_resolution") != "exact":
+    if not legacy or legacy.get("_resolution") != "exact" or (legacy.get("metadata") or {}).get("deleting"):
         return None
     await graph.redis_client.set(name_index_key(name), legacy["id"], nx=True)
     return await indexed_entity(graph, name) or legacy

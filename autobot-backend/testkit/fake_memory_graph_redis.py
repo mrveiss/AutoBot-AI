@@ -4,14 +4,19 @@
 # Author: mrveiss
 """An in-memory Redis for the REAL ``AutoBotMemoryGraph`` (#23904): JSON documents, strings, sets and hashes.
 
-RediSearch is refused, so the graph takes its own scan fallback. The two Lua scripts the graph
-runs are mirrored in Python. ``failing`` names a command that raises, for a store that is down.
+RediSearch is refused, so the graph takes its own scan fallback. It does NOT run Lua: each script the
+graph sends is mirrored in Python, and the scripts themselves run against a real server in
+``tests/memory_graph/test_chat_scripts_real_redis_23904.py``.
+
+``failing`` raises for a ``(command, key)`` it accepts, for a store that fails part-way. ``before`` and
+``after`` run a coroutine around one script, once, to interleave another writer without sleeps.
 """
 
 import copy
 import fnmatch
 import json
 
+from autobot_memory_graph import chat_scripts, entity_upsert
 from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
 
 
@@ -20,16 +25,16 @@ class _Json:
         self._redis = redis
 
     async def get(self, key):
-        self._redis.check("json.get")
+        self._redis.check("json.get", key)
         return copy.deepcopy(self._redis.docs.get(key))
 
     async def set(self, key, path, value):
-        self._redis.check("json.set")
+        self._redis.check("json.set", key)
         parent, leaf = self._walk(key, path)
         parent[leaf] = copy.deepcopy(value)
 
     async def arrappend(self, key, path, value):
-        self._redis.check("json.arrappend")
+        self._redis.check("json.arrappend", key)
         parent, leaf = self._walk(key, path)
         parent[leaf].append(copy.deepcopy(value))
 
@@ -58,10 +63,11 @@ class _Pipeline:
 class FakeGraphRedis:
     def __init__(self) -> None:
         self.docs, self.strings, self.sets, self.hashes, self.sorted_sets = {}, {}, {}, {}, {}
-        self.failing: str | None = None
+        self.failing = None  # (command, key) -> bool
+        self.before, self.after = {}, {}  # script -> coroutine function, run once
 
-    def check(self, command: str) -> None:
-        if self.failing == command:
+    def check(self, command: str, key: str = "") -> None:
+        if self.failing and self.failing(command, key):
             raise ConnectionError("graph store down")
 
     def json(self) -> _Json:
@@ -74,18 +80,87 @@ class FakeGraphRedis:
         raise RuntimeError("no RediSearch here")
 
     async def eval(self, script, numkeys, *args):
-        if script == COMPARE_AND_DELETE_LUA:
-            key, expected = args
-            return int(self.strings.get(key) == expected and self.strings.pop(key, None) is not None)
-        index_key, doc_key, new_id, document, prefix = args  # entity_upsert.CLAIM_AND_WRITE_LUA
+        if script in self.before:
+            await self.before.pop(script)()
+        self.check("eval", args[0])
+        mirrors = {
+            COMPARE_AND_DELETE_LUA: self._compare_and_delete,
+            entity_upsert.CLAIM_AND_WRITE_LUA: self._claim_and_write,
+            chat_scripts.RECORD_WRITER_LUA: self._record_writer,
+            chat_scripts.RELEASE_ENTITY_LUA: self._release_entity,
+            chat_scripts.DROP_RELATIONS_LUA: self._drop_relations,
+        }
+        result = mirrors[script](*args)  # no await inside: atomic, as a script is
+        if script in self.after:
+            await self.after.pop(script)()
+        return result
+
+    def _compare_and_delete(self, key, expected):
+        return int(self.strings.get(key) == expected and self.strings.pop(key, None) is not None)
+
+    def _claim_and_write(self, index_key, doc_key, new_id, document, prefix):
         existing = self.strings.get(index_key)
         if existing and f"{prefix}{existing}" in self.docs:
             return existing
         self.strings[index_key], self.docs[doc_key] = new_id, json.loads(document)
         return new_id
 
-    async def scan_iter(self, match="*"):
-        self.check("scan_iter")
+    def _record_writer(self, key, chat):
+        if key not in self.docs:
+            return 0
+        meta = self.docs[key].get("metadata")
+        if not isinstance(meta, dict):
+            self.docs[key]["metadata"] = {"shared_writers": True}
+            return 1
+        if isinstance(meta.get("deleting"), str):
+            return 0
+        writers = meta.get("writer_chats")
+        if chat and isinstance(writers, list):
+            if chat not in writers:
+                writers.append(chat)
+        elif not chat or writers is not None or meta.get("session_id") != chat:
+            meta["shared_writers"] = True
+        return 1
+
+    def _release_entity(self, key, name_key, chat, entity_id, own, never):
+        meta = self.docs.get(key, {}).get("metadata")
+        if not isinstance(meta, dict):
+            return "none"
+        if isinstance(meta.get("deleting"), str):
+            return "remove" if meta["deleting"] == chat else "none"
+        writers = meta.get("writer_chats")
+        listed = isinstance(writers, list)
+        named = chat in writers if listed else writers == chat
+        if not (named or meta.get("session_id") == chat):
+            return "none"
+        kind = str(self.docs[key].get("type", "")).lower()
+        only = listed and bool(writers) and all(writer == chat for writer in writers)
+        sole = only or (writers is None and kind in json.loads(own) and meta.get("session_id") == chat)
+        if sole and kind not in json.loads(never) and meta.get("shared_writers") is not True:
+            meta["deleting"] = chat
+            self._compare_and_delete(name_key, entity_id)
+            return "remove"
+        if listed:
+            meta["writer_chats"] = [writer for writer in writers if writer != chat]
+        if meta.get("session_id") == chat:
+            meta["session_id"] = meta["writer_chats"][0] if listed and meta["writer_chats"] else None
+        return "kept"
+
+    def _drop_relations(self, key, matchers):
+        relations = self.docs.get(key, {}).get("relations")
+        if not relations:
+            return 0
+
+        def value(relation, field):
+            return (relation.get("metadata") or {}).get("session_id") if field == "chat" else relation.get(field)
+
+        wanted = json.loads(matchers)
+        kept = [r for r in relations if not any(all(value(r, f) == v for f, v in m.items()) for m in wanted)]
+        self.docs[key]["relations"] = kept
+        return len(relations) - len(kept)
+
+    async def scan_iter(self, match="*", count=None):
+        self.check("scan_iter", match)
         for key in [key for key in self.docs if fnmatch.fnmatchcase(key, match)]:
             yield key
 
@@ -99,7 +174,8 @@ class FakeGraphRedis:
         return True
 
     async def delete(self, *keys):
-        self.check("delete")
+        for key in keys:
+            self.check("delete", key)
         stores = (self.docs, self.strings, self.sets, self.hashes, self.sorted_sets)
         return sum(store.pop(key, None) is not None for key in keys for store in stores)
 
@@ -116,6 +192,7 @@ class FakeGraphRedis:
         self.sets.setdefault(key, set()).update(members)
 
     async def srem(self, key, *members):
+        self.check("srem", key)
         self.sets.get(key, set()).difference_update(members)
 
     async def smembers(self, key):

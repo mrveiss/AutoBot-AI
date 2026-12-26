@@ -64442,6 +64442,11 @@ export interface components {
              * @default 0
              */
             graph_facts_deleted: number;
+            /**
+             * Graph Facts Kept
+             * @default 0
+             */
+            graph_facts_kept: number;
             /** Graph Facts Error */
             graph_facts_error?: string | null;
         } & {

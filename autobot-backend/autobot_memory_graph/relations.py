@@ -121,6 +121,8 @@ class RelationOperationsMixin:
         bidirectional: bool = False,
         strength: float = 1.0,
         metadata: Dict[str, Any] | None = None,
+        *,
+        chat_id: str | None = None,
     ) -> Dict[str, Any]:
         """Create relationship between two entities.
 
@@ -131,11 +133,16 @@ class RelationOperationsMixin:
             bidirectional: Create reverse relation as well
             strength: Relationship strength (0.0-1.0)
             metadata: Optional additional metadata
+            chat_id: The chat doing the write (#23904). Without it the write is not a chat's: both
+                entities are marked as shared, and a ``session_id`` in *metadata* is not kept
 
         Returns:
             Created relation data
         """
         self.ensure_initialized()
+        metadata = {key: value for key, value in (metadata or {}).items() if key != "session_id"}
+        if chat_id:
+            metadata["session_id"] = chat_id
         # #13452: fold legacy spellings (e.g. "relates_to") onto the canonical
         # name before validating, so a caller using the knowledge-base spelling
         # writes a real edge instead of raising into a swallowing except block.
@@ -145,6 +152,7 @@ class RelationOperationsMixin:
 
         try:
             from_id, to_id = await self._resolve_entity_ids(from_entity, to_entity)
+            await self._note_relation_writer(chat_id, from_id, to_id)
             relation, reverse_rel = self._build_relation_objects(from_id, to_id, relation_type, strength, metadata)
             await self._store_outgoing_relation(from_id, relation)
             await self._store_incoming_relation(to_id, reverse_rel)
@@ -160,6 +168,12 @@ class RelationOperationsMixin:
         except Exception as e:
             logger.error("Failed to create relation: %s", e)
             raise RuntimeError("Relation creation failed") from e
+
+    async def _note_relation_writer(self: AutoBotMemoryGraphCore, chat_id: str | None, *entity_ids: str) -> None:
+        """A relation is a write to both of its ends (#23904); an end being deleted refuses it."""
+        for entity_id in entity_ids:
+            if not await self.record_chat_writer({"id": entity_id}, chat_id):
+                raise ValueError("Source or target entity not found")
 
     def _build_relation_by_id_objects(
         self: AutoBotMemoryGraphCore,
@@ -442,6 +456,8 @@ class RelationOperationsMixin:
         relation_type = canonical_relation_type(relation_type)  # #13452
 
         try:
+            for entity_id in (from_id, to_id):  # by hand, so both ends stay (#23904)
+                await self.record_chat_writer({"id": entity_id})
             valid_to = ended_at or datetime.now(tz=timezone.utc).isoformat()
             out_key = f"memory:relations:out:{from_id}"
             in_key = f"memory:relations:in:{to_id}"
@@ -499,6 +515,8 @@ class RelationOperationsMixin:
             from_id = from_entity_data["id"]
             to_id = to_entity_data["id"]
 
+            for entity_id in (from_id, to_id):  # by hand, so both ends stay (#23904)
+                await self.record_chat_writer({"id": entity_id})
             await self._filter_outgoing_relations(from_id, to_id, relation_type)
             await self._filter_incoming_relations(from_id, to_id, relation_type)
 

@@ -382,6 +382,7 @@ class EntityOperationsMixin:
         observations: List[str],
         *,
         chat_id: str | None = None,
+        entity_id: str | None = None,
     ) -> Dict[str, Any]:
         """
         Add new observations to an existing entity.
@@ -390,6 +391,7 @@ class EntityOperationsMixin:
             entity_name: Name of entity to update
             observations: List of new observations to add
             chat_id: The chat doing the write; None records a writer that is not a chat (#23904)
+            entity_id: The entity to append to; without it the name is resolved across owners
 
         Returns:
             Updated entity data
@@ -402,7 +404,8 @@ class EntityOperationsMixin:
         try:
             # Mutation-by-name is not owner-scoped by #18825 (reads and ownership stamping are);
             # it resolves globally, so the sentinel is explicit here.
-            entity = await self.get_entity(entity_name=entity_name, owner=UNSCOPED_ALL_USERS)
+            lookup = {"entity_id": entity_id} if entity_id else {"entity_name": entity_name}
+            entity = await self.get_entity(owner=UNSCOPED_ALL_USERS, **lookup)
             if not entity:
                 raise ValueError(f"Entity not found: {entity_name}")
             if entity.get("_resolution") == "fuzzy":
@@ -413,7 +416,8 @@ class EntityOperationsMixin:
             entity_id = entity["id"]
             entity_key = f"memory:entity:{entity_id}"
 
-            await self.record_chat_writer(entity, chat_id)  # before the write: a crash keeps the entity
+            if not await self.record_chat_writer(entity, chat_id):  # before the write: a crash keeps the entity
+                raise ValueError(f"Entity not found: {entity_name}")  # being deleted
             await self._append_observations_to_entity(entity_key, observations)
             await self._refresh_entity_embedding(entity_id, entity_key)
 
@@ -447,6 +451,7 @@ class EntityOperationsMixin:
             if not entity:
                 return False
 
+            await self.record_chat_writer({"id": entity_id})  # a hand-touched entity stays (#23904)
             valid_to = ended_at or datetime.now(tz=timezone.utc).isoformat()
             await self.redis_client.json().set(entity_key, "$.metadata.valid_to", valid_to)
             await self.redis_client.json().set(

@@ -18,7 +18,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from api.chat_memory_cleanup import kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
+from api.chat_memory_cleanup import (
+    kept_chat_errors,
+    kept_facts_notice,
+    memory_purged_for_delete,
+    purge_memory_after_delete,
+)
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
     category_dir,
@@ -465,6 +470,7 @@ async def delete_conversation(
 
         memory_cleanup = await purge_memory_after_delete(conversation_id, memory_before)
         errors.extend(e for k, e in memory_cleanup.items() if k.endswith("_error") and e)
+        errors.extend(filter(None, [kept_facts_notice(memory_cleanup)]))  # not a plain success
 
         return {
             "conversation_id": conversation_id,

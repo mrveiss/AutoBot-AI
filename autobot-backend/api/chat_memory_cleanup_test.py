@@ -20,9 +20,10 @@ from fastapi import HTTPException
 import api.chat_sessions as chat_sessions
 import memory.trajectory_store as trajectory_module
 import memory.verbatim_store as verbatim_module
-from api import data_storage
+from api import chat_memory_cleanup, data_storage
 from api.chat_memory_cleanup import CHAT_KEPT, purge_chat_memory
 from api.schemas_chat import SessionDeleteData
+from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared import redis_client
 from autobot_shared.time_utils import utc_timestamp
 from chat_history import conversation_tombstone
@@ -30,6 +31,7 @@ from chat_history import session_lease as lease_mod
 from chat_history.session_lease_20862_test import _Manager
 from eval import live_turn
 from tasks.memory_tasks import _async_compact_snapshot, _async_write_verbatim
+from testkit.fake_memory_graph_redis import FakeGraphRedis
 from tests.fixtures.paged_collection import PagedCollection
 from utils import chroma_paging
 
@@ -68,6 +70,9 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
         monkeypatch.setattr(chat_sessions, name, AsyncMock())
     for name in ("log_chat_event", "log_request_context", "audit_record", "get_auth_middleware"):
         monkeypatch.setattr(chat_sessions, name, MagicMock())
+    graph = AutoBotMemoryGraph()  # the real graph over an in-memory Redis (#23904)
+    graph.redis_client, graph._initialized = FakeGraphRedis(), True
+    monkeypatch.setattr(chat_memory_cleanup, "_graph", graph)
     return SimpleNamespace(verbatim=verbatim, questions=questions, manager=manager, chats=chats, tombstones=tombstones)
 
 
@@ -118,6 +123,7 @@ async def test_the_delete_route_removes_this_chats_memory_and_no_other(world):
         "past_questions_deleted": 1,
         "past_questions_error": None,
         "graph_facts_deleted": 0,
+        "graph_facts_kept": 0,
         "graph_facts_error": None,
     }
     assert data["memory_cleanup"] == expected
