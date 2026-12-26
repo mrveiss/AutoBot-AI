@@ -14,7 +14,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <button
         @click="emit('run-full-scan')"
@@ -22,7 +22,7 @@
         class="btn-scan"
         style="margin-left: 5px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'search'"></i>
+        <Icon :name="loading ? 'spinner' : 'search'" :spin="loading" />
         {{ loading ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.crossLanguage.fullScan') }}
       </button>
       <div class="section-export-buttons">
@@ -413,7 +413,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-weight: 600;
 }
 
-.cross-language-section h3 i {
+.cross-language-section h3 .icon {
   color: var(--chart-purple);
 }
 

@@ -364,7 +364,7 @@ function groupLabel(group: OrgPeopleGroup): string {
               <p
                 v-for="error in draftErrors"
                 :key="error.field"
-                class="w-full text-xs text-autobot-danger"
+                class="w-full text-xs text-autobot-error"
                 :data-testid="`org-person-edit-field-error-${error.field}-${person.key}`"
               >
                 {{ t(error.messageKey) }}
@@ -534,7 +534,7 @@ function groupLabel(group: OrgPeopleGroup): string {
         <p
           v-for="error in newDraftErrors"
           :key="error.field"
-          class="w-full text-xs text-autobot-danger"
+          class="w-full text-xs text-autobot-error"
           :data-testid="`org-person-add-error-${error.field}`"
         >
           {{ t(error.messageKey) }}

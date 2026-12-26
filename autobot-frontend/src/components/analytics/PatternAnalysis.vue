@@ -4,7 +4,7 @@
       <Icon name="puzzle-piece" /> {{ $t('analytics.patterns.title') }}
       <span v-if="totalPatterns > 0" class="total-count">({{ $t('analytics.patterns.patternsCount', { count: totalPatterns }) }})</span>
       <button @click="runAnalysis" :disabled="analyzing || !rootPath" class="section-action-btn">
-        <i :class="analyzing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+        <Icon :name="analyzing ? 'spinner' : 'search'" :spin="analyzing" />
         {{ analyzing ? $t('analytics.patterns.analyzing') : $t('analytics.patterns.analyzePatterns') }}
       </button>
     </h3>
@@ -476,7 +476,7 @@ defineExpose({
   color: var(--text-primary);
 }
 
-.pattern-analysis-section h3 i {
+.pattern-analysis-section h3 .icon {
   color: var(--color-purple);
 }
 
