@@ -1,0 +1,239 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The one place the Ollama client address is derived from the environment (#18357).
+
+Two things are derived, and they are not the same:
+
+* ``config.ollama_url`` (and ``config.llm.ollama_endpoint``) is the address clients dial: the winner of the
+  precedence below, gateway scheme, port and path included.
+* ``config.vm.ollama`` and ``config.port.ollama`` are a NODE: its host, and the port its Ollama listens on. Code
+  pairs that port with other hosts, so a URL or endpoint never writes it: only ``AUTOBOT_OLLAMA_PORT`` or a port
+  written in a plain-``http``, path-less ``OLLAMA_HOST`` does. ``vm.ollama`` is taken from a winning address only
+  when it is plain ``http``, has no path and dials that same port; otherwise it stays the configured node.
+
+Precedence, first one that names a dialable address wins:
+
+1. ``AUTOBOT_OLLAMA_ENDPOINT``, then 2. ``AUTOBOT_OLLAMA_URL``. Scheme optional, ``http``/``https`` only, a
+   trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's default and a bare host takes
+   ``AUTOBOT_OLLAMA_PORT``.
+3. ``AUTOBOT_OLLAMA_HOST`` (with ``AUTOBOT_OLLAMA_PORT``); only the host is read from it.
+4. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
+   a bare host, ``host:port``, ``:port`` or a URL. A port it names (or its URL scheme implies) wins over a
+   default ``AUTOBOT_OLLAMA_PORT``; any other ``AUTOBOT_OLLAMA_PORT`` wins over it.
+5. Loopback.
+
+A bind-all address (``0.0.0.0``, ``::``) is never dialed. In ``OLLAMA_HOST`` its port is still used, because a
+server bound on all interfaces is reachable on loopback at that port. Credentials written in an address are not
+supported: they are dropped, since the resolved URL is returned to the frontend.
+
+**The shipped default counts as unset.** An endpoint or URL that is ``http`` on ``127.0.0.1``, ``localhost`` or
+``[::1]`` at port 11434 with no path is what the shipped env files and installers write, so it never beats a
+configured host. Whether the field was set cannot tell those apart from a deliberate value, so the value decides.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from autobot_shared.logging_once import log_once
+from autobot_shared.ollama_urls import ollama_base_url
+from autobot_shared.secret_redaction import RedactedReprMixin
+from autobot_shared.ssot_paths import ssot_env_file
+from autobot_shared.ssot_reachable_host import is_unspecified_host
+
+if TYPE_CHECKING:
+    from autobot_shared.ssot_config import AutoBotConfig
+
+logger = logging.getLogger(__name__)  # stdlib: runs while the settings that configure logging are being built
+
+_DEFAULT_HOST = "127.0.0.1"
+_DEFAULT_HOST_NAMES = (_DEFAULT_HOST, "localhost", "[::1]")
+_SCHEME_PORTS = {"http": 80, "https": 443}  # what Ollama itself assumes for a URL without a port
+
+
+class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
+    """The raw environment inputs, kept as written so that blank and unset stay distinguishable."""
+
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
+
+    primary_host: str = Field(default="", alias="AUTOBOT_OLLAMA_HOST")
+    legacy_host: str = Field(default="", alias="OLLAMA_HOST")
+    client_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
+
+
+@dataclass(frozen=True)
+class OllamaAddress:
+    """A parsed Ollama address; ``host`` is ``None`` when the value only binds or only names a port."""
+
+    scheme: str
+    host: str | None
+    port: int | None  # written in the value, or implied by its URL scheme
+    written_port: int | None  # written in the value
+    path: str  # API suffixes already removed
+    has_userinfo: bool = False
+
+
+@dataclass(frozen=True)
+class OllamaTarget:
+    """The URL clients dial, and the node (host and listening port) every other reader is given."""
+
+    url: str
+    host: str
+    port: int
+
+
+def _is_dialable(host: str) -> bool:
+    """True for a non-blank host that is not a bind-all sentinel."""
+    return bool(host.strip()) and not is_unspecified_host(host)
+
+
+def _split(value: str) -> OllamaAddress:
+    """The parts of a non-blank *value*; raises ``ValueError`` on a malformed port or bracket."""
+    try:
+        host = str(ipaddress.IPv6Address(value))  # a bare IPv6 literal has no port
+    except ValueError:
+        pass
+    else:
+        return OllamaAddress("http", f"[{host}]" if _is_dialable(host) else None, None, None, "")
+    has_scheme = "://" in value
+    parts = urlsplit(value if has_scheme else f"//{value}")
+    scheme = parts.scheme.lower() or "http"
+    written = parts.port
+    port = written or (_SCHEME_PORTS.get(scheme) if has_scheme else None)
+    host = parts.hostname or ""
+    dialed = (f"[{host}]" if ":" in host else host) if _is_dialable(host) else None
+    path = parts.path.rstrip("/")
+    if path:
+        path = ollama_base_url(path)  # takes a bare path too
+    return OllamaAddress(scheme, dialed, port, written, path, "@" in parts.netloc)
+
+
+def parse_ollama_address(value: str) -> OllamaAddress | None:
+    """Parse a host, ``host:port`` or URL; ``None`` for a blank or unreadable value."""
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        return _split(text)
+    except ValueError:
+        return None
+
+
+def _say_once(name: str, kind: str, message: str) -> None:
+    """Warn once about a setting, by NAME only: its value may carry credentials."""
+    log_once(logger, logging.WARNING, f"ollama-{kind}-{name}", "%s " + message + ".", name)
+
+
+def _ignored(name: str, reason: str) -> None:
+    _say_once(name, "ignored", f"is ignored: {reason}")
+
+
+def _accepted(name: str, value: str) -> OllamaAddress | None:
+    """The one gate every address setting passes: readable, and ``http`` or ``https``."""
+    if not value.strip():
+        return None
+    parsed = parse_ollama_address(value)
+    if parsed is None:
+        _ignored(name, "it is not a readable address")
+    elif parsed.scheme not in _SCHEME_PORTS:
+        _ignored(name, "only http and https are accepted")
+    else:
+        if parsed.has_userinfo:
+            _say_once(name, "userinfo", "carries credentials, which are not supported; they are dropped")
+        return parsed
+    return None
+
+
+def _render(scheme: str, host: str, port: int, path: str = "") -> str:
+    return f"{scheme}://{host}:{port}{path}"
+
+
+def _is_plain(address: OllamaAddress) -> bool:
+    """True for plain ``http`` with no path: an Ollama node itself, not a gateway in front of one."""
+    return address.scheme == "http" and not address.path
+
+
+def _primary_host(value: str) -> str | None:
+    """The host ``AUTOBOT_OLLAMA_HOST`` names; ``None`` when blank or unusable."""
+    name = "AUTOBOT_OLLAMA_HOST"
+    parsed = _accepted(name, value)
+    if parsed is None:
+        return None
+    if parsed.host is None:
+        _ignored(name, "it names no dialable host")
+    elif parsed.port or parsed.path or parsed.scheme != "http":
+        _say_once(name, "extra", "is a host: only its host is used, set AUTOBOT_OLLAMA_PORT or AUTOBOT_OLLAMA_URL")
+    return parsed.host
+
+
+def _legacy_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
+    """The legacy ``OLLAMA_HOST``, else loopback."""
+    port = config.port.ollama
+    legacy = _accepted("OLLAMA_HOST", config.ollama_inputs.legacy_host)
+    if legacy is None:
+        return OllamaTarget(_render("http", _DEFAULT_HOST, port), _DEFAULT_HOST, port)
+    default = port == default_port
+    if default and _is_plain(legacy) and legacy.written_port:
+        port = legacy.written_port
+    if legacy.host is None:  # a bind address: only its port says anything
+        return OllamaTarget(_render("http", _DEFAULT_HOST, port), _DEFAULT_HOST, port)
+    dialed = legacy.port if default and legacy.port else port  # the https-implied port counts for the URL
+    host = legacy.host if _is_plain(legacy) and dialed == port else _DEFAULT_HOST
+    return OllamaTarget(_render(legacy.scheme, legacy.host, dialed, legacy.path), host, port)
+
+
+def _configured_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
+    """The node ``AUTOBOT_OLLAMA_HOST`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
+    raw, current, port = config.ollama_inputs.primary_host, config.vm.ollama, config.port.ollama
+    host = _primary_host(raw)
+    if host is None and not raw.strip() and current != _DEFAULT_HOST and _is_dialable(current):
+        host = current  # handed in on the VMConfig
+    if host:
+        return OllamaTarget(_render("http", host, port), host, port)
+    return _legacy_node(config, default_port)
+
+
+def _named_address(name: str, value: str, node_port: int, default_port: int) -> tuple[str, OllamaAddress] | None:
+    """The URL an endpoint or URL setting dials; ``None`` when unusable or only the shipped default."""
+    parsed = _accepted(name, value)
+    if parsed is None:
+        return None
+    if parsed.host is None:
+        _ignored(name, "it names no dialable host")
+        return None
+    url = _render(parsed.scheme, parsed.host, parsed.port or node_port, parsed.path)
+    if url in {_render("http", host, default_port) for host in _DEFAULT_HOST_NAMES}:
+        return None
+    return url, parsed
+
+
+def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
+    """The URL to dial and the node, by the contract in the module docstring."""
+    default_port = int(type(config.port).model_fields["ollama"].default)
+    node = _configured_node(config, default_port)
+    for name, value in (
+        ("AUTOBOT_OLLAMA_ENDPOINT", config.llm.ollama_endpoint),
+        ("AUTOBOT_OLLAMA_URL", config.ollama_inputs.client_url),
+    ):
+        named = _named_address(name, value, config.port.ollama, default_port)
+        if named:
+            url, address = named
+            is_node = _is_plain(address) and (address.port or config.port.ollama) == node.port
+            return OllamaTarget(url, address.host if is_node and address.host else node.host, node.port)
+    return node
+
+
+def apply_ollama_address(config: AutoBotConfig) -> None:
+    """Write the URL to dial and the node to the fields their readers use."""
+    target = resolve_ollama_address(config)
+    config.vm.ollama, config.port.ollama = target.host, target.port
+    config.llm.ollama_endpoint = target.url  # ``ollama_url`` and the per-model and per-provider defaults

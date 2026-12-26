@@ -128,7 +128,7 @@ def check_env_file(env_path: str | None = None) -> DoctorCheckResult:
         env_path = str(project_root() / "autobot-backend" / ".env")
 
     required_vars = [
-        "OLLAMA_HOST",
+        "AUTOBOT_OLLAMA_HOST",
         "REDIS_URL",
         "CHROMADB_HOST",
     ]
@@ -145,6 +145,8 @@ def check_env_file(env_path: str | None = None) -> DoctorCheckResult:
         defined = {
             line.split("=")[0].strip() for line in content.splitlines() if "=" in line and not line.startswith("#")
         }
+        if "OLLAMA_HOST" in defined:  # the legacy name still supplies the host (#18357)
+            defined.add("AUTOBOT_OLLAMA_HOST")
         missing = [v for v in required_vars if v not in defined]
         if missing:
             return DoctorCheckResult(
