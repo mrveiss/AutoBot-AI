@@ -61,16 +61,29 @@ def _check(registry: ServiceRegistry, name: str, *, http=None, redis=None):
     get_redis = AsyncMock(side_effect=redis if isinstance(redis, Exception) else None, return_value=redis)
     with http_client, patch("autobot_shared.redis_client.get_redis_client", new=get_redis):
         health = asyncio.run(registry.check_service_health(name))
-    assert get_redis.await_count == (redis is not None)
+    if redis is None:
+        get_redis.assert_not_awaited()
+    else:
+        get_redis.assert_awaited_once_with(async_client=True, database="main")
     return health
 
 
-def _redis(scheme: str = "redis") -> ServiceConfig:
-    return ServiceConfig(name="redis", host="redis.example", port=6379, scheme=scheme, health_endpoint="/")
+@pytest.fixture(autouse=True)
+def endpoint(monkeypatch) -> SimpleNamespace:
+    """The Redis the canonical client dials, so no setting of the machine decides these tests."""
+    resolved = SimpleNamespace(host="redis.example", port=6379, tls=False)
+    monkeypatch.setattr("autobot_shared.redis_management.endpoint.resolve_redis_endpoint", lambda *_: resolved)
+    return resolved
+
+
+def _redis(scheme: str = "redis", **fields) -> ServiceConfig:
+    where = {"name": "redis", "host": "redis.example", "port": 6379, **fields}
+    return ServiceConfig(**where, scheme=scheme, health_endpoint="/")
 
 
 @pytest.mark.parametrize("scheme", ["redis", "rediss"])
-def test_a_redis_that_answers_a_ping_is_healthy(scheme) -> None:
+def test_a_redis_that_answers_a_ping_is_healthy(scheme, endpoint) -> None:
+    endpoint.tls = scheme == "rediss"
     client = MagicMock(ping=AsyncMock(return_value=True))
     health = _check(_registry(_redis(scheme)), "redis", redis=client)
     assert (health.status, health.error, health.failure_count) == (HealthStatus.HEALTHY, None, 0)
@@ -92,9 +105,18 @@ def test_a_redis_that_does_not_answer_is_unhealthy(answer, error) -> None:
 
 
 def test_a_redis_client_that_cannot_be_had_is_unhealthy() -> None:
-    with patch("autobot_shared.redis_client.get_redis_client", new=AsyncMock(return_value=None)):
+    get_redis = AsyncMock(return_value=None)
+    with patch("autobot_shared.redis_client.get_redis_client", new=get_redis):
         health = asyncio.run(_registry(_redis()).check_service_health("redis"))
+    get_redis.assert_awaited_once_with(async_client=True, database="main")
     assert (health.status, health.error) == (HealthStatus.UNHEALTHY, "no connection")
+
+
+@pytest.mark.parametrize(
+    "other", [{"host": "other.example"}, {"port": 6380}, {"scheme": "rediss"}, {"scheme": "amqp"}], ids=str
+)
+def test_another_redis_is_not_answered_for_by_the_canonical_one(other) -> None:
+    assert _check(_registry(_redis(**other)), "redis").status is HealthStatus.UNKNOWN
 
 
 def test_a_scheme_without_a_check_is_unknown_not_failed() -> None:

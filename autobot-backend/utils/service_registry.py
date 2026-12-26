@@ -355,7 +355,7 @@ class ServiceRegistry:
         probe = self._probe_for(service)
         if probe is None:
             health.status = RegistryServiceStatus.UNKNOWN
-            health.error = service.unknown_url or f"no health check for {service.scheme}:// services"
+            health.error = service.unknown_url or f"no health check for this {service.scheme}:// service"
             return health
 
         health.error = await self._failure_of(probe, service)
@@ -381,8 +381,17 @@ class ServiceRegistry:
             return None
         if service.scheme in ("http", "https"):
             return self._probe_http
-        # Redis has one client and one endpoint: only the registry's own entry is that Redis.
-        return self._probe_redis if service.name == "redis" else None
+        return self._probe_redis if self._is_the_redis(service) else None
+
+    @staticmethod
+    def _is_the_redis(service: ServiceConfig) -> bool:
+        """Whether *service* is the Redis the canonical client dials; its answer says nothing about another one."""
+        from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+
+        if service.scheme not in ("redis", "rediss"):
+            return False
+        resolved = resolve_redis_endpoint()
+        return (service.host, service.port, service.scheme == "rediss") == (resolved.host, resolved.port, resolved.tls)
 
     async def _probe_http(self, service: ServiceConfig) -> str | None:
         """None when the health URL answers 200, else what it answered."""

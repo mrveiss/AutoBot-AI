@@ -179,10 +179,9 @@ async def _check_service(client, service_name: str, service_url: str) -> Tuple[s
         start_time = time.time()
         await assert_egress_policy(f"{service_url}/health")  # SSOT origins; httpx does not follow redirects
         response = await client.get(f"{service_url}/health")
-        response_time = time.time() - start_time
         return service_name, {
             "status": "healthy" if response.status_code == 200 else "unhealthy",
-            "response_time": response_time,
+            "response_time": time.time() - start_time,
             "status_code": response.status_code,
         }
     except Exception as exc:
@@ -192,18 +191,18 @@ async def _check_service(client, service_name: str, service_url: str) -> Tuple[s
 
 async def _reach_service(service_name: str, service_url: str) -> Tuple[str, Dict[str, Any]]:
     """:func:`_check_service` over a client that trusts the installation's own CA for an https URL (#23691)."""
-    tls = get_internal_tls_context(service_url, config.misc.tls_ca_path) if service_url.startswith("https:") else True
-    async with httpx.AsyncClient(timeout=5.0, verify=tls) as client:
-        return await _check_service(client, service_name, service_url)
+    try:
+        https = service_url.startswith("https:")
+        tls = get_internal_tls_context(service_url, config.misc.tls_ca_path) if https else True
+        async with httpx.AsyncClient(timeout=5.0, verify=tls) as client:
+            return await _check_service(client, service_name, service_url)
+    except Exception as exc:  # an unusable CA file, before there is a request to fail
+        logger.warning("Detailed health: no client for %s: %s: %s", service_name, type(exc).__name__, exc)
+        return service_name, {"status": "unreachable", "error": type(exc).__name__}
 
 
 def _check_resource_alerts(system_resources: Dict) -> List[Dict[str, Any]]:
-    """Generate resource alerts based on thresholds (Issue #398: extracted).
-
-    Issue #596: Fixed key names to match local_hardware_monitor.get_system_resources() output.
-    - CPU key: usage_percent (not percent_overall)
-    - Memory key: usage_percent (not percent)
-    """
+    """Alerts by threshold (#398), on the keys ``local_hardware_monitor.get_system_resources()`` returns (#596)."""
     alerts = []
 
     # Issue #596: Use .get() with defaults to prevent KeyError

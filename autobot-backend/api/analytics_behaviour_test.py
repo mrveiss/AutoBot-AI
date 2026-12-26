@@ -18,10 +18,11 @@ patched at the names ``api/analytics.py`` uses; authentication is overridden, so
 from __future__ import annotations
 
 import json
+import ssl
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.routing import APIRoute
@@ -241,6 +242,19 @@ def test_detailed_health_trusts_the_installations_own_ca_and_names_a_failure_by_
         "frontend": refused,
         "redis": "checked_via_redis",
     }
+    assert LEAK not in response.text
+
+
+def test_detailed_health_reports_a_service_whose_ca_file_is_unusable(client, ana, monkeypatch) -> None:
+    """The error comes before any request; the service was then missing from the answer."""
+    monkeypatch.setattr(analytics_api, "get_internal_tls_context", MagicMock(side_effect=ssl.SSLError(LEAK)))
+    monkeypatch.setattr(analytics_api, "try_frontend_url", lambda _config: "https://served")
+    fake = SimpleNamespace(ollama_url=None, misc=SimpleNamespace(tls_ca_path="broken.pem"))
+    monkeypatch.setattr(analytics_api, "config", fake)
+
+    response = client.get(f"{_BASE}/system/health-detailed")
+
+    assert response.json()["service_connectivity"]["frontend"] == {"status": "unreachable", "error": "SSLError"}
     assert LEAK not in response.text
 
 

@@ -54,29 +54,43 @@ def _record(health: Any, stored: Dict[str, Any]) -> str:
     )
 
 
-async def _publish_snapshot(redis_client: Any, records: Dict[str, str]) -> None:
-    """Replace the snapshot hash and set its expiry in one MULTI/EXEC transaction.
+def _records(report: Dict[str, Any], stored: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    """The snapshot of *report*, whose failure counts go on from the *stored* one."""
+    return {name: _record(health, stored.get(name, {})) for name, health in report.items()}
+
+
+def _decoded(raw: Dict[Any, Any]) -> Dict[str, Dict[str, Any]]:
+    """The snapshot hash as Redis answers it, by service name."""
+    return {decode_redis_value(name): json.loads(decode_redis_value(value)) for name, value in raw.items()}
+
+
+async def _publish_snapshot(redis_client: Any, report: Dict[str, Any]) -> Dict[str, str]:
+    """Replace the snapshot hash with *report* and set its expiry in one MULTI/EXEC transaction; return the records.
 
     Delete-then-write makes the stored set exactly the probed set, so a service that left the
     registry drops out; the transaction means readers never see an empty or unexpiring hash.
+    The hash is watched from the read of the failure counts on: when another run writes it in
+    between, this one reads again, so neither failure is lost (#23691).
     """
     ttl = SERVICE_HEALTH_PROBE_INTERVAL_SECONDS * _SNAPSHOT_TTL_INTERVALS
-    pipe = redis_client.pipeline(transaction=True)
-    pipe.delete(SERVICE_HEALTH_SNAPSHOT_KEY)
-    if records:  # an empty probe still clears the key: a stale snapshot must not outlive its services
-        pipe.hset(SERVICE_HEALTH_SNAPSHOT_KEY, mapping=records)
-        pipe.expire(SERVICE_HEALTH_SNAPSHOT_KEY, ttl)
-    await pipe.execute()
+
+    async def replace(pipe: Any) -> Dict[str, str]:
+        records = _records(report, _decoded(await pipe.hgetall(SERVICE_HEALTH_SNAPSHOT_KEY)))
+        pipe.multi()
+        pipe.delete(SERVICE_HEALTH_SNAPSHOT_KEY)
+        if records:  # an empty probe still clears the key: a stale snapshot must not outlive its services
+            pipe.hset(SERVICE_HEALTH_SNAPSHOT_KEY, mapping=records)
+            pipe.expire(SERVICE_HEALTH_SNAPSHOT_KEY, ttl)
+        return records
+
+    return await redis_client.transaction(replace, SERVICE_HEALTH_SNAPSHOT_KEY, value_from_callable=True)
 
 
 async def probe_and_store() -> Dict[str, Dict[str, Any]]:
     """Probe every registered service, store the snapshot, and return it."""
     report = await get_service_registry().check_all_services_health()
-    before = await read_service_health_snapshot()
-    records = {name: _record(health, before.get(name, {})) for name, health in report.items()}
     redis_client = await get_redis_client(async_client=True, database="main")
-    if redis_client is not None:
-        await _publish_snapshot(redis_client, records)
+    records = _records(report, {}) if redis_client is None else await _publish_snapshot(redis_client, report)
     logger.info("Service health probe: %d services stored", len(records))
     return {name: json.loads(raw) for name, raw in records.items()}
 
@@ -86,5 +100,4 @@ async def read_service_health_snapshot() -> Dict[str, Dict[str, Any]]:
     redis_client = await get_redis_client(async_client=True, database="main")
     if redis_client is None:
         return {}
-    raw = await redis_client.hgetall(SERVICE_HEALTH_SNAPSHOT_KEY)
-    return {decode_redis_value(name): json.loads(decode_redis_value(value)) for name, value in raw.items()}
+    return _decoded(await redis_client.hgetall(SERVICE_HEALTH_SNAPSHOT_KEY))
