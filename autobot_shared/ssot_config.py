@@ -61,7 +61,7 @@ from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
-from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, without_blank_ollama_host
 from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
@@ -176,6 +176,7 @@ class VMConfig(RedactedSettings):
     tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
     ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
 
 
 class PortConfig(RedactedSettings):

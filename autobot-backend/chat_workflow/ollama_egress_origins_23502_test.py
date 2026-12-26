@@ -67,6 +67,39 @@ async def test_a_discovered_host_is_admitted_whichever_source_answered(monkeypat
     await assert_egress_policy("http://10.0.0.7:11434/api/generate")
 
 
+_LEGACY = "backend.llm.local.providers.ollama.endpoint"
+_HOST, _PORT = "infrastructure.hosts.ollama", "infrastructure.ports.ollama"
+
+
+@pytest.mark.parametrize(
+    "loaded,dialled",
+    [
+        ({_LEGACY: CONFIGURED}, CONFIGURED),
+        ({_LEGACY: CONFIGURED + "/api/generate"}, CONFIGURED),
+        ({_HOST: "10.0.0.6", _PORT: 11500}, "http://10.0.0.6:11500"),
+        ({"backend.llm.ollama.endpoint": "10.0.0.6:11500"}, "http://10.0.0.6:11500"),
+    ],
+    ids=["legacy", "legacy-generate", "infrastructure-host", "no-scheme"],
+)
+async def test_an_address_the_config_manager_can_choose_is_admitted(monkeypatch, loaded, dialled):
+    """#18357: chat dials these since the config manager resolves them, so the policy must know them."""
+    manager = SimpleNamespace(get_nested_loaded=lambda path, default=None: loaded.get(path, default))
+    monkeypatch.setattr(mod, "provide_config_manager", lambda: manager)
+
+    await assert_egress_policy(dialled + "/api/generate")
+    with pytest.raises(EgressBlockedError):
+        await assert_egress_policy(UNRELATED + "/api/generate")
+
+
+@pytest.mark.parametrize("key", [_LEGACY, _HOST])
+async def test_credentials_in_a_config_address_add_no_trusted_origin(monkeypatch, key):
+    loaded = {key: "http://10.0.0.6:11434@evil.example.test:80/"}
+    manager = SimpleNamespace(get_nested_loaded=lambda path, default=None: loaded.get(path, default))
+    monkeypatch.setattr(mod, "provide_config_manager", lambda: manager)
+
+    assert not [origin for origin in mod._config_origins() if "evil" in origin or "10.0.0.6" in origin]
+
+
 async def test_an_unrelated_private_origin_is_still_refused(monkeypatch):
     _config_manager(monkeypatch, endpoint=CONFIGURED, gpu_endpoint=GPU)
     with pytest.raises(EgressBlockedError):

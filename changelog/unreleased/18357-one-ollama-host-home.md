@@ -10,3 +10,5 @@ The overseer agent, the command explanation service, the config manager and the 
 Credentials embedded in a `config.yaml` Ollama endpoint (`user:password@host`) are no longer sent, so a server that needs them will refuse the request.
 
 Not changed here, so these do not follow a gateway URL: chat (`llm_handler.py` and the chat API) and the native deployment check.
+
+Chat trusts every Ollama address the config manager can choose, including the older `local` provider endpoint and `infrastructure.hosts.ollama`, so the outbound policy no longer refuses one of those on a private network.

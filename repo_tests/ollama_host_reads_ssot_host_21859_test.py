@@ -55,7 +55,7 @@ _HOST_VARIABLES = frozenset({"OLLAMA_HOST", "AUTOBOT_OLLAMA_HOST"})
 #: The only places that may name them, each with exactly the declarations it holds (#18357).
 _HOMES = {
     "autobot_shared/ssot_config.py": ["AUTOBOT_OLLAMA_HOST"],
-    "autobot_shared/ssot_ollama_host.py": ["AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST"],
+    "autobot_shared/ssot_ollama_host.py": ["OLLAMA_HOST"],
 }
 
 

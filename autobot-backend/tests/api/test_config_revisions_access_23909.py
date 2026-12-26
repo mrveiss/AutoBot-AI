@@ -42,7 +42,7 @@ def _old_row() -> SimpleNamespace:
         after_config=held,
         changed_keys=[],
         source="api",
-        created_by="admin",
+        created_by="operator",
         created_at=None,
         updated_at=None,
     )

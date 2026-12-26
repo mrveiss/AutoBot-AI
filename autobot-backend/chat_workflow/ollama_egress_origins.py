@@ -7,7 +7,8 @@
 ``capped_llm_post`` sends the chat request under ``EGRESS_POLICY``, which admits only origins in
 :mod:`autobot_shared.egress_allowlist` and demands a public address of anything else. The chat endpoint is
 server-chosen, but is not always the SSOT ``ollama_url``: the config manager's ``backend.llm.ollama.endpoint``
-and ``gpu_endpoint`` and the SLM-discovered Ollama host reach it too. This provider lists those so chat keeps
+and ``gpu_endpoint``, its legacy ``local.providers`` endpoint and ``infrastructure.hosts.ollama`` (#18357), and the
+SLM-discovered Ollama host reach it too. This provider lists those so chat keeps
 working on a private-network deployment; the SSOT ``ollama_gpu_endpoint`` is a static origin there.
 
 The origins are a synchronous source (:func:`register_internal_origin_source`): they are read on every check and
@@ -21,11 +22,12 @@ returned, from whichever source answered (SLM, cache or the ``OLLAMA_URL`` env f
 from __future__ import annotations
 
 import threading
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from dependencies import provide_config_manager
 
 from .outbound_url import _normalize_outbound_url
@@ -43,15 +45,41 @@ def _request_origin(url: object) -> Optional[str]:
     return strict_origin(_normalize_outbound_url(url)) if isinstance(url, str) else None
 
 
+def _dialled_form(value: object, name: str, port: object = None) -> Optional[str]:
+    """What the request path dials for the ``config.yaml`` setting *name*: a bare host gets its scheme and port.
+
+    Nothing for a value carrying credentials: the request path drops them, and that origin is not trusted here.
+    """
+    if "@" in str(value):
+        return None
+    return configured_ollama_url(config, value, name, int(port) if str(port or "").isdigit() else None)
+
+
+def _dialled_config_urls(manager: Any) -> List[Optional[str]]:
+    """The addresses ``ModelConfigMixin._resolve_ollama_endpoint`` can choose from the loaded config (#18357)."""
+    legacy = "backend.llm.local.providers.ollama.endpoint"
+    hosts, ports = "infrastructure.hosts.ollama", "infrastructure.ports.ollama"
+    flat = "backend.llm.ollama.endpoint"
+    host = manager.get_nested_loaded(hosts)
+    return [
+        _dialled_form(manager.get_nested_loaded(flat), flat),
+        _dialled_form(manager.get_nested_loaded(legacy), legacy),
+        _dialled_form(host, hosts, manager.get_nested_loaded(ports)),
+        _dialled_form(host, hosts),  # the port variable wins over the one in config.yaml
+    ]
+
+
 def _config_origins() -> List[str]:
-    """Request-path origins of the config manager's ``endpoint`` and ``gpu_endpoint`` and the SSOT Ollama URLs.
+    """Request-path origins of the config manager's Ollama addresses and the SSOT Ollama URLs.
 
     The SSOT ``ollama_url`` is the request path's fallback endpoint and ``ollama_gpu_endpoint`` its GPU twin; both
     are rewritten on the way out like the config values, so their rewritten origin is what must be internal.
     """
     # loaded config only: this runs on every egress check, where a stale-cache reload would block (#23502)
-    ollama_cfg = provide_config_manager().get_nested_loaded("backend.llm.ollama", {}) or {}
+    manager = provide_config_manager()
+    ollama_cfg = manager.get_nested_loaded("backend.llm.ollama", {}) or {}
     urls = (
+        *_dialled_config_urls(manager),
         ollama_cfg.get("endpoint"),
         ollama_cfg.get("gpu_endpoint"),
         config.ollama_url,
