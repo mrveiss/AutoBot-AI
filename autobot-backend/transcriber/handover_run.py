@@ -209,11 +209,12 @@ def _unlink_audio(filepath: str, arriving: bool = False) -> str | None:
 async def _remove_listed(db: Database, recording_id: int, filepath: str) -> None:
     """One listed file: removed, or kept and put back. A file a recording names is never removed."""
     name = os.path.basename(filepath)
+    # Read first: a fetch names its file before it stops being listed as arriving, so one that ends now is seen below.
+    arriving = await db.file_is_arriving(filepath)
     if await db.names_file(filepath):
         logger.warning("The audio %s of deleted recording %s is kept: a recording names it", name, recording_id)
         await db.put_back_file(filepath)
         return
-    arriving = await db.file_is_arriving(filepath)
     if arriving and await db.get_recording(recording_id) is not None:
         await db.put_back_file(filepath)  # its fetch may be moving it in now
         return

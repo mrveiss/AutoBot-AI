@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """#23731: who a knowledge base add is made as, and a handover whose automatic project is deleted meanwhile."""
 
+import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -36,6 +38,35 @@ async def test_the_run_takes_the_role_the_account_holds_now(monkeypatch, now):
     note = {"by": {"user_id": "u1", "org_id": "o1", "role": "admin"}}  # what was stored is not believed
     principal = await handover_run._principal_for_run({"id": 1, "user_id": "u1"}, note)
     assert principal == {"user_id": "u1", "org_id": "o1", "role": None if failing else now}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "account, role",
+    [
+        ({"is_platform_admin": True}, "admin"),
+        ({}, "user"),
+        ({"is_platform_admin": True, "is_active": False}, None),
+        ({"is_platform_admin": True, "deleted_at": "2026-01-01"}, None),
+        (None, None),
+    ],
+)
+async def test_the_role_is_read_from_the_account_itself(monkeypatch, account, role):
+    from services.workflow_automation import command_step
+
+    @asynccontextmanager
+    async def session():
+        yield object()
+
+    held = {"is_active": True, "deleted_at": None, "is_platform_admin": False}
+    user = None if account is None else SimpleNamespace(**{**held, **account})
+    get_user = AsyncMock(return_value=user)
+    monkeypatch.setattr(command_step, "db_session_context", session)
+    monkeypatch.setattr(command_step.UserService, "get_user", get_user)
+    user_id = uuid.uuid4()
+    principal = await handover_run._principal_for_run({"id": 1, "user_id": str(user_id)}, {})
+    assert principal["role"] == role
+    get_user.assert_awaited_once_with(user_id)
 
 
 @pytest.mark.asyncio

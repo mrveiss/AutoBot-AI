@@ -198,3 +198,28 @@ async def test_a_moved_store_lists_its_files_in_the_new_place(tmp_path):
     await db.connect()
     assert await db.files_to_remove() == [(7, str(new / "uploads" / "a.wav"))]
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_fetch_that_ends_between_the_two_checks_keeps_its_file(store):
+    link, path = store.uploads / f"{'c' * 32}.link", store.uploads / f"{'c' * 32}.mp3"
+    recording_id = await store.db.create_recording(store.project_id, "a", str(link), "u1")
+    await store.db.note_arriving_file(recording_id, str(path))
+    _write(path)  # moved in; the row does not name it yet
+    checks = []
+
+    def then_the_fetch_ends(check):
+        async def checked(filepath):
+            answer = await check(filepath)
+            checks.append(answer)
+            if len(checks) == 1:
+                await store.db.update_recording_fields(recording_id, filepath=str(path))
+                await store.db.forget_removed_file(str(path))
+            return answer
+
+        return checked
+
+    names, arriving = then_the_fetch_ends(store.db.names_file), then_the_fetch_ends(store.db.file_is_arriving)
+    with patch.object(store.db, "names_file", names), patch.object(store.db, "file_is_arriving", arriving):
+        await handover_run.remove_audio(store.db, [])
+    assert len(checks) == 2 and path.exists()
