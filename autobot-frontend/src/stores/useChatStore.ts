@@ -5,6 +5,7 @@ import { defineStore } from 'pinia'
 import { generateChatId, generateMessageId } from '@/utils/ChatIdGenerator.js'
 import { createLogger } from '@/utils/debugUtils'
 import { visibleMessages } from '@/utils/internalMessage'
+import { keepContextSummary } from '@/utils/contextSummary'
 import type { ChatMessage } from '@/types/api'
 import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
@@ -280,15 +281,14 @@ export const useChatStore = defineStore('chat', () => {
   /**
    * #14820: replace a session's contents with the server's version.
    *
-   * Used on initial load and after a resync directive, when the local view is
-   * known to be untrustworthy. Pending messages are dropped deliberately —
-   * after a resync we cannot know whether they landed, and the server snapshot
-   * is the authority.
+   * Used on initial load and after a resync directive, when the local view is known to be untrustworthy.
+   * Pending messages are dropped deliberately — after a resync we cannot know whether they landed, and the
+   * server snapshot is the authority.
    */
   function applyServerSnapshot(sessionId: string, messages: ChatMessage[]): void {
     const session = sessions.value.find(s => s.id === sessionId)
     if (!session) return
-    session.messages = [...messages]
+    session.messages = keepContextSummary(session.messages, [...messages])
     session.updatedAt = new Date()
     // The snapshot is authoritative, so nothing can still be awaiting an answer
     // against it. A pending message that appears in the snapshot has landed —

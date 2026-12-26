@@ -14,6 +14,7 @@ graph (chat_workflow/graph.py).
 
 import asyncio
 import json
+from contextlib import nullcontext
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -846,7 +847,7 @@ async def mcp_crawl_site(
         )
         connector = WebCrawlerConnector(cfg)
         tally = new_tally("mcp_crawl")
-        with caller_write_scope_for(writer_for(current_user)):  # #18122: ingested pages are the caller's own
+        with caller_write_scope_for(writer_for(current_user)) if ingest else nullcontext():  # #18122
             results = await connector.crawl(
                 seed_urls=seed_urls,
                 max_depth=max_depth,

@@ -230,3 +230,22 @@ def test_the_write_path_still_runs_through_the_redaction_chokepoint():
 
     assert "self.store_fact(" in inspect.getsource(DocumentsMixin._add_document_internal)
     assert "sanitize_fact_content(" in inspect.getsource(FactsMixin.store_fact)
+
+
+class SplittingKnowledgeBase(StrictKnowledgeBase):
+    """Stores each document as two chunks."""
+
+    async def add_document(self, content, metadata=None, doc_id=None):
+        answer = await super().add_document(content, metadata, doc_id)
+        return {**answer, "fact_ids": [answer["fact_id"], answer["fact_id"] + ":chunk:1"]}
+
+
+@pytest.mark.asyncio
+async def test_every_chunk_of_a_long_segment_joins_the_collection():
+    kb = SplittingKnowledgeBase()
+
+    result = await _push(kb)
+
+    expected = ["fact-1", "fact-1:chunk:1", "fact-2", "fact-2:chunk:1"]
+    assert kb.collection_calls == [("col-1", expected)]
+    assert result["collection"]["added"] == 4 and result["indexed"] == 2

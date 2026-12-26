@@ -126,12 +126,14 @@ SENTINEL = "-".join(["sk", "live", "sentinel", "18207"])
 @pytest.fixture
 def live_config(monkeypatch, tmp_path):
     """The real ConfigService over a temp config.yaml whose LLM config holds a planted credential."""
+    import services.config_merge as config_merge_module
     import services.config_service as config_service_module
     from services.config_service import ConfigService
 
     llm = {"cloud": {"provider": "openai", "api_key": SENTINEL}}
     manager = FileBackedConfigManager(tmp_path / "config.yaml", llm_config=llm)
     monkeypatch.setattr(config_service_module, "config_manager", manager)
+    monkeypatch.setattr(config_merge_module, "config_manager", manager)  # the merge reads the same temp file
     monkeypatch.setattr(
         settings_config, "ConfigRevisionService", MagicMock(return_value=MagicMock(create_revision=AsyncMock()))
     )
@@ -166,6 +168,9 @@ class TestSettingsReadsRedactTheLlmSubtree18207:
 
 class TestAPlaceholderRoundTripKeepsTheStoredCredential18207:
     def test_get_then_unchanged_post_leaves_the_api_key_identical(self, live_config):
+        live_config.base_config_file.write_text(  # the copy the file already holds
+            json.dumps({"backend": {"llm": live_config.llm_config}}), encoding="utf-8"
+        )
         client = _client()
         body = client.get("/api/settings/").json()
         assert body["backend"]["llm"]["cloud"]["api_key"] == REDACTED_PLACEHOLDER

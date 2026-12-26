@@ -16,7 +16,7 @@
       </option>
     </select>
 
-    <div v-if="errorKey" class="text-error" role="alert">{{ $t(errorKey) }}</div>
+    <div v-if="errorKey" class="text-autobot-error" role="alert">{{ $t(errorKey) }}</div>
     <p class="sr-only" role="status" aria-live="polite" data-test="restore-status">{{ statusMessage }}</p>
     <div v-if="reloadFailed" class="flex items-center gap-3">
       <p class="text-autobot-text-secondary m-0" data-test="restore-reload-failed">{{ statusMessage }}</p>

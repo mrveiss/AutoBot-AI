@@ -61,7 +61,7 @@ class StoringFakeKB(FactsFakeKB):
             return self.rows.get(fact_id)
 
         async def by_hash(digest):
-            return [fact_id for fact_id, row in self.rows.items() if row["content_hash"] == digest]
+            return [(fact_id, row["metadata"]) for fact_id, row in self.rows.items() if row["content_hash"] == digest]
 
         async def by_unique_key(key):
             return [fact_id for fact_id, row in self.rows.items() if row["metadata"].get("unique_key") == key]
@@ -69,7 +69,7 @@ class StoringFakeKB(FactsFakeKB):
         with (
             patch.object(fact_store, "persist_fact", persist),
             patch.object(fact_store, "load_fact", load),
-            patch.object(fact_store, "fact_ids_for_content_hash", by_hash),
+            patch.object(fact_store, "facts_for_content_hash", by_hash),
             patch.object(fact_store, "fact_ids_for_unique_key", by_unique_key),
             patch("knowledge.facts.index_ownership", AsyncMock()),
         ):

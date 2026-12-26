@@ -940,7 +940,7 @@ class NPUPerformanceMeasurement:
         if not npu_connected:
             return [
                 "CRITICAL: NPU Worker not accessible"
-                " - verify VM2 (10.0.0.3) is running"
+                " - verify that its host is running"
                 " and NPU Worker service is started"
             ]
         if not npu_available:

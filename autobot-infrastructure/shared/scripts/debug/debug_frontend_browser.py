@@ -5,12 +5,14 @@
 # Author: mrveiss
 """
 Frontend debugging script to run on Browser VM (visual mode with DevTools)
-Analyzes the blank page issue on http://10.0.0.2:5173
+Analyzes the blank page issue at the frontend's configured address
 
 Issue: #148 - Refactored to use shared frontend_analysis_lib
 """
 
-from frontend_analysis_lib import FrontendDebugger
+from frontend_analysis_lib import FrontendDebugger  # puts the repository root on sys.path
+
+from autobot_shared.ssot_config import config
 
 
 def analyze_frontend_issue():
@@ -27,7 +29,7 @@ def analyze_frontend_issue():
 
     # Run analysis with manual inspection time
     result = debugger.analyze_page(
-        url="http://10.0.0.2:5173",
+        url=config.frontend_url,
         timeout=15000,
         wait_after_load=3,
         screenshot_path="/tmp/frontend_debug_screenshot.png",

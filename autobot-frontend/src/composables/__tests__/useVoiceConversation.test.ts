@@ -105,6 +105,10 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { _sanitizeForSpeech, _getMicContextError } from '../useVoiceConversation'
 import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
+
+// The app's i18n starts with no messages (#12342); initI18n() loads them before mount.
+i18n.global.setLocaleMessage('en', en as never)
 
 // Same singleton instances the module-scope watch() calls in
 // useVoiceConversation.ts observe.

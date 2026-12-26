@@ -36,6 +36,7 @@ import json
 from collections import Counter, defaultdict
 from typing import Any, Dict
 
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -161,18 +162,22 @@ class FactProjectionMixin:
     async def _answers_write(self, fact_id: str, existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
         """Whether the stored fact may answer the write of *new* as a duplicate (#18122).
 
-        A write in a person's write scope: only a fact that person may read, with no admin bypass. Any other
-        write is a system write, whatever owner its metadata names (that can be request text): only a shared
-        fact -- or, when the new fact would not be shared either, one nobody owns or scopes.
+        A write in a person's write scope: only a fact that person may read, with no admin bypass -- except
+        that an admin's writes carry no owner, so an unshared one is also answered by a fact nobody owns. Any
+        other write is a system write: a shared fact; one with the owner and visibility it would write itself
+        (a repeated sync or compile); or, when it would not be shared either, one nobody owns or scopes.
         """
         # Lazy: search_filters pulls the web stack in.
         from knowledge.search_filters import filter_for_user_id, filter_non_private_results, is_non_private
 
         caller = current_caller_write()
         hit = [{"id": fact_id, "metadata": existing}]
+        unshared_and_unowned = is_unowned(existing) and not is_non_private(new)
         if caller and caller.user_id:
+            if unshared_and_unowned and is_admin_role(caller.role):
+                return True
             return bool(await filter_for_user_id(hit, self, caller.user_id, caller.org_id))
-        return bool(filter_non_private_results(hit)) or (is_unowned(existing) and not is_non_private(new))
+        return _same_reach(existing, new) or bool(filter_non_private_results(hit)) or unshared_and_unowned
 
     async def _near_duplicate_answers(self, hit: Dict[str, Any], new: Dict[str, Any]) -> bool:
         """:meth:`_answers_write` for a vector hit: judged by the fact's record, else by the vector's metadata."""
@@ -236,11 +241,13 @@ class FactProjectionMixin:
                 await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
             )
             found = await self._first_answering([indexed] if indexed else [], metadata)
-            if found is None:
-                # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before
-                # answering "no", which would store the content twice.
-                found = await self._first_answering(await fact_store.fact_ids_for_content_hash(content_hash), metadata)
-            return None if found is None else found[0]
+            if found is not None:
+                return found[0]
+            # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before
+            # answering "no", which would store the content twice.
+            for fact_id, row_metadata in await fact_store.facts_for_content_hash(content_hash):
+                if await self._answers_write(fact_id, row_metadata, metadata):
+                    return fact_id
         except Exception as e:
             logger.debug("Error checking for existing fact: %s", e)
         return None
@@ -419,6 +426,13 @@ class FactProjectionMixin:
 #: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
 #: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
 _BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
+
+
+def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
+    """Whether both name one owner and one visibility, each stated, in one organisation (#18122)."""
+    if not (new.get("owner_id") and new.get("visibility")):
+        return False
+    return all(existing.get(key) == new.get(key) for key in ("owner_id", "visibility", "organization_id"))
 
 
 def _provenance_label(metadata: Dict[str, Any]) -> str:

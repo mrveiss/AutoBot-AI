@@ -32,6 +32,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_egress import switch_refusal
 from llm_shared.types import LLMType
 from services.llm_usage_recording import recorded_stream, spend_attribution
 
@@ -96,14 +97,16 @@ async def _resolve_provider(model_spec: str, llm_request):
 
     provider_name, _ = _parse_provider_model(model_spec)
     try:
-        provider = await get_provider_registry().get_provider_for_request(
+        registry = get_provider_registry()
+        provider = await registry.get_provider_for_request(
             provider_name=provider_name or None,
             request=llm_request,
         )
     except AllCredentialsNeedReauthError as exc:
         return None, _sse({"model": model_spec, "error": str(exc), "done": True})
     if provider is None:
-        error = f"No provider available for {model_spec!r}"
+        refusal = await switch_refusal(registry, provider_name or None, model_name=llm_request.model_name)
+        error = refusal or f"No provider available for {model_spec!r}"
         return None, _sse({"model": model_spec, "error": error, "done": True})
     return provider, None
 

@@ -108,7 +108,6 @@ _PINNED: dict[str, tuple[str, ...]] = {
     ),
     "autobot-infrastructure/shared/scripts/lib/ssot-config.sh": (r"AUTOBOT_BROWSER_SERVICE_PORT:=(\d+)\}",),
     "autobot-infrastructure/shared/config/complete.yaml": (r"^    browser_service: (\d+)$",),
-    "autobot-infrastructure/shared/config/ufw-defaults.sh": (r"ufw allow (\d+)/tcp comment 'Browser Worker'",),
     "autobot-infrastructure/shared/scripts/infrastructure/browser-playwright.service": (
         r'Environment="PLAYWRIGHT_PORT=(\d+)"',
     ),

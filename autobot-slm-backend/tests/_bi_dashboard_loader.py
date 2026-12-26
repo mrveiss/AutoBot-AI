@@ -46,6 +46,7 @@ _SLM_ROOT = project_root() / "autobot-slm-backend"
 
 class _NC:
     REDIS_VM_IP = "127.0.0.1"
+    REDIS_PORT = 6390  # not the real default, so a test can tell this value from a restated one
 
 
 class StubCostModel:
@@ -152,17 +153,20 @@ def load_business_intelligence_dashboard(stub_psutil: bool = False) -> types.Mod
     pre_bootstrap = {key: sys.modules.get(key) for key in _TOUCHED_KEYS}
     if stub_psutil:  # restore or remove the fake too; a real psutil the unstubbed path imports stays loaded
         pre_bootstrap["psutil"] = sys.modules.get("psutil")
-    _stub_third_party(stub_psutil)
-    _stub_autobot_shared()
-    path = _SLM_ROOT / "monitoring" / "business_intelligence_dashboard.py"
-    spec = importlib.util.spec_from_file_location("business_intelligence_dashboard", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["business_intelligence_dashboard"] = module
-    spec.loader.exec_module(module)
-    # #11794: restore the pre-bootstrap state of every touched key (see above).
-    for key, previous in pre_bootstrap.items():
-        if previous is None:
-            sys.modules.pop(key, None)
-        else:
-            sys.modules[key] = previous
-    return module
+    try:
+        _stub_third_party(stub_psutil)
+        _stub_autobot_shared()
+        path = _SLM_ROOT / "monitoring" / "business_intelligence_dashboard.py"
+        spec = importlib.util.spec_from_file_location("business_intelligence_dashboard", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["business_intelligence_dashboard"] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        # #11794: restore the pre-bootstrap state of every touched key (see above). Also when the load fails:
+        # stubs left behind would break every later-collected file and hide the one that is at fault.
+        for key, previous in pre_bootstrap.items():
+            if previous is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = previous

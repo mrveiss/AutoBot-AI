@@ -401,11 +401,11 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.observability", _llm_root / "observability" / "__init__.py")
     # #15026: header -> headroom-window mapping, imported at module level by base_provider.
     _real_load_and_bind("llm_shared.rate_limit_headers", _llm_root / "rate_limit_headers.py")
-    # #11541/#23031/#23834: imported at module level by base_provider; the stub's empty __path__
-    # cannot resolve them, and a miss fails its whole load.
-    for _base_dep in ("token_budget", "notify_delivery", "answer_identity"):
+    # #11541/#23031/#23834/#22652: base_provider, what it and the providers import at module level, and the
+    # map of run-built providers; the stub's empty __path__ cannot resolve them, and a miss fails a whole load.
+    _base_deps = ("token_budget", "notify_delivery", "answer_identity", "run_scoped_client")
+    for _base_dep in (*_base_deps, "base_provider", "ephemeral_providers"):
         _real_load_and_bind(f"llm_shared.{_base_dep}", _llm_root / f"{_base_dep}.py")
-    _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")
     # #11796: concrete provider modules + profiler — their test modules

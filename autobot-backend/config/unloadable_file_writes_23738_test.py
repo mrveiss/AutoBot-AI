@@ -61,7 +61,7 @@ _YAML_WRITERS = {
     "save_full_config": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}),
     "save_full_config-replace": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}, merge=False),
     "update_backend_settings": lambda manager: _Service.update_backend_settings({"timeout": 5}),
-    "update_redis_config": lambda manager: _Service.update_redis_config({"type": "redis"}),
+    "update_redis_config": lambda manager: _Service.update_redis_config({"type": "local"}),
 }
 _JSON_WRITERS = {
     "save_settings": _save_settings,
@@ -171,7 +171,7 @@ _AFTER_A_FAILED_LOAD = {
         "new",
     ),
     "update_backend_settings": (_YAML_WRITERS["update_backend_settings"], ("backend", "timeout"), 5),
-    "update_redis_config": (_YAML_WRITERS["update_redis_config"], ("task_transport", "type"), "redis"),
+    "update_redis_config": (_YAML_WRITERS["update_redis_config"], ("task_transport", "type"), "local"),
     "set_config_value_async": (
         lambda manager: asyncio.run(manager.set_config_value_async("main", "ui.theme", "new")),
         ("ui", "theme"),
@@ -510,7 +510,7 @@ def _rollback_route():
         service.return_value.get_revision = AsyncMock(return_value=None)
         service.return_value.rollback_to_revision = AsyncMock(side_effect=_refuse)
         asyncio.run(
-            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), current_user={}, session=None)
+            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), actor="admin", session=None)
         )
 
 

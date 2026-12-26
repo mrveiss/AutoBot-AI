@@ -7,12 +7,16 @@ import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
+import ExportMenu from '@/components/transcriber/ExportMenu.vue'
+import KbPushButton from '@/components/transcriber/KbPushButton.vue'
+import RerunDialog from '@/components/transcriber/RerunDialog.vue'
+import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
 import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
 import UnsavedTextDialog from '@/components/transcriber/UnsavedTextDialog.vue'
-import { isHttpError } from '@autobot/ui'
+import { BaseBadge, BaseButton, PageHeader, isHttpError } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -22,10 +26,13 @@ import {
 } from '@/composables/transcriber/useTranscriberApi'
 import type { PlaybackClock } from '@/composables/transcriber/segmentEditing'
 import { useMediaPlayback } from '@/composables/transcriber/useMediaPlayback'
+import { failureKey } from '@/composables/transcriber/failureReason'
+import { useDockHeight } from '@/composables/transcriber/useDockHeight'
 import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useUnsavedGuard } from '@/composables/transcriber/useUnsavedGuard'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 import { createLogger } from '@/utils/debugUtils'
+import { formatDuration } from '@/utils/formatHelpers'
 
 const logger = createLogger('TranscriptView')
 
@@ -116,7 +123,12 @@ const isInProgress = computed(
 const isRunningAgain = computed(() => isInProgress.value && !!recording.value?.has_transcript)
 const isFailed = computed(() => status.value === 'error')
 const isComplete = computed(() => status.value === 'complete')
+const statusVariant = computed(() => (isComplete.value ? 'success' : isFailed.value ? 'error' : 'warning'))
+const failureText = computed(() => t(failureKey(recording.value ?? {})))
+const rerunTarget = ref<Recording | null>(null)
 const { mediaUrl, refused: playbackRefused, renew } = useMediaPlayback(recordingId)
+const dock = ref<HTMLElement | null>(null)
+const dockHeight = useDockHeight(dock)
 
 // One retry per failure: renew the ticket, then load again. A second failure shows the message.
 let retriedAt = 0
@@ -148,6 +160,15 @@ async function onRestored() {
   readingRestored.value = false
 }
 
+// After a push: the recording may no longer carry the failure of its background run (#23731).
+async function onPushed() {
+  try {
+    recording.value = await api.getRecording(recordingId.value)
+  } catch (err) {
+    logger.warn('Failed to read the recording after the push', err)
+  }
+}
+
 const endedRuns = ref(0)
 async function pollRun() {
   try {
@@ -164,7 +185,12 @@ async function pollRun() {
     logger.warn('Failed to ask how the run is going', err)
   }
 }
-useRunPolling(isInProgress, pollRun)
+// The progress stream reports changes; polling stands in while it delivers nothing.
+const streamLive = ref(false)
+watch(isInProgress, (running) => {
+  if (!running) streamLive.value = false
+})
+useRunPolling(computed(() => isInProgress.value && !streamLive.value), pollRun)
 
 async function load() {
   loading.value = true
@@ -205,24 +231,50 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="transcript-view">
+  <div class="transcript-view" :style="{ '--player-dock-height': `${dockHeight}px` }">
+    <PageHeader v-if="recording && !loading && !error" class="transcript-header">
+      <template #title>
+        <span class="transcript-title block whitespace-normal break-all">{{ recording.filename }}</span>
+      </template>
+      <template #breadcrumb>
+        <RouterLink
+          class="transcript-back text-sm underline"
+          :to="{ name: 'transcriber-project-detail', params: { projectId: String(recording.project_id) } }"
+        >
+          {{ t('transcriber.view.backToProject') }}
+        </RouterLink>
+      </template>
+      <template #subtitle>
+        <span class="flex flex-wrap items-center gap-2 whitespace-normal">
+          <BaseBadge :variant="statusVariant" size="sm">{{ t(`transcriber.project.status.${recording.status}`) }}</BaseBadge>
+          <span v-if="recording.duration" class="font-mono">{{ formatDuration(recording.duration, { style: 'clock' }) }}</span>
+          <span v-if="speakers.length">{{ t('transcriber.view.speakerCount', { count: speakers.length }) }}</span>
+        </span>
+      </template>
+    </PageHeader>
+
+    <ProcessingProgress
+      v-if="isInProgress"
+      :key="recordingId"
+      :recording-id="recordingId"
+      class="justify-center"
+      @changed="pollRun"
+      @live="streamLive = $event"
+    />
+
     <div v-if="loading" class="transcript-state">{{ t('transcriber.view.loading') }}</div>
 
     <div v-else-if="error" class="transcript-state transcript-error">{{ error }}</div>
 
     <div v-else-if="isInProgress && !isRunningAgain" class="transcript-state transcript-progress">
-      <span class="transcript-spinner" aria-hidden="true" />
       <p>{{ t('transcriber.view.inProgress') }}</p>
     </div>
 
     <div v-else-if="isFailed && !recording?.has_transcript" class="transcript-state transcript-error">
-      <p>
-        {{
-          recording?.failure_reason
-            ? t('transcriber.view.failedWithReason', { reason: recording.failure_reason })
-            : t('transcriber.view.failed')
-        }}
-      </p>
+      <p>{{ failureText }}</p>
+      <BaseButton class="transcript-rerun" variant="outline" size="sm" @click="rerunTarget = recording">
+        {{ t('transcriber.rerun.action') }}
+      </BaseButton>
     </div>
 
     <template v-else-if="isComplete || recording?.has_transcript">
@@ -238,27 +290,38 @@ onMounted(load)
         />
       </fieldset>
       <RecordingNotices v-if="recording" :recording="recording" />
+      <div v-if="recording && segments.length && !isRunningAgain" class="transcript-actions flex flex-wrap items-start gap-3">
+        <KbPushButton
+          :key="recordingId"
+          :recording-id="recordingId"
+          :add-failed="recording.failure_stage === 'KnowledgeBase'"
+          :failure-reason="recording.failure_reason"
+          @pushed="onPushed"
+        />
+        <ExportMenu :recording-id="recordingId" :filename="recording.filename" />
+      </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
-      <VideoPlayer
-        v-if="mediaUrl && recording?.has_video"
-        ref="player"
-        class="transcript-player"
-        :video-url="mediaUrl"
-        @failed="onPlayerFailed"
-        @seek="onPlaybackProgress"
-      />
-      <WaveformPlayer
-        v-else-if="mediaUrl"
-        ref="player"
-        class="transcript-player"
-        :audio-url="mediaUrl"
-        @failed="onPlayerFailed"
-        :peaks="waveformPeaks"
-        @seek="onPlaybackProgress"
-      />
+      <!-- Stays at the top while the transcript scrolls under it (#23668). -->
+      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-2">
+        <VideoPlayer
+          v-if="recording?.has_video"
+          ref="player"
+          :video-url="mediaUrl"
+          @failed="onPlayerFailed"
+          @seek="onPlaybackProgress"
+        />
+        <WaveformPlayer
+          v-else
+          ref="player"
+          :audio-url="mediaUrl"
+          @failed="onPlayerFailed"
+          :peaks="waveformPeaks"
+          @seek="onPlaybackProgress"
+        />
+      </div>
       <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
       <fieldset v-if="recording && speakers.length" class="transcript-controls m-0 min-w-0 border-0 p-0" :disabled="isLocked">
-        <SpeakersPanel :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
+        <SpeakersPanel class="rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4" :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
         <SpeakerSuggestions
           :recording-id="recordingId"
           :speakers="speakers"
@@ -267,11 +330,12 @@ onMounted(load)
           @seek="onSegmentSeek"
         />
       </fieldset>
-      <button v-if="segments.length && !showAi" type="button" class="btn btn-sm" @click="showAi = true">
+      <BaseButton v-if="segments.length && !showAi" class="ai-open self-start" variant="outline" size="sm" @click="showAi = true">
         {{ t('transcriber.ai.title') }}
-      </button>
+      </BaseButton>
       <AiAnalysisPanel
         v-if="showAi"
+        class="rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4"
         :recording-id="recordingId"
         :filename="recording?.filename ?? ''"
         :segments="segments"
@@ -280,7 +344,7 @@ onMounted(load)
         @close="showAi = false"
         @seek="onSegmentSeek"
       />
-      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2">
+      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-40 [&>*]:rounded [&>*]:border [&>*]:border-autobot-border [&>*]:bg-autobot-bg-input [&>*]:p-2">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
         <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
           <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
@@ -291,6 +355,7 @@ onMounted(load)
       <p v-if="refreshError" class="transcript-error" role="alert">{{ t('transcriber.correct.refreshFailed') }}</p>
       <SegmentTable
         ref="table"
+        class="rounded-lg border border-autobot-border bg-autobot-bg-elevated"
         :segments="filtered"
         :order="segmentOrder"
         :speakers="speakers"
@@ -298,6 +363,7 @@ onMounted(load)
         :locked="isLocked"
         @seek="onSegmentSeek"
         @saved="onTextSaved"
+        @renamed="refresh"
         @outdated="refresh"
         @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
         @split="(id, position, text) => correct(() => api.splitSegment(id, position, text))"
@@ -306,6 +372,7 @@ onMounted(load)
       <div v-if="segments.length && !filtered.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
       <div v-if="!segments.length" class="transcript-state">{{ t('transcriber.view.noSegments') }}</div>
     </template>
+    <RerunDialog :recording="rerunTarget" @close="rerunTarget = null" @queued="load" />
     <UnsavedTextDialog :texts="asking" @answer="answer" />
   </div>
 </template>
@@ -316,10 +383,7 @@ onMounted(load)
   flex-direction: column;
   gap: 1rem;
   padding: 1rem;
-}
-
-.transcript-player {
-  margin-bottom: 0.5rem;
+  min-width: 0;
 }
 
 .transcript-state {
@@ -336,18 +400,8 @@ onMounted(load)
   color: var(--color-danger);
 }
 
-.transcript-spinner {
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 2px solid var(--color-primary-light);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: transcript-spin 0.8s linear infinite;
-}
-
-@keyframes transcript-spin {
-  to {
-    transform: rotate(360deg);
-  }
+/* Tabbing backwards scrolls a row into view: it stops below the player, not under it. */
+.transcript-view :deep(:is(.segment-table, .speakers-panel, .speaker-suggestions, .ai-panel) *) {
+  scroll-margin-top: calc(var(--player-dock-height, 0px) + 0.5rem);
 }
 </style>

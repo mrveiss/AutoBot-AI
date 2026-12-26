@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
-import { BaseModal } from '@autobot/ui'
+import { BaseButton, BaseModal } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 
 /** Asks before typed text is dropped, and shows it so that it can be copied. */
@@ -29,10 +29,10 @@ const { t } = useI18n()
       :aria-label="t('transcriber.correct.text')"
     />
     <template #actions>
-      <button type="button" class="btn unsaved-keep" @click="emit('answer', false)">{{ t('transcriber.unsaved.keep') }}</button>
-      <button type="button" class="btn btn-danger unsaved-discard" @click="emit('answer', true)">
+      <BaseButton variant="outline" class="unsaved-keep" @click="emit('answer', false)">{{ t('transcriber.unsaved.keep') }}</BaseButton>
+      <BaseButton variant="error" class="unsaved-discard" @click="emit('answer', true)">
         {{ t('transcriber.unsaved.discard') }}
-      </button>
+      </BaseButton>
     </template>
   </BaseModal>
 </template>

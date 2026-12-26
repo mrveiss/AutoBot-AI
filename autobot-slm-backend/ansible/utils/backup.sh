@@ -73,7 +73,7 @@ backup_redis() {
     log "INFO" "🗄️ Backing up Redis database..."
 
     # Create Redis backup using BGSAVE
-    if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 BGSAVE"; then
+    if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} BGSAVE"; then
         # Wait for backup to complete
         sleep 10
 
@@ -102,14 +102,14 @@ backup_redis() {
 
         # Export individual databases
         for db in {0..9} 15; do
-            if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 -n $db --rdb /tmp/redis-db-$db.rdb" >/dev/null 2>&1; then
+            if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} -n $db --rdb /tmp/redis-db-$db.rdb" >/dev/null 2>&1; then
                 scp "autobot@$DATABASE_HOST:/tmp/redis-db-$db.rdb" "$backup_dir/" 2>/dev/null || true
                 ssh "autobot@$DATABASE_HOST" "rm -f /tmp/redis-db-$db.rdb" 2>/dev/null || true
             fi
         done
 
         # Get Redis info
-        ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p 6379 info" > "$backup_dir/redis-info.txt"
+        ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} info" > "$backup_dir/redis-info.txt"
 
         return 0
     else

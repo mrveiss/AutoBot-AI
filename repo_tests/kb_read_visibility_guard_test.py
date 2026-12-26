@@ -108,6 +108,7 @@ FILTER_HELPERS = frozenset(
         "build_chromadb_permission_filter",
         "check_access",
         "can_read_fact",
+        "can_read_fact_as_person",  # can_read_fact without the admin bypass: a strict subset of it (#16654)
         "can_write_fact",  # owner-or-admin: a strict subset of who can_read_fact allows (#18184)
         "filter_accessible_facts",
         "get_all_accessible_facts",
@@ -119,8 +120,7 @@ FILTER_HELPERS = frozenset(
         "filter_for_caller",
         "filter_for_user_id",
         "visible_to_caller",  # api/knowledge_mcp_reads.py: one of the two above, by how the caller signed in
-        # #19280: api/knowledge_search.py's permission filter plus the shared stale filter, in that order
-        # (filter_search_results_by_permission, then drop_stale) -- the same filter, not a second one.
+        # #19280: api/knowledge_search.py: filter_search_results_by_permission, then drop_stale -- no second filter.
         "_readable_fresh",
     }
 )

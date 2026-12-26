@@ -79,6 +79,21 @@ def _tail(turn: list[dict]) -> str:
     return " ".join(words[-env("AUTOBOT_TRANSCRIBER_NAME_TAIL_WORDS") :])
 
 
+def _tail_segments(turn: list[dict]):
+    """The segments the tail words of *turn* come from, the last one first."""
+    left = env("AUTOBOT_TRANSCRIBER_NAME_TAIL_WORDS")
+    for segment in reversed(turn):
+        if left <= 0:
+            return
+        yield segment
+        left -= len(segment["text"].split())
+
+
+def _holding(turn: list[dict], person: dict, rules: dict) -> dict:
+    """The segment to show for *person*: the latest in the tail that says a part of the name."""
+    return next((s for s in _tail_segments(turn) if names_said(s["text"], [person], rules)), turn[-1])
+
+
 def collect_evidence(segments: list[dict], people: list[dict], language: str | None) -> dict:
     """``{speaker_id: {person_id: [the turn pairs]}}`` over the whole recording."""
     rules = rules_for(language)
@@ -86,7 +101,7 @@ def collect_evidence(segments: list[dict], people: list[dict], language: str | N
     turns = _turns(segments)
     for before, after in zip(turns, turns[1:]):
         for person in names_said(_tail(before), people, rules):
-            said, starts = before[-1], after[0]
+            said, starts = _holding(before, person, rules), after[0]
             evidence[starts["speaker_id"]][person["id"]].append(
                 {
                     "segment_id": said["id"],
@@ -107,18 +122,37 @@ def _share(evidence: dict, speaker_id: int, person_id: int) -> float:
     return mine / (about_speaker + elsewhere)
 
 
+def _taken_elsewhere(speakers: list[dict], people: list[dict]) -> dict:
+    """``{person_id: {speaker_id}}`` for people already linked to, or written as the name of, a speaker."""
+    by_name = {p["name"]: p["id"] for p in people}
+    taken: dict = defaultdict(set)
+    for speaker in speakers:
+        for person_id in (speaker.get("project_speaker_id"), by_name.get(speaker["display_name"])):
+            if person_id:
+                taken[person_id].add(speaker["id"])
+    return taken
+
+
 def suggest(segments: list[dict], people: list[dict], speakers: list[dict], language: str | None) -> list[dict]:
-    """One suggestion at most per speaker the user has not named, with the turns behind it."""
+    """One suggestion at most per speaker the user has not named, with the turns behind it.
+
+    A person already linked to another speaker of the recording is not offered again.
+    """
     candidates = [p for p in people if not p["is_placeholder"]]
     evidence = collect_evidence(segments, candidates, language)
     unnamed = {s["id"] for s in speakers if s["display_name"] == s["label"]}
     names = {p["id"]: p["name"] for p in candidates}
+    taken = _taken_elsewhere(speakers, candidates)
     found = []
     for speaker_id in sorted(set(evidence) & unnamed):
         ranked = sorted(evidence[speaker_id], key=lambda p: len(evidence[speaker_id][p]), reverse=True)
         tied = len(ranked) > 1 and len(evidence[speaker_id][ranked[0]]) == len(evidence[speaker_id][ranked[1]])
         confidence = _share(evidence, speaker_id, ranked[0])
-        if tied or confidence < env("AUTOBOT_TRANSCRIBER_NAME_MIN_CONFIDENCE"):
+        if (
+            tied
+            or taken.get(ranked[0], set()) - {speaker_id}
+            or confidence < env("AUTOBOT_TRANSCRIBER_NAME_MIN_CONFIDENCE")
+        ):
             continue
         found.append(
             {
