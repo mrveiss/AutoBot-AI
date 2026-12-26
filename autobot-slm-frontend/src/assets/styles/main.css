@@ -205,7 +205,7 @@
   color: var(--text);
 }
 
-:root[data-theme='contrast'] select:not([data-slot], [class*='aui-']) {
+:root[data-theme='contrast'] select:not([data-slot]) {
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
@@ -251,9 +251,9 @@
 }
 
 /* Plain controls only: a shared kit control takes its colours from its own tokens (#14778). */
-:root[data-theme='dark'] select:not([data-slot], [class*='aui-']),
-:root[data-theme='dark'] input:not([data-slot], [class*='aui-']),
-:root[data-theme='dark'] textarea:not([data-slot], [class*='aui-']) {
+:root[data-theme='dark'] select:not([data-slot]),
+:root[data-theme='dark'] input:not([data-slot]),
+:root[data-theme='dark'] textarea:not([data-slot]) {
   background-color: var(--surface) !important;
   border-color: var(--border) !important;
   color: var(--text) !important;

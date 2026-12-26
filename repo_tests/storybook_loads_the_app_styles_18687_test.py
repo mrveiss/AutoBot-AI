@@ -33,6 +33,8 @@ _FRONTEND = Path("autobot-frontend")
 _MAIN = _FRONTEND / "src" / "main.ts"
 _PREVIEW = _FRONTEND / ".storybook" / "preview.ts"
 _MODULE = _FRONTEND / "src" / "assets" / "global-styles.ts"
+_SLM_MAIN = Path("autobot-slm-frontend") / "src" / "main.ts"
+_SLM_PREVIEW = Path("autobot-slm-frontend") / ".storybook" / "preview.ts"
 _IMPORT = re.compile(r"^\s*import\s+(?:[^'\"]*?\sfrom\s+)?['\"]([^'\"]+)['\"]", re.M)
 _SUFFIXES = ("", ".ts", ".js", ".mjs", ".vue", ".css", "/index.ts")
 
@@ -65,6 +67,20 @@ def test_main_ts_imports_no_stylesheet_directly() -> None:
     assert (
         not direct
     ), f"#18687: {direct} are imported by main.ts alone; add them to {_MODULE.name} so Storybook loads them too"
+
+
+def _stylesheets(entry: Path) -> list[str]:
+    """The stylesheets an entry file imports, as file names or package names, in order."""
+    sheets = [s for s in _imports(entry) if s.endswith(".css") or s in ("@autobot/ui/tokens", "@autobot/ui/adapter")]
+    return [s if s.startswith("@") else s.rsplit("/", 1)[-1] for s in sheets]
+
+
+def test_the_slm_storybook_loads_what_the_slm_app_loads() -> None:
+    """The SLM's own Storybook showed kit stories without any --aui-* value (#14778)."""
+    app = _stylesheets(_SLM_MAIN)
+    assert "@autobot/ui/adapter" in app, f"{_SLM_MAIN} no longer loads the kit's tokens here; read its new place"
+    assert _stylesheets(_SLM_PREVIEW) == app
+    assert "dataset.app = 'slm'" in (repo_root() / _SLM_PREVIEW).read_text(encoding="utf-8")
 
 
 def test_every_relative_import_in_the_storybook_preview_resolves() -> None:

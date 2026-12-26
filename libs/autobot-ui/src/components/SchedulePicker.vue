@@ -98,7 +98,7 @@ const fmtRun = createDateFormatter({
       <span :id="`${uid}-rep`" class="aui-sched__label">{{ t('schedule.repeats') }}</span>
       <div class="aui-seg" role="radiogroup" :aria-labelledby="`${uid}-rep`">
         <label v-for="r in REPEATS" :key="r" class="aui-seg__item" :class="{ 'is-on': rule?.repeat === r }">
-          <input class="aui-seg__input" type="radio" :name="`${uid}-repeat`" :value="r" :checked="rule?.repeat === r" :disabled="gated && r === 'once' && rule?.repeat !== 'once'" @change="choose(r)" />
+          <input data-slot="schedule-segment" class="aui-seg__input" type="radio" :name="`${uid}-repeat`" :value="r" :checked="rule?.repeat === r" :disabled="gated && r === 'once' && rule?.repeat !== 'once'" @change="choose(r)" />
           <span>{{ t(`schedule.repeat.${r}`) }}</span>
         </label>
       </div>
@@ -114,21 +114,21 @@ const fmtRun = createDateFormatter({
     <template v-if="minutes">
       <div class="aui-sched__row">
         <label :for="`${uid}-every`">{{ t('schedule.every') }}</label>
-        <select :id="`${uid}-every`" v-model.number="minutes.every" class="aui-field">
+        <select data-slot="schedule-field" :id="`${uid}-every`" v-model.number="minutes.every" class="aui-field">
           <option v-for="n in MINUTE_STEPS" :key="n" :value="n">{{ n }}</option>
         </select>
         <span>{{ t('schedule.minutesUnit') }}</span>
       </div>
       <div class="aui-sched__row">
-        <label class="aui-check"><input v-model="windowOn" type="checkbox" />{{ t('schedule.onlyBetween') }}</label>
+        <label class="aui-check"><input data-slot="schedule-choice" v-model="windowOn" type="checkbox" />{{ t('schedule.onlyBetween') }}</label>
         <template v-if="minutes.window">
           <label class="aui-sr-only" :for="`${uid}-from`">{{ t('schedule.windowFrom') }}</label>
-          <select :id="`${uid}-from`" class="aui-field" :value="hourOf('from')" @change="setHour('from', Number(($event.target as HTMLSelectElement).value))">
+          <select data-slot="schedule-field" :id="`${uid}-from`" class="aui-field" :value="hourOf('from')" @change="setHour('from', Number(($event.target as HTMLSelectElement).value))">
             <option v-for="h in HOURS" :key="h" :value="h">{{ joinTime(h, 0) }}</option>
           </select>
           <span>{{ t('schedule.and') }}</span>
           <label class="aui-sr-only" :for="`${uid}-to`">{{ t('schedule.windowTo') }}</label>
-          <select :id="`${uid}-to`" class="aui-field" :value="hourOf('to')" @change="setHour('to', Number(($event.target as HTMLSelectElement).value))">
+          <select data-slot="schedule-field" :id="`${uid}-to`" class="aui-field" :value="hourOf('to')" @change="setHour('to', Number(($event.target as HTMLSelectElement).value))">
             <option v-for="h in HOURS.slice(1).concat(24)" :key="h" :value="h">{{ joinTime(h % 24, 0) }}</option>
           </select>
         </template>
@@ -143,7 +143,7 @@ const fmtRun = createDateFormatter({
 
     <div v-if="hourly" class="aui-sched__row">
       <label :for="`${uid}-hmin`">{{ t('schedule.atMinute') }}</label>
-      <select :id="`${uid}-hmin`" v-model.number="hourly.minute" class="aui-field">
+      <select data-slot="schedule-field" :id="`${uid}-hmin`" v-model.number="hourly.minute" class="aui-field">
         <option v-for="m in 60" :key="m" :value="m - 1">{{ joinTime(0, m - 1).slice(3) }}</option>
       </select>
     </div>
@@ -151,7 +151,7 @@ const fmtRun = createDateFormatter({
     <div v-if="daily" class="aui-sched__row">
       <span class="aui-sched__label">{{ t('schedule.at') }}</span>
       <ScheduleTimeField v-model="daily.time" :id-prefix="`${uid}-d`" :hour-label="t('schedule.hour')" :minute-label="t('schedule.minute')" />
-      <label class="aui-check"><input v-model="daily.weekdaysOnly" type="checkbox" />{{ t('schedule.weekdaysOnly') }}</label>
+      <label class="aui-check"><input data-slot="schedule-choice" v-model="daily.weekdaysOnly" type="checkbox" />{{ t('schedule.weekdaysOnly') }}</label>
     </div>
 
     <template v-if="weekly">
@@ -171,25 +171,25 @@ const fmtRun = createDateFormatter({
         <span :id="`${uid}-mm`" class="aui-sched__label">{{ t('schedule.monthly.which') }}</span>
         <div class="aui-seg" role="radiogroup" :aria-labelledby="`${uid}-mm`">
           <label v-for="m in (['day', 'lastDay', 'nth'] as const)" :key="m" class="aui-seg__item" :class="{ 'is-on': monthlyMode === m }">
-            <input class="aui-seg__input" type="radio" :name="`${uid}-mmode`" :value="m" :checked="monthlyMode === m" :disabled="gated && m !== 'day' && monthlyMode !== m" @change="monthlyMode = m" />
+            <input data-slot="schedule-segment" class="aui-seg__input" type="radio" :name="`${uid}-mmode`" :value="m" :checked="monthlyMode === m" :disabled="gated && m !== 'day' && monthlyMode !== m" @change="monthlyMode = m" />
             <span>{{ t(`schedule.monthly.${m}`) }}</span>
           </label>
         </div>
       </div>
       <div v-if="onDay" class="aui-sched__row">
         <label :for="`${uid}-mday`">{{ t('schedule.monthly.onDay') }}</label>
-        <select :id="`${uid}-mday`" v-model.number="onDay.day" class="aui-field">
+        <select data-slot="schedule-field" :id="`${uid}-mday`" v-model.number="onDay.day" class="aui-field">
           <option v-for="d in DAYS_OF_MONTH" :key="d" :value="d" :disabled="gated && d > 28 && d !== onDay.day">{{ d }}</option>
         </select>
         <span v-if="onDay.day > 28" class="aui-sched__note">{{ t('schedule.shortMonths') }}</span>
       </div>
       <div v-if="onNth" class="aui-sched__row">
         <label :for="`${uid}-nth`">{{ t('schedule.monthly.onThe') }}</label>
-        <select :id="`${uid}-nth`" v-model.number="onNth.nth" class="aui-field">
+        <select data-slot="schedule-field" :id="`${uid}-nth`" v-model.number="onNth.nth" class="aui-field">
           <option v-for="n in NTHS" :key="n" :value="n">{{ t(`schedule.nth.${nthKey(n)}`) }}</option>
         </select>
         <label class="aui-sr-only" :for="`${uid}-nthday`">{{ t('schedule.weekday') }}</label>
-        <select :id="`${uid}-nthday`" v-model="onNth.weekday" class="aui-field">
+        <select data-slot="schedule-field" :id="`${uid}-nthday`" v-model="onNth.weekday" class="aui-field">
           <option v-for="d in WEEKDAYS" :key="d" :value="d">{{ dayName(d, 'long') }}</option>
         </select>
       </div>
@@ -201,14 +201,14 @@ const fmtRun = createDateFormatter({
 
     <div v-if="once" class="aui-sched__row">
       <label :for="`${uid}-date`">{{ t('schedule.date') }}</label>
-      <input :id="`${uid}-date`" v-model="once.date" type="date" class="aui-field" />
+      <input data-slot="schedule-field" :id="`${uid}-date`" v-model="once.date" type="date" class="aui-field" />
       <span class="aui-sched__label">{{ t('schedule.at') }}</span>
       <ScheduleTimeField v-model="once.time" :id-prefix="`${uid}-o`" :hour-label="t('schedule.hour')" :minute-label="t('schedule.minute')" />
     </div>
 
     <div class="aui-sched__row">
       <label :for="`${uid}-zone`">{{ t('schedule.timezone') }}</label>
-      <select :id="`${uid}-zone`" v-model="timezone" class="aui-field">
+      <select data-slot="schedule-field" :id="`${uid}-zone`" v-model="timezone" class="aui-field">
         <option v-for="z in zones" :key="z" :value="z">{{ z }}</option>
       </select>
       <span v-if="timezone === companyTimezone" class="aui-sched__note">{{ t('schedule.zone.usesCompany') }}</span>
@@ -233,11 +233,11 @@ const fmtRun = createDateFormatter({
         <p v-if="spec" class="aui-sched__row"><span class="aui-tag">{{ t(`schedule.saved.${spec.kind}`) }}</span></p>
         <template v-if="expert.editing.value">
           <label class="aui-sr-only" :for="`${uid}-cron`">{{ t('schedule.cronLabel') }}</label>
-          <input :id="`${uid}-cron`" class="aui-field aui-mono" type="text" autocomplete="off" spellcheck="false"
+          <input data-slot="schedule-field" :id="`${uid}-cron`" class="aui-field aui-mono" type="text" autocomplete="off" spellcheck="false"
             :value="expert.text.value" :aria-invalid="!!expert.error.value" @input="expert.onInput(($event.target as HTMLInputElement).value)" />
           <p class="aui-sched__note">{{ t('schedule.cronHint') }}</p>
         </template>
-        <input v-else class="aui-field aui-mono" type="text" readonly :value="savedText" :aria-label="t('schedule.savedAs')" />
+        <input v-else data-slot="schedule-field" class="aui-field aui-mono" type="text" readonly :value="savedText" :aria-label="t('schedule.savedAs')" />
         <p v-if="spec?.kind === 'once'" class="aui-sched__note">{{ t('schedule.savedNote.once') }}</p>
         <p v-if="error && expert.open.value" class="aui-sched__error" role="alert">{{ errorText }}</p>
         <button type="button" class="aui-link" @click="expert.editing.value ? expert.stopEditing() : expert.startEditing(spec?.kind === 'cron' ? spec.cron : '')">

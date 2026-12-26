@@ -129,6 +129,12 @@ describe('the admin console leaves the kit its own colours', () => {
     expect(paintsKitParts(":root[data-theme='dark'] table:not([data-slot]) thead {")).toEqual([])
   })
 
+  it.each(Object.entries(SOURCES))('%s marks its own fields and tables with data-slot', (_file, source) => {
+    const template = source.slice(source.indexOf('<template')).split('<style')[0]
+    const parts = template.match(/<(?:table|th|td|input|textarea|select)\b(?:"[^"]*"|[^>"])*>/g) ?? []
+    expect(parts.filter((part) => !part.includes('data-slot='))).toEqual([])
+  })
+
   it('no themed rule paints a table, a field or a list of the kit', () => {
     expect(paintsKitParts(slmMainCss())).toEqual([])
   })

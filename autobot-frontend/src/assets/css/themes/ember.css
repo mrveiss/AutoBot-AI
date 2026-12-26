@@ -273,6 +273,7 @@
   --text2: var(--text-secondary);
   --muted: var(--text-muted);
   --input-bg: var(--bg-input);
+  --input-border: var(--border-strong);
 
   --text-primary: var(--plum-cream);
   --text-secondary: #b3a596;

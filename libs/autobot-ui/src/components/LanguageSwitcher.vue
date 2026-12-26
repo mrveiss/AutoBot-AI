@@ -94,6 +94,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onOutside))
     <template v-if="variant === 'select'">
       <label :for="`${uid}-lang`" class="aui-lang__sr">{{ label }}</label>
       <select
+        data-slot="language-select"
         :id="`${uid}-lang`"
         class="aui-lang__select"
         :value="modelValue"

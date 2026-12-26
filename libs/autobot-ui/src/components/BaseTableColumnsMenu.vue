@@ -44,7 +44,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
     <ul class="aui-columns__list" role="group" :aria-label="label">
       <li v-for="item in items" :key="item.key">
         <label class="aui-columns__item">
-          <input type="checkbox" class="aui-columns__checkbox" :checked="item.shown" @change="emit('toggle', item.key)" />
+          <input type="checkbox" data-slot="columns-checkbox" class="aui-columns__checkbox" :checked="item.shown" @change="emit('toggle', item.key)" />
           {{ item.label }}
         </label>
       </li>
