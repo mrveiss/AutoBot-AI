@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import PartialSearch
 from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
@@ -102,6 +103,7 @@ class RAGMetrics:
     final_results_count: int = 0
     gpu_acceleration_used: bool = False
     hybrid_search_enabled: bool = False
+    degraded: bool = False  # a search leg failed; the results come from the others (#22373)
     # Retrieval strategy that produced this result: "rag" | "cag" | "kag" (#9018).
     strategy: str = "rag"
     # CAG-specific observability (0 for non-CAG strategies).
@@ -142,20 +144,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         min_score: float | None = None,
         mmr_lambda: float | None = None,
     ):
-        """Initialize RAG optimizer with search configuration. Issue #620.
-
-        Args:
-            rerank_weights: Blend weights forwarded to the cross-encoder scoring step.
-                None uses the shared RAGConfig.rerank_weights (#2034, #18141).
-            bm25_hybrid_enabled: Issue #10600 — route the hybrid keyword half
-                through BM25 Okapi instead of the substring TF scan.  None falls
-                back to model_config.RAG_BM25_HYBRID_ENABLED (default False).
-            min_score: Issue #10600 — default relevance floor applied by
-                advanced_search when the caller passes 0.0.  None falls back to
-                model_config.RAG_MIN_SCORE (default 0.0 = no floor).
-            mmr_lambda: Issue #10600 — MMR diversity trade-off applied after
-                reranking.  None falls back to rerank_weights.mmr_lambda.
-        """
+        """Initialize RAG optimizer with search configuration. Issue #620."""
         self.kb = None
         self.semantic_chunker = None
         self._rerank_weights: RerankWeights = rerank_weights if rerank_weights is not None else shared_rerank_weights()
@@ -813,11 +802,10 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             # Step 4: Apply context optimization and limit results
             optimized_results = self._optimize_result_count(final_results, max_results, context)
 
-            # #10703 / #10600: relevance floor — drop sub-threshold results.
-            # When the caller leaves min_score at 0.0, fall back to the
-            # config-driven default floor (self._default_min_score, itself 0.0
-            # by default so existing callers see no behaviour change).
+            # #10703 / #10600: relevance floor — drop sub-threshold results. A min_score
+            # left at 0.0 means the configured default (self._default_min_score, 0.0).
             effective_min_score = min_score if min_score > 0.0 else self._default_min_score
+            effective_min_score = 0.0 if metrics.degraded else effective_min_score  # keyword scores only (#22373)
             optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score)
 
             metrics.final_results_count = len(optimized_results)
@@ -828,7 +816,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
             # Cache write — store result before returning (Issue #1548)
             result = (optimized_results, metrics)
-            self._set_cached_result(cache_key, result)
+            if not metrics.degraded:
+                self._set_cached_result(cache_key, result)
             return result
 
         except SearchFailedError:
@@ -855,8 +844,9 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         retrieval_start = time.time()
 
         # Issue #619: Parallelize semantic search and facts retrieval
+        partial = PartialSearch()
         semantic_results, all_facts = await asyncio.gather(
-            self._perform_semantic_search(query, limit=self.max_results_per_stage),
+            partial.leg(self._perform_semantic_search(query, limit=self.max_results_per_stage)),
             self.kb.get_all_facts(),
         )
 
@@ -879,7 +869,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
             # Fan-out supplemental semantic searches in parallel
             expanded_semantic_lists = await asyncio.gather(
-                *[self._perform_semantic_search(eq, limit=self.max_results_per_stage) for eq in expanded_queries]
+                *[partial.leg(self._perform_semantic_search(q, self.max_results_per_stage)) for q in expanded_queries]
             )
             for eq, eq_semantic in zip(expanded_queries, expanded_semantic_lists):
                 eq_keyword = self._perform_keyword_search(eq, all_facts)
@@ -895,8 +885,9 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         metrics.retrieval_time = time.time() - retrieval_start
         metrics.documents_considered = len(hybrid_results)
         metrics.hybrid_search_enabled = True
+        metrics.degraded = partial.degraded
 
-        return hybrid_results
+        return partial.settle(hybrid_results)
 
     async def _diversify_and_rerank(
         self,

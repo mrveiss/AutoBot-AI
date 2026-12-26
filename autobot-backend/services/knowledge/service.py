@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import PartialSearch, settle, was_degraded, with_partial_note
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
@@ -145,14 +146,6 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         Runs the advanced RAG search, filters by score, formats context and
         citations, then logs timing.
 
-        Args:
-            query: User query string
-            top_k: Maximum results to request from RAG
-            score_threshold: Minimum relevance score to keep
-            categories: Optional category filter list
-            start_time: Monotonic start time for elapsed logging
-            principal: Who is asking, or SYSTEM_SCOPE (#16664)
-
         Returns:
             Tuple of (formatted_context_string, citation_list)
         """
@@ -162,9 +155,10 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         )
 
         # #18820: the serving predicate's final check -- RAG caches and fallbacks bypass the store.
-        filtered_results = self._filter_by_score(servable(results), score_threshold)
-        context_string = self.format_knowledge_context(filtered_results)
-        citations = self.format_citations(filtered_results)
+        degraded = was_degraded(results)  # #22373: keyword-only scores are not held to the semantic threshold
+        filtered_results = self._filter_by_score(servable(results), 0.0 if degraded else score_threshold)
+        context_string = with_partial_note(self.format_knowledge_context(filtered_results), degraded)
+        citations = settle(self.format_citations(filtered_results), degraded)
 
         logger.info(
             "Retrieved %d/%d facts (threshold: %s) in %.3fs",
@@ -611,19 +605,20 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         effective_categories = self._get_effective_categories(intent_result, query, categories, enable_smart_categories)
         search_query = self._get_search_query(query, enhanced_query)
 
-        # Perform retrieval from knowledge facts (autobot_memory)
-        context_string, citations = await self.retrieve_relevant_knowledge(
-            query=search_query,
-            top_k=top_k,
-            score_threshold=score_threshold,
-            categories=effective_categories,
-            principal=principal,
+        # Perform retrieval from knowledge facts (autobot_memory); the docs leg runs even when this fails
+        partial = PartialSearch()
+        context_string, citations = await partial.leg(
+            self.retrieve_relevant_knowledge(
+                search_query, top_k, score_threshold, effective_categories, principal=principal
+            ),
+            ("", []),
         )
 
         # Issue #1261, #10658: Search indexed documentation (autobot_docs) and
         # label each chunk as [Source N] continuing from KB source numbering so
         # citation indices are contiguous and the frontend can resolve them.
         doc_results = await self._retrieve_raw_doc_results(query, principal=principal)
+        partial.settle(doc_results)  # #22373: nothing from either leg is a failed search
         if doc_results:
             doc_block = self._label_doc_sources(doc_results, citations)
             context_string = doc_block + "\n\n" + context_string if context_string else doc_block
@@ -641,6 +636,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             )
         if should_block:
             return "", [], intent_result, enhanced_query
+        context_string = with_partial_note(context_string, partial.degraded or was_degraded(citations))
 
         logger.info(
             "[Conversation RAG] Completed in %.3fs - %d citations, " "enhanced=%s, categories=%s, docs=%s",
@@ -689,13 +685,11 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             score_threshold=doc_threshold,
         )
 
-        rag_context, rag_citations = await self.retrieve_relevant_knowledge(
-            query=query,
-            top_k=top_k,
-            score_threshold=score_threshold,
-            categories=categories,
-            principal=principal,
+        partial = PartialSearch()
+        rag_context, rag_citations = await partial.leg(
+            self.retrieve_relevant_knowledge(query, top_k, score_threshold, categories, principal=principal), ("", [])
         )
+        partial.settle(doc_results_list)
 
         combined_parts = []
         if doc_context:
@@ -713,7 +707,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         if should_block:
             return "", [], []
 
-        return combined_context, rag_citations, doc_results_list
+        return with_partial_note(combined_context, partial.degraded), rag_citations, doc_results_list
 
     async def get_knowledge_stats(self) -> Dict:
         """

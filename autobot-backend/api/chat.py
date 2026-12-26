@@ -68,6 +68,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
@@ -118,10 +119,6 @@ from utils.response_helpers import create_error_response
 async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
     """
     Wrapper dependency that validates chat ownership by mapping chat_id to session_id.
-
-    Args:
-        chat_id: Chat ID from URL path parameter
-        request: FastAPI request object
 
     Returns:
         Dict with authorization status and user data
@@ -851,7 +848,10 @@ async def process_chat_message(
         metadata["context_warning"] = _context_warning(overflow_status)
 
     # Issue #10548: RAG grounding -- structured citations by default; #16665: the author's readable facts only.
-    citations = await retrieve_citations(message, knowledge_base, author_id, session_id)
+    partial = PartialSearch()  # #22373: the reply stands; it says its citations could not be searched
+    citations = await partial.leg(retrieve_citations(message, knowledge_base, author_id, session_id))
+    if partial.degraded:
+        metadata["citation_search_failed"] = True
 
     grounding = GroundingStatus(grounded=bool(citations), strategy="rag" if citations else None)
     # Surface citations in metadata so CitationsDisplay.vue can consume them

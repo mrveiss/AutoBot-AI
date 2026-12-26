@@ -39,6 +39,7 @@ from api.schemas_knowledge import FileAssociationType, KnowledgeDecision
 from api.system_health import ComponentHealth, register_health_probe
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch
 from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
@@ -457,8 +458,9 @@ class ChatKnowledgeManager:
         # Issue #13024: canonical search() has no n_results kwarg -- use top_k.
         # Issue #13009: exclude quarantined research facts (#12622).
         kb = await self._resolve_kb()
-        kb_results = await kb.search(query, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
-        kb_results = await filter_for_user_id(kb_results, kb, user_id)  # #16665
+        partial = PartialSearch()  # #22373: temporary knowledge is searched even when this leg fails
+        search = kb.search(query, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
+        kb_results = await filter_for_user_id(await partial.leg(search), kb, user_id)  # #16665
 
         for result in kb_results:
             # Filter by chat if specified
@@ -494,7 +496,7 @@ class ChatKnowledgeManager:
         # Sort by score
         results.sort(key=lambda x: x.get("score", 0), reverse=True)
 
-        return results[:20]  # Limit to top 20 results
+        return partial.settle(results[:20])  # Limit to top 20 results
 
 
 @register_health_probe("chat_knowledge")

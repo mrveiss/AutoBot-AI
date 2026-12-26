@@ -12,8 +12,9 @@ import asyncio
 from typing import Any, Dict, List
 
 from agents.scope_enforcement import require_held, scope_segment
-from autobot_shared.embedding_model import SearchFailedError
+from autobot_shared.embedding_model import SearchFailedError, failed_search_note
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import SEARCH_FAILED_MESSAGE, PartialSearch
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import (
     get_agent_endpoint_explicit,
@@ -215,7 +216,10 @@ class KBLibrarianAgent(StandardizedAgent):
 
     async def get_context_for_question(self, question: str, user_id: str | None = None) -> str:
         """Get relevant context from knowledge base for a question (#16665: as *user_id*)."""
-        results = await self.search_knowledge(question, limit=3, user_id=user_id)
+        try:
+            results = await self.search_knowledge(question, limit=3, user_id=user_id)
+        except SearchFailedError as e:
+            return failed_search_note(e)
 
         if not results:
             return "No relevant information found in knowledge base."
@@ -250,12 +254,15 @@ class KBLibrarianAgent(StandardizedAgent):
             Dict with keys: enabled, is_question, query, documents_found,
             documents, summary, response, knowledge_base_results, sources.
         """
-        documents = await self.search_knowledge(query, limit=self.max_results, user_id=user_id)
+        partial = PartialSearch()
+        documents = await partial.leg(self.search_knowledge(query, limit=self.max_results, user_id=user_id))
 
         summary: str = ""
-        if self.auto_summarize and documents:
+        if self.auto_summarize and (documents or partial.degraded):
             answer_result = await self.answer_question(query, context_limit=self.max_results, user_id=user_id)
             summary = answer_result.get("answer", "")
+        if partial.degraded:
+            summary = f"{SEARCH_FAILED_MESSAGE}\n\n{summary}".strip()
 
         return {
             "enabled": self.enabled,
@@ -275,14 +282,14 @@ class KBLibrarianAgent(StandardizedAgent):
     ) -> Dict[str, Any]:
         """Answer a question using knowledge base context."""
         # Search for relevant knowledge
-        kb_unavailable = False
+        kb_unavailable, search_failed = False, ""
         try:
             kb_results = await self._search_formatted(question, context_limit, user_id)
         except KnowledgeBaseUnavailable as e:
             logger.warning("KB-LIBRARIAN: %s -- skipping auto-learning", e)
             kb_results, kb_unavailable = [], True
-        except SearchFailedError:
-            raise
+        except SearchFailedError as e:
+            kb_results, kb_unavailable, search_failed = [], True, failed_search_note(e)  # #22373: no auto-learning
         except Exception as e:
             logger.error("KB-LIBRARIAN: Search error for '%s': %s", question, e)
             kb_results = []
@@ -301,6 +308,8 @@ class KBLibrarianAgent(StandardizedAgent):
                 f"Question: {question}\n\nNote: No specific information was found in the knowledge base"
                 f"for this question.\n\nAnswer:"
             )
+            if search_failed:
+                prompt = f"{search_failed}\n\nQuestion: {question}\n\nAnswer:"
 
         # Generate response using LLM
         try:

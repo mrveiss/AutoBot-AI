@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.singleton_factory import lazy_singleton
@@ -66,6 +67,7 @@ class KnowledgeStatus(Enum):
     FOUND = "found"
     PARTIAL = "partial"
     MISSING = "missing"
+    SEARCH_FAILED = "search_failed"  # #22373: the search could not run; not the same as MISSING
     BYPASSED = "bypassed"
 
 
@@ -253,6 +255,9 @@ class AsyncChatWorkflow:
                 return KnowledgeStatus.MISSING, []
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740
             return KnowledgeStatus.FOUND, results
+        except SearchFailedError as exc:
+            logger.error("Knowledge base search failed: %s", exc)
+            return KnowledgeStatus.SEARCH_FAILED, []
         except Exception as exc:  # safe fallback (#20384): scoped view, never audited, no leak
             logger.error("Knowledge base search failed: %s", exc)
             return KnowledgeStatus.MISSING, []

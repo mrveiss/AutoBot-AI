@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.pass_through import PassThroughError
 from autobot_shared.redis_utils import decode_redis_value
 
 # Must import under a fully mocked config: autobot_shared/import_under_mocked_config_19288_test.py.
@@ -68,8 +69,11 @@ def is_embedding_model_id(value: str) -> bool:
     return _MODEL_ID_TAIL.fullmatch(name) is not None
 
 
-class SearchFailedError(RuntimeError):
-    """A knowledge search could not run. It is not the same answer as "no matches" (#22373)."""
+class SearchFailedError(PassThroughError, RuntimeError):
+    """A knowledge search could not run. It is not the same answer as "no matches" (#22373).
+
+    A ``PassThroughError``: error boundaries re-raise it and the app-level handler answers 503.
+    """
 
 
 class EmbeddingUnavailableError(SearchFailedError):

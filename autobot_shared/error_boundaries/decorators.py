@@ -60,6 +60,8 @@ async def _handle_async_attempt(
     try:
         result = await func(*args, **kwargs)
         return (True, result)
+    except PassThroughError:
+        raise  # answered by an app-level handler: no retry, and the type survives (#22373)
     except Exception as e:
         propagate_client_disconnect(logger, e, f"{context.component}.{context.function}")
         if attempt == max_retries:
@@ -99,6 +101,8 @@ def _handle_sync_attempt(
     try:
         result = func(*args, **kwargs)
         return (True, result)
+    except PassThroughError:
+        raise  # answered by an app-level handler: no retry, and the type survives (#22373)
     except Exception as e:
         propagate_client_disconnect(logger, e, f"{context.component}.{context.function}")
         if attempt == max_retries:

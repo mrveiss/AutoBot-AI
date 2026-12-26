@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Sequence
 
 from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.text_tokens import word_token_list
 from knowledge.search_components.bm25 import bm25_score_terms
@@ -101,6 +102,7 @@ class EntitySearchResult:
     keyword_score: float
     matched_keywords: List[str]
     explanation: str
+    degraded: bool = False  # the query had no embedding (#22373)
 
 
 # ---------------------------------------------------------------------------
@@ -128,11 +130,6 @@ class HybridScorer:
     ) -> float:
         """
         Compute BM25 score for a document against a list of query terms.
-
-        Args:
-            query_terms:  Tokenized query words (lower-case).
-            document_terms: Tokenized document words (lower-case).
-            avg_doc_len:  Average document length for corpus normalisation.
 
         Returns:
             Non-negative BM25 score.
@@ -246,12 +243,15 @@ class MemoryGraphQueryProcessor:
 
         redis_query = self._build_redis_query(intent)
 
+        partial = PartialSearch()
         candidates, query_embedding = await asyncio.gather(
             self._redis_search(redis_query, limit * 5),
-            self._generate_embedding(intent.semantic_query or query),
+            partial.leg(self._generate_embedding(intent.semantic_query or query)),
         )
 
         results = self._score_and_rank(candidates, query_embedding, intent, limit)
+        for result in results:
+            result.degraded = partial.degraded
         logger.info("process_query returned %d results for query %r", len(results), query)
         return results
 

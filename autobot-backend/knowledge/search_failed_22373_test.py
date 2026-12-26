@@ -104,6 +104,20 @@ async def test_a_permanent_failure_is_reported_in_metrics_without_a_retry(monkey
 
 
 @pytest.mark.asyncio
+async def test_a_transient_failure_in_the_npu_search_reaches_the_retry(monkeypatch):
+    monkeypatch.setattr(npu_cpu_fallback._POLICY, "base_delay", 0.0)
+    kb = _KB()
+    engine = NPUSemanticSearch.__new__(NPUSemanticSearch)
+    engine.knowledge_base = kb
+    engine._generate_cache_key = lambda *_: "key"
+    engine._get_cached_result = lambda _key: None
+    engine._execute_search_pipeline = AsyncMock(side_effect=TransientEmbeddingError("blip"))
+    with _wired(kb):
+        results, metrics = await engine.search("autobot", similarity_top_k=5)
+    assert [r.content for r in results] == ["hit"] and not metrics.error
+
+
+@pytest.mark.asyncio
 async def test_a_write_path_still_gets_the_empty_vector_it_records():
     embed = AsyncMock(side_effect=TransientEmbeddingError("down"))
     assert await embed_in_windows(embed, "short fact") == []

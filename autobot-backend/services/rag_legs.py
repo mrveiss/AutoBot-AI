@@ -15,9 +15,11 @@ from typing import List, Set, Tuple
 from advanced_rag_optimizer import RAGMetrics, RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import settle
 from knowledge.search_filters import KbPrincipal
 from knowledge.stale_filter import drop_stale
 from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked
+from services.retrieval_contract import RetrievalPlan
 
 logger = get_llm_logger("rag_service")
 
@@ -104,7 +106,7 @@ class RAGLegsMixin:
                 query, fetch_limit, enable_reranking, timeout_seconds, principal
             )
             results = self._apply_category_filter(results, metrics, categories, max_results)
-            if cache_key:
+            if cache_key and not metrics.degraded:
                 await self._add_to_cache(cache_key, (results, metrics))
             logger.info(f"Advanced search completed: {len(results)} results in {metrics.total_time:.3f}s")
             return results, metrics
@@ -115,6 +117,8 @@ class RAGLegsMixin:
             raise
         except Exception as e:
             logger.error("Advanced search failed: %s", e)
+            if isinstance(e, SearchFailedError) and not self.config.fallback_to_basic_search:
+                return [], RAGMetrics(degraded=True)  # the docs leg still runs (#22373)
             if self.config.fallback_to_basic_search:
                 return await self._fallback_basic_search(query, max_results, principal=principal)
             raise
@@ -251,7 +255,23 @@ class RAGLegsMixin:
 
         except Exception as e:
             logger.error("Basic search fallback failed: %s", e)
-            raise SearchFailedError("knowledge retrieval failed") from e
+            metrics.degraded = True  # #22373: the docs leg still runs; nothing from any leg raises after it
+            return [], metrics
+
+    async def _settle_degraded(
+        self,
+        query: str,
+        results: List[RankedResult],
+        metrics: RAGMetrics,
+        categories: List[str] | None,
+        max_results: int,
+        principal: KbPrincipal,
+        plan: RetrievalPlan,
+    ) -> List[RankedResult]:
+        """A degraded search gets the docs leg; it raises only when that too found nothing (#22373)."""
+        if metrics.degraded and not results and plan.docs:
+            results = await self._merge_docs_leg(query, results, categories, max_results, principal)
+        return settle(results, metrics.degraded)
 
     async def _merge_docs_leg(
         self,

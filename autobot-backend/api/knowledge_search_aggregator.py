@@ -39,8 +39,10 @@ from api.schemas_knowledge import (
 )
 from api.schemas_knowledge_graph import CURSOR_PATTERN
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch, settle, with_partial_note
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_MAX_OFFSET
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
@@ -255,12 +257,6 @@ async def _search_facts(
 
     Issue #620: Extracted from multi-source search.
 
-    Args:
-        kb: Knowledge base instance
-        query: Search query
-        top_k: Number of results to return
-        result: Result dict to populate
-
     #16665: results are filtered to what *user_id* may see before storing.
     """
     try:
@@ -279,8 +275,11 @@ async def _search_facts(
                 fact["source"] = "knowledge_base"
             result["facts"] = filtered
         result["sources_searched"].append("facts")
+    except SearchFailedError as e:
+        result.setdefault("sources_failed", []).append("facts")  # #22373: the other sources are still searched
+        logger.warning("Fact search failed: %s", e)
     except Exception as e:
-        reraise_http_or_refusal(e)  # #22373: a failed search is a 503, not an empty "facts" list
+        reraise_http_or_refusal(e)
         logger.warning("Fact search failed: %s", e)
 
 
@@ -291,10 +290,6 @@ async def _search_relations(
     Expand facts with graph relations.
 
     Issue #620: Extracted from multi-source search.
-
-    Args:
-        kb: Knowledge base instance
-        result: Result dict with facts to expand
     """
     try:
         related_ids: Set[str] = set()
@@ -376,7 +371,8 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
             _search_documentation(body.query, body.doc_results, body.min_score, result)
 
         # Calculate totals
-        result["total_results"] = len(result["facts"]) + len(result["related_facts"]) + len(result["documentation"])
+        found = result["facts"] + result["related_facts"] + result["documentation"]
+        result["total_results"] = len(settle(found, "sources_failed" in result))  # #22373
 
         return result
 
@@ -477,11 +473,13 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     citations: List[Dict] = []
     total_length = 0
 
+    partial = PartialSearch()
     # Search facts (Issue #315: use extracted helper)
     if kb is not None:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            fact_results = as_search_response(await kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER))
+            search = kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            fact_results = as_search_response(await partial.leg(search))
             fact_results["results"] = await filter_search_results_by_permission(
                 fact_results.get("results", []),
                 user_id=user_id,
@@ -497,7 +495,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 total_length,
             )
         except Exception as e:
-            reraise_http_or_refusal(e)  # #22373
+            reraise_http_or_refusal(e)
             logger.warning("Fact context failed: %s", e)
 
     # Get related facts (Issue #315: use extracted helper)
@@ -531,6 +529,8 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
             logger.warning("Doc context failed: %s", e)
 
     context_string = "".join(context_parts)
+    settle(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
+    context_string = with_partial_note(context_string, partial.degraded)
 
     return {
         "success": True,

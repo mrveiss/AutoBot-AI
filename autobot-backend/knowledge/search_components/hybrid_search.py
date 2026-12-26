@@ -21,7 +21,9 @@ ordering. Consuming multiplicity to alter ranking is #17208.
 import asyncio
 from typing import Any, Callable, Coroutine, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import settle
 
 logger = get_logger(__name__)
 
@@ -236,7 +238,10 @@ class HybridSearcher:
             for leg, view in ((semantic_results, self.VIEW_SEMANTIC), (keyword_results, self.VIEW_KEYWORD)):
                 self.process_rrf_results(leg, rrf_scores, result_map, self.RRF_K, view, contributions)
 
-            return self.build_rrf_results(rrf_scores, result_map, limit, contributions), status
+            failed = any(view["status"] == VIEW_STATUS_FAILED for view in classified_views.values())
+            return settle(self.build_rrf_results(rrf_scores, result_map, limit, contributions), failed), status
+        except SearchFailedError:
+            raise  # #22373: a failed view and nothing from the others
         except Exception as e:
             logger.error("Hybrid search failed: %s", e)
             fallback = await self.semantic_search(query, top_k=limit, filters=semantic_filters, mode="vector")
