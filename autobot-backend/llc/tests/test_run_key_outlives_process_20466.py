@@ -10,10 +10,10 @@ import pytest
 
 from llc.adapters.base import AdapterRunStatus
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import _dispatch_registry_adapter
+from llc.scheduler.adapter_dispatch import _dispatch_registry_adapter
 from testkit.fake_async_session import FakeAsyncSession
 
-_HBS = "llc.scheduler.heartbeat_scheduler"
+_DISPATCH = "llc.scheduler.adapter_dispatch"
 _AGENT = {"agent_id": "agent-abc", "company_id": "c-1", "adapter_type": "claude_code", "adapter_config": {"model": "m"}}
 _RUNNING_POLLS = 4
 
@@ -42,10 +42,10 @@ async def test_run_key_is_revoked_once_and_only_after_the_terminal_poll() -> Non
     adapter.status = status
     key_record = MagicMock(id="key-1")
     with (
-        patch(f"{_HBS}._ADAPTER_POLL_INTERVAL", 0),
-        patch(f"{_HBS}._issue_run_key", AsyncMock(return_value=(key_record, "tok"))),
-        patch(f"{_HBS}._revoke_run_key", side_effect=revoke) as revoke_mock,
-        patch(f"{_HBS}.get_async_session_factory", return_value=_factory()),
+        patch(f"{_DISPATCH}._ADAPTER_POLL_INTERVAL", 0),
+        patch(f"{_DISPATCH}._issue_run_key", AsyncMock(return_value=(key_record, "tok"))),
+        patch(f"{_DISPATCH}._revoke_run_key", side_effect=revoke) as revoke_mock,
+        patch(f"{_DISPATCH}.get_async_session_factory", return_value=_factory()),
     ):
         await _dispatch_registry_adapter(adapter, dict(_AGENT), {})
 

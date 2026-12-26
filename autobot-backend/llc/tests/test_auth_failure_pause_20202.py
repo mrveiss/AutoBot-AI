@@ -17,13 +17,15 @@ from llc.adapters.base import AdapterRunStatus
 from llc.adapters.claude_code_adapter import AUTH_FAILED_REASON
 from llc.exceptions import AdapterAuthFailed, AdapterRunFailed
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler, _dispatch_registry_adapter
+from llc.scheduler.adapter_dispatch import _dispatch_registry_adapter
+from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
 from llc.services.controls_service import AgentNotFoundError
 from testkit.fake_async_session import FakeAsyncSession
 
 _RUN_ID = uuid.UUID("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee")
 _COMPANY = str(uuid.UUID("cccccccc-cccc-cccc-cccc-cccccccccccc"))
 _SCHED = "llc.scheduler.heartbeat_scheduler"
+_DISPATCH = "llc.scheduler.adapter_dispatch"
 _PAUSE = "llc.scheduler.auth_failure.ControlsService.pause_agent"
 
 
@@ -41,8 +43,8 @@ def _adapter(error: str):
 
 async def _dispatch(error: str):
     with (
-        patch(f"{_SCHED}._issue_run_key", AsyncMock(return_value=(None, None))),
-        patch(f"{_SCHED}._revoke_run_key", AsyncMock()),
+        patch(f"{_DISPATCH}._issue_run_key", AsyncMock(return_value=(None, None))),
+        patch(f"{_DISPATCH}._revoke_run_key", AsyncMock()),
     ):
         await _dispatch_registry_adapter(_adapter(error), _agent(), {})
 

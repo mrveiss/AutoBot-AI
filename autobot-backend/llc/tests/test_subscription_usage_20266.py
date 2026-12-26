@@ -11,10 +11,10 @@ import pytest
 from llc.adapters.base import BILLING_API, BILLING_SUBSCRIPTION, AdapterRunStatus
 from llc.exceptions import AdapterRunFailed, BudgetExhausted
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import _dispatch_registry_adapter
+from llc.scheduler.adapter_dispatch import _dispatch_registry_adapter
 from testkit.fake_async_session import FakeAsyncSession
 
-_HBS = "llc.scheduler.heartbeat_scheduler"
+_DISPATCH = "llc.scheduler.adapter_dispatch"
 _AGENT = {"agent_id": "agent-abc", "company_id": "c-1", "adapter_type": "claude_code", "adapter_config": {"model": "m"}}
 
 
@@ -27,9 +27,9 @@ async def _dispatch(status: LLCRunStatus, billing, session: FakeAsyncSession, in
     factory.return_value.__aenter__ = AsyncMock(return_value=session)
     factory.return_value.__aexit__ = AsyncMock(return_value=False)
     with (
-        patch(f"{_HBS}._issue_run_key", AsyncMock(return_value=(None, None))),
-        patch(f"{_HBS}._revoke_run_key", AsyncMock()),
-        patch(f"{_HBS}.get_async_session_factory", return_value=factory),
+        patch(f"{_DISPATCH}._issue_run_key", AsyncMock(return_value=(None, None))),
+        patch(f"{_DISPATCH}._revoke_run_key", AsyncMock()),
+        patch(f"{_DISPATCH}.get_async_session_factory", return_value=factory),
         patch("llc.services.budget.BudgetService.ingest_cost_event", new=ingest),
     ):
         await _dispatch_registry_adapter(adapter, dict(_AGENT), {})
