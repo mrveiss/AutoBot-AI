@@ -318,3 +318,13 @@ async def test_the_approval_request_says_when_an_ask_rule_matched(action, asked:
     await executor._handle_approval_flow("true", CommandRisk.MODERATE, [], {}, False, action)
 
     assert callback.await_args.args[0]["permission_ask"] is asked
+
+
+def test_a_base_ask_rule_cannot_be_removed_but_an_added_one_can(base: PermissionMatcher) -> None:
+    assert base.remove_rule("Bash", "curl *") is False
+    assert base.match("Bash", "curl x")[0] == MatchResult.ASK
+
+    base.add_rule("Bash", "extra *", PermissionAction.ASK)
+
+    assert base.remove_rule("Bash", "extra *") is True
+    assert base.match("Bash", "extra x")[0] == MatchResult.DEFAULT

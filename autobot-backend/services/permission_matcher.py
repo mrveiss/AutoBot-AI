@@ -16,7 +16,7 @@ be read is ASK. An ALLOW rule only covers a line holding a single command. With 
 readable base ruleset every line is ASK (#17852, #23920).
 
 ``AUTOBOT_PERMISSION_RULES_FILE`` adds rules to the base ruleset; it never replaces
-it, so it cannot take a base deny or ask away.
+it, so it cannot take a base deny or ask away. Neither can ``remove_rule`` (#23919).
 
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
@@ -72,7 +72,7 @@ class PermissionRule:
     pattern: str
     action: PermissionAction
     description: str = ""
-    #: A deny rule of the base ruleset: nothing loaded or added later removes it.
+    #: A deny or ask rule of the base ruleset: nothing loaded or added later removes it.
     protected: bool = False
 
     def matches(self, tool: str, command: str) -> bool:
@@ -191,7 +191,7 @@ class PermissionMatcher:
 
         Args:
             rules_path: The ruleset file. If it cannot be used, every line is ASK.
-            base: Whether these are the base rules, whose denies cannot be removed
+            base: Whether these are the base rules, whose denies and asks cannot be removed
         """
         try:
             entries = read_rules(rules_path)
@@ -211,7 +211,7 @@ class PermissionMatcher:
                     pattern=entry["pattern"],
                     action=action,
                     description=entry.get("description", ""),
-                    protected=base and action == PermissionAction.DENY,
+                    protected=base and action != PermissionAction.ALLOW,
                 )
                 for entry in entries[action.value]
             )
@@ -373,7 +373,7 @@ class PermissionMatcher:
             pattern: Glob pattern
 
         Returns:
-            True if rule was found and removed. A base deny rule is never removed.
+            True if rule was found and removed. A base deny or ask rule is never removed.
         """
         for rule_list in [self.allow_rules, self.ask_rules, self.deny_rules]:
             for rule in rule_list[:]:  # Iterate over copy
