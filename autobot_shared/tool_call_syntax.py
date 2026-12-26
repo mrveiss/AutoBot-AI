@@ -12,7 +12,6 @@ import re
 
 #: The tag word, tolerating the spaced spelling the chat grammar normalises (``TOOL_ CALL``).
 TOOL_CALL_WORD = r"tool_?\s*call\b"
-_PAYLOAD_START = r"(?:[{\[<]|```|[\w.]{1,100}\()"
 
 # #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes or a self-closing slash, or
 # a payload follows it (JSON, a nested element, a fence or `fn(`). The grammar's `call_opening_re` also counts one
@@ -22,12 +21,21 @@ TOOL_CALL_ATTEMPT_OPENING_RE = re.compile(
 )
 
 
+#: The attributes and payloads that make an opening one a reader could run, as opposed to a type or a component
+#: of that name: ``list[ToolCall]``, ``List<ToolCall> foo(``, ``<ToolCall />``.
+CALL_ATTRIBUTES = ("name", "tool", "params", "arguments", "args")
+CALL_PAYLOAD = (
+    r"(?:\{\s{0,20}\"|\[\s{0,20}\{|```|<(?:name|tool|params|arguments)\b)",  # after whitespace
+    r"[\w.]{1,100}\(",  # only when it touches the closer
+)
+
+
 def _outside_opening(opener: str, closer: str) -> str:
-    """The same attempt, for text from outside: gaps bounded, and no closer needed once an attribute shows."""
-    word = r"tool_?\s{0,20}call\b"
-    attribute = r"[\w-]{1,50}\s{0,20}="
-    payload = rf"{closer}(?=\s{{0,20}}{_PAYLOAD_START})"
-    return rf"{opener}\s{{0,20}}{word}(?=\s{{0,20}}(?:{attribute}|/|{payload}))"
+    """An opening in text from outside: gaps bounded, no closer needed once an attribute shows."""
+    attribute = rf"\s{{1,20}}(?:{'|'.join(CALL_ATTRIBUTES)})\s{{0,20}}="
+    spaced, touching = CALL_PAYLOAD
+    payload = rf"\s{{0,20}}{closer}(?:\s{{0,20}}{spaced}|{touching})"
+    return rf"{opener}\s{{0,20}}tool_?\s{{0,20}}call(?!\w)(?={attribute}|{payload})"
 
 
 #: Both bracket shapes the grammar runs, for scanning text that did not come from the model.

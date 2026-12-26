@@ -10,7 +10,10 @@ not choose gets the strict check.
 * ``EXECUTED``: the text may run as a command. Every shell metacharacter counts.
 * ``READ``: a model only reads the text. A single ``;``, ``&``, ``<``, ``>``, ``|`` or backtick does not count,
   alone or at the start of a line. Two-character operators, injection patterns and dangerous commands still count,
-  and ``security.read_mode_checks`` catches the threats that only a single character used to catch.
+  and ``security.read_mode_checks`` looks for the threats a single character used to catch.
+
+Read mode is a filter, not a guarantee. What keeps outside text from acting is that its consumer frames it as data
+(``frame_untrusted_text``); the firewall only holds back what it recognises.
 """
 
 from enum import Enum
@@ -47,8 +50,9 @@ SHELL_METACHARACTERS = (
 _SINGLE_CHARACTERS = frozenset({";", "&", "<", ">", "|", "`", "\n;", "\n|"})
 _TWO_CHARACTER_OPERATORS = frozenset({"&&", "||", ">>", "<<", "$(", "${", "\n&&", "\n||", "${IFS}"})
 
-#: What read mode leaves out. Whether the two-character operators join it is the owner's decision: nothing relies on
-#: them (every attack form has a pattern of its own), so it is ``| _TWO_CHARACTER_OPERATORS`` on this line.
+#: What read mode leaves out. Whether the two-character operators join it is the owner's decision, and they count
+#: until then. It is ``| _TWO_CHARACTER_OPERATORS`` on this line. The attack table also runs with them left out:
+#: that shows its samples do not depend on them, not that no threat does.
 NOT_COUNTED_WHEN_READ = _SINGLE_CHARACTERS
 
 

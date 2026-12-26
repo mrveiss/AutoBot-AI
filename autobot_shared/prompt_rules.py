@@ -19,6 +19,8 @@ import re
 from functools import lru_cache
 from typing import Any, List, Tuple
 
+from autobot_shared.tool_call_syntax import CALL_ATTRIBUTES, CALL_PAYLOAD
+
 LEDGER_VS_EXECUTOR_RULE = """
 LEDGER vs EXECUTOR
 - Coordination/planning tools (workflow_plan, agent_register, memory_store, swarm_init)
@@ -65,14 +67,21 @@ def _spelled(word: str) -> str:
     return _INVISIBLE.join(re.escape(char) for char in word)
 
 
+def _call_follows() -> str:
+    """What must follow the word for it to be a call and not a type or component name (#23751)."""
+    attributes = "|".join(_spelled(name) for name in CALL_ATTRIBUTES)
+    spaced, touching = CALL_PAYLOAD
+    return rf"(?={_GAP}(?:{attributes}){_GAP}=|{_GAP}[\]>](?:{_GAP}{spaced}|{touching}))"
+
+
 @lru_cache(maxsize=64)
 def _marker_re(names: Tuple[str, ...]) -> "re.Pattern[str]":
-    """One pattern for every opener/closer: ``<<<BEGIN_``/``<<<END_``, ``<TOOL_CALL``/``[TOOL_CALL`` (which the chat
-    loop executes, #23751) and any tag naming ``names``."""
+    """One pattern for every opener/closer: ``<<<BEGIN_``/``<<<END_``, a ``<TOOL_CALL``/``[TOOL_CALL`` opening
+    (which the chat loop executes, #23751) and any tag naming ``names``."""
     keyword = f"(?:{_spelled('BEGIN')}|{_spelled('END')}){_INVISIBLE}_"
     generic = rf"(?P<tri>[{_BRACKETS}](?:{_INVISIBLE}[{_BRACKETS}]){{2}})(?={_GAP}{keyword})"
     tool_word = f"{_spelled('tool')}{_INVISIBLE}_?{_GAP}{_spelled('call')}"
-    generic += rf"|(?P<call>[{_BRACKETS}\[]++)(?={_GAP}/?{_GAP}{tool_word})"
+    generic += rf"|(?P<call>[{_BRACKETS}\[]++)(?={_GAP}{tool_word}(?!\w){_call_follows()})"
     if not names:
         return re.compile(generic, re.IGNORECASE)
     named = "|".join(_spelled(name) for name in names)
