@@ -150,7 +150,6 @@
         v-if="showCommandDialog"
         :show="showCommandDialog"
         :command="pendingCommand.command"
-        :calls="pendingCommand.calls"
         :purpose="pendingCommand.purpose"
         :risk-level="pendingCommand.riskLevel"
         :chat-id="store.currentSessionId"
@@ -301,7 +300,6 @@ import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
-import type { ApprovalCall } from '@/utils/approvalCalls'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
 import ReasoningTrace from './ReasoningTrace.vue'
@@ -333,7 +331,6 @@ interface DetectedToolCall {
   command: string
   purpose: string
   terminal_session_id?: string | null
-  calls?: ApprovalCall[]
 }
 
 // i18n
@@ -556,7 +553,6 @@ const showChatSettings = ref(false)
 const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
   command: '',
-  calls: [] as ApprovalCall[],
   purpose: '',
   riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
   originalMessage: '',
@@ -803,7 +799,6 @@ const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
-    calls: toolCall.calls ?? [],
     purpose: toolCall.purpose,
     riskLevel: riskLevel,
     originalMessage: JSON.stringify(toolCall),

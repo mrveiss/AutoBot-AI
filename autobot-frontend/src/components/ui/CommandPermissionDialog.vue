@@ -13,15 +13,7 @@
         <div class="command-details">
           <h4>{{ t('ui.commandPermission.commandDetails') }}:</h4>
           <div class="operation-info">
-            <div class="info-item" v-if="calls && calls.length > 1">
-              <span class="label">{{ t('ui.commandPermission.commandLabel') }} ({{ calls.length }}):</span>
-              <ul class="m-0 ps-4" data-testid="dialog-approval-calls">
-                <li v-for="(call, idx) in calls" :key="idx">
-                  <code class="command [overflow-wrap:anywhere] whitespace-pre-wrap">{{ approvalCallLine(call, t('chat.approval.unnamedTool')) }}</code>
-                </li>
-              </ul>
-            </div>
-            <div class="info-item" v-else>
+            <div class="info-item">
               <span class="label">{{ t('ui.commandPermission.commandLabel') }}:</span>
               <code class="command">{{ command || t('ui.commandPermission.systemOperation') }}</code>
             </div>
@@ -143,7 +135,6 @@ import { BaseButton, BaseModal } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { approvalErrorMessage } from '@/utils/approvalResult'
-import { approvalCallLine, type ApprovalCall } from '@/utils/approvalCalls'
 
 const logger = createLogger('CommandPermissionDialog')
 const { t } = useI18n()
@@ -152,8 +143,6 @@ const { isProcessing, error, errorApprove, errorComment, approveOrDeny, postComm
 const props = defineProps<{
   show?: boolean
   command?: string
-  /** Every call this approval covers; the list shows when there is more than one (#23376). */
-  calls?: ApprovalCall[]
   purpose?: string
   riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   chatId?: string | null
