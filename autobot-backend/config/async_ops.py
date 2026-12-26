@@ -317,7 +317,11 @@ class AsyncOperationsMixin:
         return value
 
     async def set_config_value_async(self, config_type: str, key: str, value: Any) -> None:
-        """Set specific config value asynchronously with dot notation support"""
+        """Set specific config value asynchronously with dot notation support.
+
+        A mapping replaces the one at *key*: a key left out is removed from the file, a credential too. So a caller
+        that sets a mapping holding credentials passes them, or their masks, and not a partial mapping (#17038).
+        """
         layer = {"main": self.base_config_file, "settings": self.settings_file}.get(config_type)
         if layer is not None:
             await asyncio.to_thread(reload_if_repaired, self, layer)  # build on a repaired file (#23738)
@@ -335,7 +339,7 @@ class AsyncOperationsMixin:
             current = current[k]
 
         current[keys[-1]] = value
-        chosen = leaf_paths({keys[-1]: value}, tuple(keys[:-1]))  # stored even if it equals a default
+        chosen = leaf_paths({keys[-1]: value}, tuple(keys[:-1]))  # a scalar is stored even if it equals a default
         await self.save_config_async(config_type, config, chosen=chosen, replaced=tuple(keys))
 
     async def close(self) -> None:
