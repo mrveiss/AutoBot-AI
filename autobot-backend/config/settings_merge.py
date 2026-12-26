@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Write only what changed into settings.json, keeping everything else the file holds (#18233).
+"""Write only what changed into a config file, keeping everything else the file holds (#18233, #23716).
 
 A process's in-memory configuration is config.yaml, defaults, settings.json and the environment merged,
 and it can be older than the file. Writing it back whole would undo another process's change and put
@@ -14,7 +14,7 @@ import json
 import logging  # stdlib: config is on the logging-manager init path (GH#7765)
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, Set, Tuple
+from typing import Any, Dict, Iterable, Set, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
@@ -57,12 +57,42 @@ def apply_changes(
             saved[key] = deepcopy(new)
 
 
-def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]) -> None:
-    """Write this process's changes into the settings file. Call under the file lock."""
+def file_with_changes(
+    path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]
+) -> Dict[str, Any]:
+    """What *path* (JSON or YAML) holds now, with this process's changes applied. Call under the file lock."""
     saved = require_loadable(path)
     changed = {key: value for key, value in ours.items() if key != "prompts"}  # prompts live in prompts/
     apply_changes(saved, {key: value for key, value in loaded.items() if key != "prompts"}, changed, set_paths)
-    _write_settings(path, saved)
+    return saved
+
+
+def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]) -> None:
+    """Write this process's changes into the settings file. Call under the file lock."""
+    _write_settings(path, file_with_changes(path, loaded, ours, set_paths))
+
+
+def leaf_paths(changes: Dict[str, Any], prefix: Tuple[str, ...] = ()) -> Set[Tuple[str, ...]]:
+    """The path of every leaf of *changes*, under *prefix*: what a person chose, one value at a time."""
+    paths: Set[Tuple[str, ...]] = set()
+    for key, value in changes.items():
+        if isinstance(value, dict) and value:
+            paths |= leaf_paths(value, (*prefix, key))
+        else:
+            paths.add((*prefix, key))
+    return paths
+
+
+def edited_only(
+    submitted: Dict[str, Any], view: Dict[str, Any], chosen: Iterable[Tuple[str, ...]] = ()
+) -> Dict[str, Any]:
+    """The values of *submitted* that differ from *view*, plus those at the *chosen* paths.
+
+    A client sends a section back whole; what it only echoes was not set by anybody and is not to be stored.
+    """
+    edits: Dict[str, Any] = {}
+    apply_changes(edits, view, deep_merge(view, submitted), set(chosen))
+    return edits
 
 
 def merge_into_settings_file(path: Path, changes: Dict[str, Any]) -> None:

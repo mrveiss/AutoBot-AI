@@ -90,14 +90,18 @@ class ModelConfigMixin:
 
         # The set and both saves run under one hold of the locks (#23721). The YAML file lock comes first, as in
         # ConfigService: taking it inside settings_write() would reverse the order and could deadlock.
-        # If the YAML save fails, settings.json is put back, so the model reported as failed never takes effect.
+        # If either save fails, both files are put back, so the model reported as failed never takes effect.
         with exclusive_file_lock(self.base_config_file):
             require_loadable(self.base_config_file)  # before either save, so a refusal writes neither (#23738)
             reload_if_repaired(self)  # before the set, which a reload would drop
-            with self.settings_write(), restored_on_failure(self.settings_file):
+            with (
+                self.settings_write(),
+                restored_on_failure(self.settings_file),
+                restored_on_failure(self.base_config_file),
+            ):
                 self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
+                self.save_config_to_yaml()  # before save_settings, which forgets what was set
                 self.save_settings()
-                self.save_config_to_yaml()
 
         logger.info("Model updated to '%s' in unified configuration", model_name)
 

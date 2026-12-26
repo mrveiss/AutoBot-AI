@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
+from config.loader import deep_merge
 from services import config_rollback
 from services.config_revision_service import ConfigRevisionService
 from services.config_rollback import UnsupportedRollbackTarget, apply_snapshot, keep_live_secrets
@@ -52,7 +53,10 @@ def live(monkeypatch):
         "clear_cache",
     ):
         monkeypatch.setattr(config_rollback.ConfigService, name, getattr(store, name))
-    monkeypatch.setattr(config_rollback, "merge_into_persisted", lambda live_view: live_view)  # no disk in this stub
+    # No disk in this stub: the store is both the file and the view
+    monkeypatch.setattr(config_rollback, "merge_into_persisted", lambda edits: deep_merge(store.config, edits))
+    monkeypatch.setattr(config_rollback, "full_view", lambda service: store.config)
+    monkeypatch.setattr(config_rollback, "exclusive_file_lock", lambda path: contextlib.nullcontext())
     return store
 
 

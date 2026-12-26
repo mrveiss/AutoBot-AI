@@ -13,9 +13,12 @@ instead of overwriting a secret.
 import copy
 from typing import Any, Dict
 
+from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, REDACTED_PLACEHOLDER, redact_nested
-from services.config_merge import merge_into_persisted
+from config.settings_merge import edited_only
+from services import config_merge
+from services.config_merge import full_view, merge_into_persisted
 from services.config_service import ConfigService
 from services.config_write_lock import CONFIG_WRITE_LOCK
 
@@ -137,15 +140,27 @@ def _merged_live(live: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     return merged
 
 
+def _rolled_back(view: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[str, Any] | None):
+    """What ``config.yaml`` holds now, with the revision's values that differ from *view* and its deletions.
+
+    Nothing else of the view is written: it carries environment and default values (#23716).
+    """
+    changes, deleted = _leaf_delta(snapshot, before)
+    content = merge_into_persisted(edited_only(keep_live_secrets(changes, view), view))
+    for path in deleted:
+        _delete_path(content, path)
+    return content
+
+
 def _apply_system(entity_id: str, snapshot: Dict[str, Any], before: Dict[str, Any] | None) -> None:
     """Merge a system snapshot's leaf delta into the LIVE config; never overwrite it whole."""
     if entity_id == "backend":
         ConfigService.update_backend_settings(_merged_live(ConfigService.get_backend_settings(), snapshot, before))
     elif entity_id in _FULL_CONFIG_IDS:
-        # Base = persisted file overlaid with the live view (#22794): sections get_full_config() omits survive.
         # merge=False: a deleted key must leave the file, which a merged save would restore from disk
-        base = merge_into_persisted(ConfigService.get_full_config())
-        ConfigService.save_full_config(_merged_live(base, snapshot, before), merge=False)
+        with exclusive_file_lock(config_merge.config_manager.base_config_file):
+            content = _rolled_back(full_view(ConfigService), snapshot, before)
+            ConfigService.save_full_config(content, merge=False)
     else:
         raise UnsupportedRollbackTarget(f"no live config writer for system/{entity_id}")
     ConfigService.clear_cache()

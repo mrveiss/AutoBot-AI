@@ -14,7 +14,7 @@ UPDATED: Now uses config_manager for consistent model selection
 """
 
 import copy
-from typing import Dict, Optional
+from typing import Dict, Iterable, Optional
 
 import yaml
 
@@ -28,7 +28,7 @@ from autobot_shared.ssot_constants import RetryConfig
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
-from services.config_merge import keep_unedited_addresses, merge_into_persisted, read_fresh
+from services.config_merge import changed_values, edited_payload, merge_into_persisted, read_fresh, with_section_edits
 from services.config_repair_check import RepairCheck
 from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
@@ -479,9 +479,9 @@ class ConfigService:
         """Update Redis configuration"""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
-                ConfigService.prepare_yaml_write()
-                current_config = config_manager.to_dict()
-                _apply_task_transport(current_config, config_data)
+                view = read_fresh(ConfigService, ConfigService.get_redis_config)  # refuses a broken file first
+                current_config = merge_into_persisted({})  # the file alone: no environment or default values (#23716)
+                _apply_task_transport(current_config, changed_values(config_data, view))
                 # Save updated config (the save path strips the prompts section)
                 ConfigService._save_config_to_file(current_config)
 
@@ -527,7 +527,7 @@ class ConfigService:
     @staticmethod
     @locked_config_write
     def save_full_config(
-        config_data: Metadata, expected_version: Optional[str] = None, *, merge: bool = True
+        config_data: Metadata, expected_version: Optional[str] = None, *, merge: bool = True, chosen: Iterable = ()
     ) -> Dict[str, str]:
         """Save the config and reload: merged over the file (#19802), or replacing it if ``merge=False`` (rollback)."""
         try:
@@ -537,7 +537,7 @@ class ConfigService:
                 # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
                 filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
                 ConfigService._keep_persisted_bind_host(filtered_config)
-                filtered_config = keep_unedited_addresses(filtered_config, lambda: read_fresh(ConfigService))
+                filtered_config = edited_payload(filtered_config, ConfigService, merge, chosen)
                 if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
                     filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
                 ConfigService._save_config_to_file(merge_into_persisted(filtered_config) if merge else filtered_config)
@@ -567,8 +567,8 @@ class ConfigService:
             with exclusive_file_lock(config_manager.base_config_file):
                 ConfigService.prepare_yaml_write()  # before the version check and to_dict (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
-                current_config = config_manager.to_dict()
-                current_config["backend"] = backend_settings
+                view = read_fresh(ConfigService, ConfigService.get_backend_settings)
+                current_config = with_section_edits("backend", backend_settings, view)  # edits only (#23716)
                 ConfigService._save_config_to_file(current_config)  # the save path strips the prompts section
             config_manager.reload()
             ConfigService.clear_cache()  # force fresh load on next access

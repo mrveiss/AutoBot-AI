@@ -45,6 +45,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from celery_app import celery_app
+from config.settings_merge import leaf_paths
 from services import telemetry_settings
 from services.config_revision_service import ConfigRevisionService
 from services.config_service import ConfigService
@@ -698,7 +699,7 @@ async def update_hardware_priority(
     from config.loader import deep_merge
 
     merged_config = deep_merge(copy.deepcopy(before_config), patch)
-    ConfigService.save_full_config(merged_config)
+    ConfigService.save_full_config(merged_config, chosen=leaf_paths(patch))
     ConfigService.clear_cache()
 
     # Apply in-memory so the running process respects the new ordering
@@ -774,7 +775,7 @@ async def _persist_telemetry_patch(
     # this only keeps the audit revision's before/after snapshots complete.
     before_config.setdefault("telemetry", telemetry_settings.persisted_telemetry())
     merged_config = deep_merge(copy.deepcopy(before_config), {"telemetry": fields})
-    ConfigService.save_full_config(merged_config)
+    ConfigService.save_full_config(merged_config, chosen=leaf_paths({"telemetry": fields}))
     ConfigService.clear_cache()
 
     changed = _compute_flat_diff(before_config, merged_config)
