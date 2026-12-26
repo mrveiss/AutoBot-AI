@@ -79,24 +79,27 @@ async def assert_provider_call_allowed(provider: Any) -> None:
         await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
 
 
-async def switch_refusal(registry: Any) -> str | None:
-    """Why *registry* had no provider to give, when the switch refuses some of its providers; None otherwise.
+async def switch_refusal(
+    registry: Any, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
+) -> str | None:
+    """Why *registry* had no provider to give, when the switch refuses one this request could use; None otherwise.
 
-    For a caller left without a provider: "none available" would send the user looking at keys and networks.
+    For a caller left without a provider, with the arguments it asked for one: "none available" would send the user
+    looking at keys and networks. A registered provider that the request could not have used is not a reason.
     """
     if not external_apis_disabled():
         return None
     refused = []
-    for name in sorted(str(entry["name"]) for entry in registry.list_providers()):
+    for provider in await registry.operator_candidates(provider_name, conversation_id, model_name):
         try:
-            await assert_provider_call_allowed(registry.get_provider_by_name(name))
+            await assert_provider_call_allowed(provider)
         except EgressBlockedError:
-            refused.append(name)
+            refused.append(provider.provider_name)
     if not refused:
         return None
     return (
         "No language model provider is available: AUTOBOT_DISABLE_EXTERNAL_APIS is on, "
-        f"so these external providers are not used: {', '.join(refused)}"
+        f"so these external providers are not used: {', '.join(sorted(refused))}"
     )
 
 

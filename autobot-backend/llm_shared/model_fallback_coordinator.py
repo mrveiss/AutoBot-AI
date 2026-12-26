@@ -493,7 +493,8 @@ class ModelFallbackCoordinator:
             # Not a rate limit: no fallback hop can help, and retrying is futile (#15022).
             return LLMResponse(content="", error=str(exc), model=request.model_name or "")
         if provider is None:
-            reason = await switch_refusal(registry) or "All providers unavailable"
+            refusal = await switch_refusal(registry, provider_name, model_name=request.model_name)
+            reason = refusal or "All providers unavailable"
             return LLMResponse(content="", error=reason, model=request.model_name or "")
         if hop_guard is not None:
             await hop_guard(request.metadata.get("selected_provider") or provider.provider_name)

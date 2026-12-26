@@ -15,6 +15,7 @@ from fastapi import HTTPException
 import api.chat_compare as compare_mod
 import llm_shared
 from api.openai_compat import _select_provider_or_503
+from autobot_shared.llm_provider_order import ORDER_ENV_VAR
 from services.llm_fallback_chain import resolve_attempt_provider
 
 from .base_provider import BaseProvider
@@ -113,6 +114,24 @@ async def test_with_no_permitted_provider_left_every_caller_is_told_it_is_the_sw
         assert _SWITCH in told
         assert "openai" in told
     assert "ollama" not in chat  # it is down, not refused
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chain,blamed", [(["ollama"], False), (["ollama", "openai"], True)])
+async def test_the_switch_is_blamed_only_for_a_provider_the_request_could_have_used(monkeypatch, chain, blamed):
+    """OpenAI is registered in both cases; the configured order leaves it out of the first."""
+    monkeypatch.setenv(ORDER_ENV_VAR, ",".join(chain))
+    registry = _registry(_Operators("ollama", up=False), _Operators("openai"))
+    registry.set_fallback_chain(chain)
+    monkeypatch.setattr(llm_shared, "get_provider_registry", lambda: registry)
+
+    _, chat = await resolve_attempt_provider(registry, None, None)
+    dispatched = (await ModelFallbackCoordinator._dispatch(_request(), registry)).error
+    _, compared = await compare_mod._resolve_provider("ollama/m", _request())
+    with pytest.raises(HTTPException) as compat:
+        await _select_provider_or_503(registry, _request())
+
+    assert [_SWITCH in (told or "") for told in (chat, dispatched, compared, compat.value.detail)] == [blamed] * 4
 
 
 @pytest.mark.asyncio

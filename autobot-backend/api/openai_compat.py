@@ -186,7 +186,8 @@ async def _select_provider_or_503(registry, llm_request: LLMRequest):
     except AllCredentialsNeedReauthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if provider is None:
-        reason = await switch_refusal(registry)  # the switch is the operator's choice, not a capacity problem
+        # the switch is the operator's choice, not a capacity problem
+        reason = await switch_refusal(registry, model_name=llm_request.model_name)
         raise HTTPException(status_code=503, detail=reason or "No LLM providers available")
     return provider
 
