@@ -8214,6 +8214,11 @@ export interface components {
              */
             api_key: string;
             /**
+             * Api Key Set
+             * @default false
+             */
+            api_key_set: boolean;
+            /**
              * Enabled
              * @default false
              */
