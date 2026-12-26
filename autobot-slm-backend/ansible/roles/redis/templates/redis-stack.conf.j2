@@ -100,7 +100,7 @@ replica-read-only yes
 
 # Memory Management
 maxmemory {{ redis_memory_limit }}
-maxmemory-policy allkeys-lru
+maxmemory-policy {{ redis_maxmemory_policy }}
 maxclients {{ redis_maxclients }}
 
 # Lazy Freeing
