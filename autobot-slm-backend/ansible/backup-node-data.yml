@@ -175,7 +175,7 @@
       block:
         - name: Trigger Redis BGSAVE
           ansible.builtin.command:
-            cmd: redis-cli BGSAVE
+            cmd: redis-cli -p {{ redis_port }} BGSAVE
           register: redis_save
           ignore_errors: true
           changed_when: false

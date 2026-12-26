@@ -16,7 +16,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <div class="section-export-buttons" v-if="analysis">
         <button
@@ -238,7 +238,7 @@
                   }"
                 >
                   <div class="factor-label">
-                    <i :class="getRiskFactorIcon(String(factor))"></i>
+                    <Icon :name="getRiskFactorIcon(String(factor))" />
                     {{ formatFactorName(String(factor)) }}
                   </div>
                   <div class="factor-bar-container">
@@ -509,7 +509,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   font-weight: 600;
 }
 
-.bug-prediction-section h3 i {
+.bug-prediction-section h3 .icon {
   color: var(--color-error);
 }
 
@@ -541,7 +541,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   color: var(--color-success-light);
 }
 
-.bug-prediction-section .success-state i {
+.bug-prediction-section .success-state .icon {
   color: var(--chart-green);
 }
 
@@ -682,7 +682,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
   border: 1px solid rgba(59, 130, 246, 0.2);
 }
 
-.bug-prediction-section .prevention-tips i {
+.bug-prediction-section .prevention-tips .icon {
   color: var(--color-warning-light);
   margin-top: var(--spacing-0-5);
 }
@@ -698,16 +698,16 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .summary-card.clickable:hover { transform: translateY(-2px); }
 .top-risk-factors-summary { margin: var(--spacing-5) var(--spacing-0); padding: var(--spacing-4); background: rgba(17, 24, 39, 0.6); border-radius: var(--radius-xl); border: 1px solid rgba(239, 68, 68, 0.2); }
 .top-risk-factors-summary h4 { color: var(--color-error-light); font-size: 1em; margin-bottom: var(--spacing-4); display: flex; align-items: center; gap: var(--spacing-2); }
-.top-risk-factors-summary h4 i { color: var(--color-error); }
+.top-risk-factors-summary h4 .icon { color: var(--color-error); }
 .risk-factors-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--spacing-3); }
 .risk-factor-card { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-3-5); background: rgba(30, 41, 59, 0.5); border-radius: var(--radius-lg); border-left: 3px solid var(--text-tertiary); }
 .risk-factor-card.critical { border-left-color: var(--color-error); background: rgba(239, 68, 68, 0.1); }
 .risk-factor-card.high { border-left-color: var(--chart-orange); background: rgba(249, 115, 22, 0.1); }
 .risk-factor-card.medium { border-left-color: var(--color-warning); background: rgba(234, 179, 8, 0.1); }
 .risk-factor-card .factor-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: rgba(71, 85, 105, 0.4); border-radius: var(--radius-lg); }
-.risk-factor-card .factor-icon i { font-size: 1.1em; color: var(--text-muted); }
-.risk-factor-card.critical .factor-icon i { color: var(--color-error-light); }
-.risk-factor-card.high .factor-icon i { color: var(--chart-orange-light); }
+.risk-factor-card .factor-icon .icon { width: 1.1em; height: 1.1em; color: var(--text-muted); }
+.risk-factor-card.critical .factor-icon .icon { color: var(--color-error-light); }
+.risk-factor-card.high .factor-icon .icon { color: var(--chart-orange-light); }
 .risk-factor-card .factor-details { flex: 1; }
 .risk-factor-card .factor-name { color: var(--text-primary); font-weight: 600; font-size: 0.95em; margin-bottom: var(--spacing-1); }
 .risk-factor-card .factor-count { color: var(--color-warning-light); font-size: 0.85em; font-weight: 500; margin-bottom: var(--spacing-1); }
@@ -751,13 +751,13 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .file-details .detail-section { margin-bottom: var(--spacing-4); }
 .file-details .detail-section:last-child { margin-bottom: var(--spacing-0); }
 .file-details h5 { color: var(--text-secondary); font-size: 0.9em; margin-bottom: var(--spacing-2-5); display: flex; align-items: center; gap: var(--spacing-1-5); }
-.file-details h5 i { color: var(--text-tertiary); }
+.file-details h5 .icon { color: var(--text-tertiary); }
 .factors-breakdown { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .factor-row { display: flex; align-items: center; gap: var(--spacing-3); }
 .factor-row .factor-label { width: 140px; color: var(--text-muted); font-size: 0.85em; display: flex; align-items: center; gap: var(--spacing-1-5); }
-.factor-row .factor-label i { width: 16px; text-align: center; color: var(--text-tertiary); }
+.factor-row .factor-label .icon { width: 16px; height: 16px; color: var(--text-tertiary); }
 .factor-row.high-value .factor-label { color: var(--color-error-light); }
-.factor-row.high-value .factor-label i { color: var(--color-error); }
+.factor-row.high-value .factor-label .icon { color: var(--color-error); }
 .factor-row.medium-value .factor-label { color: var(--color-warning-light); }
 .factor-row .factor-bar-container { flex: 1; height: 8px; background: rgba(71, 85, 105, 0.3); border-radius: var(--radius-default); overflow: hidden; }
 .factor-row .factor-bar { height: 100%; border-radius: var(--radius-default); transition: width 0.3s; }
@@ -769,9 +769,9 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .factor-row.medium-value .factor-value { color: var(--color-warning-light); }
 .tips-list, .tests-list { list-style: none; padding: var(--spacing-0); margin: var(--spacing-0); }
 .tips-list li, .tests-list li { display: flex; align-items: flex-start; gap: var(--spacing-2-5); padding: var(--spacing-2-5) var(--spacing-3); background: rgba(30, 41, 59, 0.5); border-radius: var(--radius-md); margin-bottom: var(--spacing-1-5); font-size: 0.85em; line-height: 1.4; }
-.tips-list li i { color: var(--color-warning-light); margin-top: var(--spacing-0-5); }
+.tips-list li .icon { color: var(--color-warning-light); margin-top: var(--spacing-0-5); }
 .tips-list li { color: var(--text-secondary); border-left: 3px solid var(--color-warning-light); }
-.tests-list li i { color: var(--chart-purple-light); margin-top: var(--spacing-0-5); }
+.tests-list li .icon { color: var(--chart-purple-light); margin-top: var(--spacing-0-5); }
 .tests-list li { color: var(--chart-purple-light); border-left: 3px solid var(--chart-purple-light); }
 
 /* Issue #538: Code Intelligence Scores Section */
