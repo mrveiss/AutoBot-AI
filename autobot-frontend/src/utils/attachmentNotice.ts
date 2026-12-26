@@ -11,6 +11,7 @@
 
 import i18n from '@/i18n'
 import { useToast } from '@/composables/useToast'
+import { contentNoticeText } from '@/utils/contentNotice'
 
 export const ATTACHMENT_NOTICE_CODES = [
   'unavailable',
@@ -51,6 +52,21 @@ export function showAttachmentNotice(metadata: AttachmentNoticeMetadata | undefi
   useToast().showToast(attachmentNoticeText(metadata), 'warning')
 }
 
+/** Message types that are the page telling the person something: never a reply, never renamed (#17820). */
+const NOTICE_TYPES: readonly string[] = ['attachment_notice', 'content_notice']
+
+export function isNoticeType(type: string | undefined): boolean {
+  return !!type && NOTICE_TYPES.includes(type)
+}
+
+/** Toast a streamed notice frame. False for any other frame, which the caller then handles (#17820). */
+export function showStreamNotice(type: string | undefined, metadata: Record<string, unknown> | undefined): boolean {
+  if (!isNoticeType(type)) return false
+  if (type === 'content_notice') useToast().showToast(contentNoticeText(metadata), 'warning')
+  else showAttachmentNotice(metadata as AttachmentNoticeMetadata | undefined)
+  return true
+}
+
 interface StoredMessage {
   text?: string
   content?: string
@@ -66,8 +82,10 @@ interface StoredMessage {
  * backend's English fallback text is only for clients that do not know the key.
  */
 export function storedMessageText(msg: StoredMessage): string {
-  if ((msg.messageType || msg.type) === 'attachment_notice') {
+  const type = msg.messageType || msg.type
+  if (type === 'attachment_notice') {
     return attachmentNoticeText((msg.metadata || msg.rawData) as AttachmentNoticeMetadata | undefined)
   }
+  if (type === 'content_notice') return contentNoticeText(msg.metadata || msg.rawData) // #17820
   return msg.text || msg.content || ''
 }

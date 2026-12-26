@@ -97,6 +97,7 @@ async def test_scrape_url_success_with_ingest():
     with (
         patch("api.knowledge_scrape.WebFetcher.fetch", new_callable=AsyncMock, return_value=mock_result),
         patch("web_fetch.ingest.ingest_markdown", new_callable=AsyncMock, return_value=True),
+        patch("api.knowledge_scrape.check_knowledge_write_permission", new_callable=AsyncMock),
     ):
         response = await scrape_url(ScrapeRequest(url="https://example.com", ingest=True))
 
@@ -113,6 +114,7 @@ async def test_scrape_url_ingest_failure_is_non_fatal():
     with (
         patch("api.knowledge_scrape.WebFetcher.fetch", new_callable=AsyncMock, return_value=mock_result),
         patch("web_fetch.ingest.ingest_markdown", new_callable=AsyncMock, side_effect=RuntimeError("chromadb down")),
+        patch("api.knowledge_scrape.check_knowledge_write_permission", new_callable=AsyncMock),
     ):
         response = await scrape_url(ScrapeRequest(url="https://example.com", ingest=True))
 

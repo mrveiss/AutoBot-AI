@@ -29,6 +29,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError
+from knowledge.connectors.claim import new_tally
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -143,8 +144,11 @@ async def _ingest_results_to_kb(
             sync_result.errors.append(reason)
             continue
         try:
-            await connector._ingest_content(content)
-            sync_result.added += 1
+            status = await connector._ingest_content(content)
+            if status == "duplicate":
+                sync_result.duplicates += 1
+            elif status != "empty":
+                sync_result.added += 1
         except Exception as exc:
             logger.error("Ingest failed for %s: %s", fetch_result.url, exc)
             sync_result.errors.append("%s: %s" % (fetch_result.url, exc))
@@ -393,6 +397,7 @@ class WebCrawlerConnector(AbstractConnector):
         same_origin: bool = True,
         on_seed_complete: Callable[[str], Awaitable[None]] | None = None,
         profile: IngestProfile = IngestProfile.DOCUMENT,
+        sync_result: SyncResult | None = None,
     ) -> List[FetchResult]:
         """BFS crawl starting from *seed_urls*.
 
@@ -409,6 +414,7 @@ class WebCrawlerConnector(AbstractConnector):
             ingest: When True, write successful pages to the KB.
             same_origin: When True, restrict crawl to same scheme+host per seed.
             profile: What to keep from each page (#18826); passed to the fetcher's extractor.
+            sync_result: Filled with what ingest stored, found already there, and could not store (#18122).
 
         Returns:
             List of FetchResult (successful + failed pages encountered).
@@ -429,13 +435,8 @@ class WebCrawlerConnector(AbstractConnector):
                 await on_seed_complete(seed)
 
         if ingest:
-            sync_result = SyncResult(
-                connector_id=self.config.connector_id,
-                started_at=now_utc(),
-                completed_at=None,
-                status="running",
-            )
-            await _ingest_results_to_kb(all_results, self, sync_result)
+            tally = sync_result or new_tally(self.config.connector_id)
+            await _ingest_results_to_kb(all_results, self, tally)
 
         return all_results
 

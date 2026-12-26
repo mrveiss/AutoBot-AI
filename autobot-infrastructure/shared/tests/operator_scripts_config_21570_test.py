@@ -130,11 +130,8 @@ def test_a_chat_that_was_not_encrypted_is_an_error_and_is_left_unchanged(tmp_pat
 
 
 class _KnowledgeBase:
-    def __init__(self, config_manager=None):
-        pass
-
-    async def ainit(self) -> None:
-        pass
+    async def initialize(self) -> bool:
+        return True
 
     async def search(self, query: str, top_k: int) -> list[dict]:
         return [{"content": query}] * top_k
@@ -147,4 +144,8 @@ def test_the_documentation_check_passes_when_the_searches_find_results(monkeypat
     """The searches used to start a second loop inside the running one, so every one of them failed."""
     script = _load("analysis/test_kb_documentation.py")
     monkeypatch.setitem(sys.modules, "knowledge_base", SimpleNamespace(KnowledgeBase=_KnowledgeBase))
+    # The factory keeps the one instance in the process (#18122): start without one, and put its state back after.
+    monkeypatch.setattr("knowledge_factory._knowledge_base_instance", None)
+    monkeypatch.setattr("knowledge_factory._last_kb_init_failure", 0.0)
+    monkeypatch.setattr("knowledge_factory._adopt_in_this_process", True)
     assert asyncio.run(script.test_documentation_search()) is True
