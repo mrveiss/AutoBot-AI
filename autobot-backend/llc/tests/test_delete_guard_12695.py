@@ -94,6 +94,20 @@ def _goal(level: GoalLevel, parent_id=None) -> LLCGoal:  # noqa: ANN001
     )
 
 
+def _item(project_id: uuid.UUID, title: str, sprint_id=None) -> LLCWorkItem:  # noqa: ANN001
+    return LLCWorkItem(
+        id=uuid.uuid4(),
+        company_id=COMPANY,
+        project_id=project_id,
+        sprint_id=sprint_id,
+        identifier=f"T-{title}",
+        title=title,
+        type=WorkItemType.TASK,
+        status=WorkItemStatus.READY,
+        labels=[],  # its default is Postgres-only, so the harness drops it
+    )
+
+
 async def test_a_portfolio_with_programs_is_not_deleted(factory) -> None:  # noqa: ANN001
     portfolio = _portfolio()
     await _add(factory, portfolio, _program(portfolio.id), _program(portfolio.id), _program())
@@ -163,19 +177,7 @@ async def test_deleting_a_sprint_takes_its_items_and_boards_out_of_it(factory) -
             sprint.id: await BoardService().get_or_create_sprint_board(session, str(COMPANY), str(sprint.id))
             for sprint in (gone, kept)
         }
-        for number, sprint in enumerate((gone, kept), start=1):
-            session.add(
-                LLCWorkItem(
-                    id=uuid.uuid4(),
-                    company_id=COMPANY,
-                    project_id=project.id,
-                    sprint_id=sprint.id,
-                    identifier=f"T-{number}",
-                    title=sprint.name,
-                    type=WorkItemType.TASK,
-                    status=WorkItemStatus.READY,
-                )
-            )
+        session.add_all([_item(project.id, sprint.name, sprint.id) for sprint in (gone, kept)])
         await session.commit()
 
     with patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()):
@@ -252,17 +254,7 @@ async def test_disposing_of_a_project_takes_boards_out_of_it_and_its_sprints(fac
         await BoardService().get_or_create_sprint_board(session, str(COMPANY), str(sprint.id), name="sprint")
         own = await BoardService().get_or_create_kanban(session, str(COMPANY), str(project.id), name="project")
         await BoardService().get_or_create_kanban(session, str(COMPANY), str(kept.id), name="kept")
-        session.add(
-            LLCWorkItem(
-                id=uuid.uuid4(),
-                company_id=COMPANY,
-                project_id=kept.id,
-                identifier="T-1",
-                title="kept",
-                type=WorkItemType.TASK,
-                status=WorkItemStatus.READY,
-            )
-        )
+        session.add(_item(kept.id, "kept"))
         await session.commit()
 
     with (

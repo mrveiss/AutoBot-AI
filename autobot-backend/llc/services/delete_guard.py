@@ -86,13 +86,12 @@ async def release_sprints(session: AsyncSession, sprint_ids: Sequence[uuid.UUID]
     The sprints are locked first: a board that is being created for one is committed, and released, before this goes on.
     """
     await session.execute(select(LLCSprint.id).where(LLCSprint.id.in_(sprint_ids)).with_for_update())
-    for model in (LLCWorkItem, LLCBoard):
-        await session.execute(
-            update(model)
-            .where(model.sprint_id.in_(sprint_ids))
-            .values(sprint_id=None)
-            .execution_options(synchronize_session=False)
-        )
+    # Each table is named in its own update(): the append-only guard on approval rows (#17043) reads the name.
+    for release in (
+        update(LLCWorkItem).where(LLCWorkItem.sprint_id.in_(sprint_ids)),
+        update(LLCBoard).where(LLCBoard.sprint_id.in_(sprint_ids)),
+    ):
+        await session.execute(release.values(sprint_id=None).execution_options(synchronize_session=False))
 
 
 async def release_project_boards(session: AsyncSession, project_id: uuid.UUID) -> None:
