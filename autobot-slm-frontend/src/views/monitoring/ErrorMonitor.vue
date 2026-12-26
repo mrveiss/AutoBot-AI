@@ -269,7 +269,7 @@ onMounted(() => dataPoller.start(''))
     <BaseAlert v-if="loadFailed" variant="error" class="mb-6" :message="$t(hasLoaded ? 'monitoring.errorMonitor.refreshFailed' : 'monitoring.errorMonitor.loadFailed')" data-testid="errors-load-error" />
 
     <!-- Stats Cards -->
-    <div v-if="hasLoaded || !loadFailed" class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
+    <div v-if="hasLoaded" class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.errorMonitor.totalErrors') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ stats.total_errors }}</p>
@@ -335,7 +335,7 @@ onMounted(() => dataPoller.start(''))
         </div>
 
         <!-- Error List -->
-        <ErrorTable :errors="filteredErrors" @open="selectError">
+        <ErrorTable :errors="filteredErrors" :loading="!hasLoaded" @open="selectError">
           <template v-if="totalErrors > perPage" #footer>
             <BasePagination
               :page="currentPage"
@@ -379,7 +379,7 @@ onMounted(() => dataPoller.start(''))
               </span>
             </div>
             <div
-              v-if="topErrors.length === 0"
+              v-if="hasLoaded && topErrors.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noUnresolvedErrors') }}
@@ -402,7 +402,7 @@ onMounted(() => dataPoller.start(''))
               >
             </div>
             <div
-              v-if="categories.length === 0"
+              v-if="hasLoaded && categories.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noCategories') }}
@@ -425,7 +425,7 @@ onMounted(() => dataPoller.start(''))
               >
             </div>
             <div
-              v-if="components.length === 0"
+              v-if="hasLoaded && components.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noComponents') }}

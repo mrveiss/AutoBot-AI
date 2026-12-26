@@ -76,7 +76,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { expiryText } = useExpiryText()
 
-// BaseTable rows are plain records; the API type carries no index signature.
+// BaseTable takes plain records, so each row is a copy of its certificate.
 const rows = computed<TableRow[]>(() => props.endpoints.map((endpoint) => ({ ...endpoint })))
 const asEndpoint = (row: TableRow): TLSEndpointResponse => row as unknown as TLSEndpointResponse
 const orDash = (value: unknown): string => (value ? String(value) : '-')

@@ -69,6 +69,15 @@ describe('ErrorMonitor list (#14778)', () => {
     expect(wrapper.find(LOAD_ERROR).exists()).toBe(false)
   })
 
+  it('says that it is loading, not that there are no errors, until the first answer', async () => {
+    api.getRecentErrors.mockReturnValue(new Promise(() => {}))
+    await show()
+    expect(wrapper.find(TABLE).text()).toContain(T.loading)
+    for (const text of [T.noErrorsFound, T.noUnresolvedErrors, T.noCategories, T.noComponents, T.totalErrors]) {
+      expect(wrapper.text()).not.toContain(text)
+    }
+  })
+
   it('shows neither "no errors" nor zeros when nothing has loaded', async () => {
     api.getRecentErrors.mockRejectedValue(new Error('HTTP 503'))
     await show()

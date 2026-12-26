@@ -13,6 +13,8 @@
     row-key="event_id"
     size="compact"
     :aria-label="$t('monitoring.errorMonitor.errorMonitoring')"
+    :loading="loading"
+    :loading-label="$t('monitoring.errorMonitor.loading')"
     :empty-title="$t('monitoring.errorMonitor.noErrorsFound')"
     data-testid="errors"
   >
@@ -21,7 +23,7 @@
     </template>
     <template #cell-severity="{ value }"><BaseBadge size="sm" :rounded="false" :variant="severityVariant(String(value))">{{ value }}</BaseBadge></template>
     <template #cell-message="{ row }">
-      <button type="button" class="block max-w-sm truncate text-start font-medium cursor-pointer hover:underline" :title="asError(row).message" @click="emit('open', asError(row))">{{ asError(row).message }}</button>
+      <button type="button" class="block max-w-sm truncate text-start font-medium text-autobot-text-link cursor-pointer hover:underline" :title="asError(row).message" @click="emit('open', asError(row))">{{ asError(row).message }}</button>
     </template>
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
   </BaseTable>
@@ -34,12 +36,12 @@ import { BaseBadge, BaseTable, type BaseTableColumn, type SemanticVariant, type 
 import type { RecentError } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
 
-const props = defineProps<{ errors: RecentError[] }>()
+const props = defineProps<{ errors: RecentError[]; loading: boolean }>()
 const emit = defineEmits<{ open: [error: RecentError] }>()
 
 const { t } = useI18n()
 
-// BaseTable rows are plain records; the API type carries no index signature.
+// BaseTable takes plain records, so each row is a copy of its error.
 const rows = computed<TableRow[]>(() => props.errors.map((error) => ({ ...error })))
 const asError = (row: TableRow): RecentError => row as unknown as RecentError
 

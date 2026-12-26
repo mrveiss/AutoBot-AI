@@ -33,7 +33,7 @@ const props = defineProps<{ logs: AuditLogResponse[] }>()
 
 const { t } = useI18n()
 
-// BaseTable rows are plain records; the API type carries no index signature.
+// BaseTable takes plain records, so each row is a copy of its log entry.
 const rows = computed<TableRow[]>(() => props.logs.map((log) => ({ ...log })))
 const orDash = (value: unknown): string => (value ? String(value) : '-')
 
