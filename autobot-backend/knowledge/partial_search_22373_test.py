@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
 from autobot_shared.embedding_model import SearchFailedError, TransientEmbeddingError
 from autobot_shared.error_boundaries.decorators import error_boundary
-from autobot_shared.partial_search import DEGRADED_KEY, PartialSearch, settle, was_degraded
+from autobot_shared.partial_search import DEGRADED_KEY, PartialSearch, settle_search, was_degraded
 from initialization.search_handlers import register_search_handlers
 from knowledge.search import SearchMixin
 from knowledge.search_components.hybrid_search import HybridSearcher
@@ -52,10 +52,10 @@ async def test_with_embeddings_down_and_no_keyword_hit_the_search_fails():
 
 def test_settle_raises_only_when_a_leg_failed_and_nothing_else_was_found():
     failure = TransientEmbeddingError("down")
-    assert settle([], None) == []
+    assert settle_search([], None) == []
     with pytest.raises(TransientEmbeddingError):
-        settle([], failure)
-    assert was_degraded(settle([{"content": "x"}], failure))
+        settle_search([], failure)
+    assert was_degraded(settle_search([{"content": "x"}], failure))
 
 
 @pytest.mark.asyncio

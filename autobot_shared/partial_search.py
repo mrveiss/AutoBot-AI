@@ -55,7 +55,7 @@ def with_partial_note(context: str, degraded: bool) -> str:
     return f"{PARTIAL_SEARCH_NOTE}\n\n{context}"
 
 
-def settle(found: list, failed: BaseException | bool | None) -> list:
+def settle_search(found: list, failed: BaseException | bool | None) -> list:
     """*found*, marked degraded when a leg *failed*; raises ``SearchFailedError`` when there is nothing else."""
     if not failed:
         return found
@@ -86,5 +86,5 @@ class PartialSearch:
             return [] if default is None else default
 
     def settle(self, found: list) -> list:
-        """:func:`settle` with the failure the legs collected."""
-        return settle(found, self.failure)
+        """:func:`settle_search` with the failure the legs collected."""
+        return settle_search(found, self.failure)

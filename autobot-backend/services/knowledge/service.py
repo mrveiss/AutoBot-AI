@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Tuple
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.partial_search import PartialSearch, settle, was_degraded, with_partial_note
+from autobot_shared.partial_search import PartialSearch, settle_search, was_degraded, with_partial_note
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
@@ -162,7 +162,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             if (degraded and not getattr(r, "semantic_score", 0)) or self._filter_by_score([r], score_threshold)
         ]
         context_string = with_partial_note(self.format_knowledge_context(filtered_results), degraded)
-        citations = settle(self.format_citations(filtered_results), degraded)
+        citations = settle_search(self.format_citations(filtered_results), degraded)
 
         logger.info(
             "Retrieved %d/%d facts (threshold: %s) in %.3fs",

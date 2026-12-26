@@ -42,7 +42,7 @@ from auth_middleware import get_current_user
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.partial_search import PartialSearch, settle, with_partial_note
+from autobot_shared.partial_search import PartialSearch, settle_search, with_partial_note
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_MAX_OFFSET
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
@@ -367,7 +367,7 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
         # Calculate totals
         keys = ("facts", "related_facts", "documentation")
         found = [hit for key in keys for hit in result[key]]
-        marked = iter(settle(found, "sources_failed" in result))  # #22373
+        marked = iter(settle_search(found, "sources_failed" in result))  # #22373
         result.update({key: [next(marked) for _ in result[key]] for key in keys})
         result["total_results"] = len(found)
 
@@ -526,7 +526,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
             logger.warning("Doc context failed: %s", e)
 
     context_string = "".join(context_parts)
-    citations = settle(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
+    citations = settle_search(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
     context_string = with_partial_note(context_string, partial.degraded)
 
     return {

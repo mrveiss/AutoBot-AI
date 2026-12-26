@@ -31,7 +31,7 @@ from auth_middleware import get_current_user
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.partial_search import settle
+from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
@@ -378,7 +378,7 @@ async def _search_with_all_queries(
             logger.error("Search failed for query '%s': %s", search_query, e)
             failure = SearchFailedError("knowledge search failed")
 
-    all_results = settle(all_results, failure)  # #22373: every query failing is not "no results"
+    all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
     return all_results[:search_limit]
 

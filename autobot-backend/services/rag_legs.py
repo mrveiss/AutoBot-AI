@@ -15,7 +15,7 @@ from typing import List, Set, Tuple
 from advanced_rag_optimizer import RAGMetrics, RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.partial_search import settle
+from autobot_shared.partial_search import settle_search
 from knowledge.search_filters import KbPrincipal
 from knowledge.stale_filter import drop_stale
 from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked
@@ -271,7 +271,7 @@ class RAGLegsMixin:
         """A degraded search gets the docs leg; it raises only when that too found nothing (#22373)."""
         if metrics.degraded and not results and plan.docs:
             results = await self._merge_docs_leg(query, results, categories, max_results, principal)
-        return settle(results, metrics.degraded)
+        return settle_search(results, metrics.degraded)
 
     async def _merge_docs_leg(
         self,
