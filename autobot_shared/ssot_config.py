@@ -61,7 +61,7 @@ from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
-from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, ollama_client_url
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address
 from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
@@ -2280,7 +2280,7 @@ class AutoBotConfig(RedactedSettings):
 
     @model_validator(mode="after")
     def _resolve_ollama_host(self) -> "AutoBotConfig":
-        """``vm.ollama`` also takes the legacy ``OLLAMA_HOST`` input (#18357)."""
+        """``vm.ollama``, ``port.ollama`` and ``llm.ollama_endpoint`` take the one winning address (#18357)."""
         apply_ollama_address(self)
         return self
 
@@ -2327,8 +2327,8 @@ class AutoBotConfig(RedactedSettings):
 
     @property
     def ollama_url(self) -> str:
-        """The Ollama URL clients dial; the precedence lives in ``ssot_ollama_host`` (#18357)."""
-        return ollama_client_url(self)
+        """The Ollama URL clients dial, resolved at load by ``ssot_ollama_host`` (#18357)."""
+        return self.llm.ollama_endpoint
 
     def get_ollama_url_for_model(self, model_name: str) -> str:
         """Get Ollama base URL routed by model name (#1070)."""

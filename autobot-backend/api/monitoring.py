@@ -420,7 +420,7 @@ def _resolve_service_urls() -> tuple:
     try:
         npu_url = f"http://{_ssot.vm.npu}:{_ssot.port.npu}/health"
         browser_url = f"http://{_ssot.vm.browser}:{_ssot.port.browser}/health"
-        ollama_url = ollama_version_url(f"http://{_ssot.vm.ollama}:{_ssot.port.ollama}")
+        ollama_url = ollama_version_url(_ssot.ollama_url)
         chromadb_url = f"http://{_ssot.vm.chromadb}:{_ssot.port.chromadb}{CHROMADB_HEARTBEAT_PATH}"  # #19321, #19423
     except Exception:
         # Issue #1229: Use ConfigRegistry (defaults from SSOT via registry_defaults)

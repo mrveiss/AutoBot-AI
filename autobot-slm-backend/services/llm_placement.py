@@ -49,5 +49,6 @@ def llm_infra_vars(node_roles: list, node_id_to_ip: dict[str, str]) -> dict:
     for role, prefix in _CLIENTS.items():
         client_nodes = {nr.node_id for nr in node_roles if nr.role_name == role}
         infra_vars[f"{prefix}_host"] = "127.0.0.1" if client_nodes == {llm_node} else ip
-        infra_vars[f"{prefix}_port"] = config.port.ollama
+        # the port the node's Ollama listens on, not the one this process dials (which a URL can change, #18357)
+        infra_vars[f"{prefix}_port"] = type(config.port)().ollama
     return infra_vars

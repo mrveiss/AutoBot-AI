@@ -37,9 +37,14 @@ Host keys use one format in every file:
 - A `*_URL` or `*_ENDPOINT` key carries the scheme, as in `http://`, `redis://` or `ws://`.
 - `OLLAMA_HOST` is Ollama's own variable. Its upstream format is `host[:port]`, and it is the only exception.
 
-AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_ENDPOINT` (when not the default),
-`AUTOBOT_OLLAMA_URL` (when not a loopback default), `AUTOBOT_OLLAMA_HOST` with `AUTOBOT_OLLAMA_PORT`, then
-`OLLAMA_HOST` as a legacy input, then loopback. A bind-all value such as `0.0.0.0` is never dialed.
+AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_ENDPOINT`, `AUTOBOT_OLLAMA_URL`,
+`AUTOBOT_OLLAMA_HOST` with `AUTOBOT_OLLAMA_PORT`, then `OLLAMA_HOST` as a legacy input, then loopback.
+
+- An endpoint or URL may omit the scheme; only `http` and `https` are accepted; a trailing `/` or `/api` is removed.
+- **A loopback endpoint or URL on the default port counts as unset**, because the shipped env files and installers
+  write it. So it never beats a configured host.
+- A port written in `OLLAMA_HOST` wins over a default `AUTOBOT_OLLAMA_PORT`; any other port there wins over it.
+- A bind-all value such as `0.0.0.0` is never dialed.
 
 `repo_tests/env_file_family_18555_test.py` enforces both rules over every tracked env file. It fails when
 a host key breaks the format, when two files disagree on a key's format, when a second Docker env file

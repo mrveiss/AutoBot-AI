@@ -21,7 +21,11 @@ only) does not see it; a control below pins that shape.
 
 Also refused (#18357): a second DERIVATION of the host from the environment, that is, reading ``OLLAMA_HOST`` or
 ``AUTOBOT_OLLAMA_HOST`` or declaring a settings field with either as its alias, anywhere but the homes in
-``_HOMES``. NOT detected: a variable name held in a constant, or a URL rebuilt from ``vm.ollama`` and the port.
+``_HOMES``. NOT detected: a variable name held in a constant.
+
+And a URL rebuilt from the parts: an f-string holding ``://`` that formats ``vm.ollama`` or ``port.ollama``
+(an attribute, a ``get_host``/``get_port``/registry lookup, or a local name bound from one). It drops the scheme
+and path that ``config.ollama_url`` keeps. ``_REBUILDS`` names the sites that may, with the reason.
 
 Scope: backend, SLM backend and shared; every ``tests`` directory and test module is skipped on purpose.
 """
@@ -244,6 +248,98 @@ def test_only_the_ssot_homes_derive_the_ollama_host_from_the_environment():
         if names:
             found[rel] = names
     assert found == _HOMES, "read the Ollama address from config.ollama_url; only its home derives it"
+
+
+_PART_KEYS = frozenset({"vm.ollama", "port.ollama"})
+_LOCKED = "open PR #23820 holds the file; move to config.ollama_url once it is on main (#18357)"
+#: file -> (sites, why it may build the URL itself). Exact: a new site fails, and so does a stale entry.
+_REBUILDS = {
+    "autobot-backend/agents/overseer/command_explanation_service.py": (1, _LOCKED),
+    "autobot-backend/agents/overseer/overseer_agent.py": (1, _LOCKED),
+    "autobot-backend/config/model_config.py": (2, _LOCKED),
+    "autobot-backend/config/service_config.py": (1, _LOCKED),
+    "autobot-backend/api/monitoring.py": (1, "the fallback for when the SSOT object itself cannot be read"),
+    "autobot-backend/services/npu_client.py": (1, "a caller's own host or port overrides the SSOT URL"),
+}
+
+
+def _is_part(node: ast.AST, bound: frozenset[str] = frozenset()) -> bool:
+    """True when *node* yields the Ollama host or port: an attribute, a lookup by key, or a name in *bound*."""
+    for sub in ast.walk(node):
+        if (
+            isinstance(sub, ast.Attribute)
+            and sub.attr == "ollama"
+            and _called_name(sub).split(".")[-2:][0]
+            in (
+                "vm",
+                "port",
+            )
+        ):
+            return True
+        if isinstance(sub, ast.Call) and sub.args and isinstance(sub.args[0], ast.Constant):
+            key, name = sub.args[0].value, _called_name(sub.func).split(".")[-1]
+            if key in _PART_KEYS or (key == "ollama" and name in ("get_host", "get_port")):
+                return True
+        if isinstance(sub, ast.Name) and sub.id in bound:
+            return True
+    return False
+
+
+def url_rebuilds(tree: ast.AST) -> list[int]:
+    """Lines of the f-strings that build a URL out of the Ollama host or port."""
+    bound = frozenset(
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and _is_part(node.value)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    )
+    return sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.JoinedStr)
+        and any(isinstance(v, ast.Constant) and "://" in str(v.value) for v in node.values)
+        and any(isinstance(v, ast.FormattedValue) and _is_part(v.value, bound) for v in node.values)
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'u = f"http://{config.vm.ollama}:{config.port.ollama}"',
+        'u = f"http://{_ssot.vm.ollama}:11434"',
+        'h = config.vm.ollama\nu = f"http://{h}:11434"',
+        'h = self.get_host("ollama")\nu = f"http://{h}:11434"',
+        "u = f\"http://{ConfigRegistry.get('vm.llm')}:{ConfigRegistry.get('port.ollama')}\"",
+    ],
+)
+def test_the_detector_sees_a_rebuilt_url(source):
+    assert url_rebuilds(parse_cache.parse(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "u = config.ollama_url",
+        'u = f"{config.ollama_url}/api/tags"',
+        'm = f"Ollama on {config.vm.ollama}"',
+        'u = f"http://{config.vm.redis}:{config.port.redis}"',
+    ],
+)
+def test_the_detector_ignores_the_url_property_and_other_services(source):
+    assert not url_rebuilds(parse_cache.parse(source))
+
+
+def test_no_new_module_rebuilds_the_ollama_url():
+    root = repo_root()
+    found = {}
+    for rel in REACH.examined(root):
+        if rel == "autobot_shared/ssot_ollama_host.py":
+            continue
+        lines = url_rebuilds(parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace")))
+        if lines:
+            found[rel] = len(lines)
+    assert found == {rel: count for rel, (count, _why) in _REBUILDS.items()}, "use config.ollama_url"
 
 
 def test_no_production_module_reads_config_ollama_host():

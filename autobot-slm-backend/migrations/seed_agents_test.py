@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,21 @@ def test_migrate_seeds_every_agent_in_the_canonical_roster(monkeypatch, real_age
     assert roster, "fixture loaded an empty roster -- test would pass vacuously"
     assert set(store.keys()) == {cfg["agent_id"] for cfg in roster}
     assert len(store) == len(roster)
+
+
+def test_the_seeder_default_endpoint_is_the_ssot_ollama_url(monkeypatch, real_agent_seeder):
+    """#18357: ``services/agent_seeder.py`` seeds with ``config.ollama_url``, not ``llm.ollama_endpoint``."""
+    from autobot_shared.ssot_config import config as ssot_config
+
+    monkeypatch.setattr(type(ssot_config), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
+    database = types.ModuleType("models.database")
+    database.SlmAgent = object  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "models.database", database)
+    monkeypatch.setitem(sys.modules, "_agent_seeder_18357", None)  # restores the absence after the load
+
+    seeder = _real_load("_agent_seeder_18357", "services/agent_seeder.py")
+
+    assert seeder._DEFAULT_OLLAMA_ENDPOINT == "http://ollama.example.test:21434"
 
 
 def test_migrate_writes_the_configured_fields_per_agent(monkeypatch, real_agent_seeder):
