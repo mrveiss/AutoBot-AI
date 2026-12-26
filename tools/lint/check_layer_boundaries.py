@@ -207,6 +207,21 @@ def _tracked_aliases(node: ast.AST) -> dict[str, str]:
     return {a.asname or a.name: members[a.name] for a in node.names if a.name in members}
 
 
+def _names_bound_to_something_else(node: ast.AST) -> set[str]:
+    """Names *node* binds, whatever the syntax, unless it is the import of ``typing.TYPE_CHECKING`` itself."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        tracked = _tracked_aliases(node)
+        bound = {alias.asname or alias.name.split(".")[0] for alias in node.names}
+        return {name for name in bound if tracked.get(name) != "type-checking"}
+    if isinstance(node, ast.Name):
+        return set() if isinstance(node.ctx, ast.Load) else {node.id}
+    if isinstance(node, (ast.alias, ast.keyword)):
+        return set()  # an alias belongs to its import, above; a call's keyword binds nothing
+    # def, class, except-as and match captures; a parameter; a match mapping's rest
+    spelled = (getattr(node, field, None) for field in ("name", "arg", "rest"))
+    return {name for name in spelled if isinstance(name, str)}
+
+
 def _required_parameters(args: ast.arguments) -> set[str]:
     """Parameters without a default: ``def f(read=getenv)`` may well be the alias itself."""
     positional = [*args.posonlyargs, *args.args]
@@ -245,7 +260,8 @@ def followed_references(tree: ast.AST) -> dict[int, set[str]]:
     for node in ast.walk(tree):
         for name, kind in _tracked_aliases(node).items():
             followed.setdefault(name, set()).add(kind)
-    for name in {node.id for node in names if not isinstance(node.ctx, ast.Load)} - {"TYPE_CHECKING"}:
+    rebound = {name for node in ast.walk(tree) for name in _names_bound_to_something_else(node)}
+    for name in rebound - {"TYPE_CHECKING"}:
         followed.get(name, set()).discard("type-checking")
     hidden = _hidden_by_parameters(tree, followed)
     return {id(node): followed[node.id] for node in names if node.id in followed and id(node) not in hidden}

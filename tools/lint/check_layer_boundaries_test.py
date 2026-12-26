@@ -93,6 +93,27 @@ def _rules(rel: str, source: str) -> list[str]:
             ["imports-module"],
             id="type-checking-alias-reassigned",
         ),
+        *(
+            pytest.param(
+                _CHAT,
+                f"from typing import TYPE_CHECKING as TC\n{rebinding}\nif TC:\n    import llc",
+                ["imports-module"],
+                id=f"type-checking-alias-rebound-by-{how}",
+            )
+            for how, rebinding in {
+                "from-import": "from config import ENABLED as TC",
+                "import": "import config as TC",
+                "def": "def TC(): ...",
+                "class": "class TC: ...",
+                "except": "try: ...\nexcept Exception as TC: ...",
+            }.items()
+        ),
+        pytest.param(
+            _CHAT,
+            "from typing import TYPE_CHECKING as TC\ndef f(TC=True):\n    if TC:\n        import llc",
+            ["imports-module"],
+            id="type-checking-alias-is-a-parameter",
+        ),
         pytest.param(
             _CHAT,
             "def f():\n    from os import getenv as load\n    load('A')\n"
