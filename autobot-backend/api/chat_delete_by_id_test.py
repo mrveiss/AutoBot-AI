@@ -70,7 +70,8 @@ async def test_the_session_is_gone_afterwards():
     response = await _call(history, "c1")
     body = json.loads(response.body)
     assert response.status_code == 200
-    assert body["data"] == {"session_id": "c1", "deleted": True}
+    assert (body["data"]["session_id"], body["data"]["deleted"]) == ("c1", True)
+    assert body["data"]["memory_cleanup"]["verbatim_error"] is None
     assert history.sessions == {"c2"}
 
 

@@ -9,9 +9,11 @@ route; only the Chroma collections are in memory and Redis is a set of tombstone
 """
 
 import json
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import fakeredis.aioredis
 import pytest
 from fastapi import HTTPException
 
@@ -19,16 +21,22 @@ import api.chat_sessions as chat_sessions
 import memory.trajectory_store as trajectory_module
 import memory.verbatim_store as verbatim_module
 from api import data_storage
-from api.chat_memory_cleanup import purge_chat_memory
+from api.chat_memory_cleanup import CHAT_KEPT, purge_chat_memory
 from api.schemas_chat import SessionDeleteData
+from autobot_shared import redis_client
+from autobot_shared.time_utils import utc_timestamp
 from chat_history import conversation_tombstone
+from chat_history import session_lease as lease_mod
 from chat_history.session_lease_20862_test import _Manager
+from eval import live_turn
 from tasks.memory_tasks import _async_compact_snapshot, _async_write_verbatim
 from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
 OTHER = "7b2e1c7a-3d4e-4f50-8b12-2c3d4e5f6071"
-WHEN = "2026-12-01T00:00:00+00:00"
+OLD = "2020-01-01T00:00:00+00:00"
+_HELD_FOR_MS = 60_000
 
 
 def _redis_with(tombstones: set) -> SimpleNamespace:
@@ -66,7 +74,7 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
 async def _chat(world, session_id: str) -> None:
     """A stored chat with one saved turn and one saved question."""
     await world.manager.save_session(session_id, messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
-    await _async_write_verbatim(session_id, 0, "user", "my secret", WHEN, "alice")
+    await _async_write_verbatim(session_id, 0, "user", "my secret", utc_timestamp(), "alice")
     await _capture(world, session_id)
 
 
@@ -84,11 +92,11 @@ def _sessions_left(world) -> tuple[list, list]:
     return turns, asked
 
 
-async def _delete(session_id: str) -> dict:
+async def _delete(session_id: str, reason: str = "owner_match") -> dict:
     response = await chat_sessions.delete_session.__wrapped__(
         session_id,
         MagicMock(),
-        ownership={"authorized": True, "reason": "owner_match"},
+        ownership={"authorized": True, "reason": reason},
         file_action="delete",
         file_options=None,
     )
@@ -159,7 +167,7 @@ async def test_no_session_id_deletes_nothing(world, session_id):
 @pytest.mark.asyncio
 async def test_a_chat_that_is_not_stored_keeps_its_leftover_memory(world):
     """Memory of chats deleted earlier goes through the approval queue (#17038), not through this route."""
-    await _async_write_verbatim(SID, 0, "user", "left over", WHEN, "alice")
+    await _async_write_verbatim(SID, 0, "user", "left over", utc_timestamp(), "alice")
 
     with pytest.raises(Exception, match="not found"):
         await _delete(SID)
@@ -173,7 +181,7 @@ async def test_a_turn_saved_while_the_chat_is_deleted_is_swept(world, monkeypatc
     delete = chat_sessions.delete_session_or_refer
 
     async def delete_while_a_turn_lands(manager, session_id, requested_by):
-        await _async_write_verbatim(session_id, 1, "assistant", "late", WHEN, "alice")
+        await _async_write_verbatim(session_id, 1, "assistant", "late", utc_timestamp(), "alice")
         await delete(manager, session_id, requested_by)
 
     monkeypatch.setattr(chat_sessions, "delete_session_or_refer", delete_while_a_turn_lands)
@@ -188,7 +196,7 @@ async def test_a_turn_saved_while_the_chat_is_deleted_is_swept(world, monkeypatc
 async def test_a_turn_saved_after_the_delete_leaves_nothing(world):
     world.tombstones.add(conversation_tombstone.tombstone_key(SID))  # what delete_session writes
 
-    await _async_write_verbatim(SID, 0, "user", "late", WHEN, "alice")
+    await _async_write_verbatim(SID, 0, "user", "late", utc_timestamp(), "alice")
     await _async_compact_snapshot(SID, "late snapshot", "alice")
 
     assert await _capture(world, SID) == ""
@@ -208,10 +216,183 @@ async def test_the_data_storage_route_deletes_and_reports_the_memory(world):
 
 
 @pytest.mark.asyncio
-async def test_a_search_index_that_cannot_be_cleared_keeps_the_turns_for_a_retry(world, monkeypatch):
+async def test_a_non_owner_delete_touches_no_memory(world):
+    await _chat(world, SID)
+
+    with pytest.raises(HTTPException) as refused:
+        await _delete(SID, reason="shared_access")
+
+    assert refused.value.status_code == 403
+    assert _sessions_left(world) == ([SID], [SID])
+
+
+async def _lease_busy(monkeypatch, server) -> None:
+    monkeypatch.setattr(lease_mod, "CHAT_LEASE_WAIT_S", 0.2)
+    holder = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+    await holder.set(lease_mod.CHAT_LEASE_KEY_PREFIX + SID, "another-writer", px=_HELD_FOR_MS)
+
+
+async def _lease_store_down(monkeypatch, server) -> None:
+    monkeypatch.setattr(lease_mod, "CHAT_LEASE_STORE_SILENT_S", 0.1)
+    monkeypatch.setattr(lease_mod, "_lease_client", AsyncMock(return_value=None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refuse", [_lease_busy, _lease_store_down])
+@pytest.mark.parametrize("route", ["chat", "data_storage"])
+async def test_a_refused_delete_leaves_both_stores_untouched(world, monkeypatch, fake_session_lease, refuse, route):
+    await _chat(world, SID)
+    await refuse(monkeypatch, fake_session_lease)
+
+    with pytest.raises(lease_mod.SessionLeaseError):
+        if route == "chat":
+            await _delete(SID)
+        else:
+            await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert _sessions_left(world) == ([SID], [SID])
+    assert (world.chats / f"{SID}_chat.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_chat_file_that_cannot_be_removed_is_not_reported_as_missing(world, monkeypatch):
+    await _chat(world, SID)
+    monkeypatch.setattr(world.manager, "_delete_session_files", AsyncMock(side_effect=OSError("read-only")))
+
+    with pytest.raises(HTTPException) as refused:
+        await _delete(SID)
+
+    assert (refused.value.status_code, refused.value.detail) == (503, CHAT_KEPT)
+    assert _sessions_left(world) == ([], [])
+    result = await data_storage.delete_conversation(SID, MagicMock(), None)
+    assert result["success"] is False and CHAT_KEPT in result["errors"]
+
+
+@pytest.mark.asyncio
+async def test_new_questions_carry_their_session_for_a_where_delete(world):
+    await _capture(world, SID)
+
+    assert world.questions._collection.rows[0][1]["session_id"] == SID
+
+
+def _older_question(row_id: str, session_id: str) -> tuple:
+    """A row saved before ``session_id`` was metadata."""
+    actions = json.dumps([{"action": "chat_response", "session_id": session_id}])
+    return row_id, {"strategy": "chat", "action_sequence_json": actions}, "q"
+
+
+@pytest.mark.asyncio
+async def test_a_row_pushed_over_a_page_boundary_by_another_delete_is_still_removed(world, monkeypatch):
+    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 2)
+    rows = [("a", OTHER), ("b", OTHER), ("mine", SID), ("d", OTHER)]
+    collection = PagedCollection([_older_question(*row) for row in rows], is_async=True)
+    world.questions._collection = collection
+    read, shifted = collection.get, []
+
+    async def get_then_shift(**kwargs):
+        page = await read(**kwargs)
+        if "strategy" in kwargs["where"] and not shifted:
+            shifted.append(collection.rows.pop(0))  # "mine" moves into the page already read
+        return page
+
+    collection.get = get_then_shift
+
+    assert await world.questions.delete_session(SID) == 1
+    assert [row_id for row_id, *_ in collection.rows] == ["b", "d"]
+
+
+@pytest.mark.asyncio
+async def test_rows_that_keep_changing_are_a_failure_not_a_success(world):
+    collection = PagedCollection([_older_question(f"o{i}", OTHER) for i in range(20)], is_async=True)
+    world.questions._collection = collection
+    read = collection.get
+
+    async def get_then_shrink(**kwargs):
+        page = await read(**kwargs)
+        if "strategy" in kwargs["where"] and kwargs["offset"] == 0:
+            collection.rows.pop(0)
+        return page
+
+    collection.get = get_then_shrink
+
+    assert (await purge_chat_memory(SID))["past_questions_error"] is not None
+
+
+def _deleted_during_the_write(world, monkeypatch, collection) -> None:
+    """The tombstone appears after the writer's first check and before its row lands."""
+    add = collection.add
+
+    async def delete_then_add(**kwargs):
+        world.tombstones.add(conversation_tombstone.tombstone_key(SID))
+        await add(**kwargs)
+
+    monkeypatch.setattr(collection, "add", delete_then_add, raising=False)
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_races_the_delete_takes_its_row_back(world, monkeypatch):
+    _deleted_during_the_write(world, monkeypatch, world.verbatim._collection)
+    _deleted_during_the_write(world, monkeypatch, world.questions._collection)
+
+    assert await _async_write_verbatim(SID, 0, "user", "late", utc_timestamp(), "alice") == ""
+    world.tombstones.clear()
+    await _async_compact_snapshot(SID, "late snapshot", "alice")
+    world.tombstones.clear()
+    assert await _capture(world, SID) == ""
+
+    assert _sessions_left(world) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_task_older_than_the_tombstone_writes_only_for_a_stored_chat(world, monkeypatch):
+    monkeypatch.setattr("chat_history.ChatHistoryManager", lambda: world.manager)
+    await world.manager.save_session(OTHER, messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+
+    await _async_write_verbatim(SID, 0, "user", "very late", OLD, "alice")
+    await _async_write_verbatim(OTHER, 0, "user", "delayed", OLD, "alice")
+
+    assert _sessions_left(world)[0] == [OTHER]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_second_pass_is_reported_through_the_chats_alias(world, monkeypatch):
+    import api.chat as chat_api
+
+    await _chat(world, SID)
+    monkeypatch.setattr(chat_api, "log_request_context", MagicMock())
+    delete = chat_sessions.delete_session_or_refer
+
+    async def delete_then_lose_the_store(manager, session_id, requested_by):
+        await delete(manager, session_id, requested_by)
+        monkeypatch.setattr(verbatim_module, "get_verbatim_store", AsyncMock(side_effect=ConnectionError("down")))
+
+    monkeypatch.setattr(chat_sessions, "delete_session_or_refer", delete_then_lose_the_store)
+
+    response = await chat_api.delete_chat_by_id.__wrapped__(
+        SID, {"username": "alice"}, MagicMock(), {"authorized": True, "reason": "owner_match"}
+    )
+
+    memory = json.loads(response.body)["data"]["memory_cleanup"]
+    assert memory["verbatim_error"] == "the verbatim turns could not be deleted"
+    assert memory["verbatim_turns_deleted"] == 1
+
+
+@pytest.mark.asyncio
+async def test_the_eval_purges_its_own_sessions_memory(world, monkeypatch):
+    session_id = f"eval-g-{uuid.uuid4().hex}"
+    await _chat(world, session_id)
+    monkeypatch.setattr("chat_history.ChatHistoryManager", lambda: world.manager)
+
+    await live_turn._delete_history(session_id)
+
+    assert _sessions_left(world) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_redis_failure_in_the_search_index_keeps_the_turns_for_a_retry(world, monkeypatch):
     await _chat(world, SID)
     monkeypatch.setattr(verbatim_module, "_SYMBOLIC_INDEX_ENABLED", True)
-    monkeypatch.setattr(world.verbatim, "_deindex_symbolic", AsyncMock(side_effect=ConnectionError("down")))
+    monkeypatch.setattr(redis_client, "get_redis_client", AsyncMock(side_effect=ConnectionError("down")))
 
     result = await purge_chat_memory(SID)
 

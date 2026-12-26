@@ -45196,6 +45196,7 @@ export interface components {
             session_id: string;
             /** Deleted */
             deleted: unknown;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -53136,10 +53137,7 @@ export interface components {
             errors: string[];
             /** Success */
             success: boolean;
-            /** Memory Cleanup */
-            memory_cleanup?: {
-                [key: string]: unknown;
-            } | null;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };

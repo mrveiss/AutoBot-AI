@@ -479,6 +479,13 @@ class VerbatimStore:
         chunks.sort(key=lambda c: c["score"], reverse=True)
         return chunks
 
+    async def delete_chunk(self, chunk_id: str) -> None:
+        """Delete one chunk and its index terms (#23894)."""
+        collection = await self._get_collection()
+        await collection.delete(ids=[chunk_id])
+        if _SYMBOLIC_INDEX_ENABLED:
+            await self._deindex_symbolic([chunk_id])
+
     async def delete_session(self, session_id: str) -> int:
         """Delete all verbatim chunks for a session (opt-out / retention).
 

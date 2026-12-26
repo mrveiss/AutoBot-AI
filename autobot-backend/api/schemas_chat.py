@@ -96,7 +96,6 @@ class SessionDeleteData(BaseModel):
     terminal_cleanup: TerminalCleanupResult | None = None
     kb_cleanup: KbCleanupResult | None = None
     transcript_cleanup: TranscriptCleanupResult | None = None
-    #: Declared since #16502: with no `extra: allow`, an unlisted key is dropped.
     knowledge_context_cleanup: KnowledgeContextCleanupResult | None = None
     memory_cleanup: MemoryCleanupResult | None = None
 
@@ -281,6 +280,7 @@ class ChatDeleteData(BaseModel):
 
     session_id: str
     deleted: Any
+    memory_cleanup: MemoryCleanupResult | None = None
 
 
 class ChatData(BaseModel):

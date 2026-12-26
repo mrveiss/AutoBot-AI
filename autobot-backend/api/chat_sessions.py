@@ -991,7 +991,7 @@ async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
 # api/chat_sessions_delete_cleanup.py -- split out, not added here, because
 # this file was already at scripts/check_python_file_size.py's recorded
 # ceiling. See that module's docstring for why.
-from api.chat_memory_cleanup import purge_memory_after_delete, purge_memory_before_delete
+from api.chat_memory_cleanup import memory_purged_for_delete, purge_memory_after_delete
 from api.chat_sessions_delete_cleanup import _cleanup_chat_knowledge_context, _cleanup_knowledge_base_facts
 from api.legacy_transcript_disposal import (  # #18293: delete first, owner-verified transcript removal
     delete_session_or_refer,
@@ -1122,9 +1122,8 @@ async def delete_session(
     message_count = await chat_history_manager.get_session_message_count(session_id)
     # #18293: delete first, then clean up -- a missing session is a 404 with nothing touched.
     requested_by = (ownership.get("user_data") or {}).get("username")
-    # #23894: saved memory goes first, so a store that fails keeps the chat for a retry.
-    memory_before = await purge_memory_before_delete(chat_history_manager, session_id)
-    await delete_session_or_refer(chat_history_manager, session_id, requested_by)
+    async with memory_purged_for_delete(chat_history_manager, session_id) as memory_before:  # #23894
+        await delete_session_or_refer(chat_history_manager, session_id, requested_by)
     memory_result = await purge_memory_after_delete(session_id, memory_before)
     file_result, terminal_result, kb_result, transcript_result, knowledge_context_result = (
         await _perform_all_session_cleanup(
