@@ -31,6 +31,7 @@ from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
@@ -107,7 +108,7 @@ class SetRealtimeProviderRequest(BaseModel):
 
 def _get_model() -> str:
     cfg = get_config()
-    return cfg.misc.voice_realtime_model or "gpt-realtime-2"
+    return cfg.misc.voice_realtime_model or declared_default("misc.voice_realtime_model")
 
 
 async def _start_telemetry(session_id: str, user_id: str | None) -> None:

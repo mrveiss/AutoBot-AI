@@ -20,7 +20,7 @@ from autobot_shared.chat_model_context import chat_context_options, chat_keep_al
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
-from autobot_shared.ssot_config import DEFAULT_LLM_MODEL
+from autobot_shared.ssot_config import DEFAULT_LLM_MODEL, config
 from dependencies import provide_config_manager
 from services.tool_output_filter import get_tool_output_filter
 
@@ -243,7 +243,7 @@ Rules:
                 "stream": False,
                 "options": {
                     "temperature": 0.3,  # Lower for more consistent explanations
-                    "top_p": 0.9,
+                    "top_p": config.llm_top_p,
                     **chat_context_options(model),
                 },
                 **chat_keep_alive_field(model),
