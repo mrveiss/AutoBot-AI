@@ -5,6 +5,7 @@
 """The one man-page ingestion path keys every fact per host (#22272)."""
 
 import asyncio
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from services import man_page_ingestion as ingest
@@ -190,16 +191,17 @@ def test_the_scan_endpoint_uses_this_path():
         patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(2, 0))) as batches,
     ):
         result = asyncio.run(pop._scan_and_store_man_pages(object(), 2, ["1"], _ctx("host-a")))
-    listing.assert_awaited_once_with(["1"])
+    listing.assert_awaited_once_with(None)
     assert batches.await_args.args[1] == [("cp", "1"), ("ls", "1")]
-    assert (result["items_added"], result["total_scanned"], result["machine_id"]) == (2, 2, "host-a")
+    assert (result["items_added"], result["total_scanned"], result["machine_id"]) == (2, 2, socket.gethostname())
     assert not hasattr(pop, "_store_single_man_page")
 
 
 def test_the_changes_endpoint_uses_this_path():
     from api import knowledge_population as pop
 
-    scan = {"changes": {"added": [{"command": "ls"}], "updated": [{"command": "cp"}], "removed": [{"command": "rm"}]}}
+    added = {"command": "ls", "file_path": "/usr/share/man/man1/ls.1.gz"}
+    scan = {"changes": {"added": [added], "updated": [{"command": "cp"}], "removed": [{"command": "rm"}]}}
     with (
         patch("services.fast_document_scanner.FastDocumentScanner.scan_for_changes", return_value=scan),
         patch("autobot_shared.redis_client.get_redis_client", MagicMock()),
@@ -208,8 +210,8 @@ def test_the_changes_endpoint_uses_this_path():
         patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(1, 0))) as batches,
     ):
         result = asyncio.run(pop.scan_man_pages_changes(request={}, req=MagicMock(), background_tasks=MagicMock()))
-    assert batches.await_args.args[1] == [("ls", None), ("cp", None)]
-    assert (result["items_stored"], result["parsed_count"], result["machine_id"]) == (1, 2, "host-a")
+    assert batches.await_args.args[1] == [("ls", "1"), ("cp", None)]
+    assert (result["items_stored"], result["parsed_count"], result["machine_id"]) == (1, 2, socket.gethostname())
 
 
 def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
@@ -222,3 +224,18 @@ def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
     ):
         outcome = asyncio.run(ingest.index_commands_in_batches(kb, [("ls", "1")], _ctx("host-a")))
     assert outcome == ingest.BatchOutcome(0, 0)
+
+
+def test_a_suffixed_section_is_fetched_as_itself_and_keyed_as_its_directory():
+    kb = MagicMock()
+    kb.store_fact = AsyncMock(return_value={"status": "success"})
+    content = AsyncMock(return_value="NAME Carp")
+    with (
+        patch.object(ingest, "_get_man_content", content),
+        patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="die")),
+        patch.object(ingest, "host_node_id", AsyncMock(return_value=None)),
+    ):
+        asyncio.run(ingest.index_commands_in_batches(kb, [("Carp", "3pm")], _ctx("host-a")))
+    content.assert_awaited_once_with("Carp", "3pm")
+    metadata = kb.store_fact.await_args.kwargs["metadata"]
+    assert metadata["section"] == "3" and metadata["unique_key"].endswith(":carp:3")

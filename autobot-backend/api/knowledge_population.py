@@ -19,6 +19,7 @@ Related Issues: #185 (Split), #209 (Knowledge split)
 """
 
 import asyncio
+import socket
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
@@ -38,7 +39,12 @@ from knowledge.schemas.population import (
     TaskStatusResponse,
 )
 from knowledge_factory import get_or_create_knowledge_base
-from services.man_page_ingestion import changed_commands, get_all_available_commands, index_commands_in_batches
+from services.man_page_ingestion import (
+    changed_commands,
+    get_all_available_commands,
+    index_commands_in_batches,
+    key_section,
+)
 from utils.template_loader import knowledge_data_exists, load_knowledge_data
 
 logger = get_logger(__name__)
@@ -915,13 +921,15 @@ async def _scan_and_store_man_pages(
 ) -> dict:
     """Index this host's man pages (all sections unless given) through the one ingestion path (#22272)."""
     try:
-        commands = sorted(await get_all_available_commands(sections))[:limit]
+        listed = await get_all_available_commands(None)
+        # A requested "3" takes the 3pm pages too: they live in man3 and are recorded as section 3 (#22272).
+        commands = sorted(c for c in listed if not sections or c[1] in sections or key_section(c[1]) in sections)[
+            :limit
+        ]
         if not commands:
             return {"status": "success", "message": "No man pages found to index", "items_added": 0, "items_failed": 0}
         outcome = await index_commands_in_batches(kb_to_use, commands, system_context)
-        return _build_man_scan_result(
-            outcome.indexed, outcome.storage_failed, len(commands), system_context["machine_id"]
-        )
+        return _build_man_scan_result(outcome.indexed, outcome.storage_failed, len(commands), socket.gethostname())
     except Exception as e:
         logger.error("Man page scan failed: %s", e)
         return {"status": "error", "message": "Operation failed", "items_added": 0, "items_failed": 0}
@@ -971,7 +979,7 @@ async def scan_man_pages(
             "status": "success",
             "message": "Man page scan started in background",
             "background": True,
-            "machine_id": system_context["machine_id"],
+            "machine_id": socket.gethostname(),
             "limit": limit,
             "sections": sections,
         }
@@ -1003,7 +1011,7 @@ async def scan_man_pages_changes(
 
     limit = request.get("limit") if request else None
     system_context = get_system_context()
-    machine_id = system_context["machine_id"]
+    machine_id = socket.gethostname()  # the scanner's state is kept under the hostname, as before (#22272)
     scanner = FastDocumentScanner(get_redis_client(async_client=False, database="main"))
 
     # Issue #666: Wrap blocking scanner call in asyncio.to_thread to avoid event loop blocking

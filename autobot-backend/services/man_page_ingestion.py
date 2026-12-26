@@ -65,6 +65,20 @@ class BatchOutcome(NamedTuple):
     storage_failed: int = 0
 
 
+def key_section(section: str) -> str:
+    """The section a page is keyed and recorded under: its digit (``3pm`` -> ``3``, ``1ssl`` -> ``1``), else itself.
+
+    It is the man directory the page lives in, which is what the facts already stored are keyed by (#22272).
+    """
+    return section[0] if section[:1].isdigit() else section
+
+
+def _section_of_path(path: str) -> Optional[str]:
+    """The section of a man page's path (``.../man8/x.8.gz`` gives ``"8"``), or None."""
+    directory = os.path.basename(os.path.dirname(path))
+    return directory[3:] or None if directory.startswith("man") else None
+
+
 async def resolve_man_section(command: str) -> Optional[str]:
     """The section ``man`` resolves ``command`` to (``man -w`` path ``.../man8/x.8.gz`` gives ``"8"``), or None."""
     process = await asyncio.create_subprocess_exec(
@@ -81,15 +95,17 @@ async def resolve_man_section(command: str) -> Optional[str]:
         return None
     if process.returncode != 0:
         return None
-    directory = os.path.basename(os.path.dirname(stdout.decode().strip().split("\n")[0]))
-    return directory[3:] or None if directory.startswith("man") else None
+    return _section_of_path(stdout.decode().strip().split("\n")[0])
 
 
 def changed_commands(scan_result: dict) -> list:
-    """``(command, None)`` for every added or updated page of a ``scan_for_changes`` result."""
+    """``(command, section)`` for every added or updated page of a ``scan_for_changes`` result.
+
+    The section is the changed file's own; None (``man`` resolves it) only for a change that names no file.
+    """
     changes = scan_result.get("changes", {})
     entries = [*changes.get("added", []), *changes.get("updated", [])]
-    return [(entry["command"], None) for entry in entries if entry.get("command")]
+    return [(e["command"], _section_of_path(e.get("file_path") or "")) for e in entries if e.get("command")]
 
 
 async def get_all_available_commands(sections=INDEXED_SECTIONS):
@@ -279,7 +295,7 @@ def _format_man_content(command: str, section: str, description: str, man_conten
     Returns:
         Formatted content string
     """
-    section_name = _SECTION_NAMES.get(section, "Other")
+    section_name = _SECTION_NAMES.get(key_section(section), "Other")
 
     return f"""# {command}({section}) - {description}
 
@@ -304,8 +320,9 @@ async def _store_page(
         return None
     description = await _get_man_page_description(command)
     content = _format_man_content(command, section, description, man_content, system_ctx)
-    unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, section)
-    metadata = build_man_page_metadata(command, section, system_ctx, unique_key, node_id)
+    keyed = key_section(section)
+    unique_key = generate_unique_key(system_ctx["machine_id"], system_ctx["os_name"], command, keyed)
+    metadata = build_man_page_metadata(command, keyed, system_ctx, unique_key, node_id)
     try:
         result = await kb_v2.store_fact(content=content, metadata=metadata)
     except Exception as e:
