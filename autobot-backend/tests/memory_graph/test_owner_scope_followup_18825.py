@@ -37,6 +37,7 @@ from chat_history.graph_owner import session_owner_scope  # noqa: E402
 from chat_history.layers import Layer2OnDemand  # noqa: E402
 from chat_workflow.tiered_context_sources import resolve_owner_scope  # noqa: E402
 from initialization.memory_graph_handlers import ENTITY_NAME_IN_USE_DETAIL, register_memory_graph_handlers  # noqa: E402
+from knowledge.search_filters import principal_for_identity  # noqa: E402
 from mcp_server.autobot_server import AutoBotMCPServer  # noqa: E402
 from memory.manager import _ProviderRouter  # noqa: E402
 from services.memory.postgres_provider import PostgresMemoryProvider  # noqa: E402
@@ -146,16 +147,17 @@ class TestOrgRule:
 
     def test_the_conversation_org_key_is_org_id_on_both_the_stamp_and_the_l2_read(self):
         meta = {"user_id": ALICE_ID, "org_id": "org-1"}
-        session = SimpleNamespace(metadata={**meta, "tenant_id": "someone-elses-tenant"})
 
-        assert resolve_owner_scope(session) == session_owner_scope(meta) == ORG_1
+        owner = resolve_owner_scope(principal_for_identity(ALICE_ID, "org-1"))
+
+        assert owner == session_owner_scope(meta) == ORG_1
 
     @pytest.mark.asyncio
     async def test_l2_context_finds_the_conversation_the_session_wrote(self):
         meta = {"user_id": ALICE_ID, "org_id": "org-1"}
         stamped = {**ALICE_CONV, **owner_fields(session_owner_scope(meta))}
         graph = QueryHost([stamped, BOB_CONV], search_down=True)
-        owner = resolve_owner_scope(SimpleNamespace(metadata=meta))
+        owner = resolve_owner_scope(principal_for_identity(ALICE_ID, "org-1"))
 
         context = {"user_message": "Tell me about Alice", "memory_graph": graph, "owner": owner}
         out = await Layer2OnDemand().render(context)
