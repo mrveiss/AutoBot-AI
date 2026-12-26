@@ -6,7 +6,8 @@
 
 The one flow that changes persisted worker state: ``/pair`` accepts an ID and a
 configuration from the main host, ``/pairing-status`` reports it and
-``/unpair`` clears it. Applying the configuration that arrives with a pairing —
+``/unpair`` clears it. Both writes accept only the main host (#16658,
+``worker_caller_auth``). Applying the configuration that arrives with a pairing —
 including the model preload it can request — belongs to the same flow and lives
 here with it.
 
@@ -21,6 +22,7 @@ from typing import Any, Dict
 
 from api_schemas import PairRequest, PairResponse
 from fastapi import HTTPException
+from worker_caller_auth import MAIN_HOST_ONLY
 from worker_identity import PAIRING_STATUS_FILE, WORKER_ID_FILE, get_pairing_status, save_pairing_status, save_worker_id
 
 from async_compat import fire_and_forget
@@ -34,7 +36,7 @@ class WorkerPairingMixin:
     def _register_pairing_routes(self):
         """Register /pair, /pairing-status, and /unpair routes (Issue #641)."""
 
-        @self.app.post("/pair", response_model=PairResponse)
+        @self.app.post("/pair", response_model=PairResponse, dependencies=MAIN_HOST_ONLY)
         async def pair_with_main_host(request: PairRequest):
             """Issue #641: Assign worker ID and establish pairing with main host."""
             return await self._handle_pair(request)
@@ -44,7 +46,7 @@ class WorkerPairingMixin:
             """Issue #641: Get current pairing status."""
             return self._handle_pairing_status()
 
-        @self.app.post("/unpair")
+        @self.app.post("/unpair", dependencies=MAIN_HOST_ONLY)
         async def unpair_from_main_host():
             """Issue #641: Unpair from main host, allowing re-pairing."""
             return self._handle_unpair()
@@ -63,15 +65,14 @@ class WorkerPairingMixin:
             PairResponse indicating success or failure.
         """
         try:
-            # Reject if already paired with a different host
+            # Reject if already paired with a different host. An id alone is no pairing: starting up gives one too.
+            paired_host = self.pairing_status.get("main_host")
             if self.worker_id and self.worker_id != request.worker_id:
-                if self.pairing_status.get("main_host") != request.main_host:
+                if paired_host and paired_host != request.main_host:
                     return PairResponse(
                         success=False,
                         worker_id=self.worker_id,
-                        message=(
-                            f"Worker already paired with different host: " f"{self.pairing_status.get('main_host')}"
-                        ),
+                        message=f"Worker already paired with different host: {paired_host}",
                     )
 
             if not save_worker_id(request.worker_id):

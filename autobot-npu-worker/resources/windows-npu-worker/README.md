@@ -357,13 +357,33 @@ For development/testing:
 
 ### Model Optimization
 
-Pre-optimize models for NPU:
+To have a model optimized for the NPU when the service starts, set `preload: true` and
+`optimization_level: "speed"` for it under `models:` in `config\npu_worker.yaml`, then restart the
+service. `POST /model/optimize` accepts only requests signed by the main host.
 
-```powershell
-curl -X POST http://localhost:8082/model/optimize `
-  -H "Content-Type: application/json" `
-  -d '{"model_name": "nomic-embed-text", "optimization_level": "speed"}'
-```
+### Pairing and the service key
+
+The worker accepts `/pair`, `/unpair` and `/model/optimize` only when they are signed with the worker's
+service key, which its main host has. The main host signs the pairing for you. Install the key once, before pairing:
+
+1. On the main host, export the service keys with `export_service_keys.py`; it prints the folder it
+   wrote to. If there are none, `generate_service_keys.py` creates them. It creates a new key for
+   **every** service, so each service then needs its new file, not only the workers.
+2. Copy `npu-worker.env` to `C:\ProgramData\AutoBot\service-keys\npu-worker.env` on the worker, over
+   an encrypted connection or on removable media. Let only administrators and the service account read it.
+3. Pair the worker from the AutoBot interface. No restart is needed.
+
+| Message when pairing | What to do |
+| --- | --- |
+| This worker has no service key | Install the key file (step 2). |
+| The signature does not match | The key was renewed: copy the current `npu-worker.env`. |
+| Outside the allowed time window | Correct the clock on the worker or the main host. |
+| The backend has no service key | Service keys expire after 90 days. Renew them on the main host, then repeat step 2. |
+| Worker already paired with different host | Use **Re-pair** in the worker's own window, then pair again. |
+| Accepts this request only from its main host | The main host is older than the worker: update it. |
+
+Update the main host before the workers. An older worker can still be paired; the result then says
+that it has to be updated.
 
 ## API Endpoints
 
@@ -377,7 +397,7 @@ curl -X POST http://localhost:8082/model/optimize `
 
 ### Management
 - **GET** `/stats` - Detailed statistics
-- **POST** `/model/optimize` - Optimize model
+- **POST** `/model/optimize` - Optimize model (main host only)
 - **GET** `/performance/benchmark` - Performance benchmark
 
 ## Support

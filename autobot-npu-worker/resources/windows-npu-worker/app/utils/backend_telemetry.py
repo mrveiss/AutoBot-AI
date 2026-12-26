@@ -360,7 +360,7 @@ _telemetry_lock = asyncio.Lock()
 _telemetry_client: BackendTelemetryClient | None = None
 
 
-def _load_service_credentials(config: dict) -> tuple[str | None, str | None]:
+def load_service_credentials(config: dict) -> tuple[str | None, str | None]:
     """
     Load service authentication credentials.
 
@@ -493,7 +493,7 @@ async def get_telemetry_client(config: dict) -> BackendTelemetryClient | None:
         worker_url = f"http://{local_ip}:{port}"
 
         # Issue #255: Load service authentication credentials
-        service_id, service_key = _load_service_credentials(config)
+        service_id, service_key = load_service_credentials(config)
 
         _telemetry_client = BackendTelemetryClient(
             backend_host=backend_host,
