@@ -150,9 +150,8 @@ class SecurityLayer:
             user="system",
             outcome="pending",
             details={
-                "command": approval_data["command"],
-                "risk": approval_data["risk"],
-                "reasons": approval_data["reasons"],
+                **{key: approval_data[key] for key in ("command", "risk", "reasons")},
+                "permission_ask": bool(approval_data.get("permission_ask")),
                 "command_id": command_id,
             },
         )

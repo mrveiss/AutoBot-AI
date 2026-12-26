@@ -20,7 +20,8 @@
   ansible.builtin.copy:
     src: "{{ code_source_dir }}/autobot-infrastructure/shared/config/permission_rules.yaml"
     dest: "{{ backend_install_dir | dirname }}/config/permission_rules.yaml"
-    # The service reads the policy and may not rewrite it.
+    # Root owns the file, so the service does not change it by accident. It is no
+    # barrier against that account: it owns this directory and the code that reads it.
     mode: "0640"
     owner: root
     group: "{{ backend_group }}"

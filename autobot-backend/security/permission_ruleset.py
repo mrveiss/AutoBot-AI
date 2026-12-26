@@ -16,6 +16,9 @@ A deployed tree reads the first of these that is there:
 The ``{}`` stub that older installs hold in 1 or 2 is passed over. Any other file
 that is there is the answer, even a broken one: it is never replaced by an older copy.
 
+This guards against mistakes, not against the service's own account: on an Ansible host
+that account owns these directories and this code, so it can replace either.
+
 Only ``deny`` and ``ask`` load as written. An ``allow`` entry loads only when it says
 ``reviewed: true``; the shipped allow rules sit under ``allow_rules_pending_review``,
 a key nothing reads.

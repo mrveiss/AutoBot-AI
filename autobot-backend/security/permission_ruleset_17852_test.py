@@ -117,7 +117,9 @@ def test_a_configured_file_adds_rules_and_takes_no_base_rule_away(tmp_path: Path
     assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK + 1)
     assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
     assert matcher.match("Bash", "extra-ask")[0] == MatchResult.ASK
+    assert matcher.remove_rule("Bash", "reboot") is True  # the configured allow: the only one it may remove
     assert matcher.remove_rule("Bash", "reboot") is False
+    assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
 
 
 def test_a_configured_deny_is_added_and_can_be_removed(tmp_path: Path) -> None:
@@ -156,7 +158,7 @@ def test_the_update_copy_is_tagged_and_leaves_the_restart_to_the_play() -> None:
     assert "backend_permission_rules_notify_restart" in notify
 
 
-def test_the_service_user_cannot_write_the_delivered_ruleset() -> None:
+def test_the_delivered_ruleset_is_owned_by_root_and_readable_by_the_service() -> None:
     copy = _yaml(_COPY_TASKS)[1]["ansible.builtin.copy"]
 
     assert (copy["owner"], copy["group"], copy["mode"]) == ("root", "{{ backend_group }}", "0640")
