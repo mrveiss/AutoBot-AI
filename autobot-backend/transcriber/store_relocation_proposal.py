@@ -29,6 +29,7 @@ from services.transcriber_store_relocation_action import (
     KIND_SPLIT,
     pending_relocation,
     record_on_approval,
+    record_run_or_retry,
     record_without_approval,
     register_transcriber_store_relocation,
 )
@@ -131,6 +132,8 @@ async def record_recopy(*, ok: bool, body: str) -> None:
 
 #: How the comment of a successful run begins; the action writes it.
 _STAGED_WORD = "Staged"
+#: How many audit rows one read of the trail asks for.
+_AUDIT_PAGE = 1000
 
 
 async def _success_audited(approval_id) -> bool:
@@ -139,17 +142,24 @@ async def _success_audited(approval_id) -> bool:
     A later startup copy is recorded against the same approval, so the outcome's own words are matched.
     """
     trail = await get_audit_logger()
-    entries = await trail.query(
-        start_time=datetime.fromtimestamp(0, tz=timezone.utc),
-        limit=1000,
-        operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
-        result="success",
-    )
-    return any(
-        (entry.details or {}).get("approval_id") == str(approval_id)
-        and str((entry.details or {}).get("outcome") or "").startswith(_STAGED_WORD)
-        for entry in entries
-    )
+    offset = 0
+    while True:  # newest first: a row written meanwhile repeats one on the next page, and hides none
+        entries = await trail.query(
+            start_time=datetime.fromtimestamp(0, tz=timezone.utc),
+            limit=_AUDIT_PAGE,
+            offset=offset,
+            operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
+            result="success",
+        )
+        if any(
+            (entry.details or {}).get("approval_id") == str(approval_id)
+            and str((entry.details or {}).get("outcome") or "").startswith(_STAGED_WORD)
+            for entry in entries
+        ):
+            return True
+        if len(entries) < _AUDIT_PAGE:
+            return False
+        offset += len(entries)
 
 
 async def recover_run_record() -> None:
@@ -177,7 +187,7 @@ async def recover_run_record() -> None:
             have.add("audit")
         if len(have) < 2:
             body = f"{_STAGED_WORD} a verified copy of the store; this record was written again after a restart."
-            await record_on_approval(approval, db, ok=True, body=body, have=frozenset(have))
+            await record_run_or_retry(approval, db, ok=True, body=body, have=frozenset(have))
 
 
 async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:

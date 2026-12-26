@@ -186,9 +186,12 @@ def _record_later(approval_id, *, ok: bool, body: str) -> None:
     task.add_done_callback(_retries.discard)
 
 
-async def _record_run(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
+async def record_run_or_retry(
+    approval: "Approval", session: "AsyncSession", *, ok: bool, body: str, have: frozenset[str] = frozenset()
+) -> None:
+    """:func:`record_on_approval`, with what could not be stored tried again while this process runs."""
     approval_id = approval.id  # read before a failed write can expire it
-    if not await record_on_approval(approval, session, ok=ok, body=body):
+    if not await record_on_approval(approval, session, ok=ok, body=body, have=have):
         _record_later(approval_id, ok=ok, body=body)
 
 
@@ -199,14 +202,16 @@ async def execute_transcriber_store_relocate(approval: "Approval", session: "Asy
         outcome = await asyncio.to_thread(stage_store, old, new)
     except Exception as exc:  # any failure is recorded, then re-raised for the dispatcher
         reason = exc if isinstance(exc, (StoreRelocationRefused, OSError, sqlite3.Error)) else type(exc).__name__
-        await _record_run(approval, session, ok=False, body=f"Transcriber store relocation did NOT run: {reason}")
+        await record_run_or_retry(
+            approval, session, ok=False, body=f"Transcriber store relocation did NOT run: {reason}"
+        )
         raise  # #17141: the dispatcher records the failure durably too
     body = (
         f"Staged {outcome.files_copied} files of the transcriber store and rewrote {outcome.recordings_rewritten} "
         "recording paths; the copy is verified. It takes effect at the next backend start, and only while the new "
         "location is still unused. The old store is untouched."
     )
-    await _record_run(approval, session, ok=True, body=body)
+    await record_run_or_retry(approval, session, ok=True, body=body)
 
 
 def register_transcriber_store_relocation() -> None:
@@ -224,5 +229,6 @@ __all__ = [
     "execute_transcriber_store_relocate",
     "pending_relocation",
     "record_on_approval",
+    "record_run_or_retry",
     "register_transcriber_store_relocation",
 ]

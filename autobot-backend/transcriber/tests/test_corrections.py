@@ -388,3 +388,12 @@ def test_a_cut_inside_a_timed_word_does_not_keep_that_word_whole():
     first, second, _joined = _split_and_join("今日は 良い天気", 1, words)
 
     assert first["text"] == "今" and first["words"] is None and second["words"] is None
+
+
+def test_a_second_split_keeps_the_space_the_first_one_left():
+    text = "今日は 良い天気"
+    segment = {"text": text, "original_text": text, "start_time": 0.0, "end_time": 4.0, "is_overlap": False}
+    first, second = split_segment(segment, 4)
+    head, middle = split_segment({**segment, **first}, 1)
+    joined = join_segments({**segment, **head}, join_segments({**segment, **middle}, {**segment, **second}))
+    assert (joined["text"], joined["original_text"]) == (text, text)

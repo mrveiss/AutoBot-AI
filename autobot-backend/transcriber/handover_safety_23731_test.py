@@ -6,6 +6,7 @@ import asyncio
 import errno
 import fcntl
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,6 +15,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
+from knowledge.connectors import audio_connector
 from media.audio.disk_reserve import DiskReserveError
 from transcriber import handover, handover_run
 from transcriber.database import Database
@@ -330,3 +332,83 @@ def test_a_partial_file_is_emptied_only_once_it_is_locked(tmp_path, monkeypatch,
     with handover_run._open_locked(part) as out:
         out.write(b"mine")
     assert seen[0] == b"another writer's" and _bytes_of(part) == b"mine"
+
+
+class _VideoSite:
+    """``yt_dlp``, writing one file where it is told to; the connector's own code picks the result."""
+
+    def __init__(self, options):
+        self.options = options
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def extract_info(self, _url, download=True):
+        with open(self.options["outtmpl"] % {"id": "talk-video", "ext": "wav"}, "wb") as fh:
+            fh.write(_WAV)
+
+
+@pytest.mark.asyncio
+async def test_a_video_link_is_stored_as_the_media_and_not_as_the_work_directory_lock(store, monkeypatch):
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=_VideoSite))
+    monkeypatch.setattr(audio_connector, "_extract_yt_metadata", lambda _url: {})
+    with patch(_TASK):
+        url = "https://www.youtube.com/watch?v=talk-video"
+        recording_id = await handover.queue_link(store.request, _USER, url, _KB)
+    path = await handover_run.fetch_source(store.db, await store.db.get_recording(recording_id))
+    assert _bytes_of(Path(path)) == _WAV
+
+
+def test_a_partial_copy_made_anew_while_the_cleanup_opened_the_old_one_is_left(tmp_path, monkeypatch):
+    part = tmp_path / f".{_STORED}.part"
+    _half_written(part)
+    lock = fcntl.flock
+
+    def replaced(handle, operation):
+        lock(handle, operation)
+        part.unlink()
+        _half_written(part)
+
+    monkeypatch.setattr(handover_run.fcntl, "flock", replaced)
+    assert handover_run.remove_abandoned_parts(tmp_path) == 0
+    assert part.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_partly_stored_transcript_counts_what_was_there_before_as_duplicate(store):
+    answer = {
+        "status": "partial",
+        "fact_id": "old",
+        "chunks_stored": 2,
+        "chunks_total": 5,
+        "duplicate_chunks": [(0, "old")],
+    }
+    with patch.object(handover_run, "_holds_text", AsyncMock(return_value=True)):
+        with patch.object(handover_run, "chunk_plain_text", return_value=["a", "b", "c", "d", "e"]):
+            body, _joined = await _push(store, await _transcribed(store), answer)
+    assert (body["status"], body["indexed"], body["duplicate"], body["failed"]) == ("partial", 1, 1, 3)
+
+
+@pytest.mark.asyncio
+async def test_the_claim_is_refreshed_while_the_add_goes_on_and_after_a_failed_refresh(store, monkeypatch):
+    recording_id = await _transcribed(store)
+    assert await store.db.claim_kb_add(recording_id, "mine", 100.0, stale_before=0)
+    refresh, refreshed, calls = store.db.refresh_kb_add, asyncio.Event(), []
+
+    async def fail_once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("the database is busy")
+        await refresh(*args)
+        refreshed.set()
+
+    monkeypatch.setattr(store.db, "refresh_kb_add", fail_once)
+    keeper = asyncio.ensure_future(handover_run._keep_claim(store.db, recording_id, "mine", 0))
+    try:
+        await asyncio.wait_for(refreshed.wait(), 5)
+    finally:
+        keeper.cancel()
+    assert not await store.db.claim_kb_add(recording_id, "other", 200.0, stale_before=200.0)

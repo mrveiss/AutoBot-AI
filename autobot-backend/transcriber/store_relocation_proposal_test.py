@@ -139,7 +139,7 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
     async def _approved(_db):
         return types.SimpleNamespace(id="approval")
 
-    async def _record(_approval, _db, *, ok, body, have):
+    async def _record(_approval, _db, *, ok, body, have=frozenset()):
         assert ok and body.startswith("Staged")
         records.append(set(have))
         return True
@@ -149,7 +149,7 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
     monkeypatch.setattr(proposal, "_approved_proposal", _approved)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=audited))
-    monkeypatch.setattr(proposal, "record_on_approval", _record)
+    monkeypatch.setattr(action, "record_on_approval", _record)
 
     await proposal.recover_run_record()
     assert records == written
@@ -166,6 +166,38 @@ async def test_an_audit_row_is_found_by_the_approval_it_names(monkeypatch):
     assert await proposal._success_audited(7) is True
     assert await proposal._success_audited(8) is False
     assert await proposal._success_audited(9) is False  # a later copy of the same approval, not the staging run
+
+
+@pytest.mark.asyncio
+async def test_the_staging_row_is_found_past_the_first_page_of_the_trail(monkeypatch):
+    later = types.SimpleNamespace(details={"approval_id": "7", "outcome": "Copied the store again"})
+    staging = types.SimpleNamespace(details={"approval_id": "7", "outcome": "Staged 3 files"})
+    pages = [[later, later], [later, staging], [later, later], [later]]
+    trail = types.SimpleNamespace(query=AsyncMock(side_effect=pages))
+    monkeypatch.setattr(proposal, "get_audit_logger", AsyncMock(return_value=trail))
+    monkeypatch.setattr(proposal, "_AUDIT_PAGE", 2)
+    assert await proposal._success_audited(7) is True
+    assert [call.kwargs["offset"] for call in trail.query.await_args_list] == [0, 2]
+    assert await proposal._success_audited(7) is False  # the trail ends at a short page
+
+
+@pytest.mark.asyncio
+async def test_a_recovered_record_that_cannot_be_written_is_tried_again(monkeypatch):
+    async def _approved(_db):
+        return types.SimpleNamespace(id="approval")
+
+    later = []
+    session = FakeAsyncSession(results=[FakeResult([])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
+    monkeypatch.setattr(proposal, "_approved_proposal", _approved)
+    monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=False))
+    monkeypatch.setattr(action, "record_on_approval", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        action, "_record_later", lambda approval_id, **kwargs: later.append((approval_id, kwargs["ok"]))
+    )
+    await proposal.recover_run_record()
+    assert later == [("approval", True)]
 
 
 @pytest.mark.asyncio

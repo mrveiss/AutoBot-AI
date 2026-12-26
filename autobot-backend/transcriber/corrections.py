@@ -119,6 +119,7 @@ def split_segment(segment: dict, position: int) -> tuple[dict, dict]:
         raise CorrectionError(SPLIT_NEEDS_WORDS)
     first_end, second_start, first_words, second_words = _split_times(segment, head, position / len(text))
     head += _kept_separator(text, position, head, tail)
+    tail += text[len(text.rstrip()) :]  # what an earlier cut left at the end stays with the end
     unedited = segment["original_text"] == text
     first = {
         "text": head,

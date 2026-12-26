@@ -53,11 +53,11 @@ class KbAddRunning(RuntimeError):
 
 
 class KbStoredPartly(RuntimeError):
-    """Only *stored* of *total* parts of the transcript were stored."""
+    """Only *stored* of *total* parts of the transcript were stored; *duplicate* of those were there before."""
 
-    def __init__(self, stored: int, total: int) -> None:
+    def __init__(self, stored: int, total: int, duplicate: int = 0) -> None:
         super().__init__("only part of the transcript was stored")
-        self.stored, self.total = stored, total
+        self.stored, self.total, self.duplicate = stored, total, duplicate
 
 
 #: Suffixes one demuxer reads alike, so the uploader's own name for the container is kept.
@@ -154,6 +154,8 @@ def _remove_if_left(part: Path) -> bool:
         return False
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not os.path.samestat(os.fstat(descriptor), os.stat(part)):
+            return False  # removed and made anew since it was opened: the lock is not on the file of this name
         part.unlink(missing_ok=True)
         return True
     except OSError as exc:  # BlockingIOError: being written now
@@ -202,7 +204,10 @@ async def fetch_source(db: Database, recording: dict) -> str:
 
     # A work directory: a worker killed mid-download leaves one that the next start removes.
     with decode_work_dir() as work_dir:
-        fetched, extra = await download_source(url, work_dir)
+        # Apart from the directory's own lock file, which the video-site downloader would take for the media.
+        media_dir = os.path.join(work_dir, "media")
+        await asyncio.to_thread(os.mkdir, media_dir)
+        fetched, extra = await download_source(url, media_dir)
         head = await asyncio.to_thread(_read_head, fetched)
         dest = path.with_suffix(stored_suffix(head, fetched))
         # The row names the file before it is there: whatever fails next, a retry fetches it again into the same
@@ -305,7 +310,10 @@ async def _add_and_record(db: Database, recording: dict, collection_id: str, pus
     try:
         result = await _add_to_kb(db, recording, handover_of(recording))
         if result and result.get("status") == "partial":
-            raise KbStoredPartly(result.get("chunks_stored") or 0, result.get("chunks_total") or 0)
+            from knowledge.kb_ingest_result import reused_parts
+
+            stored, total = result.get("chunks_stored") or 0, result.get("chunks_total") or 0
+            raise KbStoredPartly(stored, total, len(reused_parts(result)))
     except Exception as exc:
         reason = KB_SIMILAR_REASON if isinstance(exc, SimilarTextKept) else KB_FAILURE_REASON
         await db.update_recording_fields(recording["id"], failure_stage=KB_FAILURE_STAGE, failure_reason=reason)

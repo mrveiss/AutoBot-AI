@@ -249,3 +249,25 @@ async def test_a_resumed_ingest_names_the_ids_the_first_attempt_got():
     second = await kb.add_document(_transcript(), doc_id="doc-8")
     assert second["status"] == "success" and second["fact_ids"][0] == "earlier"
     assert len(second["fact_ids"]) == second["chunks_total"]
+
+
+@pytest.mark.asyncio
+async def test_a_record_without_fact_ids_is_resumed_under_the_ids_the_chunks_really_have():
+    kb, text = _FakeKB(), _transcript()
+    store = kb._add_document_internal
+
+    async def first_was_there_before(content, metadata=None, doc_id=None):
+        if doc_id == chunk_fact_id("doc-9", 0):
+            return {"status": "duplicate", "fact_id": "earlier"}
+        return await store(content, metadata, doc_id)
+
+    kb._add_document_internal = first_was_there_before
+    old_record = {
+        "content_digest": ingest_module.content_digest(text),
+        "chunks_stored": 1,
+        "first_fact_id": "earlier",
+    }
+    kb.redis_client.hset(ingest_module._record_key("doc-9"), mapping=old_record)
+    result = await kb.add_document(text, doc_id="doc-9")
+    assert result["fact_ids"][:2] == ["earlier", chunk_fact_id("doc-9", 1)]
+    assert result["fact_id"] == "earlier" and len(result["fact_ids"]) == result["chunks_total"]
