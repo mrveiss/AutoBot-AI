@@ -213,7 +213,7 @@
 1|other|autobot-backend/conversation_context.py|"assistant"
 1|other|autobot-backend/conversation_context.py|"user"
 1|other|autobot-backend/enterprise_feature_manager.py|30
-2|other|autobot-backend/enterprise_feature_manager.py|60
+1|other|autobot-backend/enterprise_feature_manager.py|60
 1|other|autobot-backend/error_handler.py|10
 1|other|autobot-backend/events/__init__.py|"user"
 1|other|autobot-backend/events/stream_manager.py|"user"
@@ -558,7 +558,7 @@
 5|other|autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue|offset=0
 1|other|autobot-frontend/src/components/workflow/WorkflowCanvas.vue|offset=0
 1|other|autobot-frontend/src/composables/analytics/useSourceRegistry.ts|'/opt/autobot
-2|other|autobot-frontend/src/composables/chat/useContextOverflowProtection.ts|'system'
+1|other|autobot-frontend/src/composables/chat/useContextOverflowProtection.ts|'system'
 1|other|autobot-frontend/src/composables/knowledge/useKnowledgeBrowser.ts|offset=0
 2|other|autobot-frontend/src/composables/knowledge/useKnowledgeCategories.ts|100
 1|other|autobot-frontend/src/composables/useAIDocument.ts|50
