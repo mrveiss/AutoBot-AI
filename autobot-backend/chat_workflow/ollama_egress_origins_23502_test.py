@@ -182,6 +182,17 @@ async def test_a_host_with_credentials_is_not_trusted_and_asks_no_redis(monkeypa
     assert not [origin for origin in mod._config_origins() if "evil" in origin or "10.0.0.6" in origin]
 
 
+async def test_a_blank_registry_host_leaves_the_last_resort_trusted(monkeypatch):
+    """Chat gets the same blank host and goes on to the legacy address, whatever the port is."""
+    for name in ("peek", "get"):
+        monkeypatch.setattr(
+            mod.ConfigRegistry, name, classmethod(lambda cls, key, default=None: "" if key == "vm.ollama" else default)
+        )
+    _loaded(monkeypatch, {_PORT: 11500, _LEGACY: CONFIGURED + "/api/generate"})
+
+    assert CONFIGURED in mod._config_origins()
+
+
 async def test_a_failing_resolution_keeps_the_other_routes(monkeypatch):
     _loaded(monkeypatch, {"backend.llm.ollama.endpoint": CONFIGURED})
     monkeypatch.setattr(mod, "_resolved_url", lambda _manager: int("not-a-port"))

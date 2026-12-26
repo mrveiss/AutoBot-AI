@@ -76,10 +76,11 @@ class _LoadedConfig(ModelConfigMixin, ServiceConfigMixin):
         value = self._manager.get_nested_loaded(path, default)
         if path not in _REGISTRY_TIERS:
             return value if self._credentials else _without_credentials(value)
-        # never empty: get_host / get_port would then ask the registry themselves, which can read Redis
         key, fallback = _REGISTRY_TIERS[path]
         value = value or ConfigRegistry.peek(key, fallback())
-        return value if self._credentials else _without_credentials(value) or fallback()
+        if self._credentials or _without_credentials(value) == value:
+            return value
+        return fallback()  # not empty: get_host / get_port would then ask the registry, which holds the same value
 
 
 def _resolved_url(manager: Any) -> Optional[str]:
