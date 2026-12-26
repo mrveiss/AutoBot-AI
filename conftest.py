@@ -52,6 +52,23 @@ def default_redis_port(monkeypatch):
     monkeypatch.setattr(NetworkConstants, "REDIS_PORT", 6379, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_shared_llm_provider_switch(request):
+    """Backend tests have no shared Redis, so they run as with no LLM provider switch set (#23730).
+
+    Without this every default LLM request fails: a switch that cannot be read fails the request. It lives
+    here, scoped to the backend's tests, and uses its own MonkeyPatch so no test's fixture order changes.
+    """
+    if "autobot-backend" not in request.node.path.parts:
+        yield
+        return
+    from services import llm_provider_switch
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(llm_provider_switch, "_SHARED", llm_provider_switch.LocalSwitchStore())
+        yield
+
+
 def pytest_sessionfinish(session, exitstatus) -> None:
     """Remove the run's temp log directory (#20894); xdist workers share the controller's via env, so
     only the process that created it removes it."""

@@ -1,0 +1,201 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Where a request that names no provider goes while the provider switch is set (#23730).
+
+Left as they were: a request naming a provider, a conversation pinned to one, and a run carrying its own
+provider credentials. Every other request goes to the switched provider or fails. It reaches a different
+provider only through a fallback chain an operator configured for the switched one, and never when the
+setting cannot be read.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from autobot_shared.logging_manager import get_logger
+from llm_shared.fallback_chain import get_fallback_chain_manager
+from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.run_credentials import get_run_credentials
+from services.llm_fallback_chain import resolve_attempt_provider
+from services.llm_provider_switch import ProviderSwitch, SwitchStore, SwitchStoreUnavailable, shared_switch_store
+
+logger = get_logger(__name__)
+
+
+def switched_unavailable(switched: str) -> str:
+    return (
+        f"The language model provider was switched to {switched}, which is not available, and no configured "
+        "fallback could take the request. Nothing was sent to another provider; try again later or clear the switch."
+    )
+
+
+def _not_a_fallback(switched: str, wanted: str) -> str:
+    return (
+        f"The language model provider was switched to {switched}, which could not answer, and no fallback from "
+        f"it to {wanted} is configured, so nothing was sent to {wanted}."
+    )
+
+
+@dataclass(frozen=True)
+class DefaultRoute:
+    """The provider and model one request starts with, and what it may fall back to."""
+
+    provider_name: str | None
+    model_name: str | None
+    switched: str | None = None  # set when the switch applies
+    allowed: frozenset[str] = frozenset()  # the switched provider and its configured fallbacks
+    failure: str | None = None  # why this request cannot be served
+
+    async def resolve(self, registry: Any, provider_name: str | None, conversation_id: str | None) -> tuple:
+        """``resolve_attempt_provider`` for one attempt, held to what this route allows."""
+        if self.failure:
+            return None, self.failure
+        if self.switched is None:
+            return await resolve_attempt_provider(registry, provider_name, conversation_id)
+        wanted = provider_name or self.provider_name
+        if wanted not in self.allowed:
+            return None, _not_a_fallback(self.switched, str(wanted))
+        provider, failure = await resolve_attempt_provider(registry, wanted, None)
+        if provider is None or provider.provider_name != wanted:
+            return None, failure or switched_unavailable(self.switched)
+        return provider, None
+
+    def view(self, registry: Any) -> Any:
+        """*registry* held to this route, for callers that select through the registry themselves."""
+        return registry if self.switched is None else _RouteRegistry(registry, self)
+
+
+class _RouteRegistry:
+    """A registry whose selection answers only with the provider asked for, among those the route allows."""
+
+    def __init__(self, registry: Any, route: DefaultRoute) -> None:
+        self._registry = registry
+        self._route = route
+
+    async def get_provider_for_request(self, provider_name: str | None = None, **kwargs: Any) -> Any:
+        wanted = provider_name or self._route.provider_name
+        if wanted not in self._route.allowed:
+            return None
+        provider = await self._registry.get_provider_for_request(provider_name=wanted, **kwargs)
+        return provider if provider is not None and provider.provider_name == wanted else None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._registry, name)
+
+
+def _chosen_elsewhere(registry: Any, conversation_id: str | None) -> bool:
+    """A conversation pinned to a provider, or a run carrying its own credentials, does not follow the switch."""
+    run = get_run_credentials()
+    if run is not None and run.provider_credentials:
+        return True
+    pinned = getattr(registry, "get_conversation_provider_name", None)
+    return bool(conversation_id and pinned is not None and pinned(conversation_id))
+
+
+def _configured_hops(fallbacks: Any, switched: str, model: str | None) -> list[tuple[str, str]]:
+    """``(provider, model)`` pairs the operator's chains lead to from the switched provider."""
+    hops: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    current_model, current = model or switched, switched
+    while (hop := fallbacks.get_next_hop(current_model, current)) is not None and hop.operator_configured:
+        current_model, current = hop.model, hop.provider or current
+        if (current, current_model) in seen:
+            break
+        seen.add((current, current_model))
+        if current != switched:
+            hops.append((current, current_model))
+    return hops
+
+
+async def _available(registry: Any, name: str) -> bool:
+    try:
+        provider = await registry.get_provider_for_request(provider_name=name)
+    except AllCredentialsNeedReauthError:
+        return False
+    return provider is not None and provider.provider_name == name
+
+
+async def _switched_route(registry: Any, fallbacks: Any, switch: ProviderSwitch, named: str | None) -> DefaultRoute:
+    """The switched provider, or the first available configured fallback when it is down."""
+    model = named or switch.model or None
+    hops = _configured_hops(fallbacks, switch.provider, model)
+    allowed = frozenset([switch.provider, *(name for name, _ in hops)])
+    for name, hop_model in [(switch.provider, model), *hops]:
+        if await _available(registry, name):
+            return DefaultRoute(name, hop_model, switch.provider, allowed)
+    logger.error("Switched provider %s is unavailable and has no usable fallback", switch.provider)
+    return DefaultRoute(switch.provider, model, switch.provider, allowed, switched_unavailable(switch.provider))
+
+
+async def default_route(
+    store: SwitchStore,
+    registry: Any,
+    fallbacks: Any,
+    *,
+    provider_name: str | None,
+    model_name: str | None,
+    conversation_id: str | None = None,
+    routed_model: str | None = None,
+) -> DefaultRoute:
+    """The route of one request. *model_name* is what the caller named; *routed_model* what was picked for it."""
+    unswitched = DefaultRoute(provider_name, model_name or routed_model)
+    if provider_name or _chosen_elsewhere(registry, conversation_id):
+        return unswitched
+    try:
+        switch = await store.load()
+    except SwitchStoreUnavailable as exc:
+        return DefaultRoute(None, unswitched.model_name, failure=str(exc))
+    if switch is None:
+        return unswitched
+    return await _switched_route(registry, fallbacks, switch, model_name)
+
+
+async def route_request(registry: Any, llm_request: Any, *, named_model: str | None) -> tuple[Any, str | None]:
+    """For callers that hand an ``LLMRequest`` to the registry: ``(registry to select with, failure)``.
+
+    While the switch applies, a request built for another provider loses that provider and takes the
+    switch's model (or the provider's default) unless *named_model* says the caller chose one.
+    """
+    own = llm_request.provider.value if llm_request.provider else None
+    route = await default_route(
+        shared_switch_store(),
+        registry,
+        get_fallback_chain_manager(),
+        provider_name=None,
+        model_name=named_model,
+        routed_model=llm_request.model_name,
+    )
+    if route.switched is not None and route.switched != own:
+        llm_request.model_name = route.model_name
+        llm_request.provider = None
+    return route.view(registry), route.failure
+
+
+async def switch_allows(provider_name: str) -> bool:
+    """Whether a path that only serves the configured *provider_name* may still send elsewhere from it."""
+    if _chosen_elsewhere(None, None):
+        return True
+    try:
+        switch = await shared_switch_store().load()
+    except SwitchStoreUnavailable:
+        return False
+    return switch is None or switch.provider == provider_name
+
+
+async def active_provider(store: SwitchStore, registry: Any) -> dict:
+    """What a default request is served by now, for the status route: the switch, else the selection."""
+    try:
+        switch = await store.load()
+    except SwitchStoreUnavailable as exc:
+        return {"active_provider": "", "switched": False, "switch_error": str(exc)}
+    if switch is not None:
+        return {"active_provider": switch.provider, "switched": True, "switch_error": ""}
+    try:
+        provider = await registry.get_provider_for_request()
+    except AllCredentialsNeedReauthError:
+        provider = None
+    name = provider.provider_name if provider is not None else ""
+    return {"active_provider": name, "switched": False, "switch_error": ""}
