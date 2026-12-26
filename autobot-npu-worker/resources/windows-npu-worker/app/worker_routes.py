@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 from api_schemas import NPUTaskRequest, NPUTaskResponse
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from worker_caller_auth import MAIN_HOST_ONLY
 from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, config
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class WorkerRoutesMixin:
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
+                "signed_pairing": True,  # #16658: tells the main host that /pair checks its caller
             }
             if not ready:
                 return JSONResponse(status_code=503, content=result)
@@ -296,7 +298,7 @@ class WorkerRoutesMixin:
     def _register_model_routes(self):
         """Register /model/optimize and /performance/benchmark routes."""
 
-        @self.app.post("/model/optimize")
+        @self.app.post("/model/optimize", dependencies=MAIN_HOST_ONLY)
         async def optimize_model(model_name: str, optimization_level: str = "balanced"):
             """Optimize model for NPU"""
             try:

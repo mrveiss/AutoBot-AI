@@ -115,7 +115,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/monitoring.py": 1296,
     "autobot-backend/api/multimodal.py": 641,
     "autobot-backend/api/natural_language_search.py": 1256,
-    "autobot-backend/api/npu_workers.py": 1481,
+    "autobot-backend/api/npu_workers.py": 1466,
     "autobot-backend/api/orchestration.py": 608,
     "autobot-backend/api/playwright.py": 876,
     "autobot-backend/api/redis_mcp/tools.py": 658,
