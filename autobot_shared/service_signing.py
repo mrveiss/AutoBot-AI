@@ -72,6 +72,7 @@ def _service_signature(
 def request_signature(
     service_id: str,
     method: str,
+    receiver: str,
     path: str,
     query: str,
     timestamp: int,
@@ -79,9 +80,9 @@ def request_signature(
     body: bytes,
     key: str,
 ) -> str:
-    """HMAC-SHA256 over the whole request: also its query string, a nonce and the body's digest (#16658).
+    """HMAC-SHA256 over the whole request: receiver, query string, nonce and body digest too (#16658).
 
-    ``_service_signature`` covers neither the query string nor the body, and its format is fixed. A
+    ``_service_signature`` covers none of those, and its format is fixed. A
     request whose content decides what the receiver does is signed with this one. The standalone
     Windows NPU worker cannot import this module, so ``worker_caller_auth.py`` restates it;
     ``services/npu_worker_caller_auth_16658_test.py`` holds the two equal.
@@ -89,6 +90,8 @@ def request_signature(
     Args:
         service_id: Service whose key signs the request.
         method: HTTP method in upper-case.
+        receiver: Id of the running process the request is for. Receivers may share a key, so this is
+            what stops a request captured on its way to one from being replayed to another.
         path: Route path as the receiver declares it (e.g. ``'/pair'``).
         query: Raw query string, empty when there is none.
         timestamp: Unix timestamp (seconds).
@@ -100,7 +103,7 @@ def request_signature(
         Hex-encoded HMAC-SHA256 signature.
     """
     digest = hashlib.sha256(body).hexdigest()
-    fields = (REQUEST_SIGNATURE_VERSION, service_id, method, path, query, str(timestamp), nonce, digest)
+    fields = (REQUEST_SIGNATURE_VERSION, service_id, method, receiver, path, query, str(timestamp), nonce, digest)
     message = "\n".join(fields)
     return hmac.new(key.encode(encoding="utf-8"), message.encode(encoding="utf-8"), hashlib.sha256).hexdigest()
 

@@ -24,7 +24,7 @@ from typing import Any, Dict, List
 from api_schemas import NPUTaskRequest, NPUTaskResponse
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
-from worker_caller_auth import MAIN_HOST_ONLY
+from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
 from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, config
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class WorkerRoutesMixin:
                 "optimization_config": self.npu_optimization,
                 "timestamp": datetime.now().isoformat(),
                 "paired": self.pairing_status.get("paired", False),
-                "signed_pairing": True,  # #16658: tells the main host that /pair checks its caller
+                "pairing_instance": INSTANCE,  # #16658: the main host signs /pair for this process
             }
             if not ready:
                 return JSONResponse(status_code=503, content=result)

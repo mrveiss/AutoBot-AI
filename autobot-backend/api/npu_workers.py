@@ -56,7 +56,7 @@ from models.npu_models import (
     WorkerTestResult,
 )
 from services.npu_worker_manager import get_worker_manager
-from services.npu_worker_pairing_auth import paired_device_info, pairing_headers, upgrade_notice
+from services.npu_worker_pairing import paired_device_info, pairing_headers, upgrade_notice
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
 
 from .schemas_system import (
@@ -852,7 +852,7 @@ class WorkerHealthInfo:
     platform: str
     existing_worker_id: str | None
     already_paired: bool
-    checks_caller: bool  # #16658: the worker refuses an unsigned /pair
+    pairing_instance: str  # #16658: what /pair is signed for; empty for a worker that checks nobody
 
 
 async def _check_worker_health(client: httpx.AsyncClient, worker_url: str) -> WorkerHealthInfo:
@@ -880,7 +880,7 @@ async def _check_worker_health(client: httpx.AsyncClient, worker_url: str) -> Wo
             platform=health_data.get("platform", "unknown"),
             existing_worker_id=health_data.get("worker_id"),
             already_paired=health_data.get("paired", False),
-            checks_caller=bool(health_data.get("signed_pairing", False)),
+            pairing_instance=str(health_data.get("pairing_instance") or ""),
         )
 
         logger.info(
@@ -938,12 +938,12 @@ async def _send_pairing_request(
     worker_id: str,
     worker_config: Dict,
     main_host: str,
-    checks_caller: bool,
+    pairing_instance: str,
 ) -> Dict:
     """Send the signed pairing request (#16658) and return the worker's device info; 400 when refused."""
     pair_request = {"worker_id": worker_id, "main_host": main_host, "config": worker_config}
     body = json.dumps(pair_request).encode("utf-8")
-    headers = await pairing_headers("/pair", body, checks_caller)
+    headers = await pairing_headers("/pair", body, pairing_instance)
     try:
         # pending #18257: node-registry provider / admin-only pairing to a registered node
         pair_response = await client.post(f"{worker_url}/pair", content=body, headers=headers)
@@ -1005,7 +1005,7 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
         worker_id = _generate_worker_id(health_info)
         worker_config, main_host = _build_pairing_config()
         device_info = await _send_pairing_request(
-            client, worker_url, worker_id, worker_config, main_host, health_info.checks_caller
+            client, worker_url, worker_id, worker_config, main_host, health_info.pairing_instance
         )
 
     await _register_worker_in_backend(worker_id, worker_url, health_info.platform, worker_name, enabled)
@@ -1017,7 +1017,7 @@ async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bo
         "platform": health_info.platform,
         "device_info": device_info,
         "paired_at": utc_timestamp(),
-        "message": f"Successfully paired with worker at {worker_url}{upgrade_notice(health_info.checks_caller)}",
+        "message": f"Successfully paired with worker at {worker_url}{upgrade_notice(health_info.pairing_instance)}",
     }
 
 

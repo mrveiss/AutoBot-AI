@@ -21,7 +21,9 @@ A route is *open* when nothing it declares or calls reaches the auth vocabulary 
   credential-named key with a computed value: ``{"password": x}`` or ``d["password"] = x``.
 
 **Not seen:** a credential under a harmless name, one built two imports away or passed through
-from a store as a whole, and dependencies given only to ``include_router``. A constant value
+from a store as a whole, one passed by keyword (``Model(password=x)``, ``d.update(password=x)``) to
+something other than a response model, helpers reached by a relative import or through a package's
+``__init__``, and dependencies given only to ``include_router``. A constant value
 (a mask, ``None``) is not a credential.
 """
 
@@ -214,6 +216,7 @@ def test_the_sweep_sees_the_routes_and_the_known_open_one(backend: _Backend) -> 
     paired = [r for r in routes if r.handler == "pair_worker"]
     assert len(paired) == 1 and not backend.is_open(paired[0])
     assert "password" in backend.credential_keys(paired[0]), "the pairing push is the known credential writer"
+    assert not backend.gates & {"pairing_headers", "paired_device_info"}, "signing a request is not a login check"
 
 
 def test_no_open_route_returns_a_credential(backend: _Backend) -> None:

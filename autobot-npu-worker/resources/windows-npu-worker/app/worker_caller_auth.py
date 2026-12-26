@@ -18,6 +18,10 @@ This module ships inside the standalone Windows package and cannot import
 ``autobot_shared``. :func:`request_signature` restates
 ``autobot_shared.service_signing.request_signature``;
 ``autobot-backend/services/npu_worker_caller_auth_16658_test.py`` holds the two equal.
+
+All NPU workers share one service key. The signature therefore also covers
+:data:`INSTANCE`, which ``/health`` publishes: a request captured on its way to one
+worker is worth nothing to another, nor to the same worker after a restart.
 """
 
 import asyncio
@@ -25,6 +29,7 @@ import hashlib
 import hmac
 import logging
 import os
+import secrets
 import time
 from typing import Dict
 
@@ -35,8 +40,26 @@ from utils.backend_telemetry import load_service_credentials
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_TIMESTAMP_WINDOW = 300
+
+
+def _timestamp_window() -> int:
+    raw = os.environ.get("AUTH_TIMESTAMP_WINDOW", "")  # ssot-config-exempt: NPU worker
+    try:
+        return int(raw) if raw else _DEFAULT_TIMESTAMP_WINDOW
+    except ValueError:
+        logger.warning("AUTH_TIMESTAMP_WINDOW is not a number; using %s seconds", _DEFAULT_TIMESTAMP_WINDOW)
+        return _DEFAULT_TIMESTAMP_WINDOW
+
+
 #: Seconds a signed request stays valid; the backend applies the same window to this worker's calls.
-TIMESTAMP_WINDOW = int(os.environ.get("AUTH_TIMESTAMP_WINDOW", "300"))  # ssot-config-exempt: NPU worker
+TIMESTAMP_WINDOW = _timestamp_window()
+
+#: This process, for the main host to address its signature to. Public, new at every start.
+INSTANCE = secrets.token_hex(16)
+
+#: Digits of the longest Unix timestamp accepted; ``int()`` refuses very long ones with an error.
+_MAX_TIMESTAMP_DIGITS = 12
 
 _NO_KEY = (
     "This worker has no service key, so it cannot check who is calling. Copy the backend's npu-worker.env "
@@ -55,11 +78,19 @@ _used_nonces: Dict[str, float] = {}
 
 
 def request_signature(
-    service_id: str, method: str, path: str, query: str, timestamp: int, nonce: str, body: bytes, key: str
+    service_id: str,
+    method: str,
+    receiver: str,
+    path: str,
+    query: str,
+    timestamp: int,
+    nonce: str,
+    body: bytes,
+    key: str,
 ) -> str:
     """HMAC-SHA256 over the whole request; must stay equal to ``autobot_shared.service_signing``'s."""
     digest = hashlib.sha256(body).hexdigest()
-    message = "\n".join(("request-v1", service_id, method, path, query, str(timestamp), nonce, digest))
+    message = "\n".join(("request-v1", service_id, method, receiver, path, query, str(timestamp), nonce, digest))
     return hmac.new(key.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -88,13 +119,15 @@ async def require_main_host(request: Request) -> None:
     nonce = request.headers.get("X-Service-Nonce", "")
     signature = request.headers.get("X-Service-Request-Signature", "")
     raw_timestamp = request.headers.get("X-Service-Timestamp", "")
-    if not nonce or not signature or not (raw_timestamp.isascii() and raw_timestamp.isdigit()):
+    readable = raw_timestamp.isascii() and raw_timestamp.isdigit() and len(raw_timestamp) <= _MAX_TIMESTAMP_DIGITS
+    if not nonce or not signature or not readable:
         raise _refuse(401, _NOT_SIGNED, request)
 
     timestamp = int(raw_timestamp)
     expected = request_signature(
         service_id,
         request.method,
+        INSTANCE,
         request.url.path,
         request.url.query,
         timestamp,

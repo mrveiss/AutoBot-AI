@@ -4,12 +4,13 @@
 # Author: mrveiss
 """#16658: the Windows NPU worker changes its pairing only for the main host that signs the request.
 
-Both sides are the real code: the backend's :mod:`services.npu_worker_pairing_auth` signs, the
+Both sides are the real code: the backend's :mod:`services.npu_worker_pairing` signs, the
 worker's own routes and ``worker_caller_auth`` check. Only the key lookups are replaced.
 """
 
 import asyncio
 import json
+import time
 from typing import Iterator
 
 import httpx
@@ -19,10 +20,10 @@ from fastapi.testclient import TestClient
 
 from autobot_shared import service_signing
 from autobot_shared.ssot_role_mirrors import SERVICE_AUTH_TIMESTAMP_WINDOW_DEFAULT
-from services import npu_worker_pairing_auth as pairing_auth
+from services import npu_worker_pairing as pairing
 from testkit.npu_worker_app import WorkerApp
 
-_WORKER = WorkerApp("worker_caller_auth", "worker_pairing", "worker_routes")
+_WORKER = WorkerApp("worker_caller_auth", "worker_pairing", "worker_routes", "worker_state")
 _caller_auth = _WORKER["worker_caller_auth"]
 _pairing = _WORKER["worker_pairing"]
 _KEY = "ab" * 32
@@ -37,7 +38,11 @@ class _Worker(_pairing.WorkerPairingMixin, _WORKER["worker_routes"].WorkerRoutes
         self.worker_id = None
         self.pairing_status = {}
         self._model_manager = None
+        self._preload_failed, self.npu_available = False, False
+        self.loaded_models, self.npu_optimization = {}, {}
+        self.task_stats = _WORKER["worker_state"].ThreadSafeStats()
         self.optimized: list[str] = []
+        self._register_health_routes()
         self._register_pairing_routes()
         self._register_model_routes()
 
@@ -66,18 +71,18 @@ def backend_key(monkeypatch: pytest.MonkeyPatch):
         async def _lookup() -> str | None:
             return key
 
-        monkeypatch.setattr(pairing_auth, "_npu_worker_key", _lookup)
+        monkeypatch.setattr(pairing, "_npu_worker_key", _lookup)
 
     _set(_KEY)
     return _set
 
 
-def _headers(path: str = "/pair", body: bytes = _PAIR_BODY) -> dict[str, str]:
-    return asyncio.run(pairing_auth.pairing_headers(path, body, checks_caller=True))
+def _headers(path: str = "/pair", body: bytes = _PAIR_BODY, instance: str = _caller_auth.INSTANCE) -> dict[str, str]:
+    return asyncio.run(pairing.pairing_headers(path, body, instance))
 
 
 def test_the_worker_signs_exactly_like_the_shared_helper():
-    fields = ("npu-worker", "POST", "/pair", "a=1&b=2", 1_700_000_000, "nonce", b"\x00body", _KEY)
+    fields = ("npu-worker", "POST", "process", "/pair", "a=1&b=2", 1_700_000_000, "nonce", b"\x00body", _KEY)
     assert _caller_auth.request_signature(*fields) == service_signing.request_signature(*fields)
 
 
@@ -144,7 +149,7 @@ def test_a_request_outside_the_window_names_the_clocks(backend_key, monkeypatch,
     assert response.status_code == 401 and "clocks" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("timestamp", ["", "soon", "-5", "\u00b2".encode("utf-8")])
+@pytest.mark.parametrize("timestamp", ["", "soon", "-5", "9" * 5000, "\u00b2".encode("utf-8")])
 def test_a_malformed_timestamp_is_refused_not_an_error(backend_key, timestamp):
     headers = {**_headers(), "X-Service-Timestamp": timestamp}
     assert TestClient(_Worker().app).post("/pair", content=_PAIR_BODY, headers=headers).status_code == 401
@@ -155,7 +160,7 @@ def test_a_worker_without_a_key_refuses_and_says_which_file_is_missing(backend_k
     response = TestClient(_Worker().app).post("/pair", content=_PAIR_BODY, headers=_headers())
     assert response.status_code == 503 and "npu-worker.env" in response.json()["detail"]
     with pytest.raises(HTTPException) as refused:
-        pairing_auth.paired_device_info(httpx.Response(503, json=response.json()))
+        pairing.paired_device_info(httpx.Response(503, json=response.json()))
     assert refused.value.status_code == 400 and "npu-worker.env" in refused.value.detail
 
 
@@ -169,41 +174,106 @@ def test_every_writing_route_of_pairing_and_models_checks_its_caller():
     assert checked == {"/pair": True, "/unpair": True, "/model/optimize": True}
 
 
-def test_the_backend_without_a_key_refuses_a_checking_worker_and_still_pairs_an_older_one(backend_key):
+def test_the_backend_without_a_key_refuses_and_an_older_worker_is_still_paired(backend_key):
     backend_key(None)
     with pytest.raises(HTTPException) as refused:
         _headers()
     assert refused.value.status_code == 400 and "npu-worker.env" in refused.value.detail
-    unsigned = asyncio.run(pairing_auth.pairing_headers("/pair", _PAIR_BODY, checks_caller=False))
-    assert unsigned == {"Content-Type": "application/json"}
-    assert "update the worker" in pairing_auth.upgrade_notice(False)
-    assert pairing_auth.upgrade_notice(True) == ""
+    assert _headers(instance="") == {"Content-Type": "application/json"}
+    assert "update the worker" in pairing.upgrade_notice("")
+    assert pairing.upgrade_notice("process") == ""
+
+
+def test_a_request_for_another_worker_or_an_earlier_run_is_refused(backend_key):
+    """All workers hold the same key, so the signature names the process it is for."""
+    response = TestClient(_Worker().app).post("/pair", content=_PAIR_BODY, headers=_headers(instance="another process"))
+    assert response.status_code == 401
+
+
+def test_a_signed_model_optimization_with_its_query_is_accepted():
+    worker, now, query = _Worker(), int(time.time()), "model_name=m"
+    fields = ("npu-worker", "POST", _caller_auth.INSTANCE, "/model/optimize", query, now, "once", b"", _KEY)
+    headers = {
+        "X-Service-Timestamp": str(now),
+        service_signing.NONCE_HEADER: "once",
+        service_signing.REQUEST_SIGNATURE_HEADER: service_signing.request_signature(*fields),
+    }
+    assert TestClient(worker.app).post(f"/model/optimize?{query}", headers=headers).status_code == 200
+    assert worker.optimized == ["m"]
+
+
+@pytest.mark.parametrize("stored", [_KEY, _KEY.encode("utf-8")])
+def test_the_backend_reads_the_npu_workers_key_from_the_main_database(monkeypatch, stored):
+    asked = []
+
+    class _Redis:
+        async def get(self, name):
+            asked.append(name)
+            return stored
+
+    async def _client(database):
+        asked.append(database)
+        return _Redis()
+
+    monkeypatch.setattr(pairing, "get_async_redis_client", _client)
+    assert asyncio.run(pairing._npu_worker_key()) == _KEY
+    assert asked == ["main", "service:key:npu-worker"]
+
+
+def test_a_malformed_time_window_setting_falls_back(monkeypatch):
+    monkeypatch.setenv("AUTH_TIMESTAMP_WINDOW", "five minutes")
+    assert _caller_auth._timestamp_window() == SERVICE_AUTH_TIMESTAMP_WINDOW_DEFAULT
 
 
 def test_a_worker_that_answers_200_with_success_false_is_not_paired():
     answer = httpx.Response(200, json={"success": False, "worker_id": "x", "message": "already paired elsewhere"})
     with pytest.raises(HTTPException) as refused:
-        pairing_auth.paired_device_info(answer)
+        pairing.paired_device_info(answer)
     assert "already paired elsewhere" in refused.value.detail
 
 
 def test_device_info_is_returned_for_a_successful_pairing():
-    assert pairing_auth.paired_device_info(httpx.Response(200, json={"success": True, "device_info": {"d": 1}})) == {
-        "d": 1
-    }
-    assert pairing_auth.paired_device_info(httpx.Response(200, json={"success": True, "device_info": None})) == {}
+    assert pairing.paired_device_info(httpx.Response(200, json={"success": True, "device_info": {"d": 1}})) == {"d": 1}
+    assert pairing.paired_device_info(httpx.Response(200, json={"success": True, "device_info": None})) == {}
 
 
-def test_the_pairing_flow_signs_the_bytes_it_sends(backend_key):
-    """``api.npu_workers._send_pairing_request`` against the real worker app: the signature fits the body sent."""
+@pytest.fixture
+def pairing_flow(monkeypatch, backend_key):
+    """Run the backend's whole pairing against the real worker app; returns its result and what it registered."""
     from api import npu_workers
 
+    async def _no_metrics() -> dict:
+        return {}
+
+    def _run(worker: _Worker) -> tuple[dict, list]:
+        registered: list = []
+        worker.get_npu_metrics = _no_metrics
+        transport, real_client = httpx.ASGITransport(app=worker.app), httpx.AsyncClient
+
+        async def _register(*args) -> None:
+            registered.append(args)
+
+        monkeypatch.setattr(npu_workers, "_register_worker_in_backend", _register)
+        monkeypatch.setattr(npu_workers, "_build_pairing_config", lambda: ({}, "main:1"))
+        monkeypatch.setattr(npu_workers.httpx, "AsyncClient", lambda **_kwargs: real_client(transport=transport))
+        try:
+            return asyncio.run(npu_workers._execute_worker_pairing("http://worker", "", True)), registered
+        except HTTPException as refused:
+            return {"refused": refused.detail}, registered
+
+    return _run
+
+
+def test_the_pairing_flow_reads_the_instance_signs_and_registers(pairing_flow):
     worker = _Worker()
+    result, registered = pairing_flow(worker)
+    assert result["success"] is True and "older version" not in result["message"]
+    assert len(registered) == 1 and registered[0][0] == worker.worker_id
 
-    async def _pair() -> dict:
-        transport = httpx.ASGITransport(app=worker.app)
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await npu_workers._send_pairing_request(client, "http://worker", "w1", {}, "main:1", True)
 
-    assert asyncio.run(_pair()) == {}
-    assert worker.worker_id == "w1"
+def test_a_worker_of_another_host_is_not_registered(pairing_flow):
+    worker = _Worker()
+    worker.worker_id, worker.pairing_status = "theirs", {"paired": False, "main_host": "other:1"}
+    result, registered = pairing_flow(worker)
+    assert "already paired with different host" in result["refused"]
+    assert registered == [] and worker.worker_id == "theirs"

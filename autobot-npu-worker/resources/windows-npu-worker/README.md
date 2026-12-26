@@ -366,8 +366,9 @@ service. `POST /model/optimize` accepts only requests signed by the main host.
 The worker accepts `/pair`, `/unpair` and `/model/optimize` only from its main host, which signs them
 with the worker's service key. Install the key once, before pairing:
 
-1. On the main host, export the service keys (`export_service_keys.py`; `generate_service_keys.py`
-   creates them first when there are none).
+1. On the main host, export the service keys with `export_service_keys.py`; it prints the folder it
+   wrote to. If there are none, `generate_service_keys.py` creates them. It creates a new key for
+   **every** service, so each service then needs its new file, not only the workers.
 2. Copy `npu-worker.env` to `C:\ProgramData\AutoBot\service-keys\npu-worker.env` on the worker, over
    an encrypted connection or on removable media. Let only administrators and the service account read it.
 3. Pair the worker from the AutoBot interface. No restart is needed.
@@ -377,7 +378,8 @@ with the worker's service key. Install the key once, before pairing:
 | This worker has no service key | Install the key file (step 2). |
 | The signature does not match | The key was renewed: copy the current `npu-worker.env`. |
 | Outside the allowed time window | Correct the clock on the worker or the main host. |
-| The backend has no service key | Generate the keys on the main host, then repeat step 2. |
+| The backend has no service key | Service keys expire after 90 days. Renew them on the main host, then repeat step 2. |
+| Worker already paired with different host | Use **Re-pair** in the worker's own window, then pair again. |
 | Accepts this request only from its main host | The main host is older than the worker: update it. |
 
 Update the main host before the workers. An older worker can still be paired; the result then says

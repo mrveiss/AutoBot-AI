@@ -5,9 +5,12 @@
 """How the backend proves itself to a Windows NPU worker when pairing (#16658).
 
 The worker accepts a pairing only when it is signed with the worker's own service
-key, which the backend holds as ``service:key:npu-worker``. A worker older than
-#16658 does not say ``signed_pairing`` in ``/health`` and checks nobody; pairing
-it still works, and the result says that it must be updated.
+key, which the backend holds as ``service:key:npu-worker``, for the process whose
+``pairing_instance`` its ``/health`` gave. A worker older than #16658 gives none and
+checks nobody; pairing it still works, and the result says that it must be updated.
+
+The module name avoids the word *auth* on purpose: ``router_auth_enumerator`` takes every
+name imported from such a module for a login check.
 """
 
 import secrets
@@ -38,30 +41,31 @@ async def _npu_worker_key() -> str | None:
     return key.decode("utf-8") if isinstance(key, bytes) else key
 
 
-async def pairing_headers(path: str, body: bytes, checks_caller: bool) -> Dict[str, str]:
+async def pairing_headers(path: str, body: bytes, instance: str) -> Dict[str, str]:
     """Headers for ``POST {path}`` on a worker, signed over *body*.
 
     Args:
         path: Route path on the worker, without a query string.
         body: Exact bytes that will be sent.
-        checks_caller: Whether the worker refuses unsigned requests.
+        instance: The worker's ``pairing_instance``; empty for an older worker, which gets no signature.
 
     Raises:
         HTTPException: 400 when the worker needs a signature and there is no key to sign with.
     """
     headers = {"Content-Type": "application/json"}
+    if not instance:
+        logger.warning("Pairing an older NPU worker without a signature: it does not check its caller")
+        return headers
     key = await _npu_worker_key()
     if not key:
-        if checks_caller:
-            raise_invalid_input(
-                "service_key",
-                f"the backend has no service key for '{NPU_WORKER_SERVICE_ID}', and this worker accepts only a signed "
-                "pairing. Generate the service keys, copy npu-worker.env to the worker and pair again.",
-            )
-        logger.warning("Pairing an older NPU worker without a signature: no service key is stored")
-        return headers
+        raise_invalid_input(
+            "service_key",
+            f"the backend has no service key for '{NPU_WORKER_SERVICE_ID}' (keys expire after 90 days), and this "
+            "worker accepts only a signed pairing. Renew the service keys, copy npu-worker.env to the worker and "
+            "pair again.",
+        )
     timestamp, nonce = int(time.time()), secrets.token_hex(16)
-    signature = request_signature(NPU_WORKER_SERVICE_ID, "POST", path, "", timestamp, nonce, body, key)
+    signature = request_signature(NPU_WORKER_SERVICE_ID, "POST", instance, path, "", timestamp, nonce, body, key)
     headers.update(
         {
             "X-Service-ID": NPU_WORKER_SERVICE_ID,
@@ -100,8 +104,8 @@ def paired_device_info(response: httpx.Response) -> Dict[str, Any]:
     raise_invalid_input("worker_url", f"Worker rejected pairing: {reason[:_MAX_WORKER_REASON]}")
 
 
-def upgrade_notice(checks_caller: bool) -> str:
+def upgrade_notice(instance: str) -> str:
     """Text appended to the pairing result for a worker that does not check its caller; else empty."""
-    if checks_caller:
+    if instance:
         return ""
     return ". This worker runs an older version that lets anyone on its network re-pair it: update the worker."
