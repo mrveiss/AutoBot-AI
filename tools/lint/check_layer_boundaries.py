@@ -54,6 +54,10 @@ NOT SEEN, stated so a clean result is not read as more:
 - ``import_module(".kb", "llc")``, ``from os import *``, ``__import__("os")``,
   ``getattr(os, "getenv")``, and any module name built or looked up at run time (the router
   registry's ``"llc.api"`` strings, the celery task list);
+- scope, except for parameters: an alias (``from os import getenv as read``) counts wherever its name
+  is used in the file, unless the name is a required parameter there. A local variable that reuses
+  the name of a reader or an importer is a finding: rename it. An alias of ``TYPE_CHECKING`` that is
+  assigned anywhere in the file is not followed;
 - transitive imports, ``TYPE_CHECKING``-only imports (they never execute), and code outside
   ``autobot-backend/`` and ``autobot_shared/``. Tests (and ``tests/``, ``testkit/``) are excluded.
 
@@ -145,6 +149,16 @@ _SSOT_ADVICE = "read the value through autobot_shared.ssot_config"
 _FOUNDATION_PACKAGES = frozenset({"config", "constants"})
 _ENV_NAMES = frozenset({"environ", "environb", "getenv", "getenvb"})
 _ENV_WRITERS = frozenset({"update", "clear"})
+_IMPORTERS = ("import_module", "__import__")
+
+#: Module -> member -> kind: the imports whose local name this guard follows.
+_TRACKED_MEMBERS: dict[str, dict[str, str]] = {
+    "os": dict.fromkeys(_ENV_NAMES, "env"),
+    "importlib": {"import_module": "importer"},
+    "typing": {"TYPE_CHECKING": "type-checking"},
+}
+#: Names followed without an import in sight.
+_ALWAYS_TRACKED = {"os": "os", "TYPE_CHECKING": "type-checking", **dict.fromkeys(_IMPORTERS, "importer")}
 
 
 def _layer_dotted_package(prefix: str) -> str:
@@ -183,40 +197,85 @@ def backend_namespace(root: Path) -> frozenset[str]:
     return frozenset(part.removesuffix(".py") for part in parts)
 
 
-def _is_type_checking_guard(test: ast.expr) -> bool:
-    return getattr(test, "id", getattr(test, "attr", None)) == "TYPE_CHECKING"
+def _tracked_aliases(node: ast.AST) -> dict[str, str]:
+    """Name -> kind, for an import that binds a name this guard follows."""
+    if isinstance(node, ast.Import):
+        return {a.asname or "os": "os" for a in node.names if a.name == "os"}
+    if not isinstance(node, ast.ImportFrom) or node.level:
+        return {}
+    members = _TRACKED_MEMBERS.get(node.module or "", {})
+    return {a.asname or a.name: members[a.name] for a in node.names if a.name in members}
 
 
-def _runtime_nodes(tree: ast.AST) -> Iterator[ast.AST]:
+def _required_parameters(args: ast.arguments) -> set[str]:
+    """Parameters without a default: ``def f(read=getenv)`` may well be the alias itself."""
+    positional = [*args.posonlyargs, *args.args]
+    required = positional[: len(positional) - len(args.defaults)]
+    required += [arg for arg, default in zip(args.kwonlyargs, args.kw_defaults) if default is None]
+    return {arg.arg for arg in (*required, args.vararg, args.kwarg) if arg is not None}
+
+
+def _hidden_by_parameters(tree: ast.AST, followed: dict[str, set[str]]) -> set[int]:
+    """``id()`` of every name that is a function's own parameter, closures over it included."""
+    hidden: set[int] = set()
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        names = _required_parameters(function.args) & followed.keys()
+        if not names:
+            continue
+        body = [function.body] if isinstance(function, ast.Lambda) else function.body
+        inside = [node for statement in body for node in ast.walk(statement)]
+        for node in inside:  # imported again or declared global in here: count it
+            names -= _tracked_aliases(node).keys()
+            names -= set(node.names) if isinstance(node, (ast.Global, ast.Nonlocal)) else set()
+        hidden.update(id(node) for node in inside if isinstance(node, ast.Name) and node.id in names)
+    return hidden
+
+
+def followed_references(tree: ast.AST) -> dict[int, set[str]]:
+    """``id(name node)`` -> what it may refer to: ``os``, ``env``, ``importer``, ``type-checking``.
+
+    An alias counts in the whole file, so a doubt is a finding. Only a required parameter of the
+    same name hides it. A ``TYPE_CHECKING`` alias excuses imports, so there a doubt withdraws it.
+    *tree* must outlive the result.
+    """
+    followed = {name: {kind} for name, kind in _ALWAYS_TRACKED.items()}
+    names = [node for node in ast.walk(tree) if isinstance(node, ast.Name)]
+    for node in ast.walk(tree):
+        for name, kind in _tracked_aliases(node).items():
+            followed.setdefault(name, set()).add(kind)
+    for name in {node.id for node in names if not isinstance(node.ctx, ast.Load)} - {"TYPE_CHECKING"}:
+        followed.get(name, set()).discard("type-checking")
+    hidden = _hidden_by_parameters(tree, followed)
+    return {id(node): followed[node.id] for node in names if node.id in followed and id(node) not in hidden}
+
+
+def _is_type_checking_guard(test: ast.expr, refs: dict[int, set[str]]) -> bool:
+    return "type-checking" in refs.get(id(test), ()) or getattr(test, "attr", None) == "TYPE_CHECKING"
+
+
+def _runtime_nodes(tree: ast.AST, refs: dict[int, set[str]]) -> Iterator[ast.AST]:
     """Every node, lazy imports included, except the body of an ``if TYPE_CHECKING:``."""
     stack = [tree]
     while stack:
         node = stack.pop()
         yield node
-        if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
+        if isinstance(node, ast.If) and _is_type_checking_guard(node.test, refs):
             stack.extend(node.orelse)
         else:
             stack.extend(ast.iter_child_nodes(node))
 
 
-def _import_functions(tree: ast.AST) -> set[str]:
-    """Names that import a module by string, ``from importlib import import_module as x`` included."""
-    names = {"import_module", "__import__"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
-            names.update(a.asname for a in node.names if a.name == "import_module" and a.asname)
-    return names
-
-
-def _string_import(node: ast.Call, functions: set[str]) -> list[str]:
+def _string_import(node: ast.Call, refs: dict[int, set[str]]) -> list[str]:
     """The literal module name a ``import_module("x")`` or ``import_module(name="x")`` call loads."""
-    if getattr(node.func, "id", getattr(node.func, "attr", None)) not in functions:
+    if "importer" not in refs.get(id(node.func), ()) and getattr(node.func, "attr", None) not in _IMPORTERS:
         return []
     values = [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg == "name")]
     return [v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
 
 
-def _imported_dotted_names(node: ast.AST, rel: str, functions: set[str]) -> list[str]:
+def _imported_dotted_names(node: ast.AST, rel: str, refs: dict[int, set[str]]) -> list[str]:
     """Dotted names one node of *rel* imports; ``from a import b`` yields ``a.b``."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
@@ -229,7 +288,7 @@ def _imported_dotted_names(node: ast.AST, rel: str, functions: set[str]) -> list
             anchor = package[: len(package) - node.level + 1]
             base = ".".join([*anchor, *([node.module] if node.module else [])])
         return [f"{base}.{alias.name}" for alias in node.names]
-    return _string_import(node, functions) if isinstance(node, ast.Call) else []
+    return _string_import(node, refs) if isinstance(node, ast.Call) else []
 
 
 def _target_kinds(dotted: str, namespace: frozenset[str]) -> set[str]:
@@ -251,30 +310,19 @@ def import_findings(rel: str, tree: ast.AST, namespace: frozenset[str]) -> Itera
     rules = [(rule, kind) for rule, (sources, kind) in RULES.items() if layer in sources]
     if not rules:
         return
-    functions = _import_functions(tree)
-    for node in _runtime_nodes(tree):
-        names = _imported_dotted_names(node, rel, functions)
+    refs = followed_references(tree)
+    for node in _runtime_nodes(tree, refs):
+        names = _imported_dotted_names(node, rel, refs)
         for rule, kind in rules:
             hit = next((name for name in names if kind in _target_kinds(name, namespace)), None)
             if hit:
                 yield rule, node.lineno, hit
 
 
-def _os_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
-    """Local names bound to the ``os`` module, and to its environment members."""
-    modules, members = {"os"}, set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(a.asname for a in node.names if a.name == "os" and a.asname)
-        elif isinstance(node, ast.ImportFrom) and node.module == "os" and node.level == 0:
-            members.update(a.asname or a.name for a in node.names if a.name in _ENV_NAMES)
-    return modules, members
-
-
-def _is_env_ref(node: ast.AST, modules: set[str], members: set[str]) -> bool:
+def _is_env_ref(node: ast.AST, refs: dict[int, set[str]]) -> bool:
     if isinstance(node, ast.Attribute):
-        return node.attr in _ENV_NAMES and isinstance(node.value, ast.Name) and node.value.id in modules
-    return isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in members
+        return node.attr in _ENV_NAMES and "os" in refs.get(id(node.value), ())
+    return isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and "env" in refs.get(id(node), ())
 
 
 def _is_write(parent: ast.AST) -> bool:
@@ -285,13 +333,13 @@ def _is_write(parent: ast.AST) -> bool:
 
 def env_read_lines(tree: ast.AST) -> list[int]:
     """Line of every raw environment read."""
-    modules, members = _os_bindings(tree)
+    refs = followed_references(tree)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     augmented = {node.target for node in ast.walk(tree) if isinstance(node, ast.AugAssign)}
     return sorted(
         node.lineno
         for node in parents
-        if _is_env_ref(node, modules, members) and (parents[node] in augmented or not _is_write(parents[node]))
+        if _is_env_ref(node, refs) and (parents[node] in augmented or not _is_write(parents[node]))
     )
 
 
@@ -300,7 +348,8 @@ def file_findings(rel: str, source: str, namespace: frozenset[str]) -> list[tupl
     reads_env = not is_ssot(rel) and ("environ" in source or "getenv" in source)
     layer = layer_of(rel)
     lower = layer in ("foundation", "base", "services")
-    names_module = layer != "module" and any(word in source for word in _MODULE_WORDS)
+    # A string import may spell the module in pieces or escapes, so the call itself is reason enough to parse.
+    names_module = layer != "module" and any(word in source for word in (*_MODULE_WORDS, *_IMPORTERS))
     if not (reads_env or lower or names_module):
         return []  # no rule can apply, so the parse (most of the sweep's time) is skipped
     tree = parse(source, filename=rel)
@@ -338,7 +387,7 @@ def parse_layer_baseline(text: str, known_rules: frozenset[str] | None = ALL_RUL
         valid = (
             len(parts) == 3
             and (known_rules is None or parts[1] in known_rules)
-            and parts[2].isdigit()
+            and parts[2].rstrip(" ").isdigit()  # the space before a trailing comment
             and int(parts[2]) > 0
         )
         if not valid or (parts[0], parts[1]) in allowed:

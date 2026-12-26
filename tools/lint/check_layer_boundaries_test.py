@@ -75,6 +75,34 @@ def _rules(rel: str, source: str) -> list[str]:
         pytest.param(
             _CHAT, "if TYPE_CHECKING:\n    pass\nelse:\n    import llc", ["imports-module"], id="type-checking-else"
         ),
+        pytest.param(
+            _CHAT,
+            "from typing import TYPE_CHECKING as TC\nif TC:\n    pass\nelse:\n    import llc",
+            ["imports-module"],
+            id="type-checking-alias-else",
+        ),
+        pytest.param(
+            _CHAT,
+            "from typing import TYPE_CHECKING as TC\ndef f(TC):\n    if TC:\n        import llc",
+            ["imports-module"],
+            id="not-type-checking",
+        ),
+        pytest.param(
+            _CHAT,
+            "from typing import TYPE_CHECKING as TC\nTC = True\nif TC:\n    import llc",
+            ["imports-module"],
+            id="type-checking-alias-reassigned",
+        ),
+        pytest.param(
+            _CHAT,
+            "def f():\n    from os import getenv as load\n    load('A')\n"
+            "def g():\n    from importlib import import_module as load\n    load('llc.kb')",
+            [guard.ENV_RULE, "imports-module"],
+            id="one-name-two-kinds",
+        ),
+        pytest.param(
+            "autobot-backend/api/x.py", "importlib.import_module('l' 'lc.kb')", ["imports-module"], id="split-string"
+        ),
     ],
 )
 def test_a_planted_violation_is_flagged(rel: str, source: str, expected: list[str]) -> None:
@@ -96,6 +124,10 @@ def test_a_planted_violation_is_flagged(rel: str, source: str, expected: list[st
         pytest.param("autobot-backend/api/x.py", "from api.a import b\nfrom services import c", id="api-anything"),
         pytest.param("autobot-backend/agents/x.py", "from api.a import b", id="unlayered-api"),
         pytest.param(_CHAT, "if typing.TYPE_CHECKING:\n    import llc", id="typing-type-checking"),
+        pytest.param(_CHAT, "from typing import TYPE_CHECKING as TC\nif TC:\n    import llc", id="type-checking-alias"),
+        pytest.param(
+            _CHAT, "from importlib import import_module as im\ndef f(im):\n    im('llc.kb')", id="hidden-importer"
+        ),
     ],
 )
 def test_an_allowed_import_is_not_flagged(rel: str, source: str) -> None:
@@ -113,6 +145,7 @@ def test_an_allowed_import_is_not_flagged(rel: str, source: str) -> None:
         pytest.param("from os import getenv as read\nread('A')", id="member-alias"),
         pytest.param("from os import environ\nx = 'A' in environ", id="environ-member"),
         pytest.param("import os\nos.environ['A'] += ':x'", id="augmented"),
+        pytest.param("def f():\n    import os.path\n    return os.getenv('A')", id="submodule-import"),
     ],
 )
 def test_every_spelling_of_an_environment_read_is_flagged(source: str) -> None:
@@ -132,6 +165,42 @@ def test_every_spelling_of_an_environment_read_is_flagged(source: str) -> None:
 )
 def test_a_write_or_an_ssot_read_is_not_flagged(rel: str, source: str) -> None:
     assert _rules(rel, source) == []
+
+
+_READER = "from os import getenv as read\ndef env():\n    return read('A')\n"
+
+
+@pytest.mark.parametrize(
+    ("addition", "reads"),
+    [
+        pytest.param("def f(read):\n    return read('B')", 1, id="parameter"),
+        pytest.param("f = lambda read: read('B')", 1, id="lambda-parameter"),
+        pytest.param("def f(read):\n    def g():\n        return read('B')", 1, id="closure-over-a-parameter"),
+        pytest.param("def f():\n    return read('B')", 2, id="same-alias"),
+        pytest.param("def f(x=read('B')):\n    read = x", 2, id="default-runs-outside"),
+        pytest.param("def f(read=read):\n    return read('B')", 3, id="default-is-the-alias"),
+        pytest.param("def f():\n    read = read_file\n    return read('B')", 2, id="local-counts"),
+        pytest.param("def f():\n    from files import read as r\n    return read('B')", 2, id="another-import"),
+        pytest.param("class C:\n    read = read('B')", 2, id="class-attribute"),
+        pytest.param("def f(read):\n    from os import getenv as read\n    return read('B')", 2, id="imported-again"),
+    ],
+)
+def test_only_a_required_parameter_hides_an_alias(addition: str, reads: int) -> None:
+    assert _rules(_SERVICE, _READER + addition) == [guard.ENV_RULE] * reads
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("import os\ndef f():\n    import os as _os\n    os.getenv('A')", id="second-alias"),
+        pytest.param("def f():\n    os = __import__('os')\n    os.getenv('A')", id="rebound-to-itself"),
+        pytest.param(
+            "def f():\n    global read\n    from os import getenv as read\ndef g():\n    read('A')", id="global-import"
+        ),
+    ],
+)
+def test_a_rebinding_does_not_hide_a_read(source: str) -> None:
+    assert _rules(_SERVICE, source) == [guard.ENV_RULE]
 
 
 def test_only_top_level_shared_modules_are_the_ssot() -> None:
@@ -182,6 +251,7 @@ def test_an_exact_count_passes_and_a_changed_files_run_ignores_other_rows() -> N
         pytest.param("a.py\timports-api\t0", id="zero"),
         pytest.param("a.py\timports-api", id="short"),
         pytest.param("a.py\timports-api\t1\na.py\timports-api\t2", id="repeated"),
+        pytest.param("a.py\timports-api\t1\t", id="trailing-tab"),
     ],
 )
 def test_a_bad_baseline_row_is_refused(tmp_path: Path, row: str) -> None:
@@ -189,6 +259,10 @@ def test_a_bad_baseline_row_is_refused(tmp_path: Path, row: str) -> None:
     baseline.write_text(row + "\n", encoding="utf-8")
     with pytest.raises(VacuousScan):
         guard.load_layer_baseline(baseline)
+
+
+def test_a_row_may_carry_a_comment() -> None:
+    assert guard.parse_layer_baseline("a.py\timports-api\t1  # why") == {("a.py", "imports-api"): 1}
 
 
 def _tree(root: Path, files: dict[str, str], baseline: str = "") -> Path:
