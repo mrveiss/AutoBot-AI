@@ -96,7 +96,11 @@ from typing import Sequence
 #:
 #: 919 counted 2026-12-25 against 919 committed. DOWN from 920 because #23809 rewrote the example in
 #: docs/security/WEBHOOK_AUTHENTICATION.md that held a `Secret Keyword` finding. No other entry moved.
-FLOOR = 919
+#:
+#: 918 counted 2026-12-26 against 918 committed. DOWN from 919 because #23926 changed the test in
+#: test_backend_db_credential_source_12883.py that held a `Base64 High Entropy String` finding. No other
+#: entry moved.
+FLOOR = 918
 
 
 def count_findings(baseline: object) -> int:
