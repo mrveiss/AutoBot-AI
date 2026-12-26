@@ -63,10 +63,12 @@ from api.schemas_common import DataResponse
 from api.user_management.dependencies import require_org_context
 from api.websockets import NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
@@ -117,10 +119,6 @@ from utils.response_helpers import create_error_response
 async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
     """
     Wrapper dependency that validates chat ownership by mapping chat_id to session_id.
-
-    Args:
-        chat_id: Chat ID from URL path parameter
-        request: FastAPI request object
 
     Returns:
         Dict with authorization status and user data
@@ -850,7 +848,10 @@ async def process_chat_message(
         metadata["context_warning"] = _context_warning(overflow_status)
 
     # Issue #10548: RAG grounding -- structured citations by default; #16665: the author's readable facts only.
-    citations = await retrieve_citations(message, knowledge_base, author_id, session_id)
+    partial = PartialSearch()  # #22373: the reply stands; it says its citations could not be searched
+    citations = await partial.leg(retrieve_citations(message, knowledge_base, author_id, session_id))
+    if partial.degraded:
+        metadata["citation_search_failed"] = True
 
     grounding = GroundingStatus(grounded=bool(citations), strategy="rag" if citations else None)
     # Surface citations in metadata so CitationsDisplay.vue can consume them
@@ -1861,7 +1862,6 @@ async def _enhance_with_knowledge_base(
     """Enhance context with knowledge base search."""
     enhanced_context = None
     knowledge_sources = []
-
     if message.use_knowledge_base and knowledge_base:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
@@ -1874,7 +1874,7 @@ async def _enhance_with_knowledge_base(
                 logger.info("Enhanced context with %s KB results", len(kb_results))
         except Exception as e:
             logger.warning("Knowledge base context enhancement failed: %s", e)
-
+            enhanced_context = failed_search_note(e) or None
     return enhanced_context, knowledge_sources
 
 

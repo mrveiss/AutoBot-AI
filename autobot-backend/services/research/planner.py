@@ -24,6 +24,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.search_filters import filter_for_user_id
@@ -162,7 +163,7 @@ def _best_known_match(results: List[dict]) -> Tuple[str, float] | None:
 
 
 async def filter_skip_known(
-    kb: Any, sub_questions: List[SubQuestion], user_id: str | None = None
+    kb: Any, sub_questions: List[SubQuestion], user_id: str | None = None, not_checked: List[str] | None = None
 ) -> Tuple[List[SubQuestion], List[SkippedSubQuestion]]:
     """Drop sub-questions already answered by a high-confidence KB fact (design §4.3).
 
@@ -175,7 +176,14 @@ async def filter_skip_known(
     to_search: List[SubQuestion] = []
     skipped: List[SkippedSubQuestion] = []
     for sub in sub_questions:
-        results = await kb.search(query=sub.text, top_k=config.research_corroboration_search_top_k)
+        try:
+            results = await kb.search(query=sub.text, top_k=config.research_corroboration_search_top_k)
+        except SearchFailedError as exc:
+            logger.warning("planner.filter_skip_known: search failed, researching %r: %s", sub.text, exc)
+            if not_checked is not None:
+                not_checked.append(f"whether the knowledge base already answers: {sub.text}")
+            to_search.append(sub)
+            continue
         results = await filter_for_user_id(results, kb, user_id)  # #16665: a fact the user cannot read never skips work
         match = _best_known_match(results)
         if match is None or match[1] < threshold:

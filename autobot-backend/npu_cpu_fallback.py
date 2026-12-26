@@ -6,7 +6,7 @@
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from autobot_shared.embedding_model import EmbeddingUnavailableError
+from autobot_shared.embedding_model import PermanentEmbeddingError, SearchFailedError
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.retry_mechanism import RETRYABLE_EXCEPTIONS, RetryExhaustedError, RetryMechanism, RetryPolicy
@@ -18,15 +18,15 @@ logger = get_llm_logger(__name__)
 CPU_FALLBACK_ATTEMPTS = env_int_clamped("AUTOBOT_NPU_CPU_FALLBACK_ATTEMPTS", 3, min_v=1, max_v=10)
 CPU_FALLBACK_RETRY_DELAY = env_float_clamped("AUTOBOT_NPU_CPU_FALLBACK_RETRY_DELAY", 0.5, min_v=0.0, max_v=60.0)
 
-# EmbeddingUnavailableError is how a transient embedding failure surfaces (the model produced no vector); it carries
-# no transient/permanent flag, so it is retried within the same attempt cap. A missing file or a permission error is
-# an OSError that no retry cures. ValueError and TypeError stay non-retryable via the policy default.
-_NON_RETRYABLE = RetryPolicy().non_retryable_exceptions + (FileNotFoundError, PermissionError)
+# SearchFailedError is how a failed KB search surfaces (#22373), an embedding failure being one kind of it; it is
+# retried within the attempt cap unless it is a PermanentEmbeddingError. A missing file or a permission error is an
+# OSError that no retry cures. ValueError and TypeError stay non-retryable via the policy default.
+_NON_RETRYABLE = RetryPolicy().non_retryable_exceptions + (FileNotFoundError, PermissionError, PermanentEmbeddingError)
 
 _POLICY = RetryPolicy(
     max_attempts=CPU_FALLBACK_ATTEMPTS,
     base_delay=CPU_FALLBACK_RETRY_DELAY,
-    retryable_exceptions=RETRYABLE_EXCEPTIONS + (EmbeddingUnavailableError,),
+    retryable_exceptions=RETRYABLE_EXCEPTIONS + (SearchFailedError,),
     non_retryable_exceptions=_NON_RETRYABLE,
 )
 

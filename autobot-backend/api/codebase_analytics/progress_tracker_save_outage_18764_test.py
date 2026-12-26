@@ -19,8 +19,9 @@ class _Redis:
     def __init__(self) -> None:
         self.saved = 0
 
-    async def set(self, key, value, ex=None) -> None:
+    async def eval(self, *_args) -> int:
         self.saved += 1
+        return 1
 
 
 @pytest.fixture

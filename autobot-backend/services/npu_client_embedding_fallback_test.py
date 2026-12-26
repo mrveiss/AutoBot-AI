@@ -7,7 +7,7 @@ Regression guard for the four previously-unlogged failure paths in
 ``generate_embedding_with_fallback`` that silently dropped 130 vectors:
   - every failure route is logged with a diagnosable reason;
   - the whole NPU->Ollama attempt is retried with backoff before giving up;
-  - the terminal ``return None`` is loud (ERROR with model + reason + text prefix)
+  - the terminal typed error is logged loud (ERROR with model + reason + text prefix)
     so a dropped vector is never undiagnosable.
 """
 
@@ -19,11 +19,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from autobot_shared.http_egress_guard import EGRESS_POLICY
-
 # The conftest `services` package stub means ``from services import npu_client``
 # yields a stub attribute, not the loaded submodule. Bind the real module via
 # sys.modules so monkeypatch targets the same dict the functions resolve globals in.
+from autobot_shared.embedding_model import PermanentEmbeddingError, TransientEmbeddingError
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from services.npu_client import _try_ollama_embedding, generate_embedding_with_fallback  # noqa: F401
 
 npu_client = sys.modules["services.npu_client"]
@@ -50,6 +50,16 @@ def _npu_unavailable(monkeypatch):
     monkeypatch.setattr(npu_client, "get_npu_client", lambda: _Client())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "kind"), [(404, PermanentEmbeddingError), (400, PermanentEmbeddingError), (429, TransientEmbeddingError)]
+)
+async def test_the_http_status_decides_transient_or_permanent(monkeypatch, status, kind):
+    route = TestOllamaAttemptReasons()
+    _, reason = await route._run_with_response(monkeypatch, status=status, payload={"error": "x"})
+    assert type(reason) is kind
+
+
 class TestFailureIsSurfacedAndRetried:
     @pytest.mark.asyncio
     async def test_inline_default_is_single_attempt_fast_fail(self, monkeypatch, caplog):
@@ -61,14 +71,13 @@ class TestFailureIsSurfacedAndRetried:
 
         async def _always_fail(_text, _model, _url):
             calls["n"] += 1
-            return None, "Ollama HTTP 503: b'model is loading'"
+            return None, TransientEmbeddingError("Ollama HTTP 503: b'model is loading'")
 
         monkeypatch.setattr(npu_client, "_try_ollama_embedding", _always_fail)
 
-        with caplog.at_level(logging.WARNING):
-            result = await generate_embedding_with_fallback("hello")  # default max_attempts=1
+        with caplog.at_level(logging.WARNING), pytest.raises(TransientEmbeddingError):
+            await generate_embedding_with_fallback("hello")  # default max_attempts=1
 
-        assert result is None
         assert calls["n"] == 1  # exactly one attempt — no inline retry wait
         errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert any("FAILED after 1 attempt" in r.getMessage() for r in errors)
@@ -81,15 +90,14 @@ class TestFailureIsSurfacedAndRetried:
 
         async def _always_fail(_text, _model, _url):
             calls["n"] += 1
-            return None, "Ollama HTTP 503: b'model is loading'"
+            return None, TransientEmbeddingError("Ollama HTTP 503: b'model is loading'")
 
         monkeypatch.setattr(npu_client, "_try_ollama_embedding", _always_fail)
 
-        with caplog.at_level(logging.WARNING):
-            result = await generate_embedding_with_fallback("hello", max_attempts=3)
+        # Failure is surfaced to the caller as a typed error (#22373), NOT a silent empty success.
+        with caplog.at_level(logging.WARNING), pytest.raises(TransientEmbeddingError):
+            await generate_embedding_with_fallback("hello", max_attempts=3)
 
-        # Failure is surfaced to the caller (None), NOT a silent empty success.
-        assert result is None
         # Retried the requested number of attempts before giving up.
         assert calls["n"] == 3
         # Every failed attempt is logged with its reason (no silent fall-through).
@@ -138,13 +146,13 @@ class TestOllamaAttemptReasons:
     async def test_non_200_reports_status_and_body(self, monkeypatch):
         embedding, reason = await self._run_with_response(monkeypatch, status=503, payload={"error": "loading"})
         assert embedding is None
-        assert "503" in reason
+        assert isinstance(reason, TransientEmbeddingError) and "503" in str(reason)
 
     @pytest.mark.asyncio
     async def test_200_empty_embedding_reports_reason(self, monkeypatch):
         embedding, reason = await self._run_with_response(monkeypatch, status=200, payload={"embedding": []})
         assert embedding is None
-        assert "empty" in reason.lower()
+        assert "empty" in str(reason).lower()
 
     @pytest.mark.asyncio
     async def test_200_valid_embedding_returns_vector(self, monkeypatch):

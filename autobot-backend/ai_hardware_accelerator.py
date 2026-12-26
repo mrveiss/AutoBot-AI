@@ -830,7 +830,7 @@ class AIHardwareAccelerator:
             }
         except Exception as exc:
             logger.error("GPU semantic search failed: %s", exc)
-            return _EMPTY
+            return {**_EMPTY, "error": "Knowledge search failed"}
 
     async def _process_on_cpu(self, task: ProcessingTask) -> Dict[str, Any]:
         """Process task on CPU (fallback)."""

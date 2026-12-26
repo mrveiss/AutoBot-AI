@@ -8,7 +8,6 @@ Codebase statistics endpoints
 
 import asyncio
 import json
-from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter
@@ -19,15 +18,14 @@ from api.source_scope import CROSS_SOURCE_OPENAPI, SourceIdQuery, require_source
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
-from autobot_shared.time_utils import parse_utc_iso
 from utils.chromadb_client import get_all_paginated
 
 from ..analyzers import normalize_hardcode_record
 from ..problem_dedup import dedupe_same_location_problems, normalise_line
 from ..problem_query import ProblemCategory, problem_where, select_category
 from ..run_status import with_run_state
-from ..scanner import _tasks_sync_lock, indexing_tasks
 from ..storage import get_code_collection, get_redis_connection
+from .indexing import current_job_body
 from .shared import (
     _in_memory_storage,
     filter_problems_by_file_existence,
@@ -92,74 +90,11 @@ def _parse_stats_metadata(stats_metadata: dict) -> dict:
 
 
 # Issue #540: Maximum time (seconds) before a task is considered stale
-_STALE_TASK_TIMEOUT_SECONDS = 3600  # 1 hour
-
-
-def _is_task_stale(task_info: dict) -> bool:
-    """
-    Check if an indexing task is stale (stuck in running state too long).
-
-    Issue #540: Prevents perpetual "indexing" status from crashed tasks.
-
-    Args:
-        task_info: Task dictionary with started_at timestamp.
-
-    Returns:
-        True if task has been running longer than _STALE_TASK_TIMEOUT_SECONDS.
-    """
-    started_at = task_info.get("started_at")
-    if not started_at:
-        return False
-
-    try:
-        start_time = parse_utc_iso(started_at)
-        elapsed = (datetime.now(tz=timezone.utc) - start_time).total_seconds()
-        return elapsed > _STALE_TASK_TIMEOUT_SECONDS
-    except (ValueError, TypeError):
-        return False
-
-
-def _get_active_indexing_task(source_id: str) -> dict | None:
-    """
-    Check if there's an active indexing task and return its info.
-
-    Issue #540: Used to show indexing status in stats endpoint.
-    Uses _tasks_sync_lock for thread safety when accessing indexing_tasks.
-    Ignores stale tasks that have been running for more than 1 hour.
-    Issue #3685: Filters by source_id to prevent cross-project leakage.
-
-    Args:
-        source_id: Only a task belonging to this project is returned (#20513: required).
-
-    Returns:
-        Task info dict if indexing is in progress for this project, None otherwise.
-    """
-    with _tasks_sync_lock:
-        for task_id, task_info in indexing_tasks.items():
-            if task_info.get("status") != "running":
-                continue
-
-            # Issue #3685: Skip tasks belonging to a different project
-            if task_info.get("source_id") != source_id:
-                continue
-
-            # Issue #540: Skip stale tasks (stuck for >1 hour)
-            if _is_task_stale(task_info):
-                logger.warning(
-                    "Ignoring stale indexing task %s (started: %s)",
-                    task_id,
-                    task_info.get("started_at"),
-                )
-                continue
-
-            return {
-                "task_id": task_id,
-                "progress": task_info.get("progress", {}),
-                "phases": task_info.get("phases", {}),
-                "stats": task_info.get("stats", {}),
-                "started_at": task_info.get("started_at"),
-            }
-    return None
+def _active_task(job: dict) -> dict | None:
+    """The indexing block of ``/stats`` for a running job, from the answer ``/index/current`` gives (#18764)."""
+    if not job.get("has_active_job") or job.get("status") != "running":
+        return None
+    return {key: job.get(key) for key in ("task_id", "progress", "phases", "stats", "started_at")}
 
 
 def _build_indexing_response(
@@ -204,13 +139,18 @@ async def get_codebase_stats(source_id: SourceIdQuery):
     Get real codebase statistics from storage.
 
     Issue #540: Returns indexing status when indexing is in progress.
-    Issue #665: Refactored to use _build_indexing_response helper.
     Issue #1710: source_id filters to per-project stats.
+    Issue #18764: the job's state is the shared task record; an ended job is reported as ``last_job``.
     """
-    # Issue #540: Check if indexing is in progress
-    # Issue #3685: Filter by source_id to prevent cross-project leakage
-    active_task = _get_active_indexing_task(source_id=source_id)
+    job = await current_job_body(source_id)
+    body = await _stored_stats_body(source_id, _active_task(job))
+    if job.get("last_job") and isinstance(body, dict):
+        return {**body, "last_job": job["last_job"]}
+    return body
 
+
+async def _stored_stats_body(source_id: str, active_task: dict | None):
+    """The stored statistics of one source, marked ``indexing`` while *active_task* runs (#665)."""
     code_collection = await asyncio.to_thread(get_code_collection)
 
     if not code_collection:

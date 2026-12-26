@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Set
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from api.embedding_refusal import as_search_response, reraise_http_or_refusal
 from api.knowledge_graph_facts import FactsPage
 from api.knowledge_graph_facts import decode_fact_metadata as _decode_fact_metadata
 from api.knowledge_graph_facts import visible_facts_page
@@ -38,8 +39,10 @@ from api.schemas_knowledge import (
 )
 from api.schemas_knowledge_graph import CURSOR_PATTERN
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch, settle_search, with_partial_note
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_MAX_OFFSET
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
@@ -249,22 +252,10 @@ async def _search_facts(
     user_group_ids: List[str],
     is_admin: bool,
 ) -> None:
-    """
-    Search facts via KnowledgeBase.
-
-    Issue #620: Extracted from multi-source search.
-
-    Args:
-        kb: Knowledge base instance
-        query: Search query
-        top_k: Number of results to return
-        result: Result dict to populate
-
-    #16665: results are filtered to what *user_id* may see before storing.
-    """
+    """Search facts via KnowledgeBase (#620); only what *user_id* may see is stored (#16665)."""
     try:
         # Issue #13009: exclude quarantined research facts (#12622).
-        fact_results = await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER)
+        fact_results = as_search_response(await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER))
         if fact_results.get("results"):
             filtered = await filter_search_results_by_permission(
                 fact_results["results"],
@@ -278,7 +269,11 @@ async def _search_facts(
                 fact["source"] = "knowledge_base"
             result["facts"] = filtered
         result["sources_searched"].append("facts")
+    except SearchFailedError as e:
+        result.setdefault("sources_failed", []).append("facts")  # #22373: the other sources are still searched
+        logger.warning("Fact search failed: %s", e)
     except Exception as e:
+        reraise_http_or_refusal(e)
         logger.warning("Fact search failed: %s", e)
 
 
@@ -289,10 +284,6 @@ async def _search_relations(
     Expand facts with graph relations.
 
     Issue #620: Extracted from multi-source search.
-
-    Args:
-        kb: Knowledge base instance
-        result: Result dict with facts to expand
     """
     try:
         related_ids: Set[str] = set()
@@ -346,9 +337,7 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
     """
     Search across all knowledge sources in a multi-source query.
 
-    Issue #620: Refactored to use extracted helper methods.
-
-    Returns results from all sources with source attribution.
+    Returns results from all sources with source attribution (#620).
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
@@ -376,7 +365,11 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
             _search_documentation(body.query, body.doc_results, body.min_score, result)
 
         # Calculate totals
-        result["total_results"] = len(result["facts"]) + len(result["related_facts"]) + len(result["documentation"])
+        keys = ("facts", "related_facts", "documentation")
+        found = [hit for key in keys for hit in result[key]]
+        marked = iter(settle_search(found, "sources_failed" in result))  # #22373
+        result.update({key: [next(marked) for _ in result[key]] for key in keys})
+        result["total_results"] = len(found)
 
         return result
 
@@ -477,11 +470,13 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     citations: List[Dict] = []
     total_length = 0
 
+    partial = PartialSearch()
     # Search facts (Issue #315: use extracted helper)
     if kb is not None:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            fact_results = await kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            search = kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            fact_results = as_search_response(await partial.leg(search))
             fact_results["results"] = await filter_search_results_by_permission(
                 fact_results.get("results", []),
                 user_id=user_id,
@@ -497,6 +492,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 total_length,
             )
         except Exception as e:
+            reraise_http_or_refusal(e)
             logger.warning("Fact context failed: %s", e)
 
     # Get related facts (Issue #315: use extracted helper)
@@ -530,6 +526,8 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
             logger.warning("Doc context failed: %s", e)
 
     context_string = "".join(context_parts)
+    citations = settle_search(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
+    context_string = with_partial_note(context_string, partial.degraded)
 
     return {
         "success": True,
@@ -540,8 +538,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     }
 
 
-# /documentation/search and /documentation/stats moved to
-# api/knowledge_search_documentation.py (#16665, #14236 file-size ceiling).
+# /documentation/search and /documentation/stats: api/knowledge_search_documentation.py (#16665).
 
 # ============================================================================
 # Multi-Source Knowledge Graph Endpoint (for KnowledgeGraph.vue)

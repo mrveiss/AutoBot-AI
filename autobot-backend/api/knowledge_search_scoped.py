@@ -18,6 +18,7 @@ from api.schemas_knowledge import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.pass_through import PassThroughError
 from knowledge.root_read import AdminReadLedger, admin_read_audit
 from knowledge.search_filters import (
     augment_search_request_with_permissions,
@@ -180,7 +181,7 @@ async def scoped_search(
         async with admin_read_audit(current_user, user_id, "kb.scoped_search") as is_admin:
             return await _scoped_search_results(search_request, request, current_user, is_admin=is_admin)
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         # Deliberate status codes (503 "knowledge base not available",
         # 500 "search not available") must reach the caller unchanged —
         # collapsing them into a generic 500 hid a retryable outage behind
@@ -287,7 +288,7 @@ async def scoped_rag_search(
             scoped_results=scoped_results,
         )
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Error in scoped RAG search: %s", e)
@@ -342,7 +343,7 @@ async def get_accessible_scopes(request: Request, current_user: User = Depends(g
             "accessible_scopes": scopes,
         }
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Error getting accessible scopes: %s", e)

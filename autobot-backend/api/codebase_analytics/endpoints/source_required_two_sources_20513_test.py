@@ -77,7 +77,11 @@ def test_cached_summary_filters_to_the_named_source(stub_storage, source, expect
 def test_stats_reads_the_named_sources_document():
     collection = MagicMock()
     collection.get.return_value = {"metadatas": [{"total_files": "3", "last_indexed": "t"}]}
-    with patch.object(stats, "get_code_collection", return_value=collection), patch.object(stats, "indexing_tasks", {}):
+    idle = AsyncMock(return_value={"has_active_job": False, "status": "idle"})
+    with (
+        patch.object(stats, "get_code_collection", return_value=collection),
+        patch.object(stats, "current_job_body", idle),
+    ):
         for source in ("A", "B"):
             body = _client(stats.router).get("/stats", params={"source_id": source}).json()
             assert body["source_id"] == source

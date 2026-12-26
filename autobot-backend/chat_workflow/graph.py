@@ -29,6 +29,7 @@ from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
 
 import chat_workflow.limits as limits
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
@@ -894,7 +895,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         }
     except Exception as exc:
         logger.warning("Agentic search failed (non-fatal): %s", exc)
-        return {"agentic_context": "", "agentic_search_queries": []}
+        return {"agentic_context": failed_search_note(exc), "agentic_search_queries": []}
 
 
 async def _persist_error_turn(manager, state: ChatState) -> None:

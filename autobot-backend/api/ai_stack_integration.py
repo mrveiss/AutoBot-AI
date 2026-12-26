@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.ai_stack_multi_agent import multi_agent_query  # noqa: F401 - re-exported for existing importers
 from api.ai_stack_multi_agent import router as _multi_agent_router
+from api.embedding_refusal import reraise_http_or_refusal
 from api.schemas_agent import (
     ComprehensiveResearchData,
     KnowledgeSearchData,
@@ -44,6 +45,7 @@ from api.schemas_knowledge import (
 )
 from api.system_health import register_singleton_probe
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import peek_module_slot
@@ -148,9 +150,8 @@ async def rag_query(
             )
             kb_results = kb_results if isinstance(kb_results, list) else []
             documents = await filter_for_user_id(kb_results, knowledge_base, scoped_reader(current_user))  # #19860
-        except HTTPException:  # 401 / 503 (audit unavailable) are answers, not a failed search (#19860)
-            raise
         except Exception as e:
+            reraise_http_or_refusal(e)  # 401, audit 503 (#19860) and a failed search (#22373) are answers
             logger.warning("Knowledge base search failed: %s", e)
             documents = []
 
@@ -251,6 +252,7 @@ async def chat(
             raise
         except Exception as e:
             logger.warning("Knowledge base context enhancement failed: %s", e)
+            enhanced_context = f"{request.context or ''}\n\n{failed_search_note(e)}".strip() or None
 
     # Get response from AI Stack chat agent
     chat_result = await ai_client.chat_message(
@@ -307,9 +309,8 @@ async def _local_kb_hits(knowledge_base, query: str, max_results: int, current_u
     try:
         raw = await knowledge_base.search(query=query, top_k=max_results, filters=RESEARCH_QUARANTINE_FILTER)
         return await filter_for_caller(_as_hit_list(raw), knowledge_base, current_user)
-    except HTTPException:
-        raise  # an unresolvable caller (401) or an unwritable audit entry (503) is the answer, not an empty list
     except Exception as e:
+        reraise_http_or_refusal(e)  # 401, audit 503 and a failed search (#22373) are answers, not an empty list
         logger.warning("Local KB search failed: %s", e)
         return []
 

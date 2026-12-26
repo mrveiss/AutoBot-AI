@@ -18,6 +18,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.search_filters import filter_for_user_id
 from knowledge.suggestion_text import build_snippet, kb_document_title
@@ -324,7 +325,6 @@ class SuggestionsMixin:
             List of similar documents with scores and metadata
         """
         try:
-            # Use existing search method with vector mode
             results = await self.search(
                 query=content,
                 top_k=limit,
@@ -332,10 +332,10 @@ class SuggestionsMixin:
             )
             results = await filter_for_user_id(results, self, user_id)  # #16665
 
-            # Filter to only include results with decent similarity
             min_similarity = 0.3
             return [r for r in results if r.get("score", 0) >= min_similarity]
-
+        except SearchFailedError:
+            raise  # #22373: the callers answer success=False, not an empty suggestion list
         except Exception as e:
             logger.error("Failed to find similar documents: %s", e)
             return []

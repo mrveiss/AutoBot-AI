@@ -112,8 +112,6 @@ async def embed_in_index_space(text: str, index: str) -> np.ndarray:
     if space.accessor != TEXT_ACCESSOR:
         raise ValueError(f"index '{index}' is embedded by {space.accessor}, not the text accessor")
     vector = await generate_embedding_with_fallback(text, model_name=space.model_id)
-    if not vector:
-        raise EmbeddingUnavailableError(f"model '{space.model_id}' of index '{index}' produced no vector; refused")
     require_query_dim(index, vector)
     return np.asarray(vector, dtype=np.float32)
 
