@@ -12,11 +12,32 @@ The lease lives in ``autobot_shared.coordination.collection_lease``; this module
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from typing import Any
 
-from autobot_shared.coordination.collection_lease import CollectionLeaseUnavailable, delete_lease, write_lease
+from autobot_shared.coordination.collection_lease import CollectionLeaseUnavailable, Lease, delete_lease, write_lease
 
 _WRITES = ("add", "upsert", "update", "delete")
+#: The delete leases this context holds, by collection name. ``asyncio.to_thread`` carries it into the worker.
+_DELETING: ContextVar[dict[str, Lease]] = ContextVar("chroma_delete_leases", default={})
+
+
+@contextmanager
+def approved_delete_leases(names: Iterable[str]) -> Iterator[None]:
+    """Hold the exclusive lease of every collection in *names* for one approved delete (#21945).
+
+    Raises ``CollectionLeaseUnavailable`` when any of them is not to be had. A ``delete`` on one of these
+    collections from inside the block runs under this lease instead of asking for a write lease it could never get.
+    """
+    with ExitStack() as stack:
+        held = {name: stack.enter_context(delete_lease(name)) for name in dict.fromkeys(names)}
+        token = _DELETING.set({**_DELETING.get(), **held})
+        try:
+            yield
+        finally:
+            _DELETING.reset(token)
 
 
 class LeasedChromaCollection:
@@ -46,7 +67,12 @@ class LeasedChromaCollection:
         return self._leased("update", *args, **kwargs)
 
     def delete(self, *args: Any, **kwargs: Any) -> Any:
-        return self._leased("delete", *args, **kwargs)
+        held = _DELETING.get().get(self._raw.name) if _DELETING.get() else None
+        if held is None:
+            return self._leased("delete", *args, **kwargs)
+        if not held.still_held():
+            raise CollectionLeaseUnavailable(held.name, "the delete lease lapsed; nothing deleted")
+        return self._raw.delete(*args, **kwargs)
 
 
 def _lease(collection: Any) -> Any:

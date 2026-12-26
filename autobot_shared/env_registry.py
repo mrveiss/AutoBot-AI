@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from autobot_shared import deployment_profile as _profile  # #19315: env/mode defaults live there
 from autobot_shared import env_registry_agent_runtime  # noqa: F401
 from autobot_shared import env_registry_ai_stack  # noqa: F401
 from autobot_shared import env_registry_backend  # noqa: F401
@@ -29,6 +28,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_chat_history,
     env_registry_chat_lease,
     env_registry_code_execution,
+    env_registry_deployment,
     env_registry_embedding,
     env_registry_gateway,
     env_registry_kb_graph,
@@ -137,36 +137,6 @@ register_env_var(
 )
 
 # --- system -----------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_DEPLOYMENT_MODE",
-        type=str,
-        default=_profile.DEPLOYMENT_MODE_DEFAULT,
-        description="Topology. Unset: auto-detect -- docker_local in a container, else local (#19316).",
-        component="system",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_ENV",
-        type=str,
-        default=_profile.ENVIRONMENT_DEFAULT,
-        description="Legacy spelling of AUTOBOT_ENVIRONMENT, read only when that is unset (#19315).",
-        component="system",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_ENVIRONMENT",
-        type=str,
-        default=_profile.ENVIRONMENT_DEFAULT,
-        description="Deployment environment (production/development/test); profiles in deployment_profile.py.",
-        component="system",
-    )
-)
 
 register_env_var(
     EnvVarSpec(
