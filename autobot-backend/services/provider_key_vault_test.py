@@ -25,12 +25,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from services import provider_key_vault as vault
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, mirror_provider_key_best_effort
 from testkit.fake_async_session import FakeAsyncSession
 
-_SECRET = "sk-not-a-real-key-0123456789"  # pragma: allowlist secret
+_SECRET = openai_api_key(body="not-a-real-key-0123456789")
 
 
 def test_the_registry_is_not_empty() -> None:
@@ -196,6 +197,36 @@ async def test_a_failed_dependency_commit_is_labelled_register_dependency_not_op
     )
     assert "stage: register dependency" in logged and "OSError" in logged
     assert "stage: open session" not in logged
+
+
+class _CloseFailsSession(FakeAsyncSession):
+    async def __aexit__(self, *_exc) -> None:
+        raise OSError("close failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "stage"),
+    [
+        ("_decrypting_service", "prepare decryption"),
+        ("_publish", "publish cache"),
+        (None, "after open: hydrate or close session"),
+    ],
+)
+async def test_a_failure_after_the_session_opened_is_never_labelled_open_session(
+    monkeypatch, caplog, step: str | None, stage: str
+) -> None:
+    """#21156 (b): a failed cache swap was logged as a session that did not open."""
+
+    async def _absent(_session, _name):
+        return None
+
+    def _fails(*_args):
+        raise ArithmeticError("step failed")
+
+    patched = {"_find_system_secret_id": _absent, **({step: _fails} if step else {})}
+    logged = await _unreachable_log(monkeypatch, caplog, FakeAsyncSession if step else _CloseFailsSession, **patched)
+    assert f"stage: {stage}, {'ArithmeticError' if step else 'OSError'}" in logged
 
 
 def test_an_evicted_key_stops_resolving_from_the_process_cache(monkeypatch) -> None:

@@ -33,7 +33,7 @@ type Story = import('@storybook/vue3').StoryObj<Record<string, unknown>>;
 export const Default: Story = {
   render: () => ({
     components: { DesktopContextPanel },
-    template: `<div style="width:320px"><DesktopContextPanel /></div>`,
+    template: `<div style="width:320px"><DesktopContextPanel host-id="story-host" /></div>`,
   }),
 };
 
@@ -43,7 +43,7 @@ export const Default: Story = {
 export const NarrowSidebar: Story = {
   render: () => ({
     components: { DesktopContextPanel },
-    template: `<div style="width:240px"><DesktopContextPanel /></div>`,
+    template: `<div style="width:240px"><DesktopContextPanel host-id="story-host" /></div>`,
   }),
 };
 
@@ -53,7 +53,7 @@ export const NarrowSidebar: Story = {
 export const WideLayout: Story = {
   render: () => ({
     components: { DesktopContextPanel },
-    template: `<div style="width:480px"><DesktopContextPanel /></div>`,
+    template: `<div style="width:480px"><DesktopContextPanel host-id="story-host" /></div>`,
   }),
 };
 
@@ -65,8 +65,8 @@ export const SideBySide: Story = {
     components: { DesktopContextPanel },
     template: `
       <div style="display:flex;gap:16px">
-        <div style="width:300px"><DesktopContextPanel /></div>
-        <div style="width:300px"><DesktopContextPanel /></div>
+        <div style="width:300px"><DesktopContextPanel host-id="story-host" /></div>
+        <div style="width:300px"><DesktopContextPanel host-id="story-host" /></div>
       </div>
     `,
   }),
@@ -80,7 +80,7 @@ export const DarkBackground: Story = {
     components: { DesktopContextPanel },
     template: `
       <div style="width:320px;background:#111827;padding:16px;border-radius:8px">
-        <DesktopContextPanel />
+        <DesktopContextPanel host-id="story-host" />
       </div>
     `,
   }),

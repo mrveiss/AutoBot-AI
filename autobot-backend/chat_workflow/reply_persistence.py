@@ -37,7 +37,7 @@ from typing import Any, Callable, Dict, Iterable, List
 
 from autobot_shared.text_tokens import word_token_list
 from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
-from chat_workflow.tool_call_args import clean_reply_text, mark_tool_calls
+from chat_workflow.tool_call_args import clean_reply_text, drop_marks, mark_tool_calls
 
 UNKNOWN_MODEL = "unknown"
 RESPOND_TOOL_TYPE = "respond_tool"
@@ -46,7 +46,7 @@ COMPLETED_KEY = "completed"
 
 
 def _unmarked(text: str) -> str:
-    return text.replace(TOOL_CALL_MARK, "").strip()
+    return drop_marks(text, TOOL_CALL_MARK)
 
 
 def reply_prose_text(text: str | None) -> str:

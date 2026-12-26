@@ -20,6 +20,21 @@ from typing import Any
 from unittest.mock import MagicMock
 
 
+def mark_catch_all(
+    mod: types.ModuleType, getattr_fn: Any, real_dir: Path | None = None, delegate: types.ModuleType | None = None
+) -> None:
+    """Give *mod* a catch-all ``__getattr__`` and the marker the #23531 vacuity guard reads.
+
+    ``__stub_real_dir__`` (None, or the str of the real package dir) lets ``testkit/stub_table.py`` decide
+    statically, without importing anything, whether ``from <mod> import S`` binds a real submodule or the mock.
+    A *delegate* is the real module the catch-all answers from FIRST (the redis_client stand-in): its public
+    names are real, only names it lacks fall through to the mock. Every catch-all stub is marked through here.
+    """
+    mod.__getattr__ = getattr_fn  # type: ignore[attr-defined]
+    mod.__stub_real_dir__ = None if real_dir is None else str(real_dir)  # type: ignore[attr-defined]
+    mod.__stub_delegate__ = delegate  # type: ignore[attr-defined]
+
+
 def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     """Create a minimal package stub that Python's import machinery accepts.
 
@@ -46,7 +61,7 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
             return importlib.import_module(f"{name}.{attr}")
         return mock_attr
 
-    mod.__getattr__ = _getattr  # type: ignore[attr-defined]
+    mark_catch_all(mod, _getattr, real_dir)
     mod.pytest_plugins = []  # prevent MagicMock __getattr__ leaking into pytest plugin scan
     # Prevent _get_first_non_fixture_func from picking up MagicMock as setup/teardown hooks
     mod.setUpModule = None  # type: ignore[attr-defined]

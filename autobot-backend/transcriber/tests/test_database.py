@@ -10,6 +10,7 @@ import pytest_asyncio
 
 import transcriber.database as tdb
 from transcriber.database import Database
+from transcriber.db_schema import MIGRATIONS
 
 
 @pytest_asyncio.fixture
@@ -78,13 +79,13 @@ async def test_delete_recording_missing_raises(db):
 @pytest.mark.asyncio
 async def test_update_speaker_missing_raises(db):
     with pytest.raises(KeyError):
-        await db.update_speaker(9999, "Alice")
+        await db.name_speaker(9999, "Alice")
 
 
 @pytest.mark.asyncio
 async def test_update_segment_text_missing_raises(db):
     with pytest.raises(KeyError):
-        await db.update_segment_text(9999, "hello")
+        await db.update_segment_text(9999, "hello", expected_text="")
 
 
 @pytest.mark.asyncio
@@ -114,7 +115,7 @@ async def test_migration_table_exists_and_version_recorded(tmp_path):
     async with aiosqlite.connect(db_path) as conn:
         cur = await conn.execute("SELECT version FROM _schema_migrations ORDER BY version")
         versions = [row[0] for row in await cur.fetchall()]
-    assert versions == [1, 2]
+    assert versions == [version for version, _sql in MIGRATIONS]
 
 
 @pytest.mark.asyncio
@@ -128,9 +129,9 @@ async def test_migration_idempotent_on_reconnect(tmp_path):
     import aiosqlite
 
     async with aiosqlite.connect(db_path) as conn:
-        cur = await conn.execute("SELECT COUNT(*) FROM _schema_migrations")
-        row = await cur.fetchone()
-    assert row[0] == 2  # migrations 1 and 2 recorded exactly once each
+        cur = await conn.execute("SELECT version FROM _schema_migrations ORDER BY version")
+        versions = [row[0] for row in await cur.fetchall()]
+    assert versions == [version for version, _sql in MIGRATIONS]  # each recorded exactly once
 
 
 # ── GH#9058: close() uses is not None ────────────────────────────────────────

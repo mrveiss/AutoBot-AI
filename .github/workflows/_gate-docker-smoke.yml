@@ -137,6 +137,7 @@ jobs:
           exit 1
 
       - name: The management network uses the picked range, and fleet node IPs match it (#16833)
+        timeout-minutes: 10  # #23391: above the node wait's deadline and its bounded psql calls
         # #16833 AC1: the picked AUTOBOT_DOCKER_MGMT_PREFIX is the subnet Docker actually
         # created. AC2 (#9761 regression): every node the SLM registered reports an address
         # in that range, and each compose service's registered IP is the address Docker gave
@@ -145,10 +146,12 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
-          net="$(docker network ls -q --filter label=com.docker.compose.network=autobot-mgmt)"
+          . .github/smoke/lib.sh  # #23391: every docker call below is bounded and named
+          net="$(bounded "docker network ls" docker network ls -q --filter label=com.docker.compose.network=autobot-mgmt)"
           [ -n "$net" ] || fail "no autobot-mgmt network found"
-          net_name="$(docker network inspect -f '{{.Name}}' "$net")"
-          subnet="$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$net")"
+          net_name="$(bounded "docker network inspect: name" docker network inspect -f '{{.Name}}' "$net")"
+          subnet="$(bounded "docker network inspect: subnet" \
+            docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$net")"
           echo "autobot-mgmt (${net_name}) subnet: ${subnet}; picked prefix: ${AUTOBOT_DOCKER_MGMT_PREFIX}"
           [ "$subnet" = "${AUTOBOT_DOCKER_MGMT_PREFIX}.0/24" ] || fail "subnet ${subnet} is not the picked ${AUTOBOT_DOCKER_MGMT_PREFIX}.0/24"
 
@@ -157,13 +160,17 @@ jobs:
           # registered at that address -- one matching node is not enough (#16833 AC2).
           declare -A declared actual
           while read -r svc ip; do declared[$svc]="$ip"; done < <(
-            docker compose --env-file docker/.env.docker config --format json \
+            bounded "docker compose config" docker compose --env-file docker/.env.docker config --format json \
               | jq -r '.services | to_entries[] | select(.value.networks["autobot-mgmt"].ipv4_address? != null)
                        | "\(.key) \(.value.networks["autobot-mgmt"].ipv4_address)"')
           [ "${#declared[@]}" -gt 0 ] || fail "no compose service declares an autobot-mgmt address"
-          for c in $(docker compose --env-file docker/.env.docker ps -q); do
-            svc="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")"
-            actual[$svc]="$(docker inspect -f "{{with index .NetworkSettings.Networks \"${net_name}\"}}{{.IPAddress}}{{end}}" "$c")"
+          # assigned first: `set -e` ignores a failed substitution in a `for` list
+          ids="$(bounded "docker compose ps -q" docker compose --env-file docker/.env.docker ps -q)"
+          for c in $ids; do
+            svc="$(bounded "docker inspect $c: service" \
+              docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")"
+            actual[$svc]="$(bounded "docker inspect $c: address" \
+              docker inspect -f "{{with index .NetworkSettings.Networks \"${net_name}\"}}{{.IPAddress}}{{end}}" "$c")"
           done
           for svc in "${!declared[@]}"; do
             [ "${actual[$svc]:-}" = "${declared[$svc]}" ] || fail "service ${svc} declares ${declared[$svc]}, but its container has '${actual[$svc]:-not running}'"
@@ -191,8 +198,9 @@ jobs:
           # created yet, connection refused) or an incomplete set is a retry, not a step failure under
           # `set -e`. User and database come from the container, where compose set them.
           rows="" why="the SLM registered no fleet nodes"
-          for _ in $(seq 1 12); do
-            rows="$(docker compose --env-file docker/.env.docker exec -T autobot-slm-postgres \
+          deadline=$((SECONDS + 60))
+          while [ $SECONDS -lt $deadline ]; do
+            rows="$(SMOKE_WHAT="psql SELECT nodes" compose_exec autobot-slm-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F " " -c "SELECT node_id, ip_address FROM nodes ORDER BY node_id"' \
               2>/dev/null)" || rows=""
             if [ -n "$rows" ]; then why="$(compare_nodes "$rows")" && { why=""; break; }; fi
@@ -203,8 +211,8 @@ jobs:
           echo "✓ all ${#declared[@]} compose services are registered at the address Docker gave them, all in ${subnet}"
 
       - name: The SLM reads autobot_users, and logs in with that database down (#19406)
-        # #23391: budget = 6 requests x SMOKE_HTTP_TIMEOUT_S (20s) x SMOKE_HTTP_TRIES (1) = 2 min, plus two
-        # psql calls and the login hashing, so 10 minutes leaves margin and never the 38 minutes a hang took.
+        # #23391: each request and psql call is one compose_exec, ended by name after SMOKE_EXEC_TIMEOUT_S (60s);
+        # 4 requests and 2 psql calls stay under 10 minutes even if every one of them hangs.
         timeout-minutes: 10
         # The SLM owns the first login and works without the main app, so its login must not
         # need autobot_users. The refused read while the database is closed is the control:
@@ -216,7 +224,7 @@ jobs:
           # #23036: nothing is published on the host; fe_http reaches the SLM from the frontend container
           . .github/smoke/lib.sh
           users_sql() {
-            docker compose --env-file docker/.env.docker exec -T autobot-postgres \
+            SMOKE_WHAT="psql ALTER DATABASE autobot_users" compose_exec autobot-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -q' <<< "$1" > /dev/null
           }
           login() {
@@ -270,13 +278,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "Verifying services..."
-          docker compose --env-file docker/.env.docker ps
+          . .github/smoke/lib.sh  # #23391
+          bounded "docker compose ps" docker compose --env-file docker/.env.docker ps
 
           # #7066: || true to swallow SIGPIPE from wget when head exits early.
           # These pipelines are informational only — the actual smoke gate is
           # the docker-compose healthchecks above. With set -o pipefail (added
           # by #7019), a wget killed by SIGPIPE would fail the step.
-          . .github/smoke/lib.sh
           echo ""
           echo "=== Frontend Health Check ==="
           fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true

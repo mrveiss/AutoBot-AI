@@ -37,6 +37,7 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS
@@ -304,11 +305,8 @@ class OneDriveConnector(DriveConnector):
             value = redis.get(key)
             if hasattr(value, "__await__"):
                 value = await value
-            if isinstance(value, bytes):
-                return value.decode("utf-8")
-            if isinstance(value, str):
-                return value
-            return None
+            text = decode_redis_value(value)
+            return text if isinstance(text, str) else None
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None

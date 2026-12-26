@@ -17,14 +17,14 @@ Every runtime ``metadata.create_all`` call site must invoke
 tests/migrations/test_schema_authority.py.
 """
 
-import os
+from autobot_shared.env_utils import env_flag
 
 CREATE_ALL_FLAG = "AUTOBOT_DB_CREATE_ALL"
 
 
 def create_all_opted_in() -> bool:
     """True when the operator explicitly re-enabled runtime create_all."""
-    return os.environ.get(CREATE_ALL_FLAG, "").lower() in ("1", "true", "yes")
+    return env_flag(CREATE_ALL_FLAG)
 
 
 def ensure_create_all_allowed(dialect_name: str) -> None:

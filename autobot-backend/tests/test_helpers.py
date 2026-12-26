@@ -4,6 +4,7 @@
 
 import pytest
 
+from autobot_shared.env_utils import env_str
 from autobot_shared.live_service_probe import require_live_endpoint
 from autobot_shared.ssot_config import config
 
@@ -29,3 +30,11 @@ def live_backend_url() -> str:
         pytest.skip("no backend URL configured (AUTOBOT_TEST_BACKEND_URL) -- this test drives a live backend")
     require_live_endpoint(url, what="the AutoBot backend under test")
     return url
+
+
+def live_auth_headers() -> dict[str, str]:
+    """The login a live test sends, from ``AUTOBOT_TEST_TOKEN``, or a skip (#23767)."""
+    token = env_str("AUTOBOT_TEST_TOKEN", "").strip()
+    if not token:
+        pytest.skip("no login for the backend under test (AUTOBOT_TEST_TOKEN)")
+    return {"Authorization": f"Bearer {token}"}

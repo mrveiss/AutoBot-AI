@@ -33,6 +33,7 @@ from protocols.agent_communication import (
 logger = get_logger(__name__)
 
 from agents.base_agent_types import (  # noqa: F401
+    AGENT_REQUEST_TIMEOUT_S,
     AVAILABLE_AGENT_STATUSES,
     PRODUCER_ONLY_FIELDS,
     AgentDeploymentMode,
@@ -47,9 +48,8 @@ from agents.base_agent_types import (  # noqa: F401
 )
 from agents.declared_scope_check import malformed_scope_response
 
-# The exchanged data types live in `base_agent_types` (#15950): this module was
-# at its size ceiling, and they were the part of it that never referenced
-# `BaseAgent`. Re-exported here so the existing import sites keep working.
+# The exchanged data types live in `base_agent_types` (#15950): this module was at its size ceiling, and they were the
+# part of it that never referenced `BaseAgent`. Re-exported here so the existing import sites keep working.
 from agents.request_user import request_user_id
 from agents.scope_enforcement import hold_scopes, refused_response
 from protocols.agent_request_error import AgentRequestError
@@ -475,7 +475,9 @@ class BaseAgent(ABC):
                 ),
             )
 
-    async def send_message_to_agent(self, recipient_id: str, message_data: Any, timeout: float = 30.0) -> Any | None:
+    async def send_message_to_agent(
+        self, recipient_id: str, message_data: Any, timeout: float = AGENT_REQUEST_TIMEOUT_S
+    ) -> Any | None:
         """Send to another agent: None = no reply; raises ChainCycleError (#23254), AgentRequestError (#23270)."""
         if not self.communication_protocol:
             logger.error("Communication not initialized for agent %s", self.agent_id)

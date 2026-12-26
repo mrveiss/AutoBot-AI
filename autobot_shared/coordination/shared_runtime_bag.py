@@ -31,6 +31,8 @@ from redis.exceptions import WatchError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -81,7 +83,7 @@ class SharedRuntimeBag(Generic[T]):
 
         # Stream changes from any worker
         async for event in bag.subscribe_changes():
-            print(event.key, event.operation, event.value)
+            logger.info("%s %s %s", event.key, event.operation, event.value)
     """
 
     def __init__(
@@ -102,9 +104,7 @@ class SharedRuntimeBag(Generic[T]):
         return self._adapter.dump_json(value).decode()
 
     def _decode(self, raw: bytes | str) -> T:
-        if isinstance(raw, bytes):
-            raw = raw.decode()
-        return self._adapter.validate_json(raw)
+        return self._adapter.validate_json(decode_redis_value(raw))
 
     # ------------------------------------------------------------------
     # Public API
@@ -139,7 +139,7 @@ class SharedRuntimeBag(Generic[T]):
         self,
         key: str,
         mutator: Callable[[T], T],
-        retries: int = 3,
+        retries: int = RetryConfig.DEFAULT_RETRIES,
         ttl_s: int | None = None,
     ) -> T:
         """Atomically read-modify-write *key* using optimistic locking (CAS).
@@ -211,7 +211,7 @@ class SharedRuntimeBag(Generic[T]):
         prefix = f"runtime_bag:{self._namespace}:"
         full_pattern = f"{prefix}{pattern}"
         raw_keys = await redis.keys(full_pattern)
-        return [(k.decode() if isinstance(k, bytes) else k).removeprefix(prefix) for k in raw_keys]
+        return [decode_redis_value(k).removeprefix(prefix) for k in raw_keys]
 
     async def subscribe_changes(self) -> AsyncIterator[ChangeEvent]:
         """Yield ChangeEvent for every set/delete in this namespace.
@@ -236,10 +236,7 @@ class SharedRuntimeBag(Generic[T]):
                 if message["type"] != "message":
                     continue
                 try:
-                    data = message["data"]
-                    if isinstance(data, bytes):
-                        data = data.decode()
-                    payload = json.loads(data)
+                    payload = json.loads(decode_redis_value(message["data"]))
                     raw_value = payload.get("value")
                     value: T | None = None
                     if raw_value is not None:

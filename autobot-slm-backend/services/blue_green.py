@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
@@ -45,10 +46,6 @@ logger = logging.getLogger(__name__)
 # Minimum resource headroom required for role borrowing (percent)
 MIN_CPU_HEADROOM = 30
 MIN_MEMORY_HEADROOM = 30
-
-# Health check defaults
-DEFAULT_HEALTH_CHECK_INTERVAL = 10
-DEFAULT_HEALTH_CHECK_TIMEOUT = 300
 
 # Security: Valid roles allowlist (prevents command injection)
 VALID_ROLES = frozenset(
@@ -1122,7 +1119,7 @@ class BlueGreenService:
                 "stop",
                 [service],  # the executor validates and quotes each unit; quoting here double-quoted it (#18352)
                 use_noninteractive_sudo=False,
-                timeout=30.0,
+                timeout=_ssot_config.timeout.subprocess,
             )
             return done.returncode == 0
 
@@ -1163,7 +1160,7 @@ class BlueGreenService:
     async def _check_health_url(self, url: str) -> bool:
         """Check a health endpoint URL."""
         try:
-            async with httpx.AsyncClient(verify=self._verify_ssl, timeout=10.0) as client:
+            async with httpx.AsyncClient(verify=self._verify_ssl, timeout=_ssot_config.timeout.http) as client:
                 response = await client.get(url)
                 return response.status_code == 200
         except Exception as e:

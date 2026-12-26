@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Env vars for the batch-load dispatch (api/batch_dispatch.py, #18765).
 
-A sibling of ``env_registry_backend_services.py``, which sits too close to the file-size ceiling
+A sibling of ``env_registry_backend_services.py``, which sat too close to the file-size ceiling
 to take them. Also holds the PR merge-conflict gate retry knobs (#19769) and the LLM-call bounds for
 routing and task chat (#19649).
 """

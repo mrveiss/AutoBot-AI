@@ -36,6 +36,9 @@ class AgentDeploymentMode(Enum):
 # Performance optimization: O(1) lookup for available agent statuses (Issue #326)
 AVAILABLE_AGENT_STATUSES = {AgentStatus.HEALTHY, AgentStatus.DEGRADED}
 
+#: How long one agent waits for another's reply, in seconds, unless the caller says otherwise.
+AGENT_REQUEST_TIMEOUT_S = 30.0
+
 
 @dataclass
 class AgentRequest:
@@ -47,7 +50,7 @@ class AgentRequest:
     payload: Dict[str, Any]
     context: Dict[str, Any] | None = None
     priority: str = "normal"  # low, normal, high, urgent
-    timeout: float = 30.0
+    timeout: float = AGENT_REQUEST_TIMEOUT_S
     metadata: Dict[str, Any] | None = None
     # #16950: on whose behalf this request runs, and the hops it crossed -- from the
     # inbound message's header, so a peer's request is never taken for this agent's own.
@@ -123,7 +126,7 @@ def create_agent_request(
     payload: Dict[str, Any],
     context: Dict[str, Any] | None = None,
     priority: str = "normal",
-    timeout: float = 30.0,
+    timeout: float = AGENT_REQUEST_TIMEOUT_S,
 ) -> AgentRequest:
     """Helper function to create standardized agent requests"""
     return AgentRequest(

@@ -5,7 +5,7 @@
 File discovery issues for broken claims found during verification.
 
 Usage:
-    python file-issues.py [--inventory-path PATH] [--dry-run]
+    python file_issues.py [--inventory-path PATH] [--dry-run]
 
 Options:
     --inventory-path PATH   Path to verification-inventory.json (default: docs/verification-inventory.json)

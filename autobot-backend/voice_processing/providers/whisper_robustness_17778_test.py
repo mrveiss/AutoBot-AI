@@ -201,8 +201,6 @@ def _fake(name, *, segments=None, available=True, error=None):
     type(provider).provider_name = name
     provider.is_available.return_value = available
     provider.is_external = False
-    provider.external_when_local_unavailable = False
-    provider.is_default_local = False
     if error is not None:
         provider.transcribe.side_effect = error
     else:

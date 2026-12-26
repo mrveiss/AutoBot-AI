@@ -48,8 +48,6 @@ _CALLBACK = "/api/knowledge_base/connectors/oauth/callback"
         ({"sub": "user-sub-7", "username": "alice"}, "user-sub-7"),
         # Internal API key path returns username/role/service and no id.
         ({"username": "service:slm", "role": "admin", "service": True}, "service:slm"),
-        # Dev X-User-Role header path.
-        ({"username": "dev_admin", "role": "admin", "auth_method": "development"}, "dev_admin"),
     ],
 )
 def test_authorize_resolves_owner_from_any_identity_claim(
@@ -57,7 +55,7 @@ def test_authorize_resolves_owner_from_any_identity_claim(
 ):
     """#13628: get_current_user does not guarantee ``user_id``.
 
-    Requiring it alone would 401 the internal-API-key, dev-header and
+    Requiring it alone would 401 the internal-API-key and
     ``sub``-only JWT callers, all of which authenticate fine everywhere else.
     Identity is resolved as user_id -> sub -> username, matching api/voice.py
     and api/agent_terminal.py, and the stored owner must be that identity —

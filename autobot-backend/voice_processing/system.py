@@ -27,7 +27,7 @@ from task_execution_tracker import get_task_tracker
 from .constants import HIGH_RISK_COMMAND_TYPES, HIGH_RISK_INTENTS, SCREEN_STATE_INTENTS
 from .models import AudioInput, SpeechSynthesisRequest, VoiceCommandAnalysis
 from .nlp_processor import NaturalLanguageProcessor
-from .speech_recognition import SpeechRecognitionEngine
+from .registry_recognition import RegistryRecognitionEngine
 from .tts_engine import TextToSpeechEngine
 from .types import VoiceCommand
 
@@ -61,7 +61,7 @@ class VoiceProcessingSystem:
     def __init__(self, memory_manager: MemoryManager | None = None):
         """Initialize voice processing system with speech recognition and TTS engines."""
         self.memory_manager = memory_manager or MemoryManager()
-        self.speech_recognition = SpeechRecognitionEngine()
+        self.speech_recognition = RegistryRecognitionEngine()
         self.nlp_processor = NaturalLanguageProcessor()
         self.tts_engine = TextToSpeechEngine()
 
@@ -382,8 +382,8 @@ class VoiceProcessingSystem:
     def get_system_status(self) -> Dict[str, Any]:
         """Get voice processing system status"""
         return {
-            "speech_recognition_available": (self.speech_recognition.recognizer is not None),
-            "tts_available": self.tts_engine.tts_engine is not None,
+            "speech_recognition_available": self.speech_recognition.can_transcribe_commands(),
+            "tts_available": self.tts_engine.available,
             "command_history_count": len(self.voice_command_history),
             "supported_commands": [cmd.value for cmd in VoiceCommand],
             "recent_activity": {

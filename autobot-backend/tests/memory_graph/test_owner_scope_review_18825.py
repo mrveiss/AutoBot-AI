@@ -22,6 +22,7 @@ import pytest
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from chat_workflow.session_role import apply_auth_role, stamp_verified_identity
 from chat_workflow.tiered_context_sources import resolve_owner_scope
+from chat_workflow.turn_identity import turn_kb_principal
 from services.memory.redis_provider import RedisMemoryProvider
 from tests.memory_graph._graph_test_doubles import make_graph
 from tests.memory_graph._owner_scope_doubles import ALICE, ALICE_ID, BOB_ID, QueryHost, _doc
@@ -289,23 +290,26 @@ class TestSessionOwnerIsTheAuthenticatedPrincipal:
 
         stamp_verified_identity(metadata, context)
 
-        scope = resolve_owner_scope(SimpleNamespace(metadata=metadata))
+        scope = resolve_owner_scope(turn_kb_principal(context))
+        assert metadata == {"user_id": ALICE_ID, "org_id": "org-1"}
         assert scope == OwnerScope.for_user(ALICE_ID, "org-1")
 
     def test_an_unauthenticated_turn_clears_the_previous_identity(self):
         metadata = {"user_id": ALICE_ID, "org_id": "org-1"}
 
-        stamp_verified_identity(metadata, apply_auth_role({"user_id": BOB_ID}, None, None))
+        context = apply_auth_role({"user_id": BOB_ID}, None, None)
+        stamp_verified_identity(metadata, context)
 
         assert metadata == {"user_id": "", "org_id": ""}
-        assert resolve_owner_scope(SimpleNamespace(metadata=metadata)) is None
+        assert resolve_owner_scope(turn_kb_principal(context)) is None
 
     def test_a_turn_with_no_context_clears_it_too(self):
         metadata = {"user_id": ALICE_ID, "org_id": "org-1"}
 
         stamp_verified_identity(metadata, None)
 
-        assert resolve_owner_scope(SimpleNamespace(metadata=metadata)) is None
+        assert metadata == {"user_id": "", "org_id": ""}
+        assert resolve_owner_scope(turn_kb_principal(None)) is None
 
     @pytest.mark.asyncio
     async def test_the_pre_compact_hook_receives_the_verified_user_never_the_spoofed_one(self):
@@ -373,7 +377,7 @@ class TestSessionCompanyComesFromTheVerifiedScope:
 
 
 class TestReasoningPreferenceReaderGetsTheVerifiedUser:
-    """#16692: ``resolve_reasoning_effort`` reads ``context["user_id"]``; that must be the overlaid one."""
+    """#16692: ``resolve_reasoning_effort`` looks a preference up for the overlaid verified user (#23892)."""
 
     @staticmethod
     async def _effort(context):

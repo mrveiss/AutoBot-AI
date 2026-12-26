@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from memory import MemoryManager, TaskPriority
 
@@ -358,7 +359,7 @@ class TakeoverManager:
             return set(self._fb_pending.keys())
         try:
             members = await r.smembers(_KEY_PENDING_INDEX)
-            ids = {m.decode() if isinstance(m, bytes) else m for m in members}
+            ids = {decode_redis_value(m) for m in members}
             if not ids:
                 return ids
             # M2: prune stale index entries (STRING expired but SET not cleaned up)
@@ -444,7 +445,7 @@ class TakeoverManager:
             return dict(self._fb_sessions)
         try:
             members = await r.smembers(_KEY_SESSION_INDEX)
-            ids = [m.decode() if isinstance(m, bytes) else m for m in members]
+            ids = [decode_redis_value(m) for m in members]
             if not ids:
                 return {}
             keys = [self._session_key(sid) for sid in ids]
@@ -622,10 +623,7 @@ class TakeoverManager:
         if r is None:
             return self._fb_req_task.get(request_id)
         try:
-            raw = await r.hget(_KEY_REQ_TASK, request_id)
-            if raw is None:
-                return None
-            return raw.decode() if isinstance(raw, bytes) else raw
+            return decode_redis_value(await r.hget(_KEY_REQ_TASK, request_id))
         except (ConnectionError, TimeoutError, OSError) as exc:
             self._latch_redis_fallback(exc)
             return self._fb_req_task.get(request_id)
@@ -1242,7 +1240,7 @@ class TakeoverManager:
 
         try:
             members = await r.smembers(_KEY_PENDING_INDEX)
-            ids = [m.decode() if isinstance(m, bytes) else m for m in members]
+            ids = [decode_redis_value(m) for m in members]
             if not ids:
                 return []
             keys = [f"{_KEY_PENDING}:{rid}" for rid in ids]

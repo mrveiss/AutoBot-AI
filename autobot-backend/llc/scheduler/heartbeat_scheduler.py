@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.env_utils import env_float, env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from user_management.database import get_async_session_factory
 
@@ -264,8 +265,7 @@ class LLCHeartbeatScheduler:
         if not due:
             return
 
-        for raw in due:
-            agent_id = raw.decode() if isinstance(raw, bytes) else raw
+        for agent_id in map(decode_redis_value, due):
             # Atomic claim: zrem returns 0 if another worker already took it
             removed = await redis.zrem(_SCHEDULE_KEY, agent_id)
             if not removed:

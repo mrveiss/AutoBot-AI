@@ -105,7 +105,7 @@ def test_play_locally_reports_the_local_outcome_in_the_header(status, header, fi
     response, _ = post(_app(interface=interface), "speak", _tts(fixture_wav), play_locally="true")
     assert response.headers["content-type"] == "audio/wav"
     assert response.headers["x-server-playback"] == header
-    interface.speak_text.assert_awaited_once_with("hello")
+    interface.speak_text.assert_awaited_once_with("hello", fixture_wav)
 
 
 def test_play_locally_cannot_be_combined_with_stream(fixture_wav, post) -> None:

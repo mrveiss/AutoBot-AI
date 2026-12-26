@@ -5,6 +5,13 @@
 # File Upload Functionality Test Script
 # Tests the improved file upload capabilities in FileBrowser component
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    exit 1
+}
+
 echo "🧪 File Upload Direct Testing"
 echo "============================="
 
@@ -12,25 +19,25 @@ echo "============================="
 echo "📡 Checking system status..."
 
 # Check frontend (Vue app)
-FRONTEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000 2>/dev/null || echo "000")
+FRONTEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${AUTOBOT_FRONTEND_PORT} 2>/dev/null || echo "000")
 if [ "$FRONTEND_STATUS" != "200" ]; then
-    echo "❌ Frontend not accessible at http://localhost:3000 (status: $FRONTEND_STATUS)"
+    echo "❌ Frontend not accessible at http://localhost:${AUTOBOT_FRONTEND_PORT} (status: $FRONTEND_STATUS)"
     echo "   Please start the frontend with 'npm run dev' in autobot-slm-frontend/"
     echo ""
 fi
 
 # Check backend API
-BACKEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8001/api/system/health 2>/dev/null || echo "000")
+BACKEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${AUTOBOT_BACKEND_PORT}/api/system/health 2>/dev/null || echo "000")
 if [ "$BACKEND_STATUS" != "200" ]; then
-    echo "❌ Backend not accessible at http://localhost:8001 (status: $BACKEND_STATUS)"
+    echo "❌ Backend not accessible at http://localhost:${AUTOBOT_BACKEND_PORT} (status: $BACKEND_STATUS)"
     echo "   Please start the backend with './run_agent.sh' or 'python main.py'"
     echo ""
 fi
 
 # Check file upload API specifically
-FILE_API_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8001/api/files/stats 2>/dev/null || echo "000")
+FILE_API_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${AUTOBOT_BACKEND_PORT}/api/files/stats 2>/dev/null || echo "000")
 if [ "$FILE_API_STATUS" != "200" ]; then
-    echo "❌ File API not accessible at http://localhost:8001/api/files/ (status: $FILE_API_STATUS)"
+    echo "❌ File API not accessible at http://localhost:${AUTOBOT_BACKEND_PORT}/api/files/ (status: $FILE_API_STATUS)"
     echo "   File upload backend may not be properly initialized"
     echo ""
 else
@@ -48,6 +55,12 @@ if [ "$FRONTEND_STATUS" = "200" ] && [ "$BACKEND_STATUS" = "200" ]; then
     # Test the file upload API directly first
     echo "🔧 Testing file upload API directly..."
 
+    # The upload needs a login: the token that POST /api/auth/login returns (#23767)
+    if [ -z "${AUTOBOT_TEST_TOKEN:-}" ]; then
+        echo "❌ Set AUTOBOT_TEST_TOKEN to a login token of the backend under test"
+        exit 1
+    fi
+
     # Create a test file
     TEST_FILE="/tmp/autobot_upload_test.txt"
     echo "This is a test file for AutoBot file upload validation." > "$TEST_FILE"
@@ -56,10 +69,10 @@ if [ "$FRONTEND_STATUS" = "200" ] && [ "$BACKEND_STATUS" = "200" ]; then
 
     # Test file upload via curl
     UPLOAD_RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" \
-        -H "X-User-Role: admin" \
+        -H @<(printf 'Authorization: Bearer %s' "$AUTOBOT_TEST_TOKEN") \
         -F "file=@$TEST_FILE" \
         -F "path=" \
-        http://localhost:8001/api/files/upload 2>/dev/null)
+        http://localhost:${AUTOBOT_BACKEND_PORT}/api/files/upload 2>/dev/null)
 
     HTTP_STATUS=$(echo "$UPLOAD_RESPONSE" | grep "HTTP_STATUS:" | cut -d: -f2)
     UPLOAD_BODY=$(echo "$UPLOAD_RESPONSE" | grep -v "HTTP_STATUS:")

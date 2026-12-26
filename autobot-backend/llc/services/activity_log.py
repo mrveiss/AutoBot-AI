@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_constants import QueryDefaults
 
 from ..models.activity import ActorType, LLCActivityLog
 from ..models.enums import ActivityEventType
@@ -44,7 +45,7 @@ class ActivityLogQuery:
         from_date: datetime | None = None,
         to_date: datetime | None = None,
         page: int = 1,
-        page_size: int = 50,
+        page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE,
     ) -> None:
         self.entity_type = entity_type
         self.entity_id = entity_id

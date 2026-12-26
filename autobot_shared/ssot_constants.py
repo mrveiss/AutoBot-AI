@@ -36,11 +36,12 @@ from typing import FrozenSet, List, Set
 
 PATH_HEALTH = "/health"
 PATH_API_HEALTH = "/api/health"
-PATH_OLLAMA_GENERATE = "/api/generate"
-PATH_OLLAMA_CHAT = "/api/chat"
-PATH_OLLAMA_TAGS = "/api/tags"
-PATH_OLLAMA_PULL = "/api/pull"
-PATH_OLLAMA_EMBEDDINGS = "/api/embeddings"
+# The Ollama paths live in ``ollama_urls``, a leaf the settings can import while they load (#18357).
+from autobot_shared.ollama_urls import PATH_OLLAMA_CHAT as PATH_OLLAMA_CHAT  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_EMBEDDINGS as PATH_OLLAMA_EMBEDDINGS  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_GENERATE as PATH_OLLAMA_GENERATE  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_PULL as PATH_OLLAMA_PULL  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_TAGS as PATH_OLLAMA_TAGS  # noqa: E402, F401  re-export
 
 # ============================================================================
 # ERROR CONSTANTS
@@ -74,10 +75,10 @@ from autobot_shared.ssot_config import CLASSIFICATION_MODEL as SSOT_CLASSIFICATI
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
 from autobot_shared.ssot_config import INSTRUCTION_MODEL as SSOT_INSTRUCTION_MODEL
 from autobot_shared.ssot_config import LIGHT_PROCESSING_MODEL as SSOT_LIGHT_PROCESSING_MODEL
-from autobot_shared.ssot_config import PROJECT_ROOT as CANONICAL_PROJECT_ROOT
 from autobot_shared.ssot_config import QUALITY_MODEL as SSOT_QUALITY_MODEL
 from autobot_shared.ssot_config import ROUTING_MODEL as SSOT_ROUTING_MODEL
 from autobot_shared.ssot_config import SYSTEM_MODEL as SSOT_SYSTEM_MODEL
+from autobot_shared.ssot_paths import ssot_project_root
 
 FALLBACK_MODEL = DEFAULT_LLM_MODEL
 
@@ -261,12 +262,9 @@ class ModelConstants:
     @staticmethod
     def get_ollama_url() -> str:
         """Get Ollama service URL (lazy import to avoid circular imports)."""
-        from config.registry import ConfigRegistry  # noqa: PLC0415
-        from constants.network_constants import NetworkConstants  # noqa: PLC0415
+        from autobot_shared.ssot_config import config as _cfg  # noqa: PLC0415
 
-        host = ConfigRegistry.get("vm.ollama", NetworkConstants.AI_STACK_VM_IP)
-        port = ConfigRegistry.get("port.ollama", str(NetworkConstants.OLLAMA_PORT))
-        return f"http://{host}:{port}"
+        return _cfg.ollama_url  # the one home, which keeps the scheme and path (#18357)
 
     @staticmethod
     def get_lm_studio_url() -> str:
@@ -330,8 +328,8 @@ def get_model_endpoint(provider: str) -> str:
 class PathConstants:
     """Centralized path constants"""
 
-    PROJECT_ROOT: Path = CANONICAL_PROJECT_ROOT  # #13149: was Path(__file__).parent.parent
-    CONFIG_DIR: Path = infrastructure_dir(fallback_root=CANONICAL_PROJECT_ROOT) / "shared" / "config"  # #20578
+    PROJECT_ROOT: Path = ssot_project_root()  # #13149: was Path(__file__).parent.parent
+    CONFIG_DIR: Path = infrastructure_dir(fallback_root=PROJECT_ROOT) / "shared" / "config"  # #20578
     DATA_DIR: Path = PROJECT_ROOT / "data"
     LOGS_DIR: Path = resolve_logs_dir()  # #20894: never inside the source tree
     DOCS_DIR: Path = PROJECT_ROOT / "docs"
@@ -625,7 +623,7 @@ class LLMDefaults:
     MINIMAL_MAX_TOKENS = 10
     SHORT_MAX_TOKENS = 50
     COMMAND_MAX_TOKENS = 75
-    DEFAULT_MAX_TOKENS = 100
+    BRIEF_ANSWER_MAX_TOKENS = 100  # one extracted fact, or an NPU request that names no limit (#19730)
     RETRIEVAL_MAX_TOKENS = 150
     ANALYSIS_MAX_TOKENS = 200
     CONCISE_MAX_TOKENS = 256

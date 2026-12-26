@@ -16,7 +16,7 @@ package. Registration is now table-driven: ``app_factory._register_routers``
 mounts every registry entry at ``f"/api{prefix}"``, so no ``"workflow_router"``
 literal is left to grep for. The registry is read with ``ast`` rather than
 imported, per the precedent in ``autobot-backend/api/presence_ws_router_test.py``
-(``ssot_config.PROJECT_ROOT`` misresolves inside a git worktree -- #13357/#13409).
+(the configured project root need not be the checkout this file is in -- #13357/#13409).
 
 Issue: (#14870).
 """

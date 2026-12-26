@@ -19,9 +19,10 @@
 # CI jobs moved onto the self-hosted runners failed at `Set up Python 3.14`.
 # actions/setup-python resolves a version by downloading from
 # actions/python-versions, which publishes builds for LTS Ubuntu only
-# (22.04/24.04/26.04). The runners are on 25.10, so there is nothing to fetch
-# (#15313). #15314 made the shared setup action fall back to the interpreter
-# already on PATH — which only helps once that interpreter exists.
+# (22.04/24.04/26.04). On a non-LTS host there is nothing to fetch: that was
+# #15313, when the runners were on 25.10. #15314 made the shared setup action
+# fall back to the interpreter already on PATH — which only helps once that
+# interpreter exists.
 #
 # A venv cannot supply it: `python3.14 -m venv` needs python3.14 to already be
 # installed. The interpreter comes first, the venv second — the same order

@@ -262,16 +262,18 @@ def _selection(root: Path, population: Sequence[scope.Entry], raw: str) -> list[
     return scope.with_direct_importers(root, population, matched)
 
 
-def _sweep(examined: Sequence[scope.Entry]) -> list[_Record]:
-    """Probe each module in its own sandboxed interpreter; one record per failure."""
-    records: list[_Record] = []
+def _sweep(examined: Sequence[scope.Entry], population: int) -> tuple[list[_Record], str]:
+    """Probe each module in its own sandboxed interpreter; one record per failure, plus the timings."""
     with tempfile.TemporaryDirectory() as tmp:
         sandbox = _sandbox(tmp)
-        for entry in examined:
-            ok, detail = _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox)
-            if not ok:
-                records.append(_record(entry, detail))
-    return records
+        results, timing = scope.probe_all(
+            "hermeticity",
+            examined,
+            lambda entry: _probe(entry.path_entry(_REPO_ROOT), entry.module, sandbox_dir=sandbox),
+            population=population,
+        )
+    failed = zip(examined, results, strict=True)
+    return [_record(entry, detail) for entry, (ok, detail) in failed if not ok], timing
 
 
 # --------------------------------------------------------------------- the controls
@@ -379,11 +381,14 @@ def test_an_unimportable_module_fails_loudly_rather_than_reading_as_clean() -> N
     not os.environ.get(_SWEEP_ENV),
     reason=f"the sweep runs in CI; set {_SWEEP_ENV}=1 to run it locally, one interpreter per module",
 )
-def test_every_module_imports_inertly() -> None:
+def test_every_module_imports_inertly(capsys: pytest.CaptureFixture[str]) -> None:
     """The sweep: the population, or a pull request's changed modules and their direct importers."""
     raw = os.environ.get(_MODULES_ENV, "")
-    examined = _selection(_REPO_ROOT, REACH.examined(_REPO_ROOT), raw)
-    records = _sweep(examined)
+    population = REACH.examined(_REPO_ROOT)
+    examined = _selection(_REPO_ROOT, population, raw)
+    records, timing = _sweep(examined, len(population))
+    with capsys.disabled():  # the sweep's output is where the next run's timings are read (#23614)
+        sys.stdout.write(timing)
     probed = {(entry.tree, entry.module) for entry in examined}
     message = _verdict(records, _BASELINE, full=not scope.listed_paths(raw), probed=probed)
     assert message is None, message

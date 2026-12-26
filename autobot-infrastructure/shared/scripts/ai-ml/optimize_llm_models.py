@@ -19,7 +19,7 @@ from typing import Any
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.paths import project_root
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -430,7 +430,7 @@ class LLMModelOptimizer:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=30)
+                stdout, stderr = await communicate_or_kill(process, timeout=30)
 
                 if process.returncode == 0 and "OK" in stdout.decode().upper():
                     results[model] = {"status": "success", "response_time": "< 30s"}

@@ -15,7 +15,7 @@ import sys
 from typing import Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import kill_and_reap, wait_or_kill
 from autobot_shared.time_utils import now_utc
 from services.execution.base_backend import (
     BackendType,
@@ -128,7 +128,7 @@ class LocalBackend(ExecutionBackend):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            await asyncio.wait_for(process.wait(), timeout=5)
+            await wait_or_kill(process, timeout=5)
             return True
         except Exception as e:
             logger.warning(f"Local backend health check failed: {e}")

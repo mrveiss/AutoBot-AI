@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """AUTOBOT_* registrations for the tamper-evident audit chain (#17219).
 
-A per-component sibling: ``env_registry.py`` and ``env_registry_security.py`` are at their size ceilings.
+A per-component sibling: ``env_registry.py`` and ``env_registry_security.py`` were at their size ceilings.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
 """
 

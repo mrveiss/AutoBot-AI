@@ -6,10 +6,9 @@
 Tests for the multi-provider realtime voice registry + selection (#9025).
 
 Scenarios:
-  - registry resolves the default provider (openai) with no config
+  - nothing selected, an unknown id and an unconfigured selection are refused
+    and never reach OpenAI, even with an OpenAI key present (#17736)
   - config / override selects a provider
-  - unknown override raises; unknown config falls back to default
-  - a selected-but-unconfigured non-default provider falls back to default
   - the OpenAI provider's negotiate() proxies the SDP offer (provider I/O mocked)
   - an unconfigured provider's negotiate() raises 503
   - seam providers report configured state honestly and refuse cleanly (503)
@@ -38,11 +37,41 @@ def _clear_override():
 # ── selection / registry resolution ───────────────────────────────────────────
 
 
-def test_default_provider_is_openai():
-    assert registry.get_active_provider_id() == "openai"
-    provider = registry.get_active_realtime_provider()
-    assert isinstance(provider, OpenAIRealtimeProvider)
-    assert provider.provider_id == "openai"
+def _configured(provider_id: str):
+    cfg = MagicMock()
+    cfg.misc.voice_realtime_provider = provider_id
+    return patch.object(registry, "get_config", return_value=cfg)
+
+
+def test_a_configured_choice_is_used():
+    with _configured("openai"), patch.object(OpenAIRealtimeProvider, "_api_key", return_value="sk-test"):
+        assert isinstance(registry.get_active_realtime_provider(), OpenAIRealtimeProvider)
+
+
+def test_the_shipped_setting_selects_nothing():
+    from autobot_shared.ssot_config import MiscConfig
+
+    assert MiscConfig.model_fields["voice_realtime_provider"].default == ""
+
+
+@pytest.mark.parametrize("selected", ["", "nonsense", "gemini"], ids=["nothing", "unknown", "unconfigured"])
+@pytest.mark.asyncio
+async def test_no_usable_choice_sends_nothing_anywhere(selected):
+    from fastapi import HTTPException
+
+    from api.realtime_session import create_realtime_session
+    from autobot_shared.http_client import get_http_client
+
+    with (
+        _configured(selected),
+        patch.object(OpenAIRealtimeProvider, "_api_key", return_value="sk-test"),
+        patch.object(GeminiLiveProvider, "is_configured", new=False),
+        patch.object(get_http_client(), "tracked_request") as sent,
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await create_realtime_session(sdp="v=0", session="{}", current_user={"user_id": "u1"})
+    assert refused.value.status_code == 503
+    sent.assert_not_called()
 
 
 def test_override_selects_provider():
@@ -53,22 +82,6 @@ def test_override_selects_provider():
 def test_unknown_override_raises():
     with pytest.raises(ValueError):
         registry.set_active_provider("does-not-exist")
-
-
-def test_unknown_config_falls_back_to_default():
-    cfg = MagicMock()
-    cfg.misc.voice_realtime_provider = "nonsense"
-    with patch.object(registry, "get_config", return_value=cfg):
-        provider = registry.get_active_realtime_provider()
-    assert isinstance(provider, OpenAIRealtimeProvider)
-
-
-def test_selected_unconfigured_non_default_falls_back_to_default():
-    # gemini selected but no GEMINI_API_KEY → fall back to openai
-    registry.set_active_provider("gemini")
-    with patch.object(GeminiLiveProvider, "is_configured", new=False):
-        provider = registry.get_active_realtime_provider()
-    assert isinstance(provider, OpenAIRealtimeProvider)
 
 
 def test_list_realtime_providers_metadata_no_secrets():

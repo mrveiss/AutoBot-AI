@@ -78,6 +78,8 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import scope_nodes
+
 REPO_ROOT = repo_root()
 PYTEST_INI = REPO_ROOT / "pytest.ini"
 
@@ -195,17 +197,12 @@ def collectable_tests(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunct
 
 
 def own_nodes(function: ast.AST, wanted: tuple[type, ...]) -> list[ast.AST]:
-    """Nodes belonging to ``function`` itself, never to a nested definition."""
-    found: list[ast.AST] = []
-    stack: list[ast.AST] = list(ast.iter_child_nodes(function))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            continue
-        if isinstance(node, wanted):
-            found.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return found
+    """``wanted`` nodes that run as part of ``function``, never those of a function or lambda nested in it."""
+    return [
+        node
+        for node in scope_nodes(function, enter=(ast.ClassDef,))
+        if isinstance(node, wanted) and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +267,7 @@ def swallows_assertions(node: ast.AST) -> bool:
     )
 
 
+# scope-walk: carries whether an enclosing try swallows the assertion, which differs per branch
 def collect_guards(node: ast.AST, swallowed: bool, found: list[ast.AST]) -> None:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         return
@@ -294,7 +292,7 @@ def collect_guards(node: ast.AST, swallowed: bool, found: list[ast.AST]) -> None
 def propagating_guards(function: ast.AST) -> list[ast.AST]:
     """``assert``/``raise`` owned by ``function`` that can actually reach pytest.
 
-    Same ownership rule as ``_own_nodes``: a nested definition owns its own.
+    Same ownership rule as ``own_nodes``: a nested definition owns its own.
     """
     found: list[ast.AST] = []
     for child in ast.iter_child_nodes(function):

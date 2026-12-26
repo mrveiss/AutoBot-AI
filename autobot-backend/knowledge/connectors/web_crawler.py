@@ -26,6 +26,7 @@ from typing import List
 from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError
 from knowledge.connectors.models import (
@@ -508,7 +509,7 @@ class WebCrawlerConnector(AbstractConnector):
                 return FetchResult(url=url, success=False, error_code=ERR_ROBOTS_BLOCKED), ""
 
         async def _do_fetch():
-            h, s, ct = await WebFetcher.fetch_raw_page(url, timeout=30.0)
+            h, s, ct = await WebFetcher.fetch_raw_page(url, timeout=_ssot_config.timeout.default_request)
             if s is None or s in (429, 500, 502, 503, 504):
                 raise RetryableError("HTTP %s" % (s or "connection error"), s or 0)
             return h, s, ct

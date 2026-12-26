@@ -20,8 +20,9 @@ import asyncio
 import logging
 import threading
 import time
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Callable, Dict, Iterator
 
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
@@ -61,6 +62,28 @@ def _with_trace_headers(headers) -> CIMultiDict:
         if name.lower() not in present:
             merged[name] = value
     return merged
+
+
+#: Asked right before a request that carries a body leaves; it raises to stop the send.
+_SEND_CHECK: ContextVar[Callable[[], None] | None] = ContextVar("http_send_check", default=None)
+
+
+@contextmanager
+def checked_before_send(check: Callable[[], None]) -> Iterator[None]:
+    """Within the block ``check()`` runs, off the event loop, just before each body is sent; no redirect is followed."""
+    token = _SEND_CHECK.set(check)
+    try:
+        yield
+    finally:
+        _SEND_CHECK.reset(token)
+
+
+async def _ask_send_check(kwargs: Dict[str, Any]) -> None:
+    if (check := _SEND_CHECK.get()) is None:
+        return
+    kwargs["allow_redirects"] = False  # a followed 307 or 308 sends the body again, to a host nobody checked (#18233)
+    if kwargs.get("data") is not None or kwargs.get("json") is not None:
+        await asyncio.to_thread(check)
 
 
 class HTTPClientManager:
@@ -322,12 +345,16 @@ class HTTPClientManager:
 
         # Track active requests for utilization calculation
         await self.increment_active()
+        try:
+            await _ask_send_check(kwargs)
+        except BaseException:  # refused or cancelled: nothing was sent, so it is not a failed request
+            self._release_active_slot()
+            raise
 
         # Issue #697: Inject W3C trace context into outgoing headers
         try:
             kwargs["headers"] = _with_trace_headers(kwargs.pop("headers", None))
-            response = await session.request(method, url, **kwargs)
-            return response
+            return await session.request(method, url, **kwargs)
         except Exception as e:
             # Also decrement active on error since we're not returning response
             self._error_count += 1

@@ -34,7 +34,7 @@
           :disabled="loading || !searchQuery.trim()"
           @click="handleSearch"
         >
-          <i :class="loading ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="loading ? 'spinner' : 'search'" :spin="loading" />
           {{ $t('knowledge.summaries.search.searchBtn') }}
         </button>
       </div>
@@ -81,15 +81,7 @@
               {{ $t('knowledge.summaries.search.matchPercent', { percent: (summary.score * 100).toFixed(0) }) }}
             </span>
           </div>
-          <i
-            :class="[
-              'fas',
-              isExpanded(summary.id)
-                ? 'fa-chevron-up'
-                : 'fa-chevron-down',
-            ]"
-            class="expand-icon"
-          />
+          <Icon :name="isExpanded(summary.id) ? 'chevron-up' : 'chevron-down'" class="expand-icon" />
         </div>
 
         <!-- Preview -->
@@ -207,7 +199,7 @@ async function handleSearch(): Promise<void> {
   margin: var(--spacing-0);
 }
 
-.search-header h4 i {
+.search-header h4 .icon {
   color: var(--color-primary);
 }
 
@@ -300,9 +292,10 @@ async function handleSearch(): Promise<void> {
   gap: var(--spacing-md);
 }
 
-.loading-state i,
-.empty-state i {
-  font-size: var(--text-2xl);
+.loading-state .icon,
+.empty-state .icon {
+  width: var(--text-2xl);
+  height: var(--text-2xl);
 }
 
 .error-banner {
@@ -379,7 +372,8 @@ async function handleSearch(): Promise<void> {
 
 .expand-icon {
   color: var(--text-tertiary);
-  font-size: var(--text-sm);
+  width: var(--text-sm);
+  height: var(--text-sm);
 }
 
 .result-preview {

@@ -85,8 +85,8 @@ if not os.path.isfile(src):
 fd, tmp = tempfile.mkstemp(prefix='slm-secrets-')
 os.close(fd)
 try:
-    s = sqlite3.connect(src)
-    d = sqlite3.connect(tmp)
+    s = sqlite3.connect(src)  # sqlite-defaults: the secrets store is only read, its settings are the backend's
+    d = sqlite3.connect(tmp)  # sqlite-defaults: the artifact must be one self-contained file, so no WAL
     s.backup(d)
     ok = d.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     d.close()

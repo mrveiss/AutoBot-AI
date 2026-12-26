@@ -69,6 +69,11 @@ class ProviderHealthManager:
         return cls._providers
 
     @classmethod
+    def has_checker(cls, provider: str) -> bool:
+        """Whether *provider* can be checked here; without a checker its health is unknown, not bad (#23747)."""
+        return provider in cls._initialize_providers()
+
+    @classmethod
     def _initialize_cache_lock(cls):
         """Initialize cache lock (singleton)"""
         if cls._cache_lock is None:

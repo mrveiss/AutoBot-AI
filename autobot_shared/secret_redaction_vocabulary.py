@@ -257,6 +257,9 @@ AMBIGUOUS_FILE_NOUNS: Tuple[str, ...] = ("pass", "salt", "dsn", "signature", "pe
 FILE_COMPOUND_NOUNS: Tuple[str, ...] = ("apikey", "apikeys", "privatekey", "privatekeys")
 _KEY_NOUNS: Tuple[str, ...] = ("key", "keys")
 _FILE_WORD_SPLIT_RE = re.compile(r"[-_.\s]+")
+#: The last words of a stem's prefix that decide its ``PRECISE`` match: the longest whole-token noun, or a suffix
+#: noun and the word before it. Only these are judged, so a stem costs time linear in its length (#23675).
+_MARK_WINDOW = max(*(len(seq) for seq in WHOLE_TOKEN_NOUNS), *(noun.count("_") + 2 for noun in CREDENTIAL_SUFFIXES))
 
 
 def is_credential_file_stem(stem: str, *, data_file: bool = False) -> bool:
@@ -272,15 +275,18 @@ def is_credential_file_stem(stem: str, *, data_file: bool = False) -> bool:
     words = [w for w in _FILE_WORD_SPLIT_RE.split(stem.lower()) if w]
     if len(words) == 1 and words[0] in _KEY_NOUNS:
         return data_file
-    joined = (words[: j - 1] + [words[j - 1] + words[j]] for j in range(1, len(words)))  # pass_word -> password
-    return any(_marks_file(words[:j]) for j in range(1, len(words) + 1)) or any(_marks_file(p) for p in joined)
+    ends = (words[max(0, j - _MARK_WINDOW) : j] for j in range(1, len(words) + 1))
+    joined = (  # pass_word -> password
+        words[max(0, j - _MARK_WINDOW) : j - 1] + [words[j - 1] + words[j]] for j in range(1, len(words))
+    )
+    return any(_marks_file(end) for end in ends) or any(_marks_file(end) for end in joined)
 
 
-def _marks_file(prefix: list[str]) -> bool:
-    """Whether the stem words in ``prefix`` end in a credential noun (a lone ``key`` is not enough)."""
-    word = prefix[-1]
+def _marks_file(end: list[str]) -> bool:
+    """Whether a prefix ending in the words *end* ends in a credential noun (a lone ``key`` is not enough)."""
+    word = end[-1]
     if word in FILE_COMPOUND_NOUNS:
         return True
-    if word in AMBIGUOUS_FILE_NOUNS or not matches_vocabulary("_".join(prefix), MatchPolicy.PRECISE):
+    if word in AMBIGUOUS_FILE_NOUNS or not matches_vocabulary("_".join(end), MatchPolicy.PRECISE):
         return False
-    return word not in _KEY_NOUNS or len(prefix) > 1
+    return word not in _KEY_NOUNS or len(end) > 1

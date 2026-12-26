@@ -7,10 +7,11 @@
 Chat History Encryption Migration Script
 
 This script migrates existing unencrypted chat history files to encrypted format
-when the encryption feature is enabled.
+when the encryption feature is enabled. Files are replaced without the session lease the
+backend's own writers take, so stop the backend before a real (non --dry-run) run.
 
 Usage:
-    python scripts/utilities/migrate_encryption.py [--dry-run] [--backup]
+    python scripts/utilities/migrate_encryption.py [--dry-run] [--no-backup]
 """
 
 import argparse
@@ -34,10 +35,12 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `
         sys.path.insert(0, str(_root))
 
 # Import AutoBot modules after path setup
+from autobot_shared.generated_file_output import write_atomically  # noqa: E402
 from autobot_shared.ssot_config import config as ssot_config  # noqa: E402
 from chat_history import ChatHistoryManager  # noqa: E402
+from chat_history.session_listing import _extract_chat_id_from_filename  # noqa: E402
 
-from config import config as config_instance  # noqa: E402
+from config import config_manager  # noqa: E402
 from encryption_service import (  # noqa: E402
     get_encryption_service,
     is_encryption_enabled,
@@ -64,7 +67,7 @@ class ChatEncryptionMigrator:
 
     def get_chats_directory(self) -> str:
         """Get the chats directory path from configuration."""
-        data_config = config_instance.get("data", {})
+        data_config = config_manager.get("data", {})
         return data_config.get(
             "chats_directory",
             ssot_config.misc.chats_directory or "data/chats",
@@ -86,6 +89,15 @@ class ChatEncryptionMigrator:
         shutil.copy2(file_path, backup_path)
         return backup_path
 
+    @staticmethod
+    def _is_ciphertext(content: str) -> bool:
+        """True if *content* is encrypted. JSON is ruled out first: the service's base64 check is lenient."""
+        try:
+            json.loads(content)
+            return False
+        except json.JSONDecodeError:
+            return get_encryption_service().is_encrypted(content)
+
     def is_file_encrypted(self, file_path: str) -> bool:
         """Check if a file is already encrypted.
 
@@ -99,14 +111,7 @@ class ChatEncryptionMigrator:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read().strip()
 
-            # Try to parse as JSON first
-            try:
-                json.loads(content)
-                return False  # Valid JSON = unencrypted
-            except json.JSONDecodeError:
-                # Not JSON, check if it looks like encrypted data
-                encryption_service = get_encryption_service()
-                return encryption_service.is_encrypted(content)
+            return self._is_ciphertext(content)
 
         except Exception as e:
             logger.error("Error checking encryption status of %s: %s", file_path, e)
@@ -139,17 +144,18 @@ class ChatEncryptionMigrator:
                 self.stats["migrated"] += 1
                 return True
 
+            # _encrypt_data returns plain JSON when encryption is disabled or fails
+            encrypted_data = ChatHistoryManager()._encrypt_data(chat_data)
+            if not self._is_ciphertext(encrypted_data):
+                raise ValueError("encryption is disabled or failed; file left unchanged")
+
             # Create backup if requested
             if self.create_backup:
                 backup_path = self.backup_file(file_path)
                 logger.info("Created backup: %s", backup_path)
 
-            # Encrypt and save
-            chat_manager = ChatHistoryManager()
-            encrypted_data = chat_manager._encrypt_data(chat_data)
-
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(encrypted_data)
+            # The owner is kept so that the backend can still read the file
+            write_atomically(Path(file_path), encrypted_data, keep_owner=True)
 
             logger.info("Successfully encrypted %s", file_path)
             self.stats["migrated"] += 1
@@ -174,10 +180,10 @@ class ChatEncryptionMigrator:
 
         logger.info("Migrating chat files in: %s", chats_dir)
 
-        # Find all chat files
+        # Find all chat files, in the current and the legacy filename format
         chat_files = []
         for filename in os.listdir(chats_dir):
-            if filename.startswith("chat_") and filename.endswith(".json"):
+            if _extract_chat_id_from_filename(filename) is not None:
                 chat_files.append(os.path.join(chats_dir, filename))
 
         self.stats["total_files"] = len(chat_files)
@@ -226,21 +232,12 @@ def main():
         help="Simulate migration without making changes",
     )
     parser.add_argument("--no-backup", action="store_true", help="Skip creating backup files")
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Force migration even if encryption is disabled",
-    )
-
     args = parser.parse_args()
 
-    # Check if encryption is enabled
-    if not is_encryption_enabled() and not args.force:
-        logger.error("❌ Encryption is not enabled in configuration")
-        logger.info("To enable encryption:")
-        logger.info("1. Set AUTOBOT_ENCRYPTION_KEY environment variable")
-        logger.info("2. Set security.enable_encryption to true in config")
-        logger.info("3. Or use --force to migrate anyway")
+    # Without encryption there is nothing to migrate to, in a dry run as much as in a real one
+    if not is_encryption_enabled():
+        logger.error("❌ Encryption is not enabled, so no chat can be migrated")
+        logger.info("Set the AUTOBOT_ENCRYPTION_KEY environment variable to enable it")
         sys.exit(1)
 
     # Check if encryption key is available
@@ -250,9 +247,7 @@ def main():
         logger.info(f"✅ Encryption service available: {key_info['algorithm']}")
     except Exception as e:
         logger.error(f"❌ Encryption service not available: {e}")
-        if not args.force:
-            logger.info("Use --force to proceed anyway (not recommended)")
-            sys.exit(1)
+        sys.exit(1)
 
     # Initialize migrator
     migrator = ChatEncryptionMigrator(dry_run=args.dry_run, create_backup=not args.no_backup)

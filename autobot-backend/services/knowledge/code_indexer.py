@@ -26,7 +26,6 @@ Supported languages: Python, JavaScript/TypeScript.
 
 import asyncio
 import hashlib
-import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -46,6 +45,7 @@ from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-export
     load_graph_provenance,
     provenance_id,
 )
+from services.knowledge.code_graph_prune import GraphPruner
 from services.knowledge.code_graph_records import (
     WriteFenced,
     _build_edge_batch,
@@ -53,8 +53,13 @@ from services.knowledge.code_graph_records import (
     _node_document,
     _node_metadata,
     call_collection,
+    edge_id,
 )
+from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
+from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
+from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
+from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
     EXTRACTOR_VERSION,
     cache_version,
@@ -78,7 +83,7 @@ logger = get_logger(__name__)
 # Process-level locks keyed by cache file path.  Two concurrent index_directory()
 # calls that share the same cache file (same CodeIndexer instance or different
 # instances pointing at the same path) will serialize through this lock so that
-# neither loses the other's cache entries.
+# neither loses the other's cache entries. Other worker processes are excluded by the save itself (code_index_cache).
 _CACHE_FILE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
@@ -108,17 +113,6 @@ class CodeIndexResult:
     unresolved_edges: int = 0
     files_with_extractor: int = 0
     files_total: int = 0
-
-
-# Key under which the hash cache carries the version that wrote it (EXTRACTOR_VERSION +
-# grammar versions, #21316). Deliberately not a valid relative path, so it can never
-# collide with a cached file entry.
-_CACHE_VERSION_KEY = "::extractor_version"
-
-# #13509: graph-shape fingerprints live in the same cache dict under this prefix,
-# so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
-# second versioning mechanism. The prefix cannot collide with a relative path.
-_SIGNATURE_KEY_PREFIX = "::sig::"
 
 
 def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
@@ -441,11 +435,14 @@ class CodeIndexer:
         # #21316: read once per indexer, not per cache save (saved after every file).
         self._grammar_versions = installed_grammar_versions()
         self._cache_version = cache_version(self._grammar_versions)
+        self._report_discard: Callable[[], None] | None = None  # why the loaded cache was discarded, unlogged
         self._hash_cache: dict[str, str] = self._load_cache()
-        # Node ids known to the collection plus everything indexed so far this
-        # run; lazily seeded (#13469) so cross-file/cross-run call resolution
-        # does not require every source file to be reprocessed on every run.
+        # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
+        # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
         self._known_ids: set[str] | None = None
+        self._pruner = GraphPruner(  # #23514
+            self._read, self._write, collection, self._source_id, self._forget_file, self._forget_hash
+        )
         # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
         self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
         self._failed_node_ids: set[str] = set()  # this run's nodes whose store failed: their callers retry
@@ -488,10 +485,14 @@ class CodeIndexer:
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
             await self._index_extraction(rel_path, extracted, result)
+        clean = not (result.failed or result.errors)  # both write paths prune; a failed write keeps them (#23514)
+        relink = clean and await self._pruner.prune_file(rel_path, extracted, result, self._known_ids)
         if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
             self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
+            if relink:
+                self._forget_hash(rel_path)
         return result
 
     async def _extract_file(
@@ -500,6 +501,7 @@ class CodeIndexer:
         """Hash-check, read and extract one file; updates *result* and returns
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
+            self._log_discarded_cache()
             current_hash = self._compute_hash(file_path)
             if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
@@ -570,12 +572,10 @@ class CodeIndexer:
         caller's own shape settled, silently under-reporting ``find_callers``.
         Re-resolving here costs no embedding.
         """
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict] = []
+        ids, documents, metadatas = [], [], []
         for caller_id, calls in resolved_by_source.items():
             for edge, resolved in calls:
-                ids.append(f"edge::{caller_id}::{edge['target_name']}")
+                ids.append(edge_id(caller_id, edge["target_name"]))
                 documents.append(f"CALLS {edge['target_name']}")
                 metadatas.append(_build_edge_metadata(caller_id, edge, resolved, rel_path, self._source_id))
         return ids, documents, metadatas
@@ -599,15 +599,14 @@ class CodeIndexer:
         e_ids, e_docs, e_meta = self._edge_refresh_batch(resolved_by_source, rel_path)
         ids = n_ids + e_ids
 
-        if not await self._all_records_exist(ids):
-            # ChromaDB's update() silently drops unknown ids, so patching a
-            # record an earlier run failed to write would report success while
-            # the record stayed missing — permanently, since the content hash is
-            # cached either way. A full index re-upserts instead.
+        write_args = await refresh_write_args(self._read, ids, n_docs + e_docs)
+        if write_args is None:
+            # Patching a record an earlier run failed to write would report success
+            # while it stayed missing. A full index re-upserts instead.
             logger.info("%s: records missing from the collection, re-indexing instead of refreshing", rel_path)
             return False
 
-        await self._apply_refresh(rel_path, extracted, result, ids, n_docs + e_docs, n_meta + e_meta, len(nodes))
+        await self._apply_refresh(rel_path, extracted, result, ids, n_meta + e_meta, write_args, len(nodes))
         self._record_refresh(rel_path, resolved_by_source, result, len(nodes))
         return True
 
@@ -629,13 +628,13 @@ class CodeIndexer:
         extracted: dict,
         result: CodeIndexResult,
         ids: list,
-        documents: list,
         metadatas: list,
+        write_args: dict,
         node_count: int,
     ) -> None:
         """Write the refreshed records; on failure clear the stored fingerprint."""
         try:
-            await self._write(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
+            await self._write(self._collection.update, ids=ids, metadatas=metadatas, **write_args)
             result.success += node_count
         except WriteFenced:
             raise
@@ -646,25 +645,15 @@ class CodeIndexer:
             extracted["shape"] = None
             result.failed += node_count
 
-    async def _all_records_exist(self, ids: list[str]) -> bool:
-        """Whether every id is already in the collection.
-
-        A lookup failure answers False — re-indexing costs embeddings, while
-        wrongly assuming presence loses the records for good.
-        """
-        if not ids:
-            return True
-        try:
-            found = await self._read(ids=ids, include=[])
-        except Exception as exc:
-            logger.warning("record presence check failed, re-indexing: %s", exc)
-            return False
-        return set(found.get("ids") or []) >= set(ids)
-
     def _forget_file(self, rel_path: str) -> None:
         """Drop the stored hash and fingerprint of *rel_path*, so a hash skip cannot hide a failed write."""
         key = self._cache_key(rel_path)
         if (self._hash_cache.pop(key, None), self._hash_cache.pop(_SIGNATURE_KEY_PREFIX + key, None)) != (None, None):
+            self._save_cache()
+
+    def _forget_hash(self, rel_path: str) -> None:
+        """Drop only the hash of *rel_path*: the next run re-resolves its calls and keeps its embeddings (#23514)."""
+        if self._hash_cache.pop(self._cache_key(rel_path), None) is not None:
             self._save_cache()
 
     def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
@@ -721,8 +710,7 @@ class CodeIndexer:
         same cache file, preventing last-write-wins cache corruption (#4895).
         """
         async with _get_cache_lock(str(self._cache_file)):
-            # Reload cache and known node ids inside the lock so this batch
-            # starts from the freshest snapshot of both (#4895, #13469).
+            # Reload cache and node ids inside the lock: this batch starts from a fresh snapshot (#4895, #13469).
             self._hash_cache = self._load_cache()
             self._known_ids = await self._seed_known_ids_from_collection()
 
@@ -730,6 +718,8 @@ class CodeIndexer:
             paths, unsupported = await self._collect_source_files(root_dir)
             self._record_unsupported(aggregate, unsupported)
             await self._index_paths(paths, root_dir, force, aggregate)
+            await self._pruner.prune_missing_files(root_dir, {str(p.relative_to(root_dir)) for p in paths}, aggregate)
+            self._known_ids = None  # a pruned id must not resolve a later call: seeded again on next use (#23514)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
@@ -750,23 +740,20 @@ class CodeIndexer:
     async def _write_provenance(self, root_dir: str, aggregate: CodeIndexResult) -> None:
         """Persist how this run built the graph (#13508).
 
-        Best-effort: a graph that indexed correctly must not be reported as failed because its provenance could
-        not be stored. A missing record already means "unknown" to every reader, which is the safe reading.
+        Best-effort: a store failure must not fail a graph that indexed correctly (a missing record reads "unknown").
         """
         provenance = await self._build_provenance(root_dir, aggregate)
         if provenance is None:
             return
         document = f"code graph built at {provenance.indexed_at_commit or 'unknown commit'} from {provenance.root_dir}"
-        if (embedding := await self._embed_provenance(document)) is None:
-            return
+        record, pid = {"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}, provenance_id(self._source_id)
         try:
-            await self._write(
-                self._collection.upsert,
-                ids=[provenance_id(self._source_id)],
-                embeddings=[embedding],
-                documents=[document],
-                metadatas=[{"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}],
-            )
+            if not await self._pruner.keep_stored_provenance(pid, document, record):
+                if (embedding := await self._embed_provenance(document)) is None:
+                    return
+                await self._write(
+                    self._collection.upsert, ids=[pid], embeddings=[embedding], documents=[document], metadatas=[record]
+                )
         except WriteFenced:
             raise
         except Exception as exc:
@@ -1025,36 +1012,18 @@ class CodeIndexer:
             return ""
 
     def _load_cache(self) -> dict[str, str]:
-        """Load the per-file content-hash cache, discarding it on a version bump.
+        """Load the per-file content-hash cache; why it was discarded is logged only if a run consults it (#23514)."""
+        entries, self._report_discard = load_hash_cache(self._cache_file, self._cache_version, self._source_id, logger)
+        self._saved_cache = dict(entries)  # a save writes only what changed since: other builds share the file
+        return entries
 
-        #13508: a content hash answers "did this file change", never "did the
-        thing that reads it change". Without this gate, bumping
-        ``EXTRACTOR_VERSION`` would leave every unchanged file skipped and the
-        graph permanently built by the old extractor.
-        """
-        if not self._cache_file.exists():
-            return {}
-        try:
-            cached = json.loads(self._cache_file.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-        if not isinstance(cached, dict):
-            return {}
-        written_by = cached.pop(_CACHE_VERSION_KEY, None)
-        if written_by != self._cache_version:
-            logger.info(
-                "code_indexer: hash cache was written by extractor/grammar version %s, now %s — "
-                "re-extracting every file (#13508, #21316)",
-                written_by,
-                self._cache_version,
-            )
-            return {}
-        return cached
+    def _log_discarded_cache(self) -> None:
+        """Say, once per load, why this unforced run finds nothing cached (#23514)."""
+        if self._report_discard:
+            self._report_discard()
+            self._report_discard = None
 
     def _save_cache(self) -> None:
-        try:
-            self._cache_file.parent.mkdir(parents=True, exist_ok=True)
-            payload = {**self._hash_cache, _CACHE_VERSION_KEY: self._cache_version}
-            self._cache_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        except OSError as e:
-            logger.warning("Could not save code index cache: %s", e)
+        self._saved_cache = save_hash_cache(
+            self._cache_file, self._hash_cache, self._saved_cache, self._cache_version, logger
+        )

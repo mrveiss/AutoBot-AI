@@ -10,7 +10,9 @@ Split out of ``route_order`` to stay under the file-size ceiling; pure functions
 from __future__ import annotations
 
 import ast
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from autobot_shared.ast_own_scope import scope_nodes
 
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -42,34 +44,23 @@ def handoffs(tree: ast.AST, dotted: str) -> list:
     return out
 
 
-def own_scope_nodes(root: ast.AST) -> Iterator[ast.AST]:
-    """Nodes of *root*'s own scope: a nested def or lambda is yielded but its body is not entered."""
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        if node is not root and isinstance(node, (*FUNCS, ast.Lambda)):
-            continue
-        stack.extend(ast.iter_child_nodes(node))
-
-
 def rebinds(fn: ast.AST, param: str) -> bool:
     """Whether the def *fn* shadows *param*: its own parameter, or an assignment to it in its own scope."""
     args = fn.args  # type: ignore[attr-defined]
     names = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a}
-    stores = {n.id for n in own_scope_nodes(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    stores = {n.id for n in scope_nodes(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     return param in names or param in stores
 
 
 def closures(fn: ast.AST, param: str) -> Dict[str, ast.AST]:
     """Defs nested directly in *fn* that capture *param* instead of rebinding it, by name."""
-    return {n.name: n for n in own_scope_nodes(fn) if isinstance(n, FUNCS) and n is not fn and not rebinds(n, param)}
+    return {n.name: n for n in scope_nodes(fn) if isinstance(n, FUNCS) and not rebinds(n, param)}
 
 
 def app_mount_calls(tree: ast.AST, param: str = "app", closures: Iterable[str] = ()) -> List[ast.Call]:
     """Calls in *tree*'s own scope that include a router on *param*, hand it to a helper, or call a closure, by line."""
     calls = []
-    for n in own_scope_nodes(tree):
+    for n in scope_nodes(tree, enter=(ast.ClassDef,)):
         if not isinstance(n, ast.Call):
             continue
         mounts = (
@@ -90,8 +81,8 @@ def app_mount_calls(tree: ast.AST, param: str = "app", closures: Iterable[str] =
 
 def local_defs(fn: ast.AST) -> Dict[str, ast.AST]:
     """Every def nested directly in *fn*, by name (a closure, or a def that takes its own app parameter)."""
-    nodes = own_scope_nodes(fn)
-    return {n.name: n for n in nodes if isinstance(n, FUNCS) and n is not fn}  # type: ignore[attr-defined]
+    nodes = scope_nodes(fn)
+    return {n.name: n for n in nodes if isinstance(n, FUNCS)}  # type: ignore[attr-defined]
 
 
 def _mounts_on(node: ast.AST, param: str) -> bool:
@@ -112,9 +103,9 @@ def unfollowed_mounts(fn: ast.AST, param: str, defs: Dict[str, ast.AST]) -> List
     A lambda that mounts, and a closure that mounts but is referenced other than by being called (passed on,
     assigned), are reported by the caller, never dropped.
     """
-    called = {id(n.func) for n in own_scope_nodes(fn) if isinstance(n, ast.Call)}
+    called = {id(n.func) for n in scope_nodes(fn, enter=(ast.ClassDef,)) if isinstance(n, ast.Call)}
     lines = []
-    for n in own_scope_nodes(fn):
+    for n in scope_nodes(fn, enter=(ast.ClassDef,)):
         if isinstance(n, ast.Lambda) and param not in {a.arg for a in n.args.args} and _mounts_on(n, param):
             lines.append(n.lineno)
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in called:

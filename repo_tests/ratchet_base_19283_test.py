@@ -102,6 +102,7 @@ def _history(tmp_path: Path, *tables: str, path: str = "table.py") -> tuple[Path
 def _ci(monkeypatch, *, base_sha: str = "") -> None:
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")  # not a dispatch: that refuses a missing base (#20825)
+    monkeypatch.delenv("AUTOBOT_NIGHTLY", raising=False)  # a nightly's own env never reaches a fixture (#23643)
     # CI itself may export the base (a push, or a PR into release, #19466); this test owns it
     monkeypatch.delenv("AUTOBOT_RATCHET_BASE_SHA", raising=False)
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_SHA", base_sha)
@@ -263,3 +264,20 @@ def test_a_dispatched_run_without_a_base_refuses_and_with_one_uses_it(tmp_path, 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setenv("AUTOBOT_RATCHET_BASE_SHA", "")
     assert base_commit(repo) == shas[1], "control: the same environment on a push still reads HEAD^1"
+
+
+def test_a_dispatched_nightly_of_main_reads_main_before_its_last_merge(tmp_path, monkeypatch) -> None:
+    """#23643: a nightly tests main's tip, so HEAD^1 is its base; the same dispatch of any other ref still refuses."""
+    repo, shas = _history(tmp_path, "T = {'x.py': 700}\n", "T = {'x.py': 710}\n", "T = {'x.py': 720}\n")
+    _ci(monkeypatch, base_sha="")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("AUTOBOT_NIGHTLY", "true")
+    assert base_commit(repo) == shas[1]
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/stack/20261224-2039")
+    with pytest.raises(BaseUnavailable, match="workflow_dispatch"):
+        base_commit(repo)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("AUTOBOT_NIGHTLY", "false")
+    with pytest.raises(BaseUnavailable, match="workflow_dispatch"):
+        base_commit(repo)

@@ -58,7 +58,7 @@ _IMPORT_STUBS = {
 # Add backend to sys.path for autobot_shared imports.
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
-if str(_BACKEND_DIR.parent / "autobot_shared") not in sys.path:
+if str(_BACKEND_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR.parent))
 
 # Only the keys nothing else has already provided are installed, and only those

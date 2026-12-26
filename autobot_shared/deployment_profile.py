@@ -46,7 +46,7 @@ PROFILE_VARS = (ENVIRONMENT_VAR, ENVIRONMENT_ALIAS_VAR, DEPLOYMENT_MODE_VAR, DEB
 DEFAULT_PROFILE = "production"
 
 #: profile -> the values it sets. A file carrying a profile may set a subset, never another value.
-#: ``hybrid`` and ``native`` are not ``DeploymentMode`` members; their validity is #19187.
+#: Every deployment mode here is a ``DeploymentMode`` member or empty (auto-detect); a guard checks it (#19316).
 PROFILES: dict[str, dict[str, str]] = {
     # What an unset value resolves to. Mode "" = auto-detect (container -> docker_local, else local).
     "production": {ENVIRONMENT_VAR: "production", DEPLOYMENT_MODE_VAR: "", DEBUG_VAR: "false"},
@@ -56,17 +56,14 @@ PROFILES: dict[str, dict[str, str]] = {
     # is detected as docker_local) and install-bare-metal.sh (environment and mode).
     "single-host": {ENVIRONMENT_VAR: "production", DEPLOYMENT_MODE_VAR: "local"},
     # Developer checkout: .env.example and docker-compose.override.example.yml.
-    "development": {ENVIRONMENT_VAR: "development", DEPLOYMENT_MODE_VAR: "hybrid", DEBUG_VAR: "true"},
+    "development": {ENVIRONMENT_VAR: "development", DEPLOYMENT_MODE_VAR: "local", DEBUG_VAR: "true"},
     # Development tooling overlays on .env.base (#18555).
     "dev-localhost": {ENVIRONMENT_VAR: "development", DEPLOYMENT_MODE_VAR: "local", DEBUG_VAR: "true"},
     "dev-native-vm": {ENVIRONMENT_VAR: "development", DEPLOYMENT_MODE_VAR: "distributed", DEBUG_VAR: "true"},
     # Topology-only selectors written by the deploy scripts and infrastructure overlays.
     "distributed": {DEPLOYMENT_MODE_VAR: "distributed"},
     "local": {DEPLOYMENT_MODE_VAR: "local"},
-    "hybrid": {DEPLOYMENT_MODE_VAR: "hybrid"},
-    "native": {DEPLOYMENT_MODE_VAR: "native"},
     "kubernetes": {DEPLOYMENT_MODE_VAR: "kubernetes"},
-    "ansible-backend": {DEPLOYMENT_MODE_VAR: "production"},  # not a DeploymentMode member: #19187
 }
 
 #: The values a missing setting resolves to.

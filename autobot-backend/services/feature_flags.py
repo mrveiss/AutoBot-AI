@@ -37,6 +37,7 @@ from enum import Enum
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from constants.threshold_constants import CategoryDefaults, StringParsingConstants
 from services.feature_flags_cache import (
     ENDPOINT_KEY_PREFIX,
@@ -189,8 +190,7 @@ class FeatureFlags(FeatureFlagCacheMixin, FeatureFlagStatsMixin, AsyncRedisClien
 
             if mode_str:
                 # Handle bytes response
-                if isinstance(mode_str, bytes):
-                    mode_str = mode_str.decode()
+                mode_str = decode_redis_value(mode_str)
                 return EnforcementMode(mode_str)
 
             # Two statements of one default that disagree is how this control
@@ -220,8 +220,7 @@ class FeatureFlags(FeatureFlagCacheMixin, FeatureFlagStatsMixin, AsyncRedisClien
     async def _read_enforcement_mode(redis) -> EnforcementMode | None:
         """Return the mode currently stored, or ``None`` when the key is absent."""
         raw = await redis.get(ENFORCEMENT_MODE_KEY)
-        if isinstance(raw, bytes):
-            raw = raw.decode()
+        raw = decode_redis_value(raw)
         return EnforcementMode(raw) if raw else None
 
     async def seed_enforcement_mode(
@@ -356,8 +355,7 @@ class FeatureFlags(FeatureFlagCacheMixin, FeatureFlagStatsMixin, AsyncRedisClien
         try:
             redis = await self._get_redis()
             mode_str = await redis.get(key)
-            if isinstance(mode_str, bytes):
-                mode_str = mode_str.decode()
+            mode_str = decode_redis_value(mode_str)
             mode = EnforcementMode(mode_str) if mode_str else None  # None: use global mode
         except Exception as e:
             logger.error("Failed to get endpoint enforcement for %s: %s", endpoint, e)
@@ -416,8 +414,7 @@ class FeatureFlags(FeatureFlagCacheMixin, FeatureFlagStatsMixin, AsyncRedisClien
             if value is None:
                 return default
 
-            if isinstance(value, bytes):
-                value = value.decode()
+            value = decode_redis_value(value)
 
             return value.lower() in StringParsingConstants.TRUTHY_STRING_VALUES
 
@@ -470,8 +467,7 @@ class FeatureFlags(FeatureFlagCacheMixin, FeatureFlagStatsMixin, AsyncRedisClien
             if value is None:
                 return None
 
-            if isinstance(value, bytes):
-                value = value.decode()
+            value = decode_redis_value(value)
 
             return value.lower() in StringParsingConstants.TRUTHY_STRING_VALUES
 

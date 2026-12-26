@@ -100,6 +100,8 @@ def test_control_strings_are_detected():
         "async def f(collection):\n    return await to_thread(collection.get, include=['metadatas'], limit=None)",
         "async def f(collection, loop):\n    return await loop.run_in_executor(None, collection.get)",
         "def f(collection):\n    return functools.partial(collection.get, where=w)()",
+        # a class body sees the None names around it
+        "col = client.get_collection('c')\nLIMIT = None\nclass C:\n    rows = col.get(limit=LIMIT)",
     ]
     for source in flagged:
         assert unbounded_gets(source), source
@@ -134,6 +136,7 @@ def test_bounded_and_non_collection_reads_are_not_flagged():
         "async def f(collection):\n    return await asyncio.to_thread(redis.get, key)",
         "def f(collection, **kw):\n    return collection.get(ids=['a'], **kw)",
         "other.coll.get(where=w)",
+        "col = client.get_collection('c')\nLIMIT = None\nclass C:\n    LIMIT = 5\n    rows = col.get(limit=LIMIT)",
         "class A:\n    def __init__(self, client):\n        self.X = client.get_collection('c')\n"
         "    def f(self, other):\n        return other.X.get(where=w)",
     ]

@@ -68,6 +68,10 @@ name: Verify Generated Types (reusable body)
 on:
   workflow_call:
     inputs:
+      trusted:
+        description: "ci.yml's `changes` verdict; true lets the venv setup take the host build lock and publish (#23660)"
+        type: boolean
+        default: false
       runner:
         description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
         type: string
@@ -120,6 +124,7 @@ jobs:
       - name: Set up the Python suite environment (cached virtualenv, #22924)
         uses: ./.github/actions/setup-python-suite
         with:
+          trusted: ${{ inputs.trusted }}
           system-packages: 'false'
 
       # #16568: workflow.ts is generated from Python sources (the Permission and

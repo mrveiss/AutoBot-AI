@@ -29,6 +29,7 @@ from a2a.pii_pipeline import (
     _luhn,
     scrub_outbound,
 )
+from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key, pem_marker
 
 
 class TestLuhn(unittest.TestCase):
@@ -72,7 +73,7 @@ class TestDefaultPolicy(unittest.TestCase):
 
 
 class TestJWTDetector(unittest.TestCase):
-    SAMPLE = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.abc123defghijklmnop"
+    SAMPLE = jwt_token()
 
     def test_true_positive(self):
         p = PIIPipeline()
@@ -106,7 +107,7 @@ class TestJWTDetector(unittest.TestCase):
 class TestBearerTokenDetector(unittest.TestCase):
     def test_block_bearer(self):
         p = PIIPipeline()
-        result = p.scrub("Authorization: Bearer ghp_abc123ABCDEF456789ZXCVBN")
+        result = p.scrub(f"Authorization: Bearer {github_token(24)}")
         self.assertTrue(result.blocked)
         self.assertIn(PIIType.BEARER_TOKEN, result.blocked_types)
 
@@ -117,7 +118,7 @@ class TestBearerTokenDetector(unittest.TestCase):
 
 
 class TestAWSAccessKeyDetector(unittest.TestCase):
-    SAMPLE_KEY = "AKIAIOSFODNN7EXAMPLE"
+    SAMPLE_KEY = aws_access_key_id()
 
     def test_block_aws_key(self):
         p = PIIPipeline()
@@ -128,7 +129,7 @@ class TestAWSAccessKeyDetector(unittest.TestCase):
     def test_all_prefixes_detected(self):
         for prefix in ("AKIA", "ASIA", "AROA", "AIDA"):
             p = PIIPipeline()
-            result = p.scrub(f"key={prefix}IOSFODNN7EXAMPLE")
+            result = p.scrub(f"key={aws_access_key_id(prefix)}")
             self.assertTrue(result.blocked, f"Expected BLOCK for prefix {prefix}")
 
     def test_false_positive_lowercase(self):
@@ -142,7 +143,7 @@ class TestAPIKeyDetector(unittest.TestCase):
     def test_sk_prefix(self):
         p = PIIPipeline()
         p._policy = {**_DEFAULT_POLICY, PIIType.API_KEY: PIIAction.REDACT}
-        result = p.scrub("key: sk-abc123ABCDEF456789xyz012")
+        result = p.scrub(f"key: {openai_api_key(24)}")
         self.assertIn("[REDACTED:API_KEY]", result.text)
 
     def test_assignment_form(self):
@@ -162,11 +163,11 @@ class TestAPIKeyDetector(unittest.TestCase):
 # (same reasoning as the importer's own test fixtures) — the pii_pipeline
 # detectors still match the assembled strings at test time.
 _FIXTURE_VALUE = "myTestPlaceholderNotReal" + "XYZ890"
-_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
-_PEM_BEGIN_RSA = "-----BEGIN RSA " + "PRIVATE KEY-----"
-_PEM_END_RSA = "-----END RSA " + "PRIVATE KEY-----"
-_PEM_BEGIN_OPENSSH = "-----BEGIN OPENSSH " + "PRIVATE KEY-----"
-_PEM_END_OPENSSH = "-----END OPENSSH " + "PRIVATE KEY-----"
+_PEM_BEGIN = pem_marker()
+_PEM_BEGIN_RSA = pem_marker(kind="RSA")
+_PEM_END_RSA = pem_marker("END", "RSA")
+_PEM_BEGIN_OPENSSH = pem_marker(kind="OPENSSH")
+_PEM_END_OPENSSH = pem_marker("END", "OPENSSH")
 
 
 class TestGenericCredentialAssignment(unittest.TestCase):
@@ -392,7 +393,7 @@ class TestIntegration(unittest.TestCase):
         """Payload with AWS key + email + private IP: AWS and email+IP handled per policy."""
         p = PIIPipeline()
         # AWS key → BLOCK, email → REDACT, private IP → REDACT
-        payload = "Credentials: AKIAIOSFODNN7EXAMPLE\n" "Contact: admin@company.com\n" "DB: 10.0.0.5\n"
+        payload = f"Credentials: {aws_access_key_id()}\n" "Contact: admin@company.com\n" "DB: 10.0.0.5\n"
         result = p.scrub(payload, peer_id="test-peer", message_id="test-msg-1")
         # AWS key is BLOCK policy — should be blocked
         self.assertTrue(result.blocked)
@@ -413,7 +414,7 @@ class TestIntegration(unittest.TestCase):
     def test_scrub_outbound_raises_on_block(self):
         """scrub_outbound() raises PIIBlocked when BLOCK type found."""
         with self.assertRaises(PIIBlocked) as cm:
-            scrub_outbound("key: AKIAIOSFODNN7EXAMPLE", peer_id="partner-agent")
+            scrub_outbound(f"key: {aws_access_key_id()}", peer_id="partner-agent")
         self.assertEqual(cm.exception.peer_id, "partner-agent")
         self.assertIn(PIIType.AWS_ACCESS_KEY, cm.exception.blocked_types)
 

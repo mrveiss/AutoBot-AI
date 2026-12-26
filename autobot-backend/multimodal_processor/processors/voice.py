@@ -22,12 +22,20 @@ from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
-from media.audio.decode import decode_audio_bytes, decode_audio_bytes_async
-from media.audio.pipeline import get_whisper_pipeline, transcribe_array, whisper_device, whisper_loadable
+from media.audio.chunked_transcription import transcribe_long_recording
+from media.audio.decode import UndecodableAudioError, decode_audio_bytes, decoded_audio
+from media.audio.disk_reserve import MediaLimitError
+from media.audio.pipeline import (
+    get_whisper_pipeline,
+    run_inference,
+    transcribe_array,
+    whisper_device,
+    whisper_loadable,
+)
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
-from ..models import MultiModalInput, MultimodalResult
+from ..models import USER_ERROR_KEY, MultiModalInput, MultimodalResult
 from ..types import (
     CLOSE_COMMAND_WORDS,
     INTERACTION_COMMAND_WORDS,
@@ -237,10 +245,7 @@ class VoiceProcessor(BaseModalProcessor):
             )
 
         try:
-            result = await asyncio.wait_for(
-                self._process_audio(input_data),
-                timeout=self.processing_timeout,
-            )
+            result = await self._process_input(input_data)
             return self._threshold_checked_result(input_data, result, time.time() - start_time)
 
         except asyncio.TimeoutError:
@@ -251,9 +256,50 @@ class VoiceProcessor(BaseModalProcessor):
                 f"Voice processing exceeded the configured {self.processing_timeout}s timeout",
             )
 
+        except MediaLimitError as e:  # answered in its own words, not only logged
+            self.logger.error("Voice processing stopped: %s", e)
+            result = self._failure_result(input_data, time.time() - start_time, str(e))
+            result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": e.user_message}
+            return result
+
         except Exception as e:
             self.logger.error("Voice processing failed: %s", e)
             return self._failure_result(input_data, time.time() - start_time, str(e))
+
+    async def _process_input(self, input_data: MultiModalInput) -> Dict[str, Any]:
+        """A short clip runs under ``processing_timeout``; a longer recording takes as long as it needs (#23731).
+
+        An upload's bytes are a FILE (WAV/webm/ogg/...), so they are decoded first (#17778).
+        """
+        if not (isinstance(input_data.data, bytes) and input_data.data):
+            return await asyncio.wait_for(self._process_audio(input_data), timeout=self.processing_timeout)
+        try:
+            async with decoded_audio(input_data.data) as audio:
+                if isinstance(audio, str):
+                    return await self._process_recording(audio)
+                clip = dataclasses.replace(input_data, data=audio)
+                return await asyncio.wait_for(self._process_audio(clip), timeout=self.processing_timeout)
+        except UndecodableAudioError:
+            # Without the models no other format would help either, so that is what the user is told (#466).
+            self._validate_audio_models_available()
+            raise
+
+    async def _process_recording(self, wav_path: str) -> Dict[str, Any]:
+        """The transcript of a long recording on disk, piece by piece: no command, no embedding of the whole."""
+        try:
+            transcript, seconds = await transcribe_long_recording(wav_path, language="")
+        except asyncio.TimeoutError as exc:  # one piece, or the wait for the model: not processing_timeout
+            raise RuntimeError(f"Transcription of the recording stalled: {exc or 'the speech model'}") from exc
+        return {
+            "type": "voice_command",
+            "transcribed_text": transcript.text,
+            "wav2vec_transcription": "",
+            "command_type": "unknown",  # a recording is not a command, whatever words it holds
+            "confidence": 0.9 if transcript.text else 0.0,
+            "processing_device": whisper_device(),
+            "audio_duration_seconds": seconds,
+            "no_speech": transcript.no_speech_text(),
+        }
 
     def calculate_confidence(self, processing_data: Any) -> float:
         """Return the confidence the audio pipeline actually reported. Issue #13207.
@@ -344,14 +390,11 @@ class VoiceProcessor(BaseModalProcessor):
         self._validate_audio_models_available()
 
         try:
-            # Prepare audio data (Issue #315 - extracted method). #17778: an upload's
-            # bytes are a FILE (WAV/webm/ogg/...): decode it first, off the loop.
-            if isinstance(input_data.data, bytes):
-                input_data = dataclasses.replace(input_data, data=await decode_audio_bytes_async(input_data.data))
+            # Prepare audio data (Issue #315 - extracted method)
             audio_array, sampling_rate = self._prepare_audio_data(input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
-            transcribed_text = await asyncio.to_thread(self._transcribe_with_whisper, audio_array, sampling_rate)
+            transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
 
             # Issue #13104: Whisper answers silence with a confident phantom
             # phrase; drop it here so it never becomes a user turn downstream.

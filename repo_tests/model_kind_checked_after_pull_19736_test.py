@@ -38,7 +38,7 @@ _CAPS = {"embedder": ["embedding"], "chatty": ["completion", "tools"], "nocaps":
 
 
 def _tasks(rel: str) -> list[dict]:
-    """Every top-level item of every document (deploy-hybrid-docker.yml is multi-document)."""
+    """Every top-level item of every document."""
     docs = yaml.safe_load_all((repo_root() / rel).read_text(encoding="utf-8"))
     return [item for doc in docs if doc for item in doc]
 
@@ -245,8 +245,10 @@ def test_a_loop_reference_is_read_only_through_names_the_play_loads() -> None:
 
 def test_the_hybrid_play_reads_the_embedding_model_from_the_shared_list() -> None:
     playbook = repo_root() / _SITES[1]
-    names = [play_vars(p, playbook) for p in _tasks(_SITES[1]) if isinstance(p, dict) and "vars_files" in p]
-    assert names and names[0]["ollama_embedding_model"] in names[0]["ollama_models"]
+    (play,) = [p for p in _tasks(_SITES[1]) if "ollama_embedding_model" in str(p.get("tasks"))]
+    assert "../roles/agent_config/defaults/main.yml" in play["vars_files"]
+    names = play_vars(play, playbook)
+    assert names["ollama_embedding_model"] in names["ollama_models"]
 
 
 def test_the_task_runs_the_one_script() -> None:

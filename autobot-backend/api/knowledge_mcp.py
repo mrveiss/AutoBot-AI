@@ -28,6 +28,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
@@ -64,9 +65,8 @@ MANIFEST = MCPBridgeManifest(
 logger = get_logger(__name__)
 router = APIRouter(tags=["knowledge_mcp", "mcp", "langchain"])
 
-# Issue #13026: KnowledgeBase.__init__() takes no parameters (config is read
-# internally via SSOT config, same as dependencies.provide_knowledge_base()) --
-# the config_manager= kwarg raised TypeError on every call.
+# Issue #13026: KnowledgeBase.__init__() takes no parameters (config is read internally via SSOT config, same as
+# dependencies.provide_knowledge_base()) -- the config_manager= kwarg raised TypeError on every call.
 get_knowledge_base = lazy_singleton(KnowledgeBase)
 
 
@@ -567,7 +567,7 @@ async def mcp_summarize_knowledge_topic(
 
         # Search for relevant documents
         # Issue #13009: exclude quarantined research facts (#12622).
-        results = await kb.search(query=topic, top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
+        results = await kb.search(query=topic, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
         results = await filter_for_user_id(results, kb, scoped_reader(current_user))  # #16665 no bypass
 
         if not results:
@@ -626,7 +626,7 @@ async def mcp_vector_similarity_search(
     try:
         kb = get_knowledge_base()
         query = request.get("query")
-        top_k = request.get("top_k", 10)
+        top_k = request.get("top_k", QueryDefaults.DEFAULT_TOP_K)
         threshold = request.get("threshold", 0.7)
 
         # Use the vector store directly for similarity search

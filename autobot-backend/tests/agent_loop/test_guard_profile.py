@@ -182,3 +182,21 @@ class TestIdenticalCallDefault:
         monkeypatch.setenv("AUTOBOT_GUARD_MAX_IDENTICAL", "3")
 
         assert AgentLoopConfig.with_guard_profile().max_identical_tool_calls == 3
+
+
+@pytest.mark.parametrize(
+    ("env_var", "field"),
+    [
+        ("AUTOBOT_GUARD_REQUIRE_APPROVAL", "require_approval_for_sensitive"),
+        ("AUTOBOT_GUARD_VERIFIER", "pre_action_verifier_enabled"),
+        ("AUTOBOT_GUARD_STAGNATION_HALT", "halt_on_stagnation"),
+        ("AUTOBOT_GUARD_ABSTAIN", "abstain_on_low_confidence"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("", True), ("on", True), ("true", True), ("ture", True), ("off", False)]
+)
+def test_a_typo_never_switches_a_guard_off(monkeypatch, env_var, field, raw, expected):
+    """#17855: only an explicit falsy value turns a default-on guard off."""
+    monkeypatch.setenv(env_var, raw)
+    assert getattr(AgentLoopConfig.with_guard_profile(), field) is expected

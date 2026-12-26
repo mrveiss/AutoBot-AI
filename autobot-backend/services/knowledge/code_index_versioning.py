@@ -9,7 +9,7 @@ change". That thing is this extractor *and* the tree-sitter runtime and grammars
 grammar upgrade can change the parse of an unchanged file. ``cache_version`` therefore folds
 the hand-bumped ``EXTRACTOR_VERSION`` together with the installed versions of every package
 the indexer loads, read at runtime through ``importlib.metadata``. It is the single value
-stored under ``code_indexer._CACHE_VERSION_KEY`` — not a second key beside it.
+stored under ``code_index_cache.CACHE_VERSION_KEY`` — not a second key beside it.
 """
 
 import json

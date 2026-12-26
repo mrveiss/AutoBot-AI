@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import yaml
+from repo_tests._ci_shards import job_needs
 from repo_tests._gate_if import gate_always_runs
 from repo_tests._gate_verdict_driver import run_cancel_decision, run_verdict
 from repo_tests._github_expressions import evaluate, strip_expression_braces
@@ -30,11 +31,6 @@ def _jobs() -> dict:
     return _doc(_CI)["jobs"]
 
 
-def _needs(job: dict) -> list[str]:
-    needs = job.get("needs", [])
-    return [needs] if isinstance(needs, str) else needs
-
-
 def _steps_using(job: dict, action: str) -> list[dict]:
     return [s for s in job.get("steps", []) if action in s.get("uses", "")]
 
@@ -49,13 +45,13 @@ def _gates() -> dict:
 
 def _staged(jobs: dict, name: str) -> bool:
     """True when `name` needs the short check, or needs only jobs that are themselves staged."""
-    needs = set(_needs(jobs[name])) - {"changes"}
+    needs = set(job_needs(jobs[name])) - {"changes"}
     return "short-check" in needs or (bool(needs) and all(_staged(jobs, n) for n in needs))
 
 
 def test_every_job_that_starts_from_detection_waits_for_the_short_check() -> None:
     jobs = _jobs()
-    direct = {n: j for n, j in jobs.items() if "changes" in _needs(j) and n not in _NOT_STAGED}
+    direct = {n: j for n, j in jobs.items() if "changes" in job_needs(j) and n not in _NOT_STAGED}
     work = {n: j for n, j in direct.items() if not _steps_using(j, "gate-verdict") and n != "notify"}
     assert len(work) >= 14, sorted(work)
     # python-shard waits through provision-packages: a failed need skips it, so it is staged by closure.
@@ -83,8 +79,8 @@ def _skips_when_short_check_fails(jobs: dict, name: str) -> bool:
     condition = str(job.get("if", ""))
     if any(fn in condition for fn in _STATUS_FUNCTIONS):
         return False
-    return "short-check" in _needs(job) or any(
-        _skips_when_short_check_fails(jobs, n) for n in _needs(job) if n != "changes"
+    return "short-check" in job_needs(job) or any(
+        _skips_when_short_check_fails(jobs, n) for n in job_needs(job) if n != "changes"
     )
 
 
@@ -97,7 +93,7 @@ def _needs_context(job: dict, short_check: str, work: str, affected: bool) -> di
     facts = {"is_pr": "true", "draft": "false", "admitted": "true"}
     needs = {"changes": {"result": "success", "outputs": {**dict.fromkeys(refs, flag), **facts}}}
     needs["short-check"] = {"result": short_check}
-    for name in set(_needs(job)) - {"changes", "short-check"}:
+    for name in set(job_needs(job)) - {"changes", "short-check"}:
         ok = {"ok": "true", "slm_ok": "true"} if work == "success" else {}
         needs[name] = {"result": work, "outputs": ok}
     return {"needs": needs, "github": {"event_name": "workflow_dispatch"}}
@@ -125,7 +121,7 @@ def _verdict(job: dict, short_check: str, work: str, affected: bool = True) -> t
 def test_the_work_behind_each_gate_is_skipped_when_the_short_check_fails() -> None:
     jobs = _jobs()
     for name, job in _gates().items():
-        work = [n for n in _needs(job) if n not in ("changes", "short-check")]
+        work = [n for n in job_needs(job) if n not in ("changes", "short-check")]
         assert work and all(_skips_when_short_check_fails(jobs, n) for n in work), name
     always = {**jobs, "run-code-quality": {**jobs["run-code-quality"], "if": "${{ always() }}"}}
     assert not _skips_when_short_check_fails(always, "run-code-quality"), "control: a status function runs it anyway"
@@ -147,7 +143,7 @@ def test_a_failed_short_check_fails_every_gate_that_applies_never_skips_or_passe
     gates = _gates()
     assert len(gates) == 8, sorted(gates)
     for name, job in gates.items():
-        assert gate_always_runs(job["if"]) and "short-check" in _needs(job), name
+        assert gate_always_runs(job["if"]) and "short-check" in job_needs(job), name
         rc, out = _verdict(job, short_check="failure", work="skipped")
         assert rc == 1 and "upstream failed" in out, (name, out)
         rc, out = _verdict(job, short_check="success", work="success")
@@ -220,7 +216,7 @@ def test_control_a_gate_whose_cancel_results_omit_the_short_check_is_detected() 
 
 def test_the_short_check_itself_always_starts() -> None:
     job = _jobs()["short-check"]
-    assert "if" not in job and _needs(job) == ["changes"]
+    assert "if" not in job and job_needs(job) == ["changes"]
 
 
 def test_the_listed_guards_exist() -> None:

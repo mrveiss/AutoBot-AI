@@ -100,6 +100,13 @@ def test_overriding_get_nested_overrides_only_the_chat_keys():
     assert get(None, "misc.chats_directory", "dflt") == "dflt"
 
 
+def test_overriding_get_nested_takes_the_keys_as_a_sequence():
+    """``ConfigManager.get_nested`` does since #23759; a chat path asked for that way is isolated too."""
+    get = dti._overriding_get_nested(lambda self, path, default=None: (path, default), {"chats_directory": "c"})
+    assert get(None, ("data", "chats_directory")) == "c"
+    assert get(None, ("environments", "eu.staging"), 1) == (("environments", "eu.staging"), 1)
+
+
 def test_runtime_data_dir_returns_default_unless_redirected(monkeypatch, tmp_path):
     from autobot_shared import runtime_data_paths as rdp
 

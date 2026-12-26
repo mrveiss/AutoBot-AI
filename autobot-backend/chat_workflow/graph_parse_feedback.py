@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping
 
 import chat_workflow.limits as limits
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step
+from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, lacks_answer, parse_failure_step
 
 #: ``ChatState`` keys this module owns; reset at the start of a turn.
 INITIAL_PARSE_STATE: Dict[str, Any] = {"parse_retries": 0, "parse_retry_pending": False}
@@ -36,15 +36,25 @@ def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Di
     }
 
 
-def apply_parse_feedback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None) -> Dict[str, Any]:
-    """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent."""
+def apply_parse_feedback(
+    state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None, *, answered: bool = True
+) -> Dict[str, Any]:
+    """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent.
+
+    The only place a graph generation adds the fallback: the plan pass it follows emits none (#23296).
+
+    *answered* is False when the pass got no response at all (a budget refusal, a provider error): the real error is
+    already shown, so nothing is added, as on the manager path.
+    """
     iteration = update.get("iteration_count", 0)
-    step = (
-        None
-        if update.get("tool_calls") or update.get("error")
-        else parse_failure_step(update.get("llm_response", ""), iteration)
-    )
+    response = update.get("llm_response", "")
+    # A deferred plan-first reply is left alone: its plan is shown and stored as generated (#716).
+    settled = bool(update.get("tool_calls") or update.get("error")) or is_deferred_plan(response, iteration)
+    settled = settled or not answered
+    step = None if settled else parse_failure_step(response, iteration)
     if step is None:
+        if not settled and lacks_answer(response, iteration):
+            return _fallback(state, update, stream_cb)  # #23296: no answer to show, whatever the evaluator says
         return {**update, "parse_retry_pending": False}
     retries = state.get("parse_retries", 0)
     if retries >= limits.INVALID_CALL_LIMIT or iteration >= limits.MAX_CONTINUATION_ITERATIONS:

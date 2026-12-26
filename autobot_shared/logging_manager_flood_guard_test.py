@@ -12,6 +12,9 @@ moment the guard works.
 
 import logging
 
+import pytest
+
+from autobot_shared.log_flood import _FLOOD_THRESHOLD, get_flood_filter
 from autobot_shared.logging_manager import LogFloodSuppressionFilter
 
 
@@ -154,3 +157,32 @@ def test_the_same_records_without_the_exemption_are_still_collapsed():
     )
 
     assert emitted == 1
+
+
+def test_reset_forgets_the_counts_and_the_suppressed_total():
+    flt = LogFloodSuppressionFilter(threshold=1, window_seconds=3600)
+    assert [flt.filter(_record()) for _ in range(3)] == [True, False, False]
+
+    flt.reset()
+    after = _record()
+    assert flt.filter(after)
+    assert not hasattr(after, "flood_suppressed")
+    assert not flt.filter(_record()), "the threshold applies again"
+
+
+# Not through ``get_logger``: autobot-backend's conftest replaces it with a plain ``logging.getLogger`` for the session.
+_GUARDED = logging.getLogger("autobot.test.flood_between_tests")
+
+
+@pytest.mark.parametrize("run", ["first", "second"])
+def test_every_test_starts_with_an_empty_count(run, caplog):
+    """Both runs exhaust one call site of the process-wide guard; the later one captures nothing without the reset."""
+    guard = get_flood_filter()
+    assert guard is not None, "the suite runs with the guard on"
+    _GUARDED.addFilter(guard)  # adding it again changes nothing
+
+    with caplog.at_level(logging.WARNING, logger=_GUARDED.name):
+        for _ in range(_FLOOD_THRESHOLD + 1):
+            _GUARDED.warning("the dependency is down")
+
+    assert len([r for r in caplog.records if r.name == _GUARDED.name]) == _FLOOD_THRESHOLD

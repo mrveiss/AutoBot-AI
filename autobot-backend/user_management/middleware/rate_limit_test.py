@@ -47,8 +47,9 @@ async def test_check_rate_limit_allows_under_threshold(mock_redis):
 
 
 @pytest.mark.asyncio
-async def test_check_rate_limit_blocks_exceeded(mock_redis):
-    """Rate limiter blocks when threshold exceeded."""
+@pytest.mark.parametrize(("seconds", "minutes"), [(1620, 27), (1561, 27), (59, 1), (-1, 1)])
+async def test_check_rate_limit_blocks_exceeded(mock_redis, seconds, minutes):
+    """Rate limiter blocks when threshold exceeded; the wait is rounded up, never "0 minutes" (#23797)."""
     from user_management.middleware.rate_limit import (
         RateLimitExceeded,
         TargetedPasswordChangeRateLimiter,
@@ -56,7 +57,7 @@ async def test_check_rate_limit_blocks_exceeded(mock_redis):
 
     user_id = uuid.uuid4()
     mock_redis.get = AsyncMock(return_value="3")  # At max
-    mock_redis.ttl = AsyncMock(return_value=1620)  # 27 minutes
+    mock_redis.ttl = AsyncMock(return_value=seconds)
 
     with patch(
         "user_management.middleware.rate_limit.get_async_redis_client",
@@ -67,7 +68,7 @@ async def test_check_rate_limit_blocks_exceeded(mock_redis):
         with pytest.raises(RateLimitExceeded) as exc_info:
             await limiter.check_rate_limit(user_id)
 
-        assert "27 minutes" in str(exc_info.value)
+        assert exc_info.value.wait_minutes == minutes
 
 
 @pytest.mark.asyncio

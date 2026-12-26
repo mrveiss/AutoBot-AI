@@ -60,5 +60,7 @@ DEFERRED_CALLERS: frozenset[tuple[str, str, str]] = frozenset(
     {
         # Owned by #20513 itself (its second PR, with /index/cancel in DEFERRED_TO_PR2).
         ("autobot-frontend/src/composables/analytics/useIndexingJob.ts", "index", "_sendIndexRequest("),
+        # Inline-code mode of POST /analyze: the body carries the code itself, so there is no source (#23164).
+        ("autobot-frontend/src/composables/useCodeIntelligence.ts", "code-intelligence/analyze", "/analyze`, request)"),
     }
 )

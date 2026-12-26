@@ -13,11 +13,22 @@ already uses (``knowledge.connectors.credential_store.refresh_lease``, #13627,
 a ``LeaderLease`` on the canonical Redis client). After acquiring, the stored
 token is re-read: when another caller already refreshed, its token is used and
 no POST is made. A worker that loses the lease waits for the holder's write.
+The lease is not renewed: it lapses at its TTL, and a refresh that runs longer
+is no longer serialised across workers. The local lock is per event loop (an
+``asyncio.Lock`` cannot be shared); across loops only the lease serialises.
+
+**Cancellation (#23778).** Once ``refresh`` starts, it and the record of its
+failure run to their end even if the caller is cancelled: a rotated pair that is
+not saved cannot be asked for again. The lock and the caller's session are held
+until then, and the lease is not released before (it can still lapse, see above). The token POST has its own time limit
+(``oauth_flow._TOKEN_REQUEST_TIMEOUT``).
 
 **Backoff.** A (provider, subject) whose refresh failed is skipped for
 ``UNUSABLE_TTL_SECONDS`` (env ``AUTOBOT_LLM_OAUTH_UNUSABLE_TTL_SECONDS``,
 floored at 60 s), so a failing provider is not re-POSTed on every call.
-Resolution moves straight to the next source while it is cached. The cache is
+Resolution moves straight to the next source while it is cached. The failure is
+recorded before the lock is released, and a caller that was queued on the lock
+checks again, so it does not send the same token. The cache is
 per process; ``invalid_grant`` is also recorded on the stored token itself
 (``NEEDS_REAUTH_KEY``), which every worker and /status read.
 """
@@ -27,26 +38,34 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Awaitable, Callable, Optional
+from weakref import WeakValueDictionary
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
-from .provider_token_response import ProviderAuthError
+from .provider_token_response import ProviderAuthError, TokenRevokedError
 
 logger = get_logger(__name__)
 
 UNUSABLE_TTL_SECONDS = env_int_clamped("AUTOBOT_LLM_OAUTH_UNUSABLE_TTL_SECONDS", 300, min_v=60)
 
 _unusable_until: dict[tuple[str, str], float] = {}
-_local_locks: dict[tuple[str, str], asyncio.Lock] = {}
+# Keyed by the running loop, and held only by its users, so a closed loop is not kept alive.
+_local_locks: WeakValueDictionary[tuple[asyncio.AbstractEventLoop, str, str], asyncio.Lock] = WeakValueDictionary()
 
 
 class RefreshWaitTimeout(ProviderAuthError):
     """Another worker's refresh did not land in time. Not a refresh failure: no backoff."""
 
 
+class RefreshNotSent(ProviderAuthError):
+    """The stored token could not be read, so no request was sent. Not a refresh failure: no backoff."""
+
+
 ReadFresh = Callable[[], Awaitable[Optional[str]]]
 Refresh = Callable[[], Awaitable[str]]
+OnRevoked = Callable[[], Awaitable[None]]
 
 
 def is_backed_off(provider_name: str, subject: str) -> bool:
@@ -117,21 +136,48 @@ async def _under_lease(provider_name: str, subject: str, read_fresh: ReadFresh, 
     return await read_fresh() or await refresh()
 
 
-async def single_flight_refresh(provider_name: str, subject: str, read_fresh: ReadFresh, refresh: Refresh) -> str:
+async def _refresh_and_record(provider_name: str, subject: str, refresh: Refresh, on_revoked: OnRevoked) -> str:
+    """Run *refresh* and record how it failed, while the lock and the lease are still held."""
+    try:
+        return await refresh()
+    except RefreshNotSent:
+        raise
+    except TokenRevokedError:
+        mark_unusable(provider_name, subject)
+        await on_revoked()  # flag the stored token before the lease lets another worker read it
+        raise
+    except Exception:  # a timeout or a failed save too: the token may already be used up
+        mark_unusable(provider_name, subject)
+        raise
+
+
+async def single_flight_refresh(
+    provider_name: str, subject: str, read_fresh: ReadFresh, refresh: Refresh, on_revoked: OnRevoked
+) -> Optional[str]:
     """Return a fresh token for (provider, subject), refreshing at most once across callers.
 
     *read_fresh* re-reads the stored token and returns it only if it needs no
-    refresh; *refresh* refreshes, persists and commits (it runs under the lease).
+    refresh; *refresh* refreshes, persists and commits (it runs under the lease);
+    *on_revoked* records that the provider rejected the token. None means a
+    refresh failed while this caller was queued: try the next source.
     """
-    lock = _local_locks.setdefault((provider_name, subject), asyncio.Lock())
+
+    async def send() -> str:
+        attempt = _refresh_and_record(provider_name, subject, refresh, on_revoked)
+        return await finish_through_cancel(attempt, name=f"{provider_name} token refresh")
+
+    lock = _local_locks.setdefault((asyncio.get_running_loop(), provider_name, subject), asyncio.Lock())
     async with lock:
         token = await read_fresh()  # a coroutine in this worker may have refreshed while we queued
         if token:
             return token
-        return await _under_lease(provider_name, subject, read_fresh, refresh)
+        if is_backed_off(provider_name, subject):  # or have failed: do not send the same token again
+            return None
+        return await _under_lease(provider_name, subject, read_fresh, send)
 
 
 __all__ = [
+    "RefreshNotSent",
     "RefreshWaitTimeout",
     "UNUSABLE_TTL_SECONDS",
     "is_backed_off",

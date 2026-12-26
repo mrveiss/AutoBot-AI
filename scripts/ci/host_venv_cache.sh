@@ -16,10 +16,15 @@
 # Layout under $CI_HOST_CACHE_ROOT/venvs/KIND: KEY is a symlink to KEY.d-<build id>, the venv itself.
 # A venv records absolute paths (console-script shebangs), so it is built at its final path and never
 # moved; publishing renames a new symlink onto KEY, so a reader sees either no venv or a sealed one,
-# never a partial build. Concurrent builders of one key are tolerated: the first to publish wins under
-# the per-KIND lock, and the loser keeps its own copy for its job, removed later as unpublished.
+# never a partial build. Build lock (#23660): a miss by a job that will publish (CI_HOST_CACHE_PUBLISH=true) holds
+# KEY.build.lock until publish, and other misses on KEY wait for it, at most CI_HOST_CACHE_BUILD_WAIT_S, so publishing
+# jobs build a key once per host. A job that will not publish and finds no build running builds unlocked; so does one
+# that waited that long. repo_tests/ci_venv_cache_trust_boundary_test.py lists the pool callers that do not publish.
+# The first to publish wins under the per-KIND lock; a loser keeps its own copy for its job, removed as unpublished.
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
+# A build no key points at is removed at that same age, by a publish and by every lookup (#23938): a kind that
+# never publishes has no other moment for it, and a killed job cannot clean up after itself.
 #
 # Isolation (#22910): only trusted runs reach the host (push to main, merge_group, same-repo dispatch); forks and
 # pull_request code never do. The seal defends against ACCIDENTAL mutation and corruption, not a malicious same-repo
@@ -27,7 +32,7 @@
 # compares in one find, and a full content record (sha256 per file, link targets) kept as the audit trail. A venv whose
 # metadata no longer matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped.
 # A same-size, same-mtime content edit by a same-uid trusted job is not caught at lookup, by design.
-# The setup action publishes only when its caller passes trusted=true (its ci.yml route entry, #23081): a
+# The setup action publishes only when its caller passes trusted=true (a ci.yml `changes` verdict, #23081): a
 # push to main, a merge_group run or a same-repo workflow_dispatch of a pull request branch; never a pull_request
 # event, never a fork (#22944). The key also hashes this script and the setup action, so a branch that changes how a
 # venv is built seals it under its own key, not the one main restores.
@@ -42,6 +47,8 @@ readonly CACHE_ROOT
 readonly KEEP="${CI_HOST_CACHE_KEEP:-3}"
 readonly MIN_AGE_S="${CI_HOST_CACHE_MIN_AGE_S:-21600}"
 readonly LOCK_WAIT_S="${CI_HOST_CACHE_LOCK_WAIT_S:-600}"
+readonly BUILD_WAIT_S="${CI_HOST_CACHE_BUILD_WAIT_S:-600}"
+readonly BUILD_HOLD_S="${CI_HOST_CACHE_BUILD_HOLD_S:-1800}"
 readonly DIGEST_FILE=.autobot-tree.sha256
 readonly CONTENT_FILE=.autobot-content.sha256
 
@@ -98,11 +105,14 @@ locked() {
 }
 
 # drop_link LINK TARGET: under the lock, remove LINK only if it still names TARGET; a concurrent job may have
-# re-published the key since this one read it, and that fresh venv must stay.
+# re-published the key since this one read it, and that fresh venv must stay. The build's age starts again here,
+# because a job may still be running on it (#23938).
 drop_link() {
   local link=$1 target=$2
-  [ "$(link_target "$link" 2>/dev/null || true)" = "$target" ] && rm -f "$link"
-  return 0
+  if [ "$(link_target "$link" 2>/dev/null || true)" = "$target" ]; then
+    if [ -d "$target" ]; then touch "$target"; fi
+    rm -f "$link"
+  fi
 }
 
 # sealed_target LINK: print the venv LINK points at when it is complete and unchanged since sealing; an invalid
@@ -143,22 +153,68 @@ tool_dir() {
   if [ -x "$dir/$1" ]; then emit hit true; else emit hit false; fi
 }
 
-lookup() {
-  local kind=$1 key=$2 dir target
-  dir="$CACHE_ROOT/venvs/$kind"
-  mkdir -p "$dir"
-  pip_cache
-  if target=$(sealed_target "$dir/$key"); then
-    touch "$dir/$key.used"
-    echo "venv cache: hit (host) key=$key build=$(basename "$target") -- 0 bytes downloaded"
-    emit hit true
-    emit venv "$target"
-    return 0
-  fi
-  target="$dir/$key.d-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$$-$RANDOM"
-  echo "venv cache: miss (host) key=$key -- building $(basename "$target"); pip reuses the host download cache"
+# build_marker BUILD: the file that keeps BUILD's key lock held; in the job's own temp directory.
+build_marker() { printf '%s/%s.building' "${RUNNER_TEMP:-$(dirname "$1")}" "$(basename "$1")"; }
+hold_while_marked() { while [ -e "$1" ] && [ "$SECONDS" -lt "$2" ]; do sleep 1 8>&-; done; }
+
+# build_turn LOCK: take a key's build lock on fd 8, waiting while another job on this host builds that key.
+# Returns 1 when BUILD_WAIT_S passes first; the job then builds its own copy.
+build_turn() {
+  exec 8>"$1"
+  flock -n 8 && return 0
+  echo "venv cache: another job on this host is building this key; waiting up to ${BUILD_WAIT_S}s"
+  flock -w "$BUILD_WAIT_S" 8 && return 0
+  echo "::warning title=host venv build lock::waited ${BUILD_WAIT_S}s; this job builds its own copy (#23660)" >&2
+  return 1
+}
+
+# hold_build_lock BUILD: the lock must outlive this step, so a background process keeps fd 8 open until
+# publish removes the marker or BUILD_HOLD_S passes. The kernel releases it if that process dies, which is
+# what happens when the runner ends a job and its leftover processes. The marker holds the process id.
+hold_build_lock() {
+  local marker
+  marker=$(build_marker "$1")
+  : > "$marker"
+  hold_while_marked "$marker" $((SECONDS + BUILD_HOLD_S)) </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$marker"
+}
+
+hit() {
+  local dir=$1 key=$2 target=$3
+  touch "$dir/$key.used"
+  echo "venv cache: hit (host) key=$key build=$(basename "$target") -- 0 bytes downloaded"
+  emit hit true
+  emit venv "$target"
+}
+
+# miss DIR KEY LOCKED: name a fresh build path; keep the key's lock when this job will publish it.
+miss() {
+  local target="$1/$2.d-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$$-$RANDOM"
+  echo "venv cache: miss (host) key=$2 -- building $(basename "$target"); pip reuses the host download cache"
+  if [ "$3" = true ] && [ "${CI_HOST_CACHE_PUBLISH:-false}" = true ]; then hold_build_lock "$target"; fi
   emit hit false
   emit venv "$target"
+}
+
+lookup() {
+  local kind=$1 key=$2 dir target got_lock=false
+  dir="$CACHE_ROOT/venvs/$kind"
+  mkdir -p "$dir"
+  sweep_unpublished "$dir"  # first: on a full disk the writes below would end the job before it freed anything
+  pip_cache
+  if target=$(sealed_target "$dir/$key"); then
+    hit "$dir" "$key" "$target"
+    return 0
+  fi
+  if build_turn "$dir/$key.build.lock"; then
+    got_lock=true
+    # Published while this job waited for the lock.
+    if target=$(sealed_target "$dir/$key"); then
+      hit "$dir" "$key" "$target"
+      return 0
+    fi
+  fi
+  miss "$dir" "$key" "$got_lock"
 }
 
 # link_in DIR KEY VENV: make KEY point at VENV unless a concurrent job already published KEY.
@@ -204,9 +260,21 @@ drop_unpublished() {
     [ -d "$build" ] || continue
     grep -qxF "$build" <<<"$live" && continue
     [ "$(age_s "$build")" -ge "$MIN_AGE_S" ] || continue
-    remove_tree "$build"
-    echo "venv cache: removed unpublished build $(basename "$build")"
+    if remove_tree "$build"; then
+      echo "venv cache: removed unpublished build $(basename "$build")"
+    else
+      echo "::warning title=host venv clean-up::could not remove $(basename "$build") (#23938)" >&2
+    fi
   done
+}
+
+# sweep_unpublished DIR: drop_unpublished for a lookup. When another job holds DIR's lock this one does not wait: the
+# next lookup or publish removes what is left.
+sweep_unpublished() {
+  (
+    flock -n 9 || exit 0
+    drop_unpublished "$1"
+  ) 9>"$1/.lock"
 }
 
 publish() {
@@ -218,6 +286,7 @@ publish() {
   fi
   seal "$venv"
   locked "$dir" link_in "$dir" "$key" "$venv"
+  rm -f "$(build_marker "$venv")"  # releases the key's build lock to the jobs waiting on it
 }
 
 valid() { [[ $1 =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid name: $1" >&2; exit 2; }; }

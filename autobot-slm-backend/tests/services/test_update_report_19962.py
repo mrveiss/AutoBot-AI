@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from autobot_shared.fake_credentials import pem_marker
+
 
 def _load_report():
     """Load both modules for real, past the conftest's session-global services stub."""
@@ -93,8 +95,8 @@ def test_a_clean_run_names_no_failure_and_a_missing_log_says_so(tmp_path):
     assert report["log_present"] is False and report["failed_task"] is None
 
 
-_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
-_PEM_END = "-----END " + "PRIVATE KEY-----"
+_PEM_BEGIN = pem_marker()
+_PEM_END = pem_marker("END")
 
 
 def test_the_shapes_a_raw_error_can_carry_do_not_leave():
@@ -125,3 +127,94 @@ def test_a_task_name_or_stage_carrying_a_secret_is_redacted(tmp_path):
         encoding="utf-8",
     )
     assert _SECRET not in json.dumps(build_update_report(log, None, []))
+
+
+def test_a_warning_that_did_not_fail_the_update_is_listed(tmp_path):
+    log = tmp_path / "update.log"
+    log.write_text(
+        "SELF-UPDATE RUN STARTED 2026-10-30T08:50:00+00:00\n"
+        "TASK [[PLAY 2] Backend | Warn that the media libraries are missing (#23661)] ****\n"
+        'ok: [node] => {\n    "msg": "WARNING: optional media libraries were not installed on node"\n}\n',
+        encoding="utf-8",
+    )
+    report = build_update_report(log, None, [])
+    assert report["warnings"] == ["WARNING: optional media libraries were not installed on node"]
+    assert report["failed_task"] is None
+
+
+def _run_with_media_fatal(recap: str, later: str = "") -> str:
+    return (
+        "TASK [Backend | Install media libraries (#23661)] ****\n"
+        'fatal: [node]: FAILED! => {"msg": "Timed out after 600 second(s)."}\n'
+        f"{later}PLAY RECAP ****\n{recap}\n"
+    )
+
+
+def test_a_failure_that_a_rescue_handled_is_not_the_failed_task():
+    handled = "node : ok=9 changed=1 unreachable=0 failed=0 skipped=2 rescued=1 ignored=0"
+    assert first_failure(_run_with_media_fatal(handled)) is None
+    other = 'TASK [Real failure] ****\nfatal: [db]: FAILED! => {"msg": "x"}\n'
+    recap = f"db : ok=1 changed=0 unreachable=0 failed=1 skipped=0 rescued=0 ignored=0\n{handled}"
+    assert first_failure(_run_with_media_fatal(recap, other))["task"] == "Real failure"
+
+
+def _task(name: str, *lines: str) -> str:
+    return "\n".join((f"TASK [{name}] ****", *lines)) + "\n"
+
+
+_NODE_FATAL = 'fatal: [node]: FAILED! => {"msg": "x"}'
+
+
+def _recap(failed: int, rescued: int = 0, ignored: int = 0) -> str:
+    return (
+        "PLAY RECAP ****\n"
+        f"node : ok=9 changed=1 unreachable=0 failed={failed} skipped=2 rescued={rescued} ignored={ignored}\n"
+    )
+
+
+def test_an_ignored_failure_is_not_named_when_the_same_host_fails_later():
+    log = _task("mark synced", _NODE_FATAL, "...ignoring") + _task("verify", _NODE_FATAL)
+    assert first_failure(log + _recap(failed=1, ignored=1))["task"] == "verify"
+    assert first_failure(log)["task"] == "verify", "also while the run has no recap yet"
+
+
+def test_a_rescued_failure_is_not_named_when_the_same_host_fails_later():
+    log = _task("media", _NODE_FATAL) + _task("warn", "ok: [node]") + _task("verify", _NODE_FATAL)
+    assert first_failure(log + _recap(failed=1, rescued=1))["task"] == "verify"
+
+
+def test_the_items_of_a_loop_are_one_failed_task():
+    items = [f'failed: [node] (item={item}) => {{"msg": "x"}}' for item in ("a", "b (c)")]
+    rescued = _task("rescued loop", *items) + _task("verify", _NODE_FATAL)
+    assert first_failure(rescued + _recap(failed=1, rescued=1))["task"] == "verify"
+    ignored = _task("ignored loop", items[0], "ok: [node] => (item=d)", items[1], "...ignoring")
+    assert first_failure(ignored + _recap(failed=0, ignored=1)) is None
+    assert first_failure(_task("loop", *items) + _recap(failed=1))["task"] == "loop"
+
+
+def test_a_failed_assert_prints_its_record_over_several_lines():
+    record = ' => {\n    "assertion": "item == 1",\n    "changed": false,\n    "msg": "not \\"ready\\"\\nnext"\n}'
+    single, item = f"fatal: [node]: FAILED!{record}", f"failed: [node] (item=2){record}"
+    assert first_failure(_task("check", single)) == {"task": "check", "error": 'not "ready"\nnext'}
+    assert first_failure(_task("loop", item) + _recap(failed=1)) == {"task": "loop", "error": 'not "ready"\nnext'}
+    ignored = _task("ignored", single, "...ignoring") + _task("ignored loop", item, "...ignoring")
+    assert first_failure(ignored) is None, "also while the run has no recap yet"
+    assert first_failure(ignored + _task("verify", _NODE_FATAL))["task"] == "verify"
+
+
+def test_the_failure_of_an_earlier_run_in_the_log_is_counted_by_its_own_recap():
+    earlier = _task("first run", _NODE_FATAL) + _recap(failed=1)
+    later = _task("handled", _NODE_FATAL) + _recap(failed=0, rescued=1)
+    assert first_failure(earlier + later)["task"] == "first run"
+    assert first_failure(later + earlier)["task"] == "first run"
+
+
+def test_a_failure_is_named_while_its_run_has_no_recap_yet():
+    log = _run_with_media_fatal("").split("PLAY RECAP")[0]
+    assert first_failure(log)["task"] == "Backend | Install media libraries (#23661)"
+
+
+def test_a_warning_is_shown_without_its_json_escapes(tmp_path):
+    log = tmp_path / "update.log"
+    log.write_text('ok: [node] => {\n    "msg": "WARNING: pip said \\"no\\"\\nretry"\n}\n', encoding="utf-8")
+    assert build_update_report(log, None, [])["warnings"] == ['WARNING: pip said "no"\nretry']

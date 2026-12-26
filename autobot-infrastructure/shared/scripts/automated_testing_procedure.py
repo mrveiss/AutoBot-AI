@@ -224,7 +224,7 @@ class AutomatedTestingSuite:
             connection_count = 0
             for db_file in db_files:
                 if os.path.exists(db_file):
-                    conn = sqlite3.connect(db_file)
+                    conn = sqlite3.connect(db_file)  # sqlite-defaults: connectivity probe, must not change the file
                     conn.execute("SELECT 1")
                     conn.close()
                     connection_count += 1

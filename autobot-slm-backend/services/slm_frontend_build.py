@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import AsyncIterator
 
 from autobot_shared.env_utils import env_float, env_int_clamped
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 from services.deploy_artifacts import SLM_FRONTEND_BUILD_PREFIX as _BUILD_PREFIX
 from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
@@ -408,7 +408,7 @@ async def _chown_slm_frontend(frontend_dir: str) -> None:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_SECONDS)
+    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_SECONDS)
 
 
 async def _run_npm(argv: list[str], frontend_dir: str, timeout: float) -> tuple[int | None, str]:

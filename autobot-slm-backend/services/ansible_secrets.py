@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 #
 # "hf_token"               -> tts_hf_token  (HuggingFace token for TTS worker)
 # "prometheus_scrape_token" -> prometheus_scrape_token (#16375)
+# "alertmanager_webhook_secret" -> alertmanager_webhook_secret (#23809)
 # "autobot_internal_api_key" -> autobot_internal_api_key
 #     Internal API key shared between SLM backend and main backend (#1779,
 #     #3512).  Stored via the SLM secrets UI; injected as an Ansible extra_var
@@ -44,6 +45,8 @@ _SECRET_TO_ANSIBLE_VAR: dict[str, str] = {
     # rendered into backend.env (verifier) and the monitoring role's
     # bearer_token_file (presenter), so both sides carry one value.
     "prometheus_scrape_token": "prometheus_scrape_token",  # nosec B105  # key names, not a credential
+    # #23809: the same shape for Alertmanager: backend.env (verifier) and its credentials_file (presenter).
+    "alertmanager_webhook_secret": "alertmanager_webhook_secret",  # nosec B105  # pragma: allowlist secret -- key names
 }
 
 # Maps a managed secret key to the role name(s) that can receive it via the

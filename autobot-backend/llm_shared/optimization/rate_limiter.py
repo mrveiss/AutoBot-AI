@@ -23,7 +23,7 @@ from typing import Any, Callable, Coroutine, Dict, TypeVar
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.retry_mechanism import RetryStrategy
-from autobot_shared.ssot_constants import model_config
+from autobot_shared.ssot_constants import RetryConfig, model_config
 
 logger = get_logger(__name__)
 
@@ -338,7 +338,7 @@ class RateLimitHandler:
 # Convenience decorator for rate-limited functions
 def with_rate_limit_retry(
     provider: str = "default",
-    max_retries: int = 3,
+    max_retries: int = RetryConfig.DEFAULT_RETRIES,
     handler: RateLimitHandler = None,
 ):
     """

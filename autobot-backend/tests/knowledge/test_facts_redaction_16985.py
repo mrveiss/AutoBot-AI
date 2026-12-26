@@ -18,10 +18,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import knowledge.facts as facts_module
+from autobot_shared.fake_credentials import openai_api_key
 from testkit.fake_async_session import FakeAsyncSession
 from tests.helpers.fake_kb import FactsFakeKB
 
-_SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+_SECRET = openai_api_key()
 
 
 def _passthrough(f, *args, **kwargs):
@@ -236,8 +237,8 @@ async def test_two_different_secrets_do_not_collide_as_duplicates():
     kb.redis_client.set = lambda key, value: store.__setitem__(key, value)
     kb.redis_client.hset = lambda key, mapping: store.__setitem__(key, mapping)
 
-    secret_a = "sk-" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    secret_b = "sk-" + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    secret_a = openai_api_key(body="a" * 32)
+    secret_b = openai_api_key(body="b" * 32)
 
     with (
         patch("knowledge.fact_store.persist_fact", new=AsyncMock()),
@@ -275,8 +276,8 @@ async def test_two_different_secrets_get_different_durable_content_hashes():
         return session
 
     kb = FactsFakeKB()
-    secret_a = "sk-" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    secret_b = "sk-" + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    secret_a = openai_api_key(body="a" * 32)
+    secret_b = openai_api_key(body="b" * 32)
 
     with (
         patch.object(fact_store_module, "get_async_session_factory", return_value=_factory),

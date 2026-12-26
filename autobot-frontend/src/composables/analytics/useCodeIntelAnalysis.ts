@@ -19,6 +19,7 @@ import { ref, computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
 import { createLogger } from '@/utils/debugUtils'
+import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 import type {
   SecurityFinding,
   PerformanceFinding,
@@ -46,17 +47,15 @@ const logger = createLogger('useCodeIntelAnalysis')
 export function useCodeIntelAnalysis(
   deps: UseCodeIntelAnalysisDeps,
 ) {
-  const { rootPath, t, notify, withSourceId } = deps
+  const { t, notify, withSourceId } = deps
 
   // --- useCodeIntelligence composable (stays in facade) ---
 
   const {
-    isLoading: codeIntelLoading,
+    isLoading: composableLoading,
     suggestions: codeIntelSuggestions,
     healthScore: codeIntelHealthScore,
     qualityScore: codeIntelQualityScore,
-    analyzeCode: codeIntelAnalyzeCode,
-    getSuggestions: codeIntelGetSuggestions,
     getHealthScore: codeIntelGetHealthScore,
     getQualityScore: codeIntelGetQualityScore,
     scanFile: codeIntelScanFile,
@@ -64,15 +63,14 @@ export function useCodeIntelAnalysis(
   // #5365: codeIntel{Security,Performance,Redis}Findings are declared
   // as computed adapters further down, after `scores` is constructed.
   const codeIntelFindingsLoading = ref(false)
+  // The findings run has its own flag: the panel's button stays busy, and ignores repeats, until it ends.
+  const analysisRunning = ref(false)
+  const codeIntelLoading = computed(() => composableLoading.value || analysisRunning.value)
   const codeIntelFindingsFetched = ref({
     security: false,
     performance: false,
     redis: false,
   })
-
-  const codeIntelTotalFindings = computed(
-    () => codeIntelSuggestions.value.length,
-  )
 
   // --- Cache clearing (stays in facade) ---
 
@@ -124,16 +122,19 @@ export function useCodeIntelAnalysis(
   // --- Code Intelligence analysis functions (stay in facade) ---
 
   async function runCodeIntelligenceAnalysis() {
-    if (!rootPath.value) return
-    logger.info(
-      'Running Code Intelligence analysis on:',
-      rootPath.value,
-    )
+    if (analysisRunning.value) return
+    // #23164: the findings routes answer for a registered source only.
+    if (!hasSourceIdInUrl(withSourceId('/'))) {
+      notify(t('analytics.codebase.impact.needsSource'), 'warning')
+      return
+    }
+    logger.info('Running Code Intelligence analysis')
     codeIntelFindingsFetched.value = {
       security: false,
       performance: false,
       redis: false,
     }
+    analysisRunning.value = true
     codeIntelFindingsLoading.value = true
     try {
       // #5365: fire the analyze endpoints so securityFindings,
@@ -141,47 +142,32 @@ export function useCodeIntelAnalysis(
       // are populated. The adapter computeds above re-expose them under
       // the legacy `codeIntel*Findings` names for the panel.
       //
-      // #5387: use `Promise.allSettled` so one failing endpoint doesn't
-      // discard the other 4 successful results. `fetched` flags + toast
-      // reflect per-endpoint outcome (all-success / partial / all-fail).
-      const [
-        ,
-        ,
-        securityResult,
-        performanceResult,
-        redisResult,
-      ] = await Promise.allSettled([
-        codeIntelAnalyzeCode({ code: rootPath.value }),
-        codeIntelGetSuggestions(rootPath.value),
+      // #5387: one failing endpoint doesn't discard the other successful results. Each
+      // loader answers whether it succeeded; `fetched` flags + toast reflect that
+      // per-endpoint outcome (all-success / partial / all-fail).
+      const [securityOk, performanceOk, redisOk] = await Promise.all([
         scores.loadSecurityFindings(),
         scores.loadPerformanceFindings(),
         scores.loadRedisOptimizations(),
       ])
       codeIntelFindingsFetched.value = {
-        security: securityResult.status === 'fulfilled',
-        performance: performanceResult.status === 'fulfilled',
-        redis: redisResult.status === 'fulfilled',
+        security: securityOk,
+        performance: performanceOk,
+        redis: redisOk,
       }
-      const findingFailures = [
-        securityResult,
-        performanceResult,
-        redisResult,
-      ].filter((r) => r.status === 'rejected')
-      if (findingFailures.length === 0) {
+      const failures = [securityOk, performanceOk, redisOk].filter((ok) => !ok).length
+      if (failures === 0) {
         notify(
           t('analytics.codebase.notify.codeIntelComplete', {
             count: codeIntelTotalFindings.value,
           }),
           'success',
         )
-      } else if (findingFailures.length < 3) {
+      } else if (failures < 3) {
         // Partial success: surface a warning so the user knows which
         // tabs have data. Successful arrays still render via the
         // computed adapters (codeIntel*Findings above).
-        logger.warn(
-          'Code Intelligence analysis: partial failure',
-          findingFailures.map((r) => (r as PromiseRejectedResult).reason),
-        )
+        logger.warn('Code Intelligence analysis: partial failure')
         notify(
           t('analytics.codebase.notify.codeIntelPartial', {
             count: codeIntelTotalFindings.value,
@@ -189,13 +175,11 @@ export function useCodeIntelAnalysis(
           'warning',
         )
       } else {
-        logger.error(
-          'Code Intelligence analysis failed:',
-          findingFailures.map((r) => (r as PromiseRejectedResult).reason),
-        )
+        logger.error('Code Intelligence analysis failed')
         notify(t('analytics.codebase.notify.codeIntelFailed'), 'error')
       }
     } finally {
+      analysisRunning.value = false
       codeIntelFindingsLoading.value = false
     }
   }
@@ -267,7 +251,7 @@ export function useCodeIntelAnalysis(
   // The live data is produced by `useCodeIntelScores` via POST to
   // `/api/code-intelligence/{security,performance,redis}/analyze` into
   // `securityFindings`, `performanceFindings`, `redisOptimizations` —
-  // but those use the `SecurityFindingDetail` shape (fields `line`,
+  // but those use the `SecurityFindingDetail` shape (fields `line_start`,
   // `description`, `recommendation`), while the panel prop types use
   // the `SecurityFinding` shape (fields `line_number`, `message`,
   // `remediation`). These computed adapters map between the two
@@ -277,11 +261,11 @@ export function useCodeIntelAnalysis(
       severity: f.severity as Severity,
       vulnerability_type: f.vulnerability_type,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
-      code_snippet: f.code_snippet ?? '',
+      line_number: f.line_start,
+      code_snippet: f.current_code,
       message: f.description,
-      remediation: f.recommendation ?? '',
-      owasp_category: f.owasp_category ?? '',
+      remediation: f.recommendation,
+      owasp_category: f.owasp_category,
     })),
   )
   const codeIntelPerformanceFindings = computed<PerformanceFinding[]>(() =>
@@ -289,10 +273,10 @@ export function useCodeIntelAnalysis(
       issue_type: f.issue_type,
       severity: f.severity as Severity,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
+      line_number: f.line_start,
       message: f.description,
-      recommendation: f.recommendation ?? '',
-      estimated_impact: '',
+      recommendation: f.recommendation,
+      estimated_impact: f.estimated_impact,
     })),
   )
   const codeIntelRedisFindings = computed<RedisOptimizationFinding[]>(() =>
@@ -300,11 +284,19 @@ export function useCodeIntelAnalysis(
       optimization_type: f.optimization_type,
       severity: f.severity as Severity,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
+      line_number: f.line_start,
       message: f.description,
-      recommendation: f.recommendation ?? '',
-      category: f.category ?? '',
+      recommendation: f.suggestion,
+      category: '',
     })),
+  )
+
+  // The security panel shows its tabs only when this is above zero, so it counts the findings it lists.
+  const codeIntelTotalFindings = computed(
+    () =>
+      codeIntelSecurityFindings.value.length +
+      codeIntelPerformanceFindings.value.length +
+      codeIntelRedisFindings.value.length,
   )
 
   return {

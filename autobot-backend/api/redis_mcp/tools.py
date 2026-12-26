@@ -64,7 +64,7 @@ def _tool_redis_set() -> MCPTool:
 def _tool_redis_delete() -> MCPTool:
     return MCPTool(
         name="redis_delete",
-        description="Delete one or more keys. Users: autobot:agent:* only. Admins: approval required.",
+        description="Delete one or more keys. Every delete needs a person's approval. Users: autobot:agent:* only.",
         input_schema={
             "type": "object",
             "properties": {

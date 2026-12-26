@@ -27,6 +27,7 @@ from pydantic import BaseModel
 sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_config import config
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -57,7 +58,7 @@ class NPUTaskResponse(BaseModel):
 class NPUWorker:
     """Windows NPU Worker for AutoBot integration."""
 
-    def __init__(self, redis_host: str = "localhost", redis_port: int = 6379):
+    def __init__(self, redis_host: str = "localhost", redis_port: int = config.port.redis):
         """Initialize NPU worker with Redis connection and FastAPI routes setup."""
         self.worker_id = f"npu_worker_{uuid.uuid4().hex[:8]}"
         self.redis_host = redis_host
@@ -503,7 +504,7 @@ def main():
     parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
     parser.add_argument("--port", default=8080, type=int, help="Port to bind to")
     parser.add_argument("--redis-host", default="localhost", help="Redis host")
-    parser.add_argument("--redis-port", default=6379, type=int, help="Redis port")
+    parser.add_argument("--redis-port", default=config.port.redis, type=int, help="Redis port")
     args = parser.parse_args()
 
     # Create NPU worker

@@ -1533,7 +1533,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service autobot-backend \
@@ -1583,7 +1583,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service %i \
@@ -1971,8 +1971,12 @@ receivers:
   - name: 'autobot-webhook'
     webhook_configs:
       - url: 'https://<backend-ip>:8443/api/webhook/alertmanager'
-        tls_config:
-          insecure_skip_verify: true
+        http_config:
+          authorization:
+            credentials_file: '/etc/alertmanager/autobot-webhook-secret'  # docs/security/WEBHOOK_AUTHENTICATION.md
+          follow_redirects: false
+          tls_config:
+            ca_file: '/etc/alertmanager/autobot-ca.pem'  # the CA that signed the backend's certificate
         send_resolved: true
 ```
 

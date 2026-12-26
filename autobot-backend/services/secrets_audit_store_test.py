@@ -29,6 +29,7 @@ from datetime import timedelta
 import pytest
 from cryptography.fernet import Fernet
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.time_utils import now_utc
 from services import secrets_audit_store
 from services.secrets_audit_store import (
@@ -72,7 +73,7 @@ def service(tmp_path) -> SecretsService:
 
 def _credential_value(marker: str = _TELLTALE) -> str:
     """A Bedrock-shaped credential payload carrying the telltale marker."""
-    return json.dumps({"aws_access_key_id": "AKIA" + "T" * 16, "aws_secret_access_key": marker})
+    return json.dumps({"aws_access_key_id": aws_access_key_id(body="T" * 16), "aws_secret_access_key": marker})
 
 
 def _failed_rows(service: SecretsService) -> list[dict]:

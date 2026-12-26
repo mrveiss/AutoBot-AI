@@ -80,6 +80,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.threshold_constants import TimingConstants
 
 if TYPE_CHECKING:
@@ -257,10 +258,6 @@ class PriorityBacklog(_PriorityHeap):
         return victim
 
 
-def _text(value) -> str | None:
-    return value.decode() if isinstance(value, bytes) else value
-
-
 class CommunicationChannel(ABC):
     """Abstract base class for communication channels"""
 
@@ -331,7 +328,10 @@ class RedisCommunicationChannel(CommunicationChannel):
         return score is not None and float(score) >= await self._now() - REGISTRATION_TTL_SECONDS
 
     async def _owns_registration(self) -> bool:
-        return self.owner is not None and _text(await self._redis("hget", OWNERS_KEY, self.owner)) == self.instance
+        return (
+            self.owner is not None
+            and decode_redis_value(await self._redis("hget", OWNERS_KEY, self.owner)) == self.instance
+        )
 
     async def start(self):
         """Claim the owner's registration atomically, then start listening. A live owner is never displaced."""
@@ -372,11 +372,11 @@ class RedisCommunicationChannel(CommunicationChannel):
         """
         legacy = self.redis_client.lpop(self.channel_key)
         if legacy is not None:
-            return _text(legacy)
+            return decode_redis_value(legacy)
         popped = self.redis_client.bzpopmin(self.queue_name, 1)
         if not popped:
             return None
-        return (_text(popped[1]) or "").partition("|")[2]
+        return (decode_redis_value(popped[1]) or "").partition("|")[2]
 
     async def refresh(self) -> None:
         """Renew the owner's registration, and prune every registration past its TTL.
@@ -404,7 +404,7 @@ class RedisCommunicationChannel(CommunicationChannel):
         """Every agent id whose Redis channel refreshed within the TTL."""
         cutoff = await self._now() - REGISTRATION_TTL_SECONDS
         members = await self._redis("zrangebyscore", REGISTERED_KEY, cutoff, "+inf")
-        return {_text(m) for m in members or ()}
+        return {decode_redis_value(m) for m in members or ()}
 
     async def send(self, message: StandardMessage) -> bool:
         """Push *message* onto its recipient's inbox, if that recipient is listening."""

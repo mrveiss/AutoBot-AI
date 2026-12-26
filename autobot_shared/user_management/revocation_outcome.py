@@ -20,12 +20,16 @@ retried, because its rows and usernames are gone, and neither can a rename, beca
 known; those tokens stay live until they expire, and the rename's answer says so.
 """
 
+import uuid
+from typing import Any
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.db_session import PostCommitCallbackError, commit_and_run_post_commit
 from autobot_shared.membership_epoch import MembershipEpochBumpError
 from autobot_shared.user_management.password_epoch import PasswordEpochWriteError
+from autobot_shared.user_management.user_service_errors import UserNotFoundError
 
 #: What the caller is told; no username, store name or count (the server log has them).
 REVOCATION_INCOMPLETE_MESSAGE = (
@@ -63,6 +67,16 @@ MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE = (
 RENAME_REVOCATION_INCOMPLETE_MESSAGE = (
     "The change was applied, but sessions issued under the old username may not have been revoked. "
     "They end when they expire."
+)
+
+
+#: A password change whose revocation could not be written before the commit, so it was rolled back (#23797).
+CHANGE_ROLLED_BACK_MESSAGE = "Password not changed: the sessions opened with it could not be ended. Try again."
+
+#: A committed password change whose second revocation write failed (#23797).
+CHANGE_REVOCATION_INCOMPLETE_MESSAGE = (
+    "The password was changed, but sessions opened with the old one may not all have ended. "
+    "Sign in with the new password and change it again to end them."
 )
 
 
@@ -109,3 +123,26 @@ async def commit_or_503(
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=membership_message) from exc
     except RevocationIncompleteError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=message) from exc
+
+
+async def reset_password_or_refuse(
+    user_service: Any, session: AsyncSession, user_id: uuid.UUID, payload: Any
+) -> dict[str, str]:
+    """An admin's password reset for *user_id*, committed before it answers; *payload* is a ``PasswordChange``.
+
+    The one body of the SLM's two reset routes, one per user database (#23797). 404 for no such user, 503 when
+    the old sessions cannot be ended; the detail says whether the password changed.
+    """
+    try:
+        await user_service.change_password(
+            user_id=user_id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            require_current=False,
+        )
+    except UserNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="User not found") from exc
+    except PasswordEpochWriteError as exc:  # raised before the commit: the session scope rolls back
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=CHANGE_ROLLED_BACK_MESSAGE) from exc
+    await commit_or_503(session, CHANGE_REVOCATION_INCOMPLETE_MESSAGE)  # a failed second revocation is answered
+    return {"message": "Password updated successfully"}

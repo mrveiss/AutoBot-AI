@@ -9,8 +9,9 @@ Register all speech providers on startup.
 Part of Issue MVA-2185, Issue #10147.
 """
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry
+from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry, read_once
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.late_provider import LateProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
@@ -18,8 +19,12 @@ from voice_processing.providers.whisper_provider import WhisperProvider
 
 logger = get_logger(__name__)
 
-#: Above Generic (0), below every cloud provider (15/20) and LATE (10).
+#: Above Generic (0), below every cloud provider (20) and LATE (10).
 WHISPER_PRIORITY = 5
+#: Latvian: below LATE and below a chosen Tilde, so it is the local engine used when neither can.
+WHISPER_LATVIAN_PRIORITY = 3
+#: Above every local engine; in a chain only while selected.
+CLOUD_PRIORITY = 20
 
 
 def initialize_providers():
@@ -27,7 +32,7 @@ def initialize_providers():
 
     Priority system:
     - Higher priority = tried first
-    - Cloud providers (priority 20) override local when selected + configured
+    - An external provider is used only while the user has chosen it (#18233)
     - LATE (priority 10) > Tilde (priority 5) for Latvian
     - Local pinned Whisper (priority 5) is the default for the Generic languages
     - Generic provider is fallback for all languages (priority 0)
@@ -42,17 +47,29 @@ def initialize_providers():
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
     calls it again. Registering twice listed every provider twice, so a provider that raised was retried
     as its own duplicate. The flag is set only after the last registration, so a call that raised part-way
-    is not taken as complete.
+    is not taken as complete, and what it had registered is removed again (#23504).
     """
     registry = get_speech_provider_registry()
     if registry.defaults_registered:
         return
+    with registry.all_or_nothing():
+        _register_cloud(registry)
+        _register_latvian(registry)
+        _register_local_and_generic(registry)
+    registry.defaults_registered = True  # set only once every registration above completed
+    logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
+
+def _is_selected(provider_id: str):
+    from voice_processing.providers.selection import get_active_asr_provider_id
+
+    return lambda: read_once("asr", get_active_asr_provider_id) == provider_id
+
+
+def _register_cloud(registry) -> None:
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.
-    from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
-
-    active_cloud_id = get_active_asr_provider_id()
+    from voice_processing.providers.selection import _PROVIDER_MAP
 
     for provider_id, provider_cls in _PROVIDER_MAP.items():
         try:
@@ -63,20 +80,20 @@ def initialize_providers():
                     provider_id,
                 )
                 continue
-            # Selected provider gets highest priority so get_provider() returns it first
-            priority = 20 if provider_id == active_cloud_id else 15
             for lang in instance.supported_languages:
-                registry.register(lang, instance, priority=priority)
+                registry.register(lang, instance, priority=CLOUD_PRIORITY)
+            registry.declare_opt_in(instance, _is_selected(provider_id))
             logger.info(
                 "Registered cloud provider %r for %d languages (priority=%d)",
                 instance.provider_name,
                 len(instance.supported_languages),
-                priority,
+                CLOUD_PRIORITY,
             )
         except Exception as exc:
             logger.error("Failed to register cloud provider %r: %s", provider_id, exc)
 
-    # ── Latvian providers ─────────────────────────────────────────────────────
+
+def _register_latvian(registry) -> None:
     late = LateProvider()
     registry.register("lv", late, priority=10)  # Primary for Latvian
     registry.register("lat", late, priority=10)  # ISO 639-2 code
@@ -84,17 +101,20 @@ def initialize_providers():
     tilde = TildeProvider()
     registry.register("lv", tilde, priority=5)  # Fallback for Latvian
     registry.register("lat", tilde, priority=5)
-    # Owner decision (#17778): Tilde is Latvian's primary external provider, allowed after LATE fails.
-    registry.declare_primary_external("lv", tilde)
-    registry.declare_primary_external("lat", tilde)
+    # External: in a chain only while it is the chosen provider (#18233).
+    registry.declare_opt_in(tilde, _is_selected("tilde"))
 
+
+def _register_local_and_generic(registry) -> None:
     # ── Local pinned Whisper (Issue #17778) ───────────────────────────────────
     # The default transcriber when no cloud key is set. Priority 5 sits above
-    # Generic (0) and below cloud (15/20). It is registered only for the languages
-    # Generic covers, so Latvian (LATE 10 > Tilde 5) is never reordered.
-    whisper = WhisperProvider()
+    # Generic (0) and below cloud (20). Latvian gets it below LATE and Tilde: no install
+    # path provides LATE, and without a local fallback Latvian recordings failed (#18233).
+    whisper = WhisperProvider(word_times=env("AUTOBOT_TRANSCRIBER_WORD_TIMES"))
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
+    for lang in ("lv", "lat"):
+        registry.register(lang, whisper, priority=WHISPER_LATVIAN_PRIORITY)
     # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
     # takes it: no external provider is ever handed audio whose language nobody has decided. Generic cannot
     # take a no-hint transcription anyway. AUTO is routed only after Whisper itself identified the language,
@@ -104,15 +124,13 @@ def initialize_providers():
 
     # ── Generic fallback ──────────────────────────────────────────────────────
     generic = GenericProvider()
+    registry.declare_opt_in(generic, _is_selected("generic"))  # recognize_google is external (#18233)
     for lang in generic.supported_languages:
         registry.register(lang, generic, priority=0)
 
     # Also register generic as lowest-priority fallback for Latvian
     registry.register("lv", generic, priority=-10)
     registry.register("lat", generic, priority=-10)
-    registry.defaults_registered = True  # set only once every registration above completed
-
-    logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
 
 # Auto-initialize on import

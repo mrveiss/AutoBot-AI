@@ -112,7 +112,7 @@ async def _require_manager_still_here(session: AsyncSession, approval: Approval,
 async def _hire_approved(session: AsyncSession, approval: Approval, decided_by: uuid.UUID) -> Dict[str, Any]:
     hire = HirePayload.model_validate(approval.context or {})
     await _require_manager_still_here(session, approval, hire)
-    node_id = await insert_hired_agent(session, approval.company_id, hire)
+    node_id = await insert_hired_agent(session, approval.company_id, hire, actor_user_id=decided_by)
     await _activity_log.record(
         session,
         str(approval.company_id),

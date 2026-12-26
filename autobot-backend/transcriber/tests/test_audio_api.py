@@ -18,6 +18,9 @@ from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
+from transcriber.media_ticket import TicketHolder
+from transcriber.routes.media import playback_caller
+from transcriber.routes.media import router as media_router
 from transcriber.routes.projects import router as projects_router
 from transcriber.routes.recordings import _generate_waveform
 from transcriber.routes.recordings import router as recordings_router
@@ -52,6 +55,9 @@ async def client(tmp_path):
     async def override_db():
         return db
 
+    def signed_in(request: Request) -> TicketHolder:
+        return TicketHolder(request.state.user.id, False)
+
     @app.middleware("http")
     async def set_user(request: Request, call_next):
         uid = request.headers.get(USER_HEADER)
@@ -62,8 +68,10 @@ async def client(tmp_path):
     await db.connect()
     app.dependency_overrides[get_transcriber_db_from_request] = override_db
     app.dependency_overrides[authenticate] = lambda: None
+    app.dependency_overrides[playback_caller] = signed_in
     app.state.transcriber_upload_dir = str(upload_dir)
     app.include_router(projects_router, prefix="/api/transcriber")
+    app.include_router(media_router, prefix="/api/transcriber")
     app.include_router(recordings_router, prefix="/api/transcriber")
 
     try:

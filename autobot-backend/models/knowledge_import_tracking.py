@@ -24,7 +24,7 @@ class ImportTracker:
         """Create tracking table if it doesn't exist"""
         import sqlite3
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute("""
@@ -81,7 +81,7 @@ class ImportTracker:
         file_hash = self.calculate_file_hash(file_path)
         file_size = Path(file_path).stat().st_size
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -111,7 +111,7 @@ class ImportTracker:
 
         file_path = str(Path(file_path).absolute())
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -132,7 +132,7 @@ class ImportTracker:
 
         file_path = str(Path(file_path).absolute())
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -159,7 +159,7 @@ class ImportTracker:
 
         current_hash = self.calculate_file_hash(file_path)
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -182,7 +182,7 @@ class ImportTracker:
         """Get import status for files"""
         import sqlite3
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         if file_path:
@@ -235,7 +235,7 @@ class ImportTracker:
         """Get import statistics"""
         import sqlite3
 
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute("""

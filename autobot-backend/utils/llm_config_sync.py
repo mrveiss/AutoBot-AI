@@ -44,13 +44,12 @@ class LLMConfigurationSynchronizer:
 
     @staticmethod
     def _collect_agent_models(config_manager, agent_configs) -> tuple:
-        """Collect models from all agents and find common model (Issue #315: extracted helper).
+        """Collect every agent's model, and the distinct models the enabled agents use (Issue #315).
 
         Returns:
-            Tuple of (agent_models dict, common_model)
+            Tuple of (agent_models dict, sorted list of the enabled agents' distinct models)
         """
         agent_models = {}
-        common_model = None
 
         for agent_id, config in agent_configs.items():
             agent_model = config_manager.get_nested(f"agents.{agent_id}.model", config["default_model"])
@@ -58,13 +57,15 @@ class LLMConfigurationSynchronizer:
 
             agent_models[agent_id] = {"model": agent_model, "enabled": agent_enabled}
 
-            if agent_enabled and agent_model:
-                if common_model is None:
-                    common_model = agent_model
-                elif common_model != agent_model:
-                    logger.warning("Agent %s uses different model: %s", agent_id, agent_model)
+        return agent_models, sorted({a["model"] for a in agent_models.values() if a["enabled"] and a["model"]})
 
-        return agent_models, common_model
+    @staticmethod
+    def _model_env_override() -> str | None:
+        """The global model the environment forces, or None. The loader applies it over every saved value."""
+        from config.loader import apply_env_overrides
+
+        llm = apply_env_overrides({}).get("backend", {}).get("llm", {})
+        return llm.get("local", {}).get("providers", {}).get("ollama", {}).get("selected_model")
 
     @staticmethod
     def _check_sync_needed(current_model: str, common_model: str) -> tuple:
@@ -75,7 +76,7 @@ class LLMConfigurationSynchronizer:
 
         Args:
             current_model: Currently configured global model
-            common_model: Most common model used by agents
+            common_model: The one model every enabled agent uses, or None
 
         Returns:
             Tuple of (sync_needed: bool, sync_reason: str)
@@ -110,6 +111,12 @@ class LLMConfigurationSynchronizer:
             Sync result dictionary
         """
         logger.info("SYNC NEEDED: %s", sync_reason)
+        override = LLMConfigurationSynchronizer._model_env_override()
+        if override is not None and override != target_model:
+            # Saving would not take effect now, and would silently take over once the override is removed.
+            logger.warning("Environment sets the global LLM model to '%s'; not saving '%s'", override, target_model)
+            return {"status": "env_override", "current_model": override, "requested_model": target_model}
+
         logger.info("Setting global LLM model to: %s", target_model)
         config_manager.update_llm_model(target_model)
 
@@ -148,21 +155,21 @@ class LLMConfigurationSynchronizer:
         """
         try:
             from api.agent_config import DEFAULT_AGENT_CONFIGS
-            from config import config as config_instance
+            from config import config_manager
 
             logger.info("Starting LLM configuration synchronization...")
 
             # Get current model using helper (Issue #315: reduced nesting)
-            current_selected_model = LLMConfigurationSynchronizer._get_current_llm_model(config_instance)
+            current_selected_model = LLMConfigurationSynchronizer._get_current_llm_model(config_manager)
             logger.info("Current global LLM model: '%s'", current_selected_model)
 
             # Collect agent models using helper
-            (
-                agent_models,
-                common_model,
-            ) = LLMConfigurationSynchronizer._collect_agent_models(config_instance, DEFAULT_AGENT_CONFIGS)
+            agent_models, models_in_use = LLMConfigurationSynchronizer._collect_agent_models(
+                config_manager, DEFAULT_AGENT_CONFIGS
+            )
             logger.info("Agent models: %s", agent_models)
-            logger.info("Most common agent model: %s", common_model)
+            # When enabled agents differ, no single agent's model may become the global one.
+            common_model = models_in_use[0] if len(models_in_use) == 1 else None
 
             # Check if sync needed (Issue #665: extracted helper)
             sync_needed, sync_reason = LLMConfigurationSynchronizer._check_sync_needed(
@@ -171,16 +178,19 @@ class LLMConfigurationSynchronizer:
 
             # No sync needed
             if not (sync_needed and common_model):
-                logger.info("✅ LLM configuration is already synchronized")
+                status = "agents_differ" if len(models_in_use) > 1 else "already_synchronized"
+                if not current_selected_model:
+                    status = "no_global_model"  # none set, and the agents name no single model to take
+                logger.info("Global LLM model unchanged (%s); models in use: %s", status, models_in_use)
                 return {
-                    "status": "already_synchronized",
+                    "status": status,
                     "current_model": current_selected_model,
                     "agent_models": agent_models,
                 }
 
             # Perform sync and return result (Issue #665: extracted helper)
             return LLMConfigurationSynchronizer._perform_sync_update(
-                config_instance,
+                config_manager,
                 current_selected_model,
                 common_model,
                 sync_reason,
@@ -200,7 +210,7 @@ class LLMConfigurationSynchronizer:
             Dict containing the population result
         """
         try:
-            from config import config as config_instance
+            from config import config_manager
             from utils.connection_utils import ModelManager
 
             logger.info("Ensuring models list is populated...")
@@ -210,6 +220,9 @@ class LLMConfigurationSynchronizer:
             if result["status"] == "error":
                 logger.error("Failed to get available models: %s", result["error"])
                 return {"status": "error", "error": result["error"]}
+            if not result["ollama_reachable"]:
+                logger.warning("Ollama model lookup failed; the saved models list is unchanged")
+                return {"status": "lookup_failed", "error": "Ollama model lookup failed"}
 
             models = result["models"]
             model_names = [model.get("name", "") if isinstance(model, dict) else str(model) for model in models]
@@ -217,7 +230,7 @@ class LLMConfigurationSynchronizer:
             logger.info("Found %s available models: %s", len(model_names), model_names)
 
             # Update the configuration with available models
-            set_nested_and_save(config_instance, "backend.llm.local.providers.ollama.models", model_names)
+            set_nested_and_save(config_manager, "backend.llm.local.providers.ollama.models", model_names)
 
             logger.info("✅ Models list populated successfully")
             return {
@@ -259,9 +272,11 @@ class LLMConfigurationSynchronizer:
             results["models_result"] = await LLMConfigurationSynchronizer.ensure_models_populated()
 
             # Determine overall status
-            sync_ok = results["sync_result"]["status"] in [
+            sync_status = results["sync_result"]["status"]
+            sync_ok = sync_status in [
                 "synchronized",
                 "already_synchronized",
+                "agents_differ",  # per-agent models are valid configuration: nothing to synchronize
             ]
             models_ok = results["models_result"]["status"] == "success"
 
@@ -273,7 +288,7 @@ class LLMConfigurationSynchronizer:
                 logger.warning("⚠️ LLM sync succeeded but model population failed")
             elif models_ok:
                 results["overall_status"] = "partial"
-                logger.warning("⚠️ Model population succeeded but LLM sync failed")
+                logger.warning("⚠️ Models populated but LLM sync did not succeed: %s", sync_status)
             else:
                 results["overall_status"] = "failed"
                 logger.error("❌ Full LLM configuration synchronization failed")

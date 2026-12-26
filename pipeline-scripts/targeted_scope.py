@@ -53,8 +53,8 @@ FULL_SUITE_GLOBS = (
     ".github/filters/*",
     "pipeline-scripts/targeted_*",
 )
-#: ``autobot_shared/`` is not a full-suite trigger (#23551): a change there selects its importers. A selection over this
-#: many test files (a hub module) is not a selection and falls back; env-backed, a malformed value raises.
+#: ``autobot_shared/`` is not a full-suite trigger (#23551): a change there selects its importers. A stack selection
+#: over this many test files (a hub module) is not a selection and runs the full suite (#23643); env-backed.
 ENV_MAX_CLOSURE, DEFAULT_MAX_CLOSURE = "TEST_SELECTION_MAX_CLOSURE", 1000
 SHARED_DIR = "autobot_shared/"
 PYTHON_SUFFIXES = (".py", ".pyi")
@@ -89,9 +89,9 @@ def shared_changes(changed: Iterable[str], is_test: Callable[[str], bool]) -> Li
 
 
 def shared_reason(selected: Sequence[str]) -> str:
-    """Why a change to shared code cannot be a selection, or ``""``: the tests reaching it exceed the cap (a hub)."""
+    """Why a change cannot be a selection, or ``""``: the tests reaching it exceed the cap (a hub)."""
     cap = max_closure()
-    return f"shared code reaches {len(selected)} test files (cap {cap})" if len(selected) > cap else ""
+    return f"the change reaches {len(selected)} test files (cap {cap})" if len(selected) > cap else ""
 
 
 def is_conftest(path: str) -> bool:

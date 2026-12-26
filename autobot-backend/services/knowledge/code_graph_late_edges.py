@@ -14,7 +14,7 @@ from typing import Any
 
 from autobot_shared.code_graph import resolve_call
 from autobot_shared.logging_manager import get_logger
-from services.knowledge.code_graph_records import WriteFenced, _build_edge_metadata
+from services.knowledge.code_graph_records import WriteFenced, _build_edge_metadata, edge_id
 
 logger = get_logger(__name__)
 
@@ -63,7 +63,7 @@ async def re_resolve_late_edges(
     for rel_path, pending in pending_by_file.items():
         if not (changed := _changed_resolutions(pending, known_ids)):
             continue
-        ids = [f"edge::{caller_id}::{edge['target_name']}" for caller_id, edge, _ in changed]
+        ids = [edge_id(caller_id, edge["target_name"]) for caller_id, edge, _ in changed]
         metas = [_build_edge_metadata(caller_id, edge, new, rel_path, source_id) for caller_id, edge, new in changed]
         try:
             await write_metadata(ids=ids, metadatas=metas)

@@ -51,6 +51,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.status_enums import Severity
+from autobot_shared.token_count import estimate_nonzero
 from constants.model_constants import (
     EXPENSIVE_MODEL_MARKER_GPT4,
     EXPENSIVE_MODEL_MARKER_OPUS,
@@ -258,7 +259,7 @@ class LLMUsagePatternAnalyzer(AsyncRedisClientMixin):
         """
         prompt_hash = self._hash_prompt(prompt)
         category = self._categorize_prompt(prompt)
-        token_estimate = len(prompt.split()) * 1.3
+        token_estimate = estimate_nonzero(prompt)
 
         issues: List[Dict[str, Any]] = []
         recommendations: List[str] = []
@@ -273,10 +274,8 @@ class LLMUsagePatternAnalyzer(AsyncRedisClientMixin):
         return {
             "prompt_hash": prompt_hash,
             "category": category.value,
-            "estimated_tokens": int(token_estimate),
-            "estimated_cost": self._calculate_cost(
-                model or OPENAI_GPT4O, int(token_estimate), int(token_estimate * 1.5)
-            ),
+            "estimated_tokens": token_estimate,
+            "estimated_cost": self._calculate_cost(model or OPENAI_GPT4O, token_estimate, int(token_estimate * 1.5)),
             "issues": issues,
             "recommendations": recommendations,
             "cache_potential": cache_exists,

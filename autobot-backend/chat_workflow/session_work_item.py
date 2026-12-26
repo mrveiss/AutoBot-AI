@@ -28,6 +28,7 @@ from typing import NamedTuple, Optional
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -123,7 +124,7 @@ class SessionWorkItemService(AsyncRedisClientMixin):
             raw = await redis.get(_KEY.format(session_id=session_id))
             if not raw:
                 return SessionWorkItemBinding()
-            data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+            data = json.loads(decode_redis_value(raw))
             return SessionWorkItemBinding(
                 work_item_id=data.get("work_item_id"),
                 company_id=data.get("company_id"),

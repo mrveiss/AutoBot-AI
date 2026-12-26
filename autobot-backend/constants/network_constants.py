@@ -8,9 +8,13 @@ Network Constants — Re-export shim (#1195)
 ==========================================
 
 Canonical module lives in ``autobot_shared/network_constants.py``.
-This shim re-exports every public name so that the 74+ backend files
+This shim re-exports every name so that the 74+ backend files
 using ``from constants.network_constants import ...`` keep working
 with zero import changes.
+
+Names are forwarded on access (PEP 562), never copied here (#23610): reading a
+value such as ``BACKEND_URL`` is a ConfigRegistry lookup, which dials Redis, so
+a module-level copy made every import of this shim do both (#12773).
 
 The file is loaded directly via importlib to avoid a circular import:
   constants.network_constants → autobot_shared.__init__
@@ -21,6 +25,7 @@ The file is loaded directly via importlib to avoid a circular import:
 import importlib.util
 import os
 import sys
+from typing import TYPE_CHECKING
 
 # ---------------------------------------------------------------------------
 # Load the canonical module directly from the file, bypassing
@@ -45,20 +50,44 @@ if _MOD_NAME not in sys.modules:
 else:
     _mod = sys.modules[_MOD_NAME]
 
-# Pull every name into this module's namespace so that
-# ``from constants.network_constants import X`` keeps working.
-globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
+# Names for static analysers / IDE auto-complete only; __getattr__ supplies them at runtime.
+if TYPE_CHECKING:
+    from autobot_shared.network_constants import (
+        DatabaseConstants,
+        NetworkConfig,
+        NetworkConstants,
+        ServiceURLs,
+        get_network_config,
+    )
 
-# Explicit names for static analysers / IDE auto-complete
-NetworkConstants = _mod.NetworkConstants
-ServiceURLs = _mod.ServiceURLs
-NetworkConfig = _mod.NetworkConfig
-DatabaseConstants = _mod.DatabaseConstants
-get_network_config = _mod.get_network_config
-BACKEND_URL = _mod.BACKEND_URL
-FRONTEND_URL = _mod.FRONTEND_URL
-REDIS_HOST = _mod.REDIS_HOST
-REDIS_VM_IP = _mod.REDIS_VM_IP
-MAIN_MACHINE_IP = _mod.MAIN_MACHINE_IP
-LOCALHOST_IP = _mod.LOCALHOST_IP
-_emit_deprecation_warning = _mod._emit_deprecation_warning
+    BACKEND_URL: str
+    FRONTEND_URL: str
+    REDIS_HOST: str
+    REDIS_VM_IP: str
+    MAIN_MACHINE_IP: str
+    LOCALHOST_IP: str
+
+__all__ = [
+    "NetworkConstants",
+    "ServiceURLs",
+    "NetworkConfig",
+    "DatabaseConstants",
+    "get_network_config",
+    "BACKEND_URL",
+    "FRONTEND_URL",
+    "REDIS_HOST",
+    "REDIS_VM_IP",
+    "MAIN_MACHINE_IP",
+    "LOCALHOST_IP",
+]
+
+
+def __getattr__(name: str):
+    """Forward *name*, private names included, to the canonical module on every access (#23610)."""
+    if name.startswith("__"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(_mod, name)  # an unknown name, or an error while resolving one, is reported by the module itself
+
+
+def __dir__():
+    return sorted(set(globals()) | {n for n in dir(_mod) if not n.startswith("__")})

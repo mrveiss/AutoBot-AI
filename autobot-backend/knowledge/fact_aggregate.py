@@ -14,12 +14,12 @@ free-text ``metadata.category`` every fact carries, so the two disagree for any 
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.single_flight import SingleFlight
 from knowledge.fact_redis_codec import _decode_redis_hash
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE, is_fact_key
 from knowledge.quarantine import not_quarantined
@@ -62,14 +62,15 @@ async def _scan_rows(kb: Any) -> List[Dict[str, Any]]:
     return rows
 
 
-_INFLIGHT_ATTR = "_fact_rows_inflight"
+_FLIGHT_ATTR = "_fact_rows_flight"  # per KB: the one scan in flight
 _GENERATION_ATTR = "_fact_rows_generation"
 
 
 def invalidate_fact_rows(kb: Any) -> None:
     """Drop *kb*'s cached rows; a scan already in flight will not store its (possibly stale) result."""
     setattr(kb, _CACHE_ATTR, None)
-    setattr(kb, _INFLIGHT_ATTR, None)  # a reader after the write starts a fresh scan, never joins a pre-write one
+    if (flight := getattr(kb, _FLIGHT_ATTR, None)) is not None:
+        flight.forget(None)  # a reader after the write starts a fresh scan, never joins a pre-write one
     setattr(kb, _GENERATION_ATTR, getattr(kb, _GENERATION_ATTR, 0) + 1)
 
 
@@ -87,30 +88,26 @@ def invalidates_fact_rows(method: Callable[..., Awaitable[Any]]) -> Callable[...
 
 
 async def _load_rows(kb: Any) -> Tuple[Dict[str, Any], ...]:
-    """One scan; stores the result unless a write invalidated the cache meanwhile. Always frees the in-flight slot."""
+    """One scan; stores the result unless a write invalidated the cache meanwhile."""
     generation = getattr(kb, _GENERATION_ATTR, 0)
-    try:
-        rows = tuple(await _scan_rows(kb))
-        if getattr(kb, _GENERATION_ATTR, 0) == generation:
-            setattr(kb, _CACHE_ATTR, (time.monotonic(), rows))
-        return rows
-    finally:
-        if getattr(kb, _INFLIGHT_ATTR, None) is asyncio.current_task():  # not a newer scan's slot
-            setattr(kb, _INFLIGHT_ATTR, None)
+    rows = tuple(await _scan_rows(kb))
+    if getattr(kb, _GENERATION_ATTR, 0) == generation:
+        setattr(kb, _CACHE_ATTR, (time.monotonic(), rows))
+    return rows
 
 
 async def fact_rows(kb: Any) -> Tuple[Dict[str, Any], ...]:
     """Every non-quarantined fact as ``{metadata, size}``, cached on *kb* for ``FACT_AGGREGATE_TTL_SECONDS``.
 
-    Concurrent cold callers share ONE scan through a per-KB in-flight task (a cancelled caller does not cancel the
-    others: the task is shielded). The tuple is immutable, so one caller cannot corrupt the shared cache. Errors
+    Concurrent cold callers share ONE scan through a per-KB :class:`SingleFlight` (a cancelled caller does not
+    cancel the others). The tuple is immutable, so one caller cannot corrupt the shared cache. Errors
     propagate: the callers decide how their endpoint degrades.
     """
     cached = getattr(kb, _CACHE_ATTR, None)
     if cached and FACT_AGGREGATE_TTL_SECONDS > 0 and time.monotonic() - cached[0] < FACT_AGGREGATE_TTL_SECONDS:
         return cached[1]
-    task = getattr(kb, _INFLIGHT_ATTR, None)
-    if task is None:
-        task = asyncio.ensure_future(_load_rows(kb))
-        setattr(kb, _INFLIGHT_ATTR, task)
-    return await asyncio.shield(task)
+    flight = getattr(kb, _FLIGHT_ATTR, None)
+    if flight is None:
+        flight = SingleFlight()
+        setattr(kb, _FLIGHT_ATTR, flight)
+    return await flight.run(None, functools.partial(_load_rows, kb))

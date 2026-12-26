@@ -41,6 +41,8 @@ DEPRECATED_LOGS_DIR_ENV = "AUTOBOT_LOG_DIR"
 #: Unset: there is no single deploy path (each route sets its own), so the resolver decides.
 LOGS_DIR_DEFAULT = ""
 _STATE_HOME_ENV = "XDG_STATE_HOME"
+#: The ONE default log level, here because ``ssot_config`` and ``logging_manager`` both read this module (#19730).
+DEFAULT_LOG_LEVEL = "INFO"
 
 #: Called with the path that could not be created or opened, and the error, at the first write.
 UnwritableCallback = Callable[[Path, OSError], None]
@@ -121,11 +123,25 @@ class FirstWriteFileHandler(logging.handlers.RotatingFileHandler):
         super().__init__(filename, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8", delay=True)
         self._on_unwritable = on_unwritable
         self._unwritable = False
+        self._retired = False
 
     @property
     def unwritable(self) -> bool:
         """True once a first write failed; this handler writes nothing from then on."""
         return self._unwritable
+
+    def retire(self) -> None:
+        """Close for good: another handler has taken over the file (#23781).
+
+        Not ``close()``: ``logging.config.fileConfig`` (the migrations) and ``dictConfig`` close every
+        handler there is, and one still in use must open its file again at the next record.
+        """
+        self.acquire()
+        try:
+            self._retired = True
+            self.close()
+        finally:
+            self.release()
 
     def _open_at_first_write(self) -> bool:
         """Create the directory, then open the file; False (and the handler off) when either fails."""
@@ -147,8 +163,8 @@ class FirstWriteFileHandler(logging.handlers.RotatingFileHandler):
         return False
 
     def emit(self, record: logging.LogRecord) -> None:
-        """Write *record*, opening the file first if this is the first one; a no-op once unwritable."""
-        if self._unwritable:
+        """Write *record*, opening the file first if this is the first one; a no-op once unwritable or retired."""
+        if self._unwritable or self._retired:
             return
         if self.stream is None and not self._open_at_first_write():
             return

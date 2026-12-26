@@ -33,18 +33,24 @@ import wave
 _PCM16_MIN, _PCM16_MAX = -(2**15), 2**15 - 1
 
 
-def wav_duration_seconds(wav: wave.Wave_read) -> float:
+def wav_duration_seconds(wav: wave.Wave_read, *, file_bytes: int | None = None) -> float:
     """Playable length of an open WAV, or ``0.0`` when the header cannot say.
 
     A zero or negative frame rate is a malformed header rather than a
     zero-length file, and dividing by it would raise inside a caller that is
     usually measuring something incidental. Returning 0.0 keeps that decision
     here instead of at each call site.
+
+    With *file_bytes*, the frames counted are at most what a file of that size can hold: a header may claim
+    any number (a streamed WAV carries a placeholder), and a caller sizing a wait by it needs the real one (#23121).
     """
     frame_rate = wav.getframerate()
     if frame_rate <= 0:
         return 0.0
-    return wav.getnframes() / float(frame_rate)
+    frames = wav.getnframes()
+    if file_bytes is not None:
+        frames = min(frames, file_bytes // max(1, wav.getnchannels() * wav.getsampwidth()))
+    return frames / float(frame_rate)
 
 
 def scale_wav_volume(data: bytes, volume: float) -> bytes:

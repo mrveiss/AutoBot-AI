@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node
 from models.schemas import (
     TLSCredentialCreate,
@@ -742,13 +743,9 @@ async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, 
     import asyncio
 
     proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=cwd,
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True
     )
-
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    stdout, stderr = await communicate_or_kill(proc, timeout=timeout, process_group=True)
 
     return {
         "success": proc.returncode == 0,

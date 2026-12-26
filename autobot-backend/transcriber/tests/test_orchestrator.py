@@ -122,8 +122,10 @@ def test_assign_speaker_picks_max_overlap():
 
 
 @pytest.mark.asyncio
-async def test_process_recording_happy_path(db, tmp_path):
+async def test_process_recording_happy_path(db, tmp_path, monkeypatch):
     from media.audio.diarization_service import SpeakerSegment
+
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_SEGMENTATION", "whole_file")
 
     rid = await _make_recording(db, tmp_path)
 
@@ -138,6 +140,7 @@ async def test_process_recording_happy_path(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=4.0)
 
     mock_diar = MagicMock()
@@ -199,6 +202,7 @@ async def test_process_recording_single_speaker_fallback(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=3.0)
 
     mock_provider = MagicMock()
@@ -237,6 +241,7 @@ async def test_process_recording_failure_sets_error_status(db, tmp_path):
 
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(side_effect=RuntimeError("ffmpeg not found"))
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=0.0)
 
     orch = TranscriberOrchestrator(db=db)
@@ -259,6 +264,7 @@ async def _run_with_registry_result(db, tmp_path, *, raises=None, outcome=None, 
     rid = await _make_recording(db, tmp_path)
     mock_ffmpeg = MagicMock()
     mock_ffmpeg.extract_audio = AsyncMock(return_value=None)
+    mock_ffmpeg.has_video_stream = AsyncMock(return_value=False)
     mock_ffmpeg.get_audio_duration = AsyncMock(return_value=3.0)
     if registry is None:
         registry = create_autospec(SpeechProviderRegistry, instance=True, spec_set=True)

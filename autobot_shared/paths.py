@@ -211,6 +211,11 @@ def _root_or(resolve: Callable[[], Path], fallback_root: Path | None) -> Path:
         return fallback_root
 
 
+def project_root_or(fallback_root: Path) -> Path:
+    """:func:`project_root`, or *fallback_root* itself (the same object) when none is determinable (#19356)."""
+    return _root_or(project_root, fallback_root)
+
+
 def backend_templates_dir(fallback_root: Path | None = None) -> Path:
     """Where the backend's tracked template files live: ``<root>/autobot-backend/resources/templates`` (#18290).
 
@@ -238,12 +243,7 @@ def install_base_dir(when_undeterminable: str | None = None) -> Path:
     configured = os.environ.get(BASE_DIR_ENV)  # ssot-config-exempt: bootstrap, ssot_config defaults to this
     if configured:
         return Path(configured)
-    try:
-        return project_root()
-    except ProjectRootUndeterminable:
-        if when_undeterminable is None:
-            raise
-        return Path(when_undeterminable)
+    return _root_or(project_root, None if when_undeterminable is None else Path(when_undeterminable))
 
 
 def resolve_project_root(start: Path) -> Path:

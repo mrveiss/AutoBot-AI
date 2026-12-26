@@ -425,6 +425,8 @@ describe('loadPendingCaptchas (#22215)', () => {
 
 describe('restore follows the session (#23455)', () => {
   const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
+  // Signing out makes a request of its own (the playback cookies), so only the loads are counted.
+  const pendingLoads = () => get.mock.calls.filter(([, path]) => path === '/api/captcha/pending').length
   const signIn = () => useUserStore().login({ id: '1', username: 'jane' } as never, { token: 't' })
   // The kit's class: the guard is isHttpError (instanceof).
   const unauthorized = () => new HttpError(401, 'Unauthorized')
@@ -479,7 +481,7 @@ describe('restore follows the session (#23455)', () => {
     expect(after).toEqual({ active: null, failed: false })
   })
 
-  it('resets on sign-out without a call, and loads again on the next sign-in', async () => {
+  it('resets on sign-out without loading, and loads again on the next sign-in', async () => {
     get.mockResolvedValue(pendingReply({ waiting: { status: 'pending' } }))
     const seen = await withCaptchaStatus(async (api) => {
       signIn()
@@ -487,10 +489,10 @@ describe('restore follows the session (#23455)', () => {
       useUserStore().logout()
       await nextTick()
       const { activeCaptcha, pendingLoadFailed } = api
-      const afterOut = { active: activeCaptcha.value, failed: pendingLoadFailed.value, calls: get.mock.calls.length }
+      const afterOut = { active: activeCaptcha.value, failed: pendingLoadFailed.value, calls: pendingLoads() }
       signIn()
       await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
-      return { afterOut, calls: get.mock.calls.length }
+      return { afterOut, calls: pendingLoads() }
     })
     expect(seen.afterOut).toEqual({ active: null, failed: false, calls: 1 })
     expect(seen.calls).toBe(2)

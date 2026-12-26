@@ -29,6 +29,7 @@ def _heavy(name):
     return bool(name) and name.split(".")[0] in HEAVY_PACKAGES
 
 
+# scope-walk: code run at import time, so class bodies are entered
 def _dynamic_import_lines(stmt):
     """Lines of `importlib.import_module("torch")` / `__import__("torch")` run by *stmt* at import time."""
     todo = [stmt]

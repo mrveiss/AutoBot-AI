@@ -39,6 +39,7 @@ from typing import Any, Optional
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 logger = get_logger(__name__)
@@ -195,13 +196,12 @@ async def issues_with_history() -> list[int]:
         keys = [k async for k in client.scan_iter(match=f"{prefix}*")]
     except Exception as exc:  # noqa: BLE001 -- re-raised as the contract's type, see `recent`
         raise RuntimeError("dev-loop actions: the issue list cannot be read") from exc
-    numbers = (k.decode() if isinstance(k, bytes) else k for k in keys)
+    numbers = (decode_redis_value(k) for k in keys)
     return sorted(int(n[len(prefix) :]) for n in numbers if n[len(prefix) :].isdigit())
 
 
 def _decode(raw: Any) -> DevLoopAction:
-    if isinstance(raw, bytes):
-        raw = raw.decode()
+    raw = decode_redis_value(raw)
     return DevLoopAction(**json.loads(raw))
 
 

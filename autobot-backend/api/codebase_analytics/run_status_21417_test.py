@@ -60,6 +60,7 @@ async def _delete_source(source_id, propose):
     with (
         patch("api.codebase_analytics.source_storage.delete_source", AsyncMock(return_value=True)),
         patch.object(source_service, "_purge_source_index", AsyncMock()),
+        patch.object(source_service, "_purge_source_graph", AsyncMock()),
         patch.object(proposals_mod, "propose_run_record_removal", propose),
     ):
         return await source_service.delete_source_and_cleanup(source_id, source=_source())
@@ -192,10 +193,11 @@ class TestALateReportDoesNotBringTheRecordBack:
 class TestProposalHardening:
     def test_a_long_source_name_still_fits_the_title_column(self):
         from models.approval import Approval
+        from services.kb_cleanup_proposals import bounded_title
 
-        title = proposals_mod._title("x" * 1000)
+        title = bounded_title(proposals_mod.TITLE_PREFIX + "x" * 1000)
         assert len(title) <= Approval.title.type.length and title.endswith("…")
-        assert proposals_mod._title("atlas").endswith("atlas")
+        assert bounded_title(proposals_mod.TITLE_PREFIX + "atlas").endswith("atlas")
 
     @pytest.mark.asyncio
     async def test_an_unavailable_store_is_logged_and_nothing_is_raised(self, caplog):

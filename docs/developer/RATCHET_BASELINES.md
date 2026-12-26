@@ -565,6 +565,11 @@ requires `now <= base`; it keeps no recorded number at all.
     base with main (#19466) -- else `HEAD^1`. For a pull request that is `HEAD^1` of the PR merge
     ref (`refs/pull/N/merge`), i.e. the base branch tip; the checkout uses `fetch-depth: 2` so it is
     readable.
+  - *A dispatched run* (`workflow_dispatch`) with no `AUTOBOT_RATCHET_BASE_SHA` refuses (#20825): it
+    tests a branch head, whose `HEAD^1` is the branch's previous commit, not its base. The one
+    exception is a nightly of main (#23643, `AUTOBOT_NIGHTLY=true` on `refs/heads/main`), which tests
+    main's tip, so `HEAD^1` is main before its last merge. Workflow code never spells `HEAD^1`
+    (`repo_tests/pr_event_fields_are_gone_test.py`), so `base_commit` is the rule's one home.
   - *Why those agree:* the merge ref's tree is the base tip plus the PR's changes. A file the PR
     did not touch is identical at `HEAD` and at `HEAD^1` (main's newer content is in both), and a
     file it did touch differs by exactly the PR's edit. Locally `HEAD` is the unmerged branch, so
@@ -658,7 +663,8 @@ folder cannot read as a clean 0.
   the bare ones not yet migrated.
   - The slack and floor-window checks fail only under `AUTOBOT_REACH_AUDIT` (trains, a push to main, a merge group); on an
     ordinary PR they only warn. A real loss below the floor fails everywhere.
-  - Once a floor drifts into its band, later merge-group and train runs stay red until the re-pin PR lands.
+  - Once a floor that can go stale (#23800, below) drifts into its band, later merge-group and train runs stay red
+    until the re-pin PR lands.
   - An equality pin (`growth=0`, no skips) cannot be re-pinned mid-window by the script. The re-pin workflow's failing
     last step, with an `::error::` line naming the floor, is the signal that it needs a hand re-pin: set the pinned
     number to the live population and name in its comment the file that grew it (`env-alias-census` went 459 to 460
@@ -683,18 +689,29 @@ folder cannot read as a clean 0.
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
   never re-pinned. `PINNED_BY_DESIGN`
-  lists the 15 guards that keep a literal `floor=`, each with its own reason: 8 are fixed-floor
+  lists the 16 guards that keep a `floor=`, each with its own reason: 8 are fixed-floor
   guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
   is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
-  5 - 10 < 0. The other 6 (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
+  5 - 10 < 0. Six more (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
   are the owner's 2026-12-14 decision to pin rather than compute, at max(current pin, mid-window) (#23154).
+  The 16th, `env-fallback-read-sites-18094`, is explained under #23800 below.
   Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
-  `scripts/repin_reach_floors.py` now UNPINs a
+  `scripts/repin_reach_floors.py` UNPINs a
   literal floor the base can compute once the computed floor reaches the pin (it removes the `floor=` line; a
-  computed floor below the pin keeps the pin, so no floor is lowered, #23582), so a pin cannot go stale. A new
-  guard pins `floor=` in its own PR until the next repin workflow run unpins it.
+  computed floor below the pin keeps the pin, so no floor is lowered, #23582). A new
+  guard pins `floor=` in its own PR until the base has it and its computed floor reaches the pin.
+- **When a pin goes stale (#23800):** a pin the base can measure is a lower bound. `verify_floor` holds the sweep to
+  the higher of the pin and the computed floor (`effective_floor`), and ordinary growth never makes that pin stale:
+  the script leaves it until it can unpin it. Three kinds are still checked against their window: a guard the base
+  cannot measure (new in the PR, or a computed floor of zero or less), one in `PINNED_BY_DESIGN`, and an equality
+  pin (`growth=0`), where a new item is meant to be a deliberate edit. `env-fallback-read-sites-18094` is in
+  `PINNED_BY_DESIGN` because `check_env_forks` enforces the same constant.
+  A guard's own `examined()` and `completed()` calls read the bare pin, so that an ordinary guard run does not
+  measure the base. `reach_declarations_test` applies the higher bound to the discovered population; `completed()`
+  gets it only once the pin is removed. A hand-lowered pin is therefore not reported as stale: the sweep is still
+  held to the base's floor, and the next re-pin run removes the pin.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 
@@ -739,6 +756,27 @@ strongly connected component of the module-level import graph that is not in its
 - **Recorded, not asserted (2026-12-13).** Function-local and `TYPE_CHECKING` imports still close cycles that the
   module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
   These are the lazy-import workarounds; #23096 fixes the 15 that carry a "circular import" comment, and the figure is the place to look when asking whether the guard's scope should widen.
+
+## Backend layer imports and raw environment reads (#22290)
+
+`tools/lint/check_layer_boundaries.py` holds `repo_tests/layer_boundaries_baseline.txt`: one
+`path, rule, count` row per file and rule. The matrix, the rules and what the detector cannot see are
+in its docstring; the baseline's header points there.
+
+- **Boundary:** non-test `.py` files under `autobot-backend/` and `autobot_shared/`. Calls to the
+  typed readers in `env_utils.py` are allowed on purpose and are not counted.
+- **Exact against the tree:** more findings than a row records fails, and so do fewer. A full sweep
+  also refuses a layer prefix that matches no file, and a file count under `SCAN_FLOOR`.
+- **Down-only against the base:** `repo_tests/layer_boundaries_ratchet_22290_test.py` fails a raised
+  count or a new row (#19283). A moved or split file is a new row and is not grandfathered, as for the
+  size ratchets (#22759). A base that has the checker or the baseline but not both at the listed paths
+  fails, so a moved file cannot read as a first landing.
+- **A new or renamed rule** is a widening: its rows are frozen once, as a recorded exception (#19885),
+  by naming the rule and the owner's decision in that test's `FIRST_FREEZE`. A retired rule's rows at
+  the base are ignored.
+- **Second derivation (rule 3), at freeze time, 2026-12-25:** a separate throwaway script, with its own
+  enumeration, matching and layer table, gave the same `(path, rule, count)` set as the baseline for all
+  four rules (symmetric difference empty). A change to what the detector matches needs it again.
 
 ## Checklist for a new ratchet
 

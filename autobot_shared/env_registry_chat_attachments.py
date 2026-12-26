@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Env vars for the bounds on files attached to a chat message (chat_workflow/limits.py, #20195).
 
-A sibling of ``env_registry_backend_services.py``, which sits too close to the file-size ceiling to take
+A sibling of ``env_registry_backend_services.py``, which sat too close to the file-size ceiling to take
 them; it imports this module.
 """
 

@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.ssot_config import config
 
 # ---------------------------------------------------------------------------
@@ -274,7 +275,7 @@ async def test_resolution_order_per_conversation_wins():
     """Per-conversation effort overrides user default."""
     from chat_workflow.reasoning_kwargs import resolve_reasoning_effort as _resolve_reasoning_effort
 
-    context = {"reasoning_effort": "high", "user_id": "u-1"}
+    context = {"reasoning_effort": "high", VERIFIED_USER_KEY: "u-1"}
     mock_prefs = MagicMock()
     mock_prefs.reasoning_effort = "low"
 
@@ -289,7 +290,7 @@ async def test_resolution_order_user_default_used_when_no_per_conversation():
     """User-default used when no per-conversation value in context."""
     from chat_workflow.reasoning_kwargs import resolve_reasoning_effort as _resolve_reasoning_effort
 
-    context = {"user_id": "u-2"}
+    context = {VERIFIED_USER_KEY: "u-2"}
     mock_prefs = MagicMock()
     mock_prefs.reasoning_effort = "medium"
 
@@ -301,7 +302,7 @@ async def test_resolution_order_user_default_used_when_no_per_conversation():
 
 @pytest.mark.asyncio
 async def test_resolution_order_falls_back_to_auto_when_no_user():
-    """No context effort + no user_id → 'auto' (inert)."""
+    """No context effort + no verified user → 'auto' (inert)."""
     from chat_workflow.reasoning_kwargs import resolve_reasoning_effort as _resolve_reasoning_effort
 
     context: Dict[str, Any] = {}
@@ -316,7 +317,7 @@ async def test_resolution_order_redis_error_falls_back_to_auto():
 
     from chat_workflow.reasoning_kwargs import resolve_reasoning_effort as _resolve_reasoning_effort
 
-    context = {"user_id": "u-3"}
+    context = {VERIFIED_USER_KEY: "u-3"}
 
     with patch("api.users._get_user_preferences_from_redis", new=AsyncMock(side_effect=RedisError("conn refused"))):
         effort = await _resolve_reasoning_effort(context)

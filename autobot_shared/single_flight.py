@@ -1,0 +1,111 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Keyed single flight: concurrent misses of one key share ONE rebuild (#22597).
+
+The one home of the pattern. Prefer one :class:`SingleFlight` per owner object over a module-level one, so
+the slots die with their owner. It holds no results: a finished task leaves its slot, and caching the value
+is the caller's job.
+
+* A cancelled caller stops waiting; the rebuild goes on for the others. Waiting is ``asyncio.wait``, which never
+  cancels its task. Not ``asyncio.shield``: from Python 3.14 it logs a task's failure as "exception in shielded
+  future" once any shielded caller was cancelled, whoever else receives it.
+* Every waiter gets the task's result or exception. The exception is always retrieved; when nobody is waiting
+  any more, its type name (never its text) is logged.
+* Every unfinished task is strongly held, also after :meth:`SingleFlight.forget`, so it cannot be collected
+  mid-run.
+* :meth:`SingleFlight.forget` makes later callers start fresh (after a write); current waiters are not touched.
+* A task that is finished, or belongs to another event loop (tests, Celery), is replaced, never awaited.
+* Threads: an instance is meant for one event loop at a time. Loops on several threads never share a task and
+  never raise from the bookkeeping, but they take the slot from each other, which costs extra rebuilds.
+* Context: the task runs in a copy of the FIRST caller's ``contextvars`` context. A factory must not depend
+  on a context value that differs between callers of one key; put such a value in the key or pass it in.
+  The same goes for request-bound objects (a DB session): the task can outlive the caller that started it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import logging
+from collections.abc import Callable, Coroutine, Hashable
+from typing import Any, Generic, TypeVar
+
+logger = logging.getLogger(__name__)
+
+K = TypeVar("K", bound=Hashable)
+T = TypeVar("T")
+
+
+class SingleFlight(Generic[K, T]):
+    """At most one task in flight per key, shared by everyone who asks while it runs."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[K, asyncio.Task[T]] = {}
+        self._waiters: dict[asyncio.Task[T], int] = {}  # every unfinished task -> callers waiting on it
+
+    async def run(self, key: K, factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
+        """Await the task in flight for *key*, starting ``factory()`` when there is none."""
+        task = self.start(key, factory)
+        await self.wait(task)
+        return task.result()
+
+    def start(self, key: K, factory: Callable[[], Coroutine[Any, Any, T]]) -> asyncio.Task[T]:
+        """The live task for *key*, or a new one running ``factory()``. Await it only through :meth:`wait`."""
+        task = self.live(key)
+        if task is None:
+            self._drop_closed_loops()
+            task = self._tasks[key] = asyncio.get_running_loop().create_task(factory())
+            self._waiters[task] = 0
+            task.add_done_callback(functools.partial(self._retire, key))
+        return task
+
+    async def wait(self, task: asyncio.Task[T], timeout: float | None = None) -> bool:
+        """Wait up to *timeout* for a task from :meth:`start`; True when it finished. Never cancels it."""
+        if task in self._waiters:
+            self._waiters[task] += 1
+        try:
+            done, _ = await asyncio.wait((task,), timeout=timeout)
+        finally:
+            if task in self._waiters:
+                self._waiters[task] -= 1
+        return bool(done)
+
+    def current(self, key: K) -> asyncio.Task[T] | None:
+        """The task in *key*'s slot. A factory compares it with its own task to learn it was forgotten."""
+        return self._tasks.get(key)
+
+    def live(self, key: K) -> asyncio.Task[T] | None:
+        """The task a caller on this loop would join, or None."""
+        task = self._tasks.get(key)
+        if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+            return None
+        return task
+
+    def forget(self, key: K) -> None:
+        """Empty *key*'s slot: later callers start a new task. The old one still finishes for its waiters."""
+        self._tasks.pop(key, None)
+
+    def _drop_closed_loops(self) -> None:
+        """Release tasks whose loop closed before they finished: their done-callback never runs."""
+        left = [task for task in list(self._waiters) if task.get_loop().is_closed()]
+        for task in left:
+            self._waiters.pop(task, None)
+        for key, task in list(self._tasks.items()):
+            if task in left:
+                self._tasks.pop(key, None)
+
+    def _retire(self, key: K, task: asyncio.Task[T]) -> None:
+        if self._tasks.get(key) is task:  # a newer task's slot is not ours to clear
+            self._tasks.pop(key, None)
+        waiting = self._waiters.pop(task, 0)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None and not waiting:
+            name = getattr(task.get_coro(), "__qualname__", "shared task")
+            logger.warning("%s failed with no caller waiting: %s", name, type(error).__name__)
+
+
+__all__ = ["SingleFlight"]

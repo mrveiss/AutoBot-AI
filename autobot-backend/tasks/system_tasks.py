@@ -12,6 +12,7 @@ Stubs maintained for backward compatibility with existing API endpoints.
 """
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 from celery_app import celery_app
 from utils.celery_reliability import (
     CELERY_MAX_RETRIES,
@@ -40,7 +41,7 @@ _RELIABLE_TASK_OPTIONS = {
 
 @celery_app.task(name="tasks.initialize_rbac", **_RELIABLE_TASK_OPTIONS)
 @idempotent_task
-def initialize_rbac(self, create_admin: bool = False, admin_username: str = "admin"):
+def initialize_rbac(self, create_admin: bool = False, admin_username: str = config.auth.admin_username):
     """
     Initialize RBAC system using Ansible playbook (Issue #687).
 

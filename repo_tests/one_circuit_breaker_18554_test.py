@@ -11,7 +11,8 @@ enum classes (#12656) and thresholds drift.
 
 WHAT MATCHES (syntax tree only, so a comment or string naming these is not a site)
     CLASS  a class whose own body (not a nested class) uses, as a name, attribute or parameter,
-           both a failure-threshold/count identifier and a recovery/cooldown-timeout one.
+           both a failure-threshold/count identifier and a recovery/cooldown-timeout one. A read of
+           `CircuitBreakerDefaults.<value>` is the shared default, not an identifier of the class's own.
     ENUM   an `Enum` subclass assigning CLOSED, OPEN and HALF_OPEN members.
 BOUNDARY
     Scanned: tracked non-test `.py` under `SCAN_ROOTS`. Exempt by path: the canonical module.
@@ -38,6 +39,7 @@ from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 CANONICAL = "autobot_shared/circuit_breaker.py"
+_SHARED_DEFAULTS = "CircuitBreakerDefaults"
 SCAN_ROOTS = (
     "autobot-backend",
     "autobot-slm-backend",
@@ -66,13 +68,17 @@ def _is_scanned(rel: str) -> bool:
     return not (name.endswith("_test.py") or name.startswith("test_") or name == "conftest.py" or "/tests/" in rel)
 
 
+def _reads_shared_default(node: ast.AST) -> bool:
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == _SHARED_DEFAULTS
+
+
 def _identifiers(cls: ast.ClassDef) -> set[str]:
-    """Lower-cased names, attributes and parameters in the class body, nested classes excluded."""
+    """Lower-cased names, attributes and parameters in the class body; nested classes and shared defaults excluded."""
     found: set[str] = set()
     stack: list[ast.AST] = list(cls.body)
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.ClassDef):
+        if isinstance(node, ast.ClassDef) or _reads_shared_default(node):
             continue
         stack.extend(ast.iter_child_nodes(node))
         if isinstance(node, ast.Name):
@@ -175,6 +181,19 @@ class State(str, enum.Enum):
             "a plain class using the canonical breaker",
             "class Svc:\n    def go(self):\n        return CircuitBreaker('x')\n",
             [],
+        ),
+        (
+            "reading the shared defaults into a settings dict",
+            "class Svc:\n    def go(self):\n        return {'a': CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD,"
+            " 'b': CircuitBreakerDefaults.DEFAULT_RECOVERY_TIMEOUT}\n",
+            [],
+        ),
+        (
+            "an own breaker filled from the shared defaults",
+            "class Own:\n    def __init__(self):\n"
+            "        self.failure_threshold = CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD\n"
+            "        self.recovery_timeout = CircuitBreakerDefaults.DEFAULT_RECOVERY_TIMEOUT\n",
+            [("Own", "CLASS")],
         ),
         (
             "only comments and strings naming it",

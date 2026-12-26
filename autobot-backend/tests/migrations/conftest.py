@@ -52,6 +52,7 @@ pytestmark = pytest.mark.migration_gate
 PURE_MIGRATION_TESTS = frozenset(
     {
         "test_approval_record_columns_099.py",
+        "test_approvals_one_pending_139.py",
         "test_baseline_states.py",
         "test_cascade_delete_orphaned_tables_16464.py",
         "test_company_ceo_backfill.py",

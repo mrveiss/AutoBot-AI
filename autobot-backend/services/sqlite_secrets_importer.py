@@ -56,7 +56,7 @@ class ImportReport:
 
 def _read_active_rows(sqlite_path: str) -> list[dict]:
     """Read active rows from the legacy SQLite secrets store (sync, one-shot)."""
-    conn = sqlite3.connect(sqlite_path)
+    conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         conn.row_factory = sqlite3.Row
         cur = conn.execute(

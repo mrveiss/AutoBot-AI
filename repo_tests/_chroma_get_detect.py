@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import ast
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 
 #: Callee names that return a Chroma collection.
@@ -167,16 +168,6 @@ def _is_none(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
-def _own_nodes(scope: ast.AST):
-    """Every node of *scope*'s own body, not descending into a nested function (its own scope)."""
-    todo = list(ast.iter_child_nodes(scope))
-    while todo:
-        node = todo.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            todo.extend(ast.iter_child_nodes(node))
-
-
 def _other_bindings(scope: ast.AST, nodes: list[ast.AST], none_targets: set[ast.AST]) -> set[str]:
     """Names *scope* binds in any way other than ``name = None``: parameters, loops, imports, ``global`` ..."""
     bound = {a.arg for a in ast.walk(scope.args) if isinstance(a, ast.arg)} if hasattr(scope, "args") else set()
@@ -198,7 +189,7 @@ def _other_bindings(scope: ast.AST, nodes: list[ast.AST], none_targets: set[ast.
 
 def _none_names(scope: ast.AST) -> set[str]:
     """Local names of *scope* that are definitely ``None``: assigned ``None`` and bound nowhere else."""
-    nodes = list(_own_nodes(scope))
+    nodes = list(scope_nodes(scope))
     assigns = [n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value and _is_none(n.value)]
     targets = [t for n in assigns for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
     none_targets = {t for t in targets if isinstance(t, ast.Name)}
@@ -233,8 +224,19 @@ def _read_parts(call: ast.Call):
     return None
 
 
-def _scopes(tree: ast.AST):
-    return [n for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))]
+def _scopes(scope: ast.AST, outer: frozenset[str] = frozenset()):
+    """``(scope, definitely-None names)`` for *scope* and each def and class under it.
+
+    A class body also sees the ``None`` names of the nearest function or module around it, unless it binds them.
+    """
+    none_names = _none_names(scope)
+    if isinstance(scope, ast.ClassDef):
+        none_names |= outer - _other_bindings(scope, list(scope_nodes(scope)), set())
+    yield scope, none_names
+    passed = outer if isinstance(scope, ast.ClassDef) else frozenset(none_names)
+    for node in scope_nodes(scope, enter=(ast.Lambda,)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield from _scopes(node, passed)
 
 
 def collection_gets(source: str) -> list[tuple[int, bool]]:
@@ -242,9 +244,9 @@ def collection_gets(source: str) -> list[tuple[int, bool]]:
     tree = parse_cache.parse(source)
     known = _assigned_collections(tree, _collection_params(tree))
     reads: list[tuple[int, bool]] = []
-    for scope in _scopes(tree):
-        none_names = _none_names(scope)
-        for node in _own_nodes(scope):
+    for scope, none_names in _scopes(tree):
+        # A read in a lambda is judged with the names of the scope around it; only that scope binds them.
+        for node in scope_nodes(scope, enter=(ast.Lambda,)):
             parts = _read_parts(node) if isinstance(node, ast.Call) else None
             if parts and _is_known_receiver(parts[0], known) and _is_collection_read(parts[1], none_names):
                 reads.append((node.lineno, _bounded(parts[2], none_names)))

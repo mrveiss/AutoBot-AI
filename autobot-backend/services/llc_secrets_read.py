@@ -26,7 +26,8 @@ behaviour is byte-identical until explicitly enabled.
 from __future__ import annotations
 
 import logging
-import os
+
+from autobot_shared.env_utils import env_flag
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +35,9 @@ LLC_UNIFIED_READ_ENV = "AUTOBOT_SECRETS_LLC_UNIFIED_READ"
 _MARKER = "imported_from_llc_secrets"
 
 
-def llc_unified_read_enabled() -> bool:
+def llc_envelope_read_enabled() -> bool:
     """Whether the LLC-secrets dual-read (envelope-first) path is enabled."""
-    return os.environ.get(LLC_UNIFIED_READ_ENV, "false").strip().lower() in ("1", "true", "yes")
+    return env_flag(LLC_UNIFIED_READ_ENV)
 
 
 async def _find_by_marker(session, source_id: str):

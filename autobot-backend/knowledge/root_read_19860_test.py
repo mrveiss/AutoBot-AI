@@ -71,7 +71,7 @@ async def test_an_admin_an_org_admin_and_a_user_still_cannot_read_anothers_priva
         {**USER, "is_superadmin": True},
         {**USER, "superadmin": True, "metadata": {"role": "superadmin"}},
         {**ADMIN, "is_platform_admin": True, "context": {"role": "superadmin"}},
-        # the development header (debug only) and the auth-disabled / service / run-token / bare-dict identities
+        # an unknown method and the auth-disabled / service / run-token / bare-dict identities
         {"username": "dev_superadmin", "role": "superadmin", "auth_method": "development"},
         {**SUPERADMIN, "auth_disabled": True},
         {**SUPERADMIN, "service": True},
@@ -195,10 +195,9 @@ def test_the_shared_visibility_rule_ignores_the_flag_so_no_other_subsystem_widen
     assert is_visible(Principal("A", None, frozenset(), True, True), resource, False) is False
 
 
-def test_the_development_header_and_auth_disabled_identities_are_not_superadmin():
-    # The exact dicts auth_middleware builds: `_extract_user_from_dev_header` (X-User-Role, development.debug only;
-    # no user_id, so the id falls back to the username) and `_get_auth_disabled_user` (the stub in conftest hides
-    # the real class here, so the shapes are written out).
+def test_an_unknown_method_and_auth_disabled_identities_are_not_superadmin():
+    # A method the middleware does not produce (no user_id, so the id falls back to the username), and the exact dict
+    # `_get_auth_disabled_user` builds (the stub in conftest hides the real class here, so it is written out).
     dev_user = {"username": "dev_superadmin", "role": "superadmin", "email": "x@y", "auth_method": "development"}
     disabled = {"user_id": "admin", "username": "admin", "role": "superadmin", "auth_disabled": True}
     for identity in (dev_user, disabled):

@@ -127,7 +127,7 @@ def _resolves(module: str, script_dir: Path | None = None) -> bool:
     """Resolve against the roots these scripts actually export on PYTHONPATH.
 
     ``script_dir`` is the importing script's own directory. Several of these
-    scripts export ``${SCRIPT_DIR}`` (see test_startup_coordinator.sh:15) and
+    scripts export ``${SCRIPT_DIR}`` (see the ``PYTHONPATH`` export in test_startup_coordinator.sh) and
     import a sibling module, so omitting it makes the guard report a false
     positive on a script that runs perfectly well (#14877).
     """

@@ -19,6 +19,11 @@
     timeout: "{{ vnc_port_wait_seconds | int }}"
   when: websockify_enabled | bool
 
+# For the deployment summary (deploy-full.yml), which runs on another host and cannot read this role's variables.
+- name: vnc | Record the RFB port that answered
+  ansible.builtin.set_fact:
+    vnc_verified_rfb_port: "{{ vnc_rfb_port | int }}"
+
 # Recorded only when both waits above passed; the xrdp removal is gated on it (#22211).
 - name: vnc | Record that VNC is verified
   ansible.builtin.set_fact:

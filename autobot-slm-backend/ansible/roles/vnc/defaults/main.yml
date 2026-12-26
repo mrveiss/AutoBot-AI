@@ -69,7 +69,7 @@ vnc_geometry: "{{ lookup('env', 'VNC_GEOMETRY') | default('1920x1080', true) }}"
 vnc_depth: "{{ lookup('env', 'VNC_DEPTH') | default('24', true) }}"
 
 # Websockify settings
-websockify_port: "{{ lookup('env', 'WEBSOCKIFY_PORT') | default('6080', true) }}"
+websockify_port: "{{ lookup('env', 'WEBSOCKIFY_PORT') | default(novnc_port, true) }}"
 websockify_enabled: "{{ lookup('env', 'WEBSOCKIFY_ENABLED') | default('true', true) }}"
 
 # noVNC installation

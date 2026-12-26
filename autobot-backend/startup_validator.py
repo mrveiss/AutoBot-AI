@@ -125,7 +125,7 @@ class StartupValidator:
             "agents.librarian_assistant",
             "agents.llm_failsafe_agent",
             "async_chat_workflow",
-            "circuit_breaker",
+            "autobot_shared.circuit_breaker",
         ]
 
         # Services to validate connectivity

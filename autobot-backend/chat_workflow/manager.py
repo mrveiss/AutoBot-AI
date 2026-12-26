@@ -50,7 +50,7 @@ from chat_workflow.stream_identity import (
     streamed_prose_usage,
     usage_marker,
 )
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step, record_parse_failure
+from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, record_parse_failure
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_BARE_CLOSE_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -86,9 +86,10 @@ from .prompt_window import chat_request_options, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
-from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
+from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
+from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -632,9 +633,8 @@ class ChatWorkflowManager(
         Process chunk data and detect content type.
 
         Issue #665: Extracted from _stream_llm_response to reduce function length.
-        Issue #1313: Only run full type detection when chunk contains '[' or ']',
-        which is the only way a tag boundary can occur. This avoids scanning
-        the entire accumulated content on every chunk (O(n²) → amortized O(n)).
+        Issue #1313: Only run full type detection when the chunk may complete a tag
+        (``may_change_segment``), not on every chunk (O(n²) → amortized O(n)).
 
         Returns:
             Tuple of (chunk_text, new_llm_response, new_current_segment, new_type)
@@ -647,8 +647,8 @@ class ChatWorkflowManager(
         new_llm_response = llm_response + chunk_text
         new_current_segment = current_segment + chunk_text
 
-        # Issue #1313: Skip expensive full-content scan when chunk has no tag chars
-        if "[" in chunk_text or "]" in chunk_text:
+        # Issue #1313: Skip expensive full-content scan when the chunk completes no tag
+        if may_change_segment(new_llm_response, chunk_text):
             new_type = self._detect_content_type(new_llm_response, current_message_type)
         else:
             new_type = current_message_type
@@ -2374,8 +2374,6 @@ before summarizing.
                 iteration,
                 len(ctx.execution_history),
             )
-            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
-                yield fallback
             yield (llm_response, tool_calls, True)
             return
 
@@ -2383,12 +2381,8 @@ before summarizing.
 
     @staticmethod
     def _parse_exhausted_fallback(ctx, llm_response: str, iteration: int) -> WorkflowMessage | None:
-        """The readable fallback when the last permitted iteration left only an unparsed TOOL_CALL (#21843).
-
-        Cleaning removes the call, so without this the turn would store no reply at all; the graph path
-        substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
-        """
-        if clean_reply_text(llm_response) or parse_failure_step(llm_response, iteration) is None:
+        """The readable fallback when the turn's last reply holds no answer (``lacks_answer``), else None."""
+        if not lacks_answer(llm_response, iteration):
             return None
         message = WorkflowMessage(
             type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
@@ -2529,6 +2523,9 @@ before summarizing.
             else:
                 yield item
 
+        if should_stop and llm_response is not None:  # graph path: apply_parse_feedback owns it (#23296)
+            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
+                yield fallback
         yield (llm_response, tool_calls, should_stop)
 
     async def _yield_tool_results_and_decide(
@@ -2911,9 +2908,9 @@ before summarizing.
             # that never matched the full grammar (genuinely unparsed)
             # so raw markup never renders. Guarded no-op otherwise.
             # Tool output is data, not a reply: only the guarded strip applies, never the reply cleaner (#21843).
-            content = (
-                clean_reply_text(wf_msg.content) if sender == "assistant" else strip_unparsed_tool_tags(wf_msg.content)
-            )
+            content = strip_unparsed_tool_tags(wf_msg.content or "")
+            if sender == "assistant":  # an answer given through a tool has its echoes removed here (#23893)
+                content = clean_reply_text(filter_internal_prompts(wf_msg.content or ""))
             # Issue #4448: Extract KB-only citations into top-level sources list.
             # metadata.citations holds knowledge-base entries only (#21976: the answer's own
             # sources, tool steps included, are attached at the turn's end) — keep those here.
@@ -3239,12 +3236,11 @@ before summarizing.
         if language:
             session.metadata["language"] = language
 
-        # #11261/#18825: tenant scopes trajectory reads (#11089); user/org are the VERIFIED principal, every turn.
+        # #18825: the session's user/org are the VERIFIED principal, every turn. #23822: this turn reads its own.
         stamp_verified_identity(session.metadata, context)
         if context:
-            session.metadata["tenant_id"] = context.get("tenant_id") or context.get("org_id") or ""
-            # #11501 T2: the board-tool teaching is appended for this turn only. The company is the VERIFIED one, never
-            # the request body's own ``company_id`` (#16692).
+            # #16692: the VERIFIED company, never the request body's own ``company_id``. #23822: the prompt takes the
+            # turn's company from its context, not from here.
             session.metadata["company_id"] = context.get(VERIFIED_COMPANY_KEY) or ""
             # #11585: per-request model override — persisted on the session so
             # later messages in this conversation inherit the choice.
@@ -3252,7 +3248,12 @@ before summarizing.
                 session.metadata["model_override"] = str(context["model"])
 
         llm_params = await self._prepare_llm_request_params(
-            session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode
+            session,
+            message,
+            use_knowledge=use_knowledge,
+            language=language,
+            lightweight_mode=lightweight_mode,
+            context=context,
         )
         # MVA-1993: Store lightweight_mode in params for response metadata
         llm_params["lightweight_mode_used"] = lightweight_mode
@@ -3265,14 +3266,7 @@ before summarizing.
 
         # Issue #5073: pre-compact hook — fire-and-forget before returning so
         # the snapshot is enqueued before the next LLM call consumes the context.
-        asyncio.create_task(
-            self._fire_pre_compact_hook(
-                session_id=session.session_id,
-                conversation_history=session.conversation_history or [],
-                user_id=session.metadata.get("user_id"),  # the verified identity stamped above (#18825)
-                model_name=llm_params.get("model", ""),
-            )
-        )
+        start_pre_compact_hook(self, session, context, llm_params.get("model", ""))
 
         return llm_params
 
@@ -3385,13 +3379,8 @@ before summarizing.
         if proof is not None:
             yield proof  # #21976: the answer's sources and proof, live as stored
 
-        # Issue #5073: fire-and-forget memory tasks via stop hook (non-blocking).
-        # Replaces the direct verbatim-store asyncio.create_task from #5070 with
-        # a Celery-backed stop hook so writes are durable and off the hot path.
-        user_id = context.get("user_id") if context else None
-        tenant_id = (context.get("tenant_id") or context.get("org_id")) if context else None
-        turn = len([m for m in workflow_messages if m.type == "response"])
-        asyncio.create_task(self._fire_stop_hook(session_id, message, combined_response, user_id, turn, tenant_id))
+        # Issue #5073: memory tasks via the stop hook (non-blocking), saved under this turn's verified identity.
+        start_stop_hook(self, session_id, message, combined_response, context, workflow_messages)
 
     async def _fire_stop_hook(
         self,
@@ -3407,7 +3396,7 @@ before summarizing.
         Issue #5073: Delegates to chat_workflow.stop_hook.on_turn_complete
         which enqueues write_verbatim + extract_facts Celery tasks.
         #11261: also passes tenant_id so trajectory capture stays scoped.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.stop_hook import on_turn_complete
 
@@ -3431,7 +3420,7 @@ before summarizing.
 
         Issue #5073: Delegates to chat_workflow.compact_hook.on_pre_compact
         which enqueues compact_snapshot_task when usage ≥ 85 %.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.compact_hook import on_pre_compact
 

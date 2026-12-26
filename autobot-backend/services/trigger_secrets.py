@@ -23,6 +23,7 @@ from typing import Any
 
 from autobot_shared.env_utils import env_float_clamped, env_str
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -117,9 +118,9 @@ def find_plaintext_secret_trigger_ids(redis: Any) -> list[str]:
     """
     ids = []
     for key in redis.scan_iter(match=f"{SECRET_PREFIX}*"):
-        key = key.decode() if isinstance(key, bytes) else key
+        key = decode_redis_value(key)
         raw = redis.get(key)
-        stored = raw.decode() if isinstance(raw, bytes) else raw
+        stored = decode_redis_value(raw)
         if stored and is_legacy_plaintext(stored):
             ids.append(key[len(SECRET_PREFIX) :])
     return sorted(ids)

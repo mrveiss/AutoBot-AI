@@ -49,6 +49,7 @@ from agent_loop.search.base import SearchResult
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
 
@@ -255,9 +256,7 @@ class ResearchCheckpointGate(AsyncRedisClientMixin):
         _, dec_key = self._keys(session_id, cp_type)
         redis = await self._get_redis()
         raw = await redis.get(dec_key)
-        if raw is None:
-            return "unknown"
-        return raw if isinstance(raw, str) else raw.decode("utf-8")
+        return "unknown" if raw is None else decode_redis_value(raw)
 
     async def wait_for_decision(
         self,
@@ -387,9 +386,7 @@ class ApprovalGate(AsyncRedisClientMixin):
         redis = await self._get_redis()
         status_key = self._STATUS_KEY_TEMPLATE.format(session_id=session_id, exp_id=experiment_id)
         raw = await redis.get(status_key)
-        if raw is None:
-            return "unknown"
-        return raw if isinstance(raw, str) else raw.decode("utf-8")
+        return "unknown" if raw is None else decode_redis_value(raw)
 
     async def wait_for_approval(
         self,

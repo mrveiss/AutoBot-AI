@@ -95,9 +95,9 @@ class ModelOptimizer:
         self._redis_init_lock = asyncio.Lock()
 
         # Configuration
-        self._performance_threshold = config.get("llm.optimization.performance_threshold", 0.8)
-        self._cache_ttl = config.get("llm.optimization.cache_ttl", 3600)  # 1 hour
-        self._min_samples = config.get("llm.optimization.min_samples", 5)
+        self._performance_threshold = config.get_nested("llm.optimization.performance_threshold", 0.8)
+        self._cache_ttl = config.get_nested("llm.optimization.cache_ttl", 3600)  # 1 hour
+        self._min_samples = config.get_nested("llm.optimization.min_samples", 5)
 
         # Model classification rules - default set used when no config override is present.
         # ModelClassifier.__init__ requires the classifications mapping; build the canonical

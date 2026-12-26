@@ -177,6 +177,11 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
         return None
 
 
+#: Pass as ``timeout`` for work whose length nobody can bound, such as a recording of any length. The caller
+#: must then notice a dead run itself (a heartbeat, a budget per step).
+NO_TIMEOUT = float("inf")
+
+
 def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = None) -> T:
     """Run ``coro`` on the worker loop and block for its result.
 
@@ -184,7 +189,7 @@ def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = 
     coroutine never blocks the task thread forever. Raises whatever ``coro`` raises. If
     the waiting thread is interrupted (a Celery soft time limit, ``KeyboardInterrupt``)
     or the timeout elapses, the pending future is cancelled so a runaway task cannot
-    hold the loop for later tasks.
+    hold the loop for later tasks. :data:`NO_TIMEOUT` waits until the coroutine ends.
     """
     if timeout is None:
         timeout = WORKER_LOOP_RUN_TIMEOUT
@@ -194,7 +199,7 @@ def run_in_worker_loop(coro: Coroutine[Any, Any, T], *, timeout: float | None = 
         raise RuntimeError("run_in_worker_loop() called from the worker loop itself; await the coroutine instead")
     future = asyncio.run_coroutine_threadsafe(coro, loop)
     try:
-        return future.result(timeout)
+        return future.result(None if timeout == NO_TIMEOUT else timeout)
     except BaseException:
         future.cancel()
         raise

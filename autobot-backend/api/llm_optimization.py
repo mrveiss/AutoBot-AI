@@ -7,6 +7,7 @@ LLM Model Optimization API Endpoints
 Provides intelligent model selection, performance tracking, and optimization suggestions.
 """
 
+import asyncio
 import time
 from typing import List
 
@@ -31,9 +32,10 @@ from api.schemas_agent import (
 )
 from api.system_health import register_singleton_probe
 from auth_middleware import check_admin_permission
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from config.manager import get_config_manager
+from services.config_manager_writer import merge_nested_and_save
 from services.llm_service import get_llm_service
 from utils.model_optimizer import TaskRequest, get_model_optimizer
 
@@ -419,9 +421,9 @@ async def get_optimization_config(admin_check: bool = Depends(check_admin_permis
     Issue #744: Requires admin authentication."""
     try:
         optimization_config = {
-            "performance_threshold": config.get("llm.optimization.performance_threshold", 0.8),
-            "cache_ttl": config.get("llm.optimization.cache_ttl", 3600),
-            "min_samples": config.get("llm.optimization.min_samples", 5),
+            "performance_threshold": config.get_nested("llm.optimization.performance_threshold", 0.8),
+            "cache_ttl": config.get_nested("llm.optimization.cache_ttl", 3600),
+            "min_samples": config.get_nested("llm.optimization.min_samples", 5),
             "model_classification": {
                 "lightweight_threshold": "< 2B parameters",
                 "standard_range": "2-8B parameters",
@@ -611,9 +613,7 @@ async def update_inference_optimization_settings(
             },
         }
 
-        # Save to config
-        config.set("optimization", optimization_config)
-        config.save()
+        await asyncio.to_thread(merge_nested_and_save, config, "optimization", optimization_config)
 
         logger.info("Inference optimization settings updated")
 
@@ -624,12 +624,11 @@ async def update_inference_optimization_settings(
             "timestamp": time.time(),
         }
 
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Error updating inference optimization settings: %s", e)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to update inference optimization settings",
-        )
+        raise HTTPException(status_code=500, detail="Failed to update inference optimization settings")
 
 
 @router.get("/inference/metrics", response_model=LLMInferenceMetricsResponse)

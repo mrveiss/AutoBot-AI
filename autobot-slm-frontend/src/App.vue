@@ -20,8 +20,10 @@ import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmTheme } from '@/composables/useSlmTheme'
+import { lastSyncActions } from '@/composables/syncActions'
 import { ensureTimezone } from '@/composables/useTimezone'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
+import OptionalStepWarnings from '@/components/OptionalStepWarnings.vue'
 
 provideToast()
 
@@ -42,6 +44,7 @@ watch(
       await initializeApp()
     } else {
       ws.disconnect()
+      lastSyncActions.value = [] // they name nodes: nothing of them outlives the session
     }
   }
 )
@@ -99,6 +102,7 @@ onMounted(async () => {
       <div class="flex-1 flex flex-col overflow-hidden">
         <!-- Issue #741: Top-bar notification for code updates -->
         <UpdateNotification />
+        <OptionalStepWarnings />
         <main
           id="main-content"
           class="flex-1 overflow-auto"

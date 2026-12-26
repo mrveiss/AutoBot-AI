@@ -1124,6 +1124,47 @@
       register: backend_pip_install
       tags: [backend, deps]
 
+    # #23661: optional, so it never gates the update. It runs on every update, so a failed one is retried.
+    - name: "[PLAY 2] Backend | Optional media libraries (#23661)"
+      block:
+        - name: "[PLAY 2] Backend | Install media libraries (#23661)"
+          command:
+            # timeout(1), not the task keyword: an expired keyword fails the task before failed_when is read.
+            # The limit is the one a role sync uses, read from the environment of the process that runs Ansible.
+            cmd: >-
+                 timeout -k 30 {{ [lookup('env', 'AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S') | int(900), 1] | max }}
+                 {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
+                 -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
+                 -c {{ autobot.base_dir }}/constraints/shared.txt
+                 --quiet --timeout 120
+            chdir: "{{ autobot.base_dir }}/autobot-backend"
+          become: true
+          become_user: autobot
+          environment:
+            PIP_DEFAULT_TIMEOUT: "120"
+          register: backend_media_pip
+          changed_when: false
+          failed_when: false
+        - name: "[PLAY 2] Backend | Warn that the media libraries are missing (#23661)"
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: optional media libraries were not installed on {{ inventory_hostname }}; the next
+              update retries. {{ (backend_media_pip.stderr | default('', true))[-300:] }}
+          when: backend_media_pip is not skipped and backend_media_pip.rc | default(1) != 0
+        - name: "[PLAY 2] Backend | Note the media result for the summary (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: not installed, retried by the next update"
+          when: backend_media_pip is not skipped and backend_media_pip.rc | default(1) != 0
+      rescue:
+        - name: "[PLAY 2] Backend | Media install did not finish (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: did not finish, retried by the next update"
+        - name: "[PLAY 2] Backend | Warn that the media install did not finish (#23661)"
+          ansible.builtin.debug:
+            msg: "WARNING: optional media libraries: {{ media_install_warning }}"
+      when: "'backend' in group_names"
+      tags: [backend, deps]
+
     # #12907/#12959: the credential-store reconciliation is owned by
     # roles/postgresql (tasks/credentials_reconcile.yml) and this play applied
     # neither the role nor an inline copy — so the #12907 fix was merged, closed
@@ -1226,38 +1267,15 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # Full user management requires the autobot_app DB password (#10636).
-    #
-    # GH#12883: this used to read ONLY /etc/autobot/autobot-db-credentials.env.
-    # On a live host that file was a month stale and held a value PostgreSQL
-    # rejects — that is what tried to overwrite a working credential and would
-    # have taken the database out on the next backend restart.
-    #
-    # /etc/autobot/db-credentials.env is the canonical store: PLAY 1 already
-    # slurps it for the SLM migrations above, and its value is the one that
-    # actually authenticates. Prefer it; keep the legacy file as a fallback for
-    # hosts provisioned before it existed.
-    #
-    # `tail -n 1` is load-bearing, not defensive. db-credentials.env is appended
-    # to rather than rewritten, so this key can appear more than once with the
-    # CURRENT value LAST. That matches `set -a; . file` semantics (last
-    # assignment wins); a `head -1` would read the stale first copy and
-    # reintroduce the exact outage this fixes.
+    # Full user management requires the autobot_app DB password (#10636). Which file holds it, and
+    # which of two assignments counts, is the shared reader's business (#12883, #21336): a copy of
+    # it here is how this play and the roles came to read different files.
     - name: "[PLAY 2] Backend | Read autobot_app DB password (#10636, #12883)"
-      ansible.builtin.shell:
-        cmd: |
-          k=AUTOBOT_DB_PASSWORD
-          v=$(grep -oP "^${k}=\K.*" /etc/autobot/db-credentials.env 2>/dev/null | tail -n 1)
-          if [ -z "$v" ]; then
-            v=$(grep -oP "^${k}=\K.*" /etc/autobot/autobot-db-credentials.env 2>/dev/null | tail -n 1)
-          fi
-          printf '%s' "$v"
-      register: existing_autobot_db_password
-      become: true
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/read_postgres_app_credentials.yml
+        apply:
+          tags: [backend, env]
       when: "'backend' in group_names"
-      failed_when: false
-      changed_when: false
-      no_log: true
       tags: [backend, env]
 
     # Initial platform-admin password — backend seeds the default admin into
@@ -1302,11 +1320,11 @@
     - name: "[PLAY 2] Backend | Refuse to overwrite a working DB password (#12883)"
       vars:
         _current: "{{ current_env_db_password.stdout | default('') | trim }}"
-        _incoming: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        _incoming: "{{ _postgres_app_password_read | default('') }}"
       ansible.builtin.fail:
         msg: >-
-          Refusing to rewrite .env: the DB password in
-          /etc/autobot/autobot-db-credentials.env differs from the one currently
+          Refusing to rewrite .env: the DB password in the node's
+          database credentials file differs from the one currently
           authenticating in {{ autobot.base_dir }}/autobot-backend/.env. Writing it would
           break PostgreSQL auth on the next backend restart (#12883). Reconcile
           the two credential stores, then re-run. The working value is the one in
@@ -1343,7 +1361,7 @@
         backend_jwt_secret: "{{ (existing_slm_secret_key.stdout | default('') | trim) if (existing_slm_secret_key.stdout | default('') | trim) | length > 0 else (existing_secret_key.stdout | default('') | trim) }}"
         # #10636: full-user-management DB password, read from /etc/autobot above. The internal
         # service API key is the fact resolved above (#20750), not passed here.
-        backend_postgres_password: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        backend_postgres_password: "{{ _postgres_app_password_read | default('') }}"
         # #10636: seed the default platform admin on first boot (full user mgmt).
         autobot_admin_password: "{{ _admin_seed_password_read | default('') }}"
       tags: [backend, env]
@@ -2019,7 +2037,7 @@
     - name: "[PLAY 2] Browser | Wait for service to be ready"
       wait_for:
         host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(9001) }}"
+        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
         timeout: 60
         delay: 5
       delegate_to: localhost
@@ -2535,7 +2553,8 @@
         apply:
           tags: [monitoring, prometheus]
       vars:
-        scrape_token_env_files: ["{{ autobot_backend_env_file }}"]
+        # The file the backend loads comes first: an env-only update renders only that one (#23809).
+        scrape_token_env_files: ["{{ autobot.base_dir }}/autobot-backend/.env", "{{ autobot_backend_env_file }}"]
 
     # `apply: {become: true}`, not a bare `become` -- ansible rejects the whole
     # playbook for the latter on include_role (#12886).
@@ -2549,6 +2568,18 @@
 
     # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
+      ansible.builtin.meta: flush_handlers
+
+    # #23809: only an Alertmanager this role installed; a config edited on the host is kept.
+    - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_update
+        apply:
+          become: true
+          tags: [monitoring, prometheus]
+
+    - name: "[PLAY 2c] Monitoring | Apply a pending Alertmanager restart (#23809)"
       ansible.builtin.meta: flush_handlers
 
 # =============================================================================
@@ -2668,5 +2699,27 @@
           - "  SLM Admin:     https://{{ slm_host | default('(not-deployed)') }}/"
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
+          - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
+
+# =============================================================================
+# PLAY 4: Alertmanager webhook (#23809)
+# =============================================================================
+# The last play: a failure on the only monitoring host ends the run, and must not skip Play 3's cleanup and reports.
+- name: "Play 4 - Check the Alertmanager webhook"
+  hosts: monitoring_vm
+  gather_facts: false
+  tags: [monitoring, prometheus]
+
+  tasks:
+    - name: "[PLAY 4] Monitoring | Check that the backend accepts the Alertmanager webhook (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_webhook_check
+        apply:
+          become: true
+          tags: [monitoring, prometheus]
+      vars:
+        alertmanager_webhook_allow_undelivered: true
+      when: _alertmanager_webhook_expected | default(false) | bool

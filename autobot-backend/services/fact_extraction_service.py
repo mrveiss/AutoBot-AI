@@ -45,14 +45,14 @@ class FactExtractionService:
         self.extraction_agent = KnowledgeExtractionAgent()
         self.redis_client = None  # Lazy init (#2725)
 
-        # Configuration
+        setting = config_manager.get_nested
         self.fact_storage_prefix = "atomic_fact:"
         self.fact_index_key = "atomic_facts_index"
         self.extraction_history_key = "fact_extraction_history"
-        self.batch_size = config_manager.get("fact_extraction.batch_size", 50)
-        self.enable_deduplication = config_manager.get("fact_extraction.enable_deduplication", True)
-        self.enable_entity_resolution = config_manager.get("fact_extraction.enable_entity_resolution", True)
-        self.enable_temporal_invalidation = config_manager.get("fact_extraction.enable_temporal_invalidation", True)
+        self.batch_size = setting("fact_extraction.batch_size", 50)
+        self.enable_deduplication = setting("fact_extraction.enable_deduplication", True)
+        self.enable_entity_resolution = setting("fact_extraction.enable_entity_resolution", True)
+        self.enable_temporal_invalidation = setting("fact_extraction.enable_temporal_invalidation", True)
 
         logger.info("Fact Extraction Service initialized")
 

@@ -27,7 +27,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 _BACKEND = Path(__file__).resolve().parent.parent
-for _p in (str(_BACKEND), str(_BACKEND.parent / "autobot_shared")):
+for _p in (str(_BACKEND.parent), str(_BACKEND)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

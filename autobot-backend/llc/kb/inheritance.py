@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 
 from .collections import company_collection, company_id_of
 from .rag_assembler import AssemblerProfile, LLCRAGAssembler
@@ -118,7 +119,7 @@ class KbInheritanceResolver:
         self,
         collections: List[Tuple[str, float]],
         query_text: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         work_item_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Search KB across pre-fetched collection chain and re-rank by weight.
@@ -215,7 +216,7 @@ class KbInheritanceResolver:
         session: AsyncSession,
         company_id: str,
         query_text: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         work_item_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Search KB across company hierarchy and re-rank by weight.

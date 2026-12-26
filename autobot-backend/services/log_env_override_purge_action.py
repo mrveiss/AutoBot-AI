@@ -25,6 +25,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from models.approval import ApprovalComment, ApprovalStatus
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
@@ -103,21 +104,12 @@ async def _review(approval: "Approval", session: "AsyncSession") -> bool:
     return await is_self_approval(approval, session, what="the log purge")
 
 
-async def _record_outcome(attempt, outcome: str, failure: str | None = None, details: dict | None = None) -> None:
-    """Write the outcome row so that a cancellation cannot leave an attempt-only row: the write is a task awaited
-    to its end even if this coroutine is cancelled (the cancellation is re-raised after). A failure of ANY kind,
-    BaseException included, is logged under ``OUTCOME_MISSING_MARKER``."""
-    task = asyncio.ensure_future(record_control_outcome(attempt, outcome, failure, details))
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-        except BaseException:  # noqa: BLE001 -- inspected below
-            break
-    exc = None if task.cancelled() else task.exception()
-    if exc is not None:
+async def _write_outcome(attempt, outcome: str, failure: str | None, details: dict | None) -> None:
+    """Write the outcome row. A failure of ANY kind, BaseException included, is logged under
+    ``OUTCOME_MISSING_MARKER``. An Exception stops here; anything else, a cancel included, is raised."""
+    try:
+        await record_control_outcome(attempt, outcome, failure, details)
+    except BaseException as exc:  # noqa: BLE001 -- a missing outcome row must be named, whatever caused it
         logger.error(
             "%s attempt_id=%s control=%s: the outcome write raised %s",
             OUTCOME_MISSING_MARKER,
@@ -125,22 +117,19 @@ async def _record_outcome(attempt, outcome: str, failure: str | None = None, det
             OPERATION,
             type(exc).__name__,
         )
-    if cancelled:
-        raise asyncio.CancelledError
-    if exc is not None and not isinstance(exc, Exception):
-        raise exc
+        if not isinstance(exc, Exception):
+            raise
+
+
+async def _record_outcome(attempt, outcome: str, failure: str | None = None, details: dict | None = None) -> None:
+    """Write the outcome row so that a cancellation cannot leave an attempt-only row: the write finishes even if
+    this coroutine is cancelled (the cancellation is raised after)."""
+    write = _write_outcome(attempt, outcome, failure, details)
+    await finish_through_cancel(write, name="log purge outcome write")
 
 
 async def _record_real_outcome(attempt, task: "asyncio.Future", approval_id: str, approver: str, self_ap: bool) -> None:
-    """After a cancellation: wait for the purge worker thread to really finish (it cannot be stopped), however many
-    more times this coroutine is cancelled, then record what it did. The caller re-raises the cancellation."""
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            pass  # cancelled again: keep waiting, the real outcome is still owed
-        except BaseException:  # noqa: BLE001 -- the worker failed; recorded below
-            break
+    """After a cancellation, once the purge task has ended: record what it did. The caller re-raises."""
     base = {"approval_id": approval_id}
     exc = None if task.cancelled() else task.exception()
     if task.cancelled():  # the task, not the thread, was cancelled (e.g. loop shutdown): the thread may still run
@@ -157,7 +146,7 @@ async def _run_purge(attempt, approval_id: str, approver: str, self_ap: bool) ->
     """Purge in a worker thread; whatever ends it (an error, a cancellation) gets its outcome row first."""
     task = asyncio.ensure_future(asyncio.to_thread(purge_all))
     try:
-        return await asyncio.shield(task)
+        return await finish_through_cancel(task, name="log purge")
     except asyncio.CancelledError:
         await _record_real_outcome(attempt, task, approval_id, approver, self_ap)
         raise

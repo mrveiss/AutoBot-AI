@@ -49,6 +49,10 @@
     frontend_tls_port: 443
     frontend_tls_cert: "{{ tls_cert_dir }}/server-cert.pem"
     frontend_tls_key: "{{ tls_cert_dir }}/server-key.pem"
+    nginx_enabled_sites: /etc/nginx/sites-enabled
+    frontend_site_path: "{{ nginx_enabled_sites }}/autobot-frontend"
+    # Serves both on a node shared with the SLM (#2829)
+    slm_site_path: "{{ nginx_enabled_sites }}/{{ slm_nginx_config | default('autobot-slm') }}"
 
   tasks:
     - name: Verify TLS certificates exist
@@ -77,24 +81,108 @@
         proto: tcp
       ignore_errors: true
 
-    - name: Deploy TLS-enabled frontend service
-      ansible.builtin.template:
-        src: roles/frontend/templates/autobot-frontend.service.j2
-        dest: /etc/systemd/system/autobot-frontend.service
-        mode: "0644"
+    # #23862: nginx serves the built frontend, over TLS, from the site the frontend role wrote. This play has not got
+    # the settings that role renders the site from, so it only changes the certificate the site names.
+    - name: Look for the nginx sites that can serve the frontend (#23862)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ frontend_site_path }}"
+        - "{{ slm_site_path }}"
+      register: frontend_sites
+
+    - name: Fail if nginx does not serve the frontend here (#23862)
+      ansible.builtin.assert:
+        that: frontend_sites.results | selectattr('stat.exists') | list | length > 0
+        fail_msg: "No nginx site serves the frontend on {{ inventory_hostname }}. Deploy the frontend role to it first."
+
+    # Not changed here: the SLM's own role writes that site and decides which certificate it names.
+    - name: Read the SLM's nginx site (#23862)
+      ansible.builtin.slurp:
+        src: "{{ slm_site_path }}"
+      register: slm_site
+      when: not frontend_sites.results[0].stat.exists
+
+    # Only the co-located form of that site has a "location /"; the other one redirects "/" to the SLM.
+    - name: Fail if the SLM's site does not serve the frontend with this certificate (#23862)
+      ansible.builtin.assert:
+        that:
+          - slm_site_text is search('(?m)^[ \t]*location / [{]')
+          - slm_site_certs == [frontend_tls_cert]
+        fail_msg: >-
+          {{ slm_site_path }} must serve the frontend on {{ inventory_hostname }} with {{ frontend_tls_cert }}.
+          It names {{ slm_site_certs | join(', ') or 'no certificate' }}. Set autobot_tls_remote_cert_dir for this
+          node and run playbooks/provision-fleet-roles.yml, which writes that site for both.
       vars:
-        frontend_user: autobot
-        frontend_group: autobot
-        frontend_install_dir: "{{ autobot.base_dir }}"
-        frontend_log_dir: /var/log/autobot
-        frontend_host: "0.0.0.0"
-      notify:
-        - reload systemd
-        - restart frontend
+        slm_site_text: "{{ slm_site.content | b64decode }}"
+        slm_site_certs: >-
+          {{ slm_site_text | regex_findall('(?m)^[ \t]*ssl_certificate[ \t]+([^;]+);') | unique | list }}
+      when: not frontend_sites.results[0].stat.exists
+
+    # The frontend role writes this site again from autobot_tls_remote_cert_dir. Set that too when the certificates
+    # stay in a folder of their own; tls_cert_dir alone lasts until the role's next run.
+    - name: Put the certificate into the frontend's nginx site, or leave the site as it was (#23862)
+      block:
+        - name: Read the frontend's nginx site
+          ansible.builtin.slurp:
+            src: "{{ frontend_site_path }}"
+          register: frontend_site_before
+          when: frontend_sites.results[0].stat.exists
+
+        - name: Point the frontend's nginx site at the certificate and key
+          ansible.builtin.replace:
+            path: "{{ frontend_site_path }}"
+            regexp: '^(\s*{{ item.directive }})\s+[^;]+;'
+            replace: '\1 {{ item.file }};'
+          loop:
+            - {directive: ssl_certificate, file: "{{ frontend_tls_cert }}"}
+            - {directive: ssl_certificate_key, file: "{{ frontend_tls_key }}"}
+          loop_control:
+            label: "{{ item.directive }}"
+          when: frontend_sites.results[0].stat.exists
+
+        - name: Check the nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+      rescue:
+        # A broken site on disk would keep nginx from starting at the next reboot.
+        - name: Put the frontend's nginx site back
+          ansible.builtin.copy:
+            content: "{{ frontend_site_before.content | b64decode }}"
+            dest: "{{ frontend_site_path }}"
+            mode: "0644"
+            follow: true  # the enabled site is a link to the one in sites-available
+          when: frontend_site_before.content is defined
+
+        - name: Stop, nginx did not accept the change
+          ansible.builtin.fail:
+            msg: >-
+              TLS was not enabled on {{ inventory_hostname }} and its nginx site is as it was:
+              {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('unknown error'), true) }}
+
+    # Earlier versions of this playbook installed one, on the port nginx needs.
+    - name: Look for the development server's unit (#23862)
+      ansible.builtin.stat:
+        path: /etc/systemd/system/autobot-frontend.service
+      register: frontend_dev_unit
+
+    - name: Stop and disable the development server (#23862)
+      ansible.builtin.systemd:
+        name: autobot-frontend
+        state: stopped
+        enabled: false
+      when: frontend_dev_unit.stat.exists
+
+    # Always: the certificate files may be new while the site still names the same ones.
+    - name: Load the certificate into nginx (#23862)
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+        enabled: true
 
     # #10084: VITE_* is baked into the SPA bundle at BUILD time, so the HTTPS
     # backend URL must land in the build dir's env (was the wrong dir
-    # /opt/autobot/autobot-vue) and the frontend must be REBUILT (a restart
+    # /opt/autobot/autobot-vue) and the frontend must be REBUILT (a reload
     # alone cannot change the already-built bundle). .env.production.local is
     # Vite's highest-precedence production layer, overriding .env.production.
     - name: Update frontend build env for HTTPS backend (#10084)
@@ -107,20 +195,13 @@
         owner: autobot
         group: autobot
       when: backend_tls_enabled | default(false)
-      notify:
-        - rebuild frontend
-        - restart frontend
+      notify: rebuild frontend
 
   handlers:
-    - name: reload systemd
-      ansible.builtin.systemd:
-        daemon_reload: true
-
     # #10084: rebuild the SPA so the new VITE_API_BASE_URL is baked into
-    # dist/. Defined before "restart frontend" so both fire in order when
-    # notified. #15603: staged build-then-swap (#15557, #15610's mechanism)
-    # — a failed rebuild here used to empty the served directory and then
-    # still hand off to "restart frontend" below with nothing to serve.
+    # dist/. #15603: staged build-then-swap (#15557, #15610's mechanism)
+    # — a failed rebuild here used to empty the served directory. nginx
+    # serves the new build without a restart.
     - name: rebuild frontend
       ansible.builtin.include_tasks: roles/_shared/tasks/build_publish_slm_frontend.yml
       vars:
@@ -129,11 +210,6 @@
         slm_frontend_publish_user: autobot
         slm_frontend_publish_build_script: "build"
         slm_frontend_publish_build_env: {}
-
-    - name: restart frontend
-      ansible.builtin.include_tasks: _shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
-      vars:
-        restart_unit_name: autobot-frontend
 
 
 # ===== Backend TLS Enablement =====

@@ -39,5 +39,6 @@ def test_the_control_get_nested_does_reload_on_a_stale_cache():
     assert cfg.reloads == 1
 
 
-def test_the_reentry_stub_has_the_same_accessor():
+def test_the_reentry_stub_has_the_same_accessor(monkeypatch):
+    monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)  # else it forwards (#23781)
     assert _ConfigStub().get_nested_loaded("backend.llm.ollama", {}) == {}

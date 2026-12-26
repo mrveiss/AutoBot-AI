@@ -58,6 +58,7 @@ from autobot_shared.coordination.work_claims import (
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -209,8 +210,7 @@ def _key(scope: Scope) -> str:
 
 
 def _decode(raw: bytes | str) -> Waiter:
-    if isinstance(raw, bytes):
-        raw = raw.decode()
+    raw = decode_redis_value(raw)
     return Waiter(**json.loads(raw))
 
 
@@ -339,7 +339,7 @@ async def all_waiters() -> dict[str, list[Waiter]]:
     prefix = _WAIT_KEY.format(kind="", path="").rstrip(":")
     queues: dict[str, list[Waiter]] = {}
     async for raw in client.scan_iter(match=f"{prefix}:*"):
-        key = raw.decode() if isinstance(raw, bytes) else raw
+        key = decode_redis_value(raw)
         kind, _, path = key[len(prefix) + 1 :].partition(":")
         try:
             scope = Scope.parse(f"{kind}:{path}")

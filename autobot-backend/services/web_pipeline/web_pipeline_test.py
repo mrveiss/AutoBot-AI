@@ -16,9 +16,9 @@ Coverage:
   - InterceptedRequest.succeeded is True when response received, False otherwise
 
   AccessibilitySnapshot
-  - capture() returns None when page returns None tree
-  - capture() returns None on evaluate exception
-  - capture() builds a correctly structured AccessibilityNode tree
+  - capture() reads page.aria_snapshot() on a page spec'd against Playwright's Page
+  - capture() returns an empty tree for a blank page
+  - capture() returns None on a browser error or an unreadable outline
   - to_text() returns empty string for None tree
   - to_text() renders role, name, value, checked, and disabled markers
   - to_text() indents child nodes
@@ -31,9 +31,10 @@ Coverage:
 Issue #1967 — Web Pipeline Engine Phase 1.
 """
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
+from playwright.async_api import Page
 
 from services.web_pipeline.interceptor import InterceptedRequest, XHRInterceptor
 from services.web_pipeline.snapshot import AccessibilityNode, AccessibilitySnapshot
@@ -217,83 +218,39 @@ class TestInterceptedRequest:
 
 
 class TestCapture:
-    """AccessibilitySnapshot.capture() — tree building and error handling."""
+    """AccessibilitySnapshot.capture() — the Playwright call and failure handling."""
 
-    def _make_page(self, snapshot_return):
-        page = MagicMock()
-        page.accessibility = MagicMock()
-        page.accessibility.snapshot = AsyncMock(return_value=snapshot_return)
+    def _make_page(self, outline: str = "", title: str = "Home"):
+        # Spec'd on the real Page: an attribute Playwright removed raises here (#23711).
+        page = create_autospec(Page, instance=True)
+        page.aria_snapshot.return_value = outline
+        page.title.return_value = title
         return page
 
     @pytest.mark.asyncio
-    async def test_returns_none_for_empty_snapshot(self) -> None:
-        page = self._make_page(None)
-        result = await AccessibilitySnapshot().capture(page)
-        assert result is None
+    async def test_captures_through_page_aria_snapshot(self) -> None:
+        page = self._make_page('- button "Submit"')
+        root = await AccessibilitySnapshot().capture(page)
+        page.aria_snapshot.assert_awaited_once_with()
+        assert (root.role, root.name) == ("WebArea", "Home")
+        assert [(c.role, c.name) for c in root.children] == [("button", "Submit")]
+
+    @pytest.mark.asyncio
+    async def test_blank_page_is_an_empty_tree_not_a_failure(self) -> None:
+        root = await AccessibilitySnapshot().capture(self._make_page(""))
+        assert root is not None
+        assert root.children == []
 
     @pytest.mark.asyncio
     async def test_returns_none_on_exception(self) -> None:
-        page = MagicMock()
-        page.accessibility = MagicMock()
-        page.accessibility.snapshot = AsyncMock(side_effect=RuntimeError("detached"))
-        result = await AccessibilitySnapshot().capture(page)
-        assert result is None
+        page = self._make_page()
+        page.aria_snapshot.side_effect = RuntimeError("detached")
+        assert await AccessibilitySnapshot().capture(page) is None
 
     @pytest.mark.asyncio
-    async def test_builds_root_node(self) -> None:
-        page = self._make_page({"role": "WebArea", "name": "Home"})
-        root = await AccessibilitySnapshot().capture(page)
-        assert root is not None
-        assert root.role == "WebArea"
-        assert root.name == "Home"
-
-    @pytest.mark.asyncio
-    async def test_builds_child_nodes(self) -> None:
-        raw = {
-            "role": "WebArea",
-            "name": "",
-            "children": [
-                {"role": "button", "name": "Submit"},
-                {"role": "textbox", "name": "Email"},
-            ],
-        }
-        page = self._make_page(raw)
-        root = await AccessibilitySnapshot().capture(page)
-        assert root is not None
-        assert len(root.children) == 2
-        assert root.children[0].role == "button"
-        assert root.children[0].name == "Submit"
-        assert root.children[1].role == "textbox"
-
-    @pytest.mark.asyncio
-    async def test_maps_typed_attrs(self) -> None:
-        raw = {
-            "role": "checkbox",
-            "name": "Remember me",
-            "checked": True,
-            "disabled": False,
-            "required": True,
-        }
-        page = self._make_page(raw)
-        root = await AccessibilitySnapshot().capture(page)
-        assert root is not None
-        assert root.checked is True
-        assert root.disabled is False
-        assert root.required is True
-
-    @pytest.mark.asyncio
-    async def test_unknown_attrs_go_to_properties(self) -> None:
-        raw = {"role": "generic", "name": "", "data-custom": "val"}
-        page = self._make_page(raw)
-        root = await AccessibilitySnapshot().capture(page)
-        assert root is not None
-        assert root.properties.get("data-custom") == "val"
-
-    @pytest.mark.asyncio
-    async def test_uses_interesting_only_false(self) -> None:
-        page = self._make_page(None)
-        await AccessibilitySnapshot().capture(page)
-        page.accessibility.snapshot.assert_awaited_once_with(interesting_only=False)
+    async def test_returns_none_on_unreadable_outline(self) -> None:
+        page = self._make_page('- button "Submit"\nnot an outline line')
+        assert await AccessibilitySnapshot().capture(page) is None
 
 
 class TestToText:

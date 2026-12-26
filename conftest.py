@@ -21,6 +21,8 @@ _REPO_ROOT = str(Path(__file__).parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from autobot_shared.log_flood import get_flood_filter  # noqa: E402  (needs the path entry above)
+
 # The test profile serves the frontend from the Vite dev server (#19326), whatever environment a
 # test module runs under; test modules read config.frontend_url at import.
 os.environ.setdefault("AUTOBOT_FRONTEND_SERVED_BY", "vite")
@@ -34,6 +36,18 @@ os.environ.setdefault("AUTOBOT_FRONTEND_SERVED_BY", "vite")
 _RUN_LOGS_DIR = None if os.environ.get("AUTOBOT_LOGS_DIR") else tempfile.mkdtemp(prefix="autobot-logs-")
 if _RUN_LOGS_DIR:
     os.environ["AUTOBOT_LOGS_DIR"] = _RUN_LOGS_DIR
+
+
+@pytest.fixture(autouse=True)
+def _empty_log_flood_counts():
+    """Every test starts with an unused log flood guard (#23907).
+
+    The guard is one object per process and lets a call site log 5 warnings a minute. Without this, a test that
+    asserts on a warning fails when earlier tests on the same worker logged the same line often enough.
+    """
+    guard = get_flood_filter()
+    if guard is not None:
+        guard.reset()
 
 
 @pytest.fixture

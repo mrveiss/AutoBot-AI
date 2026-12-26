@@ -16,7 +16,10 @@ The base is:
   not already on main, so a promotion is not re-judged against the weeks-old release tip), or on a
   dispatched pull request run (#20825) its validated merge base (``inputs.base_sha``) -- else ``HEAD^1``.
   A ``workflow_dispatch`` run with no base REFUSES: it tests a branch head, whose ``HEAD^1`` is the
-  previous commit of the branch and not its base. The checkout needs ``fetch-depth: 2``.
+  previous commit of the branch and not its base. The one exception is a nightly of main (#23643,
+  ``AUTOBOT_NIGHTLY`` on ``refs/heads/main``): it tests main's tip, so ``HEAD^1`` is main before its last
+  merge, the same base a scheduled nightly reads. Workflow code never spells ``HEAD^1`` itself (#20825,
+  ``pr_event_fields_are_gone_test``), so this is the rule's one home. The checkout needs ``fetch-depth: 2``.
 - elsewhere: ``git merge-base HEAD <AUTOBOT_RATCHET_BASE_REF, default origin/main>``.
 
 A PR run that spans a raise can be cancelled, so the backstop is main's own push run: its base
@@ -49,6 +52,7 @@ from autobot_shared.paths import scrubbed_git_env
 
 BASE_REF_ENV = "AUTOBOT_RATCHET_BASE_REF"
 BASE_SHA_ENV = "AUTOBOT_RATCHET_BASE_SHA"
+NIGHTLY_ENV = "AUTOBOT_NIGHTLY"  # ci.yml: `inputs.nightly == true` (#23643)
 
 
 class BaseUnavailable(RuntimeError):
@@ -69,13 +73,18 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _nightly_of_main() -> bool:
+    """A nightly (#23643) tests main's tip, so its ``HEAD^1`` is main before the last merge, whatever started it."""
+    return os.environ.get(NIGHTLY_ENV) == "true" and os.environ.get("GITHUB_REF") == "refs/heads/main"
+
+
 def base_commit(root: Path) -> str:
     """The commit this tree is ratcheted against (see the module docstring)."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         given = os.environ.get(BASE_SHA_ENV, "").strip()
         if given.strip("0"):  # a new branch's push carries before=000...0, which names no commit
             return _commit(root, given, BASE_SHA_ENV)
-        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not _nightly_of_main():
             # A dispatched run tests a branch head (#20825): HEAD^1 there is the previous commit of the branch, not
             # its base. A complete, plausible, wrong answer, so refuse instead of reading it.
             raise BaseUnavailable(

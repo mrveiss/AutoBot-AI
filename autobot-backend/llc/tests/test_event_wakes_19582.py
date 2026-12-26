@@ -38,7 +38,7 @@ from llc.services.work_item_service import WorkItemService
 # Importing the harness registers the SQLite compile shims before any model code.
 from llc.tests import _e2e_harness as harness
 from models.agent_org import AgentOrgNode, OrgRole
-from models.approval import Approval
+from models.approval import Approval, ApprovalComment
 
 _COMPANY = uuid.uuid4()
 _OTHER_COMPANY = uuid.uuid4()
@@ -50,11 +50,11 @@ _SRC = HeartbeatInvocationSource
 async def factory():  # noqa: ANN201
     eng = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine (test-local)
     await harness.create_loop_schema(eng)
-    approvals = Approval.__table__
-    harness._scrub_pg_server_defaults(approvals)
-    harness._clientside_timestamps(approvals)
-    async with eng.begin() as conn:
-        await conn.run_sync(lambda c: approvals.create(c, checkfirst=True))
+    for table in (Approval.__table__, ApprovalComment.__table__):
+        harness._scrub_pg_server_defaults(table)
+        harness._clientside_timestamps(table)
+        async with eng.begin() as conn:
+            await conn.run_sync(lambda c, table=table: table.create(c, checkfirst=True))
     yield async_sessionmaker(eng, expire_on_commit=False, class_=AsyncSession)  # canonical: ignore py-adhoc-db-engine
     await eng.dispose()
 

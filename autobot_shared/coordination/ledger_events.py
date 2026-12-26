@@ -27,6 +27,7 @@ from typing import Any
 from autobot_shared.coordination.claim_company import resolve_company
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 logger = get_logger(__name__)
@@ -141,7 +142,7 @@ async def note_refused_release(
 async def read_events(client: Any, limit: int | None = None) -> list[dict[str, Any]]:
     """Newest-first events. Raises on a failed read -- an empty list means none happened."""
     raw = await client.lrange(EVENTS_KEY, 0, (EVENT_CAP if limit is None else max(limit, 1)) - 1)
-    return [json.loads(item.decode() if isinstance(item, bytes) else item) for item in raw]
+    return [json.loads(decode_redis_value(item)) for item in raw]
 
 
 def unanswered_yields(events: list[dict[str, Any]], *, now_epoch: float, timeout_s: float) -> list[dict[str, Any]]:

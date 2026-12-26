@@ -139,6 +139,8 @@ async def test_process_recording_blocks_path_outside_upload_dir(
     with pytest.raises(ValueError):
         await orchestrator.process_recording(recording_id)
 
-    # Validation failure is a caller error: the recording stays pending.
+    # The refusal is recorded on the recording, so it does not wait forever as pending.
     recording = await transcriber_db.get_recording(recording_id)
-    assert recording["status"] == RecordingStatus.PENDING.value
+    assert recording["status"] == RecordingStatus.ERROR.value
+    assert recording["failure_stage"] == "ValueError"
+    assert recording["failure_reason"] and "/nonexistent" not in recording["failure_reason"]

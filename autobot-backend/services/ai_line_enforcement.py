@@ -206,6 +206,14 @@ def _fingerprint_key() -> bytes:
     return _PROCESS_KEY
 
 
+def fingerprint_key_is_configured() -> bool:
+    """Whether the fingerprint key comes from a configured secret, not the per-process random fallback (#23347).
+
+    A fingerprint made with the random key cannot be matched by another worker or after a restart.
+    """
+    return bool(ssot_config.jwt_secret or ssot_config.secret_key)
+
+
 def _warn_random_key_once() -> None:
     log_once(
         logger,

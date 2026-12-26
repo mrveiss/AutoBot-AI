@@ -11,7 +11,8 @@ each caller either fails loudly with a clear status or degrades deliberately.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -58,10 +59,17 @@ async def test_the_project_list_degrades_without_the_source_summary():
 
 
 @pytest.mark.asyncio
-async def test_project_disposal_aborts_rather_than_orphaning_the_clone():
-    """Before: a fault returned silently, the project was deleted and its clone orphaned."""
-    from llc.services.project_disposal import _dispose_source
+async def test_a_registry_outage_keeps_the_owed_source_removal():
+    """A fault is not "no such source": the outbox entry is kept and retried, never cleared (#22642)."""
+    from llc.services.code_source_removal import drain_source_removals
 
+    entry = SimpleNamespace(id="e1", code_source_id="some-id", attempts=0, stuck_at=None)
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [entry]
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=result)
+    session.scalar = AsyncMock(return_value=0)
     with patch("api.codebase_analytics.source_storage.get_source", _DOWN):
-        with pytest.raises(RegistryUnavailable):
-            await _dispose_source("some-id")
+        counts = await drain_source_removals(session)
+    session.delete.assert_not_awaited()
+    assert counts["failed"] == 1 and entry.last_error == "RegistryUnavailable"

@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Sequence
 
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.post_sync_recorder import OUTPUT_TAIL_MAX, ActionOutcome, RunContext, record_action_run
 from services.post_sync_timeouts import RESTART_TIMEOUT_S
 from services.service_restart import build_service_ssh_base_cmd, run_systemctl_over_ssh, systemctl_remote_command
@@ -53,7 +54,7 @@ async def _spawn_and_wait(ssh_cmd: list, timeout: float) -> tuple[int | None, by
     proc = await asyncio.create_subprocess_exec(
         *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
     )
-    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    stdout, _ = await communicate_or_kill(proc, timeout=timeout)
     return proc.returncode, stdout
 
 

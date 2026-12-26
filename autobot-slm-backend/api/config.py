@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.env_utils import truthy
 from autobot_shared.settings_version import compute_settings_version, publish_version, require_current_row_version
 from models.database import Node, NodeConfig
 from models.schemas import (
@@ -70,7 +71,7 @@ def _cast_config_value(value: str | None, value_type: str):
     if value_type == "int":
         return int(value)
     elif value_type == "bool":
-        return value.lower() in ("true", "1", "yes")
+        return truthy(value)
     elif value_type == "json":
         return json.loads(value)
     return value

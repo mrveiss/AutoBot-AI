@@ -11,10 +11,12 @@ PluginLoader, and PluginManager.
 Issue #3278 - Plugin and extension system for third-party integrations.
 """
 
+import json
 import warnings
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.plugin_sdk.plugin_manager import PluginManager
 from plugin_sdk.base import (
     BasePlugin,
@@ -604,7 +606,7 @@ async def test_get_env_status_never_returns_value(monkeypatch) -> None:
     from plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
-    secret_value = "sk-supersecret-do-not-leak-1234"
+    secret_value = openai_api_key(body="supersecret-do-not-leak-1234")
     monkeypatch.setenv("TEST_SECRET_LEAK_CHECK", secret_value)
 
     loader = PluginLoader([])
@@ -627,8 +629,6 @@ async def test_get_env_status_never_returns_value(monkeypatch) -> None:
     # JSON (the actual API serialization path). Today repr catches everything
     # because all leaf types are primitives; this future-proofs against a
     # maintainer adding a SecretStr-style wrapper whose __repr__ masks values.
-    import json
-
     assert secret_value not in repr(status)
     assert secret_value not in json.dumps(status, default=str)
 

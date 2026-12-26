@@ -42,6 +42,7 @@ from autobot_shared.ssot_constants import (
     OPENAI_O3,
     OPENAI_O3_MINI,
     OPENAI_O4_MINI,
+    ModelConfig,
 )
 
 # Canonical architecture-family enum (#10892 — single source of truth).
@@ -62,8 +63,8 @@ _YAML_PATH = Path(__file__).parent.parent / "config" / "llm_models.yaml"
 
 # Fallback defaults applied when a model is not listed in the YAML.
 _FALLBACK_KWARGS: Dict[str, Any] = {
-    "temperature": 0.7,
-    "max_tokens": 2048,
+    "temperature": config.llm_temperature,
+    "max_tokens": ModelConfig.DEFAULT_MAX_TOKENS,
 }
 
 # ---------------------------------------------------------------------------

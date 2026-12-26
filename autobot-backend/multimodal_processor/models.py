@@ -33,6 +33,10 @@ class MultiModalInput:
     user_id: str | None = None
 
 
+#: ``MultimodalResult.metadata`` entry ``{"status", "detail"}``: a failure the user is told about in these words.
+USER_ERROR_KEY = "user_error"
+
+
 @dataclass
 class MultimodalResult:
     """Unified result structure for all processing types"""

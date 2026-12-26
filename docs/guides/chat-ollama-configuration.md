@@ -253,16 +253,19 @@ def get_host(self, service: str) -> str:
     if host:
         return host
 
-    # 3. Module-level cached fallback map
-    return _HOST_SERVICE_MAP.get(service, "localhost")
+    # 3. Built-in fallback, resolved on every call
+    resolver = _DYNAMIC_HOST_RESOLVERS.get(service)
+    if resolver is not None:
+        return resolver()
+    return _fallback_host(service)
 ```
 
-For Ollama, the fallback map entry is:
+For Ollama, the fallback is:
 
 ```python
 # config/service_config.py
-_HOST_SERVICE_MAP = {
-    "ollama": ConfigRegistry.get("vm.ollama", "127.0.0.1"),
+_DYNAMIC_HOST_RESOLVERS = {
+    "ollama": lambda: ConfigRegistry.get("vm.ollama", "127.0.0.1"),
     # ... other services
 }
 ```
@@ -308,7 +311,7 @@ first successful result is used.
      |  This triggers the get_host three-tier chain:
      |    (a) AUTOBOT_OLLAMA_HOST env var
      |    (b) infrastructure.hosts.ollama in config.yaml
-     |    (c) _HOST_SERVICE_MAP default (127.0.0.1)
+     |    (c) ConfigRegistry vm.ollama (SSOT default)
      |
      +-- Builds: http://{host}:{port}/api/generate -> DONE
 ```

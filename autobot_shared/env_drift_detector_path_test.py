@@ -11,12 +11,14 @@ join had been absorbed into a trailing comment:
     return fallback
 
 `parse_env_file` then hit `IsADirectoryError`, swallowed it into an empty dict
-(its `except OSError` path), and every SSOT key was reported missing. A live
+(it raises `EnvFileUnreadable` since #19749), and every SSOT key was reported missing. A live
 host showed "194 drifted, (194 SSOT keys, 0 .env keys)" while its `.env` held
 93 keys — the drift report was an artefact, not a measurement.
 """
 
 import pathlib
+
+import pytest
 
 from autobot_shared import env_drift_detector as det
 
@@ -45,13 +47,20 @@ def test_fallback_appends_env_to_the_base_dir(monkeypatch, tmp_path):
     assert det._resolve_env_path(None) == tmp_path / ".env"
 
 
-def test_parser_on_a_directory_yields_nothing(tmp_path):
-    """Guards the swallow: a directory must not silently parse as zero keys.
+@pytest.mark.parametrize("kind", ["directory", "not_utf8"])
+def test_an_unreadable_env_is_an_error_not_a_drift_report(tmp_path, monkeypatch, kind):
+    """#19749: read as empty, an unreadable file produced a plausible "194 keys drifted" report."""
+    env = tmp_path / ".env"
+    if kind == "directory":
+        env.mkdir()
+    else:
+        env.write_bytes(b"AUTOBOT_X=\xff\n")
+    monkeypatch.setattr(det, "_collect_ssot_field_defaults", lambda: {"AUTOBOT_X": "1"})
 
-    This is the behaviour that turned a path bug into a plausible-looking
-    "194 keys drifted" report, so it is pinned deliberately.
-    """
-    assert det.parse_env_file(tmp_path) == {}
+    report = det.check_env_drift(str(env))
+
+    assert "cannot be read" in report.error
+    assert not report.has_drift and report.drifted == [] and report.env_keys == []
 
 
 def test_parser_reads_a_real_env_file(tmp_path):

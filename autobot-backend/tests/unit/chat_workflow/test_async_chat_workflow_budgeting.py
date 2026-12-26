@@ -31,7 +31,7 @@ from tests.helpers._llm_service_double import make_llm_service_double
 
 _MODULE = "async_chat_workflow"
 _CWM_MODULE = "context_window_manager"
-_SVC_MODULE = "services.knowledge.service"
+_GROUNDING_MODULE = "services.knowledge.grounding"
 _COMP_MODULE = "services.memory.compression"
 
 # Lazy imports in _budget_kb_context are patched at their source module so
@@ -109,7 +109,7 @@ class TestBudgetKbContextSmallResults:
         mock_cwm.async_should_compress = AsyncMock(return_value=False)
         mock_cwm.config = {"models": {}}
 
-        with patch(f"{_SVC_MODULE}.config", mock_cfg), patch(_CWM_CLASS, return_value=mock_cwm):
+        with patch(f"{_GROUNDING_MODULE}.config", mock_cfg), patch(_CWM_CLASS, return_value=mock_cwm):
             result = await AsyncChatWorkflow._budget_kb_context(kb_results)
 
         # Content is still returned; only the grounding instruction is omitted.

@@ -37,7 +37,7 @@ _SLM_ROOT = Path(__file__).parent.parent
 _SHARED_MIDDLEWARE = _SLM_ROOT.parent / "autobot_shared" / "user_management" / "middleware" / "rbac_middleware.py"
 _SHARED_ROOT = _SLM_ROOT.parent / "autobot_shared"
 
-for _p in (str(_SLM_ROOT), str(_SHARED_ROOT)):
+for _p in (str(_SLM_ROOT.parent), str(_SLM_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

@@ -25,6 +25,10 @@ name: API Wiring Audit (reusable body)
 on:
   workflow_call:
     inputs:
+      trusted:
+        description: "ci.yml's `changes` verdict; true lets the venv setup take the host build lock and publish (#23660)"
+        type: boolean
+        default: false
       runner:
         description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
         type: string
@@ -51,6 +55,7 @@ jobs:
         uses: ./.github/actions/setup-python-suite
         continue-on-error: true
         with:
+          trusted: ${{ inputs.trusted }}
           system-packages: 'false'
           slm: 'false'
 

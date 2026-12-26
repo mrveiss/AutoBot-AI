@@ -63,6 +63,7 @@ from typing import Dict, Literal, Mapping, Optional, Sequence
 
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.deploy_artifacts import ARTIFACT_DIR_SUFFIXES, ARTIFACT_DIRS
 
 logger = get_logger(__name__)
@@ -148,7 +149,7 @@ async def _service_active_since_epoch(unit: str) -> Optional[float]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_SYSTEMCTL_TIMEOUT_SECONDS)
+        stdout, _ = await communicate_or_kill(proc, timeout=_SYSTEMCTL_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001 - a bad unit must report unknown, not raise
         logger.warning("process-divergence: systemctl show %s failed: %s", unit, exc)
         return None

@@ -77,7 +77,7 @@ def _render(**overrides) -> dict:
         "hostvars": {},
         "backend_port": 8001,
         "backend_nginx_port": 8443,
-        "backend_host": "backend-node",
+        "monitoring_backend_host": "backend-node",
         "redis_host": "db-node",
         "monitoring_local_host": _LOCAL_HOST,
     }

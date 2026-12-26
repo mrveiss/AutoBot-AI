@@ -313,9 +313,9 @@ repos:
       # Grafana's port, not the browser service's 9001 (#4052). Dead while
       # lib/ssot-config.sh loads (it assigns the SSOT value with := first), and
       # live the moment it does not, because every source line is `|| true`.
-      # Bans divergence, not the shape: 145 other fallbacks agree with the SSOT.
+      # For ports it bans divergence, not the shape; a literal host fallback is banned outright (#19316).
       - id: port-fallbacks-match-ssot
-        name: Shell port fallbacks must agree with the SSOT (#14198)
+        name: 'Shell port fallbacks agree with the SSOT, and hosts have none (#14198, #19316)'
         entry: tools/lint/check_port_fallbacks_match_ssot.py
         language: python
         files: (\.sh|ssot_config\.py)$
@@ -665,6 +665,18 @@ repos:
         files: ^(autobot-backend/extensions/builtin/|autobot-backend/skills/builtin/|plugins/core-plugins/).*\.py$
         stages: [pre-commit]
         description: "Extensions/skills/plugins must import from autobot_shared/ or own package — not core internals (#7372)"
+
+  # AutoBot custom: #22290 backend layer imports and raw environment reads outside the config SSOT, as a
+  # shrink-only ratchet. The matrix is in the checker's docstring; a changed baseline sweeps the tree.
+  - repo: local
+    hooks:
+      - id: layer-boundaries
+        name: Backend layers import downwards; raw environment reads only in the config SSOT (#22290)
+        entry: tools/lint/check_layer_boundaries.py
+        language: python
+        files: ^(autobot-backend/.*\.py|autobot_shared/.*\.py|repo_tests/layer_boundaries_baseline\.txt)$
+        stages: [pre-commit]
+        description: "Fails on a new cross-layer import or raw os.environ/os.getenv read, and on a stale baseline row"
 
   # Python-specific checks
   - repo: https://github.com/pre-commit/pre-commit-hooks

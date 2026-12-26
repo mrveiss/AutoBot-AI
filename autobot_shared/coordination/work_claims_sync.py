@@ -36,6 +36,7 @@ from autobot_shared.coordination.work_claims import (
 )
 from autobot_shared.coordination.work_claims_lua import _ACQUIRE_LUA, _RELEASE_LUA, _RENEW_LUA
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 
@@ -55,7 +56,7 @@ def try_acquire_sync(
     ttl = CLAIM_TTL_S if ttl_s is None else ttl_s
     claim = build_claim(parsed, agent_id, task_id, mode, cap_text(intent), ttl, resolve_company(None))
     outcome = _redis().eval(_ACQUIRE_LUA, 1, *acquire_eval_args(parsed, claim, mode, ttl))
-    verdict = outcome[0].decode() if isinstance(outcome[0], bytes) else outcome[0]
+    verdict = decode_redis_value(outcome[0])
     if verdict == "conflict":
         return ClaimConflict(requested=str(parsed), holder=decode_claim(outcome[1]))
     if verdict == "renewed":  # the stored claim carries its renewal count, as in the async path (#23253)

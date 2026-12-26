@@ -10,6 +10,7 @@ Specialized collector for audio/voice context information.
 Part of Issue #381 - God Class Refactoring
 """
 
+import asyncio
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
@@ -36,7 +37,7 @@ class AudioContextCollector:
             from voice_processing_system import get_voice_processing_system
 
             voice_system = get_voice_processing_system()
-            voice_status = voice_system.get_system_status()
+            voice_status = await asyncio.to_thread(voice_system.get_system_status)  # reads the speech choice
             command_history = voice_system.get_command_history(limit=5)
         except Exception as e:
             return [self._audio_unavailable(e)]

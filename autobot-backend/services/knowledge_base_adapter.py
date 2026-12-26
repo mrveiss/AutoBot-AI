@@ -14,6 +14,7 @@ from typing import Any, List, Protocol
 
 from autobot_shared.category_defaults import CategoryDefaults
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from type_defs.common import Metadata
 
 logger = get_llm_logger("knowledge_base_adapter")
@@ -61,7 +62,7 @@ class KnowledgeBaseAdapter:
     async def search(
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         mode: str = CategoryDefaults.SEARCH_MODE_AUTO,
         **kwargs,
     ) -> List[Metadata]:

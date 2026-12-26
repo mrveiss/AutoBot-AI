@@ -350,7 +350,7 @@ class TestOrchestratorPerformance:
         # double instead, the same way dependency_injection_test.py does.
         mock_config = Mock(spec=ConfigManager)
         mock_config.get_llm_config.return_value = {"orchestrator_llm": "llama3.2:1b"}
-        mock_config.get.side_effect = lambda key, default=None: default
+        mock_config.get.side_effect = mock_config.get_nested.side_effect = lambda key, default=None: default
         self.orchestrator = Orchestrator(config_manager=mock_config)
 
         # #13699: `GemmaClassificationAgent()` raises AgentConfigurationError

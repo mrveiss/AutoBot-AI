@@ -166,7 +166,7 @@ class TestSpeakHasOneResponseShape:
     def test_play_locally_speaks_without_changing_the_shape(self):
         iface = self._interface()
         response = self._post(_make_app(with_voice_interface=True, interface=iface), play_locally="true")
-        iface.speak_text.assert_awaited_once_with("hello")
+        iface.speak_text.assert_awaited_once_with("hello", b"RIFFfakewavdata")
         assert response.status_code == 200
         assert response.headers["content-type"] == "audio/wav"
         assert response.headers["X-Server-Playback"] == "played"

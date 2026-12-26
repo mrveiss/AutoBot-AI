@@ -35,7 +35,7 @@ def test_called_names_ignores_comments_and_strings(tmp_path) -> None:
 def test_registry_is_not_empty_and_carries_the_seed_entries() -> None:
     symbols = {(e.path, e.symbol) for e in DECLARED_EGRESS}
     assert ("autobot-backend/voice_processing/speech_recognition.py", "recognize_google") in symbols
-    assert ("autobot-backend/voice_interface.py", "recognize_google") in symbols
+    assert ("autobot-backend/services/reserve_speech.py", "gTTS") in symbols
     assert ("autobot-backend/llm_shared/providers/bedrock_credentials.py", "client") in symbols
 
 

@@ -10,10 +10,15 @@ and before #13640 concatenated all four with no budget whatsoever. These tests
 prove the assembly now fits the model window and reports what it shed.
 """
 
+import time
 from unittest.mock import patch
 
+import pytest
+
+import security.content_firewall as firewall
 from chat_workflow.llm_handler import LLMHandlerMixin
-from context_window_manager import ContextWindowManager
+from context_window_manager import ContextSection, ContextWindowManager
+from security.content_firewall import ContentSource, get_content_firewall
 
 CHARS_PER_TOKEN = 4
 
@@ -178,3 +183,111 @@ class TestBudgetNeverExceedsTheDeclaredWindow:
 
         with patch.object(manager, "get_adaptive_context_length", return_value=4096):
             assert 0 < manager.get_prompt_budget(None) < 4096
+
+
+# --- #23796: the budget never leaves a content-firewall frame open ---
+
+
+async def _firewalled(text: str, source: ContentSource = ContentSource.RAG) -> str:
+    """*text* as the real content firewall hands it on."""
+    return (await get_content_firewall().inspect(text, source=source)).content
+
+
+def _fitted_sections(budget: int, knowledge: str = "", trajectory: str = "") -> tuple[str, str]:
+    """``(knowledge, trajectory)`` after the real allocator, at *budget* prompt tokens."""
+    with patch.object(ContextWindowManager, "get_prompt_budget", lambda self, model=None: budget):
+        fitted = _handler()._allocate_prompt_sections(knowledge, trajectory, "", "q", None)
+    return fitted[0], fitted[1]
+
+
+def _assert_whole_frame(section: str, framed: str) -> None:
+    """*section* is *framed* with only its inner text shortened."""
+    assert len(section) < len(framed)
+    assert section.split("\n")[0] == framed.split("\n")[0]
+    assert section.endswith(f"\n{firewall._UNTRUSTED_CLOSE}\n{firewall._SYSTEM_NOTE}")
+    assert framed.startswith(section.split(f"\n{firewall._UNTRUSTED_CLOSE}")[0])
+
+
+@pytest.mark.asyncio
+async def test_a_trimmed_knowledge_section_keeps_its_markers_and_note():
+    framed = await _firewalled("redis totals " * 1000)
+
+    knowledge, _ = _fitted_sections(1000, knowledge=framed)
+
+    _assert_whole_frame(knowledge, framed)
+    assert "redis totals" in knowledge
+
+
+@pytest.mark.asyncio
+async def test_a_framed_trajectory_section_keeps_its_frame():
+    """The allocator only: the text is framed here, and the chat's trajectory block has no frame yet (#23812)."""
+    framed = await _firewalled("earlier answer " * 1000, ContentSource.UNKNOWN)
+
+    _, trajectory = _fitted_sections(1000, trajectory=framed)
+
+    _assert_whole_frame(trajectory, framed)
+    assert "earlier answer" in trajectory
+
+
+@pytest.mark.asyncio
+async def test_a_section_with_no_room_for_its_frame_is_dropped_whole():
+    framed = await _firewalled("redis totals " * 1000)
+
+    assert _fitted_sections(40, knowledge=framed, trajectory=framed) == ("", "")
+
+
+@pytest.mark.asyncio
+async def test_a_trim_that_returns_too_much_cannot_leave_an_open_frame():
+    framed = await _firewalled("redis totals " * 1000)
+    section = ContextSection("knowledge", framed, trim=lambda content, max_chars: content)
+
+    result = ContextWindowManager().allocate_sections([section], budget_tokens=200)
+
+    _assert_whole_frame(result.sections[0].content, framed)
+    assert len(result.sections[0].content) <= 200 * CHARS_PER_TOKEN
+
+
+@pytest.mark.asyncio
+async def test_text_around_several_frames_is_cut_and_each_kept_frame_stays_whole():
+    first, second = await _firewalled("w " * 100), await _firewalled("z " * 100)
+    noted = f"{first}\n{firewall._SANITIZED_NOTE}"
+    content = f"before\n{noted}\nbetween\n{second}\nafter"
+
+    into_second = firewall.trim_framed(content, content.index("z " * 100) + len(second) - 100)
+    no_room_for_second = firewall.trim_framed(content, content.index("z " * 100))
+
+    assert into_second.startswith(f"before\n{noted}\nbetween\n")
+    assert into_second.endswith(f"\n{firewall._UNTRUSTED_CLOSE}\n{firewall._SYSTEM_NOTE}")
+    assert 0 < into_second.count("z") < second.count("z")
+    assert no_room_for_second == f"before\n{noted}\nbetween\n"
+    assert firewall.trim_framed("plain text", 5) == "plain"
+
+
+_OPENER = firewall._UNTRUSTED_OPEN.format(source="rag")
+_CLOSER = f"\n{firewall._UNTRUSTED_CLOSE}\n{firewall._SYSTEM_NOTE}"
+_HOSTILE_UNITS = {
+    "openers without a closer": f"{_OPENER}\n",
+    "partial openers": f"{_OPENER[:-3]}\n",
+    "closers without an opener": f"{_CLOSER}\n",
+    "partial opener then closer": f"{_OPENER[:-3]}{_CLOSER}\n",
+    "whole frames": f"{_OPENER}\nx{_CLOSER}\n",
+}
+
+
+def _trim_seconds(unit: str, length: int) -> float:
+    """CPU time to halve *length* characters of *unit* repeated: the best of three."""
+    content = unit * (length // len(unit))
+    times = []
+    for _ in range(3):
+        started = time.process_time()
+        firewall.trim_framed(content, len(content) // 2)
+        times.append(time.process_time() - started)
+    return min(times)
+
+
+@pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS.keys())
+def test_trimming_hostile_text_grows_with_its_length_not_its_square(unit):
+    """Eight times the text: linear work costs about 8x, quadratic 64x. The floor absorbs timer noise."""
+    small, large = _trim_seconds(unit, 10_000), _trim_seconds(unit, 80_000)
+
+    assert large < 24 * max(small, 0.005), f"{small:.4f}s -> {large:.4f}s"

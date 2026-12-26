@@ -432,7 +432,7 @@ def stack_selection(
     selected = [p for p in dict.fromkeys(found) if p in tests]
     if unexplained_empty(changed, selected, is_frontend_code):
         return None, "selector returned nothing for a diff that is not only documentation or frontend code"
-    reason = shared_reason(selected) if shared else ""
+    reason = shared_reason(selected) if shared or not keep_guards else ""  # stack over the cap: full (#23643)
     keep = [p for p in selected if keep_guards or not p.startswith(ALWAYS_RUN_DIR)]
     return (None, reason) if reason else (sorted(keep), "")
 

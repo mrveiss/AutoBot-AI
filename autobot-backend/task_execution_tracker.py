@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import Priority, TaskPriority, TaskStatus  # canonical enums (#10626)
 from memory import MemoryManager, TaskExecutionRecord, get_memory_manager
@@ -209,8 +210,7 @@ class TaskExecutionTracker:
             data = await redis_client.get(key)
             if data is None:
                 return None
-            if isinstance(data, bytes):
-                data = data.decode("utf-8")
+            data = decode_redis_value(data)
             return json.loads(data)
         except Exception as e:
             logger.warning("Failed to read progress for %s: %s", task_id, e)

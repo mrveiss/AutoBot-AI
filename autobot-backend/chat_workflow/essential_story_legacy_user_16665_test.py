@@ -42,7 +42,7 @@ async def _prompt(**session_meta):
         patch("memory.essential_story.EssentialStoryGenerator._set_story", AsyncMock()),
         patch("memory.essential_story.EssentialStoryGenerator._get_token_budget", AsyncMock(return_value=600)),
     ):
-        return await append_memory_context("SYSTEM", session, "hi", "m")
+        return await append_memory_context("SYSTEM", session, "hi", "m", session.kb_principal())
 
 
 @pytest.mark.asyncio

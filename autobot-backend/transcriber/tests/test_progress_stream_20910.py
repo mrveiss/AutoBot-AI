@@ -5,11 +5,12 @@
 """GET /recordings/{id}/progress SSE stream (#20910).
 
 Pins ownership (same 404 as get_recording), the event shape useSseProgress.ts
-parses, termination on complete/error, and the max-duration bound. Status
-changes are driven from the fake sleep, so there are no real sleeps.
+parses, termination on complete/error, an abandoned run or a client that left, and no
+limit on time (#23731). Status changes are driven from the fake sleep, so there are no real sleeps.
 """
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -67,10 +68,18 @@ def _script_sleep(monkeypatch, db, rid, statuses):
     async def fake_sleep(_delay):
         ticks.append(1)
         if steps:
-            await db.update_recording_status(rid, steps.pop(0))
+            status = steps.pop(0)
+            await db.update_recording_status(rid, status)
+            if status == RecordingStatus.PROCESSING.value:
+                await _beat(db, rid, time.time())  # a claimed run always has a heartbeat
 
     monkeypatch.setattr(rec_routes, "_sleep", fake_sleep)
     return ticks
+
+
+async def _beat(db, rid, at):
+    await db._db().execute("UPDATE recordings SET heartbeat_at=? WHERE id=?", (at, rid))
+    await db._db().commit()
 
 
 def _events(body: str) -> list[dict]:
@@ -118,13 +127,41 @@ async def test_non_owner_and_unknown_id_get_404(client, rec_id):
 
 
 @pytest.mark.asyncio
-async def test_max_duration_bound_ends_with_timeout_event(client, db, rec_id, monkeypatch):
+async def test_the_stream_outlives_the_old_maximum(client, db, rec_id, monkeypatch):
+    """4000 one-second polls are past the former 3600 s bound: no error, and the run is followed to its end."""
     monkeypatch.setattr(rec_routes, "_PROGRESS_POLL_S", 1.0)
-    monkeypatch.setattr(rec_routes, "_PROGRESS_MAX_S", 3.0)
-    ticks = _script_sleep(monkeypatch, db, rec_id, [])
+    ticks = []
+
+    async def fake_sleep(_delay):
+        ticks.append(1)
+        if len(ticks) == 4001:
+            await db.update_recording_status(rec_id, RecordingStatus.COMPLETE.value)
+
+    monkeypatch.setattr(rec_routes, "_sleep", fake_sleep)
     events = _events((await _stream(client, rec_id)).text)
-    assert len(ticks) == 3
-    assert events == [{"percent": 0, "step": "pending"}, {"error": True, "step": "timeout"}]
+    assert len(ticks) == 4001
+    assert events == [{"percent": 0, "step": "pending"}, {"percent": 100, "step": "complete"}]
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_run_ends_the_stream(client, db, rec_id):
+    await db.update_recording_status(rec_id, RecordingStatus.PROCESSING.value)
+    await _beat(db, rec_id, time.time() - 86400)
+    events = _events((await _stream(client, rec_id)).text)
+    assert events == [{"percent": 0, "step": "processing"}, {"error": True, "step": "abandoned"}]
+
+
+@pytest.mark.asyncio
+async def test_a_client_that_leaves_ends_the_stream_without_an_error(db, rec_id, monkeypatch):
+    ticks = _script_sleep(monkeypatch, db, rec_id, [])
+
+    class _Leaves:
+        async def is_disconnected(self):
+            return len(ticks) >= 3
+
+    body = "".join([chunk async for chunk in rec_routes._progress_stream(rec_id, db, _Leaves())])
+    assert _events(body) == [{"percent": 0, "step": "pending"}]
+    assert body.count(": keepalive") == 2
 
 
 @pytest.mark.asyncio

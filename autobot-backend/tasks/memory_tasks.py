@@ -24,6 +24,7 @@ Design decisions:
 """
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 
@@ -215,7 +216,7 @@ def _log_queue_depth(task_name: str) -> None:
 @celery_app.task(
     bind=True,
     name="memory.write_verbatim",
-    max_retries=3,
+    max_retries=RetryConfig.DEFAULT_RETRIES,
     acks_late=True,
 )
 def write_verbatim_task(
@@ -268,7 +269,7 @@ def write_verbatim_task(
 @celery_app.task(
     bind=True,
     name="memory.extract_facts",
-    max_retries=3,
+    max_retries=RetryConfig.DEFAULT_RETRIES,
     acks_late=True,
 )
 def extract_facts_task(

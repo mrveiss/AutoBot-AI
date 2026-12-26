@@ -13,16 +13,17 @@
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ApiClient from '@/utils/ApiClient'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
-import { getApiBase } from '@/config/ssot-config'
 import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vue'
 import GUIAutomationControls from '@/components/vision/GUIAutomationControls.vue'
 import { getAutomationOpportunities } from '@/composables/useVisionApi'
 import type { AutomationOpportunity } from '@/types/visionMultimodal'
 import { createLogger } from '@/utils/debugUtils'
 import { normalizeUrl } from '@/utils/urlUtils'
+import { useAddressBar } from '@/composables/useAddressBar'
+import { useBrowserWorkerApi, type BrowserNavStep } from '@/composables/useBrowserWorkerApi'
 import Icon from '@/components/ui/Icon.vue'
+import { BROWSER_DEFAULT_URL, BROWSER_VIEWPORT_WIDTH, BROWSER_VIEWPORT_HEIGHT } from '@/config/browser-panel'
 
 const { t } = useI18n()
 const logger = createLogger('VisualBrowserPanel')
@@ -34,17 +35,16 @@ const logger = createLogger('VisualBrowserPanel')
 // session/cookie jar. No prop = falls back to the worker's shared default
 // bucket (unchanged single-conversation behavior).
 const props = defineProps<{ sessionId?: string | null }>()
+const worker = useBrowserWorkerApi(() => props.sessionId)
 
 const loading = ref(false)
 const error = ref<string | null>(null)
-const url = ref('https://www.google.com')
+const { url, currentUrl, inputEvents, takeAddress, startRequest, showPageUrl } = useAddressBar(BROWSER_DEFAULT_URL)
 const screenshot = ref<string | null>(null)
-const currentUrl = ref<string | null>(null)
 const pageTitle = ref<string | null>(null)
 const isConnected = ref(false)
 const statusChecked = ref(false)
-const viewportWidth = ref(1280)
-const viewportHeight = ref(720)
+const [viewportWidth, viewportHeight] = [ref(BROWSER_VIEWPORT_WIDTH), ref(BROWSER_VIEWPORT_HEIGHT)]
 
 // GUI Automation panel state (#1242)
 const showAutomation = ref(false)
@@ -72,10 +72,7 @@ function toggleAutomation(): void {
 
 async function checkStatus(): Promise<void> {
   try {
-    const statusUrl = props.sessionId
-      ? `${getApiBase()}/playwright/worker-status?session_id=${encodeURIComponent(props.sessionId)}`
-      : `${getApiBase()}/playwright/worker-status`
-    const data = await ApiClient.get<Record<string, unknown>>(statusUrl)
+    const data = await worker.status()
     isConnected.value = data.status === 'connected' || data.browser_connected === true
   } catch (e) {
     logger.warn('Browser status check failed:', e)
@@ -85,6 +82,12 @@ async function checkStatus(): Promise<void> {
   }
 }
 
+// Clicks are scaled to the worker's viewport, and every worker response reports it.
+function applyViewport(response: Record<string, unknown>): void {
+  if (response.viewportWidth) viewportWidth.value = response.viewportWidth as number
+  if (response.viewportHeight) viewportHeight.value = response.viewportHeight as number
+}
+
 async function navigate(): Promise<void> {
   if (!url.value.trim()) return
   loading.value = true
@@ -92,19 +95,15 @@ async function navigate(): Promise<void> {
 
   // #5139: normalise the raw input to a fully-qualified URL (#5575).
   const targetUrl = normalizeUrl(url.value)
-  url.value = targetUrl
+  takeAddress(targetUrl)
 
   try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/navigate`, {
-      url: targetUrl,
-      session_id: props.sessionId || undefined
-    })
+    const nav = await worker.navigate(targetUrl)
     currentUrl.value = (nav.url as string) || targetUrl
     pageTitle.value = (nav.title as string) || null
     isConnected.value = true
     if (nav.screenshot) screenshot.value = nav.screenshot as string
-    if (nav.viewportWidth) viewportWidth.value = nav.viewportWidth as number
-    if (nav.viewportHeight) viewportHeight.value = nav.viewportHeight as number
+    applyViewport(nav)
   } catch (e: unknown) {
     error.value = extractApiErrorMessage(e, t('chat.visualBrowser.navigationFailed'))
     logger.error('Navigation failed:', e)
@@ -115,88 +114,52 @@ async function navigate(): Promise<void> {
 
 async function captureScreenshot(): Promise<void> {
   try {
-    const data = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/worker-screenshot`, {
-      session_id: props.sessionId || undefined
-    })
+    const data = await worker.screenshot()
     screenshot.value = (data.screenshot as string) || null
+    applyViewport(data)
   } catch (e) {
     logger.warn('Screenshot failed:', e)
   }
 }
 
-async function goBack(): Promise<void> {
+// Back, forward and reload differ in the endpoint, the failure message, and that a reload keeps an unsubmitted address.
+async function navStep(step: BrowserNavStep, failure: string): Promise<void> {
   if (!isConnected.value) return
   loading.value = true
   error.value = null
+  const since = startRequest()
   try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/back`, {
-      session_id: props.sessionId || undefined
-    })
-    if (nav.url) { currentUrl.value = nav.url as string; url.value = nav.url as string }
+    const nav = await worker.step(step)
+    if (nav.url) showPageUrl(nav.url as string, since, { reload: step === 'reload' })
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
+    applyViewport(nav)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.backFailed')
+    error.value = e instanceof Error ? e.message : failure
   } finally {
     loading.value = false
   }
 }
 
-async function goForward(): Promise<void> {
-  if (!isConnected.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/forward`, {
-      session_id: props.sessionId || undefined
-    })
-    if (nav.url) { currentUrl.value = nav.url as string; url.value = nav.url as string }
-    if (nav.title) pageTitle.value = nav.title as string
-    if (nav.screenshot) screenshot.value = nav.screenshot as string
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.forwardFailed')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function reload(): Promise<void> {
-  if (!isConnected.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/reload`, {
-      session_id: props.sessionId || undefined
-    })
-    if (nav.screenshot) screenshot.value = nav.screenshot as string
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.reloadFailed')
-  } finally {
-    loading.value = false
-  }
-}
+const goBack = () => navStep('back', t('chat.visualBrowser.backFailed'))
+const goForward = () => navStep('forward', t('chat.visualBrowser.forwardFailed'))
+const reload = () => navStep('reload', t('chat.visualBrowser.reloadFailed'))
 
 async function handleInteract(payload: { action: string; params: Record<string, unknown> }): Promise<void> {
   if (!isConnected.value || loading.value) return
   loading.value = true
+  const since = startRequest()
   try {
-    const result = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/interact`, {
-      action: payload.action,
-      ...payload.params,
-      session_id: props.sessionId || undefined,
-    })
+    const result = await worker.interact(payload.action, payload.params)
     if (result.screenshot) screenshot.value = result.screenshot as string
-    if (result.url) { currentUrl.value = result.url as string; url.value = result.url as string }
+    if (result.url) showPageUrl(result.url as string, since)
     if (result.title) pageTitle.value = result.title as string
+    applyViewport(result)
   } catch (e) {
     logger.warn('Interaction failed:', e)
   } finally {
     loading.value = false
   }
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Enter') navigate()
 }
 
 onMounted(() => {
@@ -236,7 +199,6 @@ onMounted(() => {
             <Icon name="arrow-right" />
           </button>
           <button @click="reload" :disabled="!isConnected || loading" class="nav-btn" :title="$t('chat.visualBrowser.reload')" :aria-label="$t('chat.visualBrowser.reload')">
-
             <Icon name="redo" :spin="loading" />
           </button>
         </div>
@@ -246,7 +208,8 @@ onMounted(() => {
           <Icon name="globe" class="url-icon" />
           <input
             v-model="url"
-            @keydown="handleKeydown"
+            v-on="inputEvents"
+            @keydown.enter="navigate"
             type="text"
             class="url-input"
             :placeholder="$t('chat.visualBrowser.urlPlaceholder')"

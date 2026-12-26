@@ -18,17 +18,12 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.stream_identity import is_stream_marker
-from chat_workflow.tool_call_args import clean_reply_text
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
+from chat_workflow.tool_call_args import lacks_answer
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
 
 logger = get_logger(__name__)
-
-
-def _without_tool_calls(text: str) -> str:
-    """*text* with every tool-call block removed, well-formed or not: this pass dispatches none of them."""
-    return clean_reply_text(TOOL_CALL_PATTERN.sub("", normalize_tool_call_brackets(text or "")))
 
 
 def settle_final_reply(
@@ -38,12 +33,31 @@ def settle_final_reply(
     kept: List[Dict[str, Any]] = []
     for message in new_messages:
         if message.get("type") == "response":
-            content = _without_tool_calls(message.get("content") or "")
+            content = reply_prose_text(message.get("content"))
             if not content:
                 continue
             message = {**message, "content": content}
         kept.append(message)
-    return kept, _without_tool_calls(llm_response or "")
+    return kept, reply_prose_text(llm_response)
+
+
+def _with_fallback(
+    kept: List[Dict[str, Any]], reply: str, llm_response: str | None, iteration: int
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The pass's messages and reply, with ``NO_ANSWER_FALLBACK`` when it holds no answer (#23296); this pass owns it.
+
+    Decided on the raw *llm_response*: the call stripped from *reply* is what closes a block left open before it.
+    With no answer, what is left of the reply is dropped, as on the graph path (``graph_parse_feedback``). An error
+    the pass produced (a budget refusal, a provider error) is what the user is shown, so nothing is added to it.
+    """
+    if reply and not lacks_answer(llm_response or "", iteration):
+        return kept, reply
+    kept = [message for message in kept if message.get("type") != "response"]
+    if any(message.get("type") == "error" for message in kept):
+        return kept, ""
+    metadata = {"parse_fallback": True, "iteration": iteration}
+    fallback = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": metadata}
+    return [*kept, fallback], ""
 
 
 async def _run_held(state, config, iteration: int):
@@ -84,8 +98,7 @@ async def run_final_pass(state, config) -> dict:
     iteration = state.get("iteration_count", 0) + 1
     before, messages, llm_response, (step, started) = await _run_held(state, config, iteration)
     kept, reply = settle_final_reply(messages[before:], llm_response)
-    if not reply:
-        kept = [{"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": {"iteration": iteration}}]
+    kept, reply = _with_fallback(kept, reply, llm_response, iteration)
     messages = [*messages[:before], *kept]
     for message in kept:
         if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed

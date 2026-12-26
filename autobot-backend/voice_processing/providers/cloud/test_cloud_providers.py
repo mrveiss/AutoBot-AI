@@ -215,7 +215,7 @@ async def test_google_not_configured_when_no_credentials():
 
 
 @pytest.mark.asyncio
-async def test_google_transcribe_uses_diarization_config(audio_file, speech_vault):
+async def test_google_transcribe_uses_diarization_config(audio_file, speech_vault, monkeypatch):
     """When lib + vaulted credentials present, verify diarization config is passed."""
 
     mock_word = MagicMock()
@@ -238,6 +238,9 @@ async def test_google_transcribe_uses_diarization_config(audio_file, speech_vaul
     mock_client.recognize.return_value = mock_response
 
     import voice_processing.providers.cloud.google_provider as gmod
+
+    monkeypatch.setattr("voice_processing.providers.selection._stored", lambda: "google")
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
 
     original = gmod._google_available
     try:
@@ -307,3 +310,16 @@ def test_a_vault_rotation_reaches_the_provider_without_a_restart(provider_cls, n
     assert provider._resolve_key() == "old-value"  # pragma: allowlist secret
     speech_vault(name, "rotated-value")
     assert provider._resolve_key() == "rotated-value"  # pragma: allowlist secret
+
+
+def test_assemblyai_keeps_the_word_times_of_an_utterance_and_invents_none():
+    timed = [{"text": "Hello", "start": 100, "end": 450, "confidence": 0.9, "speaker": "A"}]
+    utterances = [
+        {"speaker": "A", "text": "Hello", "start": 100, "end": 450, "words": timed},
+        {"speaker": "B", "text": "Hi", "start": 600, "end": 900, "words": [{"text": "Hi", "start": 600}]},
+        {"speaker": "A", "text": "Yes", "start": 950, "end": 990},
+    ]
+
+    segments = AssemblyAIProvider()._parse({"utterances": utterances}, "en")
+
+    assert [s.words for s in segments] == [[{"word": "Hello", "start": 0.1, "end": 0.45}], None, None]

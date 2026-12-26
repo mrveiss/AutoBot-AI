@@ -24,11 +24,11 @@ NC='\033[0m'
 
 # VM Configuration with their application log paths
 declare -A VMS=(
-    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST:-localhost}"
-    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-    ["vm3-redis"]="${AUTOBOT_REDIS_HOST:-localhost}"
-    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST:-localhost}"
-    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST}"
+    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST}"
+    ["vm3-redis"]="${AUTOBOT_REDIS_HOST}"
+    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST}"
+    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
 collect_application_logs() {
@@ -82,13 +82,13 @@ collect_application_logs() {
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "
                 # Redis application data
                 echo '--- Redis database info ---'
-                redis-cli info keyspace 2>/dev/null || echo 'Redis not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info keyspace 2>/dev/null || echo 'Redis not accessible'
 
                 echo '--- Redis memory usage ---'
-                redis-cli info memory 2>/dev/null || echo 'Redis memory info not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info memory 2>/dev/null || echo 'Redis memory info not accessible'
 
                 echo '--- Redis client connections ---'
-                redis-cli info clients 2>/dev/null || echo 'Redis client info not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info clients 2>/dev/null || echo 'Redis client info not accessible'
             " > "$CENTRALIZED_DIR/$vm_name/application/redis-data-$timestamp.log" 2>/dev/null
             ;;
         "vm4-ai-stack")

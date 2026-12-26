@@ -28,6 +28,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
+
 _BACKEND = Path(__file__).parent.parent.parent
 import test_slm_vault_double as _slm_double  # noqa: E402
 from test_slm_vault_double import install as _install_slm_vault  # noqa: E402
@@ -403,7 +405,7 @@ class TestDeleteProviderApiKey:
 # GET -> PUT round-trip (#17826)
 # ---------------------------------------------------------------------------
 
-_REAL_KEY = "sk-live-7f3a9c21e4b8d605b3f2"  # nosec B105  # pragma: allowlist secret
+_REAL_KEY = openai_api_key(body="live-7f3a9c21e4b8d605b3f2")
 _NEW_KEY = "sk-new-key-0001"  # nosec B105  # pragma: allowlist secret
 _REFS = ("api_key", "api_key_vault_id", "api_key_ref")
 

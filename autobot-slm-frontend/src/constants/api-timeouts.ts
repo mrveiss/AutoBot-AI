@@ -53,6 +53,14 @@ export const HEALTH_PROBE_TIMEOUT_MS = getEnvPositiveInt(import.meta.env, 'VITE_
 export const POLLED_READ_MAX_RETRIES = 1
 
 /**
+ * A role sync that outlasts its request is followed by its run id (#23661). The pause between two
+ * reads, and how many may fail in a row: the server may be restarting itself at the end of the sync,
+ * so the two together cover about two minutes.
+ */
+export const SYNC_RUN_POLL_MS = getEnvPositiveInt(import.meta.env, 'VITE_SLM_SYNC_RUN_POLL_MS', 3_000)
+export const SYNC_RUN_ERROR_LIMIT = getEnvPositiveInt(import.meta.env, 'VITE_SLM_SYNC_RUN_ERROR_LIMIT', 40)
+
+/**
  * Consecutive failed ticks after which an SLM dashboard poller stops and shows the
  * paused alert with Retry, instead of polling a down backend forever (#19482,
  * owner decision 2026-10-25). Pass to `usePollingJob`'s `consecutiveErrorLimit`.

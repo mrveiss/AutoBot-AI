@@ -25,7 +25,7 @@ from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_content_hash import FactContentHashMixin
-from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin
+from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -47,7 +47,6 @@ from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.core import VectorStoreIndex
     from llama_index.vector_stores.chroma import ChromaVectorStore
@@ -389,7 +388,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: "ChromaVectorStore"
     vector_index: "VectorStoreIndex"
     initialized: bool
@@ -956,7 +954,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             return None
 
         # Extract fact_id from key
-        fact_id = key.split(":", 1)[-1] if isinstance(key, str) else key.decode("utf-8").split(":", 1)[-1]
+        fact_id = decode_redis_value(key).split(":", 1)[-1]
 
         # Decode data using helper
         decoded = _decode_redis_hash(fact_data)
@@ -1028,7 +1026,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         sanitized_metadata = _sanitize(with_window_metadata(current_metadata, content))  # #20076
         sanitized_metadata["fact_id"] = fact_id
         space = await current_space(self)  # #19379: one model and its store for the re-vectorize
-        await asyncio.to_thread(space.vector_store.delete, fact_id)
+        await delete_fact_vector(space.vector_store, fact_id)
         embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
         # Issue #12312: The stale vector was already deleted above; if embedding

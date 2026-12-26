@@ -193,10 +193,9 @@ class TestAutoBotConfig:
 
     def test_computed_redis_url(self, default_redis_port) -> None:
         """Redis URL from a clean environment (#22975: the runner's ephemeral port is pinned out by default_redis_port)."""
-        from autobot_shared.redis_management import endpoint
         from autobot_shared.ssot_config import AutoBotConfig
 
-        with patch.dict(os.environ, {}, clear=True), patch.object(endpoint, "config_manager_redis", return_value={}):
+        with patch.dict(os.environ, {}, clear=True):
             config = AutoBotConfig(_env_file=None)
             assert config.redis_url == f"redis://{config.vm.redis}:{config.port.redis}"
             assert config.redis_url.startswith("redis://")
@@ -353,20 +352,19 @@ class TestConfigProxy:
 
 
 class TestProjectRoot:
-    """Tests for PROJECT_ROOT detection."""
+    """Tests for the root the settings modules read ``.env`` from."""
 
     def test_project_root_is_path(self) -> None:
-        """Test that PROJECT_ROOT is a Path object."""
-        from autobot_shared.ssot_config import PROJECT_ROOT
+        """Test that the resolved root is a Path object."""
+        from autobot_shared.ssot_paths import ssot_project_root
 
-        assert isinstance(PROJECT_ROOT, Path)
+        assert isinstance(ssot_project_root(), Path)
 
     def test_project_root_exists(self) -> None:
-        """Test that PROJECT_ROOT directory exists."""
-        from autobot_shared.ssot_config import PROJECT_ROOT
+        """Test that the resolved root exists."""
+        from autobot_shared.ssot_paths import ssot_project_root
 
-        assert PROJECT_ROOT.exists()
-        assert PROJECT_ROOT.is_dir()
+        assert ssot_project_root().is_dir()
 
 
 class TestMCPAuthDefaults:
@@ -497,13 +495,13 @@ class TestEnvIntSafeParse:
 
 
 class TestCheckoutRootDetection:
-    """The checkout-root fallback that keeps PROJECT_ROOT real (#13572, #13149).
+    """The checkout-root fallback that keeps the project root real (#13572, #13149).
 
     ``.env`` is git-ignored, so a fresh clone, a container build and every CI job
     fall past the ``.env`` walk. Before this step they landed on the packaged
     install location, which does not exist there — failing
     ``TestProjectRoot::test_project_root_exists`` and pointing the module's
-    ``env_file=str(PROJECT_ROOT / ".env")`` declarations at production config
+    ``env_file=ssot_env_file()`` declarations at production config
     from a source tree.
     """
 

@@ -467,19 +467,19 @@ class SLMClient(SLMDeploymentsMixin, SLMNodeServicesMixin):
                         agent_id = agent.get("agent_id")
                         if agent_id:
                             # Store full agent config in cache
-                            config = {
+                            agent_config = {
                                 "llm_provider": agent.get("llm_provider"),
                                 "llm_endpoint": agent.get("llm_endpoint"),
                                 "llm_model": agent.get("llm_model"),
-                                "llm_timeout": agent.get("llm_timeout", 30),
-                                "llm_temperature": agent.get("llm_temperature", 0.7),
+                                "llm_timeout": agent.get("llm_timeout", config.llm_timeout),
+                                "llm_temperature": agent.get("llm_temperature", config.llm_temperature),
                                 "llm_max_tokens": agent.get("llm_max_tokens"),
                             }
-                            self.cache.set(agent_id, config)
+                            self.cache.set(agent_id, agent_config)
 
                             # Store default agent config
                             if agent.get("is_default"):
-                                self.cache.set_default(config)
+                                self.cache.set_default(agent_config)
 
                     logger.info("Cached %d agents from SLM", len(agents))
                 else:

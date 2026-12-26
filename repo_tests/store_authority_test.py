@@ -319,6 +319,13 @@ def test_knowledge_facts_are_not_redis_with_rdb():
     assert Store.CHROMADB in facts.projections
 
 
+def test_the_code_graph_is_a_projection_of_the_source_files():
+    """#23514: pruning stale graph records needs no #17038 approval only while this holds."""
+    code_index = STORE_AUTHORITY["code_index"]
+    assert code_index.system_of_record is Store.DISK
+    assert code_index.projections == (Store.CHROMADB,)
+
+
 def test_vectorized_status_is_derived_not_stored():
     """Rule 3, on the case that motivated it (#15663 criterion 3, #12733).
 

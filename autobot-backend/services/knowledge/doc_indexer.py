@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_flag
 from autobot_shared.kb_doc_set import in_doc_set
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.index_cache_paths import doc_index_hashes
@@ -69,14 +70,13 @@ _KNOWN_DIMS: Dict[str, int] = {
 }
 
 # Destructive recreate is OPT-IN only. Default is safe (off): on a mismatch the
-# operator gets a single actionable error instead of an index that is silently
-# wiped. Mirrors the connector-store env-bool convention (credential_store.py).
+# operator gets a single actionable error instead of an index that is silently wiped.
 AUTO_REINDEX_ON_DIM_MISMATCH_ENV = "AUTOBOT_KNOWLEDGE_AUTO_REINDEX_ON_DIM_MISMATCH"
 
 
 def _auto_reindex_on_dim_mismatch() -> bool:
     """Return True when the operator has opted into destructive dim-mismatch recreate."""
-    return os.environ.get(AUTO_REINDEX_ON_DIM_MISMATCH_ENV, "false").strip().lower() in ("1", "true", "yes")
+    return env_flag(AUTO_REINDEX_ON_DIM_MISMATCH_ENV)
 
 
 # ============================================================================

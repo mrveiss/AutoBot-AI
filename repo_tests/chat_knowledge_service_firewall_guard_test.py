@@ -46,9 +46,13 @@ still shows a green ``inspect_and_quarantine(`` match.
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 import pytest
+
+from tools.lint import _parse_cache as parse_cache
 
 _ENTRY_POINTS = [
     "conversation_aware_retrieve",
@@ -101,6 +105,46 @@ def test_inspect_and_quarantine_itself_calls_the_firewall() -> None:
         "every RAG entry point that relies on it (#16771 AC5) would silently stop "
         "being firewalled."
     )
+
+
+def _calls(source: str, name: str) -> bool:
+    """True if *source* holds a call of *name*; a comment or docstring naming it is not one."""
+    tree = parse_cache.parse(textwrap.dedent(source))
+    functions = (node.func for node in ast.walk(tree) if isinstance(node, ast.Call))
+    return any(getattr(func, "id", getattr(func, "attr", None)) == name for func in functions)
+
+
+def test_budget_grounded_context_passes_through_the_helper() -> None:
+    """Pins the budget branch of conversation_aware_retrieve (#23773).
+
+    That branch leaves the inspection to budget_grounded_context, so the
+    ``inspect_and_quarantine(`` match in the entry point's source (its other
+    branch) says nothing about it.
+    """
+    from services.knowledge.grounding import budget_grounded_context
+
+    assert _calls(inspect.getsource(budget_grounded_context), "inspect_and_quarantine"), (
+        "grounding.budget_grounded_context no longer calls inspect_and_quarantine -- "
+        "the chat's budgeted context would reach the model unfirewalled."
+    )
+
+
+_CALLS_THE_HELPER = """
+async def budget(results):
+    return await inspect_and_quarantine(build(results), context_label="x")
+"""
+
+_ONLY_NAMES_THE_HELPER = """
+async def budget(results):
+    \"\"\"Calls inspect_and_quarantine(context).\"\"\"
+    # inspect_and_quarantine(context)
+    return build(results)
+"""
+
+
+@pytest.mark.parametrize(("source", "found"), [(_CALLS_THE_HELPER, True), (_ONLY_NAMES_THE_HELPER, False)])
+def test_the_predicate_sees_a_call_and_not_a_mention(source: str, found: bool) -> None:
+    assert _calls(source, "inspect_and_quarantine") is found
 
 
 def test_negative_control_a_method_that_skips_the_firewall_is_caught() -> None:

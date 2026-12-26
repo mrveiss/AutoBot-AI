@@ -73,6 +73,7 @@ class BucketSection:
 _P = KbCollectionManager
 
 CODE_SECTION_KEY = "code"  # the one section that also carries the per-codebase nodes (#20945)
+MEMORY_SECTION_KEY = "memory"
 
 
 def _code_graph_name() -> str:
@@ -93,7 +94,7 @@ _MEMORY = (
 _RESEARCH = ("trajectories", "autoresearch_insights", "autoresearch_experiments", "security_findings")
 BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
     BucketSection("docs", "Documentation", names=("autobot_docs",), access=PUBLIC),
-    BucketSection("memory", "Memory", names=_MEMORY),
+    BucketSection(MEMORY_SECTION_KEY, "Memory", names=_MEMORY),
     BucketSection(
         CODE_SECTION_KEY,
         "Code analysis",
@@ -125,6 +126,13 @@ SCRATCH_COLLECTIONS: Tuple[str, ...] = ("benchmark_run", "real_kb_bench", "loop_
 def section_for(collection: str) -> BucketSection | None:
     """The section a collection feeds, or None when it is excluded or unmapped."""
     return next((s for s in BUCKET_SECTIONS if s.matches(collection)), None)
+
+
+def _section_in(collection: str, kb: Any) -> BucketSection | None:
+    """:func:`section_for`, plus *kb*'s bound collection as memory: an embedding switch renames it (#23775)."""
+    if collection == getattr(kb, "chromadb_collection", None) and not is_accounted_for(collection):
+        return next(s for s in BUCKET_SECTIONS if s.key == MEMORY_SECTION_KEY)
+    return section_for(collection)
 
 
 def is_accounted_for(collection: str) -> bool:
@@ -308,7 +316,7 @@ async def build_bucket_sections(
     unmapped: List[str] = []
     by_section: Dict[str, List[str]] = {}
     for name in _collection_names(await client.list_collections()):
-        section = section_for(name)
+        section = _section_in(name, kb)
         if section is None:
             if not is_accounted_for(name):
                 unmapped.append(name)
@@ -353,6 +361,15 @@ def attach_section_nodes(
         if counted["total"] is not None:
             counted["total"] += len(nodes) if total_share is None else total_share
     entry["returned"] += len(nodes)
+
+
+def mark_section_failed(built: Dict[str, Any], key: str) -> None:
+    """Report section ``key`` of a built result as unreadable: its total is unknown, not zero."""
+    attach_section_nodes(built, key, [], [])  # creates the section when nothing fed it
+    meta = next(n for n in built["nodes"] if n["id"] == f"section:{key}")["metadata"]
+    entry = next(r for r in built["sections"] if r["key"] == key)
+    meta["total"] = entry["total"] = None
+    entry["failed"] = entry["limited"] = True
 
 
 def section_report(

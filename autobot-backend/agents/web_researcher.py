@@ -31,7 +31,7 @@ from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.url_safety import host_matches
-from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
+from constants.threshold_constants import AgentThresholds, CircuitBreakerDefaults, TimingConstants
 from services.captcha_human_loop import get_captcha_human_loop
 
 # Issue #380: Module-level frozenset for CAPTCHA detection keywords
@@ -270,7 +270,7 @@ class WebResearcher:
         self._cache_lock = asyncio.Lock()
 
         self.apply_settings(self.config)
-        self.quality_threshold = 0.7
+        self.quality_threshold = AgentThresholds.QUALITY_THRESHOLD
 
     def apply_settings(self, config: Dict[str, Any]) -> None:
         """Take saved web research settings on this running instance, no restart (#19226)."""

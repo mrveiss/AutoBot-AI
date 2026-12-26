@@ -24,9 +24,9 @@ import aiohttp
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 from models.pending_backend_copy_delete import PendingBackendCopyDelete
 from services import slm_vault
 from user_management.services import vault_client
@@ -42,7 +42,7 @@ SAVE_DRAIN_BUDGET_SECONDS = env_int_clamped("SLM_PENDING_COPY_DELETE_SAVE_BUDGET
 _ERROR_MAX = 255
 #: A backend that cannot be reached or answers badly: the row is kept and the pass moves on to the next copy.
 _TRANSPORT_ERRORS = (vault_client.VaultClientError, aiohttp.ClientError, asyncio.TimeoutError, OSError)
-_save_pass: asyncio.Task | None = None  # the one in-flight pass a bounded save waits on; never a finished one
+_passes: SingleFlight[None, None] = SingleFlight()  # the one in-flight pass a bounded save waits on
 _rerun = False  # a save joined the in-flight pass: it drains once more before it ends
 _drain_lock = asyncio.Lock()  # one pass at a time: the post-save drain and the worker must not race on a row
 
@@ -124,32 +124,31 @@ async def drain_pending() -> int:
 
 
 async def _save_pass_run() -> None:
-    """Drain, and again while a save joined after the table was read; clear the shared task as the pass ends.
+    """Drain, and again while a save joined after the table was read; leave the shared slot as the pass ends.
 
     Nothing awaits between the ``_rerun`` check and the clear, so no save can join a pass that is already ending.
     """
-    global _rerun, _save_pass
+    global _rerun
     try:
         while True:
             _rerun = False
             await drain_pending()
             if not _rerun:
                 return
+    except asyncio.CancelledError:
+        logger.warning("the drain of pending backend copy deletes was cancelled; the worker takes the rest")
+        raise
     finally:
-        if _save_pass is asyncio.current_task():  # a replacement installed meanwhile is not ours to clear
-            _save_pass = None
+        if _passes.current(None) is asyncio.current_task():  # a replacement installed meanwhile is not ours
+            _passes.forget(None)
 
 
 def _live_save_pass() -> asyncio.Task:
     """The pass a save waits on: the live one of this loop (asking it to run once more), else a new one."""
-    global _rerun, _save_pass
-    if _save_pass is not None and (_save_pass.done() or _save_pass.get_loop() is not asyncio.get_running_loop()):
-        _save_pass = None  # finished, failed, or left by another (closed) loop: never reused
-    if _save_pass is None:
-        _save_pass = fire_and_forget(_save_pass_run(), name="pending-backend-copy-delete-drain")
-    else:
+    global _rerun
+    if _passes.live(None) is not None:
         _rerun = True  # this save's row may be newer than the table read the live pass already made
-    return _save_pass
+    return _passes.start(None, _save_pass_run)
 
 
 async def drain_pending_quietly(bounded: bool = False) -> None:
@@ -161,8 +160,11 @@ async def drain_pending_quietly(bounded: bool = False) -> None:
     """
     try:
         if bounded:
-            # shielded: running out of time stops the WAIT, never a delete between its audit and its row's removal
-            await asyncio.wait_for(asyncio.shield(_live_save_pass()), SAVE_DRAIN_BUDGET_SECONDS)
+            # running out of time stops the WAIT, never a delete between its audit and its row's removal
+            task = _live_save_pass()
+            if not await _passes.wait(task, SAVE_DRAIN_BUDGET_SECONDS):
+                raise asyncio.TimeoutError
+            task.result()
         else:
             await drain_pending()
     except asyncio.TimeoutError:

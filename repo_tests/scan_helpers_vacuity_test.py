@@ -266,7 +266,7 @@ def test_the_getenv_drift_checker_refuses_a_lost_sweep(thin_repo: Path, tmp_path
     repo.mkdir()
     make_repo(repo)
     _seed(repo)
-    for name in ("ssot_config.py", "ssot_tls.py"):
+    for name in ("ssot_config.py", "ssot_tls.py", "ssot_web_research.py"):
         shutil.copy2(_REPO_ROOT / "autobot_shared" / name, repo / "autobot_shared" / name)
     _git(repo, "add", "-A")
 

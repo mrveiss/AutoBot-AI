@@ -265,7 +265,7 @@ def record_standalone_failed_access(
     secret_id: str | None = None,
 ) -> None:
     """Record a failed access for a caller that holds no cursor of its own."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: audit log in the secrets store: keep FULL sync, no WAL
     try:
         record_failed_access(conn.cursor(), lookup, reason, secret_id)
     finally:
@@ -278,7 +278,7 @@ def fetch_audit_log(db_path: str, secret_id: str | None = None, limit: int = 100
     Filtering by secret id excludes failed rows that never resolved to one --
     pass no id to see those.
     """
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: audit log in the secrets store: keep FULL sync, no WAL
     try:
         cursor = conn.cursor()
         if secret_id:

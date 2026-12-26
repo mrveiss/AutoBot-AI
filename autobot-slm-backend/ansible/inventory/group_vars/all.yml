@@ -63,6 +63,17 @@ slm_client_max_body_size: 10m
 # ChromaDB (#19413).
 
 # ==========================================
+# REDIS PORT (#23838)
+# ==========================================
+# The ONE ansible statement of the Redis server's port: the server binds it, and every client, probe, backup and
+# firewall list reads it. AUTOBOT_REDIS_PORT in the environment that runs ansible changes it (the variable
+# ssot_config.port.redis and ssot-config.sh read), or -e redis_port=N. A single-host run without this file gets it
+# from services/ansible_extra_vars.port_vars. Do not set redis_port in an inventory: its `all: vars:` ranks below
+# this file, and a group or host value is ignored by the plays that load this file by vars_files (deploy.yml,
+# enroll-node.yml) but not by the others, which would split the server from its clients. The port inside the Redis container is the image's, not this one.
+redis_port: "{{ lookup('env', 'AUTOBOT_REDIS_PORT') | default(6379, true) }}"
+
+# ==========================================
 # AUTOBOT APPLICATION CONFIGURATION
 # ==========================================
 
@@ -518,6 +529,11 @@ chromadb_service_owner: "{{ 'redis' if (role_redis_active | default(false) | boo
 # unit serves it (--web), the backend role writes it as AUTOBOT_NOVNC_PATH, and SSOT's
 # NOVNC_PATH_DEFAULT (autobot_shared/ssot_role_mirrors.py) is pinned to it by test.
 novnc_path: /opt/novnc
+
+# #23827: the ONE home of the two VNC ports for the roles: distributed_setup, common, browser and vnc read them here.
+# novnc_port is AUTOBOT_VNC_PORT; vnc_rfb_base_port is AUTOBOT_VNC_BASE_PORT, and display N listens on it plus N.
+novnc_port: 6080
+vnc_rfb_base_port: 5900
 
 # #22146: the ONE home of the directory systemd loads admin-installed units from; the vnc role's
 # websockify unit is written here. Override per host/group to relocate it.

@@ -106,7 +106,7 @@ def init_state_tracking_database(db_path: str) -> None:
     """
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
 
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         # Create tables from module-level schema definitions
@@ -137,7 +137,7 @@ def save_snapshot_sync(
     metrics_list: List[Tuple[str, str, float]],
 ) -> None:
     """Save snapshot to database synchronously (Issue #357: for use with asyncio.to_thread)."""
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -182,7 +182,7 @@ def record_state_change_sync(
     metadata_json: str,
 ) -> None:
     """Record state change to database synchronously (Issue #357: for use with asyncio.to_thread)."""
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -217,7 +217,7 @@ def save_milestone_sync(
     updated_at_iso: str,
 ) -> None:
     """Save milestone to database synchronously (Issue #357: for use with asyncio.to_thread)."""
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
 
         cursor.execute(
@@ -244,7 +244,7 @@ def load_snapshots_from_db(db_path: str, limit: int = 100) -> List[StateSnapshot
     """Load recent snapshots from database."""
     snapshots = []
 
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -274,7 +274,7 @@ def load_snapshots_from_db(db_path: str, limit: int = 100) -> List[StateSnapshot
 
 def load_milestones_from_db(db_path: str, milestones: dict) -> None:
     """Load milestones from database and update the provided dict."""
-    with sqlite3.connect(db_path) as conn:
+    with sqlite3.connect(db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM milestones")
 

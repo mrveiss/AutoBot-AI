@@ -15,6 +15,7 @@ from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
 
@@ -94,11 +95,14 @@ class CollectionBulkMixin:
 
     @invalidates_fact_rows
     async def _delete_fact_completely(self, fid: str) -> None:
-        """Delete a fact and remove from all collections (Issue #398: extracted)."""
+        """Delete a fact (vector, row, mappings) and take it out of every collection (Issue #398, #21945).
+
+        Raises when the fact was not deleted: its memberships stay, so it is still listed and a retry finds it.
+        """
         fid = decode_redis_value(fid)
-        collections = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")
-        for cid in collections:
-            cid = decode_redis_value(cid)
-            await self.redis().srem(f"collection:facts:{cid}", fid)
-        await self.redis().delete(f"fact:{fid}")
+        result = await self.delete_fact(fid)
+        if result.get("status") != "success" and result.get("message") != FACT_NOT_FOUND:
+            raise RuntimeError(f"fact {fid} was not deleted: {result.get('message')}")
+        for cid in await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}"):
+            await self.redis().srem(f"collection:facts:{decode_redis_value(cid)}", fid)
         await self.redis().delete(f"{FACT_COLLECTIONS_PREFIX}{fid}")

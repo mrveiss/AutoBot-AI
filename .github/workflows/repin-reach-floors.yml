@@ -82,6 +82,10 @@ jobs:
 
       - name: Re-pin every stale floor
         id: repin
+        env:
+          # A manual run has no base of its own, and without one every outgrown pin would be raised (#23800). This job
+          # runs on main's tip only, the case `_ratchet_base.base_commit` accepts this variable for.
+          AUTOBOT_NIGHTLY: "true"
         run: |
           set -uo pipefail
           # Exit 2 means a guard failed to import, so its floor was NOT measured: never read as clean.

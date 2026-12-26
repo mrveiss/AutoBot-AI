@@ -44,6 +44,7 @@ from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import utc_timestamp
 from models.npu_models import (
     LoadBalancingConfig,
@@ -987,8 +988,7 @@ async def _register_worker_in_backend(
     """
     manager = await get_worker_manager()
 
-    existing = await manager.get_worker(worker_id)
-    if existing:
+    if await manager.get_worker(worker_id):
         logger.info("Updating existing worker registration: %s", worker_id)
         heartbeat = WorkerHeartbeat(
             worker_id=worker_id,
@@ -1017,7 +1017,7 @@ async def _register_worker_in_backend(
 
 async def _execute_worker_pairing(worker_url: str, worker_name: str, enabled: bool) -> dict:
     """Helper for pair_worker. Ref: #1088."""
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
         health_info = await _check_worker_health(client, worker_url)
         worker_id = _generate_worker_id(health_info)
         worker_config, main_host = _build_pairing_config()

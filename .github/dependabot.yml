@@ -112,9 +112,9 @@ updates:
       - dependency-name: "protobuf"
         # #10474/#10615/#10616 hard-excluded >=7.0.0 because opentelemetry-proto
         # (otel 1.42) required protobuf<7.0 and a grouped bump kept re-proposing
-        # 7.x. That is no longer the state of the tree: the manifest now pins
-        # `protobuf>=7.36.0,<8.0.0` and the Docker images build green, so 7.x is
-        # demonstrably installable here.
+        # 7.x. That is no longer the state of the tree: constraints/shared.txt
+        # holds a 7.x floor capped at <8.0.0 and the Docker images build green,
+        # so 7.x is demonstrably installable here.
         # #14727: an exclusion at or below a manifest's own floor leaves
         # dependabot nothing it may propose — protobuf was FROZEN in this block,
         # not capped. The range now mirrors the manifest's real ceiling, <8.0.0.
@@ -1143,7 +1143,8 @@ updates:
         # #14727: the range mirrors the manifest's own cap, `<8.0.0`.
         # It previously read `>=7.0.0`, carried over from the #10474 note about
         # opentelemetry-proto needing protobuf<7.0 — but the pin has since moved
-        # to `protobuf>=7.36.0,<8.0.0`. An exclusion at or below a manifest's own
+        # to a 7.x floor capped at `<8.0.0` (constraints/shared.txt). An exclusion
+        # at or below a manifest's own
         # floor offers dependabot nothing it is allowed to propose, so protobuf
         # was frozen in this block rather than capped.
         # update-types alone does NOT stop a grouped all-dependencies bump

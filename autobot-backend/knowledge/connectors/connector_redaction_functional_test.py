@@ -22,10 +22,12 @@ Redis/ChromaDB/the durable row are faked out the same way
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from knowledge.connectors.audio_connector import AudioConnector
 from knowledge.connectors.confluence import ConfluenceConnector
 from knowledge.connectors.database import DatabaseConnector
@@ -40,7 +42,7 @@ from knowledge.connectors.slack import SlackConnector
 from knowledge.connectors.web_crawler import WebCrawlerConnector, _url_to_source_id
 from knowledge.facts import FactsMixin
 
-_SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"  # pragma: allowlist secret
+_SECRET = openai_api_key()  # pragma: allowlist secret
 
 
 class _FakeKB(FactsMixin):
@@ -53,7 +55,11 @@ class _FakeKB(FactsMixin):
     def __init__(self):
         self.redis_client = MagicMock()
         self.vector_store = MagicMock()
-        self._aioredis_client = AsyncMock()
+        self._redis = AsyncMock()
+
+    def redis(self):
+        """The public async-Redis accessor, as on KnowledgeBase; callers never reach into its private client (#5225)."""
+        return self._redis
 
     def ensure_initialized(self):
         pass
@@ -337,7 +343,7 @@ async def test_audio_connector_redacts_a_credential():
 
 @pytest.mark.asyncio
 async def test_file_server_redacts_a_credential(tmp_path):
-    (tmp_path / "notes.txt").write_text("the secret is %s" % _SECRET, encoding="utf-8")
+    await asyncio.to_thread((tmp_path / "notes.txt").write_text, "the secret is %s" % _SECRET, encoding="utf-8")
     connector = FileServerConnector(_config("file_server", {"base_path": str(tmp_path), "include_patterns": ["*.txt"]}))
     sources = await connector.discover_sources()
     assert len(sources) == 1
@@ -362,7 +368,7 @@ async def test_file_server_redacts_a_credential(tmp_path):
 @pytest.mark.asyncio
 async def test_negative_control_ordinary_content_is_unchanged(tmp_path):
     """Proves the chokepoint doesn't mangle content that has nothing to redact."""
-    (tmp_path / "notes.txt").write_text("Redis listens on port 6379.", encoding="utf-8")
+    await asyncio.to_thread((tmp_path / "notes.txt").write_text, "Redis listens on port 6379.", encoding="utf-8")
     connector = FileServerConnector(_config("file_server", {"base_path": str(tmp_path), "include_patterns": ["*.txt"]}))
     sources = await connector.discover_sources()
     assert len(sources) == 1

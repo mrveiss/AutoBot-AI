@@ -135,16 +135,16 @@ class TestConfigManager:
         cm = ConfigManager()
 
         # Set new value
-        cm.set("test.new.value", "test_data")
-        assert cm.get("test.new.value") == "test_data"
+        cm.set_nested("test.new.value", "test_data")
+        assert cm.get_nested("test.new.value") == "test_data"
 
         # Override existing value
-        cm.set("redis.port", 8888)
-        assert cm.get("redis.port") == 8888
+        cm.set_nested("redis.port", 8888)
+        assert cm.get_nested("redis.port") == 8888
 
         # Set nested structure
-        cm.set("test.nested.deep.value", {"key": "data"})
-        assert cm.get("test.nested.deep.value") == {"key": "data"}
+        cm.set_nested("test.nested.deep.value", {"key": "data"})
+        assert cm.get_nested("test.nested.deep.value") == {"key": "data"}
 
     def test_get_section(self):
         """Test getting entire configuration sections via get_config_section()
@@ -271,10 +271,7 @@ class TestConfigManager:
         """Test system configuration sections"""
         cm = ConfigManager()
 
-        # Test system environment
-        sys_env = cm.get_nested("system.environment")
-        assert isinstance(sys_env, dict)
-        assert sys_env["DISPLAY"] == ":0"
+        assert cm.get_nested("system.environment") is None  # programs get the process environment (#23767)
 
         # Test desktop streaming settings
         desktop = cm.get_nested("system.desktop_streaming")
@@ -292,7 +289,7 @@ class TestConfigManager:
         assert security["enable_sandboxing"] is True
         assert isinstance(security["blocked_commands"], list)
         assert "rm -rf" in security["blocked_commands"]
-        assert security["secrets_key"] is None
+        assert "secrets_key" not in security  # AUTOBOT_SECRETS_KEY or the key file, never this config (#23767)
 
     def test_global_instance_functions(self):
         """Test global convenience functions.

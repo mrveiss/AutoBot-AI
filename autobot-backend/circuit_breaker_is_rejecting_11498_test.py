@@ -9,7 +9,7 @@ recovery. The read-only ``CircuitBreaker.is_rejecting`` predicate underpins both
 
 import time
 
-from circuit_breaker import (
+from autobot_shared.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitState,

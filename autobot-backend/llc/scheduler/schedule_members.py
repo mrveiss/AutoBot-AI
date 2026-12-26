@@ -20,6 +20,7 @@ import time
 from typing import Any, Awaitable, Callable, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 from ..health.heartbeat_tick import LAST_TICK_KEY
 
@@ -37,7 +38,7 @@ async def record_tick(redis: Any) -> None:
 
 
 def _is_routine_member(member: Any) -> bool:
-    text = member.decode() if isinstance(member, bytes) else str(member)
+    text = decode_redis_value(member)
     return text.startswith(ROUTINE_MEMBER_PREFIX)
 
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The SSOT value at a ``section.field`` key, readable when a sibling setting is unusable (#19232, #19325)."""
+"""The SSOT value, or declared default, at a ``section.field`` key (#19232, #19325, #23747)."""
 
 from functools import reduce
 from typing import Any
@@ -10,6 +10,19 @@ from typing import Any
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
+
+
+def declared_default(key: str) -> Any:
+    """The default the SSOT declares for *key*, for a caller whose setting may be blank or zero (#23747).
+
+    ``config.misc.jwt_kid or declared_default("misc.jwt_kid")`` treats ``AUTOBOT_JWT_KID=`` as unset without
+    writing the default out a second time.
+    """
+    from autobot_shared.ssot_config import AutoBotConfig
+
+    section, field = key.split(".")
+    section_type: Any = AutoBotConfig.model_fields[section].annotation
+    return section_type.model_fields[field].default
 
 
 def ssot_value(key: str) -> str:

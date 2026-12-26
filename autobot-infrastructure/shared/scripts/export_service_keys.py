@@ -30,10 +30,14 @@ _BACKEND_DIR = Path(__file__).resolve().parents[3] / "autobot-backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 import structlog
 from security.service_auth import ServiceAuthManager  # noqa: E402
 
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+from autobot_shared.ssot_config import config
 
 logger = structlog.get_logger()
 
@@ -42,37 +46,37 @@ logger = structlog.get_logger()
 SERVICES = [
     {
         "id": "main-backend",
-        "host": "10.0.0.1",
+        "host": config.vm.main,
         "description": "Main backend API server",
     },
     {
         "id": "slm-backend",
-        "host": "10.0.0.1",
+        "host": config.vm.slm,
         "description": "SLM control-plane backend (unified-secrets System-vault client, #10153)",
     },
     {
         "id": "frontend",
-        "host": "10.0.0.2",
+        "host": config.vm.frontend,
         "description": "Vue.js frontend web interface",
     },
     {
         "id": "npu-worker",
-        "host": "10.0.0.3",
+        "host": config.vm.npu,
         "description": "NPU hardware acceleration worker",
     },
     {
         "id": "redis-stack",
-        "host": "10.0.0.4",
+        "host": config.vm.redis,
         "description": "Redis Stack database",
     },
     {
         "id": "ai-stack",
-        "host": "10.0.0.5",
+        "host": config.vm.aistack,
         "description": "AI/ML processing stack",
     },
     {
         "id": "browser-service",
-        "host": "10.0.0.6",
+        "host": config.vm.browser,
         "description": "Playwright browser automation",
     },
 ]
@@ -81,10 +85,13 @@ SERVICES = [
 async def export_service_configs():
     """Export service keys from Redis to .env files"""
 
+    endpoint = resolve_redis_endpoint()
     logger.info("🔐 AutoBot Service Key Export")
     logger.info("=" * 60)
     logger.info(f"Timestamp: {datetime.now().isoformat()}")
-    logger.info("Redis Host: 10.0.0.4:6379")
+    logger.info(f"Redis Host: {endpoint.host}:{endpoint.port}")
+    if endpoint.host in (NetworkConstants.LOCALHOST_IP, NetworkConstants.LOCALHOST_NAME):
+        logger.warning("Redis is configured at this machine's loopback address: the files only work on this machine")
     logger.info("Export Directory: /tmp/service-keys/")
     logger.info("")
 
@@ -130,8 +137,7 @@ async def export_service_configs():
             f.write(f"SERVICE_ID={service_id}\n")
             # lgtm[py/clear-text-storage-sensitive-data]
             f.write(f"SERVICE_KEY={service_key}\n")
-            f.write("REDIS_HOST=10.0.0.4\n")
-            f.write("REDIS_PORT=6379\n")
+            f.writelines(f"{name}={value}\n" for name, value in endpoint.env_settings().items())
             f.write("AUTH_TIMESTAMP_WINDOW=300\n")
 
         # Set restrictive permissions (owner read/write only)

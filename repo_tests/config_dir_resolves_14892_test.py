@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import re
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ import pytest
 from autobot_shared.config_file_loading import SOURCE_BUILTIN_DEFAULTS, SOURCE_FILE, load_config_file
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_constants import PATH
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 #: Files a consumer reaches through ``CONFIG_DIR`` that are present in a checkout.
@@ -149,24 +151,31 @@ def _iter_named_config_files() -> list[tuple[Path, int, str]]:
 
     Memoised (#20814): 3 tests read the same sweep.
     """
-    root = project_root()
     found: list[tuple[Path, int, str]] = []
+    for source, tree_ast in _swept_modules():
+        for node in ast.walk(tree_ast):
+            named = _named_config_file(node)
+            if named is not None:
+                found.append((source, node.lineno, named))
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def _swept_modules() -> list[tuple[Path, ast.Module]]:
+    """Every parsed module of the swept trees."""
+    modules: list[tuple[Path, ast.Module]] = []
     for tree in _SWEPT_TREES:
-        scan_root = root / tree
+        scan_root = project_root() / tree
         for source in sorted(scan_root.rglob("*.py")):
             # #15510: relative to the scan root -- `source.parts` on the absolute
             # path also asks whether the checkout sits under a `node_modules`.
             if "node_modules" in source.relative_to(scan_root).parts:
                 continue
             try:
-                tree_ast = parse_cache.parse(source.read_text(encoding="utf-8"))
+                modules.append((source, parse_cache.parse(source.read_text(encoding="utf-8"))))
             except SyntaxError:  # pragma: no cover - a broken file is another gate's failure
                 continue
-            for node in ast.walk(tree_ast):
-                named = _named_config_file(node)
-                if named is not None:
-                    found.append((source, node.lineno, named))
-    return found
+    return modules
 
 
 def _is_path_attribute(node: ast.AST, attr: str) -> bool:
@@ -239,6 +248,63 @@ class TestEveryNamedConfigFileExists:
                 f"{relative} now exists — delete its entry from _KNOWN_ABSENT_CONFIG_FILES so the guard covers it"
             )
         assert len(_KNOWN_ABSENT_CONFIG_FILES) == 2, "this exemption is a ratchet: it may shrink, never grow"
+
+
+#: A config file named from the folder the process was started in: ``"config/x.yaml"``.
+_START_FOLDER_CONFIG = re.compile(r"(\./)?config/[\w./-]+\.(ya?ml|json)")
+
+#: The literals of that shape still in the tree (#22639), by file. It may shrink, never grow.
+_KNOWN_START_FOLDER_LITERALS = {
+    # A response label, not a read.
+    ("autobot-backend/api/knowledge_rag.py", "config/complete.yaml"),
+    # Resolved against ``project_root()`` by its one reader, ``services/permission_matcher.py``, so the
+    # start folder does not matter. No install finds rules there yet: #17852 settles which file is the policy.
+    ("autobot_shared/ssot_config.py", "config/permission_rules.yaml"),
+}
+
+
+def _is_test_module(relative: Path) -> bool:
+    return "tests" in relative.parts or is_test_filename(relative.name)
+
+
+def _start_folder_literals(tree_ast: ast.AST) -> set[str]:
+    """``"config/…"`` literals, except one joined onto a base with ``/``."""
+    anchored = {id(n.right) for n in ast.walk(tree_ast) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)}
+    return {
+        node.value
+        for node in ast.walk(tree_ast)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in anchored
+        and _START_FOLDER_CONFIG.fullmatch(node.value)
+    }
+
+
+class TestNoConfigPathDependsOnTheStartFolder:
+    """#22639: a bare ``"config/x.yaml"`` is a different file in every folder the process starts in.
+
+    Not seen: a path built from parts (``Path("config") / "x.yaml"``, ``os.path.join``, an f-string), one
+    starting with ``../``, and the SLM backend. A second use of a known literal in the same file passes.
+    """
+
+    def test_the_matcher_tells_a_bare_literal_from_an_anchored_one(self) -> None:
+        source = 'a = "config/a.yaml"\nb = base / "config/b.yaml"\nc = Path("./config/c.json")\n'
+
+        assert _start_folder_literals(parse_cache.parse(source)) == {"config/a.yaml", "./config/c.json"}
+
+    def test_no_new_start_folder_config_literal(self) -> None:
+        root = project_root()
+        found = {
+            (source.relative_to(root).as_posix(), literal)
+            for source, tree_ast in _swept_modules()
+            if source.relative_to(root).parts[0] in ("autobot-backend", "autobot_shared")
+            and not _is_test_module(source.relative_to(root))
+            for literal in _start_folder_literals(tree_ast)
+        }
+        assert found == _KNOWN_START_FOLDER_LITERALS, (
+            "a config path that depends on the folder the process started in (anchor it on PATH.BACKEND_DIR "
+            "or PATH.get_config_path), or a known one that is gone (drop its entry)"
+        )
 
 
 class TestEventManagerDistinguishesAMiss:

@@ -700,7 +700,7 @@ async def test_get_env_status_never_returns_value(monkeypatch):
     from plugin_sdk.loader import PluginLoader
 
     PluginRegistry().clear()
-    secret_value = "sk-supersecret-do-not-leak-1234"
+    secret_value = openai_api_key()  # from autobot_shared.fake_credentials
     monkeypatch.setenv("TEST_SECRET_LEAK_CHECK", secret_value)
 
     loader = PluginLoader([])

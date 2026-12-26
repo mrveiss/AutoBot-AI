@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import agent_loop.slack_hook as slack_hook_module
+from autobot_shared.fake_credentials import slack_bot_token
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -123,7 +124,7 @@ class TestGetSlackHookWithToken:
     """get_slack_hook() builds a _SlackHook when SLACK_BOT_TOKEN is present."""
 
     @contextmanager
-    def _slack_env(self, *, token: str = "xoxb-test-token", notifications: str = "", approvals: str = ""):
+    def _slack_env(self, *, token: str = slack_bot_token(), notifications: str = "", approvals: str = ""):
         """Patch the SSOT config values get_slack_hook reads and the integration
         classes _SlackHook builds.
 

@@ -61,6 +61,7 @@ from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.llm_handler import _emit_before_tool_execute
+from chat_workflow.tool_dispatch_guards import MCP_BRIDGE_APPROVED_KEY, call_params
 
 logger = get_logger(__name__)
 
@@ -73,6 +74,22 @@ def caller_identity(ctx: Any, session_id: str = "") -> dict[str, str | None]:
     """
     user_id = (getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY) or None
     return {"session_id": session_id or None, "user_id": user_id}
+
+
+async def dispatch_bridge_call(
+    dispatcher: Any, tool_name: str, arguments: dict, role: str, ctx: Any, session_id: str, call: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Dispatch to the MCP bridge, marking the call a person approved so the dispatcher can grant it (#23347).
+
+    ``person_approved`` is True only when the AI line's enforcement of *call* spent a person's yes for it (the
+    seam's own marker; a model-supplied one is dropped) AND the dict that yes covered -- ``call_params``, the one
+    accessor the fingerprint uses -- is the dict being dispatched. A call whose ``params`` differ from its
+    ``arguments`` was approved as one thing and would run as another, so it gets no grant.
+    """
+    approved = call.get(MCP_BRIDGE_APPROVED_KEY) is True and call_params(call) == arguments
+    return await dispatcher.dispatch(
+        tool_name, arguments, role=role, person_approved=approved, **caller_identity(ctx, session_id)
+    )
 
 
 async def permission_denial(

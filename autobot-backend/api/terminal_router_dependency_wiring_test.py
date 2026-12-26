@@ -81,8 +81,8 @@ def _spawn_route_dump() -> subprocess.CompletedProcess:
     """
     backend_root = Path(__file__).resolve().parents[1]
     repo_root = backend_root.parent
-    # autobot_shared/ is a sibling of autobot-backend/, not nested under it
-    # (mirrors pytest.ini's `pythonpath = . autobot-backend autobot_shared ...`).
+    # autobot_shared/ is a sibling of autobot-backend/, so the repo root provides it
+    # (mirrors pytest.ini's `pythonpath = . autobot-backend ...`).
     bootstrap = "import api.terminal_router_dependency_wiring_test as m; m._dump_routes_main()"
     with tempfile.TemporaryDirectory(prefix="terminal_route_dump_") as tmp:
         scratch = Path(tmp)

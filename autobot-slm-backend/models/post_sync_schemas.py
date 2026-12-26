@@ -12,7 +12,7 @@ type at decoration time and a stub would not be one.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
+from typing import List, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -37,11 +37,28 @@ class PostSyncActionRunResponse(BaseModel):
     error: str | None = None
 
 
+class SyncRunNodeResult(BaseModel):
+    """How a role sync ended on one node."""
+
+    node_id: str
+    success: bool
+    message: str
+
+
 class PostSyncRunResponse(BaseModel):
-    """Every recorded action of one run, in execution order."""
+    """Every recorded action of one run, in execution order, and how the run stands.
+
+    ``recorded``: this process does not know the run (it restarted, or a node sync started it), so ``success``
+    is read from the rows; it is null when they do not show how the run ended.
+    """
 
     run_id: str
     actions: List[PostSyncActionRunResponse]
+    status: Literal["running", "finished", "recorded"] = "recorded"
+    success: bool | None = None
+    message: str = ""
+    nodes_synced: int | None = None
+    results: List[SyncRunNodeResult] = []
 
 
 class NodeRoleSyncResult(BaseModel):

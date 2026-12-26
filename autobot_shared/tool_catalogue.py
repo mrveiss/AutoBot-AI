@@ -77,7 +77,21 @@ HTTP_WRITE_TOOLS = ("http_post", "http_put", "http_patch", "http_delete", "send_
 CODE_EXEC_TOOLS = ("code_interpreter",)
 # #18294: owner decision 2026-10-11 -- every mutating tool is gated by a category.
 PROCESS_EXEC_TOOLS = ("run_shell", "start_process", "stop_process", "manage_service")
-DATA_WRITE_TOOLS = ("set_redis_value", "insert_database")
+#: #23347: every mutating Redis MCP bridge tool (``api/redis_mcp/rbac.py``: each SCOPED_WRITE / FULL_WRITE one) joins
+#: the data writes, so the bridge's writes are gated by name and not only held as unknown tools.
+REDIS_BRIDGE_WRITE_TOOLS = (
+    "redis_set",
+    "redis_hset",
+    "redis_lpush",
+    "redis_rpush",
+    "redis_xadd",
+    "redis_vector_create_index",
+)
+DATA_WRITE_TOOLS = ("set_redis_value", "insert_database") + REDIS_BRIDGE_WRITE_TOOLS
+#: #23347: ``redis_delete`` is the bridge's destructive tool. It deletes stored data, so it is in "writing data" (the
+#: taxonomy's category for changing stored data), not "destructive operations", which is pinned to its
+#: extraction-time tools (test_approval_categories_parity) and means files, shell and containers.
+DATA_DELETE_TOOLS = ("redis_delete",)
 BROWSER_ACTION_TOOLS = ("navigate", "click", "fill", "select", "evaluate")
 #: #18430: browser tools that only observe the page (and hover), and the index-addressed form of the actions.
 BROWSER_READ_TOOLS = ("hover", "screenshot", "get_text", "get_attribute", "wait_for_selector", "browser_state")
@@ -143,6 +157,7 @@ SENSITIVE_TOOLS = frozenset(
     + CODE_EXEC_TOOLS
     + PROCESS_EXEC_TOOLS
     + DATA_WRITE_TOOLS
+    + DATA_DELETE_TOOLS
     + BROWSER_ACTION_TOOLS
     + DESKTOP_ACTION_TOOLS
     + DELEGATION_TOOLS
@@ -196,7 +211,7 @@ APPROVAL_CATEGORY_TOOLS = {
     # which excludes it on purpose because a reset is not a push.
     "discarding local changes": GIT_RESET_TOOLS,
     # #18294: the three classes of mutating tool no category reached.
-    "writing data": DATA_WRITE_TOOLS,
+    "writing data": DATA_WRITE_TOOLS + DATA_DELETE_TOOLS,
     "browser actions": BROWSER_ACTION_TOOLS,
     "delegating work": DELEGATION_TOOLS,
     # #21920: a mouse click or keystroke on the real desktop, the one action class with no category before.
@@ -299,6 +314,7 @@ TOOL_EFFECTS: "dict[str, ToolEffect]" = {
     **_entries(HTTP_WRITE_TOOLS, _E.WRITE),
     **_entries(CODE_EXEC_TOOLS, _E.EXEC | _E.STATE),
     **_entries(DATA_WRITE_TOOLS, _E.WRITE),
+    **_entries(DATA_DELETE_TOOLS, _E.WRITE | _E.DESTRUCTIVE),  # #23347: a delete, not a set
     **_entries(PROCESS_EXEC_TOOLS, _E.EXEC | _E.STATE),
     **_entries(BROWSER_ACTION_TOOLS, _E.STATE),
     **_entries(DESKTOP_ACTION_TOOLS, _E.STATE),  # #21920: input injected into the live desktop session

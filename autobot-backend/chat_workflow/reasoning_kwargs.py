@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.chat_model_context import chat_think_field, note_chat_turn_think, note_session_thinking
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.vision_capability import resolve_model_supports_thinking
@@ -20,6 +21,11 @@ from llm_shared.providers.reasoning_effort import map_effort_to_provider_params
 from llm_shared.types import LLMType
 
 logger = get_logger(__name__)
+
+
+def effort_context(requested: str | None, user_id: str | None) -> Dict[str, Any]:
+    """The context ``resolve_reasoning_effort`` reads, for a route that already holds the authenticated *user_id*."""
+    return {"reasoning_effort": requested, VERIFIED_USER_KEY: user_id}
 
 
 async def resolve_reasoning_effort(context: Dict[str, Any]) -> str:
@@ -36,7 +42,7 @@ async def resolve_reasoning_effort(context: Dict[str, Any]) -> str:
     if effort:
         return effort
 
-    user_id: str | None = context.get("user_id")
+    user_id: str | None = context.get(VERIFIED_USER_KEY)  # #23892: never an id the request body named
     if user_id:
         try:
             from api.users import _get_user_preferences_from_redis

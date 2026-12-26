@@ -571,7 +571,28 @@
       "hintTapToSpeak": "Toque para falar",
       "fullDuplex": "Duplex completo",
       "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
-      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}.",
+      "session": {
+        "transcriptionFailed": "A transcrição falhou. Tente novamente.",
+        "sendFailed": "Não foi possível enviar a mensagem. Tente novamente.",
+        "browserUnsupported": "A entrada por voz requer Chrome, Edge ou Safari 15 ou superior.",
+        "micDenied": "Acesso ao microfone negado. Permita-o nas definições do navegador.",
+        "speechError": "O reconhecimento de voz falhou. Tente novamente.",
+        "fullDuplexInitFailed": "Não foi possível iniciar o modo full-duplex.",
+        "micInitFailed": "Não foi possível iniciar o microfone.",
+        "handsFreeInitFailed": "Não foi possível iniciar o modo mãos-livres.",
+        "isolationRequired": "O modo mãos-livres requer cabeçalhos de isolamento de origem cruzada (COOP/COEP). Peça ao administrador para atualizar a configuração do nginx.",
+        "connecting": "A ligar...",
+        "realtimeReady": "Tempo real — fale quando quiser",
+        "connectionFailed": "Falha na ligação",
+        "ready": "Pronto — fale quando quiser",
+        "listening": "A ouvir...",
+        "speakingInterrupt": "A falar — interrompa quando quiser",
+        "speaking": "O AutoBot está a falar...",
+        "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
+        "sessionLimit": "A sessão de voz atingiu o limite e foi terminada."
+      },
+      "realtimeWebrtc": "WebRTC em tempo real"
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -1000,7 +1021,15 @@
         "redisOptimizations": "Sugestões de otimização do Redis",
         "loadingRedisOptimizations": "Carregando otimizações do Redis...",
         "noRedisOptimizations": "Nenhuma sugestão de otimização do Redis.",
-        "noScoresData": "Nenhuma pontuação de inteligência de código disponível. Execute análises para gerar pontuações."
+        "noScoresData": "Nenhuma pontuação de inteligência de código disponível. Execute análises para gerar pontuações.",
+        "criticalCount": "Críticos: {count}",
+        "highCount": "Altos: {count}",
+        "issuesCount": "{count} problema | {count} problemas",
+        "findingsCount": "{count} descoberta | {count} descobertas",
+        "suggestionsCount": "{count} sugestão | {count} sugestões",
+        "technicalDebtHours": "{hours} h de dívida técnica",
+        "owaspCategory": "Categoria OWASP: {category}",
+        "metricTesting": "Testes"
       },
       "duplicates": {
         "title": "Detecção de código duplicado",
@@ -1241,6 +1270,9 @@
         "noCallersTitle": "Nenhum chamador encontrado",
         "noCallersBody": "Nada no grafo indexado chama este nó.",
         "skippedHeading": "Mostrar {count} aresta(s) não resolvida(s)"
+      },
+      "shared": {
+        "files": "{count} arquivo | {count} arquivos"
       }
     },
     "views": {
@@ -1310,6 +1342,13 @@
     },
     "truncation": {
       "showingOf": "A mostrar {shown} de {total}"
+    },
+    "evolution": {
+      "metrics": {
+        "complexity": "Complexidade",
+        "maintainability": "Manutenibilidade",
+        "documentation": "Documentação"
+      }
     }
   },
   "knowledge": {
@@ -1324,6 +1363,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "Nenhuma fala reconhecida em: {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint",
@@ -2434,7 +2474,14 @@
       "interrupted": "^C (Processo interrompido pelo usuário)",
       "error": "Erro: {error}"
     },
-    "urlCopied": "URL do terminal copiada para a área de transferência!"
+    "urlCopied": "URL do terminal copiada para a área de transferência!",
+    "connectionError": "Erro de conexão",
+    "reconnect": "Reconectar",
+    "connecting": "Conectando ao host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "statusError": "Erro: {message}",
+    "notAuthenticated": "Não autenticado"
   },
   "llm": {
     "unavailable": "Indisponível",
@@ -5196,11 +5243,243 @@
       "inKnowledgeBase": "Na base de conhecimento",
       "reindex": "Reindexar",
       "push": "Enviar para a base de conhecimento",
-      "collectionIdPlaceholder": "ID da coleção",
       "pushing": "Enviando…",
       "confirm": "Confirmar",
       "pushFailed": "Não foi possível adicionar esta gravação à base de conhecimento. Tente novamente.",
-      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção."
+      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção.",
+      "collection": "Coleção",
+      "noCollection": "Sem coleção",
+      "collectionsFailed": "Não foi possível carregar as coleções.",
+      "added": "Adicionado à base de conhecimento: {indexed} novos, {duplicate} já existentes.",
+      "alreadyStored": "Esta gravação já está na base de conhecimento.",
+      "partialFailed": "Só foi adicionada uma parte: {added} de {total} partes. Adicione novamente para incluir o resto.",
+      "allFailed": "Não foi possível adicionar nada à base de conhecimento.",
+      "handoverFailed": "A transcrição está pronta, mas não foi possível adicioná-la à base de conhecimento.",
+      "similarKept": "A base de conhecimento manteve um texto anterior quase idêntico, por isso esta versão não foi adicionada. Remova ou edite a entrada anterior e adicione novamente.",
+      "beingAdded": "Esta gravação já está a ser adicionada à base de conhecimento. Aparecerá como adicionada quando terminar.",
+      "addNotFinished": "A adição à base de conhecimento não terminou. Pode adicionar novamente; se continuar a ser recusada, tente mais tarde."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "A separação de falantes não foi executada, por isso esta gravação mostra um único falante.",
+        "failed": "A separação de falantes falhou, por isso esta gravação mostra um único falante."
+      },
+      "separationReason": {
+        "library_missing": "A biblioteca de separação de falantes não está instalada no servidor.",
+        "token_missing": "Guarde HF_TOKEN na página de segredos depois de aceitar a licença do modelo em huggingface.co.",
+        "token_rejected": "O HF_TOKEN foi rejeitado. Guarde um token válido na página de segredos.",
+        "token_unreadable": "O HF_TOKEN está guardado mas não pode ser lido. Verifique a página de segredos.",
+        "licence_not_accepted": "A licença do modelo não foi aceite para este token. Aceite-a em huggingface.co.",
+        "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
+        "error": "Consulte os registos do servidor para saber a causa."
+      },
+      "failedTurns": "Intervenções não transcritas: {count}.",
+      "noiseTurns": "Intervenções descartadas por serem apenas ruído: {count}.",
+      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado."
+    },
+    "expectedSpeakers": "Número esperado de falantes (opcional)",
+    "overlap": "Fala sobreposta",
+    "rerun": {
+      "action": "Executar novamente",
+      "title": "Processar novamente esta gravação",
+      "language": "Código do idioma (opcional)",
+      "confirmCorrections": "Esta transcrição tem correções ou notas. A nova execução mantém-nas numa versão anterior. Continuar?",
+      "confirm": "Confirmar e executar",
+      "busy": "Esta gravação já está a ser processada.",
+      "failed": "Não foi possível executar novamente a gravação.",
+      "queueUnavailable": "A fila de tarefas está indisponível. Execute a gravação novamente mais tarde.",
+      "cancelQueued": "Cancelar a execução em fila",
+      "cancelled": "A execução foi cancelada.",
+      "lastRunFailed": "A última execução falhou. A transcrição anterior é apresentada abaixo."
+    },
+    "versions": {
+      "title": "Versões anteriores",
+      "item": "Versão {version}",
+      "current": "Apresentada agora",
+      "restore": "Mostrar esta versão",
+      "failed": "Não foi possível carregar ou restaurar as transcrições anteriores."
+    },
+    "correct": {
+      "speaker": "Falante deste segmento",
+      "split": "Dividir",
+      "splitHere": "Dividir no cursor",
+      "placeCursor": "Coloque o cursor onde começa a segunda parte",
+      "text": "Texto do segmento",
+      "join": "Unir ao seguinte",
+      "failed": "Não foi possível aplicar a correção.",
+      "invalidPosition": "Coloque o cursor entre duas palavras, com texto de ambos os lados.",
+      "cancel": "Cancelar",
+      "edit": "Faça duplo clique ou prima Enter para editar",
+      "notSaved": "Não guardado. O seu texto é mantido: abra-o para tentar de novo ou prima Escape para o descartar.",
+      "refreshFailed": "Não foi possível ler novamente a transcrição. Recarregue a página para ver o estado atual.",
+      "conflict": "Não guardado: outra pessoa alterou este texto entretanto. O seu texto é mantido. Para substituir o outro, abra-o e prima Enter; para descartar o seu, prima Escape. Agora diz:",
+      "changedElsewhere": "Nada foi alterado: outra pessoa corrigiu este texto entretanto. É mostrado novamente no estado atual.",
+      "saveFirst": "Primeiro guarde ou descarte o texto escrito"
+    },
+    "filter": {
+      "search": "Pesquisar na transcrição",
+      "speaker": "Filtrar por falante",
+      "allSpeakers": "Todos os falantes",
+      "noMatch": "Nenhum segmento corresponde."
+    },
+    "people": {
+      "title": "Falantes do projeto",
+      "speakers": "Falantes",
+      "name": "Nome do falante",
+      "link": "Associar a um falante do projeto",
+      "notLinked": "Não associado",
+      "remove": "Remover",
+      "addList": "Adicionar nomes, um por linha",
+      "add": "Adicionar",
+      "failed": "Não foi possível guardar a alteração.",
+      "confirmRemove": "Remover {name}? A ligação será desfeita em todas as gravações deste projeto."
+    },
+    "video": "Vídeo da gravação",
+    "suggestions": {
+      "title": "Nomes sugeridos",
+      "offer": "{speaker} pode ser {name}.",
+      "shared": "A mesma pessoa também é sugerida para {speakers}.",
+      "confirm": "Confirmar",
+      "failed": "Não foi possível carregar ou aplicar as sugestões de oradores."
+    },
+    "ai": {
+      "title": "Análise com IA",
+      "close": "Fechar",
+      "summarize": "Resumir",
+      "keyFacts": "Factos principais",
+      "protocol": "Ata",
+      "language": "Idioma do resultado",
+      "meetingLanguage": "Idioma da reunião",
+      "question": "Pergunta própria",
+      "ask": "Perguntar",
+      "empty": "Escolha uma ação para analisar a transcrição.",
+      "progress": "Parte {done} de {total}",
+      "missing": "Não abrangido: {ranges}",
+      "outdated": "A transcrição mudou desde este resultado.",
+      "exportDocx": "Exportar para Word",
+      "exportPdf": "Exportar para PDF",
+      "exportWithTranscript": "Word com a transcrição",
+      "saved": "Resultados guardados",
+      "failed": "A análise falhou. Tente novamente.",
+      "exportFailed": "A exportação falhou. Tente novamente.",
+      "budgetReached": "Atingiu o limite de despesas. Tente novamente após a reposição ou peça a um administrador que o aumente.",
+      "cutOff": "A análise foi interrompida. O texto mostrado é apenas uma parte."
+    },
+    "player": {
+      "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",
+      "play": "Reproduzir",
+      "pause": "Pausar",
+      "back": "Recuar 10 segundos",
+      "forward": "Avançar 10 segundos",
+      "position": "Posição de reprodução"
+    },
+    "upload": {
+      "failed": "O carregamento falhou. Tente novamente.",
+      "speakerRange": "Introduza um número inteiro de 1 a {max}.",
+      "title": "Carregar gravação",
+      "drop": "Arraste para aqui um ficheiro de áudio ou vídeo, ou escolha um",
+      "submit": "Carregar e processar",
+      "uploading": "A carregar…"
+    },
+    "asr": {
+      "heading": "Fornecedor de voz para texto",
+      "help": "Escolha o fornecedor na nuvem que transcreve as gravações. Só podem ser selecionados fornecedores com uma chave API configurada no servidor. Escolher um fornecedor na nuvem significa que o áudio lhe é enviado para processamento.",
+      "loading": "A carregar fornecedores…",
+      "empty": "Não há fornecedores de voz para texto disponíveis. Configure uma chave API de um fornecedor no servidor para ativar a transcrição na nuvem.",
+      "activeProvider": "Fornecedor ativo",
+      "selectPlaceholder": "Selecione um fornecedor…",
+      "optionNotConfigured": "{name} — não configurado",
+      "saving": "A guardar…",
+      "notConfigured": "não configurado",
+      "notConfiguredHelp": "Os fornecedores marcados «não configurado» precisam de uma chave API no servidor antes de poderem ser selecionados."
+    },
+    "unsaved": {
+      "title": "Texto não guardado",
+      "explain": "Este texto perder-se-á se continuar. Copie-o se ainda precisar dele.",
+      "keep": "Voltar",
+      "discard": "Descartar o texto",
+      "gone": "Estas correções não foram guardadas e os seus segmentos já não estão na transcrição. Copie o que ainda precisar."
+    },
+    "view": {
+      "loading": "A carregar a transcrição…",
+      "loadFailed": "Não foi possível carregar esta gravação.",
+      "inProgress": "Transcrição em curso… O texto aparece aqui quando terminar.",
+      "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida. Se ficar parada, inicie-a de novo na página do projeto.",
+      "failed": "A transcrição falhou.",
+      "noSegments": "Não foi produzido nenhum segmento para esta gravação.",
+      "backToProject": "Voltar ao projeto",
+      "speakerCount": "Oradores: {count}"
+    },
+    "project": {
+      "loadFailed": "Não foi possível carregar este projeto.",
+      "deleteFailed": "Não foi possível eliminar a gravação.",
+      "confirmDelete": "Eliminar a gravação “{name}”?",
+      "delete": "Eliminar a gravação {name}",
+      "back": "Projetos",
+      "fallbackName": "Projeto",
+      "upload": "Carregar gravação",
+      "loading": "A carregar gravações…",
+      "empty": "Ainda não há gravações.",
+      "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
+      "viewTranscript": "Ver transcrição",
+      "status": {
+        "pending": "Pendente",
+        "processing": "A processar",
+        "complete": "Concluída",
+        "error": "Erro"
+      }
+    },
+    "queued": {
+      "background": "Esta gravação é longa, por isso está a ser transcrita em segundo plano.",
+      "queueUnavailable": "A gravação foi guardada, mas a fila em segundo plano não está disponível. Volte a executá-la mais tarde a partir da respetiva página.",
+      "noSpace": "O servidor não tem espaço livre em disco suficiente para esta gravação.",
+      "timedOut": "O processamento desta gravação deixou de avançar. Tente novamente.",
+      "unreadable": "Não é possível processar esta gravação. Verifique se é um ficheiro de áudio válido.",
+      "failed": "A transcrição não está disponível de momento. Tente novamente.",
+      "open": "Abrir a gravação",
+      "dismiss": "Dispensar"
+    },
+    "export": {
+      "menu": "Exportar",
+      "exporting": "A exportar…",
+      "docx": "Documento Word (.docx)",
+      "pdf": "Documento PDF (.pdf)",
+      "srt": "Legendas (.srt)",
+      "vtt": "Legendas WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Mudar o nome de {name}",
+      "failed": "Não foi possível guardar o nome."
+    },
+    "projects": {
+      "title": "Projetos de transcrição",
+      "subtitle": "Carregue áudio ou vídeo e obtenha uma transcrição com os oradores distinguidos.",
+      "new": "Novo projeto",
+      "name": "Nome",
+      "namePlaceholder": "p. ex. Entrevistas a clientes do 3.º trimestre",
+      "description": "Descrição (opcional)",
+      "create": "Criar projeto",
+      "creating": "A criar…",
+      "loading": "A carregar projetos…",
+      "loadFailed": "Não foi possível carregar os projetos.",
+      "empty": "Ainda não há projetos.",
+      "emptyHint": "Crie um projeto para carregar áudio ou vídeo.",
+      "created": "Criado em {date}",
+      "delete": "Eliminar o projeto {name}",
+      "confirmDelete": "Eliminar o projeto «{name}» e todas as suas gravações?",
+      "deleteFailed": "Não foi possível eliminar o projeto.",
+      "createFailed": "Não foi possível criar o projeto.",
+      "nameRequired": "O nome do projeto é obrigatório."
+    },
+    "failure": {
+      "stopped": "O processamento parou sem resultado. Execute novamente.",
+      "diskFull": "Não há espaço livre suficiente no disco. Liberte espaço e execute novamente.",
+      "tooLong": "A gravação é demasiado longa para descodificar (no máximo cerca de 37 horas). Divida-a em partes mais curtas e carregue-as.",
+      "decodingStalled": "A descodificação do ficheiro deixou de avançar. Verifique se o ficheiro é reproduzido e execute novamente.",
+      "modelStalled": "O carregamento do modelo de voz deixou de avançar. Verifique a rede e execute novamente.",
+      "engineHung": "O motor de voz não responde. Peça a um administrador que o reinicie e execute novamente.",
+      "noProvider": "Nenhum fornecedor de voz conseguiu transcrever esta gravação. Verifique o idioma e as definições do fornecedor e execute novamente.",
+      "undecodable": "Não foi possível ler o ficheiro como áudio ou vídeo. Carregue-o noutro formato."
     }
   },
   "systemStatus": {

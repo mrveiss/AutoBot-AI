@@ -19,7 +19,6 @@ PENDING_CREDENTIAL_NAMES: dict[str, str] = {
     "MODAL_TOKEN_ID": "#23411",  # compute
     "MODAL_TOKEN_SECRET": "#23411",  # compute
     "PAPERCLIP_API_KEY": "#23411",  # compute
-    "LANGSMITH_API_KEY": "#23412",  # observability
     "GMAIL_TOKEN_PATH": "#23413",  # file-based
     "ALERT_EMAIL_PASSWORD": "#23414",  # alerting
     "ALERT_SLACK_WEBHOOK_URL": "#23414",  # alerting

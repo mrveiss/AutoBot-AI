@@ -12,6 +12,9 @@
   become: true
   gather_facts: true
 
+  vars_files:
+    - vars/backend-env.yml  # backend_port: the port the updater renders the unit with (#23807)
+
   vars:
     backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
     backend_log_dir: /var/log/autobot
@@ -125,8 +128,8 @@
       command: journalctl -u autobot-backend -n 50 --no-pager
       register: recent_logs
 
-    - name: Check if port 8443 is listening
-      shell: ss -tlnp | grep 8443 || echo "Port not listening"
+    - name: Check if the backend port is listening
+      shell: ss -tlnp | grep ':{{ backend_port }} ' || echo "Port not listening"
       register: port_status
 
     - name: Count backend processes
@@ -143,7 +146,7 @@
 
     - name: Test health endpoint
       uri:
-        url: http://localhost:8443/api/health
+        url: "http://127.0.0.1:{{ backend_port }}/api/health"
         timeout: 5
       register: health_check
       # Service may still be initializing; result is used in the report below
@@ -161,7 +164,7 @@
           ====================================================
 
           Service Status: {{ 'RUNNING' if 'active (running)' in service_status.stdout else 'FAILED' }}
-          Port 8443: {{ 'LISTENING' if '8443' in port_status.stdout else 'NOT LISTENING' }}
+          Port {{ backend_port }}: {{ 'NOT LISTENING' if 'not listening' in port_status.stdout else 'LISTENING' }}
           Backend Processes: {{ process_count.stdout }}
           Health Check: {{ 'PASSED' if health_check.status == 200 else 'FAILED' }}
 

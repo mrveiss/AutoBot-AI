@@ -189,7 +189,7 @@ class ProjectStateManager:
 
     def _init_database(self):
         """Initialize SQLite database for state tracking"""
-        with sqlite3.connect(self.db_path) as conn:
+        with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: operator-set phase keeps synchronous=FULL
             cursor = conn.cursor()
             self._create_project_phases_table(cursor)
             self._create_phase_capabilities_table(cursor)
@@ -425,7 +425,7 @@ class ProjectStateManager:
     def _load_state(self):
         """Load project state from database (Issue #315 - refactored depth 5 to 3)."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: operator-set phase keeps synchronous=FULL
                 cursor = conn.cursor()
                 self._load_current_phase(cursor)
                 self._load_phase_status(cursor)
@@ -497,7 +497,7 @@ class ProjectStateManager:
     def save_state(self):
         """Save current project state to database"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: operator-set phase keeps synchronous=FULL
                 cursor = conn.cursor()
                 self._save_current_phase(cursor)
                 for phase, info in self.phases.items():

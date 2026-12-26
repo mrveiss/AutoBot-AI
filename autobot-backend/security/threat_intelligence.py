@@ -134,8 +134,8 @@ class VirusTotalClient:
     def __init__(
         self,
         api_key: str | None = None,
-        rate_limit: int = 4,
-        timeout: float = 10.0,
+        rate_limit: int = config.misc.virustotal_rate_limit,
+        timeout: float = config.timeout.http,
     ):
         """
         Initialize VirusTotal client.
@@ -298,8 +298,8 @@ class URLVoidClient:
     def __init__(
         self,
         api_key: str | None = None,
-        rate_limit: int = 10,
-        timeout: float = 10.0,
+        rate_limit: int = config.misc.urlvoid_rate_limit,
+        timeout: float = config.timeout.http,
     ):
         """
         Initialize the domain-reputation client.
@@ -431,8 +431,8 @@ class ThreatIntelligenceService:
         virustotal_api_key: str | None = None,
         urlvoid_api_key: str | None = None,
         cache_ttl: int = THREAT_INTEL_CACHE_TTL,
-        virustotal_rate_limit: int = 4,
-        urlvoid_rate_limit: int = 10,
+        virustotal_rate_limit: int | None = None,
+        urlvoid_rate_limit: int | None = None,
     ):
         """
         Initialize threat intelligence service.
@@ -441,21 +441,18 @@ class ThreatIntelligenceService:
             virustotal_api_key: Explicit VirusTotal key; None reads the Secrets-page key on every call (#22614)
             urlvoid_api_key: Explicit APIVoid key; None reads the Secrets-page key on every call (#22614)
             cache_ttl: Cache TTL in seconds (default: THREAT_INTEL_CACHE_TTL)
-            virustotal_rate_limit: VirusTotal requests per minute
-            urlvoid_rate_limit: URLVoid requests per minute
+            virustotal_rate_limit: VirusTotal requests per minute; None reads the setting now
+            urlvoid_rate_limit: URLVoid requests per minute; None reads the setting now
         """
         self._cache = ThreatIntelligenceCache(default_ttl=cache_ttl)
 
-        vt_rate = int(config.virustotal_rate_limit)
-        uv_rate = int(config.urlvoid_rate_limit)
-
         self._virustotal = VirusTotalClient(
             api_key=virustotal_api_key,
-            rate_limit=vt_rate,
+            rate_limit=config.misc.virustotal_rate_limit if virustotal_rate_limit is None else virustotal_rate_limit,
         )
         self._urlvoid = URLVoidClient(
             api_key=urlvoid_api_key,
-            rate_limit=uv_rate,
+            rate_limit=config.misc.urlvoid_rate_limit if urlvoid_rate_limit is None else urlvoid_rate_limit,
         )
 
         logger.info(

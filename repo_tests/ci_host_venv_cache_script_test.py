@@ -11,12 +11,17 @@ newest keys survive eviction. A stand-in ``bin/python`` answers ``-m pip freeze 
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import shutil
+import signal
 import subprocess  # nosec B404  # runs the repo's own bash script
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 
 _SCRIPT = repo_root() / "scripts/ci/host_venv_cache.sh"
@@ -34,6 +39,8 @@ def _run(root: Path, *args: str, **env: str) -> tuple:
             "CI_HOST_CACHE_ROOT": str(root / "cache"),
             "GITHUB_OUTPUT": str(out),
             "GITHUB_ENV": str(envf),
+            "RUNNER_TEMP": str(root),
+            "CI_HOST_CACHE_PUBLISH": "false",
             **env,
         },
         capture_output=True,
@@ -191,6 +198,80 @@ def test_eviction_spares_a_key_used_within_the_minimum_age(tmp_path: Path) -> No
     assert all(Path(b).is_dir() for b in builds)
 
 
+# ------------------------------------------------------------ a kind that never publishes stays bounded (#23938)
+
+
+def _unpublished(root: Path, key: str, hours_old: int, **env: str) -> Path:
+    """One job of a kind that never publishes: a miss, a build, and no publish."""
+    result, out, _ = _run(root, "lookup", "audit", key, **env)
+    assert result.returncode == 0, result.stderr
+    assert out["hit"] == "false"
+    _build(out["venv"])
+    built = time.time() - hours_old * 3600
+    os.utime(out["venv"], (built, built))
+    return Path(out["venv"])
+
+
+def _builds(root: Path, kind: str) -> set[Path]:
+    kind_dir = (root / "cache/venvs" / kind).resolve()
+    return {kind_dir / name for name in os.listdir(kind_dir) if ".d-" in name}
+
+
+def test_repeated_lookups_of_a_kind_that_never_publishes_stay_bounded(tmp_path: Path) -> None:
+    for run in range(5):
+        last = _unpublished(tmp_path, f"k{run % 2}", hours_old=7)
+        assert _builds(tmp_path, "audit") == {last}, "a lookup left an expired build behind"
+
+
+def test_a_lookup_spares_a_build_younger_than_the_minimum_age(tmp_path: Path) -> None:
+    running = _unpublished(tmp_path, "k1", hours_old=5)
+    second = _unpublished(tmp_path, "k1", hours_old=0)
+    assert _builds(tmp_path, "audit") == {running, second}
+
+
+def test_a_lookup_spares_a_published_build_of_any_age(tmp_path: Path) -> None:
+    published = Path(_miss_then_publish(tmp_path, "k1"))
+    os.utime(published, (1_000_000, 1_000_000))
+    _, out, _ = _run(tmp_path, "lookup", "backend", "k2")
+    assert out["hit"] == "false"
+    assert published.is_dir()
+    assert _run(tmp_path, "lookup", "backend", "k1")[1] == {"hit": "true", "venv": str(published)}
+
+
+def test_a_lookup_does_not_wait_for_a_clean_up_in_progress(tmp_path: Path) -> None:
+    expired = _unpublished(tmp_path, "k1", hours_old=7)
+    with (tmp_path / "cache/venvs/audit/.lock").open("w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result, out, _ = _run(tmp_path, "lookup", "audit", "k2", CI_HOST_CACHE_LOCK_WAIT_S="0")
+        assert result.returncode == 0, result.stderr
+        assert out["hit"] == "false"
+        assert expired.is_dir(), "the clean-up ran without the lock"
+    _run(tmp_path, "lookup", "audit", "k2")
+    assert not expired.exists()
+
+
+def test_a_published_build_that_loses_its_key_is_kept_for_the_jobs_on_it(tmp_path: Path) -> None:
+    venv = Path(_miss_then_publish(tmp_path, "k1"))
+    os.utime(venv, (1_000_000, 1_000_000))
+    (venv / "freeze.txt").chmod(0o600)  # the seal no longer matches, so the next lookup drops the key
+    assert _run(tmp_path, "lookup", "backend", "k1")[1]["hit"] == "false"
+    _run(tmp_path, "lookup", "backend", "k1")
+    assert venv.is_dir(), "the build was removed under a job that may still use it"
+
+
+def test_a_failed_removal_is_a_warning_and_the_lookup_goes_on(tmp_path: Path) -> None:
+    expired = _unpublished(tmp_path, "k1", hours_old=7)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "rm").write_text(f"#!{_BASH}\nexit 1\n", encoding="utf-8")
+    (stubs / "rm").chmod(0o755)
+    result, out, _ = _run(tmp_path, "lookup", "audit", "k2", PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}")
+    assert result.returncode == 0, result.stderr
+    assert out["hit"] == "false" and expired.is_dir()
+    assert "::warning title=host venv clean-up" in result.stderr
+    assert "removed unpublished build" not in result.stdout
+
+
 def test_a_path_outside_the_cache_is_refused(tmp_path: Path) -> None:
     result, _, _ = _run(tmp_path, "publish", "backend", "k1", str(tmp_path / "elsewhere"))
     assert result.returncode == 1
@@ -199,3 +280,90 @@ def test_a_path_outside_the_cache_is_refused(tmp_path: Path) -> None:
 def test_a_key_with_a_path_separator_is_refused(tmp_path: Path) -> None:
     result, _, _ = _run(tmp_path, "lookup", "backend", "../k1")
     assert result.returncode == 2
+
+
+# ------------------------------------------------------------ one build per key per host (#23660)
+
+_PUBLISHER = {"CI_HOST_CACHE_PUBLISH": "true", "CI_HOST_CACHE_BUILD_HOLD_S": "60"}
+_WAITED_OUT = "::warning title=host venv build lock"
+
+
+def _markers(root: Path) -> list[Path]:
+    """The build-lock markers in a test's cache root."""
+    return [entry for entry in root.iterdir() if entry.name.endswith(".building")]
+
+
+@pytest.fixture(name="root")
+def _root_releasing_its_holders(tmp_path: Path) -> Iterator[Path]:
+    """Removing a marker ends its lock holder, so no test leaves one behind."""
+    yield tmp_path
+    for marker in _markers(tmp_path):
+        marker.unlink(missing_ok=True)
+
+
+def _second_job(root: Path, key: str) -> subprocess.Popen:
+    """A publishing lookup left running, with its own output file."""
+    return subprocess.Popen(  # nosec B603  # fixed argv: bash and the repo's own script
+        [_BASH, str(_SCRIPT), "lookup", "backend", key],
+        env={
+            **os.environ,
+            **_PUBLISHER,
+            "CI_HOST_CACHE_ROOT": str(root / "cache"),
+            "GITHUB_OUTPUT": str(root / "second-out"),
+            "GITHUB_ENV": str(root / "second-env"),
+            "RUNNER_TEMP": str(root),
+            "CI_HOST_CACHE_BUILD_WAIT_S": "60",
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def test_a_second_job_with_the_same_key_waits_then_reuses(root: Path) -> None:
+    _, first, _ = _run(root, "lookup", "backend", "k1", **_PUBLISHER)
+    second = _second_job(root, "k1")
+    try:
+        assert "pip cache verdict" in second.stdout.readline()
+        assert "waiting up to 60s" in second.stdout.readline(), "the second job did not find the key locked"
+        time.sleep(1.5)
+        assert second.poll() is None, "the second job did not wait for the first job's build"
+        _build(first["venv"])
+        result, _, _ = _run(root, "publish", "backend", "k1", first["venv"])
+        assert result.returncode == 0, result.stderr
+        _, errors = second.communicate(timeout=30)
+    finally:
+        second.kill()
+    assert second.returncode == 0, errors
+    assert (root / "second-out").read_text(encoding="utf-8") == f"hit=true\nvenv={first['venv']}\n"
+
+
+def test_a_job_with_a_different_key_does_not_wait(root: Path) -> None:
+    _run(root, "lookup", "backend", "k1", **_PUBLISHER)
+    result, out, _ = _run(root, "lookup", "backend", "k2", **_PUBLISHER, CI_HOST_CACHE_BUILD_WAIT_S="30")
+    assert out["hit"] == "false"
+    assert "waiting" not in result.stdout and _WAITED_OUT not in result.stderr
+
+
+def test_a_dead_lock_holder_releases_the_lock(root: Path) -> None:
+    _run(root, "lookup", "backend", "k1", **_PUBLISHER)
+    (marker,) = _markers(root)
+    os.kill(int(marker.read_text(encoding="utf-8")), signal.SIGKILL)
+    result, out, _ = _run(root, "lookup", "backend", "k1", CI_HOST_CACHE_BUILD_WAIT_S="30")
+    assert out["hit"] == "false"
+    assert _WAITED_OUT not in result.stderr, "the dead holder still held the lock"
+
+
+def test_a_wait_past_the_bound_builds_its_own_copy(root: Path) -> None:
+    _, first, _ = _run(root, "lookup", "backend", "k1", **_PUBLISHER)
+    result, out, _ = _run(root, "lookup", "backend", "k1", **_PUBLISHER, CI_HOST_CACHE_BUILD_WAIT_S="1")
+    assert result.returncode == 0, result.stderr
+    assert out["hit"] == "false" and out["venv"] != first["venv"]
+    assert _WAITED_OUT in result.stderr
+    assert len(_markers(root)) == 1, "a job that did not get the lock must not claim to hold it"
+
+
+def test_a_job_that_will_not_publish_does_not_hold_the_lock(root: Path) -> None:
+    _run(root, "lookup", "backend", "k1")
+    result, _, _ = _run(root, "lookup", "backend", "k1", **_PUBLISHER, CI_HOST_CACHE_BUILD_WAIT_S="30")
+    assert "waiting" not in result.stdout

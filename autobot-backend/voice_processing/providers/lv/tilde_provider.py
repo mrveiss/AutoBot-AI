@@ -104,6 +104,11 @@ class TildeProvider(SpeechProvider):
         """Tilde can run only with an API key."""
         return bool(self.api_key)
 
+    @property
+    def is_configured(self) -> bool:
+        """The provider listing's name for :meth:`is_available`. BLOCKING: may read the vault."""
+        return self.is_available()
+
     @staticmethod
     def _build_tilde_form(audio_data: bytes, audio_path: str) -> aiohttp.FormData:
         """Build the multipart form for a Tilde ASR request."""

@@ -124,6 +124,11 @@ The `ConfigRegistry` (in `autobot-backend/config/registry.py`) provides a five-t
 Cache → Redis → Environment → Registry Defaults → Caller Default
 ```
 
+Once the API server has started, `ConfigRegistry.get` never waits for Redis on the event loop: it returns the
+last known value and refreshes the key in the background. Use `await ConfigRegistry.aget(key)` where the current
+Redis value is needed at once. `await ConfigRegistry.invalidate_all_processes()` clears the cache of every API and
+worker process; each notices within `AUTOBOT_CONFIG_REGISTRY_EPOCH_CHECK_SECONDS` (default 5) of use.
+
 As of Issue #2671, `registry_defaults.py` sources all its values from the SSOT config at import time:
 
 ```python

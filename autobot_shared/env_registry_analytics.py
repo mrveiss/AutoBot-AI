@@ -5,7 +5,7 @@
 """Codebase-analytics AUTOBOT_* environment variables (added with #18013; sibling rationale recorded per #18571).
 
 A new ``env_registry_<component>.py`` sibling rather than an addition to
-``env_registry_backend.py``, which sits 5 lines under the 600-line ceiling.
+``env_registry_backend.py``, which sat 5 lines under the 600-line ceiling.
 Importing this module is what registers them, so ``env_registry`` imports it
 for its side effect.
 """

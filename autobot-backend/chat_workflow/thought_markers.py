@@ -51,15 +51,18 @@ delta stream relies on.
 from __future__ import annotations
 
 import re
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 #: Segment types whose content is reasoning rather than answer.
 BLOCK_CONTENT_TYPES: FrozenSet[str] = frozenset({"thought", "planning"})
 
 THOUGHT_TAG_PATTERN = re.compile(r"\[THOUGHT\]", re.IGNORECASE)
-THOUGHT_END_PATTERN = re.compile(r"\[/THOUGHT\]", re.IGNORECASE)
+#: A reasoning block ends at its own closer or at ``</think>``: models open with one marker family and close with
+#: the other (#23173).
+REASONING_ALT_CLOSE = r"</think>"
+THOUGHT_END_PATTERN = re.compile(rf"\[/THOUGHT\]|{REASONING_ALT_CLOSE}", re.IGNORECASE)
 PLANNING_TAG_PATTERN = re.compile(r"\[PLANNING\]", re.IGNORECASE)
-PLANNING_END_PATTERN = re.compile(r"\[/PLANNING\]", re.IGNORECASE)
+PLANNING_END_PATTERN = re.compile(rf"\[/PLANNING\]|{REASONING_ALT_CLOSE}", re.IGNORECASE)
 
 #: The bracket-marker families this backend can EMIT, named once so the set is a
 #: fact rather than four scattered literals (#18065).
@@ -83,6 +86,9 @@ _FENCE_OPEN_RE = re.compile(r"[ \t]*(`{3,}|~{3,})([^\n]*)")
 
 _BACKTICK_RUN_RE = re.compile(r"`+")
 
+#: What may follow a bare opener's fence run: nothing, or one language word. Prose holds a space or ends in a stop.
+_BARE_INFO_RE = re.compile(r"[ \t\r]*(?:[\w+#-]+(?:\.[\w+#-]+)*[ \t\r]*)?")
+
 
 def _blank(line: str) -> str:
     """Spaces of the same width, so positions survive masking."""
@@ -98,6 +104,11 @@ def _fence_opener(line: str) -> Optional[str]:
     if not opened or (opened.group(1)[0] == "`" and "`" in opened.group(2)):
         return None
     return opened.group(1)
+
+
+def _is_bare_opener(line: str) -> bool:
+    """True for a fence opener with no prose after its run: ``` ``` All tests passed. ``` is text to keep."""
+    return bool(_fence_opener(line)) and bool(_BARE_INFO_RE.fullmatch(_FENCE_OPEN_RE.match(line).group(2)))
 
 
 def _closes_fence(line: str, fence: str) -> bool:
@@ -180,6 +191,154 @@ def mask_code_regions(text: str, streaming: bool = False) -> str:
     return scan_code_regions(text, streaming=streaming)[0]
 
 
+def masked_lines(text: str, pos: int = 0) -> Iterator[Tuple[int, int, str]]:
+    """``(start, end, masked)`` of each line of *text* from *pos*, read as if no fence is open there."""
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text, pos):
+        masked, fence = scan_code_regions(match.group(), fence)
+        yield match.start(), match.end(), masked
+
+
+def fence_boundaries(text: str, fence: Optional[str] = None) -> List[int]:
+    """Each position where *text* goes into or out of a fenced block, in order; inside one after an odd count.
+
+    *fence* is a fence already open where *text* starts.
+    """
+    bounds = [] if fence is None else [0]
+    for match in _LINE_RE.finditer(text):
+        after = scan_code_regions(match.group(), fence)[1]
+        if (fence is None) != (after is None):
+            bounds.append(match.start() if fence is None else match.end())
+        fence = after
+    return bounds
+
+
+def marks_off_fence_lines(text: str, mark: str) -> str:
+    """*text* with each call *mark* that shares a fence line moved off that line (#23296, #23174).
+
+    A closer with a mark on its line no longer closes its fence, and a mark in an opener's info string goes with the
+    opener when an empty box is dropped. A fence line is one that ``scan_code_regions`` would take as an opener or a
+    closer, in the state it is read in, without its marks. Every other line, an inline span or prose, stays as written.
+    """
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if mark in line:
+            line = _split_fence_line(line, mark, fence)
+        fence = scan_code_regions(line, fence)[1]
+        out.append(line)
+    return "".join(out)
+
+
+def _split_fence_line(line: str, mark: str, fence: Optional[str]) -> str:
+    """*line* with its marks on their own lines around the fence run, or as written when it is no fence line.
+
+    A mark reads as a blank, never as nothing: ``` ```<mark>``` ``` must not join into a six-backtick fence.
+    """
+    body = line.rstrip("\r\n")
+    blanked = body.replace(mark, " ")
+    if not (_closes_fence(blanked, fence) if fence else _fence_opener(blanked)):
+        return line
+    start = len(body) - len(body.lstrip(" \t" + mark))
+    run_line = body[:start].replace(mark, "") + blanked[start:].rstrip()
+    parts = [mark * body[:start].count(mark), run_line, mark * body[start:].count(mark)]
+    return "\n".join(part for part in parts if part) + line[len(body) :]
+
+
+def drop_mark_lines_in_fences(text: str, mark: str) -> str:
+    """*text* without the lines inside a fence that hold only call *mark*s (#23296).
+
+    Removing just the mark from such a line would leave a blank line in the code box.
+    """
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if not (fence and mark in line and not line.replace(mark, "").strip()):
+            out.append(line)
+        fence = scan_code_regions(line, fence)[1]
+    return "".join(out)
+
+
+def drop_call_only_spans(text: str, mark: str) -> str:
+    """*text* with each inline code span holding only call *mark*s replaced by one *mark* (#23296)."""
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        after = scan_code_regions(line, fence)[1]
+        if fence is None and after is None and mark in line:
+            line = _collapse_call_spans(line, mark)
+        out.append(line)
+        fence = after
+    return "".join(out)
+
+
+def _collapse_call_spans(line: str, mark: str) -> str:
+    """One prose *line* with its mark-only spans collapsed, last first so the earlier positions hold."""
+    runs = backtick_runs(line)
+    for opener, partner in reversed(pair_backtick_runs(runs)):
+        if partner is None:
+            continue
+        body = line[runs[opener][1] : runs[partner][0]]
+        if mark in body and not body.replace(mark, "").strip():
+            line = line[: runs[opener][0]] + mark + line[runs[partner][1] :]
+    return line
+
+
+def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]) -> str:
+    """*text* with each fenced block that *replacement* answers for swapped for its answer; ``None`` keeps it (#23174).
+
+    Fences are paired line by line by ``scan_code_regions``' rules, so one block's closer is never read as the next
+    block's opener. A fence the text never closes is a block too, running to the end. *replacement* gets the body.
+    An unclosed fence with a blank body and prose on its opener line is kept as written: the prose is not an empty box.
+    A block that is swapped keeps the prose on its opener line, as plain text ahead of the answer (``_swapped_block``).
+    """
+    out: List[str] = []
+    block: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if fence is None:
+            fence = _fence_opener(line)
+            (block if fence else out).append(line)
+            continue
+        block.append(line)
+        if _closes_fence(line, fence):
+            out.append(_swapped_block(block, block[1:-1], replacement))
+            block, fence = [], None
+    if block:
+        prose = not "".join(block[1:]).strip() and not _is_bare_opener(block[0])
+        out.append("".join(block) if prose else _swapped_block(block, block[1:], replacement))
+    return "".join(out)
+
+
+def _swapped_block(block: List[str], body: List[str], replacement: Callable[[str], Optional[str]]) -> str:
+    """The lines of *block* as written, or what *replacement* gives for its *body*, ending as the block ended.
+
+    Prose on the opener line is never part of the box: it stays, without the fence run, which left unclosed would
+    turn the text after it into code (#23174).
+    """
+    new = replacement("".join(body))
+    if new is None:
+        return "".join(block)
+    if not _is_bare_opener(block[0]):
+        prose = _FENCE_OPEN_RE.match(block[0]).group(2).strip()
+        new = f"{prose}\n{new}" if new else prose
+    return new + ("\n" if block[-1].endswith("\n") else "")
+
+
+def drop_bare_opener_after(text: str, mark: str) -> str:
+    """*text* without a last line that is a bare fence opener right after a call *mark* (#23174).
+
+    That is what ``<call>```` leaves: moving the call off the line made it an opener with nothing after it.
+    """
+    head, _, last = text.rstrip().rpartition("\n")
+    bare = head.endswith(mark) and _is_bare_opener(last) and scan_code_regions(head)[1] is None
+    return head if bare else text
+
+
 def find_last_tag_positions(content: str) -> Dict[str, int]:
     """Last position of each marker, ignoring markers inside code regions.
 
@@ -204,6 +363,16 @@ def find_last_tag_positions(content: str) -> Dict[str, int]:
             positions[key] = match.start()
 
     return positions
+
+
+def may_change_segment(text: str, chunk: str) -> bool:
+    """True when *chunk*, the end of *text*, may have completed a marker: a bracket, or ``</think>`` (#1313, #23173).
+
+    The window reaches back one character short of the closer, so a tag split across chunks is seen when it ends.
+    """
+    if "[" in chunk or "]" in chunk:
+        return True
+    return REASONING_ALT_CLOSE in text[1 - len(chunk) - len(REASONING_ALT_CLOSE) :].lower()
 
 
 def detect_content_type(content: str, current_type: str = "response") -> str:
@@ -269,7 +438,7 @@ def find_new_segment_start(llm_response: str, new_type: str, previous_type: str 
 TOOL_CALL_MARK = "\ue000"
 
 _REASONING_BLOCK_RE = re.compile(
-    rf"\[(THOUGHT|PLANNING)\](.*?)(?:\[/\1\]|(?=\[(?:THOUGHT|PLANNING)\]|{TOOL_CALL_MARK}))",
+    rf"\[(THOUGHT|PLANNING)\](.*?)(?:\[/\1\]|{REASONING_ALT_CLOSE}|(?=\[(?:THOUGHT|PLANNING)\]|{TOOL_CALL_MARK}))",
     re.IGNORECASE | re.DOTALL,
 )
 

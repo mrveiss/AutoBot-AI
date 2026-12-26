@@ -72,6 +72,16 @@ describe('ApiClientBase', () => {
     expect(client.unauthorized).not.toHaveBeenCalled()
   })
 
+  it('passes keepalive and credentials to fetch, and leaves both out when the caller gives none', async () => {
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }))
+    const client = new TestClient()
+    await client.delete('/a', { keepalive: true, credentials: 'include' })
+    await client.delete('/b')
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'DELETE', keepalive: true, credentials: 'include' })
+    expect(fetchMock.mock.calls[1][1]).not.toHaveProperty('keepalive')
+    expect(fetchMock.mock.calls[1][1]).not.toHaveProperty('credentials')
+  })
+
   it('does not retry a 4xx GET and throws an HttpError carrying the status', async () => {
     fetchMock.mockImplementation(async () => json({ detail: 'nope' }, 404))
     await expect(new TestClient().get('/x')).rejects.toMatchObject({ status: 404 })

@@ -26,6 +26,7 @@ from redis.exceptions import WatchError
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchLogEntry, BatchSchedule
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -63,8 +64,7 @@ def deserialize_job(data: str | bytes) -> BatchJob:
     Raises ``UnreadableRecord`` for bad utf-8, malformed JSON, a non-object value or a schema mismatch.
     """
     try:
-        if isinstance(data, bytes):
-            data = data.decode("utf-8")
+        data = decode_redis_value(data)
         return BatchJob(**json.loads(data))
     except (ValueError, TypeError) as exc:  # JSONDecodeError, UnicodeDecodeError, ValidationError are ValueErrors
         raise UnreadableRecord(f"unreadable batch job record: {exc}") from exc
@@ -85,8 +85,7 @@ def serialize_schedule(schedule: BatchSchedule) -> str:
 
 def deserialize_schedule(data: str | bytes) -> BatchSchedule:
     """Deserialize a BatchSchedule from a JSON string or bytes (raw Redis GET)."""
-    if isinstance(data, bytes):
-        data = data.decode("utf-8")
+    data = decode_redis_value(data)
     return BatchSchedule(**json.loads(data))
 
 

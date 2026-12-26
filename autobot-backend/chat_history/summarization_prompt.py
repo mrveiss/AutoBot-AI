@@ -14,6 +14,7 @@ closing marker the text cannot forge (THREAT_MODEL.md, prompt injection).
 """
 
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -21,6 +22,7 @@ from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_block
 from autobot_shared.ssot_constants import CategoryDefaults
+from llm_shared.models import THINK_OFF_IF_CAPABLE
 
 logger = get_logger(__name__)
 
@@ -28,8 +30,10 @@ logger = get_logger(__name__)
 SUMMARIZER_DEFAULT_MAX_TOKENS = env_int("AUTOBOT_SUMMARIZER_DEFAULT_MAX_TOKENS", 500)
 # Conversation characters per summariser call; longer input is summarised in chunks.
 SUMMARIZER_INPUT_MAX_CHARS = env_int("AUTOBOT_SUMMARIZER_INPUT_MAX_CHARS", 24000)
-# One summariser LLM call is abandoned after this long.
+# The deadline of a call a request waits on. A background call adds its generation time on top of it.
 SUMMARIZER_TIMEOUT_SECONDS = env_float("AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS", 60.0)
+# The slowest generation rate a host may have and still be waited for; sizes the deadline (#23532).
+SUMMARIZER_MIN_TOKENS_PER_SECOND = max(0.01, env_float("AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND", 1.0))
 
 FRAME_LABEL = "CONVERSATION"
 TRANSCRIPT_FRAME_WARNING = (
@@ -126,6 +130,17 @@ def usage_total(response: Any, text: str) -> int:
     return len(text) // 4
 
 
+def summarizer_deadline_seconds(max_tokens: Optional[int] = None) -> float:
+    """The deadline of a BACKGROUND summariser call: overhead plus the output cap at the slowest accepted rate (#23532).
+
+    A fixed 60 s cut every rolling refresh of a host generating ~1 token/s while the 500-token cap still allowed
+    ~400 s of work. The rolling refresh and its lock derive from this. A call a request waits on keeps
+    ``SUMMARIZER_TIMEOUT_SECONDS``.
+    """
+    cap = SUMMARIZER_DEFAULT_MAX_TOKENS if max_tokens is None else max_tokens
+    return SUMMARIZER_TIMEOUT_SECONDS + cap / SUMMARIZER_MIN_TOKENS_PER_SECOND
+
+
 def optional_model_name(model_name: Optional[str]) -> Dict[str, str]:
     """``model_name`` kwarg only when one is named: a gateway's own default model otherwise (as before #20852)."""
     return {"model_name": model_name} if model_name else {}
@@ -161,33 +176,73 @@ class SummarizationFailed(RuntimeError):
     """
 
 
+def _timeout_message(n_messages: int, deadline: float, background: bool) -> str:
+    """The reason a call hit its deadline: the deadline and the settings it was sized with."""
+    sized = f"{SUMMARIZER_TIMEOUT_SECONDS:.0f}s request bound; AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS"
+    if background:
+        sized = (
+            f"{SUMMARIZER_TIMEOUT_SECONDS:.0f}s overhead + output cap at {SUMMARIZER_MIN_TOKENS_PER_SECOND} tokens/s "
+            "minimum; AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS / AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND"
+        )
+    return f"no response within the {deadline:.0f}s deadline for {n_messages} messages ({sized})"
+
+
+def _empty_message(response: Any, elapsed: float) -> str:
+    """The reason a call returned no summary, with the measured generation rate when the provider reported one."""
+    usage = getattr(response, "usage", None)
+    done = usage.get("completion_tokens") if isinstance(usage, dict) else None
+    rate = f", measured {done / elapsed:.2f} tokens/s" if done and elapsed > 0 else ""
+    return f"LLM returned empty summary after {elapsed:.0f}s{rate}: {getattr(response, 'error', None)}"
+
+
+async def _chat_once(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
+    gateway = await get_gateway()
+    return await gateway.chat(
+        messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
+        temperature=0.3,  # Low temp for consistent summaries
+        timeout=int(deadline),
+        # A summary needs no reasoning, and a thinking model otherwise spends the deadline on it (#23532). The
+        # provider gates this on the model and endpoint it actually sends to, fallback included.
+        metadata={THINK_OFF_IF_CAPABLE: True},
+        **optional_model_name(model_name),
+        **optional_max_tokens(max_tokens),
+    )
+
+
+async def _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
+    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*; it bounds gateway and capability lookups too."""
+    return await asyncio.wait_for(_chat_once(get_gateway, prompt, model_name, max_tokens, deadline), timeout=deadline)
+
+
 async def call_gateway(
     get_gateway: Callable[[], Awaitable[Any]],
     prompt: str,
     model_name: Optional[str],
     max_tokens: Optional[int],
     n_messages: int,
+    background: bool = False,
 ) -> tuple:
-    """One gateway call bounded by ``SUMMARIZER_TIMEOUT_SECONDS``; returns (summary text, tokens used)."""
+    """One gateway call bounded by its deadline; returns (summary text, tokens used).
+
+    *background*: nothing waits on the call, so it gets ``summarizer_deadline_seconds``; else the request bound.
+    """
+    deadline = summarizer_deadline_seconds(max_tokens) if background else SUMMARIZER_TIMEOUT_SECONDS
+    started = time.monotonic()
     try:
-        gateway = await get_gateway()
-        response = await asyncio.wait_for(
-            gateway.chat(
-                messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
-                temperature=0.3,  # Low temp for consistent summaries
-                **optional_model_name(model_name),
-                **optional_max_tokens(max_tokens),
-            ),
-            timeout=SUMMARIZER_TIMEOUT_SECONDS,
-        )
+        response = await _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline)
         summary = (getattr(response, "content", None) or "").strip()
+    except asyncio.TimeoutError as exc:
+        reason = _timeout_message(n_messages, deadline, background)
+        logger.error("Summarization timed out: %s", reason)
+        raise SummarizationFailed(f"summarization call timed out: {reason}") from exc
     except Exception as exc:
-        logger.error("Summarization failed for %d messages: %s", n_messages, exc, exc_info=True)
-        raise SummarizationFailed(f"summarization call failed: {exc}") from exc
+        logger.error("Summarization failed for %d messages: %r", n_messages, exc, exc_info=True)
+        raise SummarizationFailed(f"summarization call failed: {exc!r}") from exc
 
     if not summary:  # LLMService reports a provider failure in .error, not by raising
-        logger.error("Empty summary for %d messages: %s", n_messages, getattr(response, "error", None))
-        raise SummarizationFailed(f"LLM returned empty summary: {getattr(response, 'error', None)}")
+        reason = _empty_message(response, time.monotonic() - started)
+        logger.error("Empty summary for %d messages: %s", n_messages, reason)
+        raise SummarizationFailed(reason)
     return summary, usage_total(response, summary)
 
 
@@ -207,6 +262,7 @@ async def fold_calls(
     max_tokens: Optional[int],
     prompt_args: tuple,
     on_call: Optional[Callable[[], Awaitable[None]]],
+    background: bool = False,
 ) -> tuple:
     """Fold *chunks* into *prior_summary* one gateway call each; returns (summary, tokens used).
 
@@ -220,6 +276,6 @@ async def fold_calls(
             await on_call()
         text = f"Previous summary:\n{summary}\n\nNewer turns:\n{chunk}" if summary else chunk
         prompt = build_prompt(text, turns, target, template)
-        summary, used = await call_gateway(get_gateway, prompt, model_name, max_tokens, n_messages)
+        summary, used = await call_gateway(get_gateway, prompt, model_name, max_tokens, n_messages, background)
         tokens += used
     return summary, tokens

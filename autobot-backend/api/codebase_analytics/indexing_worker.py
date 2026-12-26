@@ -26,7 +26,7 @@ from pathlib import Path
 # Python puts THIS FILE'S OWN DIRECTORY at sys.path[0] for a script run, and
 # that directory contains `models.py` -- a module that shadows the backend's
 # `models/` PACKAGE. The service unit already exports
-# PYTHONPATH=<backend>:<backend>:<shared>:<root>, so every root below was
+# PYTHONPATH=<backend>:<backend>:<root>, so every root below was
 # already present, every `insert` was skipped, and sys.path[0] stayed the
 # script directory. The deep import chain
 #
@@ -41,12 +41,11 @@ from pathlib import Path
 #
 # So: force the roots to the FRONT regardless of whether they are already
 # present, and drop the script directory, which must never win a top-level
-# import. Order after this block is [backend, shared, repo root, ...].
+# import. Order after this block is [backend, repo root, ...].
 _BACKEND_ROOT = Path(__file__).parent.parent.parent  # .../autobot-backend/
-_SHARED_ROOT = _BACKEND_ROOT.parent / "autobot_shared"
 _SCRIPT_DIR = str(Path(__file__).parent)
 
-for _p in [str(_BACKEND_ROOT.parent), str(_SHARED_ROOT), str(_BACKEND_ROOT)]:
+for _p in [str(_BACKEND_ROOT.parent), str(_BACKEND_ROOT)]:
     while _p in sys.path:
         sys.path.remove(_p)
     sys.path.insert(0, _p)

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """An old transcriber store is staged only behind an approval and takes effect at the next start (#23526)."""
 
+import asyncio
 import fcntl
 import logging
 import os
@@ -14,13 +15,20 @@ import types
 import uuid
 
 import pytest
+from sqlalchemy.exc import OperationalError, PendingRollbackError
 
 from autobot_shared.testfile_names import is_test_filename
 from models.approval import ApprovalComment
 from services import transcriber_store_relocation_action as action
 from services import transcriber_store_transfer as transfer
 from services.audit.taxonomy import AuditAction
-from services.transcriber_store_transfer import StoreRelocationRefused, apply_staged_store, stage_store
+from services.transcriber_store_transfer import (
+    StoreRelocationRefused,
+    apply_staged_store,
+    refresh_staged_store,
+    stage_store,
+    staged_approval_id,
+)
 from testkit.fake_async_session import FakeAsyncSession
 from transcriber import upload_security
 
@@ -155,7 +163,7 @@ class _Boom(Exception):
 
 @pytest.mark.asyncio
 async def test_an_unexpected_failure_is_recorded_then_reraised(stores, monkeypatch):
-    def _explode(_old, _new):
+    def _explode(_old, _new, _approval_id):
         raise _Boom("disk gremlin")
 
     monkeypatch.setattr(action, "stage_store", _explode)
@@ -171,6 +179,110 @@ async def test_a_failing_comment_does_not_skip_the_audit(stores):
         _approval(stores), FakeAsyncSession(commit_error=RuntimeError("commit failed"))
     )
     assert [a[1] for a in stores.audits] == ["success"]
+
+
+class _ExpiringApproval:
+    """After a failed flush SQLAlchemy cannot read the loaded row until the session is rolled back and refreshed."""
+
+    def __init__(self, stores):
+        self.id, self.expired, self._context = uuid.uuid4(), False, _approval(stores).context
+
+    def __getattribute__(self, name):
+        if name in ("id", "context", "decided_by_user") and object.__getattribute__(self, "__dict__").get("expired"):
+            raise PendingRollbackError("rolled back due to a previous exception during flush")
+        return object.__getattribute__(self, name)
+
+    @property
+    def context(self):
+        return self._context
+
+    @property
+    def decided_by_user(self):
+        return "admin"
+
+
+class _FailingSession(FakeAsyncSession):
+    def __init__(self, approval):
+        super().__init__()
+        self._approval = approval
+
+    async def commit(self) -> None:
+        self._approval.expired = True
+        raise OperationalError("INSERT", {}, Exception("read-only"))
+
+    async def refresh(self, instance, attribute_names=None, with_for_update=None) -> None:
+        assert self.rollbacks == 1  # the failed transaction has to end first
+        instance.expired = False
+
+
+@pytest.mark.asyncio
+async def test_a_comment_that_fails_on_write_keeps_the_audit_and_the_approval_readable(stores, monkeypatch):
+    owed = []
+    monkeypatch.setattr(action, "_record_later", lambda approval_id, **run: owed.append(str(approval_id)))
+    approval = _ExpiringApproval(stores)
+    approval_id = str(approval.id)
+    await action.execute_transcriber_store_relocate(approval, _FailingSession(approval))
+    ((_, result, entry),) = stores.audits
+    assert (result, entry["user_id"], entry["details"]["approval_id"]) == ("success", "admin", approval_id)
+    assert str(approval.id) == approval_id  # the dispatcher reads it after the handler
+    assert entry["durable"] is True  # the only record left: its row is awaited
+    assert owed == [approval_id]  # the comment is still owed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "comment_fails,audit_stored,recorded",
+    [(False, True, True), (False, False, False), (True, True, False), (True, False, False)],
+)
+async def test_a_run_counts_as_recorded_only_when_both_the_comment_and_the_audit_entry_are_stored(
+    stores, monkeypatch, comment_fails, audit_stored, recorded
+):
+    async def _audit(*_args, **_kwargs):
+        return audit_stored
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    session = FakeAsyncSession(commit_error=RuntimeError("commit failed") if comment_fails else None)
+    assert await action.record_on_approval(_approval(stores), session, ok=True, body="copied") is recorded
+
+
+@pytest.mark.asyncio
+async def test_completing_a_record_writes_only_the_missing_part(stores, monkeypatch):
+    answers, audits = [False, True], []
+
+    async def _audit(*_args, **_kwargs):
+        audits.append(1)
+        return answers.pop(0)
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    approval, first, second = _approval(stores), FakeAsyncSession(), FakeAsyncSession()
+
+    assert await action.record_on_approval(approval, first, ok=True, body="copied") is False
+    assert await action.record_on_approval(approval, second, ok=True, body="copied") is True
+    assert (len(first.added), len(second.added), len(audits)) == (1, 0, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_record_that_is_still_owed_is_tried_until_it_is_complete(stores, monkeypatch):
+    approval, answers = _approval(stores), [False, True]
+    session = FakeAsyncSession(on_get=lambda _entity, _ident: approval)
+
+    class _Scope:
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def _audit(*_args, **_kwargs):
+        return answers.pop(0)
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    monkeypatch.setattr(action, "_RETRY_FIRST_SECONDS", 0)
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _Scope)
+
+    await asyncio.wait_for(action._record_until_stored(approval.id, ok=True, body="copied"), 5)
+
+    assert answers == [] and len(session.added) == 1
 
 
 def test_an_explicit_location_means_nothing_is_pending(stores, monkeypatch):
@@ -356,3 +468,33 @@ def test_a_refused_overlap_creates_no_directory_and_no_lock_file(tmp_path):
     with pytest.raises(StoreRelocationRefused, match="overlap"):
         stage_store(old, new)
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_a_staged_file_changed_after_staging_is_not_put_in_place(stores):
+    stage_store(stores.old, stores.new)
+    (_staging(stores) / "uploads" / "a.wav").write_bytes(b"other")  # same file count, same rows
+    with pytest.raises(StoreRelocationRefused, match="hashes"):
+        apply_staged_store(stores.new)
+    assert not stores.new.exists() and _read(stores.old / "uploads" / "a.wav") == b"audio"
+
+
+@pytest.mark.asyncio
+async def test_approving_a_notice_about_two_stores_copies_nothing(stores):
+    notice = _approval(stores, kind=action.KIND_SPLIT)
+    with pytest.raises(action.StoreRelocationRefused):
+        await action.execute_transcriber_store_relocate(notice, FakeAsyncSession())
+    assert not _staging(stores).exists() and not stores.new.exists()
+
+
+def test_a_staged_copy_names_its_request_until_and_after_it_is_in_place(stores):
+    stage_store(stores.old, stores.new, "request-a")
+    assert staged_approval_id(stores.new) == "request-a"
+    assert refresh_staged_store(stores.old, stores.new) is not None
+    assert staged_approval_id(stores.new) == "request-a"  # copied again at startup, still that request's
+    assert apply_staged_store(stores.new) is True
+    assert staged_approval_id(stores.new) == "request-a"
+
+
+def test_a_staged_copy_from_before_names_no_request(stores):
+    stage_store(stores.old, stores.new)
+    assert staged_approval_id(stores.new) is None

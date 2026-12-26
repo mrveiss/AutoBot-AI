@@ -59,10 +59,43 @@ alertmanager_owned_paths:
   - "{{ alertmanager_data_dir }}"
   - /etc/systemd/system/alertmanager.service
 autobot_install_record: /etc/autobot/install-record
-# The routing config and the rule file live once in the repo (the backend's
-# webhook tests read the same alertmanager.yml); copied from the repo clone,
-# as the alert rules are, never duplicated into the role.
-alertmanager_config_src: "{{ code_source_dir }}/autobot-infrastructure/shared/config/prometheus/alertmanager.yml"
+# The backend as another host reaches it, for the scrape target and the Alertmanager webhook. The inventory the SLM
+# generates defines no `infrastructure`, so the backend group's first host is used there (#23809).
+monitoring_backend_host: >-
+  {{ backend_host | default(infrastructure.hosts.backend if infrastructure is defined
+  else (hostvars[groups['backend'][0]]['ansible_host'] | default(groups['backend'][0]))
+  if (groups['backend'] | default([]))
+  else monitoring_local_host) }}
+# #23809: where Alertmanager posts its alerts. The host that runs both reaches uvicorn on loopback, any other
+# host only the backend's TLS front: the decision prometheus_config.yml makes for the scrape target. Not
+# monitoring_local_host, which may be routable while uvicorn listens on loopback only.
+alertmanager_webhook_url: >-
+  {{ ('http://' ~ slm_loopback_ipv4 ~ ':' ~ backend_port)
+  if (_backend_metrics_on_loopback | bool)
+  else ('https://' ~ monitoring_backend_host ~ ':' ~ backend_nginx_port) }}/api/webhook/alertmanager
+# The file Alertmanager reads the webhook secret from. Written from `alertmanager_webhook_secret`, which the SLM
+# delivers from its secret store; never set a literal here.
+alertmanager_webhook_secret_file: "{{ alertmanager_config_dir }}/autobot-webhook-secret"
+# The fleet CA, copied from the node's certificate directory where it is installed. On another host than the backend,
+# the secret is sent only over a connection whose certificate verifies: against this file, or without it against the
+# system's CAs. Verification is never switched off.
+alertmanager_backend_ca_file: "{{ alertmanager_config_dir }}/autobot-ca.pem"
+# Fail the play when the backend refuses the webhook. False only in the first play of deploy-slm-manager.yml: no
+# backend is installed yet.
+alertmanager_webhook_verify: true
+# True where the secret may not have reached both sides yet: a run started before the SLM generated it, or an update
+# that reaches this node before the backend's. "No secret" is then reported; a wrong secret still fails the play.
+alertmanager_webhook_allow_undelivered: false
+# SHA-1 of the routing config as the role last wrote it. An update replaces the installed file only when it still
+# matches this record, or is one of the files below, so a config edited on the host is kept.
+alertmanager_config_record: "{{ alertmanager_config_dir }}/.alertmanager.yml.sha1"
+# SHA-1 of each alertmanager.yml the repo shipped before the template.
+alertmanager_shipped_config_checksums:
+  - 3de9d904e3487385a2aa6b3e97d9a352bce3d0da  # pragma: allowlist secret -- file checksum
+  - 65d7bc92f14e3ac849ada01c601e06e31e02afd1  # pragma: allowlist secret -- file checksum
+  - 9b1a8e83572aad761b4dea2b033f022a819f59a7  # pragma: allowlist secret -- file checksum
+  - b3fbb063becbcfeb3e64481576601910348ecedf  # pragma: allowlist secret -- file checksum
+# The rule file lives once in the repo; copied from the repo clone, never duplicated into the role.
 alertmanager_rules_src: "{{ code_source_dir }}/autobot-infrastructure/shared/config/prometheus/alertmanager_rules.yml"
 alertmanager_health_check_retries: 12
 alertmanager_health_check_delay: 5

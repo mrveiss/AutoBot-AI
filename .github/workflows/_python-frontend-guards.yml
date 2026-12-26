@@ -15,6 +15,10 @@ name: Python suite, frontend-only change (reusable body)
 on:
   workflow_call:
     inputs:
+      trusted:
+        description: "ci.yml's `changes` verdict; true lets the venv setup take the host build lock and publish (#23660)"
+        type: boolean
+        default: false
       runner:
         description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
         type: string
@@ -70,6 +74,8 @@ jobs:
           fi
 
       - uses: ./.github/actions/setup-python-suite
+        with:
+          trusted: ${{ inputs.trusted }}
         timeout-minutes: 60
 
       - name: Enforce reach-floor staleness on merge trains and on main (#19282, #22110, #22147)

@@ -3,16 +3,18 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """Tests for #11830: a connection-manager singleton constructed under
-test-stubbed config (MagicMock backend config manager) must not poison later
+garbage pool settings (MagicMock values) must not poison later
 ``get_async_redis_client()`` callers.
 
 - PoolConfig coerces non-numeric field values (MagicMock/None/str) to the
   documented defaults with a single WARNING — never raises (shared
   startup-path code, must-not-crash).
 - ``_record_failure`` no longer TypeErrors after a poisoned construction.
-- ``RedisConnectionManager.reset_instance()`` drops both the singleton and
-  the lazily-cached config-manager stub, so the accessor returns a genuinely
-  fresh instance.
+- ``RedisConnectionManager.reset_instance()`` drops the singleton, so the
+  accessor returns a genuinely fresh instance.
+
+The original poison was a cached backend config manager; #21570 removed that tier, so
+the garbage is planted at ``_load_pool_config`` instead.
 """
 
 import logging
@@ -20,7 +22,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import autobot_shared.redis_management.endpoint as endpoint_module  # #19232: the config manager moved here
 from autobot_shared.redis_management.config import PoolConfig
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
 
@@ -29,9 +30,9 @@ _CONFIG_LOGGER = "autobot_shared.redis_management.config"
 
 @pytest.fixture()
 def clean_singleton():
-    """Isolate the singleton and the lazy config-manager cache per test.
+    """Isolate the singleton per test.
 
-    ``reset_instance()`` clears both (per #11830); run it before AND after so
+    ``reset_instance()`` clears it (per #11830); run it before AND after so
     neither a prior suite's singleton nor ours leaks across tests.
     """
     RedisConnectionManager.reset_instance()
@@ -90,12 +91,16 @@ class TestPoolConfigValidation:
         assert cfg.circuit_breaker_threshold == 5 and isinstance(cfg.circuit_breaker_threshold, int)
 
 
+def _garbage_pool_config(_self) -> PoolConfig:
+    return PoolConfig(max_retries=MagicMock(), circuit_breaker_threshold=MagicMock())
+
+
 class TestPoisonedSingleton:
     def test_record_failure_no_typeerror_after_stubbed_construction(self, clean_singleton, monkeypatch):
-        """Pre-#11830: constructing under a MagicMock config manager left a
+        """Pre-#11830: constructing from MagicMock settings left a
         MagicMock circuit_breaker_threshold and _record_failure raised
         TypeError('>=' not supported between int and MagicMock)."""
-        monkeypatch.setattr(endpoint_module, "_config_manager", MagicMock())
+        monkeypatch.setattr(RedisConnectionManager, "_load_pool_config", _garbage_pool_config)
         manager = RedisConnectionManager()
         assert manager._pool_config.circuit_breaker_threshold == 5
         for _ in range(5):
@@ -105,15 +110,9 @@ class TestPoisonedSingleton:
     def test_reset_instance_returns_fresh_singleton_from_accessor(self, clean_singleton, monkeypatch):
         from autobot_shared.redis_client import _get_connection_manager
 
-        monkeypatch.setattr(endpoint_module, "_config_manager", MagicMock())
+        monkeypatch.setattr(RedisConnectionManager, "_load_pool_config", _garbage_pool_config)
         poisoned = _get_connection_manager()
         RedisConnectionManager.reset_instance()
         fresh = _get_connection_manager()
         assert fresh is not poisoned, "accessor must return a NEW instance after reset_instance()"
         assert isinstance(fresh._pool_config.circuit_breaker_threshold, int)
-
-    def test_reset_instance_drops_cached_config_manager_stub(self, clean_singleton, monkeypatch):
-        monkeypatch.setattr(endpoint_module, "_config_manager", MagicMock())
-        RedisConnectionManager()
-        RedisConnectionManager.reset_instance()
-        assert endpoint_module._config_manager is None, "reset must drop the poisoned lazy config-manager cache"

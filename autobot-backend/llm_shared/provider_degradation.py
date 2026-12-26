@@ -68,6 +68,7 @@ from typing import Dict, Optional, Tuple
 from autobot_shared.alert_cooldown import AlertCooldownManager, AlertTier
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 
 from .provider_auth import ProviderAuthError
@@ -126,8 +127,7 @@ def _parse_cause(raw) -> Optional[DegradationCause]:
     """Decode a stored value; ``None`` means unmarked, unknown values read as transient."""
     if raw is None:
         return None
-    if isinstance(raw, bytes):
-        raw = raw.decode()
+    raw = decode_redis_value(raw)
     try:
         return DegradationCause(raw.split("@", 1)[0])  # "needs_reauth@<mark id>" carries an id
     except ValueError:
@@ -243,7 +243,7 @@ class ProviderDegradationStore:
             # SCAN is O(N) but safe because the keyspace is tiny.
             entries: list[dict[str, str]] = []
             async for raw_key in redis.scan_iter(f"{_KEY_PREFIX}:*"):
-                key = raw_key.decode() if isinstance(raw_key, bytes) else raw_key
+                key = decode_redis_value(raw_key)
                 cause = _parse_cause(await redis.get(key)) or DegradationCause.TRANSIENT
                 entries.append({"key": key, "cause": cause.value})
             return entries
@@ -281,7 +281,7 @@ class ProviderDegradationStore:
             redis = await self._get_redis()
             await self._flush_pending(redis)
             raw = await redis.get(key)
-            raw = raw.decode() if isinstance(raw, bytes) else raw
+            raw = decode_redis_value(raw)
             cause = _parse_cause(raw)
             if cause is DegradationCause.NEEDS_REAUTH and key not in self._pending_clear:
                 self._seen[key] = raw
@@ -338,7 +338,7 @@ class ProviderDegradationStore:
             try:
                 await pipe.watch(key)
                 current = await pipe.get(key)
-                current = current.decode() if isinstance(current, bytes) else current
+                current = decode_redis_value(current)
                 if current != expected:
                     await pipe.unwatch()
                     return

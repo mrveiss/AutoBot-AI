@@ -540,8 +540,8 @@ Safety Level: {risk_patterns.get('safety_level', 'unknown')}
 {self._get_security_evaluation_criteria()}
 
 RISK THRESHOLDS:
-- High Risk Threshold: {context.get('high_risk_threshold', 0.3)} (commands above this need extra scrutiny)
-- Block Threshold: {context.get('block_threshold', 0.7)} (commands above this should be blocked)
+- High Risk Threshold: {context.get('high_risk_threshold', SecurityThresholds.HIGH_RISK_THRESHOLD)} (commands above this need extra scrutiny)
+- Block Threshold: {context.get('block_threshold', SecurityThresholds.BLOCK_THRESHOLD)} (commands above this should be blocked)
 {self._get_security_decision_criteria()}
 """
         return prompt.strip()

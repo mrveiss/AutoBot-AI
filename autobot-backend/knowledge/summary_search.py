@@ -12,6 +12,7 @@ from typing import List
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.quarantine import is_quarantined, without_quarantine
 from knowledge.where_combine import and_where
 from utils.chroma_paging import gather_pages
@@ -32,7 +33,9 @@ class SummarySearchService:
         self.client = chromadb_client
         self.collection_name = "knowledge_summaries"
 
-    async def search_summaries(self, query: str, level: str | None = None, top_k: int = 10) -> List[dict]:
+    async def search_summaries(
+        self, query: str, level: str | None = None, top_k: int = QueryDefaults.DEFAULT_TOP_K
+    ) -> List[dict]:
         """
         Vector search on summary embeddings.
 

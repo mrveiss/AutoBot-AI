@@ -123,6 +123,7 @@ from dataclasses import dataclass
 
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 
 logger = get_logger(__name__)
 
@@ -177,7 +178,7 @@ class AsyncInitializable(ABC):
         self._component_name = component_name
         self._initialized = False
         self._initialization_lock = asyncio.Lock()
-        self._init_task: asyncio.Task | None = None  # single in-flight build (#23426)
+        self._init_flight: SingleFlight[None, bool] = SingleFlight()  # one in-flight build (#23426)
         self._max_retries = max_retries
         self._retry_delay = retry_delay
         self._retry_backoff = retry_backoff
@@ -272,8 +273,8 @@ class AsyncInitializable(ABC):
 
         The first caller starts ONE loop-owned task that runs the full
         initialization (idempotency check, async locking, retry, cleanup on
-        failure, metrics); every concurrent caller awaits that same task
-        through ``asyncio.shield``.  A cancelled waiter (a request or probe
+        failure, metrics); every concurrent caller shares that same task
+        (``SingleFlight``).  A cancelled waiter (a request or probe
         timeout) therefore leaves the build running instead of abandoning it
         and letting the next caller start another.  A finished-but-failed
         task is replaced on the next call, so a retry still happens.
@@ -284,13 +285,7 @@ class AsyncInitializable(ABC):
         if self._initialized:
             logger.debug("%s already initialized", self._component_name)
             return True
-        loop = asyncio.get_running_loop()
-        task = self._init_task
-        if task is None or task.done() or task.get_loop() is not loop:
-            task = self._init_task = loop.create_task(self._run_initialization())
-            # A build whose every waiter was cancelled must not log "never retrieved".
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
-        return await asyncio.shield(task)
+        return await self._init_flight.run(None, self._run_initialization)
 
     async def _run_initialization(self) -> bool:
         """Locked, retrying initialization body (the single in-flight build)."""

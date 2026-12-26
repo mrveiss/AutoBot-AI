@@ -34,7 +34,7 @@ interface UploadState {
   expired: boolean
   error: string
   chunk_bytes: number
-  result: { document_id?: string; word_count?: number }
+  result: { document_id?: string; word_count?: number; no_speech?: string }
 }
 
 export interface ChunkedUploadFields {

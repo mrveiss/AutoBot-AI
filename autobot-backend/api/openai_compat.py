@@ -41,10 +41,12 @@ from api.schemas_code import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.token_count import estimate_nonzero
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_egress import switch_refusal
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_for, stream_with_llm_principal
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.tiered_routing.tier_router import get_tiered_router
@@ -184,7 +186,9 @@ async def _select_provider_or_503(registry, llm_request: LLMRequest):
     except AllCredentialsNeedReauthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if provider is None:
-        raise HTTPException(status_code=503, detail="No LLM providers available")
+        # the switch is the operator's choice, not a capacity problem
+        reason = await switch_refusal(registry, model_name=llm_request.model_name)
+        raise HTTPException(status_code=503, detail=reason or "No LLM providers available")
     return provider
 
 
@@ -246,16 +250,12 @@ def _make_completion_id() -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Approximate token count (OpenAI convention: 1 token ≈ 0.75 words).
+    """Character-based token estimate (chars/4, rounded down, at least 1; empty text is 0).
 
     Used for streaming usage when the provider does not return native token
-    counts per chunk. Slight overestimate so downstream budgeting is safe.
+    counts per chunk.
     """
-    if not text:
-        return 0
-    import math
-
-    return math.ceil(len(text.split()) * 1.3)
+    return estimate_nonzero(text)
 
 
 def _delta_chunk_sse(

@@ -6,13 +6,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
 # shellcheck source=/dev/null
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
-    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+source "$SCRIPT_DIR/../../../scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../../scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
 
@@ -72,8 +68,8 @@ SyslogIdentifier=autobot-mcp-tracker
 
 # Environment variables
 Environment=NODE_ENV=production
-Environment=REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
-Environment=REDIS_PORT=6379
+Environment=REDIS_HOST=${AUTOBOT_REDIS_HOST}
+Environment=REDIS_PORT=${AUTOBOT_REDIS_PORT}
 
 [Install]
 WantedBy=multi-user.target
@@ -117,8 +113,8 @@ if [[ -f "$CONFIG_FILE" ]]; then
                     "command": "'"$(which node)"'",
                     "args": ["'"$INSTALL_DIR/dist/index.js"'"],
                     "env": {
-                        "REDIS_HOST": "${AUTOBOT_REDIS_HOST:-localhost}",
-                        "REDIS_PORT": "${AUTOBOT_REDIS_PORT:-6379}"
+                        "REDIS_HOST": "'"${AUTOBOT_REDIS_HOST}"'",
+                        "REDIS_PORT": "'"${AUTOBOT_REDIS_PORT}"'"
                     }
                 }
             })
@@ -132,8 +128,8 @@ if [[ -f "$CONFIG_FILE" ]]; then
             "command": "$(which node)",
             "args": ["$INSTALL_DIR/dist/index.js"],
             "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST:-localhost}",
-                "REDIS_PORT": "${AUTOBOT_REDIS_PORT:-6379}"
+                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
+                "REDIS_PORT": "${AUTOBOT_REDIS_PORT}"
             }
         }
     }
@@ -149,8 +145,8 @@ else
             "command": "$(which node)",
             "args": ["$INSTALL_DIR/dist/index.js"],
             "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST:-localhost}",
-                "REDIS_PORT": "${AUTOBOT_REDIS_PORT:-6379}"
+                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
+                "REDIS_PORT": "${AUTOBOT_REDIS_PORT}"
             }
         }
     }
@@ -197,14 +193,16 @@ echo "📖 Following AutoBot MCP Tracker logs..."
 journalctl -u autobot-mcp-tracker.service -f
 EOF
 
+# The next two scripts run without the config library: each gets the address configured now, and a
+# variable set when it runs still wins (#19331).
 # Test script
-cat > test-mcp-tracker.sh << 'EOF'
+cat > test-mcp-tracker.sh << EOF
 #!/bin/bash
 echo "🧪 Testing AutoBot MCP Tracker..."
 
 # Test Redis connection
 echo "Testing Redis connection..."
-if redis-cli -h ${AUTOBOT_REDIS_HOST:-localhost} -p ${AUTOBOT_REDIS_PORT:-6379} ping | grep -q PONG; then
+if redis-cli -h "\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}" -p "\${AUTOBOT_REDIS_PORT:-${AUTOBOT_REDIS_PORT}}" ping | grep -q PONG; then
     echo "✅ Redis connection successful"
 else
     echo "❌ Redis connection failed"
@@ -235,12 +233,12 @@ EOF
 chmod +x *.sh
 
 # Create development runner
-cat > dev-run.sh << 'EOF'
+cat > dev-run.sh << EOF
 #!/bin/bash
 echo "🚀 Running AutoBot MCP Tracker in development mode..."
 export NODE_ENV=development
-export REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
-export REDIS_PORT=${AUTOBOT_REDIS_PORT:-6379}
+export REDIS_HOST="\${AUTOBOT_REDIS_HOST:-${AUTOBOT_REDIS_HOST}}"
+export REDIS_PORT="\${AUTOBOT_REDIS_PORT:-${AUTOBOT_REDIS_PORT}}"
 npm run dev
 EOF
 

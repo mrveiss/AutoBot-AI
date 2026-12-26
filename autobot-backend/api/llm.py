@@ -5,11 +5,11 @@
 """
 LLM configuration and model-listing endpoints.
 
-Exposes GET/POST routes for querying available language models, reading
-current LLM config, and selecting the active model.
+GET/POST routes for querying available language models, reading current LLM config, and selecting the active model.
 """
 
 import asyncio
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -38,13 +38,16 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.time_utils import now_utc
 from config.manager import get_config_manager
 
 # Import unified configuration system - NO HARDCODED VALUES
 from config.model_config import resolve_active_llm
 from services.config_service import ConfigService
+from services.config_write_lock import locked_config_write
 from services.llm_service import get_llm_service
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
 # Import caching utilities from unified cache manager (P4 Cache Consolidation)
 from utils.advanced_cache_manager import cache_response
@@ -194,19 +197,15 @@ async def _update_local_provider(model_name: str) -> None:
     await asyncio.to_thread(config.update_llm_model, model_name)
 
 
+@locked_config_write
 def _update_cloud_provider(cloud_provider: str, cloud_model: str) -> None:
     """Update cloud provider configuration. Issue #620."""
-    logger.info(
-        "UNIFIED CONFIG: Updating cloud provider to: %s, model: %s",
-        cloud_provider,
-        cloud_model,
-    )
-    config.set("backend.llm.provider_type", "cloud")
-    config.set("backend.llm.cloud.provider", cloud_provider)
-    config.set(
-        f"backend.llm.cloud.providers.{cloud_provider}.selected_model",
-        cloud_model,
-    )
+    logger.info("UNIFIED CONFIG: Updating cloud provider to: %s, model: %s", cloud_provider, cloud_model)
+    with config.settings_write():
+        config.set_nested("backend.llm.provider_type", "cloud")
+        config.set_nested("backend.llm.cloud.provider", cloud_provider)
+        config.set_nested(("backend", "llm", "cloud", "providers", cloud_provider, "selected_model"), cloud_model)
+        config.save_settings()
 
 
 def _build_llm_update_response() -> dict:
@@ -225,7 +224,7 @@ def _build_llm_update_response() -> dict:
                 .get("selected_model")
                 or current_llm_config.get("ollama", {}).get("model", "unknown")
             ),
-            "streaming": config.get("backend.streaming", False),
+            "streaming": config.get_nested("backend.streaming", False),
         },
     }
 
@@ -336,36 +335,34 @@ def _build_local_provider_status(local_config: dict, ollama_url: str) -> dict:
     }
 
 
-def _build_cloud_provider_status(cloud_config: dict) -> dict:
-    """
-    Build status dictionary for cloud LLM providers.
-
-    Issue #281: Extracted helper for cloud provider status building.
-
-    Args:
-        cloud_config: Cloud provider configuration
-
-    Returns:
-        Dictionary with openai and anthropic provider status
-    """
-    providers = cloud_config.get("providers", {})
-
-    openai_config = providers.get("openai", {})
-    anthropic_config = providers.get("anthropic", {})
-
+def _cloud_provider_entry(provider_config: dict, resolve_key: Callable[[], str], endpoint: str) -> dict:
+    """One cloud provider's status: connected when YAML or the vault resolver holds its key (#23412)."""
+    try:
+        present = bool(provider_config.get("api_key") or resolve_key())
+    except VaultKeyUnavailableError:
+        present = False
     return {
-        "openai": {
-            "configured": bool(openai_config.get("api_key")),
-            "status": "connected" if openai_config.get("api_key") else "disconnected",
-            "model": openai_config.get("selected_model", ""),
-            "endpoint": openai_config.get("endpoint", "https://api.openai.com/v1"),
-        },
-        "anthropic": {
-            "configured": bool(anthropic_config.get("api_key")),
-            "status": ("connected" if anthropic_config.get("api_key") else "disconnected"),
-            "model": anthropic_config.get("selected_model", ""),
-            "endpoint": anthropic_config.get("endpoint", "https://api.anthropic.com/v1"),
-        },
+        "configured": present,
+        "status": "connected" if present else "disconnected",
+        "model": provider_config.get("selected_model", ""),
+        "endpoint": provider_config.get("endpoint", endpoint),
+    }
+
+
+def _build_cloud_provider_status(cloud_config: dict) -> dict:
+    """Status for the openai and anthropic cloud providers (Issue #281), key resolved vault-first (#23412)."""
+    providers = cloud_config.get("providers", {})
+    return {
+        "openai": _cloud_provider_entry(
+            providers.get("openai", {}),
+            lambda: resolve_provider_key("OPENAI_API_KEY", ssot_config.openai_api_key),
+            ssot_config.openai_endpoint,
+        ),
+        "anthropic": _cloud_provider_entry(
+            providers.get("anthropic", {}),
+            lambda: resolve_provider_key("ANTHROPIC_API_KEY", ssot_config.anthropic_api_key),
+            ssot_config.anthropic_endpoint,
+        ),
     }
 
 
@@ -435,8 +432,8 @@ async def get_comprehensive_llm_status(
             "active_provider": _build_active_provider_info(provider_type, local_config, cloud_config),
             "settings": {
                 "streaming": llm_config.get("streaming", False),
-                "timeout": llm_config.get("timeout", 60),
-                "max_retries": llm_config.get("max_retries", 3),
+                "timeout": llm_config.get("timeout", int(ssot_config.timeout.llm_request)),
+                "max_retries": llm_config.get("max_retries", ModelConfig.MAX_RETRIES),
             },
         }
 

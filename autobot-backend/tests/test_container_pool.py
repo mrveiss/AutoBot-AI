@@ -373,6 +373,16 @@ class TestDockerBackendWithPool:
         assert backend._use_pool is False
         assert backend._pool_registry is None
 
+    @pytest.mark.parametrize(("raw", "expected"), [("on", True), ("1", True), ("", False), ("ture", False)])
+    async def test_env_var_use_pool_reads_the_shared_flag_set(self, monkeypatch, mock_docker, raw, expected):
+        """#17855: ``on`` enables the pool; a blank value or a typo leaves it off."""
+        from services.execution.docker_backend import DockerBackend
+
+        monkeypatch.setenv("AUTOBOT_DOCKER_USE_POOL", raw)
+        mock_docker.containers.run.return_value = _make_container()
+
+        assert DockerBackend()._use_pool is expected
+
     async def test_env_var_pool_size(self, monkeypatch, mock_docker):
         """AUTOBOT_DOCKER_POOL_SIZE sets the pool size."""
         from services.execution.docker_backend import DockerBackend

@@ -10,30 +10,29 @@ set -euo pipefail
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 LOG_FILE="/var/log/autobot/health-check-$(date +%Y%m%d-%H%M%S).log"
 TIMEOUT=10
 
 # VM endpoints (from SSOT config with fallbacks)
-FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
-DATABASE_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
-AIML_HOST="${AUTOBOT_AI_STACK_HOST:-localhost}"
-BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
+DATABASE_HOST="${AUTOBOT_REDIS_HOST}"
+AIML_HOST="${AUTOBOT_AI_STACK_HOST}"
+BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST}"
 
 # Service ports (from SSOT config with fallbacks)
 FRONTEND_PORT="${AUTOBOT_FRONTEND_HTTP_PORT}"
 BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
-REDIS_PORT="${AUTOBOT_REDIS_PORT:-6379}"
+REDIS_PORT="${AUTOBOT_REDIS_PORT}"
 REDISINSIGHT_PORT="8002"
 AI_STACK_PORT="${AUTOBOT_AI_STACK_PORT}"
 NPU_WORKER_PORT="${AUTOBOT_NPU_WORKER_PORT:-8081}"
 PLAYWRIGHT_PORT="${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
-VNC_PORT="5901"
+VNC_PORT="${AUTOBOT_VNC_SERVER_PORT}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -259,7 +258,7 @@ main_health_check() {
         overall_status=1
     fi
 
-    if ! check_port "$BROWSER_HOST" "$VNC_PORT" "VNC Server"; then
+    if ! check_port "$AUTOBOT_VNC_SERVER_HOST" "$VNC_PORT" "VNC Server"; then
         overall_status=1
     fi
 

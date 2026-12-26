@@ -47,8 +47,7 @@
 #    does not belong in this file.
 #  - the remaining grants name autobot-cleanup-port's exact subcommands, the
 #    only operations the platform's own automation invokes: port cleanup
-#    (run_agent.sh, deployment/deploy_hybrid.sh) and uvicorn process cleanup
-#    (run_agent.sh). The read-only `diagnose-port` grant was retired with its only
+#    and uvicorn process cleanup (both run_agent.sh). The read-only `diagnose-port` grant was retired with its only
 #    caller, ansible/fix-backend-deadlock.sh (#17856).
 
 set -euo pipefail

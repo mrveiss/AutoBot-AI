@@ -434,3 +434,17 @@ def test_an_over_cap_precheck_part_falls_back_to_the_direct_rule(tmp_path, monke
     assert selection["python"] == ["leaf_test.py"]
     assert selection["too_broad"] == {"backend": {"count": 2, "cap": 1, "direct": 1}}
     assert tt.precheck_verdict(selection, [], []) == "too-broad"
+
+
+@pytest.mark.parametrize("keep_guards, full", [(False, True), (True, False)])
+def test_any_stack_selection_over_the_cap_runs_the_full_suite(
+    keep_guards: bool, full: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stack run over the cap is FULL whatever changed; the pre-check keeps its own per-part caps (#23643)."""
+    monkeypatch.setenv("TEST_SELECTION_MAX_CLOSURE", "1")
+    tests = {**_tests(), BACKEND + "tests/second_test.py": "from services import leaf\n"}
+    paths, reason = tt.stack_selection(
+        [BACKEND + "services/leaf.py"], tests, _sources(), ROOTS, keep_guards=keep_guards
+    )
+    assert (paths is None) is full
+    assert ("cap 1" in reason) is full

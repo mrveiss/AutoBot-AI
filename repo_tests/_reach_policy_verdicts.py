@@ -25,6 +25,13 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "whole class, so there is no larger file class to take a share of, and every PR adds Python files, "
         "which an exact floor would fail.",
     ),
+    "sqlite-pragmas-one-home-23400": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked non-test .py file (#23400), swept for a SQLite connect with neither the canonical pragmas "
+        "nor a recorded reason; that is the whole class, so there is no larger file class to take a share of, and "
+        "every PR adds Python files, which an exact floor would fail.",
+    ),
     "decode-redis-value-one-home": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

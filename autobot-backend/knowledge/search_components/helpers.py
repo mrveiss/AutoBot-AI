@@ -54,7 +54,7 @@ def score_fact_by_terms(decoded: Dict[str, str], query_terms: Set[str]) -> float
 
 def build_search_result(decoded: Dict[str, str], key: bytes, score: float) -> Dict[str, Any]:
     """Build search result dict from decoded fact (Issue #315)."""
-    fact_id = key.decode("utf-8").replace("fact:", "") if isinstance(key, bytes) else key.replace("fact:", "")
+    fact_id = decode_redis_value(key).replace("fact:", "")
     metadata = _parse_metadata(decoded.get("metadata", "{}"))
 
     return {

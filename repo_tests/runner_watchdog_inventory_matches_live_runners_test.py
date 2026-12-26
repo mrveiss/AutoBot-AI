@@ -83,14 +83,14 @@ def test_a_quoted_name_and_a_name_after_another_key_read_the_same_as_plain_yaml(
     """The same value written three ways is one runner: quoted, after `service`, and with a trailing comment."""
     mixed = tmp_path / "mixed.yaml"
     mixed.write_text(
-        'runners:\n  - name: "kali-1"\n    service: a.service\n  - service: b.service\n    name: kali-2\n'
-        "  - name: 'kali-3'  # a comment\n",
+        'runners:\n  - name: "pool-1"\n    service: a.service\n  - service: b.service\n    name: pool-2\n'
+        "  - name: 'pool-3'  # a comment\n",
         encoding="utf-8",
     )
-    live = ["kali-1", "kali-2", "kali-3"]
+    live = ["pool-1", "pool-2", "pool-3"]
     assert _run(tmp_path, live, inventory=mixed).returncode == 0
-    contrast = _run(tmp_path, [*live, "kali-4"], inventory=mixed)
-    assert contrast.returncode != 0 and "missing from the inventory: kali-4" in contrast.stderr
+    contrast = _run(tmp_path, [*live, "pool-4"], inventory=mixed)
+    assert contrast.returncode != 0 and "missing from the inventory: pool-4" in contrast.stderr
 
 
 def test_an_unreadable_inventory_fails_rather_than_passing(tmp_path: Path) -> None:

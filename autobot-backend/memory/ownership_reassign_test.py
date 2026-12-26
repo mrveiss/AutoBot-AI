@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from tests.fixtures.paged_collection import PagedCollection
 
 # ---------------------------------------------------------------------------
@@ -149,8 +150,7 @@ class TestReassignWorkingMemory:
         redis.scan = AsyncMock(return_value=(0, [k.encode() for k in keys]))
 
         async def _get(key):
-            key_str = key if isinstance(key, str) else key.decode()
-            val = payloads.get(key_str)
+            val = payloads.get(decode_redis_value(key))
             return json.dumps(val).encode() if val is not None else None
 
         redis.get = AsyncMock(side_effect=_get)
@@ -234,8 +234,7 @@ class TestReassignWorkingMemory:
         redis.scan = AsyncMock(return_value=(0, [k.encode() for k in [key_a, key_b]]))
 
         async def _get(k):
-            key_str = k if isinstance(k, str) else k.decode()
-            val = payloads.get(key_str)
+            val = payloads.get(decode_redis_value(k))
             return json.dumps(val).encode() if val is not None else None
 
         redis.get = AsyncMock(side_effect=_get)
@@ -270,7 +269,7 @@ class TestReassignGraphEntities:
         json_client = AsyncMock()
 
         async def _json_get(key):
-            return entities.get(key if isinstance(key, str) else key.decode())
+            return entities.get(decode_redis_value(key))
 
         json_client.get = AsyncMock(side_effect=_json_get)
         json_client.set = AsyncMock()

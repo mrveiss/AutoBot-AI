@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, utc_timestamp
 
 logger = get_logger(__name__)
@@ -75,10 +76,10 @@ class SavedReportsService(AsyncRedisClientMixin):
 
         reports = []
         for rid in sorted(report_ids):
-            rid_str = rid if isinstance(rid, str) else rid.decode()
+            rid_str = decode_redis_value(rid)
             data = await redis.get(f"{_REPORT_KEY_PREFIX}{rid_str}")
             if data:
-                raw = data if isinstance(data, str) else data.decode()
+                raw = decode_redis_value(data)
                 reports.append(json.loads(raw))
         return reports
 
@@ -88,7 +89,7 @@ class SavedReportsService(AsyncRedisClientMixin):
         data = await redis.get(f"{_REPORT_KEY_PREFIX}{report_id}")
         if data is None:
             return None
-        raw = data if isinstance(data, str) else data.decode()
+        raw = decode_redis_value(data)
         return json.loads(raw)
 
     async def update_report(

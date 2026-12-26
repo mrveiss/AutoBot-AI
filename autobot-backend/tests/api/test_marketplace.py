@@ -47,6 +47,7 @@ from api.schemas_workflows import (
     MarketplaceCatalogResponse,
     MarketplaceEntry,
 )
+from autobot_shared.redis_utils import decode_redis_value
 from tests.fixtures import make_async_redis
 
 # Derived from CatalogCategory / CatalogSort enums (#6534) — replaces the
@@ -142,13 +143,12 @@ def _make_redis(
 
     # smembers returns the right set depending on which key is requested
     async def _smembers(key):
-        key_str = key.decode() if isinstance(key, bytes) else key
-        src = key_str.removeprefix(_INSTALLED_KEY_PREFIX)
+        src = decode_redis_value(key).removeprefix(_INSTALLED_KEY_PREFIX)
         return {m.encode() for m in by_source.get(src, set())}
 
     # Also handle legacy key lookup in migration
     async def _smembers_with_legacy(key):
-        key_str = key.decode() if isinstance(key, bytes) else key
+        key_str = decode_redis_value(key)
         if key_str == _LEGACY_INSTALLED_KEY:
             return set()  # no legacy data by default
         return await _smembers(key)
@@ -665,7 +665,7 @@ class TestUninstallPlugin:
         builtin_key = _installed_key(BUILTIN_SOURCE_ID).encode()
 
         async def _smembers(key):
-            key_str = key.decode() if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if key_str == _LEGACY_INSTALLED_KEY:
                 return set()
             return {b"hello-plugin"}

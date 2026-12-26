@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import jwt_token
 from llc.services.portability import PortabilityService, _scrub_adapter_config
 
 
@@ -39,7 +40,7 @@ def test_secret_looking_names_are_still_placeholders(name: str) -> None:
     assert _scrub_adapter_config({name: "value"}, {})[name].startswith("{{")
 
 
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijkl"  # pragma: allowlist secret
+_JWT = jwt_token()
 
 
 def test_a_quantity_name_holding_a_non_number_is_still_a_placeholder() -> None:

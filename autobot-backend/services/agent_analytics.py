@@ -26,6 +26,7 @@ from typing import Any, AsyncGenerator, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import TaskStatus
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
@@ -209,7 +210,7 @@ class AgentAnalytics(AsyncRedisClientMixin):
                 logger.warning("Task not found for completion: %s", task_id)
                 return None
 
-            task_str = task_data if isinstance(task_data, str) else task_data.decode("utf-8")
+            task_str = decode_redis_value(task_data)
             record = AgentTaskRecord.from_dict(json.loads(task_str))
 
             # Update completion info
@@ -310,11 +311,7 @@ class AgentAnalytics(AsyncRedisClientMixin):
                 return None
 
             # Convert bytes to string if needed
-            metrics_data = {}
-            for k, v in data.items():
-                key = k if isinstance(k, str) else k.decode("utf-8")
-                val = v if isinstance(v, str) else v.decode("utf-8")
-                metrics_data[key] = val
+            metrics_data = {decode_redis_value(k): decode_redis_value(v) for k, v in data.items()}
 
             total_tasks = int(metrics_data.get("total_tasks", 0))
             completed_tasks = int(metrics_data.get("completed_tasks", 0))
@@ -357,11 +354,7 @@ class AgentAnalytics(AsyncRedisClientMixin):
         Decodes a raw Redis hash, computes derived rates, and constructs an
         AgentMetrics instance for the given agent_id.
         """
-        metrics_data: Dict[str, str] = {}
-        for k, v in data.items():
-            dict_key = k if isinstance(k, str) else k.decode("utf-8")
-            val = v if isinstance(v, str) else v.decode("utf-8")
-            metrics_data[dict_key] = val
+        metrics_data: Dict[str, str] = {decode_redis_value(k): decode_redis_value(v) for k, v in data.items()}
         total_tasks = int(metrics_data.get("total_tasks", 0))
         completed_tasks = int(metrics_data.get("completed_tasks", 0))
         failed_tasks = int(metrics_data.get("failed_tasks", 0))
@@ -409,7 +402,7 @@ class AgentAnalytics(AsyncRedisClientMixin):
             for key, data in zip(keys, results):
                 if not data:
                     continue
-                key_str = key if isinstance(key, str) else key.decode("utf-8")
+                key_str = decode_redis_value(key)
                 agent_id = key_str.split(":")[-1]
                 metrics_list.append(self._build_agent_metrics_from_data(agent_id, data))
             metrics_list.sort(key=lambda x: x.total_tasks, reverse=True)

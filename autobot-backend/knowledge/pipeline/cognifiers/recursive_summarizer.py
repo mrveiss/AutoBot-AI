@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import AgentThresholds
 from knowledge.pipeline.base import BaseCognifier, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     build_entity_map,
@@ -127,7 +128,7 @@ class RecursiveSummarizer(BaseCognifier):
         self.max_refinement_depth = max_refinement_depth
         self.rlm_config = rlm_config or RLMConfig(
             max_reflections=max_refinement_depth,
-            quality_threshold=0.7,
+            quality_threshold=AgentThresholds.QUALITY_THRESHOLD,
         )
         self.llm = get_llm_service()
         self.evaluator = ResponseQualityEvaluator(config=self.rlm_config)

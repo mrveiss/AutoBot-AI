@@ -30,7 +30,8 @@ from pathlib import Path
 
 from testkit.module_stubs import StubSet  # noqa: E402
 
-#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out.
+#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out,
+#: except ``_slm_stub_lifetime`` and ``_slm_conftest_stubs``, which ``_load_sibling`` registers outside it.
 _STUBS = StubSet()
 
 
@@ -57,13 +58,14 @@ def _load_sibling(name: str, path: Path):
     return mod
 
 
-#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
-#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+#: The stubs ``testkit/slm_conftest_stubs.py`` installs go in through ``_LIFETIME.install`` (apart from the direct
+#: writes its docstring names) so the manager can take them back out (#16069). This file's own writes are the ones
+#: the comment above ``_STUBS`` describes. Loaded by path: this directory is not on ``sys.path`` at configure time.
 _lt_mod = _load_sibling("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
 _LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
 #: The stub machinery (the ``_stub`` helper and every stub list) lives in ``testkit/slm_conftest_stubs.py`` (#23141,
-#: split out for the 600-line cap); loaded the same way, and every stub still goes through ``_LIFETIME``.
+#: split out for the 600-line cap); loaded the same way, and is handed ``_LIFETIME`` (see the comment above it).
 _stubs_mod = _load_sibling("_slm_conftest_stubs", _SLM_ROOT / "testkit" / "slm_conftest_stubs.py")
 _stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM_ROOT)
 
@@ -115,10 +117,9 @@ _stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM
 # outgrown "eight" twice already (#15462), and a stale number reads as a rule.
 import importlib.util as _importlib_util  # noqa: E402
 
-# #16281: the SLM's top-level status vocabulary (#15495), loaded by path. On
-# pytest.ini's pythonpath `autobot_shared/` itself is a root, so a bare
-# `import status_enums` finds autobot_shared/status_enums.py -- a different
-# module with no NodeStatus. Production resolves the SLM's own; so does the suite.
+# #16281: the SLM's top-level status vocabulary (#15495), loaded by path: the SLM
+# directory is not on pytest.ini's pythonpath, so a bare `import status_enums` would
+# not reach it. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
 for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
@@ -162,6 +163,8 @@ _REAL_SERVICE_MODULES = (
     # #16712: reconciler.py imports this at module scope; its co-located test
     # drives the real read/write/clear logic, not MagicMocks.
     "service_remediation_tracker",
+    "node_reachability",  # #23943: reconciler.py awaits its ping_all
+    "remediation_pass",  # #14383: reconciler.py awaits its helpers; it imports the tracker above, so it loads after it
     # #15495: the pure hardware-capability -> LLM tier-set mapping and the
     # node capability-profile store, both added with co-located tests that
     # import them directly. Without a real load they resolve to MagicMocks

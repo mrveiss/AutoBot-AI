@@ -9,13 +9,13 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 import voice_processing.providers.cloud.google_provider as gmod
 from autobot_shared.logging_once import reset_log_once
-from voice_processing.providers import ProviderFailed, ProviderUnavailable
+from voice_processing.providers import ProviderFailed, ProviderUnavailable, selection
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
@@ -62,8 +62,10 @@ def test_the_google_provider_is_configured_for_a_service_account_object(speech_v
 
 @pytest.mark.asyncio
 async def test_a_rejected_credential_is_a_provider_failure_that_never_quotes_the_value(
-    speech_vault, google_lib, audio, caplog
+    speech_vault, google_lib, audio, caplog, monkeypatch
 ):
+    monkeypatch.setattr(selection, "_stored", lambda: "google")
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
     speech_vault(_NAME, _SA_JSON)
     with (
         patch.object(gmod, "_google_speech"),
@@ -75,6 +77,7 @@ async def test_a_rejected_credential_is_a_provider_failure_that_never_quotes_the
         pytest.raises(ProviderFailed) as caught,
     ):
         await GoogleSpeechProvider().transcribe(audio, "en")
+    assert "service-account credential rejected (ValueError)" in str(caught.value)
     assert "secret-marker" not in str(caught.value) and "secret-marker" not in caplog.text
 
 

@@ -74,9 +74,9 @@ class KnowledgeExtractionAgent(StandardizedAgent):
         self.llm_interface = llm_interface or get_llm_service()
 
         # Configuration
-        self.max_facts_per_chunk = config_manager.get("knowledge_extraction.max_facts_per_chunk", 20)
-        self.confidence_threshold = config_manager.get("knowledge_extraction.confidence_threshold", 0.6)
-        self.enable_entity_extraction = config_manager.get("knowledge_extraction.enable_entity_extraction", True)
+        self.max_facts_per_chunk = config_manager.get_nested("knowledge_extraction.max_facts_per_chunk", 20)
+        self.confidence_threshold = config_manager.get_nested("knowledge_extraction.confidence_threshold", 0.6)
+        self.enable_entity_extraction = config_manager.get_nested("knowledge_extraction.enable_entity_extraction", True)
         self.temporal_keywords = self._load_temporal_keywords()
 
         # Register action handlers for StandardizedAgent routing

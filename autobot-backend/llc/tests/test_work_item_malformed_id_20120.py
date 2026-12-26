@@ -52,6 +52,7 @@ def _client() -> httpx.AsyncClient:
         ("DELETE", f"/api/llc/work-items/{BAD}", None),
         ("POST", f"/api/llc/work-items/{BAD}/claim", {}),
         ("GET", f"/api/llc/work-items/{BAD}/comments", None),
+        ("POST", f"/api/llc/work-items/{BAD}/comments", {"company_id": str(COMPANY), "body": "x"}),
         ("POST", f"/api/llc/work-items/{BAD}/relations", {"target_id": str(OTHER), "relation_type": "blocks"}),
         ("DELETE", f"/api/llc/work-items/{BAD}/relations/{OTHER}", None),
         ("POST", f"/api/llc/companies/{COMPANY}/labels/work-items/{BAD}/labels", {"label_ids": []}),

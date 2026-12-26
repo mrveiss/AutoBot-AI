@@ -30,6 +30,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import block_nodes, comprehension_target_ids
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
@@ -89,45 +90,11 @@ def _owned_names() -> set[str]:
 _TRY_NODES = tuple(n for n in (ast.Try, getattr(ast, "TryStar", None)) if n is not None)
 
 
-_NESTED_SCOPES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-
-
-def _enclosing_parts(scope: ast.AST) -> list[ast.AST]:
-    """The parts of a lambda, def or class the ENCLOSING scope evaluates: decorators, defaults, annotations, bases.
-
-    PEP 695 ``type_params`` are left out: their bounds and defaults run in an annotation scope, where a walrus is a
-    SyntaxError, so they cannot bind here.
-    """
-    parts: list[ast.AST] = list(getattr(scope, "decorator_list", []))
-    if isinstance(scope, ast.ClassDef):
-        return parts + scope.bases + [k.value for k in scope.keywords]
-    args = scope.args
-    parts += args.defaults + [d for d in args.kw_defaults if d is not None]
-    if not isinstance(scope, ast.Lambda):
-        every = args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
-        parts += [a.annotation for a in every if a.annotation] + ([scope.returns] if scope.returns else [])
-    return parts
-
-
-def _children(node: ast.AST) -> list[ast.AST]:
-    """A node's children in ITS scope: a nested scope contributes only its enclosing-scope parts."""
-    if isinstance(node, _NESTED_SCOPES):
-        return _enclosing_parts(node)
-    return list(ast.iter_child_nodes(node))
-
-
 def _walrus_names(tree: ast.AST) -> set[str]:
     """Names bound by ``:=`` in *tree*'s scope (PEP 572): a comprehension walrus leaks out, and so does one in a
     lambda/def default, decorator, annotation or class base, which the enclosing scope evaluates."""
-    names: set[str] = set()
-    stack = [tree]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
-            names.add(node.target.id)
-        stack.extend(_children(node))
-    return names
+    walruses = (node for node in block_nodes([tree]) if isinstance(node, ast.NamedExpr))
+    return {node.target.id for node in walruses if isinstance(node.target, ast.Name)}
 
 
 def _stored_names(tree: ast.AST) -> set[str]:
@@ -136,18 +103,13 @@ def _stored_names(tree: ast.AST) -> set[str]:
     Lambda, def, class and comprehension bodies are separate scopes, so their targets are not bindings here;
     only a walrus leaks out of them, from a comprehension or from a nested scope's enclosing parts.
     """
-    names: set[str] = set()
-    stack = [tree]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            names.add(node.id)
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, _COMPREHENSIONS + _NESTED_SCOPES):
-                names |= _walrus_names(child)
-            else:
-                stack.append(child)
-    return names
+    nodes = list(block_nodes([tree]))
+    local = comprehension_target_ids(nodes)
+    return {
+        node.id
+        for node in nodes
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in local
+    }
 
 
 def _rebound_names(node: ast.stmt) -> set[str]:

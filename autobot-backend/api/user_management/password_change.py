@@ -16,7 +16,7 @@ rather than growing that file past it.
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 
 from api.schemas_agent import PasswordChangedResponse
 from api.user_management.dependencies import (
@@ -27,11 +27,8 @@ from api.user_management.dependencies import (
     user_management_route_marker,
 )
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.user_service_errors import InvalidCredentialsError, UserNotFoundError
-from user_management.middleware.rate_limit import (
-    RateLimitExceeded,
-    TargetedPasswordChangeRateLimiter,
-)
+from user_management.middleware.rate_limit import TargetedPasswordChangeRateLimiter
+from user_management.password_change import apply_password_change
 from user_management.schemas import PasswordChange
 from user_management.services import TenantContext, UserService
 
@@ -91,49 +88,14 @@ async def change_password(
 ):
     """Change a password: self-service with the current one, or an actual
     platform admin resetting another user's without it (#15743)."""
-    rate_limiter = TargetedPasswordChangeRateLimiter()
-
-    # Check rate limit before attempting password change.
-    # The limiter's message carries the caller-facing retry window ("Too many
-    # attempts. Try again in N minutes.") and discloses nothing sensitive, so
-    # it is returned verbatim — the previous "Internal server error" detail
-    # contradicted the 429 status and stripped the retry guidance.
-    try:
-        await rate_limiter.check_rate_limit(user_id, actor_id=context.user_id)
-    except RateLimitExceeded as exc:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(exc),
-        ) from exc
-
-    try:
-        # Extract current token to preserve this session
-        current_token = current_user.get("token")
-
-        await user_service.change_password(
-            user_id=user_id,
-            current_password=password_data.current_password,
-            new_password=password_data.new_password,
-            require_current=require_current,
-            current_token=current_token,
-        )
-
-        # Record successful attempt (clears rate limit counters)
-        await rate_limiter.record_attempt(user_id, success=True, actor_id=context.user_id)
-
-        return PasswordChangedResponse(
-            message="Password changed successfully",
-        )
-
-    except UserNotFoundError:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User {user_id} not found",
-        )
-    except InvalidCredentialsError:
-        # Record failed attempt
-        await rate_limiter.record_attempt(user_id, success=False, actor_id=context.user_id)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Current password is incorrect",
-        )
+    await apply_password_change(
+        user_service,
+        TargetedPasswordChangeRateLimiter(),
+        user_id=user_id,
+        actor_id=context.user_id,
+        current_password=password_data.current_password,
+        new_password=password_data.new_password,
+        require_current=require_current,
+        current_token=current_user.get("token"),  # this session is preserved in the session store
+    )
+    return PasswordChangedResponse(message="Password changed successfully")

@@ -412,4 +412,10 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "NOT_PATHS",
         "Collection get call sites (file:line), not files; no file enumeration counts them (#23426).",
     ),
+    "full-suite-trigger-paths-23643": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Tracked files matching the full-suite globs, against all tracked files; the rest of the tree grows "
+        "at its own rate, so a share would sink with nothing wrong (#23643).",
+    ),
 }

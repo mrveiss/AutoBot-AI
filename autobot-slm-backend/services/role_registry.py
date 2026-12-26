@@ -16,13 +16,13 @@ from typing import Dict, List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.fleet_constants import FLEET_AGENT_DIR, FLEET_INSTALL_ROOT
+from autobot_shared.fleet_constants import FLEET_AGENT_DIR
 from autobot_shared.ssot_config import config
 from models.database import Role, SyncType
-from services.deploy_artifacts import staged_frontend_publish
+from services.deploy_artifacts import NODE_BASE_DIR, staged_frontend_publish
 from services.role_manifest_shape import default_roles_for
 
-_BASE_DIR = os.environ.get("AUTOBOT_BASE_DIR", FLEET_INSTALL_ROOT)
+_BASE_DIR = NODE_BASE_DIR
 _SLM_AGENT_DIR = os.environ.get("SLM_AGENT_DIR", FLEET_AGENT_DIR)
 
 

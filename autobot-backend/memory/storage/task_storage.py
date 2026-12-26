@@ -75,7 +75,7 @@ class TaskStorage:
 
     def _get_connection(self):
         """Get database connection context manager"""
-        return aiosqlite.connect(self.db_path)
+        return aiosqlite.connect(self.db_path)  # sqlite-defaults: file-only backup would miss a WAL
 
     async def initialize(self):
         """Initialize task execution history table"""

@@ -32,6 +32,7 @@ still defeats a pattern -- narrower than before, not closed.
 """
 
 import unicodedata
+from collections import Counter
 
 # Format characters (category Cf) that are ordinary spelling in the shipped
 # locales or in emoji. Removed for matching like every Cf, but never flagged and
@@ -67,18 +68,30 @@ _CONFUSABLES = str.maketrans(
 )  # fmt: skip
 
 
+# Distinct invisible characters named in one finding.
+_MAX_LISTED = 10
+
+
 def is_suspicious_invisible(ch: str) -> bool:
     """A format character with no legitimate use in the shipped locales or emoji."""
     return unicodedata.category(ch) == "Cf" and ch not in LOCALE_FORMAT_CHARS
 
 
 def find_suspicious_invisible(text: str) -> list[str]:
-    """``"<Name> (U+XXXX)"`` for each suspicious invisible character in *text*."""
-    return [
+    """``"<Name> (U+XXXX) x<count>"`` for each suspicious invisible character in *text*.
+
+    One entry per character however often it occurs, and at most :data:`_MAX_LISTED` of them: the result
+    is logged and published (#23706).
+    """
+    counts = Counter(ch for ch in text if is_suspicious_invisible(ch))
+    listed = [
         f"{unicodedata.name(ch, 'unnamed format character').title()} (U+{ord(ch):04X})"
-        for ch in text
-        if is_suspicious_invisible(ch)
+        + (f" x{count}" if count > 1 else "")
+        for ch, count in list(counts.items())[:_MAX_LISTED]
     ]
+    if len(counts) > _MAX_LISTED:
+        listed.append(f"and {len(counts) - _MAX_LISTED} more")
+    return listed
 
 
 def strip_suspicious_invisible(text: str) -> str:

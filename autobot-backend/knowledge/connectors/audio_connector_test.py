@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from autobot_shared.datetime_utils import datetime_now
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
 
 # ---------------------------------------------------------------------------
 # Ensure the autobot-backend package root is on sys.path
@@ -31,14 +32,15 @@ if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
 from knowledge.connectors.audio_connector import (
-    _PINNED_WHISPER_SIZE,
     AudioConnector,
+    SpeechModelUnavailableError,
     _is_youtube_url,
     _source_id_for,
     _validate_local_path,
 )
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.pipeline.config import get_audio_pipeline_config
+from media.audio.chunked_transcription import PieceTranscript
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -52,8 +54,7 @@ def _make_config(sources=None, **extra):
         name="test_audio",
         config={
             "sources": sources or [],
-            # The pinned size: any other selection skips the pipeline and runs CPU Whisper with it.
-            "whisper_model": _PINNED_WHISPER_SIZE,
+            "whisper_model": SPEECH_TO_TEXT_SIZE,
             "language": "en",
             **extra,
         },
@@ -209,46 +210,35 @@ async def test_fetch_content_uses_the_canonical_pipeline():
         connector = AudioConnector(_make_config(sources=[tmp_path]))
         source_id = _source_id_for(tmp_path)
 
-        pipeline = AsyncMock(return_value="pipeline transcript text")
+        pipeline = AsyncMock(return_value=PieceTranscript("pipeline transcript text", ((750.0, 780.0),)))
         with patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline):
             result = await connector.fetch_content(source_id)
 
-        pipeline.assert_awaited_once_with(audio_path=tmp_path, language="en", timeout=connector._npu_timeout)
+        pipeline.assert_awaited_once_with(tmp_path, "en", connector._npu_timeout)
         assert result is not None
         assert result.content == "pipeline transcript text"
+        assert result.metadata["no_speech"] == "12:30-13:00"
         assert result.metadata["type"] == "audio_transcript"
     finally:
         os.unlink(tmp_path)
 
 
 # ---------------------------------------------------------------------------
-# AudioConnector.fetch_content — CPU fallback
+# AudioConnector.fetch_content — no transcript, no document
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_fetch_content_falls_back_to_cpu_whisper():
+async def test_fetch_content_raises_when_the_pipeline_cannot_transcribe():
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         tmp_path = tmp.name
 
     try:
         connector = AudioConnector(_make_config(sources=[tmp_path]))
-        source_id = _source_id_for(tmp_path)
-
-        pipeline = AsyncMock(return_value=None)  # pipeline unavailable
-        with (
-            patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline),
-            patch(
-                "knowledge.connectors.audio_connector._transcribe_with_whisper_cpu",
-                return_value="CPU fallback transcript",
-            ) as cpu,
-        ):
-            result = await connector.fetch_content(source_id)
-
-        pipeline.assert_awaited_once_with(audio_path=tmp_path, language="en", timeout=connector._npu_timeout)
-        cpu.assert_called_once_with(audio_path=tmp_path, model_name=_PINNED_WHISPER_SIZE, language="en")
-        assert result is not None
-        assert result.content == "CPU fallback transcript"
+        pipeline = AsyncMock(side_effect=SpeechModelUnavailableError("model missing"))
+        with patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline):
+            with pytest.raises(SpeechModelUnavailableError):
+                await connector.fetch_content(_source_id_for(tmp_path))
     finally:
         os.unlink(tmp_path)
 

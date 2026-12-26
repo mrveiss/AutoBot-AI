@@ -22,8 +22,8 @@ from models.database import SlmAgent
 
 logger = logging.getLogger(__name__)
 
-# Default Ollama endpoint used for all seeded agents — resolved from SSOT (AUTOBOT_OLLAMA_ENDPOINT)
-_DEFAULT_OLLAMA_ENDPOINT = _ssot_config.llm.ollama_endpoint
+# Default Ollama endpoint used for all seeded agents — the SSOT Ollama URL (#18357)
+_DEFAULT_OLLAMA_ENDPOINT = _ssot_config.ollama_url
 
 # All 29 AutoBot agents — mirrors DEFAULT_AGENT_CONFIGS exactly.
 # model/provider/endpoint can be overridden via /agent-config in the SLM UI.
@@ -59,8 +59,8 @@ async def seed_default_agents(db: AsyncSession) -> int:
             llm_provider="ollama",
             llm_endpoint=_DEFAULT_OLLAMA_ENDPOINT,
             llm_model=cfg["llm_model"],
-            llm_timeout=30,
-            llm_temperature=0.7,
+            llm_timeout=_ssot_config.llm_timeout,
+            llm_temperature=_ssot_config.llm_temperature,
             llm_max_tokens=None,
             is_default=cfg["is_default"],
             is_active=cfg["is_active"],

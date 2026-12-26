@@ -30,6 +30,7 @@ from typing import Dict, List, Optional, Tuple
 from autobot_shared.env_file import parse_env_text
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 
 logger = get_logger(__name__)
 
@@ -100,7 +101,7 @@ async def _spawn_pricing_refresh(python_bin: Path, deployed_dir: str, env: Dict[
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=_PRICING_POST_SYNC_TIMEOUT_S)
+    stdout, stderr = await communicate_or_kill(proc, timeout=_PRICING_POST_SYNC_TIMEOUT_S)
     return (
         proc.returncode,
         stdout.decode(errors="replace") if stdout else "",

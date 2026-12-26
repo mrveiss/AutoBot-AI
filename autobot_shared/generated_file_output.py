@@ -28,7 +28,7 @@ _NEW_FILE_MODE = 0o644
 _held_locks = threading.local()
 
 
-def write_atomically(file_path: Path, content: str) -> None:
+def write_atomically(file_path: Path, content: str, *, keep_owner: bool = False) -> None:
     """Replace ``file_path``'s contents with ``content`` via temp-then-rename.
 
     A write that fails or is interrupted partway through would otherwise
@@ -37,14 +37,19 @@ def write_atomically(file_path: Path, content: str) -> None:
     replaced once the new content is fully written -- the rename is atomic on
     the same filesystem, and a crash before it leaves any pre-existing file
     untouched. An existing file keeps its mode; a new one gets 0o644.
+    *keep_owner* also keeps an existing file's owner and group. They are set before the rename, so a
+    process that may not set them fails with the original still in place (#21570).
     """
-    original_mode = file_path.stat().st_mode if file_path.exists() else _NEW_FILE_MODE
+    original = file_path.stat() if file_path.exists() else None
+    original_mode = original.st_mode if original else _NEW_FILE_MODE
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
             tmp_file.write(content)
             tmp_file.flush()
             os.fsync(tmp_file.fileno())  # durable before the rename makes it the live file (#18482)
+        if keep_owner and original:
+            os.chown(tmp_name, original.st_uid, original.st_gid)
         os.chmod(tmp_name, original_mode)
         os.replace(tmp_name, file_path)
     except BaseException:

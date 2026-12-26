@@ -37,6 +37,9 @@ _SERVED = ["ok", "open", "unverified", "pending"]
 class _Store(SearchMixin):
     """A SearchMixin host whose vector store returns every fact, ignoring ``where``."""
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self, fallback_hits=()) -> None:
         super().__init__()
         self.vector_store = MagicMock()

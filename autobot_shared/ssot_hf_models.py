@@ -16,6 +16,14 @@ from __future__ import annotations
 
 #: Speech-to-text, loaded by ``autobot-backend/media/audio/pipeline.py``.
 SPEECH_TO_TEXT_MODEL = "openai/whisper-base"
+
+#: Models recorded-file transcription may be configured to use instead (#23664), each pinned in
+#: ``pinned_model_registry``, with the free memory in MB asked of the host before loading it. The
+#: figures are estimates, not measurements; AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB overrides.
+RECORDED_SPEECH_MODELS: dict[str, int] = {
+    "openai/whisper-small": 2500,
+    "openai/whisper-large-v3-turbo": 7000,
+}
 #: The Whisper size that model is (``openai/whisper-base`` -> ``base``): the default size every caller offers (#18477).
 SPEECH_TO_TEXT_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
 #: Every model name openai-whisper's ``load_model`` resolves by name (``whisper.available_models()``). A configured

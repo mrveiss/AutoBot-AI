@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, wait_or_kill
 from models.database import Node, NodeCodeSource, NodeRole, Role, RoleStatus
 from services.database import db_service
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes
@@ -191,7 +191,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+            stdout, _ = await communicate_or_kill(proc, timeout=120)
 
             if proc.returncode != 0:
                 output = stdout.decode("utf-8", errors="replace")
@@ -339,7 +339,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
+            stdout, stderr = await communicate_or_kill(proc, timeout=15)
 
             if proc.returncode != 0:
                 logger.warning(
@@ -396,7 +396,7 @@ class SyncOrchestrator:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=POST_SYNC_TIMEOUT_S)
+            stdout, _ = await communicate_or_kill(proc, timeout=POST_SYNC_TIMEOUT_S)
             if proc.returncode != 0:
                 output = stdout.decode("utf-8", errors="replace")
                 logger.error("Pull failed: %s", output[:500])
@@ -429,7 +429,7 @@ class SyncOrchestrator:
         try:
             await self._return_to_branch(repo_path, branch)
             proc = await start_git("-C", repo_path, "pull", "origin", branch, stderr=asyncio.subprocess.STDOUT)
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+            stdout, _ = await communicate_or_kill(proc, timeout=120, process_group=True, terminate_first=True)
             output = stdout.decode("utf-8", errors="replace")
             if proc.returncode != 0:
                 logger.error("git pull failed in %s: %s", repo_path, output[:300])
@@ -447,13 +447,11 @@ class SyncOrchestrator:
         head = await start_git(
             "-C",
             repo_path,
-            "symbolic-ref",
-            "-q",
-            "HEAD",
+            *("symbolic-ref", "-q", "HEAD"),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        if await asyncio.wait_for(head.wait(), timeout=10) == 0:
+        if await wait_or_kill(head, timeout=10) == 0:
             return
         logger.info("code_source HEAD is detached; checking out %s before the pull (#20214)", branch)
         # its own session, so a hung checkout hook that holds the pipe dies with git on a timeout (no orphan)
@@ -470,7 +468,7 @@ class SyncOrchestrator:
         """Get git HEAD commit from a local repo without SSH. Helper for #1194."""
         try:
             proc = await start_git("-C", repo_path, "rev-parse", "HEAD")
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+            stdout, _ = await communicate_or_kill(proc, timeout=10)
             commit = stdout.decode("utf-8", errors="replace").strip()
             if len(commit) == 40 and commit.isalnum():
                 return commit

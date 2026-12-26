@@ -279,6 +279,8 @@
 - name: "Verify and mark node synced"
   hosts: localhost
   gather_facts: false
+  vars_files:
+    - vars/backend-env.yml  # backend_port: the port the updater renders the unit with (#23807)
   vars:
     slm_admin_url: "{{ lookup('env', 'AUTOBOT_SLM_URL') | default('https://' ~ (slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1'))) ~ '/slm', true) }}"
 
@@ -289,19 +291,23 @@
 
     # Post-restart smoke test (#3687): only runs when autobot-backend was
     # among the deployed roles to avoid false failures on frontend-only updates.
+    # Both checks run ON the node: the backend role binds uvicorn to the node's loopback (#957), which the
+    # controller cannot reach (#23807).
     - name: "Backend | Wait for backend to accept connections (#3687)"
       ansible.builtin.wait_for:
-        host: "{{ hostvars[node_id]['ansible_host'] | default('127.0.0.1') }}"
-        port: 8001
+        host: 127.0.0.1
+        port: "{{ backend_port }}"
         timeout: 60
+      delegate_to: "{{ node_id }}"
       when: "'autobot-backend' in (hostvars['localhost']['resolved_role_names'] | default([]))"
 
     - name: "Backend | Verify /api/health returns 200 (#3687)"
       ansible.builtin.uri:
-        url: "http://{{ hostvars[node_id]['ansible_host'] | default('127.0.0.1') }}:8001/api/health"
+        url: "http://127.0.0.1:{{ backend_port }}/api/health"
         status_code: 200
       retries: 3
       delay: 5
+      delegate_to: "{{ node_id }}"
       when: "'autobot-backend' in (hostvars['localhost']['resolved_role_names'] | default([]))"
 
     - name: "Mark node as UP_TO_DATE in SLM DB"

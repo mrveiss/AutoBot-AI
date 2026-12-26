@@ -22,6 +22,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from events.bus import get_event_bus
 from services.npu_pipeline.plan_cache import _KEY_PREFIX, RedisShardPlanCache
 
@@ -119,7 +120,7 @@ class PlanInvalidationHandler:
     @staticmethod
     def _plan_involves_worker(redis_key: bytes | str, worker_id: str) -> bool:
         """Return True when the key's plan_id contains *worker_id*."""
-        key_str = redis_key.decode() if isinstance(redis_key, bytes) else redis_key
+        key_str = decode_redis_value(redis_key)
         # plan_id = everything after the prefix; worker IDs are comma-separated
         plan_id = key_str[len(_KEY_PREFIX) :]
         return worker_id in plan_id

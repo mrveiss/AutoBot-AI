@@ -17,7 +17,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.logging_once import log_once
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.status_enums import LLMProvider
 
 # stdlib logger on purpose: ssot_config imports this module while it is half-loaded, and
@@ -29,7 +29,7 @@ DEFAULT_LLM_PROVIDER = LLMProvider.OLLAMA.value
 
 
 class ChatGraphSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     # Ollama keep_alive sent with chat-model requests (#22809); unset = the server default.
     llm_keep_alive: str | None = Field(default=None, alias="AUTOBOT_LLM_KEEP_ALIVE")

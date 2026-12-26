@@ -33,6 +33,7 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.semantic_query_cache import delete_chroma_entry
 from utils.async_initializable import AsyncInitializable
 
@@ -292,7 +293,7 @@ class TopicRetrievalCache(AsyncInitializable):
             raw = await client.get(key)
             if raw is None:
                 return None
-            data = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            data = json.loads(decode_redis_value(raw))
             return [
                 CachedChunk(
                     content=c["content"],

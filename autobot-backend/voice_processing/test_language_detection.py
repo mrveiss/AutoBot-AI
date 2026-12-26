@@ -201,7 +201,6 @@ class TestRouting:
         import voice_processing.providers as providers_pkg
         import voice_processing.providers.registry_init as registry_init
         from voice_processing.providers import SpeechProviderRegistry, selection
-        from voice_processing.providers.generic_provider import GenericProvider
         from voice_processing.providers.lv.late_provider import LateProvider
         from voice_processing.providers.whisper_provider import WhisperProvider
 
@@ -210,8 +209,8 @@ class TestRouting:
         monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
         registry_init.initialize_providers()
         kinds = [type(provider) for provider in fresh.get_all_providers("lv")]
-        assert kinds[0] is LateProvider and kinds.index(LateProvider) < kinds.index(GenericProvider)
-        assert WhisperProvider not in kinds  # Whisper is not registered for Latvian; routing lv never reaches it
+        # Tilde and Generic are external and nobody chose them (#18233); Whisper is the local fallback.
+        assert kinds == [LateProvider, WhisperProvider]
         assert [type(provider) for provider in fresh.get_all_providers(AUTO_LANGUAGE)] == [WhisperProvider]
 
     def test_initializing_twice_registers_each_provider_once(self, monkeypatch):

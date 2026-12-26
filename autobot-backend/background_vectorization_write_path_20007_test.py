@@ -32,6 +32,15 @@ async def test_a_fact_is_written_and_marked_complete_with_no_vector_index():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("content", "tokens"), [("", 0), ("Yes", 1), ("\u6f22" * 40, 10)])
+async def test_a_vectorized_fact_reports_the_shared_token_estimate(content, tokens):
+    result = await BackgroundVectorizer()._vectorize_single_fact(
+        _kb("success"), "fact:f1", {"content": content, "metadata": "{}"}
+    )
+    assert result["tokens"] == tokens
+
+
+@pytest.mark.asyncio
 async def test_a_failed_write_stays_pending():
     kb = _kb("error")
     result = await BackgroundVectorizer()._vectorize_single_fact(kb, "fact:f1", {"content": "c", "metadata": "{}"})

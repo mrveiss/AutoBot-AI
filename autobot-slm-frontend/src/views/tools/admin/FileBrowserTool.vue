@@ -13,18 +13,20 @@ import { BaseAlert, formatFileSize } from '@autobot/ui'
 
 import { ref, computed, onMounted } from 'vue'
 import { useAutobotApi } from '@/composables/useAutobotApi'
+import { useAdminFileRoots } from '@/composables/useAdminFileRoots'
 import { useI18n } from 'vue-i18n'
 import { downloadAdminFile, downloadErrorKey } from '@/composables/adminFileDownload'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 
 const api = useAutobotApi()
+const { listFileRoots } = useAdminFileRoots()
 const { t } = useI18n()
 
 // State
 const loading = ref(false)
 const error = ref<string | null>(null)
-const currentPath = ref('/home/autobot') // noqa
-const pathInput = ref('/home/autobot') // noqa
+const currentPath = ref('')
+const pathInput = ref('')
 
 interface FileEntry {
   name: string
@@ -155,9 +157,22 @@ function closeEditor(): void {
   fileContent.value = ''
 }
 
-onMounted(() => {
-  loadDirectory(currentPath.value)
-})
+// With no directory loaded yet there is nothing to reload: ask for the roots again.
+async function refresh(): Promise<void> {
+  if (currentPath.value) {
+    await loadDirectory(currentPath.value)
+    return
+  }
+  error.value = null
+  try {
+    const [start] = await listFileRoots()
+    await loadDirectory(start)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('tools.admin.fileBrowserTool.rootsFailed')
+  }
+}
+
+onMounted(refresh)
 </script>
 
 <template>
@@ -198,7 +213,7 @@ onMounted(() => {
 
           <!-- Refresh -->
           <button
-            @click="loadDirectory(currentPath)"
+            @click="refresh"
             :disabled="loading"
             class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors"
             :title="$t('tools.admin.fileBrowserTool.refresh')"

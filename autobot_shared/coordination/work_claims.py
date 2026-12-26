@@ -72,6 +72,7 @@ from autobot_shared.coordination.work_claims_lua import (
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -347,13 +348,8 @@ async def _redis() -> Any:
     return client
 
 
-def _text(raw: bytes | str) -> str:
-    return raw.decode() if isinstance(raw, bytes) else raw
-
-
 def decode_claim(raw: bytes | str) -> WorkClaim:
-    if isinstance(raw, bytes):
-        raw = raw.decode()
+    raw = decode_redis_value(raw)
     known = {f.name for f in fields(WorkClaim)}  # a newer writer's extra key is skipped
     return WorkClaim(**{k: v for k, v in json.loads(raw).items() if k in known})
 
@@ -409,9 +405,9 @@ async def _acquire(
     claim = build_claim(parsed, agent_id, task_id, mode, intent, ttl, company_id)
     client = await _redis()
     outcome = await client.eval(_ACQUIRE_LUA, 1, *acquire_eval_args(parsed, claim, mode, ttl))
-    verdict = outcome[0].decode() if isinstance(outcome[0], bytes) else outcome[0]
+    verdict = decode_redis_value(outcome[0])
     if len(outcome) > 2 and outcome[2]:  # index members whose TTL ran out unreleased (#18391)
-        await record_expired_members(client, parsed.kind, [_text(m) for m in outcome[2]])
+        await record_expired_members(client, parsed.kind, [decode_redis_value(m) for m in outcome[2]])
     if verdict == "conflict":
         return verdict, ClaimConflict(requested=str(parsed), holder=decode_claim(outcome[1]))
     if verdict == "renewed":  # the stored claim carries its renewal count, so callers can tell (#23253)
@@ -519,14 +515,14 @@ async def list_claims(kind: str | None = None) -> list[WorkClaim]:
     for k in kinds:
         _require_kind(k)
         index, prefix = INDEX_KEY.format(kind=k), CLAIM_PREFIX.format(kind=k)
-        members = [m.decode() if isinstance(m, bytes) else m for m in await client.smembers(index)]
+        members = [decode_redis_value(m) for m in await client.smembers(index)]
         if not members:
             continue
         payloads = await client.mget([f"{prefix}{m}" for m in members])
         vanished = [m for m, raw in zip(members, payloads) if raw is None]
         if vanished:
             await client.srem(index, *vanished)
-            await record_expired_members(client, k, [_text(m) for m in vanished])
+            await record_expired_members(client, k, [decode_redis_value(m) for m in vanished])
         claims.extend(decode_claim(raw) for raw in payloads if raw is not None)
     return claims
 

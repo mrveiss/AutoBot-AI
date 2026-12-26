@@ -24,7 +24,7 @@ import aiohttp
 import psutil
 from metrics_types import DatabaseMetrics, HostPerformanceMetrics, InterVMMetrics, ServiceMetrics
 
-from autobot_shared.log_dir import FirstWriteFileHandler
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ollama_urls import ollama_version_url
 from autobot_shared.redis_client import get_redis_client
@@ -40,18 +40,16 @@ config = ConfigManager()
 # Performance monitoring configuration
 MONITORING_INTERVAL = 30  # seconds
 
-# Load alert thresholds from config with defaults
-ALERT_THRESHOLDS = config.get(
-    "monitoring.alert_thresholds",
-    {
-        "cpu_percent": 80.0,
-        "memory_percent": 85.0,
-        "disk_percent": 90.0,
-        "api_response_time": 5.0,  # seconds
-        "db_query_time": 1.0,  # seconds
-        "websocket_latency": 500,  # milliseconds
-    },
-)
+# Alert thresholds: a configured one replaces its default, the others keep theirs (#23767)
+ALERT_THRESHOLDS = {
+    "cpu_percent": 80.0,
+    "memory_percent": 85.0,
+    "disk_percent": 90.0,
+    "api_response_time": 5.0,  # seconds
+    "db_query_time": 1.0,  # seconds
+    "websocket_latency": 500,  # milliseconds
+    **(config.get_nested("monitoring.alert_thresholds") or {}),
+}
 
 # Distributed VM configuration
 VMS = {
@@ -78,7 +76,7 @@ SERVICE_ENDPOINTS = {
 class FleetPerformanceMonitor:
     """Main performance monitoring class for AutoBot distributed system."""
 
-    def __init__(self, log_level: str = "INFO"):
+    def __init__(self, log_level: str = DEFAULT_LOG_LEVEL):
         self.setup_logging(log_level)
         self.logger = logging.getLogger(__name__)
         self.monitoring_active = False
@@ -702,7 +700,7 @@ async def main():
     parser = argparse.ArgumentParser(description="AutoBot Performance Monitor")
     parser.add_argument("--interval", type=int, default=30, help="Monitoring interval in seconds")
     parser.add_argument("--once", action="store_true", help="Run once and exit")
-    parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    parser.add_argument("--log-level", default=DEFAULT_LOG_LEVEL, choices=["DEBUG", "INFO", "WARNING", "ERROR"])
 
     args = parser.parse_args()
 

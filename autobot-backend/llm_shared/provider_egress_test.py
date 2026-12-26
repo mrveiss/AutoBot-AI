@@ -82,14 +82,14 @@ async def test_local_provider_keeps_working(switch_on):
 @pytest.mark.asyncio
 async def test_hosted_provider_on_a_private_base_url_keeps_working(switch_on, monkeypatch):
     _dns(monkeypatch, "10.1.2.3")
-    await assert_provider_egress_allowed("custom_openai", {"base_url": "http://llm.internal.test/v1"})
+    await assert_provider_egress_allowed("custom_openai", "http://llm.internal.test/v1")
 
 
 @pytest.mark.asyncio
 async def test_local_provider_pointed_at_a_public_host_is_refused(switch_on, monkeypatch):
     _dns(monkeypatch, "93.184.216.34")
     with pytest.raises(EgressBlockedError):
-        await assert_provider_egress_allowed("ollama", {"base_url": "http://gpu.example.test:11434"})
+        await assert_provider_egress_allowed("ollama", "http://gpu.example.test:11434")
 
 
 @pytest.mark.asyncio
@@ -159,9 +159,9 @@ async def test_internal_origin_that_resolves_publicly_is_not_refused(switch_on, 
     al.reset_internal_origin_state()
     monkeypatch.setattr(al, "_ssot_service_urls", lambda: ["http://ollama.example.test:11434"])
     try:
-        await assert_provider_egress_allowed("ollama", {"base_url": "http://ollama.example.test:11434"})
+        await assert_provider_egress_allowed("ollama", "http://ollama.example.test:11434")
         with pytest.raises(EgressBlockedError):
-            await assert_provider_egress_allowed("ollama", {"base_url": "http://other.example.test:11434"})
+            await assert_provider_egress_allowed("ollama", "http://other.example.test:11434")
     finally:
         al.reset_internal_origin_state()
 
@@ -174,11 +174,11 @@ async def test_anthropic_gate_judges_the_url_the_client_is_built_with(switch_on,
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
     _dns(monkeypatch, "127.0.0.1")
     local = AnthropicProvider(settings={"api_key": "k", "base_url": "http://127.0.0.1:9"})
-    await assert_provider_egress_allowed("anthropic", local.settings, provider_base_url(local))
+    await assert_provider_egress_allowed("anthropic", provider_base_url(local))
     assert str(local._new_client(api_key="k").base_url).startswith("http://127.0.0.1:9")
     default = AnthropicProvider(settings={"api_key": "k"})
     with pytest.raises(EgressBlockedError):
-        await assert_provider_egress_allowed("anthropic", default.settings, provider_base_url(default))
+        await assert_provider_egress_allowed("anthropic", provider_base_url(default))
 
 
 @pytest.mark.asyncio
@@ -191,7 +191,7 @@ async def test_anthropic_env_base_url_is_the_gated_and_used_destination(switch_o
     provider = AnthropicProvider(settings={"api_key": "k"})
     assert provider_base_url(provider) == "https://api.example.test"
     with pytest.raises(EgressBlockedError):
-        await assert_provider_egress_allowed("anthropic", provider.settings, provider_base_url(provider))
+        await assert_provider_egress_allowed("anthropic", provider_base_url(provider))
 
 
 def _recording_client(urls: list):

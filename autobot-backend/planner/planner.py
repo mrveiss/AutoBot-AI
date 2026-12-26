@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.threshold_constants import (
     BatchConfig,
@@ -676,8 +677,7 @@ Output ONLY valid JSON in this format:
                 key = plan_key(self.config.key_scope, plan_id)
                 data = await self.redis.get(key)
                 if data:
-                    if isinstance(data, bytes):
-                        data = data.decode("utf-8")
+                    data = decode_redis_value(data)
                     plan = ExecutionPlan.from_json(data)
                     self._plans[plan_id] = plan
                     return plan

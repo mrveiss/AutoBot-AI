@@ -10,11 +10,14 @@ import os
 import sys
 import threading
 import time
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, create_autospec, patch
 
 # Add project root to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from config.service_config import ServiceConfigMixin
+from utils import terminal_input_handler
 from utils.terminal_input_handler import (
     InputTimeoutError,
     TerminalInputHandler,
@@ -449,6 +452,42 @@ class TestTerminalInputHandler:
 
             traceback.print_exc()
             return False
+
+
+def _use_settings(monkeypatch, **reading) -> MagicMock:
+    """Give the module a config manager with the real signatures, no environment overrides and a mock logger."""
+    manager = create_autospec(ServiceConfigMixin, instance=True)
+    manager.get_config_section.configure_mock(**reading)
+    log = MagicMock()
+    monkeypatch.setattr(terminal_input_handler, "config_manager", manager)
+    monkeypatch.setattr(terminal_input_handler, "config", SimpleNamespace(misc=SimpleNamespace(default_command="")))
+    monkeypatch.setattr(terminal_input_handler, "logger", log)
+    return log
+
+
+def _answer() -> str:
+    return TerminalInputHandler._generate_intelligent_default(None, "Enter the command:")
+
+
+def test_a_configured_terminal_input_setting_is_used(monkeypatch):
+    """#23852: the section was read with an argument it does not take, so every read failed."""
+    log = _use_settings(monkeypatch, return_value={"default_command": "status"})
+    assert _answer() == "status"
+    log.warning.assert_not_called()
+
+
+def test_a_setting_that_is_absent_or_empty_keeps_the_default(monkeypatch):
+    for section in ({}, None, {"default_command": None}, {"default_command": ""}):
+        log = _use_settings(monkeypatch, return_value=section)
+        assert _answer() == "help"
+        log.warning.assert_not_called()
+
+
+def test_a_setting_that_cannot_be_read_is_logged(monkeypatch):
+    log = _use_settings(monkeypatch, side_effect=RuntimeError("settings not readable"))
+    assert _answer() == "help"
+    log.warning.assert_called_once()
+    assert "default_command" in log.warning.call_args.args and log.warning.call_args.kwargs["exc_info"]
 
 
 async def main():

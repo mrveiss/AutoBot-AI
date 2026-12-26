@@ -84,7 +84,7 @@ COPY docker/slm/entrypoint.sh /app/entrypoint.sh
 
 USER autobot
 
-ENV PYTHONPATH=/app:/app/autobot-slm-backend:/app/autobot_shared
+ENV PYTHONPATH=/app:/app/autobot-slm-backend
 # #14544/#14575: the image has no .git and no .env, so
 # autobot_shared.paths.project_root() cannot infer the root by walking up
 # from /app/autobot_shared/paths.py and raises ProjectRootUndeterminable

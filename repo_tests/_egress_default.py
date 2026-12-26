@@ -41,6 +41,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable, Iterator, NamedTuple
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 
 __all__ = ["Site", "outbound_sites", "scan_paths", "scan_sources"]
@@ -296,16 +297,6 @@ def _manager_guarded(call: ast.Call, ctx: _Ctx) -> bool:
     return any(kw.arg == "guard_egress" and _accepted_policy(kw.value, ctx) for kw in call.keywords)
 
 
-def _own_scope_nodes(scope: ast.AST) -> Iterator[ast.AST]:
-    """Nodes in *scope*'s own body: nested defs, lambdas and classes are not entered."""
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            stack.extend(ast.iter_child_nodes(node))
-
-
 def _literal_false(call: ast.Call, name: str) -> bool:
     return any(
         kw.arg == name and isinstance(kw.value, ast.Constant) and kw.value.value is False for kw in call.keywords
@@ -335,7 +326,7 @@ def _raw_guarded(call: ast.Call, url: ast.expr | None, scope: ast.AST) -> bool:
     if url is None or isinstance(scope, ast.Module):
         return False
     want = ast.dump(url)
-    for node in _own_scope_nodes(scope):
+    for node in scope_nodes(scope):
         if isinstance(node, ast.Call) and _canon(node.func, {}).split(".")[-1] in _POLICY_CALLS:
             arg = node.args[0] if node.args else None
             if arg is not None and node.lineno < call.lineno and ast.dump(arg) == want:

@@ -14,11 +14,9 @@ its event clause plus a refusal of every ``ci/pr-*`` ref).
 
 from __future__ import annotations
 
-import re
-
 import pytest
 import yaml
-from repo_tests._ci_shards import ci_document
+from repo_tests._ci_shards import ci_document, one_line
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.ci_python_shard_heavy_runner_test import evaluate
@@ -69,10 +67,6 @@ _SHARED_RUNS_ON = _shared_runs_on()
 _HOSTED_JOBS = _hosted_jobs()
 
 
-def _norm(text: object) -> str:
-    return re.sub(r"\s+", " ", str(text)).strip()
-
-
 def _jobs() -> dict:
     return ci_document()["jobs"]
 
@@ -90,13 +84,13 @@ def test_every_direct_job_routes_through_the_canonical_gate() -> None:
         if "uses" in job or name == "changes":
             continue
         if name in _HOSTED_DIRECT:
-            assert _norm(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
+            assert one_line(job["runs-on"]) == "ubuntu-latest", f"{name} is hosted-only but says otherwise"
             continue
         if name in ("python-shard", "provision-packages"):  # #23081: per-entry routes, shard_/provision_routes
-            assert _norm(job["runs-on"]) == "${{ matrix.runner }}", f"{name} routes only through its matrix entry"
+            assert one_line(job["runs-on"]) == "${{ matrix.runner }}", f"{name} routes only through its matrix entry"
             continue
         want = _GATE_RUNS_ON if _is_summary_gate(job) else _RUNS_ON
-        assert _norm(job["runs-on"]) == want, f"{name}: runs-on is not the one routing expression for its kind"
+        assert one_line(job["runs-on"]) == want, f"{name}: runs-on is not the one routing expression for its kind"
         assert "changes" in job["needs"], f"{name}: the gate reads needs.changes"
 
 
@@ -128,7 +122,7 @@ def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:
     for name, job in _jobs().items():
         if "uses" not in job:
             continue
-        runner = _norm((job.get("with") or {}).get("runner", ""))
+        runner = one_line((job.get("with") or {}).get("runner", ""))
         if name in _HOSTED_CALLS:
             assert runner == "", f"{name} is hosted-only ({_HOSTED_CALLS[name]}) but passes a runner"
         else:
@@ -148,7 +142,7 @@ def test_called_workflow_runs_on_the_input_or_is_hosted(fname: str) -> None:
     doc = _load(fname)
     call = (doc.get("on") or doc.get(True))["workflow_call"]
     for job_name, job in doc["jobs"].items():
-        runs_on = _norm(job.get("runs-on", ""))
+        runs_on = one_line(job.get("runs-on", ""))
         if (fname, job_name) in _HOSTED_JOBS:
             assert runs_on == "ubuntu-latest", f"{fname}:{job_name} is hosted on purpose and must say so literally"
         elif fname in _HOSTED_FILES:
@@ -165,7 +159,7 @@ def _reaches_pool_by_hand(name: str, text: str, called: set[str]) -> bool:
     if name == "ci.yml" or (name.startswith("_") and name in called):
         return False
     # #22910: the one shared trust expression (every other workflow's runs-on) names the pool; nothing else may.
-    return "autobot-heavy" in _norm(text).replace(_norm(_SHARED_RUNS_ON), "")
+    return "autobot-heavy" in one_line(text).replace(one_line(_SHARED_RUNS_ON), "")
 
 
 def test_no_other_workflow_passes_a_pool_runner() -> None:
@@ -200,8 +194,9 @@ def test_pool_by_hand_detector_contrast(name: str, text: str, called: set[str], 
 
 
 def _changes_routes(event: str, ref: str, var: str, ours: str, online: str = "2") -> bool:
-    """The `changes` runs-on expression, evaluated; True = it picks the pool."""
-    expr = _norm(_jobs()["changes"]["runs-on"])
+    """The `changes` runs-on expression, evaluated; True = it picks the self-hosted runners. ``online`` is the `live`
+    job's ``light_online`` count: `changes` waits on the light tier, never on the heavy one (#23723)."""
+    expr = one_line(_jobs()["changes"]["runs-on"])
     body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
     guard = "'x' == 'y'" if "ci/pr-" in ref else "'x' != 'y'"
     body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
@@ -212,7 +207,7 @@ def _changes_routes(event: str, ref: str, var: str, ours: str, online: str = "2"
         "github.ref": ref,
         "vars.HEAVY_RUNNER": var,
         "inputs.ours": ours,
-        "needs.live.outputs.pool_online": online,
+        "needs.live.outputs.light_online": online,
     }
     return evaluate("${{" + body + "}}", ctx)
 
@@ -265,7 +260,7 @@ def _folded_runs_on_bodies(text: str) -> list[str]:
             if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
                 break
             block.append(nxt)
-        bodies.append(_norm("\n".join(block) + "\n"))
+        bodies.append(one_line("\n".join(block) + "\n"))
     return bodies
 
 
@@ -302,5 +297,6 @@ def test_folded_pool_detector_contrast() -> None:
 
 @pytest.mark.parametrize(("online", "expected"), [("2", True), ("1", True), ("0", False), ("", False)])
 def test_changes_job_runs_on_the_pool_only_while_a_runner_is_online(online: str, expected: bool) -> None:
-    """#22945: a trusted stack run whose pool is offline (or unknown) runs `changes` hosted, never queued."""
+    """#22945: a trusted stack run with no light runner online (or an unknown count, #23723) runs `changes` hosted,
+    never queued."""
     assert _changes_routes("workflow_dispatch", "refs/heads/stack/x", "on", "true", online) is expected

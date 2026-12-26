@@ -26,6 +26,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root, scrubbed_git_env
+from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
 from utils.file_categorization import SKIP_DIRS
@@ -37,7 +38,6 @@ if str(_project_root) not in sys.path:
 
 try:
     from autobot_shared.redis_client import get_redis_client
-    from constants.ttl_constants import TTL_1_HOUR
 
     _REDIS_AVAILABLE = True
     _CONFIG_AVAILABLE = True
@@ -45,7 +45,6 @@ except ImportError as _e:
     from autobot_shared.missing_dep import MissingDep as _MissingDep
 
     get_redis_client = _MissingDep("get_redis_client", _e)  # type: ignore[assignment]
-    TTL_1_HOUR = 3_600
     _REDIS_AVAILABLE = False
     _CONFIG_AVAILABLE = False
 

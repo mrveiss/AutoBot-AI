@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import (
     SlackChannelMapping,
@@ -30,7 +31,7 @@ def slack_config():
     return IntegrationConfig(
         name="slack",
         provider="slack",
-        token="xoxb-test-token",
+        token=slack_bot_token(),
         base_url="https://slack.com/api",
     )
 

@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
+from constants.threshold_constants import CircuitBreakerDefaults, TimingConstants
 from utils.degradation_cache import (
     CachedResponseStrategy,
     DegradationLevel,
@@ -169,7 +169,8 @@ class GracefulDegradationManager:
         self.failure_history: List[float] = []
         self.max_failure_history = 100
         self.health_check_interval = 60  # seconds
-        self.failure_threshold = 5  # consecutive failures to trigger degradation
+        # consecutive failures to trigger degradation
+        self.failure_threshold = CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD
 
         # Performance metrics
         self.metrics = {

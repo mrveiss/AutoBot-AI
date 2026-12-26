@@ -35,6 +35,7 @@ from autobot_shared.paths import project_root  # noqa: E402
 load_dotenv(project_root() / "autobot-infrastructure" / "shared" / ".env")  # the one beside `shared/`, as before
 
 from autobot_shared.fact_key_families import fact_keys_only
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge_base import KnowledgeBase
 from knowledge_factory import get_knowledge_base_async
 
@@ -115,7 +116,7 @@ async def get_documentation_fact_ids(kb: KnowledgeBase) -> List[str]:
                 if metadata_raw:
                     metadata = json.loads(metadata_raw)
                     if metadata.get("content_type") == "documentation":
-                        fact_id = key.decode() if isinstance(key, bytes) else key
+                        fact_id = decode_redis_value(key)
                         # Extract just the UUID part
                         fact_id = fact_id.replace("fact:", "")
                         doc_fact_ids.append(fact_id)

@@ -46,6 +46,7 @@ from autobot_shared.ssot_constants import (
     OPENAI_GPT4O_MINI,
     OPENAI_GPT41_NANO,
 )
+from autobot_shared.ssot_paths import ssot_env_file
 
 #: OpenRouter names a model ``vendor/model``.
 OPENROUTER_OPENAI_GPT4O_MINI = f"openai/{OPENAI_GPT4O_MINI}"
@@ -86,9 +87,7 @@ def _override_field(env: str):
 class _HostedModelOverrides(ssot_config.RedactedSettings):
     """Each provider's ``{PROVIDER}_DEFAULT_MODEL``; ``None`` or blank is no override."""
 
-    model_config = SettingsConfigDict(
-        env_file=str(ssot_config.PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     openai: str | None = _override_field("OPENAI_DEFAULT_MODEL")
     anthropic: str | None = _override_field("ANTHROPIC_DEFAULT_MODEL")

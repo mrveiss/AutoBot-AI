@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from autobot_shared.async_compat import fire_and_forget, pending_background_tasks
+from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
@@ -15,6 +17,14 @@ from .source_paths import make_clone_path
 from .source_storage import save_source
 
 logger = get_logger(__name__)
+
+# How long a deleted source's graph purge may take before it is abandoned and proposed for removal instead.
+SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS", 20.0)
+# How long shutdown waits for deleted sources' cleanups still running. The lifespan shutdown starts only after
+# uvicorn's graceful wait (30 s default), which already waits for an in-flight DELETE and so for its cleanup; what
+# the unit's TimeoutStopSec (45 s default) leaves is shared by this wait and every other shutdown step: keep it short.
+SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 5.0)
+_CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
 
 
 async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = None) -> bool:
@@ -24,49 +34,83 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
     tell those apart from the return value alone -- both mean "not deleted"
     exactly as intended.
 
-    A failed clone removal is reported, never swallowed (#17036): the record
-    is marked ``CLEANUP_FAILED`` with the error rather than deleted while the
-    directory survives, so the orphan is visible instead of silent.
+    A failed clone removal or index purge is reported, never swallowed (#17036, #22642):
+    the record is marked ``CLEANUP_FAILED`` with the error rather than deleted while the
+    directory or the documents survive, so the orphan is visible instead of silent.
 
     Callers that already loaded the record (e.g. the DELETE handler's 404 check) may
     pass ``source`` to avoid a redundant Redis read."""
-    import shutil  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
-
-    from .source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
     from .source_storage import delete_source, get_source  # noqa: PLC0415
 
     if source is None:
         source = await get_source(source_id)
     if source is None:
         return False
-    if source.clone_path and Path(source.clone_path).exists():
-        clone = Path(source.clone_path).resolve()
-        if clone.is_relative_to(CODE_SOURCES_BASE):
-            try:
-                shutil.rmtree(source.clone_path)
-            except OSError as exc:
-                # The full exception (path included) is server-side only.
-                # error_message is stored on the record and echoed verbatim
-                # by both this DELETE response and a later GET -- #17036
-                # surfaced it once, so it must be safe at every read path,
-                # not just this one (CodeQL information-exposure review,
-                # #17133). A fixed, non-exception-derived string is the only
-                # form that stays safe regardless of what OS error text
-                # ends up meaning on some future filesystem/errno; the
-                # reason for an operator to actually act on lives in the log
-                # line above, keyed by source_id.
-                logger.error("Failed to remove clone dir %s for source %s: %s", source.clone_path, source_id, exc)
-                source.status = SourceStatus.CLEANUP_FAILED
-                source.error_message = "Clone directory removal failed; see server logs for the reason."
-                await save_source(source)
-                return False
-    await _purge_source_index(source_id)
+    if not await _remove_clone_dir(source_id, source):
+        await _mark_cleanup_failed(source, "Clone directory removal failed; see server logs for the reason.")
+        return False
+    if not await _purge_source_index(source_id):
+        await _mark_cleanup_failed(source, "Search index removal failed; see server logs for the reason.")
+        return False
     ok = await delete_source(source_id)
     logger.info("Deleted code source %s (clone+index+record)", source_id)
-    if ok:
-        await _propose_run_record_removal(source_id, source.name)
+    if ok:  # the graph goes only once the source is confirmed gone: a failed delete keeps a registered source whole
+        # Shielded: the source is gone, so a route deadline that cancels this request must not drop the cleanup.
+        task = fire_and_forget(
+            _clean_up_after_delete(source_id, source.name), name=f"{_CLEANUP_TASK_PREFIX}{source_id}"
+        )
+        await asyncio.shield(task)
     return ok
+
+
+async def _remove_clone_dir(source_id: str, source: CodeSource) -> bool:
+    """Remove the clone directory, only one under CODE_SOURCES_BASE; False when its removal failed."""
+    import shutil  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from .source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
+
+    if not source.clone_path or not Path(source.clone_path).exists():
+        return True
+    if not Path(source.clone_path).resolve().is_relative_to(CODE_SOURCES_BASE):
+        return True
+    try:
+        shutil.rmtree(source.clone_path)
+    except OSError as exc:
+        # The full exception (path included) is server-side only, keyed by source_id.
+        logger.error("Failed to remove clone dir %s for source %s: %s", source.clone_path, source_id, exc)
+        return False
+    return True
+
+
+async def _mark_cleanup_failed(source: CodeSource, message: str) -> None:
+    """Keep the record, marked ``CLEANUP_FAILED`` with *message*.
+
+    error_message is stored on the record and echoed verbatim by both the DELETE response and a
+    later GET, so *message* must be a fixed string, never derived from the exception (#17036;
+    CodeQL information-exposure review, #17133). The reason to act on is in the server log.
+    """
+    source.status = SourceStatus.CLEANUP_FAILED
+    source.error_message = message
+    await save_source(source)
+
+
+async def drain_source_cleanups() -> None:
+    """Wait, bounded, for the post-delete cleanups still running, so a restart does not drop them (#23514).
+
+    Raises ``TimeoutError`` naming the ones still running, so shutdown records the step as incomplete.
+    """
+    pending = [task for task in pending_background_tasks() if task.get_name().startswith(_CLEANUP_TASK_PREFIX)]
+    if not pending:
+        return
+    _, unfinished = await asyncio.wait(pending, timeout=SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS)
+    if unfinished:
+        raise TimeoutError(f"unfinished source cleanups: {sorted(task.get_name() for task in unfinished)}")
+
+
+async def _clean_up_after_delete(source_id: str, source_name: str) -> None:
+    await _purge_source_graph(source_id, source_name)
+    await _propose_run_record_removal(source_id, source_name)
 
 
 async def _propose_run_record_removal(source_id: str, source_name: str) -> None:
@@ -76,17 +120,45 @@ async def _propose_run_record_removal(source_id: str, source_name: str) -> None:
     await propose_run_record_removal_logged(source_id, source_name)
 
 
-async def _purge_source_index(source_id: str) -> None:
-    """Best-effort ChromaDB document removal for a source; never raises."""
+async def _purge_source_index(source_id: str) -> bool:
+    """Delete the source's ChromaDB documents; never raises. False when they may survive (#22642).
+
+    True also when there is nothing to purge: no index installed, or no code collection yet.
+    """
     try:
         from .chromadb_storage import _delete_source_documents  # noqa: PLC0415
-        from .storage import get_code_collection_async  # noqa: PLC0415
+        from .storage import get_existing_code_collection_async  # noqa: PLC0415
 
-        collection = await get_code_collection_async()
+        collection = await get_existing_code_collection_async()
         if collection is not None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
-    except Exception as exc:  # noqa: BLE001 — index cleanup is best-effort
-        logger.warning("ChromaDB purge for source %s failed: %s", source_id, exc)
+    except Exception as exc:  # noqa: BLE001 — reported to the caller, which keeps the record
+        logger.error("ChromaDB purge for source %s failed: %s", source_id, exc, exc_info=True)
+        return False
+    return True
+
+
+async def _purge_source_graph(source_id: str, source_name: str = "") -> None:
+    """Delete the source's code-graph records; the user's delete action is the approval (#23514).
+
+    The source is going away whatever happens here, so a failure does not fail the delete. It is logged at error
+    and the orphaned graph is PROPOSED for removal through the approval gates (#17038), never left as a log line.
+    """
+    try:
+        await asyncio.wait_for(_delete_graph_records(source_id), timeout=SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — reported below, never swallowed; a timeout lands here too
+        logger.error("Code-graph purge for source %s failed, its records remain: %r", source_id, exc)
+        from services.source_code_graph_cleanup_proposals import propose_graph_removal_logged  # noqa: PLC0415
+
+        await propose_graph_removal_logged(source_id, source_name)
+
+
+async def _delete_graph_records(source_id: str) -> None:
+    from services.knowledge.code_graph_prune import delete_stored_source_graph  # noqa: PLC0415
+
+    from .index_fence import fenced_write  # noqa: PLC0415
+
+    await delete_stored_source_graph(source_id, write=fenced_write)
 
 
 async def create_github_source(

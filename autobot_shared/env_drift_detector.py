@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List
 
-from autobot_shared.env_file import parse_env_file
+from autobot_shared.env_file import EnvFileUnreadable, parse_env_file
 from autobot_shared.env_unknown_keys import (
     POLICY_REFUSE,
     POLICY_WARN,
@@ -300,8 +300,8 @@ def check_env_drift(env_path: str | None = None) -> DriftReport:
     # Parse the .env file
     try:
         env_values = parse_env_file(resolved_path)
-    except Exception as exc:
-        report.error = f".env parse error: {exc}"
+    except EnvFileUnreadable as exc:  # unknown values, not missing ones: report no drift from them (#19749)
+        report.error = f".env file {exc}"
         logger.warning("env_drift_detector: %s", report.error)
         return report
 

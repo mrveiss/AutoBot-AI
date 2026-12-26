@@ -14,6 +14,7 @@ from typing import List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.subprocess_reap import communicate_or_kill
 
 logger = get_logger(__name__)
 
@@ -125,8 +126,9 @@ class TerminalCompletionService:
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 cwd=cwd,
+                start_new_session=True,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+            stdout, _ = await communicate_or_kill(proc, timeout=2.0, process_group=True)
             lines = stdout.decode(encoding="utf-8").strip().split("\n")
             return [line for line in lines if line]
         except asyncio.TimeoutError:

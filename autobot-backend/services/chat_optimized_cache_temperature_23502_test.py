@@ -33,19 +33,21 @@ def service(monkeypatch):
     async def chat_completion(request):
         return LLMResponse(content=next(answers), model="m", provider="vllm", tokens_used=1)
 
-    provider = MagicMock(chat_completion=AsyncMock(side_effect=chat_completion))
+    provider = MagicMock(
+        chat_completion=AsyncMock(side_effect=chat_completion), answers_with=lambda _request: ("m", "")
+    )
     svc._registry = MagicMock(get_provider_by_name=lambda _name: provider)
     return svc
 
 
 async def _ask(svc, **llm_params):
-    return await svc.chat_optimized("agent", "hello", "s1", **llm_params)
+    return await svc.chat_optimized("agent", "hello", "s1", **{"temperature": 0.0, **llm_params})
 
 
 @pytest.mark.parametrize(
     "first,second",
     [
-        ({"temperature": 0.2}, {"temperature": 0.8}),
+        ({"temperature": 0.1}, {"temperature": 0.2}),
         ({"max_tokens": 64}, {"max_tokens": 1024}),
         ({"structured_output": False}, {"structured_output": True}),
     ],

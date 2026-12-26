@@ -442,6 +442,13 @@ jobs:
           # to blame an unrelated PR for.
           bash autobot-infrastructure/shared/scripts/hooks/pre-commit-no-gitignore-shadow
 
+      # #23632: no key-shaped literal in any tracked file. Here, not in the security gate: this job is
+      # never path-filtered or draft-gated and feeds the required `verify-precommit-config` context.
+      - name: Block key-shaped literals in any tracked file (#23632)
+        run: |
+          set -euo pipefail
+          git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py
+
       # Positive evidence for the `verify-precommit-config` gate in ci.yml (#18208): this step is
       # reached only when every step above it succeeded, so the output below is
       # 'true' on a full pass and empty on a failure, a cancel or a timeout.

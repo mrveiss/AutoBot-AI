@@ -180,6 +180,7 @@ from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.status_enums import CommandRisk
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.error_constants import ERR_SESSION_NOT_FOUND
 from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_PATTERNS
@@ -1252,11 +1253,9 @@ async def admin_execute_command(body: AdminExecuteRequest) -> AdminExecuteRespon
         return _admin_failure(safe_http_detail(exc, "Invalid command syntax"))
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd_parts,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            *cmd_parts, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=_ADMIN_COMMAND_TIMEOUT_S)
+        stdout_b, stderr_b = await communicate_or_kill(proc, timeout=_ADMIN_COMMAND_TIMEOUT_S)
         return {
             "stdout": stdout_b.decode("utf-8", errors="replace"),
             "stderr": stderr_b.decode("utf-8", errors="replace"),

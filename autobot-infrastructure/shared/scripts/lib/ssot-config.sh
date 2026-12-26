@@ -110,6 +110,7 @@ fi
 
 # PortConfig
 : "${AUTOBOT_BACKEND_PORT:=8001}"
+: "${AUTOBOT_BACKEND_TLS_PORT:=8443}"  # the backend behind nginx, over HTTPS (TLSConfig)
 : "${AUTOBOT_FRONTEND_PORT:=5173}"  # Vite dev server only (#19326)
 : "${AUTOBOT_FRONTEND_HTTP_PORT:=80}"  # nginx HTTP; AUTOBOT_FRONTEND_SERVED_BY has no default (vite|nginx)
 : "${AUTOBOT_FRONTEND_TLS_PORT:=443}"  # nginx HTTPS
@@ -275,7 +276,7 @@ export AUTOBOT_NODESOURCE_BASE_URL NODE_MAJOR
 export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_REDIS_HOST AUTOBOT_AI_STACK_HOST AUTOBOT_BROWSER_SERVICE_HOST \
     AUTOBOT_SLM_HOST AUTOBOT_OLLAMA_HOST AUTOBOT_CHROMADB_HOST \
-    AUTOBOT_BACKEND_PORT AUTOBOT_FRONTEND_PORT AUTOBOT_FRONTEND_HTTP_PORT AUTOBOT_FRONTEND_TLS_PORT AUTOBOT_NPU_WORKER_PORT AUTOBOT_NPU_WORKER_WINDOWS_PORT \
+    AUTOBOT_BACKEND_PORT AUTOBOT_BACKEND_TLS_PORT AUTOBOT_FRONTEND_PORT AUTOBOT_FRONTEND_HTTP_PORT AUTOBOT_FRONTEND_TLS_PORT AUTOBOT_NPU_WORKER_PORT AUTOBOT_NPU_WORKER_WINDOWS_PORT \
     AUTOBOT_REDIS_PORT AUTOBOT_AI_STACK_PORT AUTOBOT_BROWSER_SERVICE_PORT \
     AUTOBOT_OLLAMA_PORT AUTOBOT_VNC_PORT AUTOBOT_CHROMADB_PORT \
     AUTOBOT_REDIS_PASSWORD \
@@ -283,6 +284,26 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_NOVNC_PATH NETWORK_SUBNET \
     AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
     AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT
+
+# ssot_load_env_files FILE... -- load more env files after this library. .env.base ships its
+# hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already
+# resolved here, so a caller never dials an empty host (#19316).
+ssot_load_env_files() {
+    local _file _name
+    local -A _resolved=()
+    for _name in "${!AUTOBOT_@}"; do
+        if [[ "${_name}" == *_HOST ]]; then _resolved[${_name}]="${!_name}"; fi
+    done
+    set -a
+    for _file in "$@"; do
+        # shellcheck source=/dev/null
+        source "${_file}"
+    done
+    set +a
+    for _name in "${!_resolved[@]}"; do
+        if [ -z "${!_name:-}" ]; then export "${_name}=${_resolved[${_name}]}"; fi
+    done
+}
 
 # ---------------------------------------------------------------------------
 # 4. VMS associative array -- vm-management/status-all-vms.sh is the one script

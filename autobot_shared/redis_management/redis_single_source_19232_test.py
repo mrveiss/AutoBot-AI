@@ -45,16 +45,15 @@ def overridden(monkeypatch):
     _types.DATABASE_MAPPING.update(saved)
 
 
-def _fresh_manager(monkeypatch) -> RedisConnectionManager:
-    """A new canonical manager with no backend config manager (no network I/O at init)."""
-    monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
+def _fresh_manager() -> RedisConnectionManager:
+    """A new canonical manager (no network I/O at init)."""
     RedisConnectionManager.reset_instance()
     return RedisConnectionManager()
 
 
 @pytest.fixture
-def manager(monkeypatch):
-    yield _fresh_manager(monkeypatch)
+def manager():
+    yield _fresh_manager()
     RedisConnectionManager.reset_instance()
 
 
@@ -132,7 +131,7 @@ def test_url_names_the_canonical_clients_host_when_the_tiers_disagree(monkeypatc
     monkeypatch.setattr(_endpoint.NetworkConstants, "REDIS_VM_IP", "10.20.30.40", raising=False)
     monkeypatch.setenv("AUTOBOT_REDIS_PASSWORD", "p@ss")  # pragma: allowlist secret
     monkeypatch.setenv("AUTOBOT_REDIS_USERNAME", "svc")
-    fresh = _fresh_manager(monkeypatch)
+    fresh = _fresh_manager()
     assert fresh.resolve_db_config("knowledge").host == "10.20.30.40"
     for database in ("main", "knowledge", "celery_broker"):
         _assert_url_matches_client(fresh, database)
@@ -141,15 +140,14 @@ def test_url_names_the_canonical_clients_host_when_the_tiers_disagree(monkeypatc
 def test_url_and_client_agree_on_tls(monkeypatch, _reset_after):
     monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", "true")
     monkeypatch.setenv("AUTOBOT_REDIS_TLS_PORT", "6390")
-    fresh = _fresh_manager(monkeypatch)
+    fresh = _fresh_manager()
     assert fresh.resolve_db_config("main").port == 6390
     _assert_url_matches_client(fresh, "main")
 
 
 @pytest.fixture
 def _bare_env(monkeypatch):
-    """No config-manager tier and no Redis port/TLS env, so each test names exactly what it sets."""
-    monkeypatch.setattr(_endpoint, "config_manager_redis", lambda: {})
+    """No Redis port/TLS env, so each test names exactly what it sets."""
     reset_log_once()
     for var in ("REDIS_PORT", "AUTOBOT_REDIS_PORT", "AUTOBOT_REDIS_TLS_ENABLED", "AUTOBOT_REDIS_TLS_PORT"):
         monkeypatch.delenv(var, raising=False)
@@ -280,8 +278,8 @@ def test_the_three_readers_share_one_upper_bound():
 _NO_PROJECT_ROOT_PROBE = """
 import builtins, os, sys
 import autobot_shared.paths as paths
-# ssot_config/ssot_tls resolve PROJECT_ROOT at their own import (outside redis_management, and
-# raising there is theirs to fix); load them first so only redis_management's resolution is probed.
+# Load the SSOT first so only redis_management's resolution is probed; the SSOT's own import without a
+# determinable root is covered by autobot_shared/ssot_paths_19356_test.py.
 import autobot_shared.ssot_config  # noqa: F401
 
 def _undeterminable():

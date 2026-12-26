@@ -46,6 +46,7 @@ from autobot_shared.error_boundaries.types import (
     ErrorContext,
     ErrorReport,
     ErrorSeverity,
+    PassThroughError,
     RecoveryStrategy,
     classify_error,
 )
@@ -62,6 +63,7 @@ __all__ = [
     # Types and enums
     "ErrorSeverity",
     "ErrorCategory",
+    "PassThroughError",
     "RecoveryStrategy",
     "ErrorContext",
     "ErrorReport",

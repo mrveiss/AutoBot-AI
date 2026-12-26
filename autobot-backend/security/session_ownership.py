@@ -23,6 +23,7 @@ from fastapi import HTTPException, Request
 from auth_middleware import get_auth_middleware
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_30_DAYS
 from security import session_shares
 from security.enforcement_mode import (
@@ -208,7 +209,7 @@ class SessionOwnershipValidator:
             # Handle both bytes and str responses from Redis
             if owner is None:
                 return None
-            return owner.decode() if isinstance(owner, bytes) else owner
+            return decode_redis_value(owner)
         except Exception as e:
             logger.error("Failed to get session owner: %s", e)
             return None
@@ -622,7 +623,7 @@ class SessionOwnershipValidator:
         """
         sessions = await self.redis.smembers(self._get_user_sessions_key(username))
         # Handle both bytes and str responses from Redis
-        return [s.decode() if isinstance(s, bytes) else s for s in sessions or ()]
+        return [decode_redis_value(s) for s in sessions or ()]
 
     async def get_org_sessions(self, org_id: str) -> list[str]:
         """Get all sessions for an organization (#684)."""
@@ -631,7 +632,7 @@ class SessionOwnershipValidator:
             sessions = await self.redis.smembers(org_key)
             if not sessions:
                 return []
-            return [s.decode() if isinstance(s, bytes) else s for s in sessions]
+            return [decode_redis_value(s) for s in sessions]
         except Exception as e:
             logger.error("Failed to get org sessions: %s", e)
             return []
@@ -643,7 +644,7 @@ class SessionOwnershipValidator:
             sessions = await self.redis.smembers(team_key)
             if not sessions:
                 return []
-            return [s.decode() if isinstance(s, bytes) else s for s in sessions]
+            return [decode_redis_value(s) for s in sessions]
         except Exception as e:
             logger.error("Failed to get team sessions: %s", e)
             return []
@@ -713,10 +714,7 @@ class SessionOwnershipValidator:
             context = await self.redis.hgetall(ctx_key)
             if not context:
                 return {}
-            return {
-                (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
-                for k, v in context.items()
-            }
+            return {decode_redis_value(k): decode_redis_value(v) for k, v in context.items()}
         except Exception as e:
             logger.error("Failed to get session context: %s", e)
             return {}

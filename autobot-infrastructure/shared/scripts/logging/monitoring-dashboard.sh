@@ -26,11 +26,11 @@ NC='\033[0m'
 
 # VM Configuration
 declare -A VMS=(
-    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST:-localhost}"
-    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-    ["vm3-redis"]="${AUTOBOT_REDIS_HOST:-localhost}"
-    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST:-localhost}"
-    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST}"
+    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST}"
+    ["vm3-redis"]="${AUTOBOT_REDIS_HOST}"
+    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST}"
+    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
 show_header() {
@@ -65,7 +65,7 @@ get_service_status() {
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "ps aux | grep -c 'npm run dev\|node.*vite'" 2>/dev/null || echo "0"
             ;;
         "vm3-redis")
-            ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "redis-cli ping 2>/dev/null | grep -c PONG" 2>/dev/null || echo "0"
+            ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "redis-cli -p '${AUTOBOT_REDIS_PORT}' ping 2>/dev/null | grep -c PONG" 2>/dev/null || echo "0"
             ;;
         "vm5-browser")
             ssh -i "$SSH_KEY" "${AUTOBOT_SSH_USER:-autobot}"@"$vm_ip" "docker ps | grep -c autobot-playwright" 2>/dev/null || echo "0"

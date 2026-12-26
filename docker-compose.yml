@@ -284,6 +284,8 @@ services:
         # This is the CONTAINER path, independent of the Ansible role's host path (compose cannot read Ansible vars).
         # Changing AUTOBOT_WORKSPACES_DIR needs an image rebuild (docker compose build): the path is made at build time.
         AUTOBOT_WORKSPACES_DIR: "${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}"
+        # #23731: the media work directory, made at build time like the one above.
+        AUTOBOT_MEDIA_WORK_DIR: "${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}"
     image: autobot/backend:latest
     container_name: autobot-backend
     restart: unless-stopped
@@ -299,11 +301,15 @@ services:
     volumes:
       - backend_data:/app/data
       - backend_workspaces:${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
+      - backend_config:/app/config  # #23748: saved settings, one copy for every backend process
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
+      # Disk, not the tmpfs at /tmp: a long recording is decoded here (#23731).
+      - backend_media_work:${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}
       - ./docker/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
     environment:
+      - AUTOBOT_MEDIA_WORK_DIR=${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}
       # #19316: no AUTOBOT_DEPLOYMENT_MODE -- unset is auto-detect, docker_local in a container.
       - AUTOBOT_ENVIRONMENT=production
       # #19395: this environment also selects the lenient feature-router boot mode
@@ -325,6 +331,7 @@ services:
       - AUTOBOT_LEGACY_TRANSCRIPTS_DIR=${AUTOBOT_LEGACY_TRANSCRIPTS_DIR:-/app/data/conversation_transcripts}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis
@@ -443,6 +450,7 @@ services:
       # build from Anthropic's signed apt repo (integrity verified by apt).
       args:
         CLAUDE_CLI_VERSION: "${CLAUDE_CLI_VERSION:-}"
+        AUTOBOT_MEDIA_WORK_DIR: "${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}"
     image: autobot/backend:latest
     container_name: autobot-worker
     restart: unless-stopped
@@ -472,11 +480,15 @@ services:
     volumes:
       - backend_data:/app/data
       - backend_workspaces:${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
+      - backend_config:/app/config  # #23748: saved settings, one copy for every backend process
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
+      # Disk, not the tmpfs at /tmp: a long recording is decoded here (#23731).
+      - worker_media_work:${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}
       - ./docker/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
     environment:
+      - AUTOBOT_MEDIA_WORK_DIR=${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}
       - AUTOBOT_ENVIRONMENT=production
       # #14081/#14110 security review: this service's working_dir differs
       # from autobot-backend's, so its own legacy CWD-relative resolver
@@ -489,6 +501,7 @@ services:
       - AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis
@@ -604,6 +617,7 @@ services:
       # Schedule db lives on the writable backend_data volume. The old
       # /var/lib/autobot mount was root-owned → gdbm EACCES crash loop (#9712).
       - backend_data:/app/data
+      - backend_config:/app/config  # #23748: saved settings, one copy for every backend process
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
     environment:
       - AUTOBOT_ENVIRONMENT=production
@@ -618,6 +632,7 @@ services:
       - AUTOBOT_LOGS_DIR=${AUTOBOT_LOGS_DIR:-/app/logs}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis
@@ -1061,9 +1076,12 @@ volumes:
   redis_data:
   chroma_data:
   backend_data:
+  backend_config:
   backend_workspaces:
   backend_logs:
   huggingface_cache:
+  backend_media_work:
+  worker_media_work:
   slm_data:
   slm_logs:
   ollama_data:

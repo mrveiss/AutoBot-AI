@@ -175,9 +175,8 @@ def _register_stt_if_available(registry: CapabilityRegistry) -> None:
     load time.  Skips silently when no provider is configured.
 
     Enumerates the speech registry's languages (via its public ``languages()``
-    accessor) and registers a ``SpeechProviderSTTAdapter`` for each language's
-    highest-priority provider, so every configured language is reachable via the
-    STT capability.
+    accessor) and registers a ``SpeechProviderSTTAdapter`` for each language, so
+    every configured language is reachable via the STT capability.
     """
     try:
         from integrations.stt_adapter import SpeechProviderSTTAdapter
@@ -193,25 +192,16 @@ def _register_stt_if_available(registry: CapabilityRegistry) -> None:
             logger.debug("No STT providers registered in speech registry — STT capability skipped")
             return
         for lang in languages:
-            _register_stt_language(registry, speech_registry, lang, SpeechProviderSTTAdapter)
+            _register_stt_language(registry, lang, SpeechProviderSTTAdapter)
     except Exception as exc:
         logger.warning("Failed to register STT capability: %s", exc)
 
 
-def _register_stt_language(registry: CapabilityRegistry, speech_registry, lang: str, adapter_cls) -> None:
-    """Register one STT adapter for *lang* if its highest-priority provider exists."""
+def _register_stt_language(registry: CapabilityRegistry, lang: str, adapter_cls) -> None:
+    """Register one STT adapter for *lang*. No provider is bound: the speech registry chooses at each call."""
     try:
-        provider = speech_registry.get_provider(lang)
-        if provider is None:
-            logger.debug("No STT provider for language '%s' — skipped", lang)
-            return
-        registry.register(STT, adapter_cls(provider))
-        logger.debug(
-            "Registered SpeechProviderSTTAdapter (%s, lang=%s) for capability=%s",
-            provider.provider_name,
-            lang,
-            STT,
-        )
+        registry.register(STT, adapter_cls(lang))
+        logger.debug("Registered SpeechProviderSTTAdapter (lang=%s) for capability=%s", lang, STT)
     except Exception as exc:
         logger.warning("Failed to register STT capability for language '%s': %s", lang, exc)
 

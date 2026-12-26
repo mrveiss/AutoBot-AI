@@ -24,6 +24,7 @@ from api.schemas_system import ApplyPresetRequest, OnboardingStatus
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from onboarding.doctor import run_doctor
 from onboarding.presets import get_all_presets, get_preset
 
@@ -165,8 +166,7 @@ async def onboarding_status() -> OnboardingStatus:
         flag = await redis.get("onboarding:preset_applied")
         applied = flag == "1" or flag == b"1"
         name_value = await redis.get("onboarding:preset_name") if applied else None
-        if isinstance(name_value, (bytes, bytearray)):
-            name_value = name_value.decode("utf-8")
+        name_value = decode_redis_value(name_value)
         return OnboardingStatus(preset_applied=applied, preset_name=name_value)
     except Exception as exc:
         logger.warning("Could not read preset_applied flag: %s — failing open", exc)

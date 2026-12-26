@@ -233,8 +233,6 @@ route:autobot-backend/api/knowledge_audit.py:GET /permission-changes
 route:autobot-backend/api/knowledge_audit.py:GET /user-activity
 route:autobot-backend/api/knowledge_audit.py:POST /compliance-report
 route:autobot-backend/api/knowledge_claude_memory.py:POST /import_claude_memory
-route:autobot-backend/api/knowledge_collections.py:GET /collections
-route:autobot-backend/api/knowledge_collections.py:POST /collections
 route:autobot-backend/api/knowledge_crawl.py:POST /crawl
 route:autobot-backend/api/knowledge_debug.py:GET /debug_redis
 route:autobot-backend/api/knowledge_debug.py:GET /fresh_stats
@@ -344,8 +342,6 @@ route:autobot-backend/api/project_state.py:GET /status
 route:autobot-backend/api/project_state.py:POST /auto-progress
 route:autobot-backend/api/project_state.py:POST /validate
 route:autobot-backend/api/push.py:DELETE /unsubscribe
-route:autobot-backend/api/realtime_session.py:GET /providers
-route:autobot-backend/api/realtime_session.py:PATCH /providers
 route:autobot-backend/api/redis.py:POST /test_connection
 route:autobot-backend/api/redis_service.py:GET /status
 route:autobot-backend/api/redis_service.py:POST /restart

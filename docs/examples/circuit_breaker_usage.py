@@ -25,7 +25,7 @@ import time
 from typing import Any, Dict, List
 
 # Import circuit breaker components
-from circuit_breaker import (
+from autobot_shared.circuit_breaker import (
     CircuitBreakerConfig,
     CircuitBreakerOpenError,
     circuit_breaker_async,

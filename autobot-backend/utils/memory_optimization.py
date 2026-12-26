@@ -21,6 +21,7 @@ import psutil
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_value import declared_default
 
 logger = get_logger(__name__)
 
@@ -455,9 +456,9 @@ def optimize_memory_usage():
     # Configure garbage collection thresholds for better performance
     # (threshold0, threshold1, threshold2)
     # More aggressive collection for generation 0 (short-lived objects)
-    gc_threshold0 = config.misc.gc_threshold_0 or 700
-    gc_threshold1 = config.misc.gc_threshold_1 or 10
-    gc_threshold2 = config.misc.gc_threshold_2 or 10
+    gc_threshold0 = config.misc.gc_threshold_0 or declared_default("misc.gc_threshold_0")
+    gc_threshold1 = config.misc.gc_threshold_1 or declared_default("misc.gc_threshold_1")
+    gc_threshold2 = config.misc.gc_threshold_2 or declared_default("misc.gc_threshold_2")
     gc.set_threshold(gc_threshold0, gc_threshold1, gc_threshold2)
 
     # Log current object counts

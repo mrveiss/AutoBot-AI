@@ -22,6 +22,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
+
 # ---------------------------------------------------------------------------
 # Ensure autobot-backend is on sys.path
 # ---------------------------------------------------------------------------
@@ -87,14 +89,14 @@ def _make_redis_mock(store: dict | None = None):
     mock = AsyncMock()
 
     async def _get(key):
-        key_str = key.decode() if isinstance(key, bytes) else key
+        key_str = decode_redis_value(key)
         v = store.get(key_str)
         return v.encode() if isinstance(v, str) else v
 
     async def _set(key, value, nx=False, px=None):
         if nx and key in store:
             return None
-        store[key] = value.decode() if isinstance(value, bytes) else value
+        store[key] = decode_redis_value(value)
         return True
 
     async def _exists(key):
@@ -116,10 +118,10 @@ def _make_redis_mock(store: dict | None = None):
 
     async def _redis_eval(script, numkeys, *args):
         # Implements the COMPARE_AND_PEXPIRE_LUA contract: GET==ARGV[1] -> PEXPIRE 1
-        key = args[0].decode() if isinstance(args[0], bytes) else args[0]
-        expected = args[1].decode() if isinstance(args[1], bytes) else args[1]
+        key = decode_redis_value(args[0])
+        expected = decode_redis_value(args[1])
         current = store.get(key)
-        current_s = current.decode() if isinstance(current, bytes) else current
+        current_s = decode_redis_value(current)
         if current_s == expected:
             return 1
         return 0

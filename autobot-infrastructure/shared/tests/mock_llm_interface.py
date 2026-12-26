@@ -25,7 +25,7 @@ class MockLLMInterface:
     mock_llm = MockLLMInterface()
 
     # New usage:
-    config_manager.set("llm.mock.enabled", True)
+    config_manager.set_nested("llm.mock.enabled", True)
     llm = get_llm_interface()
     """
 

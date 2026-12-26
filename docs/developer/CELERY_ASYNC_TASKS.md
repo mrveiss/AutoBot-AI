@@ -81,6 +81,8 @@ bounds are Celery's time limits and the future cancellation above.
   keeps the loop busy and later tasks in that child wait behind it.
 - **Celery time limits are not configured by default** (`celery_app.py` sets none). The only
   default bound is `AUTOBOT_WORKER_LOOP_RUN_TIMEOUT` (3600s), which cancels cooperatively.
+- **Work of unbounded length passes `timeout=NO_TIMEOUT`** (transcribing a recording of any length). Every
+  step of such a task needs its own budget, because nothing else ends a hung one.
 - **A blocked worker may need a restart.** If the loop is stuck in non-cooperative code,
   only restarting the child or the worker clears it (`--max-tasks-per-child` recycles
   children, but not one that is stuck).

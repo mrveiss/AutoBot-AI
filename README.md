@@ -362,7 +362,7 @@ Configuration is environment variables, read from these files (#18555):
 - **Development tooling:** `.env.base` (shared keys) and one overlay, `.env.localhost`, `.env.native-vm` or `.env.network`, loaded in that order.
 
 Key settings:
-- `AUTOBOT_DEPLOYMENT_MODE` — `distributed` (default) or `standalone` (defined in `autobot_shared/env_registry.py`)
+- `AUTOBOT_DEPLOYMENT_MODE` — `local`, `distributed`, `docker_local` or `kubernetes`; unset means auto-detect (`docker_local` in a container, otherwise `local`)
 - `AUTOBOT_LLM_PROVIDER` — `ollama` (default) or others
 
 ### LLM Providers and Fallback

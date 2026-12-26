@@ -195,6 +195,31 @@ class TestVLLM:
 
         assert (kwargs["temperature"], kwargs["top_p"]) == (0.9, 0.5)
 
+    def test_the_callers_cap_stop_and_penalties_reach_the_engine_kwargs(self):
+        req = _request()
+        req.max_tokens, req.max_tokens_explicit = 64, True
+        req.stop, req.frequency_penalty, req.presence_penalty = ["END"], 0.3, 0.4
+        kwargs = VLLMBaseProvider._inference_kwargs(req)
+
+        assert (kwargs["max_tokens"], kwargs["stop"]) == (64, ["END"])
+        assert (kwargs["frequency_penalty"], kwargs["presence_penalty"]) == (0.3, 0.4)
+
+    def test_a_task_default_limit_does_not_replace_the_engine_default(self):
+        req = _request()
+        req.max_tokens = 2048
+
+        assert VLLMBaseProvider._inference_kwargs(req)["max_tokens"] == 512
+
+    def test_api_kwargs_override_the_cap_stop_and_penalties(self):
+        req = _request()
+        req.max_tokens, req.max_tokens_explicit = 64, True
+        req.stop, req.frequency_penalty, req.presence_penalty = ["END"], 0.3, 0.4
+        sent = {"max_tokens": 32, "stop": ["X"], "frequency_penalty": 0.1, "presence_penalty": 0.2}
+        req.metadata["api_kwargs"] = dict(sent)
+        kwargs = VLLMBaseProvider._inference_kwargs(req)
+
+        assert {name: kwargs[name] for name in sent} == sent
+
     def test_a_zero_top_p_from_the_request_or_api_kwargs_is_raised_to_the_minimum(self):
         req = _request()
         req.top_p = 0

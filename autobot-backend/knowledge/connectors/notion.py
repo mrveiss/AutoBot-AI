@@ -28,6 +28,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector
 from knowledge.connectors.models import (
@@ -220,9 +221,7 @@ class NotionConnector(AbstractConnector):
             value = redis.get(key)
             if hasattr(value, "__await__"):
                 value = await value
-            if isinstance(value, bytes):
-                return value.decode("utf-8")
-            return value
+            return decode_redis_value(value)
         except Exception as exc:
             self.logger.warning("Redis load_timestamp failed for %s: %s", page_id, exc)
             return None

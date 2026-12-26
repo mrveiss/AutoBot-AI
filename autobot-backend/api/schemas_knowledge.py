@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
 from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
@@ -27,7 +28,7 @@ from constants.rag_graph_constants import (
     RAG_GRAPH_TRAVERSAL_DEPTH,
     RAG_RELATION_DEPTH,
 )
-from constants.threshold_constants import CategoryDefaults, QueryDefaults
+from constants.threshold_constants import AgentThresholds, CategoryDefaults, QueryDefaults
 from knowledge.ownership import AccessLevel, VisibilityLevel
 from type_defs.common import Metadata
 from utils.path_validation import contains_dotdot_traversal, contains_path_traversal
@@ -3147,7 +3148,7 @@ class VerificationConfig(BaseModel):
         description="Verification mode: autonomous|collaborative",
     )
     quality_threshold: float = Field(
-        default=0.7,
+        default=AgentThresholds.QUALITY_THRESHOLD,
         ge=0.0,
         le=1.0,
         description="Minimum quality score for autonomous storage",
@@ -3671,7 +3672,7 @@ class ConversationFileListResponse(BaseModel):
     total_files: int
     total_size: int
     page: int = 1
-    page_size: int = 50
+    page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE
 
 
 class FileUploadResponse(BaseModel):
@@ -4218,33 +4219,6 @@ class AddUrlRequest(BaseModel):
         return v
 
 
-class AudioIngestRequest(BaseModel):
-    """Request body for POST /api/knowledge_base/audio (URL-based ingestion)."""
-
-    url: str = Field(..., min_length=1, max_length=2000, description="YouTube URL or direct audio/video URL")
-    title: str = Field(default="", max_length=500)
-    category: str = Field(default="audio", max_length=100)
-    tags: List[str] = Field(default_factory=list)
-    whisper_model: str = Field(
-        default="base", pattern=r"^(tiny|base|small|medium|large|large-v2|large-v3)\z", description="Whisper model size"
-    )
-    language: str | None = Field(default=None, max_length=10, description="ISO-639-1 language hint")
-
-    @field_validator("url")
-    @classmethod
-    def validate_url(cls, v: str) -> str:
-        if not v.startswith(("http://", "https://")):
-            raise ValueError("URL must start with http:// or https://")
-        return v
-
-    @field_validator("tags")
-    @classmethod
-    def validate_tags(cls, v: list) -> list:
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags allowed")
-        return [str(t)[:50] for t in v]
-
-
 class DocsBrowseRequest(BaseModel):
     """Request model for browsing indexed documentation."""
 
@@ -4366,7 +4340,7 @@ class HybridSearchRequest(BaseModel):
     """Request model for hybrid (vector + graph) search."""
 
     query: str = Field(..., description="Search query text")
-    top_k: int = Field(10, ge=1, le=100, description="Number of vector matches")
+    top_k: int = Field(QueryDefaults.DEFAULT_TOP_K, ge=1, le=100, description="Number of vector matches")
     expand_relations: bool = Field(True, description="Expand results with graph relations")
     relation_depth: int = Field(RAG_RELATION_DEPTH, ge=1, le=3, description="Relation traversal depth")
     relation_types: List[str] | None = Field(None, description="Filter by relation types")
@@ -4802,7 +4776,7 @@ class NPUSearchRequest(BaseModel):
     """AI Stack search request model."""
 
     query: str = Field(..., description="Search query")
-    similarity_top_k: int = Field(10, description="Number of results to return", ge=1, le=100)
+    similarity_top_k: int = Field(QueryDefaults.DEFAULT_TOP_K, description="Number of results to return", ge=1, le=100)
     filters: Metadata | None = Field(None, description="Optional metadata filters")
     enable_npu_acceleration: bool = Field(True, description="Enable NPU acceleration")
     force_device: str | None = Field(None, description="Force specific device (npu/gpu/cpu)")
@@ -4957,7 +4931,7 @@ class ScopedSearchRequest(BaseModel):
     """Scoped search request with automatic permission filtering."""
 
     query: str = Field(..., min_length=1, description="Search query")
-    top_k: int = Field(default=10, ge=1, le=100, description="Maximum results")
+    top_k: int = Field(default=QueryDefaults.DEFAULT_TOP_K, ge=1, le=100, description="Maximum results")
     mode: str = Field(
         default=CategoryDefaults.SEARCH_MODE_HYBRID,
         pattern=r"^(" + "|".join(CategoryDefaults.SEARCH_MODES) + r")\z",

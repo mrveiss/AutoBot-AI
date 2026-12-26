@@ -83,7 +83,7 @@ import asyncio
 import concurrent.futures
 import inspect
 import threading
-from typing import Any, Coroutine, TypeVar
+from typing import Any, Awaitable, Coroutine, TypeVar
 
 from autobot_shared.logging_once import first_time
 
@@ -92,6 +92,7 @@ __all__ = [
     "run_or_schedule",
     "fire_and_forget",
     "fire_and_forget_threadsafe",
+    "finish_through_cancel",
     "pending_background_tasks",
     "pending_threadsafe_dispatches",
     "retain_until_done",
@@ -246,6 +247,42 @@ def retain_task(task: asyncio.Task[Any], registry: set[asyncio.Task[Any]], *, la
     registry.add(task)
     task.add_done_callback(lambda done: _retire_owned_task(done, registry, label))
     return task
+
+
+async def finish_through_cancel(work: Awaitable[T], *, name: str) -> T:
+    """Await *work* to its end, even when the caller is cancelled (#23782).
+
+    For work that must not be left half done: a file replace in a thread, a
+    record of what already happened. A cancel is held, through any number of
+    repeats, and raised once the work has finished. If the work failed after a
+    cancel, the failure is logged under *name* (type only, so that no secret in
+    a message reaches the log) and the cancel is still raised. With no cancel,
+    this behaves as ``await work`` does, including when the work itself is
+    cancelled.
+
+    It waits as long as the work takes, so the work needs its own time limit.
+    It cannot survive the event loop shutting down. Under an anyio cancel scope
+    (a Starlette ``StreamingResponse`` whose client disconnected) the cancel is
+    delivered again on every loop pass, so the wait spins, using CPU, until the
+    work ends. The first cancel is logged, so a stuck wait is not silent.
+    """
+    task = asyncio.ensure_future(work)
+    cancel: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            # ``wait`` rather than ``shield``: from Python 3.14 a shield whose
+            # waiter was cancelled reports the work's error to the loop handler.
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            if cancel is None and not task.done():  # once only: a cancel may be delivered many times
+                _log_threadsafe("warning", "%s: cancelled while still running; waiting for it to finish", name)
+            cancel = exc
+    if cancel is None:
+        return task.result()
+    error = None if task.cancelled() else task.exception()
+    if error is not None:
+        _log_threadsafe("error", "%s failed after its caller was cancelled: %s", name, type(error).__name__)
+    raise cancel
 
 
 def pending_background_tasks() -> frozenset[asyncio.Task[Any]]:

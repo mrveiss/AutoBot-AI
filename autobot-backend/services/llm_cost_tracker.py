@@ -27,6 +27,7 @@ from autobot_shared.local_models import is_local_model
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_claude_models import CLAUDE_FABLE, CLAUDE_HAIKU, CLAUDE_OPUS, CLAUDE_SONNET, LEGACY_PRICE_ROWS
 from autobot_shared.status_enums import LLMProvider  # noqa: F401 (re-exported, #12661)
 from autobot_shared.time_utils import event_time, now_utc, utc_timestamp
@@ -750,7 +751,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             if not model_data:
                 continue
 
-            key_str = key if isinstance(key, str) else key.decode("utf-8")
+            key_str = decode_redis_value(key)
             model_name = key_str.split(":")[-1]
 
             model_costs[model_name] = {
@@ -937,7 +938,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             for key, data in zip(agent_keys, results):
                 if not data:
                     continue
-                key_str = key if isinstance(key, str) else key.decode("utf-8")
+                key_str = decode_redis_value(key)
                 agent_id = key_str.split(":")[-1]
                 agents.append(
                     {
@@ -987,8 +988,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             raw = await redis.hget(self.AGENT_BUDGET_KEY, agent_id)
             if not raw:
                 return None
-            raw_str = raw if isinstance(raw, str) else raw.decode("utf-8")
-            return json.loads(raw_str)
+            return json.loads(decode_redis_value(raw))
         except Exception as e:
             logger.error("Failed to get agent budget: %s", e)
             return None
@@ -1000,11 +1000,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
         try:
             redis = await self.get_redis()
             raw_data = await redis.hgetall(self.AGENT_BUDGET_KEY)
-            budgets = {}
-            for k, v in raw_data.items():
-                k_str = k if isinstance(k, str) else k.decode("utf-8")
-                v_str = v if isinstance(v, str) else v.decode("utf-8")
-                budgets[k_str] = json.loads(v_str)
+            budgets = {decode_redis_value(k): json.loads(decode_redis_value(v)) for k, v in raw_data.items()}
             return budgets
         except Exception as e:
             logger.error("Failed to get agent budgets: %s", e)
@@ -1089,11 +1085,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
                 logger.warning("Redis unavailable — returning empty budget alerts")
                 return {}
             raw = await redis.hgetall(self.BUDGET_ALERTS_KEY)
-            result = {}
-            for k, v in raw.items():
-                k_str = k if isinstance(k, str) else k.decode("utf-8")
-                v_str = v if isinstance(v, str) else v.decode("utf-8")
-                result[k_str] = json.loads(v_str)
+            result = {decode_redis_value(k): json.loads(decode_redis_value(v)) for k, v in raw.items()}
             return result
         except Exception as e:
             logger.error("Failed to retrieve budget alerts: %s", e)
@@ -1129,7 +1121,7 @@ class LLMCostTracker(AsyncRedisClientMixin):
             for key, data in zip(user_keys, results):
                 if not data:
                     continue
-                key_str = key if isinstance(key, str) else key.decode("utf-8")
+                key_str = decode_redis_value(key)
                 user_id = key_str.split(":")[-1]
                 users.append(
                     {

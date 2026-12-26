@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
-from services.kb_wipe_action import plan_kb_wipe, register_kb_wipe_action
-from services.kb_wipe_request import request_kb_wipe
+from services.kb_wipe_action import register_kb_wipe_action
+from services.kb_wipe_request import planned_kb_wipe, request_kb_wipe
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(check_admin_permission)])
 
@@ -30,7 +30,7 @@ register_kb_wipe_action()
 @router.get("/knowledge-wipe")
 async def knowledge_wipe_plan() -> dict:
     """Read only: the databases and indexes a wipe would delete."""
-    return await plan_kb_wipe()
+    return await planned_kb_wipe()
 
 
 @router.post("/knowledge-wipe/requests", status_code=status.HTTP_201_CREATED)

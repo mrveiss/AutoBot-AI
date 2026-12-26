@@ -13,46 +13,18 @@ person's decision and stays one.
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalStatus
+from services.kb_cleanup_proposals import create_proposal_or_none, propose_logged, proposed_values
 from services.source_run_record_cleanup_action import ACTION, register_source_run_record_cleanup_action
 
 logger = get_logger(__name__)
 
 REQUESTED_BY = "source-run-record-cleanup"
+TITLE_PREFIX = "Remove run record of deleted code source: "
 
 # Registered at import: the handler must be in place before any approve() can reach a proposal
 # this module raised (as services/conversation_file_cleanup_proposals.py does).
 register_source_run_record_cleanup_action()
-
-#: Proposal states that keep a source from being proposed again.
-_BLOCKING = (ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value, ApprovalStatus.REVISION_REQUESTED.value)
-
-
-def _title(source_name: str) -> str:
-    """The proposal title, shortened with an ellipsis to fit ``Approval.title``; the full name is in the context."""
-    from models.approval import Approval
-
-    head = "Remove run record of deleted code source: "
-    room = Approval.title.type.length - len(head)
-    shown = source_name if len(source_name) <= room else source_name[: room - 1] + "\u2026"
-    return head + shown
-
-
-async def _already_proposed(db, source_id: str) -> bool:
-    """Whether this source has a proposal that must not be repeated. Plain columns only, any SQL dialect."""
-    from models.approval import Approval, ApprovalType
-
-    query = select(Approval.context).where(
-        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
-        Approval.requested_by_agent == REQUESTED_BY,
-        Approval.status.in_(_BLOCKING),
-    )
-    contexts = (await db.execute(query)).scalars().all()
-    return any(c and c.get("action") == ACTION and c.get("source_id") == source_id for c in contexts)
 
 
 async def propose_run_record_removal(source_id: str, source_name: str) -> str | None:
@@ -61,7 +33,6 @@ async def propose_run_record_removal(source_id: str, source_name: str) -> str | 
     None is returned when the source has no run record, or already has a proposal that stands.
     """
     from api.codebase_analytics.run_status import describe_run_state, run_record_id
-    from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
     from user_management.database import get_async_session_factory
 
@@ -77,27 +48,22 @@ async def propose_run_record_removal(source_id: str, source_name: str) -> str | 
     if run is None:
         return None
     async with get_async_session_factory()() as db:
-        if await _already_proposed(db, source_id):
+        if source_id in await proposed_values(db, REQUESTED_BY, ACTION, "source_id"):
             return None
-        try:
-            approval = await ApprovalGateService(db).create_approval(
-                title=_title(source_name),
-                approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-                description=f"The code source was deleted; its run record {record_id} (status, timestamps) remains.",
-                requested_by_agent=REQUESTED_BY,
-                context={"action": ACTION, "source_id": source_id, "source_name": source_name, "record_id": record_id},
-            )
-        except IntegrityError:
-            await db.rollback()  # uq_approvals_pending_source_run_record_cleanup: another delete's proposal won
-            logger.info("Run record cleanup proposal for source %s already pending (raised concurrently)", source_id)
-            return None
-    return str(approval.id)
+        approval = await create_proposal_or_none(
+            db,
+            ApprovalGateService(db),
+            requested_by=REQUESTED_BY,
+            title=f"{TITLE_PREFIX}{source_name}",
+            description=f"The code source was deleted; its run record {record_id} (status, timestamps) remains.",
+            context={"action": ACTION, "source_id": source_id, "source_name": source_name, "record_id": record_id},
+        )
+    return str(approval.id) if approval else None
 
 
 async def propose_run_record_removal_logged(source_id: str, source_name: str) -> None:
     """For the source-delete path, which must not fail on it: a failure is logged at error, the record stays."""
-    try:
-        if await propose_run_record_removal(source_id, source_name):
-            logger.info("Raised a run record cleanup proposal for deleted source %s", source_id)
-    except Exception as exc:
-        logger.error("Could not raise a run record cleanup proposal for source %s (record kept): %s", source_id, exc)
+    what = f"a run record cleanup proposal for source {source_id}"
+    proposed = await propose_logged(propose_run_record_removal(source_id, source_name), what, "record")
+    if proposed:
+        logger.info("Raised a run record cleanup proposal for deleted source %s", source_id)

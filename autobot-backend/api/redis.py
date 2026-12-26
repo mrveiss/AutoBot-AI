@@ -18,7 +18,7 @@ from api.schemas_system import (
 )
 from api.system_health import register_redis_probe
 from auth_middleware import check_admin_permission
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from services.config_service import ConfigService
 from utils.connection_utils import ConnectionTester
@@ -60,6 +60,8 @@ async def update_redis_config(config_data: dict):
     try:
         result = ConfigService.update_redis_config(config_data)
         return result
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception:
         logger.error("Error updating Redis config: %s", "Internal server error")
         raise HTTPException(status_code=500, detail="Error updating Redis config")

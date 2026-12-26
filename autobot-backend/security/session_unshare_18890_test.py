@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.coordination.work_claims import ClaimConflictError
+from autobot_shared.redis_utils import decode_redis_value
 from models.session_share import SessionShare, SessionShareAdoption
 from security import session_shares
 from security.session_ownership import SessionOwnershipValidator
@@ -41,7 +42,7 @@ class FakeRedis:
         return member in self.sets.get(key, set())
 
     async def smembers(self, key):
-        key = key.decode() if isinstance(key, bytes) else key
+        key = decode_redis_value(key)
         return {m.encode() for m in self.sets.get(key, set())}
 
     async def exists(self, key):

@@ -5,6 +5,7 @@ import { ROLE_PERMISSIONS } from '@/types/_generated/workflow'
 import type { Role } from '@/types/_generated/workflow'
 import { defineStore } from 'pinia'
 import { createLogger } from '@/utils/debugUtils'
+import { clearMediaTickets } from '@/utils/clearMediaTickets'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { isRealAuthToken } from '@/utils/authToken'
@@ -145,6 +146,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function logout() {
+    clearMediaTickets()
     currentUser.value = null
     authState.value = {
       isAuthenticated: false

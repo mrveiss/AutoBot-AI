@@ -11,8 +11,7 @@
 # sshd` or `sudo kill -9 $(pgrep auditd)` with no password.
 #
 # This wrapper hardcodes the exact ports and process pattern the platform's
-# own tooling already used before this fix (run_agent.sh,
-# deployment/deploy_hybrid.sh) and takes no
+# own tooling already used before this fix (run_agent.sh) and takes no
 # attacker-influenced argument that reaches lsof/kill/pkill as free text --
 # every subcommand is a fixed literal, validated before use; anything else
 # is refused with a non-zero exit.
@@ -32,9 +31,8 @@ set -euo pipefail
 # account's own environment said before it ran `sudo`). Setting that
 # variable ahead of the call would have killed whatever listened on an
 # attacker-chosen port instead -- finding 1 by another route. There is no
-# root-owned SSOT env file guaranteed to exist at the point either caller
-# (run_agent.sh, a local dev-machine script never deployed by Ansible;
-# deploy_hybrid.sh, a hybrid local-deployment script) invokes this wrapper
+# root-owned SSOT env file guaranteed to exist at the point its caller
+# (run_agent.sh, a local dev-machine script never deployed by Ansible) invokes this wrapper
 # -- roles/backend's own deployed .env (backend.env.j2) is owned by
 # backend_user, which defaults to the SAME 'autobot' account this wrapper
 # does not trust, so reading THAT would not close the hole either. Each

@@ -56,6 +56,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, ClassVar, Dict, FrozenSet, Iterable, Mapping, Optional, Tuple
 from urllib.parse import quote, unquote_plus, urlsplit, urlunsplit
 
+from autobot_shared.jwt_shape import JWT_RE as _JWT_RE
 from autobot_shared.secret_redaction_vocabulary import (
     AUTHORIZATION_TERMS,
     BROAD_FRAGMENTS,
@@ -447,12 +448,6 @@ _PEM_BLOCK_RE = re.compile(
     rf"[\s\S]{{0,{_PEM_BODY_MAX}}}?-----END [A-Z0-9 ]{{0,{_PEM_HEADER_MAX}}}PRIVATE KEY-----"
 )
 
-# A JWT is three base64url segments joined by dots.  The HEADER always opens ``eyJ`` (``alg`` is
-# mandatory); the PAYLOAD is anchored on the dot structure only, since a serializer emitting
-# ``{ "sub"`` encodes to ``eyAi`` (#16688).  Deliberately a superset of ``a2a/pii_pipeline.py``'s
-# ``jwt_re``, never a narrowing (see docs/developer/REDACTION_BOUNDARY.md).
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
-
 # Provider-specific prefixes with a fixed, well-documented shape — the same
 # patterns every mainstream secret scanner (gitleaks, trufflehog, detect-secrets)
 # keys on, so a match here is unambiguous regardless of surrounding context.
@@ -551,8 +546,8 @@ def scan_content_for_credentials(text: str) -> list[ContentMatch]:
         if _claim(m.start(), m.end()):
             matches.append(ContentMatch("pem_private_key", m.start(), m.end(), "high"))
     for m in _JWT_RE.finditer(text):
-        if _claim(m.start(), m.end()):
-            matches.append(ContentMatch("jwt", m.start(), m.end(), "high"))
+        if _claim(m.start("jwt"), m.end()):
+            matches.append(ContentMatch("jwt", m.start("jwt"), m.end(), "high"))
     for m in _KNOWN_PREFIX_RE.finditer(text):
         if _claim(m.start(), m.end()):
             matches.append(ContentMatch("known_key_prefix", m.start(), m.end(), "high"))

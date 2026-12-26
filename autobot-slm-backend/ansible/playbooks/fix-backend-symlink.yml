@@ -17,6 +17,9 @@
   become: true
   gather_facts: true
 
+  vars_files:
+    - vars/backend-env.yml  # backend_port: the port the updater renders the unit with (#23807)
+
   vars:
     backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
     # symlink_action: remove|restore (must be provided via -e)
@@ -140,6 +143,6 @@
 
           Next steps:
           1. Monitor service: journalctl -u autobot-backend -f
-          2. Test health: curl http://localhost:8443/api/health
+          2. Test health: curl http://127.0.0.1:{{ backend_port }}/api/health
           3. If still crashing, check logs: tail -f /var/log/autobot/backend-error.log
           ====================================================

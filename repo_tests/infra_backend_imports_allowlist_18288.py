@@ -24,7 +24,6 @@ _P = _I + "shared/scripts/"
 
 BACKEND_TOOLS: dict[str, str] = {
     _P + "analysis/test_service_registry.py": "backend tool: deliberately exercises utils.service_registry",
-    _P + "analysis/debug_circuit_breaker.py": "backend tool: inspects the backend's circuit-breaker manager state",
     _P + "analysis/demo_secure_web_research.py": "backend tool: demonstrates the backend's secure web research",
     _P + "analysis/main.py": "backend tool: starts the backend app via app_factory",
     _P + "analysis/simple_kb_test.py": "backend tool: checks the backend's KnowledgeBase",
@@ -107,10 +106,6 @@ BACKEND_TOOLS: dict[str, str] = {
     _P + "test_llm_awareness.py": ("backend tool: checks the backend's LLM self-awareness and its middleware"),
     _P + "test_phase2_migration.py": ("backend tool: checks the backend's error boundaries and metrics collectors"),
     _P + "trace_backend.py": ("backend tool: traces the backend's app_factory startup"),
-    _P
-    + "utilities/migrate_codebase_to_chromadb.py": (
-        "backend tool: scopes every document id through api.source_scope.require_source_id (#22398)"
-    ),
     _P + "utilities/manage_classification.py": ("backend tool: manages the backend's workflow classifier"),
     _P
     + "utilities/migrate_encryption.py": (

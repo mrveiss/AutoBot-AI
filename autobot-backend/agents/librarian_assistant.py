@@ -21,8 +21,9 @@ from agents.librarian_assistant_documents import build_document_content, build_d
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import AgentThresholds
 from autobot_shared.url_safety import host_matches
-from config import config
+from config import config_manager
 from knowledge.write_scope import internal_write_scope
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
@@ -52,7 +53,7 @@ class LibrarianAssistant:
 
     def __init__(self):
         """Initialize the Librarian Assistant Agent."""
-        self.config = config
+        self.config = config_manager
         self.knowledge_base = None  # #18122: canonical instance resolved lazily
         self.llm = get_llm_service()
 
@@ -60,7 +61,9 @@ class LibrarianAssistant:
         self.enabled = self.config.get_nested("librarian_assistant.enabled", True)
         self.max_search_results = self.config.get_nested("librarian_assistant.max_search_results", 5)
         self.max_content_length = self.config.get_nested("librarian_assistant.max_content_length", 2000)
-        self.quality_threshold = self.config.get_nested("librarian_assistant.quality_threshold", 0.7)
+        self.quality_threshold = self.config.get_nested(
+            "librarian_assistant.quality_threshold", AgentThresholds.QUALITY_THRESHOLD
+        )
         self.auto_store_quality = self.config.get_nested("librarian_assistant.auto_store_quality", True)
 
         # Trusted domains for content assessment

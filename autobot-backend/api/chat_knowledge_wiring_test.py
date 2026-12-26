@@ -404,7 +404,7 @@ class TestTheRouterIsGated:
         stub it (`chat_shared_links_tracking_16861_test.py:37` returns a
         canned user). Relying on whatever state the process happens to hold
         makes this order-dependent: the first version of this test read a
-        real middleware whose dev-header and JWT paths were already primed by
+        real middleware whose session and JWT paths were already primed by
         an earlier test, and got 200 from a correctly gated route.
 
         So the resolution is pinned to "nobody", which is the only input under

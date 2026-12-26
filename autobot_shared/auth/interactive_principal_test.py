@@ -61,7 +61,7 @@ def test_a_login_jwt_session_or_websocket_login_is_a_human(user):
         ("internal service key", {"username": "service:slm", "role": "admin", "service": True}),
         ("run JWT", {"username": "run:r1", "role": "run_jwt", "auth_method": "run_jwt"}),
         ("device JWT", {"username": "device:d1", "user_id": "u-1", "auth_method": "device_jwt"}),
-        ("dev header", {"username": "dev_admin", "role": "admin", "auth_method": "development"}),
+        ("a role nobody verified", {"username": "dev_admin", "role": "admin", "auth_method": "development"}),
         ("auth disabled", {"user_id": "admin", "username": "admin", "role": "admin", "auth_disabled": True}),
         ("jwt without the login marker", {"username": "alice", "auth_method": "jwt"}),
         ("jwt with a falsy login marker", {**_JWT_HUMAN, "login_token": False}),

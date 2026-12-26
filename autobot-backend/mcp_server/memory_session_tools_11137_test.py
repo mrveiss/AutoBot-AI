@@ -11,6 +11,7 @@ import pytest
 
 import memory.verbatim_sessions as vs
 from autobot_memory_graph.owner_scope import OwnerScope
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.ssot_config import config
 from mcp_server.autobot_server import AutoBotMCPServer
 from mcp_server.principal import bind_owner, unbind_owner
@@ -176,7 +177,7 @@ def test_non_int_turn_does_not_raise_and_sorts_last():
 
 @pytest.mark.asyncio
 async def test_session_read_marks_text_untrusted_and_redacts(_env):
-    leaked = "AKIA" + "X" * 3
+    leaked = aws_access_key_id(body="X" * 3)
     _env.rows = [
         (
             "c0",

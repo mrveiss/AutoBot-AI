@@ -7,7 +7,7 @@ AssemblyAI cloud ASR adapter (Issue #10147).
 
 Vault credential: ASSEMBLYAI_API_KEY
 API:     AssemblyAI v2 upload → submit (speaker_labels=true) → poll
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 import asyncio
@@ -23,6 +23,13 @@ logger = get_logger(__name__)
 _BASE_URL = "https://api.assemblyai.com/v2"
 _POLL_INTERVAL = 3.0
 _POLL_TIMEOUT = 600.0
+
+
+def _timed_words(words: Optional[list]) -> Optional[List[dict]]:
+    """An utterance's ``words`` (times in milliseconds) as ours; None unless every word has text and both times."""
+    if not words or not all(w.get("text") and w.get("start") is not None and w.get("end") is not None for w in words):
+        return None
+    return [{"word": w["text"], "start": w["start"] / 1000.0, "end": w["end"] / 1000.0} for w in words]
 
 
 class AssemblyAIProvider(CloudSpeechProvider):
@@ -102,6 +109,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
                     confidence=float(utt.get("confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=_timed_words(utt.get("words")),
                 )
             )
         return segments

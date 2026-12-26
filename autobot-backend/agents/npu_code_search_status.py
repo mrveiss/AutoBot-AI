@@ -10,6 +10,7 @@ Split from ``npu_code_search_agent.py``, which sits at its size ceiling.
 from typing import Any, Dict, Tuple
 
 from autobot_shared.redis_scan import count_keys, scan_keys
+from autobot_shared.redis_utils import decode_redis_value
 
 
 async def fetch_index_status(
@@ -22,7 +23,7 @@ async def fetch_index_status(
     file_count = await count_keys(redis_client, f"{scope}file:*")
     language_stats = {}
     for lang_key in await scan_keys(redis_client, f"{scope}lang:*"):
-        key = lang_key.decode() if isinstance(lang_key, bytes) else lang_key
+        key = decode_redis_value(lang_key)
         language_stats[key.split(":")[-1]] = await redis_client.scard(lang_key)
     cache_count = await count_keys(redis_client, f"{search_cache_prefix}*")
     return file_count, language_stats, cache_count

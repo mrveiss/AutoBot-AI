@@ -75,9 +75,9 @@ from src.llm_interface import get_llm_interface
 import config_manager
 
 # Enable mock provider for testing
-config_manager.set("llm.mock.enabled", True)
-config_manager.set("llm.ollama.enabled", False)
-config_manager.set("llm.openai.enabled", False)
+config_manager.set_nested("llm.mock.enabled", True)
+config_manager.set_nested("llm.ollama.enabled", False)
+config_manager.set_nested("llm.openai.enabled", False)
 
 llm = get_llm_interface()
 # Mock provider will be used automatically

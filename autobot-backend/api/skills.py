@@ -48,6 +48,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from skills.manager import SkillManager, get_skill_manager
 from skills.registry import get_skill_registry
 
@@ -185,7 +186,7 @@ async def get_skill_traces(
     if skill:
         idx_keys = [f"mcp_trace_idx:{skill}"]
     else:
-        idx_keys = [k.decode() if isinstance(k, bytes) else k async for k in redis.scan_iter("mcp_trace_idx:*")]
+        idx_keys = [decode_redis_value(k) async for k in redis.scan_iter("mcp_trace_idx:*")]
 
     trace_ids: list = []
     for idx_key in idx_keys:
@@ -196,7 +197,7 @@ async def get_skill_traces(
     seen: set = set()
     unique_ids = []
     for tid in trace_ids:
-        tid_str = tid.decode() if isinstance(tid, bytes) else tid
+        tid_str = decode_redis_value(tid)
         if tid_str not in seen:
             seen.add(tid_str)
             unique_ids.append(tid_str)

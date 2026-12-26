@@ -19,17 +19,16 @@ import requests
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests.test_helpers import live_backend_url
+from tests.test_helpers import live_auth_headers, live_backend_url
 
 
 class FileUploadAPITests(unittest.TestCase):
     """Test file upload API endpoints"""
 
-    HEADERS = {"X-User-Role": "admin"}
-
     def setUp(self):
         """Set up test environment; every test here dials the backend (#19479)."""
         self.BASE_URL = live_backend_url() + "/api/files"
+        self.HEADERS = live_auth_headers()
         self.test_files = []
 
     def tearDown(self):

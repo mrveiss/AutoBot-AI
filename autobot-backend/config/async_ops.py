@@ -18,8 +18,16 @@ import aiofiles
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
-from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
+from config.loader import (
+    REPAIRED_SINCE_LOAD,
+    ConfigFileUnloadableError,
+    deep_merge,
+    require_loadable,
+)
+from config.settings_merge import apply_changes, leaf_paths, replace_chosen
+from config.sync_ops import reload_if_repaired
 
 logger = logging.getLogger(__name__)
 
@@ -158,15 +166,24 @@ class AsyncOperationsMixin:
             raise
 
     @with_retry(RetryPolicy(max_attempts=3, base_delay=1.0, max_delay=5.0, strategy=RetryStrategy.EXPONENTIAL_BACKOFF))
-    async def _write_file_async(self, file_path: Path, data: Dict[str, Any]) -> None:
-        """Write config file asynchronously with retry: temp file + atomic replace under the sidecar lock (#18482)"""
+    async def _write_file_async(
+        self,
+        file_path: Path,
+        data: Dict[str, Any],
+        view: Dict[str, Any] | None,
+        chosen: set,
+        missed: frozenset,
+        replaced: tuple,
+    ) -> Dict[str, Any]:
+        """Write config file asynchronously with retry: temp file + atomic replace under the sidecar lock (#18482)
+
+        Returns what was written.
+        """
         try:
-            if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
-                text = yaml.dump(data, default_flow_style=False)
-            else:
-                text = json.dumps(data, indent=2, ensure_ascii=False)
             # Issue #358 - blocking file work off the event loop
-            await asyncio.to_thread(self._replace_file_locked, file_path, text)
+            return await asyncio.to_thread(self._replace_file_locked, file_path, data, view, chosen, missed, replaced)
+        except ConfigFileUnloadableError:
+            raise  # already logged, and not a serialization failure
         except OSError as e:
             logger.error("Failed to write config file %s: %s", file_path, e)
             raise
@@ -175,10 +192,38 @@ class AsyncOperationsMixin:
             raise
 
     @staticmethod
-    def _replace_file_locked(file_path: Path, text: str) -> None:
-        """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
+    def _replace_file_locked(
+        file_path: Path,
+        data: Dict[str, Any],
+        view: Dict[str, Any] | None,
+        chosen: set,
+        missed: frozenset,
+        replaced: tuple,
+    ) -> Dict[str, Any]:
+        """Replace ``file_path`` so a reader in another process never sees a truncated file.
+
+        With a *view*, only what *data* changes against it (and the *chosen* paths) goes into what the file holds
+        (#23716); without one, *data* is the whole file. *replaced* is a path set by name, whose value takes the
+        place of what was there.
+        """
         with exclusive_file_lock(file_path):
-            write_atomically(file_path, text)
+            held = require_loadable(file_path)  # memory must not replace a broken file (#23738)
+            if str(file_path) in missed:  # nor what was built without it a repaired one
+                raise ConfigFileUnloadableError(file_path, REPAIRED_SINCE_LOAD)
+            before = copy.deepcopy(held)
+            if view is not None:
+                apply_changes(held, view, deep_merge(view, data), chosen)
+            if replaced:
+                replace_chosen(
+                    held if view is not None else data, before, data, before if view is None else view, replaced
+                )
+            if view is not None:
+                data = held
+            if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
+                write_atomically(file_path, yaml.dump(data, default_flow_style=False))
+            else:
+                write_atomically(file_path, json.dumps(data, indent=2, ensure_ascii=False))
+            return data
 
     async def load_config_async(self, config_type: str = "main", use_cache: bool = True) -> Dict[str, Any]:
         """Load configuration asynchronously with Redis caching"""
@@ -188,7 +233,7 @@ class AsyncOperationsMixin:
                 # Same lock and re-entry guard as the sync readers (#18661).
                 with self._get_sync_lock():
                     self._refresh_if_stale()
-                    return self._config.copy()
+                    return copy.deepcopy(self._config)  # a caller's edit never reaches the live one
 
             # Try Redis cache first for other config types
             if use_cache:
@@ -210,10 +255,15 @@ class AsyncOperationsMixin:
 
             return file_data or {}
 
-    async def save_config_async(self, config_type: str, data: Dict[str, Any]) -> None:
-        """Save configuration asynchronously with Redis caching"""
-        import time
+    async def save_config_async(
+        self, config_type: str, data: Dict[str, Any], *, chosen: set = frozenset(), replaced: tuple = ()
+    ) -> None:
+        """Save configuration asynchronously with Redis caching.
 
+        For ``main`` and ``settings`` only what *data* changes against the loaded configuration, and the *chosen*
+        paths, is stored; a key *data* leaves out stays, except under the *replaced* path. Other config types are
+        replaced whole.
+        """
         async with await self._get_async_lock():
             # Filter out prompts
             filtered_data = copy.deepcopy(data)
@@ -229,15 +279,25 @@ class AsyncOperationsMixin:
             else:
                 file_path = self.config_dir / f"{config_type}.json"
 
-            await self._write_file_async(file_path, filtered_data)
+            # What was loaded and missed at this moment: the caller's data was built from it
+            missed = getattr(self, "_missed_files", frozenset())
+            view = None
+            if config_type in ("main", "settings"):
+                with self._get_sync_lock():
+                    view = copy.deepcopy(self._config)
+            try:
+                written = await self._write_file_async(file_path, filtered_data, view, chosen, missed, replaced)
+            except ConfigFileUnloadableError:
+                if str(file_path) in getattr(self, "_missed_files", ()):
+                    self._sync_cache_timestamp = None  # the next read loads the file again
+                raise
 
-            # Update cache if main config
-            if config_type == "main":
-                self._config = filtered_data
-                self._sync_cache_timestamp = time.time()
+            # Read the files again: what is live is the merge of them, not the caller's data
+            if view is not None:
+                await asyncio.to_thread(self.reload)
 
             # Save to Redis cache
-            await self._save_to_redis_cache(config_type, filtered_data)
+            await self._save_to_redis_cache(config_type, written)
 
             logger.info("Saved %s config asynchronously", config_type)
 
@@ -257,8 +317,18 @@ class AsyncOperationsMixin:
         return value
 
     async def set_config_value_async(self, config_type: str, key: str, value: Any) -> None:
-        """Set specific config value asynchronously with dot notation support"""
-        config = await self.load_config_async(config_type)
+        """Set specific config value asynchronously with dot notation support.
+
+        A mapping replaces the one at *key*: a key left out is removed from the file, a credential too. So a caller
+        that sets a mapping holding credentials passes them, or their masks, and not a partial mapping (#17038).
+        """
+        layer = {"main": self.base_config_file, "settings": self.settings_file}.get(config_type)
+        if layer is not None:
+            await asyncio.to_thread(reload_if_repaired, self, layer)  # build on a repaired file (#23738)
+            await asyncio.to_thread(require_loadable, layer)  # a file broken since the load is named
+        # From the file: the Redis copy has its secrets redacted, and may be older than the file.
+        loaded = await self.load_config_async(config_type, use_cache=False)
+        config = copy.deepcopy(loaded)  # a refused save changes nothing live
 
         keys = key.split(".")
         current = config
@@ -269,7 +339,8 @@ class AsyncOperationsMixin:
             current = current[k]
 
         current[keys[-1]] = value
-        await self.save_config_async(config_type, config)
+        chosen = leaf_paths({keys[-1]: value}, tuple(keys[:-1]))  # a scalar is stored even if it equals a default
+        await self.save_config_async(config_type, config, chosen=chosen, replaced=tuple(keys))
 
     async def close(self) -> None:
         """Clean up async resources"""

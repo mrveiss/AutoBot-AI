@@ -1134,7 +1134,7 @@
       test -f {{ slm_credentials_dir }}/{{ slm_credentials_file }} &&
         . {{ slm_credentials_dir }}/{{ slm_credentials_file }} || true ;
       set +a ;
-      PYTHONPATH="{{ slm_backend_dir }}:{{ slm_shared_dir }}:{{ slm_base_dir }}"
+      PYTHONPATH="{{ slm_backend_dir }}:{{ slm_base_dir }}"
       {{ slm_backend_dir }}/venv/bin/python3 -c "import main" 2>&1
       | tee -a {{ slm_log_dir }}/slm-startup-smoke.log
   args:

@@ -71,3 +71,29 @@ register_env_var(
         component="slm",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S",
+        type=int,
+        default=900,
+        description=(
+            "Seconds, at least 1, an optional post-sync step (the media libraries) may run; its failure "
+            "never fails the sync (services/post_sync_timeouts.py, #23661)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_ROLE_RESPONSE_WAIT_S",
+        type=int,
+        default=15,
+        description=(
+            "Seconds a role sync request waits for the sync before it answers that it is still running; keep it "
+            "below the browser's request limit (services/post_sync_timeouts.py, #23661)."
+        ),
+        component="slm",
+    )
+)

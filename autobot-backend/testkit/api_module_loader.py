@@ -27,6 +27,9 @@ from pydantic import BaseModel
 
 from autobot_shared.testkit.module_loader import load_module_from_path
 
+#: ``autobot-backend/api``: the tree the hollow ``api`` package resolves its real submodules against.
+_BACKEND_API_DIR = Path(__file__).resolve().parent.parent / "api"
+
 _STUB_NAMES = (
     "config",
     "config.manager",
@@ -45,9 +48,15 @@ def _is_api(name: str) -> bool:
 
 
 def _install_api_stubs() -> None:
-    """An empty ``api`` package plus ``api.schemas_system`` whose attributes are empty BaseModels."""
+    """A hollow ``api`` package plus ``api.schemas_system`` whose attributes are empty BaseModels.
+
+    The package's ``__init__`` never runs, but its path is the backend's own ``api/`` directory, so a light
+    sibling the loaded module imports (``api.files_admin_paths``, ``api.schemas_admin_files``: files.py's own
+    split, #22142) loads for real from the right tree; ``api.schemas_system`` is already in ``sys.modules``
+    as the stand-in, so the heavy chain stays cut. ``_restore`` removes every ``api.*`` loaded here.
+    """
     api_pkg = types.ModuleType("api")
-    api_pkg.__path__ = []  # type: ignore[attr-defined]
+    api_pkg.__path__ = [str(_BACKEND_API_DIR)]  # type: ignore[attr-defined]
     api_pkg.__package__ = "api"
     api_pkg.__spec__ = None
     sys.modules["api"] = api_pkg

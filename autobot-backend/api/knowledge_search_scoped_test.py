@@ -231,6 +231,7 @@ def _make_bare_searcher():
     searcher._tag_filter = None
     searcher._keyword_searcher = None
     searcher._hybrid_searcher = None
+    searcher.redis_ready = lambda: False
     # Mock vector_store so ensure_initialized and _validate pass
     searcher.vector_store = MagicMock()
     return searcher

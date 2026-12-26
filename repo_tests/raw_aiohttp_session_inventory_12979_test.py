@@ -211,6 +211,24 @@ def test_the_detector_finds_a_known_construction() -> None:
     assert sites, "detector found no construction in the pooled client itself — every count below is meaningless"
 
 
+def test_every_exemption_matches_a_session_the_scan_would_otherwise_report() -> None:
+    """An exemption that matches nothing is dead configuration that reads as authoritative (#15656).
+
+    Constructing a session is not enough: a path the scan never reaches (the sibling's tree, a
+    test, an archive) is exempted from nothing, which is how the backend guard's entry went inert.
+    """
+    root = repo_root()
+    tracked = set(_tracked_python_files(root))
+    unreached = [
+        path
+        for path in sorted(EXEMPT)
+        if path not in tracked or path.startswith(SIBLING_TREE) or _is_test_or_archive(path)
+    ]
+    assert not unreached, f"exempt paths this guard never scans, so the entry exempts nothing: {unreached}"
+    inert = [path for path in sorted(EXEMPT) if not client_session_sites((root / path).read_text(encoding="utf-8"))]
+    assert not inert, f"exempt owners that construct no session, so the entry must follow the call or go: {inert}"
+
+
 def test_the_walk_reaches_the_tree_it_claims_to_scan() -> None:
     """The scope must be a real population, or the inventory check passes vacuously."""
     paths = scoped_paths()

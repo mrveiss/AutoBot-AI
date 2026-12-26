@@ -21,6 +21,7 @@ from uuid import UUID
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.temporal_search import TemporalSearchService
 
 logger = get_logger(__name__)
@@ -188,7 +189,7 @@ class RootCauseAnalyzer:
             key = f"task:{task_id}:error_event_id"
             event_id = await self.redis_client.get(key)
             if event_id:
-                return event_id.decode() if isinstance(event_id, bytes) else event_id
+                return decode_redis_value(event_id)
             return None
         except Exception as e:
             logger.warning("Failed to lookup error event for task %s: %s", task_id, e)

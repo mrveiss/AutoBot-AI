@@ -227,7 +227,10 @@ async def test_transcript_analysis_records_against_the_caller_and_recording(trac
     from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 
     request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
-    with patch.object(transcripts, "get_llm_service", return_value=service.svc):
+    with (
+        patch.object(transcripts, "get_llm_service", return_value=service.svc),
+        patch.object(transcripts, "chosen_llm_provider", return_value="fake"),
+    ):
         tokens = await _drain(transcripts._stream_analysis("A: hi", request, user_id="alice", recording_id=456))
 
     assert tokens == ["Hello ", "world"]
@@ -245,6 +248,7 @@ async def test_transcriber_ask_records_against_the_caller_and_recording(tracker,
     request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="alice", is_admin=False)))
     with (
         patch.object(ai, "get_llm_service", return_value=service.svc),
+        patch.object(ai, "chosen_llm_provider", return_value="fake"),
         patch.object(ai, "build_segment_list", AsyncMock(return_value=[])),
     ):
         response = await ai.ai_ask(7, AiAskRequest(action="summarize"), request, db)

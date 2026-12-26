@@ -35,6 +35,7 @@ class FileWatcherMixin:
         # Update cache for main config
         if config_type == "main":
             self._config = new_data
+            self._load_generation = getattr(self, "_load_generation", 0) + 1
             self._sync_cache_timestamp = time.time()
 
         # Save to Redis cache

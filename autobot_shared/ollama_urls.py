@@ -16,17 +16,14 @@ path-prefixed gateway base. A query string or fragment is NOT supported.
 
 from urllib.parse import urlsplit, urlunsplit
 
-from autobot_shared.ssot_constants import (
-    PATH_OLLAMA_CHAT,
-    PATH_OLLAMA_EMBEDDINGS,
-    PATH_OLLAMA_GENERATE,
-    PATH_OLLAMA_PULL,
-    PATH_OLLAMA_TAGS,
-)
-
 _API_ROOT_SUFFIXES = ("/api", "/v1")
 
-# Model-details endpoint; lives here because ssot_constants.py is size-frozen (859 lines).
+# This module imports nothing of ours: the settings build URLs with it while they are still loading (#18357).
+PATH_OLLAMA_GENERATE = "/api/generate"
+PATH_OLLAMA_CHAT = "/api/chat"
+PATH_OLLAMA_TAGS = "/api/tags"
+PATH_OLLAMA_PULL = "/api/pull"
+PATH_OLLAMA_EMBEDDINGS = "/api/embeddings"
 PATH_OLLAMA_SHOW = "/api/show"
 PATH_OLLAMA_PS = "/api/ps"
 PATH_OLLAMA_VERSION = "/api/version"

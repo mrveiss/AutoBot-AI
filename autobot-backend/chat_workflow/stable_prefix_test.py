@@ -11,6 +11,7 @@ import pytest
 
 from chat_workflow.llm_handler import LLMHandlerMixin
 from chat_workflow.tiered_context_sources import append_memory_context
+from knowledge.search_filters import SYSTEM_SCOPE
 
 
 def _handler():
@@ -87,5 +88,5 @@ async def test_memory_block_follows_the_stable_text():
         patch("chat_history.layers.TIERED_CONTEXT_ENABLED", False),
         patch("memory.essential_story.EssentialStoryGenerator", return_value=gen),
     ):
-        out = await append_memory_context("STABLE", _session(), "hi", "m")
+        out = await append_memory_context("STABLE", _session(), "hi", "m", SYSTEM_SCOPE)
     assert out == "STABLE\n\nMEMORY"

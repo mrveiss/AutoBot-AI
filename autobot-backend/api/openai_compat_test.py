@@ -176,6 +176,7 @@ def configured_cost_completion(monkeypatch):
             return response, None
         chunks = []
         async for chunk in response.body_iterator:
+            # not-a-redis-reply: a chunk of the HTTP response body iterator.
             chunks.append(chunk.decode() if isinstance(chunk, bytes) else chunk)
         return response, "".join(chunks)
 

@@ -23,7 +23,6 @@ from knowledge.search_filters import filter_for_user_id
 from knowledge.suggestion_text import build_snippet, kb_document_title
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.vector_stores.chroma import ChromaVectorStore
 from autobot_shared.logging_manager import get_logger
@@ -53,7 +52,6 @@ class SuggestionsMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: "ChromaVectorStore"
     initialized: bool
 

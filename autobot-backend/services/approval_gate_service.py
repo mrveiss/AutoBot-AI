@@ -12,9 +12,9 @@ notifications for pending approvals.
 
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -29,30 +29,18 @@ from services.approval_execution import (
     run_post_approval_actions,
     set_verified_decider,
 )
-from services.approval_record_fields import payload_hash_of, record_fields
+from services.approval_lifecycle import (
+    APPROVAL_TRANSITIONS,
+    add_pending_approval,
+    approval_unexpired_clause,
+    claim_approval_transition,
+    is_approval_expired,
+    reopen_approval_for_review,
+)
+from services.approval_record_fields import record_fields
 
 logger = get_logger(__name__)
 SYSTEM_OF_RECORD = system_of_record("approval")
-
-# Valid state transitions: source -> {allowed targets}
-_VALID_TRANSITIONS = {
-    ApprovalStatus.PENDING.value: {
-        ApprovalStatus.APPROVED.value,
-        ApprovalStatus.REJECTED.value,
-        ApprovalStatus.REVISION_REQUESTED.value,
-        ApprovalStatus.EXPIRED.value,
-        ApprovalStatus.WITHDRAWN.value,
-    },
-    ApprovalStatus.REVISION_REQUESTED.value: {
-        ApprovalStatus.APPROVED.value,
-        ApprovalStatus.REJECTED.value,
-    },
-}
-
-
-def _expired(approval: Approval) -> bool:
-    """Whether the row's ``expires_at`` has passed, whether or not a sweeper has marked it yet."""
-    return approval.expires_at is not None and approval.expires_at <= now_utc()
 
 
 class ApprovalGateService:
@@ -90,13 +78,16 @@ class ApprovalGateService:
         The keyword-only record fields (#13421) are for server-side emitters; they are validated
         by ``record_fields`` and are deliberately not accepted from the HTTP create route.
         """
-        approval = Approval(
+        if company_id is not None and expires_at is not None:
+            # No sweep or decision path handles a scoped expiry, so the row would block its work for good.
+            raise ValueError("a company-scoped approval cannot carry expires_at yet")
+        approval = await add_pending_approval(
+            self.session,
             **({"id": approval_id} if approval_id else {}),
             company_id=company_id,
             title=title,
             description=description,
             approval_type=approval_type,
-            status=ApprovalStatus.PENDING.value,
             requested_by_agent=requested_by_agent,
             workflow_id=workflow_id,
             workflow_step=workflow_step,
@@ -111,8 +102,6 @@ class ApprovalGateService:
                 owner_user=owner_user,
             ),
         )
-        self.session.add(approval)
-        await self.session.flush()
         for tid in task_ids or ():
             self.session.add(TaskApprovalLink(approval_id=approval.id, task_id=tid))
 
@@ -194,24 +183,25 @@ class ApprovalGateService:
         approval_id: uuid.UUID,
         description: str | None = None,
         context: Dict[str, Any] | None = None,
+        *,
+        actor: str,
+        check: Callable[[Approval], None] | None = None,
     ) -> Approval:
-        """Resubmit after revision request, reset to pending."""
-        approval = await self._get_or_raise(approval_id)
-        if approval.status != ApprovalStatus.REVISION_REQUESTED.value:
-            raise ValueError(f"Cannot resubmit: status is {approval.status}, " "expected revision_requested")
+        """Resubmit after revision request, reset to pending.
 
-        approval.status = ApprovalStatus.PENDING.value
-        approval.decided_by_user = None
-        approval.decided_at = None
-        if description is not None:
-            approval.description = description
-        if context is not None:
-            approval.context = context
-            if approval.source:
-                approval.payload_hash = payload_hash_of(context)
+        The row is locked and re-read first: the write is by primary key, so without that it would
+        overwrite a decision committed since this session loaded it. *check* (who may resubmit, and
+        with what) runs on that fresh row and raises to refuse.
+        """
+        approval = await self._get_or_raise(approval_id)
+        await self.session.refresh(approval, with_for_update=True)
+        if check is not None:
+            check(approval)
+        reopen_approval_for_review(self.session, approval, description, context, actor=actor)
 
         await self.session.commit()
         await self.session.refresh(approval)
+        await self.session.refresh(approval, attribute_names=["comments", "task_links"])
         await self._notify("approval_pending", approval)
         logger.info("Approval %s resubmitted", approval_id)
         return approval
@@ -385,7 +375,7 @@ class ApprovalGateService:
         owner. A sourced row with no owner matches nobody but an admin -- unknown is never unowned.
         A past ``expires_at`` is hidden (#18412) even before a sweeper has marked the row.
         """
-        visible = [or_(Approval.expires_at.is_(None), Approval.expires_at > now_utc())]
+        visible = [approval_unexpired_clause()]
         visible.extend(self.visibility(viewer, is_admin))
         return await self.list_approvals(
             status=ApprovalStatus.PENDING.value,
@@ -456,32 +446,16 @@ class ApprovalGateService:
         new_status: ApprovalStatus,
         decided_by: str | None,
         *,
-        unexpired_only: bool,
+        unexpired_only: bool = False,
     ) -> bool:
-        """Atomically move a row to *new_status*; True only for the caller that won (#18413).
-
-        One conditional UPDATE keyed on the allowed source statuses, so two concurrent decisions
-        cannot both pass: the loser matches no row. Resume runs only for the winner.
-        """
-        allowed_from = [src for src, targets in _VALID_TRANSITIONS.items() if new_status.value in targets]
-        conditions = [
-            Approval.id == approval_id,
-            Approval.company_id.is_(None),
-            Approval.status.in_(allowed_from),
-        ]
-        if unexpired_only:
-            conditions.append(or_(Approval.expires_at.is_(None), Approval.expires_at > now_utc()))
-        stmt = (
-            update(Approval)
-            .where(*conditions)
-            .values(status=new_status.value, decided_by_user=decided_by, decided_at=now_utc())
-            .returning(Approval.id)
+        """The shared atomic transition, on the unscoped queue; resume runs only for the winner."""
+        return await claim_approval_transition(
+            self.session, approval_id, new_status, decided_by, scope=None, unexpired_only=unexpired_only
         )
-        return (await self.session.execute(stmt)).first() is not None
 
     async def withdraw(self, approval_id: uuid.UUID, by: str = "system") -> bool:
         """Withdraw a pending approval its source no longer needs decided; never resumes the source (#20917)."""
-        if not await self._claim(approval_id, ApprovalStatus.WITHDRAWN, by, unexpired_only=False):
+        if not await self._claim(approval_id, ApprovalStatus.WITHDRAWN, by):
             await self.session.rollback()
             return False
         await self.session.commit()
@@ -491,7 +465,7 @@ class ApprovalGateService:
 
     async def _expire_if_pending(self, approval_id: uuid.UUID) -> Approval | None:
         """Claim pending -> EXPIRED, commit, notify and resume; None when someone else decided first."""
-        if not await self._claim(approval_id, ApprovalStatus.EXPIRED, None, unexpired_only=False):
+        if not await self._claim(approval_id, ApprovalStatus.EXPIRED, None):
             await self.session.rollback()
             return None
         await self.session.commit()
@@ -511,8 +485,8 @@ class ApprovalGateService:
     async def _review_decider(self, approval_id: uuid.UUID, decider_id: uuid.UUID | None) -> None:
         """The action's check on who decides, in the transaction the transition commits: its locks hold until then."""
         approval = await self._get_or_raise(approval_id)
-        approvable = ApprovalStatus.APPROVED.value in _VALID_TRANSITIONS.get(approval.status, ())
-        if not approvable or _expired(approval):
+        approvable = ApprovalStatus.APPROVED.value in APPROVAL_TRANSITIONS.get(approval.status, ())
+        if not approvable or is_approval_expired(approval):
             return  # no decision to review: ``_transition`` gives its usual error
         try:
             await review_decision(approval, self.session, decider_id)
@@ -531,7 +505,7 @@ class ApprovalGateService:
         """Perform a status transition atomically; resume the source only for the winning caller."""
         current = await self._get_or_raise(approval_id)
         prior_status = current.status  # read now: a rollback below expires the instance
-        if _expired(current):
+        if is_approval_expired(current):
             if prior_status == ApprovalStatus.PENDING.value:
                 await self._expire_if_pending(approval_id)
             raise ValueError(f"Cannot transition: approval {approval_id} expired")
@@ -558,6 +532,8 @@ class ApprovalGateService:
     ) -> None:
         """Publish the notification: the approval on ``global``, its workflow identity on ``workflow:{id}``.
 
+        A company-scoped approval goes to ``company:{id}`` instead of ``global``: only its members may subscribe.
+
         ``global`` reaches every authenticated client, so it carries no workflow id (#17354); a subscriber that is
         entitled to a workflow reads those two fields from that workflow's own channel.
         """
@@ -565,7 +541,7 @@ class ApprovalGateService:
             from events.bus import PersistStrategy, publish_event
 
             await publish_event(
-                "global",
+                "global" if approval.company_id is None else f"company:{approval.company_id}",
                 event_type=event_type,
                 payload={
                     "approval_id": str(approval.id),

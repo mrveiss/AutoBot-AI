@@ -176,6 +176,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#14143 — inbound message dedup keyed by platform/channel/message id.",
     ),
+    "autobot-backend/services/mcp_approval_grant.py": (
+        1,
+        "#23347 -- spends a single-use approval token (SET NX EX on its MAC) so a replayed header is refused. "
+        "No holder, no renewal, nothing released; not a work claim.",
+    ),
     "autobot-backend/services/run_jwt.py": (
         1,
         "#7677 — a refreshed JTI's denylist entry, so an old token is one-use.",

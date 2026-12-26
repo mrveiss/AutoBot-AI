@@ -89,6 +89,7 @@ def parse_device_permissions(raw: object) -> frozenset[str]:
     """
     if isinstance(raw, (list, tuple)):
         return _known_names(raw)
+    # not-a-redis-reply: a database column value; a bytearray and undecodable bytes are handled here.
     if isinstance(raw, (bytes, bytearray)):
         try:
             raw = raw.decode("utf-8")

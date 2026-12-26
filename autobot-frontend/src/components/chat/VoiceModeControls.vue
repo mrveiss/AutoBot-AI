@@ -17,6 +17,10 @@
       data-testid="voice-mode"
       @update:model-value="emit('update:mode', $event as ConversationMode)"
     />
+    <span v-if="lookupFailed" class="flex items-center gap-1 text-xs" role="alert" data-testid="voice-provider-failed">
+      {{ $t('chat.voice.realtimeWebrtc') }}: {{ $t('common.errorBoundary.fetchError') }}
+      <BaseButton size="sm" variant="ghost" @click="retryLookup">{{ $t('common.retry') }}</BaseButton>
+    </span>
     <BaseTooltip :text="$t('chat.voice.languageLabel')">
       <template #default="{ describedby }">
         <BaseBadge variant="info" size="sm" :aria-describedby="describedby" data-testid="voice-language">
@@ -43,8 +47,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseSelectMenu, BaseTooltip } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseSelectMenu, BaseTooltip } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import { useRealtimeProvider } from '@/composables/useRealtimeProvider'
 import type { ConversationMode } from '@/composables/useVoiceConversation'
 import type { VoiceConnection } from '@/composables/chat/useVoiceConversationView'
 
@@ -58,7 +63,17 @@ const MODES: { value: ConversationMode; label: string }[] = [
   { value: 'full-duplex', label: 'chat.voice.fullDuplex' },
   { value: 'realtime-webrtc', label: 'chat.voice.realtimeWebrtc' },
 ]
-const options = computed(() => MODES.map((m) => ({ value: m.value, label: t(m.label) })))
+// Realtime sends audio to a cloud provider, so the option names it and is disabled without one (#17736).
+const { name: providerName, failed: lookupFailed, retry: retryLookup } = useRealtimeProvider()
+const options = computed(() =>
+  MODES.map((m) => {
+    const label = t(m.label)
+    if (m.value !== 'realtime-webrtc') return { value: m.value, label }
+    return providerName.value
+      ? { value: m.value, label: `${label} · ${providerName.value}` }
+      : { value: m.value, label, disabled: true }
+  })
+)
 const connectionText = computed(() =>
   props.connection?.connected ? t('chat.voice.connected') : t('chat.voice.disconnected')
 )

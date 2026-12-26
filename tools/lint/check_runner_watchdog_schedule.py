@@ -28,6 +28,26 @@ true for the host-side schedule to even be installable:
   (``scripts/systemd/runner-watchdog@.service`` /
   ``.timer``) exist and are tracked, so "install the watchdog" has something
   concrete to install rather than a description of what someone should write.
+- Every self-hosted label a workflow or composite action under ``.github/``
+  routes to is declared by some inventory runner's ``labels`` (#23650): a route
+  naming a retired host's label otherwise queues, or clamps to nothing, silently.
+  Read as a label: every value of a literal ``runs-on`` that is not a
+  GitHub-hosted image; every label quoted in a value position of a ``runs-on``
+  expression (the bare literal and the operands of ``&&`` and ``||``; not a
+  comparison operand, a function argument or an index) that is not a
+  GitHub-hosted image; every item of a list, or of a bracketed JSON route in
+  any string, that names ``self-hosted``; and, by the ``autobot-`` prefix every
+  custom inventory label carries, a label quoted anywhere in a ``runs-on``
+  expression, a value of a matrix key that ``runs-on`` reads (nested too:
+  ``matrix.a.b`` or ``matrix['a']['b']``), and a runner input (a ``with:``
+  value, or an input's ``default`` or ``options``, named ``runner`` or
+  ``*_runner``). Not read: a label without that prefix as a function argument of
+  a ``runs-on`` expression, in a matrix value or in a runner input; a scalar
+  label a script computes; and a label that reaches ``runs-on`` through a
+  repository variable or a matrix an expression builds. A ``runs-on`` that reads
+  ``matrix`` whole (``toJSON(matrix)``, a comparison), or by a numeric or
+  computed index or a ``*`` filter, cannot be resolved, so the audit fails and
+  names the job.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -81,10 +101,53 @@ SERVICE_TEMPLATE_PATH = _REPO_ROOT / "scripts" / "systemd" / "runner-watchdog@.s
 TIMER_TEMPLATE_PATH = _REPO_ROOT / "scripts" / "systemd" / "runner-watchdog@.timer"
 
 #: At least one runner must be listed, or the whole audit asserts nothing
-#: (#15309's own reach-floor requirement). Both currently-registered runners
-#: (Little-Slave, Second-Little-Slave) are listed today, so 1 is a floor, not
-#: a target -- raise it if the fleet grows and this should track headcount.
+#: (#15309's own reach-floor requirement). Every registered runner is listed
+#: (#23650), so 1 is a floor, not a target -- raise it if this should track
+#: headcount.
 INVENTORY_FLOOR = 1
+
+GITHUB_DIR = _REPO_ROOT / ".github"
+
+#: ``runs-on`` prefixes of GitHub-hosted images: out of scope for the label check.
+_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
+
+#: One list item that is a label, optionally quoted.
+_LABEL_RE = re.compile(r"""^["']?[A-Za-z0-9_.-]+["']?$""")
+
+#: A flow list naming ``self-hosted`` inside a string: ``fromJSON('[...]')`` or a JSON route built by a script.
+_ROUTE_LIST_RE = re.compile(r"\[([^\[\]]*\bself-hosted\b[^\[\]]*)\]")
+
+#: The prefix every custom label in the inventory carries (``autobot-heavy``, ``autobot-light``). Outside a literal
+#: ``runs-on`` a label sits among event names, comparison operands and paths, so only a value with this prefix is
+#: read as one there. repo_tests/runner_watchdog_schedule_test.py fails when a custom inventory label lacks it.
+CUSTOM_LABEL_PREFIX = "autobot-"
+
+#: A custom label quoted inside a string: ``'autobot-x'`` in an expression, or the JSON ``"autobot-x"``.
+_QUOTED_CUSTOM_RE = re.compile(rf"""["']({re.escape(CUSTOM_LABEL_PREFIX)}[A-Za-z0-9_.-]+)["']""")
+
+#: A matrix key, and a ``matrix`` reference in a ``runs-on``: one or more ``.key`` or ``['key']`` segments.
+#: GitHub expressions read context and property names case-insensitively, so both reference patterns do too.
+_MATRIX_KEY = r"[A-Za-z_][A-Za-z0-9_-]*"
+_MATRIX_KEY_RE = re.compile(_MATRIX_KEY)
+_MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\s*\])+)", re.IGNORECASE)
+
+#: ``matrix`` still followed by an index or property once every ``_MATRIX_REF_RE`` reference is collapsed to
+#: ``matrix``: a numeric or computed index, or a ``*`` filter, which the label scan cannot resolve.
+_UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]", re.IGNORECASE)
+
+#: A ``${{ }}`` expression body (a ``}}`` inside a quoted string does not end it), a quoted string literal, and
+#: ``matrix`` with no index or property after it: the whole context, passed to a function or compared.
+_EXPRESSION_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}")
+_LITERAL_RE = re.compile(r"'[^']*'")
+_BARE_MATRIX_RE = re.compile(r"(?<![.\w-])matrix(?![\w-])(?!\s*[\[.])", re.IGNORECASE)
+
+#: One token of an expression: a string literal (``''`` escapes a quote), a name, a comparison or any other sign.
+_TOKEN_RE = re.compile(r"'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_-]*|==|!=|<=|>=|\S")
+_COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+_NAME_START_RE = re.compile(r"[A-Za-z_]")
+
+#: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
+_RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
 
 #: Read by check_code_quality_guard_reach.py --audit (registered in
 #: _GUARDED_CHECKERS there). This checker's real inputs are all UNDER
@@ -95,6 +158,8 @@ INVENTORY_FLOOR = 1
 #: change it exists to catch (#14550/#14551's shape).
 GUARD_INPUT_PATHS = (
     "scripts/runner-watchdog-inventory.yaml",
+    ".github/workflows/**",
+    ".github/actions/**",
     "scripts/systemd/runner-watchdog@.service",
     "scripts/systemd/runner-watchdog@.timer",
 )
@@ -259,6 +324,180 @@ def audit(
     return reached, problems
 
 
+def _labels_in(node: object) -> set[str]:
+    """Self-hosted labels named anywhere under a parsed workflow node."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        found |= _runs_on_labels(node.get("runs-on")) | _matrix_labels(node) | _runner_input_labels(node)
+        for value in node.values():
+            found |= _labels_in(value)
+    elif isinstance(node, list):
+        if "self-hosted" in node:  # an expression item is not a label itself; _custom_labels reads inside it
+            found |= {str(item) for item in node if "${{" not in str(item)}
+        for item in node:
+            found |= _labels_in(item)
+    elif isinstance(node, str):
+        for body in _ROUTE_LIST_RE.findall(node.replace('\\"', '"')):
+            parts = [part.strip() for part in body.split(",") if part.strip()]
+            if all(_LABEL_RE.match(part) for part in parts):  # not a shell `[ "$x" = "self-hosted" ]` test
+                found |= {part.strip("\"'") for part in parts}
+    return found
+
+
+def _custom_labels(value: object) -> set[str]:
+    """``autobot-*`` labels in a routing value: a plain YAML value is read whole, and a quoted literal inside a
+    string (an expression or a JSON route) is read on its own. Lists are read item by item."""
+    if isinstance(value, list):
+        return {label for item in value for label in _custom_labels(item)}
+    if not isinstance(value, str):
+        return set()
+    if value.startswith(CUSTOM_LABEL_PREFIX) and _LABEL_RE.match(value):
+        return {value.strip("\"'")}
+    return set(_QUOTED_CUSTOM_RE.findall(value))
+
+
+def _value_literals(body: str) -> list[str]:
+    """The string literals of one expression body that can become its value: not a comparison operand, bare or
+    inside a parenthesised operand, and not inside a function call's parentheses or an index. Other grouping
+    parentheses keep their literals."""
+    tokens = ["", *_TOKEN_RE.findall(body), ""]
+    groups: list[tuple[bool, int]] = []  # per open bracket: (literals unread, len(found) when it opened)
+    found: list[str] = []
+    for before, token, after in zip(tokens, tokens[1:], tokens[2:]):
+        if token in ("(", "["):
+            unread = token == "[" or before in _COMPARISONS or bool(_NAME_START_RE.match(before))
+            groups.append((unread, len(found)))
+        elif token in (")", "]"):
+            start = groups.pop()[1] if groups else len(found)
+            if after in _COMPARISONS:  # the group just closed is the left operand: drop what it collected
+                del found[start:]
+        elif len(token) > 1 and token.startswith("'") and not any(unread for unread, _ in groups):
+            if before not in _COMPARISONS and after not in _COMPARISONS:
+                found.append(token[1:-1])
+    return found
+
+
+def _expression_labels(values: list[object]) -> set[str]:
+    """Self-hosted labels quoted in a value position of the ``runs-on`` expressions among ``values``."""
+    bodies = [body for v in values if isinstance(v, str) for body in _EXPRESSION_RE.findall(v)]
+    literals = [literal for body in bodies for literal in _value_literals(body)]
+    return {v.strip('"') for v in literals if _LABEL_RE.match(v) and not v.startswith(_HOSTED_PREFIXES)}
+
+
+def _runs_on_labels(runs_on: object) -> set[str]:
+    """Labels of a ``runs-on``: every literal value that is not GitHub-hosted, every such label quoted in a value
+    position of an expression (``cond && 'my-host' || 'ubuntu-latest'``), and every ``autobot-*`` label quoted
+    anywhere in one (``fromJSON('"autobot-x"')``)."""
+    if isinstance(runs_on, dict):
+        runs_on = runs_on.get("labels")
+    values = runs_on if isinstance(runs_on, list) else [runs_on]
+    literal = {v for v in values if isinstance(v, str) and "${{" not in v and not v.startswith(_HOSTED_PREFIXES)}
+    return literal | _expression_labels(values) | _custom_labels(values)
+
+
+def _strings(node: object) -> list[str]:
+    """Every string value under a ``runs-on``, unescaped, whether it is a scalar, a list or a mapping."""
+    if isinstance(node, str):
+        return [node]
+    items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+    return [text for item in items for text in _strings(item)]
+
+
+def _matrix_values(node: object, path: list[str]) -> list[object]:
+    """Values at ``path`` under a matrix node; a list on the way is read item by item, and a mapping at the end
+    of the path is a ``runs-on`` object, read by its ``labels``. A string met before the end of the path is an
+    expression that builds the rest, so it is returned for its quoted labels. Keys match case-insensitively."""
+    if isinstance(node, list):
+        return [value for item in node for value in _matrix_values(item, path)]
+    if not path:
+        return [node.get("labels") if isinstance(node, dict) else node]
+    if isinstance(node, dict):
+        hits = [value for key, value in node.items() if str(key).lower() == path[0].lower()]
+        return [found for hit in hits for found in _matrix_values(hit, path[1:])]
+    return [node] if isinstance(node, str) else []
+
+
+def _matrix_labels(job: dict) -> set[str]:
+    """``autobot-*`` labels among the ``strategy.matrix`` values the job's ``runs-on`` reads as ``matrix.<key>``,
+    nested keys included, in the matrix itself and in its ``include`` rows. A matrix built by an expression is
+    not read."""
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return set()
+    include = matrix.get("include")
+    rows = [matrix, *(row for row in include if isinstance(row, dict))] if isinstance(include, list) else [matrix]
+    refs = [ref for text in _strings(job.get("runs-on")) for ref in _MATRIX_REF_RE.findall(text)]
+    paths = [_MATRIX_KEY_RE.findall(ref) for ref in refs]
+    return _custom_labels([value for row in rows for path in paths for value in _matrix_values(row, path)])
+
+
+def _runner_input_labels(node: dict) -> set[str]:
+    """``autobot-*`` labels passed to (``with:``) or offered by (``inputs:`` default and options) an input that
+    carries a runner, such as a reusable workflow's ``runner`` read by ``runs-on: ${{ fromJSON(inputs.runner) }}``."""
+    values: list[object] = []
+    for block in (node.get("with"), node.get("inputs")):
+        for name, value in block.items() if isinstance(block, dict) else ():
+            if isinstance(name, str) and _RUNNER_INPUT_RE.match(name):
+                values += [value.get("default"), value.get("options")] if isinstance(value, dict) else [value]
+    return _custom_labels(values)
+
+
+def routed_labels(github_dir: pathlib.Path = GITHUB_DIR) -> dict[str, list[str]]:
+    """``{label: files routing to it}`` over every workflow and composite action."""
+    files = [*github_dir.glob("workflows/*.y*ml"), *github_dir.glob("actions/**/action.y*ml")]
+    routed: dict[str, list[str]] = {}
+    for path in sorted(files):
+        for label in _labels_in(yaml.safe_load(path.read_text(encoding="utf-8"))):
+            routed.setdefault(label, []).append(_rel(path))
+    return routed
+
+
+def _reads_unresolved_matrix(text: str) -> bool:
+    """Whether a ``runs-on`` string reads ``matrix`` in a form the label scan cannot resolve."""
+    if _UNREAD_MATRIX_RE.search(_MATRIX_REF_RE.sub("matrix", text)):
+        return True
+    return any(_BARE_MATRIX_RE.search(_LITERAL_RE.sub("''", body)) for body in _EXPRESSION_RE.findall(text))
+
+
+def _unread_matrix_routes(github_dir: pathlib.Path) -> list[str]:
+    """One problem per workflow job whose ``runs-on`` reads ``matrix`` in a form the label scan cannot resolve."""
+    problems: list[str] = []
+    for path in sorted(github_dir.glob("workflows/*.y*ml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = data.get("jobs") if isinstance(data, dict) else None
+        for job_id, job in jobs.items() if isinstance(jobs, dict) else ():
+            texts = _strings(job.get("runs-on")) if isinstance(job, dict) else []
+            if any(_reads_unresolved_matrix(text) for text in texts):
+                problems.append(
+                    f"{_rel(path)}: job '{job_id}' reads matrix in runs-on whole, by a numeric or computed index "
+                    "or by a '*' filter, so its labels cannot be checked: use matrix.<key> or matrix['<key>'] (#23650)."
+                )
+    return problems
+
+
+def audit_routes(
+    inventory_path: pathlib.Path = INVENTORY_PATH, github_dir: pathlib.Path = GITHUB_DIR
+) -> tuple[int, list[str]]:
+    """Returns (distinct labels routed to, problems) for labels no inventory runner declares, and for matrix
+    references the scan cannot resolve (#23650)."""
+    try:
+        runners = load_inventory(inventory_path).get("runners") or []
+        routed = routed_labels(github_dir)
+        unread = _unread_matrix_routes(github_dir)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return 0, [f"could not check routed runner labels: {exc}"]
+    if not routed:
+        return 0, [*unread, f"no self-hosted route found under {_rel(github_dir)}: the label check asserted nothing."]
+    declared = {str(label).lower() for r in runners if isinstance(r, dict) for label in (r.get("labels") or [])}
+    return len(routed), unread + [
+        f"label '{label}' is routed to by {', '.join(files)} but no runner in {_rel(inventory_path)} "
+        "declares it: register the runner and list it, or remove the route (#23650)."
+        for label, files in sorted(routed.items())
+        if label.lower() not in declared
+    ]
+
+
 def main(argv: list[str]) -> int:
     configure_logging(logger)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -273,7 +512,9 @@ def main(argv: list[str]) -> int:
         parser.error("nothing to do — pass --audit")
 
     reached, problems = audit()
-    scope = f"{reached} runner(s) in the watchdog inventory"
+    labels, route_problems = audit_routes()
+    problems += route_problems
+    scope = f"{reached} runner(s) in the watchdog inventory and {labels} routed label(s)"
 
     if problems:
         logger.error("%s", "\n\n".join(problems))

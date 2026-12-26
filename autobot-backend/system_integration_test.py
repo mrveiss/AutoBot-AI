@@ -5,6 +5,7 @@ Integration tests for complete AutoBot system workflows
 Tests how different system components work together end-to-end
 """
 
+import gc
 import statistics
 import time
 
@@ -43,6 +44,27 @@ _PERF_ENDPOINTS = [
     "/api/security/command-history",
     "/api/security/audit-log",
 ]
+
+
+#: Requests sent before the starting value is taken, so first-use loading is not counted as growth (#23804).
+_MEMORY_WARMUP_REQUESTS = 20
+_MEMORY_REQUESTS = 100
+_MEMORY_LIMIT_MB = 50
+
+
+def _memory_growth_mb(call):
+    """How much this process grew over _MEMORY_REQUESTS calls, measured after warm-up calls."""
+    import psutil
+
+    process = psutil.Process()
+    for _ in range(_MEMORY_WARMUP_REQUESTS):
+        call()
+    gc.collect()
+    before = process.memory_info().rss
+    for _ in range(_MEMORY_REQUESTS):
+        call()
+    gc.collect()
+    return (process.memory_info().rss - before) / 1024 / 1024
 
 
 def _measure_medians(calls):
@@ -365,31 +387,27 @@ class TestSystemPerformance:
         offenders = _relative_offenders(_measure_medians(calls))
         assert slow_endpoint in offenders
 
+    def _status_call(self):
+        """One request to the status route, checked for 200."""
+        response = self.client.get("/api/security/status")
+        assert response.status_code == 200
+
     def test_memory_usage_stability(self):
         """Test memory usage doesn't grow excessively"""
-        import gc
-        import os
+        growth = _memory_growth_mb(self._status_call)
+        assert growth < _MEMORY_LIMIT_MB, f"Memory grew by {growth:.1f}MB"
 
-        import psutil
+    def test_memory_check_flags_a_route_that_keeps_memory(self):
+        """Negative control (#23804): 1 MB kept on every request must exceed the limit, warm-up or not."""
+        kept = []
 
-        # Get initial memory usage
-        process = psutil.Process(os.getpid())
-        initial_memory = process.memory_info().rss / 1024 / 1024  # MB
+        def leaking_call():
+            self._status_call()
+            kept.append(b"x" * 1024 * 1024)  # not zeros: an untouched zero page is not resident
 
-        # Make many API calls
-        for i in range(100):
-            response = self.client.get("/api/security/status")
-            assert response.status_code == 200
-
-        # Force garbage collection
-        gc.collect()
-
-        # Check final memory usage
-        final_memory = process.memory_info().rss / 1024 / 1024  # MB
-        memory_growth = final_memory - initial_memory
-
-        # Memory growth should be reasonable (less than 50MB for 100 calls)
-        assert memory_growth < 50, f"Memory grew by {memory_growth:.1f}MB"
+        growth = _memory_growth_mb(leaking_call)
+        assert len(kept) == _MEMORY_WARMUP_REQUESTS + _MEMORY_REQUESTS
+        assert growth >= _MEMORY_LIMIT_MB, f"a leak of 1 MB per request showed as {growth:.1f}MB"
 
 
 class TestSystemCompatibility:

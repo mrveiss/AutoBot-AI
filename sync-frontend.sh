@@ -115,12 +115,12 @@ if [[ "$DEV_MODE" == "true" ]]; then
     echo "=================================="
     echo -e "${BLUE}Summary:${NC}"
     echo "  • Mode: 🧪 Development source sync"
-    echo "  • Target: Frontend VM (${AUTOBOT_FRONTEND_HOST:-localhost})"
+    echo "  • Target: Frontend VM (${AUTOBOT_FRONTEND_HOST})"
     echo "  • Status: ✅ Source files synced"
     echo ""
     echo -e "${BLUE}Next steps:${NC}"
     echo "  • Frontend dev server will auto-reload changes"
-    echo "  • Open browser: http://${AUTOBOT_FRONTEND_HOST:-localhost}:${AUTOBOT_FRONTEND_PORT:-5173}"
+    echo "  • Open browser: http://${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT:-5173}"
     echo "  • Check console for any errors"
     exit 0
 else

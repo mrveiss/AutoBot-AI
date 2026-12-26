@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.schemas_system import ClearCacheResponse
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.settings_version import (
@@ -44,7 +44,6 @@ from autobot_shared.settings_version import (
     stale_conflict,
 )
 from services.config_revision_service import ConfigRevisionService
-from services.config_rollback import keep_live_secrets
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
 
@@ -81,12 +80,12 @@ def _guarded_save(
     """Run the save; returns ``(before_config, result)``. A stale ``If-Match`` is a 409 (#18493)."""
     try:
         before_config = read()
-        result = save(
-            keep_live_secrets(data, before_config),
-            expected_version=expected_version(request),
-        )
+        # masks are restored inside the save, under the lock, against a fresh view (#23716)
+        result = save(data, expected_version=expected_version(request))
     except StaleSettingsVersion as exc:
         raise stale_conflict(exc) from exc
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Error saving %s config: %s", entity_id, str(e))
         raise_server_error("API_0003", f"Error saving {entity_id} config")

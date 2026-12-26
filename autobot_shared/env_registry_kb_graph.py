@@ -4,7 +4,7 @@
 write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
 sweep ones (#22223), and the paged-read / IVFPQ-build ones (#23426).
 
-Sibling of ``env_registry_knowledge`` (which sits at the 600-line ceiling), imported by
+Sibling of ``env_registry_knowledge`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
 """
 
@@ -297,5 +297,33 @@ register_env_var(
         ),
         component="knowledge",
         range=(1, 10000),
+    )
+)
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        description=(
+            "Seconds the code-graph purge of a deleted code source may take before it is abandoned and the "
+            "removal is proposed for approval instead."
+        ),
+        component="backend",
+    )
+)
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds shutdown waits for the cleanup of deleted code sources that is still running. It runs after "
+            "uvicorn's graceful wait and shares what the unit's stop timeout leaves with every other shutdown step."
+        ),
+        component="backend",
     )
 )

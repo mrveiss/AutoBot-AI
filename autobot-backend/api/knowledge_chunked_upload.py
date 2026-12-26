@@ -181,7 +181,10 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
         whisper_model=params["whisper_model"],
         language=params["language"],
     )
-    return {"document_id": reply.document_id, "word_count": reply.word_count}
+    result = {"document_id": reply.document_id, "word_count": reply.word_count}
+    if reply.no_speech:  # the staged file goes after this: the person has to be told now
+        result["no_speech"] = reply.no_speech
+    return result
 
 
 def _failure_code(exc: Exception) -> str:

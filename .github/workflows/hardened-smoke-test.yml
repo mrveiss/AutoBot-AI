@@ -126,13 +126,15 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
+        timeout-minutes: 20  # #23391: above the loop's 900s deadline, so the loop fails by name first
         run: |
           echo "Waiting for hardened services to become healthy..."
           . .github/smoke/lib.sh  # #23036
           max_attempts=90
           attempt=0
+          deadline=$((SECONDS + 900))
 
-          while [ $attempt -lt $max_attempts ]; do
+          while [ $attempt -lt $max_attempts ] && [ $SECONDS -lt $deadline ]; do
             attempt=$((attempt + 1))
             echo "Attempt $attempt/$max_attempts: Checking service health..."
 
@@ -173,16 +175,17 @@ jobs:
         # the backend container against the live SLM. The generated AUTOBOT_JWT_SECRET differs from
         # secrets/slm_jwt_secret.txt, so a pass also shows the mounted file beats the env. No value is printed.
         run: |
-          docker compose --env-file docker/.env.docker exec -T autobot-backend \
-            python3 - < .github/smoke/slm_service_jwt_probe.py
+          . .github/smoke/lib.sh  # #23391
+          compose_exec autobot-backend python3 - < .github/smoke/slm_service_jwt_probe.py
 
       - name: Verify hardened constraints are active
         shell: bash
         run: |
           set -euo pipefail
+          . .github/smoke/lib.sh  # #23391: bounded; also provides fe for the health checks below
 
           echo "=== Service status ==="
-          docker compose \
+          bounded "docker compose ps" docker compose \
             -f docker-compose.yml \
             -f docker-compose.hardened.yml \
             --env-file docker/.env.docker \
@@ -190,16 +193,25 @@ jobs:
 
           echo ""
           echo "=== Verify read-only root filesystem on backend ==="
-          if docker exec autobot-backend sh -c "touch /readonly-test 2>/dev/null"; then
-            echo "FAIL: backend root filesystem is writable (read_only not enforced)"
+          # Passes only on positive evidence: the shell in the container says `touch` met EROFS. An exec that fails
+          # (no container, restarting, hung) or any other refusal proves nothing about the filesystem.
+          rc=0
+          verdict="$(bounded "docker exec autobot-backend: touch /readonly-test" \
+            docker exec autobot-backend sh -c 'if out=$(LC_ALL=C touch /readonly-test 2>&1); then echo writable
+              else case "$out" in *"Read-only file system"*) echo erofs ;; *) echo "$out" ;; esac; fi')" || rc=$?
+          if [ "$rc" != 0 ]; then
+            echo "FAIL: the read-only probe did not run in autobot-backend (exit $rc)"
             exit 1
-          else
-            echo "OK backend root filesystem is read-only"
+          elif [ "$verdict" != erofs ]; then
+            echo "FAIL: backend root filesystem is not proven read-only (read_only not enforced?): ${verdict}"
+            exit 1
           fi
+          echo "OK backend root filesystem is read-only"
 
           echo ""
           echo "=== Verify PID limit is set on backend ==="
-          pids_limit=$(docker inspect autobot-backend --format '{{.HostConfig.PidsLimit}}')
+          pids_limit=$(bounded "docker inspect autobot-backend: PidsLimit" \
+            docker inspect autobot-backend --format '{{.HostConfig.PidsLimit}}')
           if [ "$pids_limit" = "0" ] || [ -z "$pids_limit" ]; then
             echo "FAIL: backend PID limit not set (got: $pids_limit)"
             exit 1
@@ -209,7 +221,6 @@ jobs:
 
           echo ""
           echo "=== Health endpoint checks ==="
-          . .github/smoke/lib.sh  # #23036: probes run inside the frontend container
           fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true
           echo ""
           fe wget -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
@@ -217,6 +228,7 @@ jobs:
           fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
 
       - name: SLM web GUI comes up alone (#18585)
+        timeout-minutes: 20  # #23391: above the loop's 600s deadline, plus stopping and starting the stack
         # The documented SLM-GUI-first path: the full stack is stopped, then only
         # autobot-slm-gui and its dependencies start. Proves the SLM-only nginx
         # config starts with no main backend, and prints the measured memory of
@@ -224,26 +236,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          . .github/smoke/lib.sh  # #23391: bounded; SMOKE_HTTP_TIMEOUT_S bounds the curls below
           compose() {
-            docker compose -f docker-compose.yml -f docker-compose.hardened.yml \
+            bounded "docker compose $*" docker compose -f docker-compose.yml -f docker-compose.hardened.yml \
               --env-file docker/.env.docker "$@"
           }
-          compose down
-          compose up -d --no-build autobot-slm-gui
+          # Stopping and starting take longer than one exec; both bounds plus the 600s wait stay under the step's.
+          SMOKE_EXEC_TIMEOUT_S=180 compose down
+          SMOKE_EXEC_TIMEOUT_S=300 compose up -d --no-build autobot-slm-gui
 
-          for attempt in $(seq 1 60); do
-            if curl -s -f http://localhost:8080/slm/ > /dev/null 2>&1 \
-               && curl -s -f http://localhost:8080/slm/api/health > /dev/null 2>&1; then
+          gui_ok=false
+          deadline=$((SECONDS + 600))
+          while [ $SECONDS -lt $deadline ]; do
+            if curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/ > /dev/null 2>&1 \
+               && curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/api/health > /dev/null 2>&1; then
               echo "OK SLM GUI and SLM API respond with the SLM GUI started alone"
+              gui_ok=true
               break
-            fi
-            if [ "$attempt" -eq 60 ]; then
-              echo "FAIL: SLM-only stack not healthy within 600s"
-              compose logs
-              exit 1
             fi
             sleep 10
           done
+          if ! $gui_ok; then
+            echo "FAIL: SLM-only stack not healthy within 600s"
+            compose logs
+            exit 1
+          fi
 
           running=$(compose ps --services --status running | sort | tr '\n' ' ')
           echo "Running services: ${running}"
@@ -255,7 +272,7 @@ jobs:
           done
 
           echo "=== Measured memory, SLM-only service set ==="
-          docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}'
+          bounded "docker stats --no-stream" docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}'
 
       # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
       - name: Save Docker layers

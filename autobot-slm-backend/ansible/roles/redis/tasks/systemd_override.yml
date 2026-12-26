@@ -1,0 +1,31 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# The systemd drop-in for the packaged Redis Stack unit. In a file of its own so that code_only.yml and
+# playbooks/deploy-native-services.yml install the same one, with the role's defaults under the inventory (#23833).
+---
+
+- name: "Redis | Create systemd override directory"
+  ansible.builtin.file:
+    path: "{{ redis_systemd_override_dir }}"
+    state: directory
+    mode: '0755'
+  become: true
+  tags: ['redis', 'systemd']
+
+# Content comes from the role's values and the inventory (redis_memory_limit,
+# redis_port), so a re-render on an unchanged host reports `ok` and the
+# restart handler never fires. Restarting the live data store on every update
+# would otherwise drop every client connection in the fleet.
+- name: "Redis | Configure systemd service override"
+  ansible.builtin.template:
+    src: redis-stack-override.conf.j2
+    dest: "{{ redis_systemd_override_dir }}/override.conf"
+    mode: '0644'
+  become: true
+  notify:
+    - reload systemd
+    - restart redis-stack
+  tags: ['redis', 'systemd']

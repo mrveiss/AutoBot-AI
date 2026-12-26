@@ -37,6 +37,19 @@ run_command() {
     echo ""
 }
 
+# Copy a file to a backup that does not exist yet. An existing backup is the one an operator would
+# restore, so it stays; a copy that fails leaves nothing behind that could pass for a backup.
+backup_once() {
+    local original="$1" backup="$2" partial
+    [ -e "$backup" ] && return 0
+    partial="$(mktemp "${backup}.XXXXXX")" || return 1
+    if cp -p "$original" "$partial" && mv "$partial" "$backup"; then
+        return 0
+    fi
+    rm -f "$partial"
+    return 1
+}
+
 # DNS Cache Clearing
 echo "🌐 Clearing DNS caches..."
 
@@ -51,8 +64,7 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
     echo "🪟 Detected WSL2 environment..."
     run_command "echo 'WSL2 detected - Windows host DNS cache may need clearing'" "WSL2 DNS notice"
 
-    # Clear WSL2 resolv.conf cache
-    run_command "sudo rm -f /etc/resolv.conf.bak && sudo cp /etc/resolv.conf /etc/resolv.conf.bak || true" "Backing up WSL2 DNS config" "true"
+    run_command "backup_once /etc/resolv.conf /etc/resolv.conf.bak" "Backing up WSL2 DNS config" "true"
 fi
 
 # Browser cache clearing (user-level)
@@ -108,9 +120,8 @@ echo "📦 Clearing container runtime caches..."
 
 # Docker cache clearing
 if command -v docker >/dev/null 2>&1; then
-    run_command "docker system prune -f" "Clearing Docker system cache"
+    run_command "docker image prune -f" "Removing unused Docker images"
     run_command "docker builder prune -f" "Clearing Docker build cache"
-    run_command "docker volume prune -f" "Clearing unused Docker volumes"
 fi
 
 # Clear container-specific caches

@@ -13,11 +13,13 @@ AUTOBOT_CHAT_RETENTION_DAYS is set to a positive integer.
 """
 
 import json
+from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Dict
+from typing import Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.worker_loop import run_in_worker_loop
@@ -67,6 +69,77 @@ def _parse_created_at(raw: bytes) -> datetime | None:
         return None
 
 
+def _prune_recent(redis_client, cutoff: datetime, dry_run: bool) -> Tuple[int, int]:
+    """Prune chat:recent entries older than *cutoff*; returns ``(removed, errors)``."""
+    cutoff_ts = cutoff.timestamp()
+    try:
+        if dry_run:
+            count = redis_client.zcount(_RECENT_KEY, "-inf", cutoff_ts)
+            logger.info("[DRY RUN] Would prune %d entries from %s older than %s", count, _RECENT_KEY, cutoff)
+            return 0, 0
+        removed = redis_client.zremrangebyscore(_RECENT_KEY, "-inf", cutoff_ts)
+        if removed:
+            logger.info("Pruned %d entries from %s (older than %s)", removed, _RECENT_KEY, cutoff)
+        return removed, 0
+    except Exception as exc:
+        logger.error("Failed to prune %s: %s", _RECENT_KEY, exc)
+        return 0, 1
+
+
+def _expire_key(redis_client, key, kind: str, cutoff: datetime, retention_days: int, dry_run: bool) -> str | None:
+    """Delete one chat key if it has expired; returns "deleted", "skipped" (keep forever) or None."""
+    raw = redis_client.get(key)
+    if raw is None:
+        return None  # Already gone — idempotent
+    if _is_keep_forever(raw):
+        return "skipped"
+    created_at = _parse_created_at(raw)
+    if created_at is None or created_at >= cutoff:
+        return None
+
+    age_days = (datetime.now(timezone.utc) - created_at).days
+    key_str = decode_redis_value(key)
+    if dry_run:
+        logger.info("[DRY RUN] Would delete %s (age=%dd)", key_str, age_days)
+        return "deleted"
+    redis_client.delete(key)
+    _emit_deletion_audit(
+        resource_id=key_str,
+        resource_type=f"chat:{kind[:-1]}",
+        extra={"age_days": age_days, "retention_days": retention_days},
+    )
+    logger.debug("Deleted %s (age=%dd)", key_str, age_days)
+    return "deleted"
+
+
+def _expire_prefix(
+    redis_client, prefix: str, kind: str, cutoff: datetime, retention_days: int, dry_run: bool
+) -> Counter:
+    """Scan every key under *prefix*; returns a count of each outcome, "errors" included."""
+    outcomes: Counter = Counter()
+    cursor: int = 0
+    while True:
+        cursor, keys = redis_client.scan(cursor, match=f"{prefix}*", count=200)
+        for key in keys:
+            try:
+                outcomes[_expire_key(redis_client, key, kind, cutoff, retention_days, dry_run)] += 1
+            except Exception as exc:
+                outcomes["errors"] += 1
+                logger.error("Error processing key %s: %s", key, exc)
+        if cursor == 0:
+            return outcomes
+
+
+def _result(sessions: int = 0, conversations: int = 0, skipped: int = 0, errors: int = 0) -> Dict[str, int]:
+    """The task's result shape."""
+    return {
+        "deleted_sessions": sessions,
+        "deleted_conversations": conversations,
+        "skipped": skipped,
+        "errors": errors,
+    }
+
+
 async def _async_cleanup_expired_chats(retention_days: int, dry_run: bool = False) -> Dict[str, int]:
     """Remove chat sessions/conversations older than retention_days.
 
@@ -75,96 +148,33 @@ async def _async_cleanup_expired_chats(retention_days: int, dry_run: bool = Fals
     """
     if retention_days <= 0:
         logger.info("Chat retention disabled (retention_days=%d), skipping.", retention_days)
-        return {"deleted_sessions": 0, "deleted_conversations": 0, "skipped": 0, "errors": 0}
+        return _result()
 
     redis_client = get_redis_client()
     if not redis_client:
         logger.warning("Redis client unavailable — skipping chat retention cleanup.")
-        return {"deleted_sessions": 0, "deleted_conversations": 0, "skipped": 0, "errors": 0}
+        return _result()
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
-    deleted_sessions = 0
-    deleted_conversations = 0
-    skipped = 0
-    errors = 0
-
-    # Prune chat:recent sorted set entries older than cutoff
-    cutoff_ts = cutoff.timestamp()
-    try:
-        if dry_run:
-            count = redis_client.zcount(_RECENT_KEY, "-inf", cutoff_ts)
-            logger.info("[DRY RUN] Would prune %d entries from %s older than %s", count, _RECENT_KEY, cutoff)
-        else:
-            removed = redis_client.zremrangebyscore(_RECENT_KEY, "-inf", cutoff_ts)
-            deleted_sessions += removed
-            if removed:
-                logger.info("Pruned %d entries from %s (older than %s)", removed, _RECENT_KEY, cutoff)
-    except Exception as exc:
-        errors += 1
-        logger.error("Failed to prune %s: %s", _RECENT_KEY, exc)
-
-    # Scan and delete individual session keys
-    for prefix, counter_attr in ((_SESSION_PREFIX, "sessions"), (_CONVERSATION_PREFIX, "conversations")):
-        cursor: int = 0
-        while True:
-            cursor, keys = redis_client.scan(cursor, match=f"{prefix}*", count=200)
-            for key in keys:
-                try:
-                    raw = redis_client.get(key)
-                    if raw is None:
-                        continue  # Already gone — idempotent
-
-                    if _is_keep_forever(raw):
-                        skipped += 1
-                        continue
-
-                    created_at = _parse_created_at(raw)
-                    if created_at is None or created_at >= cutoff:
-                        continue
-
-                    age_days = (datetime.now(timezone.utc) - created_at).days
-                    key_str = key.decode() if isinstance(key, bytes) else key
-
-                    if dry_run:
-                        logger.info("[DRY RUN] Would delete %s (age=%dd)", key_str, age_days)
-                        if counter_attr == "sessions":
-                            deleted_sessions += 1
-                        else:
-                            deleted_conversations += 1
-                    else:
-                        redis_client.delete(key)
-                        _emit_deletion_audit(
-                            resource_id=key_str,
-                            resource_type=f"chat:{counter_attr[:-1]}",
-                            extra={"age_days": age_days, "retention_days": retention_days},
-                        )
-                        if counter_attr == "sessions":
-                            deleted_sessions += 1
-                        else:
-                            deleted_conversations += 1
-                        logger.debug("Deleted %s (age=%dd)", key_str, age_days)
-                except Exception as exc:
-                    errors += 1
-                    logger.error("Error processing key %s: %s", key, exc)
-            if cursor == 0:
-                break
-
+    pruned, prune_errors = _prune_recent(redis_client, cutoff, dry_run)
+    sessions, conversations = (
+        _expire_prefix(redis_client, prefix, kind, cutoff, retention_days, dry_run)
+        for prefix, kind in ((_SESSION_PREFIX, "sessions"), (_CONVERSATION_PREFIX, "conversations"))
+    )
+    result = _result(
+        sessions=pruned + sessions["deleted"],
+        conversations=conversations["deleted"],
+        skipped=sessions["skipped"] + conversations["skipped"],
+        errors=prune_errors + sessions["errors"] + conversations["errors"],
+    )
     logger.info(
         "Chat retention: deleted_sessions=%d deleted_conversations=%d skipped=%d errors=%d "
         "retention_days=%d dry_run=%s",
-        deleted_sessions,
-        deleted_conversations,
-        skipped,
-        errors,
+        *result.values(),
         retention_days,
         dry_run,
     )
-    return {
-        "deleted_sessions": deleted_sessions,
-        "deleted_conversations": deleted_conversations,
-        "skipped": skipped,
-        "errors": errors,
-    }
+    return result
 
 
 @celery_app.task(bind=True, name="tasks.cleanup_expired_chats")

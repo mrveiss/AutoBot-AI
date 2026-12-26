@@ -114,7 +114,7 @@ class MarkdownReferenceSystem:
 
     def _init_markdown_tables(self) -> None:
         """Initialize additional SQLite tables for markdown management"""
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             self._create_documents_table(conn)
             self._create_cross_references_table(conn)
             self._create_sections_table(conn)
@@ -226,7 +226,7 @@ class MarkdownReferenceSystem:
 
         metadata = self._get_file_metadata(file_path, content)
 
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             is_new, is_updated = self._check_document_status(conn, file_path, metadata["content_hash"])
             self._upsert_document_record(conn, file_path, document_type, metadata)
 
@@ -329,7 +329,7 @@ class MarkdownReferenceSystem:
 
     def _update_cross_references(self):
         """Update cross-references between markdown documents"""
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             # Clear existing cross-references
             conn.execute("DELETE FROM markdown_cross_references")
 
@@ -449,7 +449,7 @@ class MarkdownReferenceSystem:
 
     def get_document_references(self, file_path: str) -> Dict[str, List[Dict[str, Any]]]:
         """Get all references for a specific document"""
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             # Outgoing references
             cursor = conn.execute(
                 """
@@ -586,7 +586,7 @@ class MarkdownReferenceSystem:
         """Search markdown content and sections"""
         sql, params = self._build_document_search_query(query, document_type, tags, limit)
 
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             doc_results = self._search_documents(conn, sql, params)
             section_results = self._search_sections(conn, query, limit)
 
@@ -656,7 +656,7 @@ class MarkdownReferenceSystem:
 
     def get_markdown_statistics(self) -> Dict[str, Any]:
         """Get comprehensive markdown statistics"""
-        with sqlite3.connect(self.memory_manager.db_path) as conn:
+        with sqlite3.connect(self.memory_manager.db_path) as conn:  # sqlite-defaults: no WAL (file backup), no FK
             doc_stats = self._get_document_stats_by_type(conn)
             ref_stats = self._get_reference_stats(conn)
             section_stats = self._get_section_stats(conn)

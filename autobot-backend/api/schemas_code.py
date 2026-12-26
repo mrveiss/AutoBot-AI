@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 from pydantic import BaseModel, Field, field_validator
 
 from api.code_intelligence_analysis_store import AnalysisFilename
+from api.schemas_code_findings import CodeIntelPerformanceFinding, CodeIntelRedisOptimization, CodeIntelSecurityFinding
 from api.schemas_code_search import (  # noqa: F401 - re-exported for existing importers
     CodeAnalyticsRequest,
     CodeSearchIndexRequest,
@@ -25,8 +26,8 @@ from api.schemas_playwright import (  # noqa: F401 - re-exported for existing im
     PlaywrightSessionRequest,
 )
 from autobot_shared.git_refs import is_safe_ref, is_safe_rev_pathspec
-from autobot_shared.ssot_config import PROJECT_ROOT
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_paths import ssot_project_root
 from constants.threshold_constants import LLMDefaults, QueryDefaults
 from type_defs.common import JSONObject
 
@@ -1178,14 +1179,14 @@ class CodeReportResponse(BaseModel):
     """Response for GET /security/report and GET /performance/report.
 
     Delegates to _generate_report_response() which returns a JSONResponse
-    with status, timestamp, path, format, and report fields.
+    with status, timestamp, source_id, format, and report fields.
     Extra fields allowed for both json and markdown formats.
     """
 
     model_config = {"extra": "allow"}
 
     status: str
-    path: str
+    source_id: str
     format: str
 
 
@@ -1720,6 +1721,7 @@ class ClearStuckResponse(BaseModel):
 
 class CachedSecurityScoreResponse(BaseModel):
     status: str
+    source_id: str | None = None
     from_cache: bool | None = None
     completed_at: str | None = None
     security_score: float | None = None
@@ -1745,6 +1747,7 @@ class CodeIntelAnalysisResultResponse(BaseModel):
 
     model_config = {"extra": "allow"}
     status: str | None = None
+    source_id: str | None = None
 
 
 class CodeIntelScanFileResultResponse(BaseModel):
@@ -1762,7 +1765,7 @@ class CodeIntelHealthScoreResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     health_score: float
     grade: str
     total_issues: int
@@ -1783,8 +1786,8 @@ class RedisAnalyzeResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
-    optimizations: List[Any]
+    source_id: str
+    optimizations: List[CodeIntelRedisOptimization]
     summary: Dict[str, Any]
 
 
@@ -1813,7 +1816,7 @@ class RedisHealthScoreResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     health_score: float
     grade: str
     status_message: str
@@ -1828,9 +1831,9 @@ class SecurityAnalyzeResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     summary: Dict[str, Any]
-    findings: List[Any]
+    findings: List[CodeIntelSecurityFinding]
     total_findings: int
 
 
@@ -1861,7 +1864,7 @@ class SecurityScoreResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     security_score: float
     grade: str
     risk_level: str
@@ -1879,9 +1882,9 @@ class PerformanceAnalyzeResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     summary: Dict[str, Any]
-    findings: List[Any]
+    findings: List[CodeIntelPerformanceFinding]
     total_findings: int
 
 
@@ -1908,10 +1911,11 @@ class PerformanceIssueTypesResultResponse(BaseModel):
 
 
 class PerformanceScoreResultResponse(BaseModel):
-    """Response for GET /performance/score (success or no_data)."""
+    """Response for GET /performance/score."""
 
     model_config = {"extra": "allow"}
     status: str
+    source_id: str
 
 
 class EvolutionAnalyzeResultResponse(BaseModel):
@@ -2435,13 +2439,13 @@ class OAIModelListResponse(BaseModel):
 # #13572: a factory, not a constant. As a plain default this value was dumped
 # into the OpenAPI schema and published in the committed frontend types, so the
 # contract carried whichever absolute path the generating machine resolved.
-# A default_factory is invisible to JSON Schema while the runtime default is
-# unchanged — the same form schemas_analytics.py:1084 already uses.
+# A default_factory is invisible to JSON Schema (as in schemas_analytics.py).
 def _git_default_repo_path() -> str:
-    """Return the server's project root, resolved per request."""
-    return str(PROJECT_ROOT)
+    """Return the server's project root: the one value api.git_mcp also allows."""
+    return GIT_DEFAULT_REPO_PATH
 
 
+GIT_DEFAULT_REPO_PATH = str(ssot_project_root())
 _GIT_MAX_LOG_ENTRIES = 100
 _GIT_SAFE_PATH_RE = re.compile(r"^[a-zA-Z0-9_\-./]+$")
 _GIT_SHELL_METACHAR_RE = re.compile(r"[;&|`$]")
@@ -2608,9 +2612,8 @@ class ReusabilityReport(BaseModel):
 
 
 class CodeIntelAnalysisRequest(BaseModel):
-    """Request model for code analysis (directory or inline code)."""
+    """Request model for code analysis; a directory is named by the `source_id` query (#23164)."""
 
-    path: str | None = Field(default=None, description="Directory path to analyze")
     code: str | None = Field(default=None, description="Inline code to analyze")
     language: str | None = Field(default=None, description="Language of the inline code")
     filename: AnalysisFilename | None = Field(default=None, description="Virtual filename for inline code")
@@ -2635,7 +2638,6 @@ class CodeIntelSuggestionsRequest(BaseModel):
 class RedisAnalysisRequest(BaseModel):
     """Request model for Redis optimization analysis."""
 
-    path: str = Field(..., description="Directory or file path to analyze for Redis optimizations")
     exclude_patterns: list | None = Field(default=None, description="Glob patterns to exclude from analysis")
     min_severity: str | None = Field(
         default=None,
@@ -2652,7 +2654,6 @@ class RedisFileScanRequest(BaseModel):
 class SecurityAnalysisRequest(BaseModel):
     """Request model for security analysis."""
 
-    path: str = Field(..., description="Directory path to analyze for security vulnerabilities")
     exclude_patterns: list | None = Field(
         default=None, description="Patterns to exclude from analysis (e.g., ['test_*', 'venv'])"
     )
@@ -2671,7 +2672,6 @@ class SecurityFileScanRequest(BaseModel):
 class PerformanceAnalysisRequest(BaseModel):
     """Request model for performance analysis."""
 
-    path: str = Field(..., description="Directory path to analyze for performance issues")
     exclude_patterns: list | None = Field(default=None, description="Patterns to exclude from analysis")
     min_severity: str | None = Field(default=None, description="Minimum severity level to include")
 

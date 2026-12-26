@@ -42,6 +42,7 @@ from croniter import CroniterBadDateError, croniter
 from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, log_stored_cron_findings, validate_cron_expression
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from autobot_shared.webhook_signature import verify_webhook_signature
 from constants.threshold_constants import TimingConstants
@@ -381,7 +382,7 @@ class TriggerService:
 
             results: List[TriggerDefinition] = []
             for tid in trigger_ids:
-                tid_str = tid.decode() if isinstance(tid, bytes) else tid
+                tid_str = decode_redis_value(tid)
                 raw = redis.get(f"{_KEY_PREFIX}{tid_str}")
                 if raw:
                     try:
@@ -624,8 +625,7 @@ class TriggerService:
                     return
 
                 redis = get_redis_client(database="main")
-                raw = redis.get(redis_key)
-                current_value = raw.decode() if isinstance(raw, bytes) else raw
+                current_value = decode_redis_value(redis.get(redis_key))
 
                 if current_value is not None and current_value != last_value:
                     logger.debug(
@@ -789,8 +789,7 @@ class TriggerService:
             redis = get_redis_client(database="workflows")
             raw = redis.get(f"{_SECRET_PREFIX}{trigger_id}")
             if raw:
-                stored = raw.decode() if isinstance(raw, bytes) else raw
-                secret = decode_stored_secret(stored)
+                secret = decode_stored_secret(decode_redis_value(raw))
                 if secret:
                     self._webhook_secrets[trigger_id] = secret
                 return secret

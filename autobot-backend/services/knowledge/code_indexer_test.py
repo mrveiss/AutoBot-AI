@@ -482,6 +482,11 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and silently drops unknown ones (#22985 late pass)."""
         self._records.update({i: m for i, m in zip(ids, metadatas) if i in self._records})
 
+    def delete(self, ids) -> None:
+        """ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)."""
+        for rid in ids:
+            self._records.pop(rid, None)
+
     def get(
         self, where: dict | None = None, include: list[str] | None = None, limit: int | None = None, offset: int = 0
     ) -> dict:

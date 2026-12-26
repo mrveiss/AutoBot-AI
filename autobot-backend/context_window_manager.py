@@ -20,6 +20,7 @@ code happened to cut last.
 
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from pathlib import Path
 from typing import Callable, Dict, List
 
 _CONTEXT_HEADROOM: float = 0.85
@@ -28,9 +29,13 @@ _CONTEXT_HARD_MAX: int = 200_000
 
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import PATH
 from constants.model_constants import ModelConfig, ModelConstants
 
 logger = get_logger(__name__)
+
+#: The model context window table: every reader takes its path from here (#22639).
+CONTEXT_WINDOWS_CONFIG = PATH.BACKEND_DIR / "config" / "context_windows.yaml"
 
 # Architecture families whose cost curve does not require transformer caps.
 # "ssm" matches llm_shared.ArchitectureFamily.SSM; "state_space" is kept for
@@ -53,14 +58,14 @@ def _get_compression_service():
 
 
 def _head_trim(content: str, max_chars: int) -> str:
-    """Default section shrink: keep the head, drop the tail.
+    """Keep the head, drop the tail, never cut a content-firewall ``_delimit`` frame open (#23796).
 
-    Deliberately dumb. Sections with a better strategy pass their own ``trim``
-    — e.g. ``prompt_manager._truncate_large_file``, which keeps head+tail and
-    snaps to JSON/XML boundaries. #13640 decides *how much* a section gets; it
-    does not decide *how* a section shrinks.
+    The default. #13640 decides *how much* a section gets; one with a better way
+    to shrink passes its own ``trim`` (e.g. ``prompt_manager._truncate_large_file``).
     """
-    return content[:max_chars]
+    from security.content_firewall import trim_framed  # lazy, like this module's other cross-package imports
+
+    return trim_framed(content, max_chars)
 
 
 @dataclass
@@ -113,24 +118,13 @@ class ContextAllocation:
 class ContextWindowManager:
     """Manages context window budgeting for LLM models."""
 
-    def __init__(self, config_path: str = "config/context_windows.yaml"):
-        """Initialize context window manager with model configuration.
-
-        Args:
-            config_path: Path to YAML configuration file
-        """
+    def __init__(self, config_path: str | Path = CONTEXT_WINDOWS_CONFIG):
+        """Initialize context window manager with model configuration."""
         self.config = self._load_config(config_path)
         self.current_model = self.config["models"]["default"]["name"]
 
-    def _load_config(self, config_path: str) -> Dict:
-        """Load model configuration from YAML via the shared loader (#17855).
-
-        Args:
-            config_path: Path to YAML file
-
-        Returns:
-            Configuration dictionary
-        """
+    def _load_config(self, config_path: str | Path) -> Dict:
+        """Load model configuration from YAML via the shared loader (#17855)."""
         config = load_config_file(config_path, self._get_default_config, "Context window").values
         # If models is a list it's the LLM provider registry (PR #3257 schema),
         # not the context-window config dict this class expects.
@@ -260,7 +254,7 @@ class ContextWindowManager:
         shrunk = section.trim(section.content, max_chars)
         if not isinstance(shrunk, str):
             shrunk = _head_trim(section.content, max_chars)
-        return replace(section, content=shrunk[:max_chars])
+        return replace(section, content=_head_trim(shrunk, max_chars))
 
     def allocate_sections(
         self,
@@ -608,7 +602,7 @@ class ContextWindowManager:
 
 
 @lru_cache(maxsize=4)
-def get_context_window_manager(config_path: str = "config/context_windows.yaml") -> ContextWindowManager:
+def get_context_window_manager(config_path: str | Path = CONTEXT_WINDOWS_CONFIG) -> ContextWindowManager:
     """Return a shared ContextWindowManager (#13640).
 
     ``__init__`` reads and parses a 13 KB YAML file. Constructing one per chat

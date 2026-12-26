@@ -73,8 +73,9 @@ def test_browser_wait_targets_the_port_the_worker_binds() -> None:
 def test_browser_wait_fallback_matches_the_role_default() -> None:
     """The inline fallback must not drift from roles/browser/defaults."""
     defaults = yaml.safe_load(_BROWSER_DEFAULTS.read_text(encoding="utf-8"))
-    declared = str(defaults["playwright_port"])
+    declared = str(defaults["playwright_port"]).strip("{} ")
 
+    assert "browser_port" in declared, "the inventory's browser_port is the one setting (#17854)"
     assert declared in str(_browser_wait_task()["wait_for"]["port"]), (
         f"role default playwright_port={declared} but the playbook falls back to " "a different value — they must agree"
     )

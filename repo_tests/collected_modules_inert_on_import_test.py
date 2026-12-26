@@ -44,6 +44,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import enclosing_parts
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._main_guard import is_main_guard
 
@@ -131,6 +132,7 @@ def _parse_module(path: Path) -> ast.Module:
         ) from exc
 
 
+# scope-walk: statements reachable at import time (class bodies run), __main__ guard filtered as it descends
 def _exit_calls(tree: ast.Module, *, guarded: bool) -> list[tuple[str, int]]:
     """Interpreter-killing statements reachable at import time.
 
@@ -142,7 +144,8 @@ def _exit_calls(tree: ast.Module, *, guarded: bool) -> list[tuple[str, int]]:
     stack: list[ast.AST] = [node for node in tree.body if is_main_guard(node) is guarded]
     while stack:
         node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            stack.extend(enclosing_parts(node))  # decorators and defaults run at import; the body does not
             continue
         if not guarded and is_main_guard(node):
             continue
@@ -236,6 +239,10 @@ def test_the_detector_catches_a_planted_exit_and_spares_a_guarded_one() -> None:
     call = "sys." + "exit" + "(0)"
     fatal = parse_cache.parse("import sys\nprint('hi')\n" + call + "\n")
     assert _exit_calls(fatal, guarded=False), "the detector missed a bare module-level exit"
+    in_class = parse_cache.parse("import sys\nclass C:\n    " + call + "\n")
+    assert _exit_calls(in_class, guarded=False), "a class body runs at import"
+    in_default = parse_cache.parse("import sys\ndef f(x=" + call + "):\n    pass\n")
+    assert _exit_calls(in_default, guarded=False), "a default is evaluated at import"
 
     inert = parse_cache.parse(
         'import sys\n\n\ndef main():\n    return 0\n\n\nif __name__ == "__main__":\n    ' + call + "\n"

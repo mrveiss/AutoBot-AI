@@ -29,10 +29,9 @@ inputs:
 runs:
   using: composite
   steps:
-    # Self-healing reclaim runs FIRST on the persistent self-hosted runner
-    # (MV-Stealth-VM / "Little-Slave"). Image layers and — critically — the
-    # containerized buildx *builder* cache accumulate across runs and eventually
-    # exhaust the disk, failing the assert below on EVERY PR regardless of
+    # Self-healing reclaim runs FIRST on a persistent self-hosted runner.
+    # Image layers and — critically — the containerized buildx *builder* cache
+    # accumulate across runs and eventually exhaust the disk, failing the assert below on EVERY PR regardless of
     # content (GH#11924). Ephemeral GitHub-hosted runners start clean, so this
     # is skipped there (nothing to reclaim; a prune would be pointless).
     #

@@ -26,9 +26,8 @@ from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import QueryDefaults
 from config import config_manager as cfg
-
-# Import centralized components
 from constants.model_constants import model_config
 from constants.threshold_constants import (
     HardwareAcceleratorConfig,
@@ -201,8 +200,8 @@ class AIHardwareAccelerator:
                 "NPU Worker configuration missing: AUTOBOT_NPU_WORKER_HOST and "
                 "AUTOBOT_NPU_WORKER_PORT environment variables must be set"
             )
-        self.npu_worker_url = cfg.get("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
-        self.routing_strategy = cfg.get("ai_acceleration.routing_strategy", "optimal")
+        self.npu_worker_url = cfg.get_nested("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
+        self.routing_strategy = cfg.get_nested("ai_acceleration.routing_strategy", "optimal")
 
         # Performance thresholds for device selection (Issue #376 - use named constants)
         self.thresholds = {
@@ -999,7 +998,7 @@ async def compute_cross_modal_similarity(embedding1: np.ndarray, embedding2: np.
 async def accelerated_semantic_search(
     query: str,
     documents: List[str],
-    top_k: int = 10,
+    top_k: int = QueryDefaults.DEFAULT_TOP_K,
     preferred_device: HardwareDevice | None = None,
 ) -> List[Dict[str, Any]]:
     """Perform semantic search using optimal hardware acceleration."""

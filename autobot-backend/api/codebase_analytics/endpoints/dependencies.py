@@ -106,6 +106,7 @@ def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> L
     tc_lines = _get_type_checking_lines(tree)
     imports: List[str] = []
 
+    # scope-walk: imports run at load time, class bodies and compound statements included
     def _walk_module_level(node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):

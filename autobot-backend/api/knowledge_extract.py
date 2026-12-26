@@ -50,8 +50,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.schemas_knowledge_web import ExtractPageRequest, ExtractResponse
 from auth_middleware import get_current_user
 from autobot_shared.logging_manager import get_logger
-from web_fetch import FetchResult, RenderMode, WebFetcher
-from web_fetch.extractors import extract_url
+from web_fetch.extractors import InspectedPage, extract_with_page
 from web_fetch.ingest import ingest_markdown
 
 logger = get_logger(__name__)
@@ -69,11 +68,11 @@ async def extract_url_endpoint(request: ExtractPageRequest) -> ExtractResponse:
     returns JSON.  The response is validated against the caller-supplied JSON
     Schema using ``jsonschema.Draft202012Validator``.
 
-    When ``ingest=True``, the raw page markdown (not the extracted data) is
-    indexed into ChromaDB — structured data is returned in the response only.
+    When ``ingest=True``, the page markdown that was inspected (not the extracted
+    data) is indexed into ChromaDB; only a page the firewall passed is stored.
     """
     try:
-        result = await extract_url(
+        result, page = await extract_with_page(
             url=request.url,
             schema=request.json_schema,
             render=request.render,
@@ -90,19 +89,21 @@ async def extract_url_endpoint(request: ExtractPageRequest) -> ExtractResponse:
         )
 
     if request.ingest:
-        await _maybe_ingest(request.url, result)
+        await _maybe_ingest(page)
 
     return ExtractResponse(url=result["url"], data=result["data"], schema_valid=result["schema_valid"])
 
 
-async def _maybe_ingest(url: str, result: Dict[str, Any]) -> None:
-    """Optionally ingest the raw page markdown into ChromaDB (non-fatal on error)."""
+async def _maybe_ingest(page: InspectedPage) -> None:
+    """Index the page text extraction already inspected (non-fatal); nothing is fetched again."""
+    if page.markdown is None:
+        logger.warning("extract ingest skipped for %s: the firewall did not pass the page (#23706)", page.url)
+        return
     try:
-        fetch_result: FetchResult = await WebFetcher.fetch(url, render=RenderMode.AUTO)
-        if fetch_result.success and fetch_result.markdown:
-            await ingest_markdown(fetch_result.url, fetch_result.markdown, fetch_result.title)
+        if page.markdown:
+            await ingest_markdown(page.url, page.markdown, page.title)
     except Exception as exc:
-        logger.warning("extract ingest failed for %s: %s", url, exc)
+        logger.warning("extract ingest failed for %s: %s", page.url, exc)
 
 
 def _create_extract_mcp_tool() -> Dict[str, Any]:
@@ -128,7 +129,7 @@ def _create_extract_mcp_tool() -> Dict[str, Any]:
                 "ingest": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Index raw page markdown into ChromaDB",
+                    "description": "Index the inspected page markdown into ChromaDB",
                 },
             },
             "required": ["url", "schema"],

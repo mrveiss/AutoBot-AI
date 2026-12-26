@@ -60,6 +60,15 @@
     scrape_token_env_files: ["{{ backend_env_dest }}", "{{ autobot_backend_env_file }}"]
   tags: ['backend', 'env']
 
+- name: "Backend | Keep the deployed Alertmanager webhook secret (#23809)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_alertmanager_webhook_credential.yml
+    apply:
+      tags: ['backend', 'env']
+  vars:
+    webhook_secret_env_files: ["{{ backend_env_dest }}", "{{ autobot_backend_env_file }}"]
+  tags: ['backend', 'env']
+
 # #19051: without this the updater rendered the role default "" for the root key.
 - name: "Backend | Read the secrets root key from slm-secrets.env (#14758, #19051)"
   ansible.builtin.include_tasks:

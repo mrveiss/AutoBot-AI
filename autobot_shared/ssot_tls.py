@@ -23,11 +23,9 @@ from pydantic_settings import SettingsConfigDict
 
 # The TLS cert-dir defaults' one home (#19317), read by the Field defaults below.
 from autobot_shared.env_registry_tls import DEFAULT_TLS_CERT_DIR, DEFAULT_TLS_REMOTE_CERT_DIR
-from autobot_shared.paths import project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
+from autobot_shared.ssot_paths import ssot_env_file, ssot_project_root
 from autobot_shared.ssot_ssh import SSHIdentitySettings
-
-PROJECT_ROOT = project_root()
 
 
 class TLSMode(str, Enum):
@@ -63,7 +61,7 @@ class TLSConfig(RedactedReprMixin, SSHIdentitySettings):
     NON_CREDENTIAL_FIELDS: ClassVar[FrozenSet[str]] = frozenset()
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -172,17 +170,17 @@ class TLSConfig(RedactedReprMixin, SSHIdentitySettings):
     @property
     def cert_dir_path(self) -> Path:
         """Get absolute path to certificate directory."""
-        return PROJECT_ROOT / self.cert_dir
+        return ssot_project_root() / self.cert_dir
 
     @property
     def ca_cert_path(self) -> Path:
         """Get absolute path to CA certificate."""
-        return PROJECT_ROOT / self.ca_cert
+        return ssot_project_root() / self.ca_cert
 
     @property
     def ca_key_path(self) -> Path:
         """Get absolute path to CA key."""
-        return PROJECT_ROOT / self.ca_key
+        return ssot_project_root() / self.ca_key
 
     @property
     def ssh_key_path(self) -> Path:

@@ -54,6 +54,9 @@ class ParallelToolCall:
     # Observability — incremented by _retry_call so tool spans carry attempt number
     retry_count: int = 0
 
+    # The tool ran and the content firewall withheld its output: never retried (#17855)
+    output_withheld: bool = False
+
     def to_dict(self) -> dict:
         return {
             "call_id": self.call_id,

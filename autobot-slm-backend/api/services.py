@@ -27,6 +27,7 @@ from api.service_ports import SERVICE_PORT_MAP
 from api.websocket import ws_manager
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, Service, ServiceConflict, SystemdState
 from models.fleet_schemas import FleetServiceActionResponse
 from models.schemas import (
@@ -106,8 +107,7 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-
-        await asyncio.wait_for(process.communicate(), timeout=15.0)
+        await communicate_or_kill(process, timeout=15.0)
         logger.info("Killed orphan processes on port %d on %s", port, node.hostname)
         return True, f"Killed orphan processes on port {port}"
 

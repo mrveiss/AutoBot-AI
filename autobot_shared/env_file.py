@@ -11,13 +11,22 @@ python-dotenv nor pydantic -- the SLM agent (#14278). Stdlib only, on purpose.
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Dict
 
-logger = logging.getLogger(__name__)
+__all__ = ["EnvFileUnreadable", "parse_env_file", "parse_env_text"]
 
-__all__ = ["parse_env_file", "parse_env_text"]
+
+class EnvFileUnreadable(Exception):
+    """An existing ``.env`` file could not be read, so its values are unknown -- not empty (#19749).
+
+    ``reason`` never quotes file content: these files hold credentials.
+    """
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"{path} cannot be read: {reason}")
+        self.path = path
+        self.reason = reason
 
 
 def parse_env_text(text: str) -> Dict[str, str]:
@@ -68,10 +77,21 @@ def _value(raw_val: str) -> str:
 
 
 def parse_env_file(env_path: Path) -> Dict[str, str]:
-    """Read *env_path* and parse it with :func:`parse_env_text`; an unreadable file is ``{}``, logged."""
+    """Read *env_path* and parse it with :func:`parse_env_text`; only a missing file is ``{}``.
+
+    Raises:
+        EnvFileUnreadable: the file exists but cannot be read or is not UTF-8 (#19749). Each
+            caller decides what unknown values mean for it.
+    """
     try:
-        text = env_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        logger.warning("cannot read .env file %s: %s", env_path, exc)
+        return parse_env_text(env_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
-    return parse_env_text(text)
+    except PermissionError:
+        reason = "permission denied"
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+    except UnicodeDecodeError as exc:
+        reason = f"not UTF-8 (byte {exc.start})"
+    # Raised outside the handlers: a chained UnicodeDecodeError would carry the whole file's bytes.
+    raise EnvFileUnreadable(env_path, reason)

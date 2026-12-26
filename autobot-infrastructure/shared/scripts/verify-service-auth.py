@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 # Add project paths
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "autobot-backend"))
-sys.path.insert(0, str(PROJECT_ROOT / "autobot_shared"))
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
 from security.service_auth import ServiceAuthManager  # noqa: E402

@@ -35,7 +35,6 @@ _BARE = (
 
 ALLOWLIST: dict[str, str] = {
     "autobot-backend/api/codebase_analytics/indexing_worker.py::_BACKEND_ROOT": _BOOTSTRAP,
-    "autobot-backend/api/codebase_analytics/indexing_worker.py::_SHARED_ROOT": _BOOTSTRAP,
     "autobot-backend/benchmarks/benchmark_belief_state.py::_repo_root": _BOOTSTRAP,
     "autobot-backend/code_analysis/auto-tools/_bootstrap.py::BACKEND_ROOT": _BOOTSTRAP,
     "autobot-backend/code_analysis/auto-tools/_bootstrap.py::REPO_ROOT": _BOOTSTRAP,

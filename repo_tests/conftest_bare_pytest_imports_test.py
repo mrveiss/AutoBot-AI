@@ -72,6 +72,7 @@ def _is_type_checking_block(node: ast.stmt) -> bool:
     return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
 
 
+# scope-walk: imports run at module load: class bodies entered, TYPE_CHECKING bodies skipped
 def _module_level_imports(tree: ast.Module) -> list[tuple[str, int]]:
     """``(dotted module name, line)`` for every import executed at module load.
 

@@ -16,42 +16,78 @@
 # cannot run any job using setup-python-ci.
 #
 # Keep in sync with the registered runners:
-#   gh api repos/mrveiss/AutoBot-AI/actions/runners --jq '.runners[].name'
+#   gh api repos/mrveiss/AutoBot-AI/actions/runners --jq '.runners[] | {name, labels: [.labels[].name]}'
 # scripts/runner-watchdog.sh compares this list with the live one on every run and
-# fails its unit on any difference (#23075). Names only: no hostnames or addresses.
+# fails its unit on any difference (#23075). Names and labels only: no hostnames or addresses.
+# `labels` are the runner's registered labels: the schedule check fails a workflow that routes to a
+# self-hosted label no runner here declares (#23650).
 # Update `verified` (ISO date) whenever you re-confirm an entry against that
 # command. check_runner_watchdog_schedule.py fails once any entry's
 # `verified` date is more than max_verified_age_days old, so a forgotten
 # re-check is a red required job, not a doc nobody looks at again.
 max_verified_age_days: 120
 runners:
-  - name: kali-1
-    service: actions.runner.mrveiss-AutoBot-AI.kali-1.service
-    verified: "2026-12-20"
-  - name: kali-2
-    service: actions.runner.mrveiss-AutoBot-AI.kali-2.service
-    verified: "2026-12-20"
+  - name: pavadonis-1
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-1.service
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-2
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-2.service
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-3
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-3.service
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-4
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-4.service
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-light-1
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-light-1.service
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-light-2
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-light-2.service
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-light-3
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-light-3.service
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
+  - name: pavadonis-light-4
+    service: actions.runner.mrveiss-AutoBot-AI.pavadonis-light-4.service
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-1
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-1.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-2
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-2.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-3
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-3.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-4
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-4.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-heavy, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-light
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-light-2
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-2.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-light-3
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-3.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"
   - name: sidepiece-light-4
     service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-4.service
-    verified: "2026-12-20"
+    labels: [self-hosted, Linux, X64, autobot-light]
+    verified: "2026-12-23"

@@ -84,8 +84,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     # --- same class as the Postgres password above -- the app's own storage
     # --- layer must be reachable before anything, including the vault, can start.
     ("autobot-backend/api/npu_workers.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
-    ("autobot-backend/config/__init__.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
     ("autobot-backend/config/defaults.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
+    ("autobot-backend/config/manager_stub.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
     ("autobot-backend/config/service_config.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
     ("autobot-backend/knowledge/base.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",
     ("autobot-slm-backend/services/redis_cli_auth.py", "password"): f"{_AUTH_BOOTSTRAP}: Redis connection password",

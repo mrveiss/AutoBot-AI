@@ -22,6 +22,7 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.url_safety import is_public_url_async
 from services.mcp_isolation_config import BridgePolicy
@@ -104,7 +105,7 @@ class StdioTransport(MCPTransport):
     def __init__(
         self,
         command: str,
-        timeout: float = 30.0,
+        timeout: float = _ssot_config.timeout.mcp_call,
         resource_policy: BridgePolicy | None = None,
     ) -> None:
         """Initialise with a shell command string, e.g. ``"npx -y @modelcontextprotocol/server-filesystem /tmp"``.
@@ -198,7 +199,7 @@ class SSETransport(MCPTransport):
     def __init__(
         self,
         base_url: str,
-        timeout: float = 30.0,
+        timeout: float = _ssot_config.timeout.mcp_call,
         guard_egress: bool | None = None,
         extra_headers: Dict[str, str] | None = None,
     ) -> None:
@@ -315,7 +316,7 @@ class HTTPTransport(MCPTransport):
     def __init__(
         self,
         base_url: str,
-        timeout: float = 10.0,
+        timeout: float = _ssot_config.timeout.http,
         guard_egress: bool | None = None,
         extra_headers: Dict[str, str] | None = None,
     ) -> None:
@@ -377,7 +378,7 @@ class StreamableHTTPTransport(MCPTransport):
     def __init__(
         self,
         base_url: str,
-        timeout: float = 30.0,
+        timeout: float = _ssot_config.timeout.mcp_call,
         guard_egress: bool | None = None,
         extra_headers: Dict[str, str] | None = None,
     ) -> None:
@@ -467,7 +468,7 @@ class StreamableHTTPTransport(MCPTransport):
 
 def create_transport(
     server_uri: str,
-    timeout: float = 30.0,
+    timeout: float = _ssot_config.timeout.mcp_call,
     guard_egress: bool | None = None,
     extra_headers: Dict[str, str] | None = None,
     resource_policy: BridgePolicy | None = None,

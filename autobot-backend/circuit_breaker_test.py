@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from circuit_breaker import (
+from autobot_shared.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerConfig,
     CircuitBreakerManager,

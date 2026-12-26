@@ -7,7 +7,7 @@
 Both approval systems — the LLC board approvals and the general approval
 gates — are human-in-the-loop by definition, and no in-repo caller other than
 the frontend decides them. A decision made with the internal service key, a
-run/device JWT, a non-login token, the dev header or an auth-disabled
+run/device JWT, a non-login token or an auth-disabled
 deployment is refused here rather than recorded as if a person had made it.
 """
 

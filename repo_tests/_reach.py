@@ -317,10 +317,16 @@ class Reach(BaseFloor, FloorWindow, Generic[T]):
             self._require_fraction(len(self.population(root)), root, "reached")
             return
         count = len(self.population(root))
-        slack = count - self.floor
-        if slack < 0:
+        floor = self.effective_floor()
+        if count < floor and floor > self.floor:
             raise ReachFloorError(
-                f"[{self.name}] floor {self.floor} exceeds the live population of "
+                f"[{self.name}] floor {floor}, computed from the base commit (its population - skips - growth), "
+                f"exceeds the live population of {count} {self.what}. Editing the pin changes nothing: restore the "
+                f"sweep, or raise growth= only if the population genuinely shrank."
+            )
+        if count < floor:
+            raise ReachFloorError(
+                f"[{self.name}] floor {floor} exceeds the live population of "
                 f"{count} {self.what}. The guard cannot pass; lower the floor to "
                 f"{count} only if the population genuinely shrank."
             )
@@ -334,9 +340,16 @@ class Reach(BaseFloor, FloorWindow, Generic[T]):
     def staleness(self, root: Path) -> str | None:
         """Why this floor is stale for the live tree, or None (#19282). A floor-based declaration
         is stale when the tree outgrew its allowance or the floor sits in its window's bottom band;
-        a ``min_fraction`` declaration has no recorded constant to go stale."""
+        a ``min_fraction`` declaration has no recorded constant to go stale. Nor does a pin the base can
+        bound: it is a lower limit, and the base's own floor passes it as the tree grows (#23800). The base
+        is measured only for a pin that would otherwise be stale."""
         if self.min_fraction is not None or self.computed:
             return None
+        reason = self._outgrown(root)
+        return reason if reason is None or self.base_bound() is None else None
+
+    def _outgrown(self, root: Path) -> str | None:
+        """Why the pin alone no longer fits the live population, or None."""
         count = len(self.population(root))
         slack = count - self.floor
         if slack < 0:

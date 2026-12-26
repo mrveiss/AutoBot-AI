@@ -119,7 +119,7 @@ backend:
     KERAS_BACKEND: "tensorflow"
 
     # Deployment settings
-    AUTOBOT_DEPLOYMENT_MODE: "production"  # Infrastructure mode: local/hybrid/distributed/production
+    # No AUTOBOT_DEPLOYMENT_MODE here: unset is auto-detect, and "production" is not a mode (#19316).
     # #11671: reference the canonical backend_user_mode var, never a scattered
     # literal, so full user management stays single-sourced (no single_user).
     AUTOBOT_USER_MODE: "{{ backend_user_mode }}"    # User management: single_company/multi_company/provider

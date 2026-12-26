@@ -21,6 +21,8 @@ from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
+from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.token_count import estimate_nonzero
 from constants.threshold_constants import TimingConstants
 from knowledge.vector_membership import vectorized_ids
 
@@ -93,7 +95,7 @@ class BackgroundVectorizer:
             request = EmbeddingUsageRequest(
                 operation_type="batch_vectorization",
                 model=self.embedding_model,
-                provider="ollama",
+                provider="ollama",  # the batch embeds on the NPU worker or Ollama, whatever LlamaIndex is set to
                 token_count=token_count,
                 document_count=document_count,
                 batch_size=batch_size,
@@ -107,10 +109,8 @@ class BackgroundVectorizer:
             logger.debug("Embedding usage tracking failed (non-critical): %s", e)
 
     def _decode_bytes(self, value: bytes, default: str = "") -> str:
-        """Decode bytes to string (Issue #336 - extracted helper)."""
-        if isinstance(value, bytes):
-            return value.decode("utf-8")
-        return str(value) if value else default
+        """Decoded text of *value*; *default* for ``None`` and other empty non-bytes values (#336)."""
+        return str(decode_redis_value(value)) if value or value == b"" else default
 
     async def _get_vectorization_status(self, kb, batch: list) -> list | None:
         """Which facts in *batch* ChromaDB actually holds a vector for (#15663).
@@ -230,7 +230,7 @@ class BackgroundVectorizer:
         outcome = await kb.vectorize_existing_fact(fact_id)
         if outcome.get("status") == "success":
             result["success"] = True
-            result["tokens"] = int(len(content.split()) * 1.3)
+            result["tokens"] = estimate_nonzero(content)
             logger.debug("Vectorized fact %s", fact_id)
             await self._mark_vectorization_complete(kb, fact_key)
         else:

@@ -167,11 +167,12 @@ def test_the_protobuf_cap_matches_what_opentelemetry_proto_declares():
         "opentelemetry-proto moved. Re-read its Requires-Dist for protobuf and "
         "update BOTH the protobuf constraint and its rationale (#15070)."
     )
-    # >=7.36.2 since this bump. Verified against the metadata rather than argued
+    # >=7.37.1 since #23658. Verified against the metadata rather than argued
     # from the interval: `opentelemetry-proto==1.45.2` declares
-    # `Requires-Dist: protobuf<8.0,>=5.0`, so it admits [5.0, 8.0) and both the
-    # old floor and this one sit inside it. The CAP is the half #15070 is about
+    # `Requires-Dist: protobuf<8.0,>=5.0` and googleapis-common-protos 1.76.0
+    # declares `protobuf<8.0.0,>=6.33.5`, so both admit 7.37.1, as they admitted
+    # the old floor (7.36.2). The CAP is the half #15070 is about
     # and it is unchanged at <8.0.0, which still matches otel's <8.0 exactly --
     # that is the claim that silently stopped being true when #10589 moved otel
     # and #10678 raised protobuf the next day.
-    assert root["protobuf"] == ">=7.36.2,<8.0.0"
+    assert root["protobuf"] == ">=7.37.1,<8.0.0"

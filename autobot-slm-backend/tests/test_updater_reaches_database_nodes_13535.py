@@ -172,7 +172,7 @@ def test_code_only_renders_nothing_that_carries_the_redis_password():
     """A code-only render must not be able to strip the data store's credential.
 
     ``redis_password`` resolves from ``vault_redis_password``
-    (roles/redis/vars/main.yml), which no inventory in this repository defines.
+    (roles/redis/defaults/main.yml), which no inventory in this repository defines.
     Rendering ``redis-stack.conf.j2`` or ``redis_exporter.service.j2`` on the
     update path would therefore emit both files WITHOUT the credential — silently
     removing authentication from a live data store on every update. Those two
@@ -180,7 +180,8 @@ def test_code_only_renders_nothing_that_carries_the_redis_password():
     """
     rendered = {
         str((t.get("ansible.builtin.template") or t.get("template") or {}).get("src", ""))
-        for t in _iter_mappings(_tasks(_CODE_ONLY))
+        for path in (_CODE_ONLY, _CODE_ONLY.with_name("systemd_override.yml"))  # imported by the first
+        for t in _iter_mappings(_tasks(path))
     } - {""}
 
     offenders = {src for src in rendered if _emits_credential((_ROLE / "templates" / src).read_text(encoding="utf-8"))}

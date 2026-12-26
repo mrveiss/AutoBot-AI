@@ -72,11 +72,15 @@ from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from services.provider_key_hydration_stage import (
+    STAGE_AFTER_OPEN,
     STAGE_ATTR,
     STAGE_LIST,
     STAGE_OPEN_SESSION,
+    STAGE_PREPARE,
+    STAGE_PUBLISH,
     STAGE_READ,
     STAGE_REGISTER,
+    at_stage,
     staged,
 )
 
@@ -146,6 +150,11 @@ def _without_names(text: str) -> str:
     return text
 
 
+def vault_has_been_read() -> bool:
+    """Whether this process has tried to read the vault; asking never starts a read."""
+    return _vault_state != VAULT_NOT_HYDRATED
+
+
 def resolve_provider_key(env_var: str, config_value: str) -> str:
     """The one resolution order for vault-resolved credentials (#18094, owner decision 2026-10-12).
 
@@ -157,20 +166,10 @@ def resolve_provider_key(env_var: str, config_value: str) -> str:
     integrations, image generation) goes through here, so the order has exactly
     one definition.
     """
-    vaulted = _hydrated_keys.get(env_var, "")
+    state, vaulted = _read_vault(env_var)
     if vaulted:
         return vaulted
-    if _vault_state in (VAULT_NOT_HYDRATED, VAULT_UNREACHABLE):
-        # A process that has not read the vault (CLI, script, MCP server, a worker before its
-        # init hook) reads it now -- listing needs no root key -- and an unreachable vault is
-        # retried with backoff, rather than serving env for a key it may hold.
-        from services.provider_key_process_init import hydrate_this_process
-
-        hydrate_this_process()
-        vaulted = _hydrated_keys.get(env_var, "")
-        if vaulted:
-            return vaulted
-    if _vault_state == VAULT_UNREACHABLE:
+    if state == VAULT_UNREACHABLE:
         logger.error("provider-key-vault: vault unreachable: refusing the environment fallback")
         raise VaultKeyUnavailableError(env_var, _UNREACHABLE)
     if env_var in _unreadable_keys:
@@ -179,6 +178,26 @@ def resolve_provider_key(env_var: str, config_value: str) -> str:
     if config_value:
         _log_env_fallback(env_var)
     return config_value
+
+
+def _read_vault(env_var: str) -> tuple[str, str]:
+    """``(vault state, cached value)``, hydrating first when this process has not or the vault was unreachable.
+
+    The state is read before the cache: a background retry publishing between the two reads
+    cannot then pair a stale miss with ``reachable`` and serve env for a held name.
+    """
+    state = _vault_state
+    vaulted = _hydrated_keys.get(env_var, "")
+    if not vaulted and state in (VAULT_NOT_HYDRATED, VAULT_UNREACHABLE):
+        # A process that has not read the vault (CLI, script, MCP server, a worker before its
+        # init hook) reads it now -- listing needs no root key -- and an unreachable vault is
+        # retried with backoff, rather than serving env for a key it may hold.
+        from services.provider_key_process_init import hydrate_this_process
+
+        hydrate_this_process()
+        state = _vault_state
+        vaulted = _hydrated_keys.get(env_var, "")
+    return state, vaulted
 
 
 def _log_env_fallback(name: str) -> None:
@@ -196,7 +215,8 @@ def _log_env_fallback(name: str) -> None:
 def registration_refusal(component: str) -> Iterator[None]:
     """Contain a refusal at a registration site: *component* is skipped and the reason logged at ERROR.
 
-    One refused credential must not abort registering its siblings or crash startup.
+    One refused credential must not abort registering its siblings or crash startup. The skip
+    lasts as long as the registry (#23694); on an event loop an unreachable vault is never waited for.
     """
     try:
         yield
@@ -440,7 +460,8 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     """List and read every held name into a new cache, then swap it in; any exception = held-state unknown."""
     from services.envelope_secrets_service import AmbiguousSecretError
 
-    service = _decrypting_service(root_key)
+    with at_stage(STAGE_PREPARE):
+        service = _decrypting_service(root_key)
     seen = publication_counts()  # before any read: an evict/refresh after this is newer than what is read
     keys: dict[str, str] = {}
     unreadable: set[str] = set()
@@ -462,7 +483,8 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
             keys[name] = value
     if any_dependency_registered:
         await staged(STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
-    _publish(keys, unreadable, seen)
+    with at_stage(STAGE_PUBLISH):
+        _publish(keys, unreadable, seen)
     return list(keys)
 
 
@@ -476,15 +498,17 @@ async def hydrate_at_startup(get_session_factory: Callable[[], Callable]) -> lis
     coming from env.
     """
     global _vault_state
+    stage = STAGE_OPEN_SESSION
     try:
         async with get_session_factory()() as session:
+            stage = STAGE_AFTER_OPEN
             return await hydrate_provider_keys_from_vault(session)
     except Exception as exc:  # noqa: BLE001 - classified and reported; startup continues with keys refused
         _vault_state = VAULT_UNREACHABLE
         logger.error(
             "provider-key-vault: vault unreachable (stage: %s, %s): every vault-resolved provider key is "
             "refused, never taken from env, until a hydration succeeds",
-            getattr(exc, STAGE_ATTR, STAGE_OPEN_SESSION),
+            getattr(exc, STAGE_ATTR, stage),
             type(exc).__name__,
         )
         return []

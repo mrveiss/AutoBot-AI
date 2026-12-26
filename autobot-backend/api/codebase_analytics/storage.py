@@ -97,6 +97,24 @@ async def get_code_collection_async():
         return None
 
 
+async def get_existing_code_collection_async():
+    """The code collection, or None when there is nothing in it to act on. Never creates it (#22642).
+
+    For delete paths, which must tell "nothing to purge" from "the index could not be reached":
+    None means ChromaDB is not installed or the collection does not exist; any other failure raises.
+    ``get_code_collection_async`` cannot say which, it returns None for every failure.
+    """
+    try:
+        client = await get_async_default_client(
+            db_path=str(chromadb_data_dir()), allow_reset=False, anonymized_telemetry=False
+        )
+    except ModuleNotFoundError as exc:
+        if exc.name != "chromadb":
+            raise
+        return None
+    return await client.get_collection_or_none("autobot_code")
+
+
 class InMemoryStorage:
     """In-memory storage fallback when Redis is unavailable"""
 

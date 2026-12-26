@@ -24,6 +24,7 @@ from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import parse_fact_metadata
@@ -74,8 +75,7 @@ async def get_organization_policy(request: Request, current_user: Dict = Depends
         if policy_data:
             import json
 
-            if isinstance(policy_data, bytes):
-                policy_data = policy_data.decode("utf-8")
+            policy_data = decode_redis_value(policy_data)
             policy_dict = json.loads(policy_data)
             policy = OrganizationKnowledgePolicy(**policy_dict)
         else:
@@ -171,8 +171,7 @@ async def _analyze_organization_facts(kb, fact_ids: list) -> dict:
         # Get metadata
         metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata")
         if metadata_raw:
-            if isinstance(metadata_raw, bytes):
-                metadata_raw = metadata_raw.decode("utf-8")
+            metadata_raw = decode_redis_value(metadata_raw)
             metadata = parse_fact_metadata(fact_id, metadata_raw)  # #18220
 
             # Count by visibility
@@ -282,8 +281,7 @@ async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
         if not metadata_raw:
             continue
 
-        if isinstance(metadata_raw, bytes):
-            metadata_raw = metadata_raw.decode("utf-8")
+        metadata_raw = decode_redis_value(metadata_raw)
         metadata = parse_fact_metadata(fact_id, metadata_raw)
 
         created_at_str = metadata.get("created_at")

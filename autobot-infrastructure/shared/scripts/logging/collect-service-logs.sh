@@ -23,11 +23,11 @@ NC='\033[0m'
 
 # VM Configuration
 declare -A VMS=(
-    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST:-localhost}"
-    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-    ["vm3-redis"]="${AUTOBOT_REDIS_HOST:-localhost}"
-    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST:-localhost}"
-    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    ["vm1-frontend"]="${AUTOBOT_FRONTEND_HOST}"
+    ["vm2-npu-worker"]="${AUTOBOT_NPU_WORKER_HOST}"
+    ["vm3-redis"]="${AUTOBOT_REDIS_HOST}"
+    ["vm4-ai-stack"]="${AUTOBOT_AI_STACK_HOST}"
+    ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
 collect_service_logs() {
@@ -74,7 +74,7 @@ collect_service_logs() {
                 # Redis logs if accessible
                 tail -n 100 /var/log/redis/redis-server.log 2>/dev/null || echo 'Redis log not accessible via file'
                 echo '--- Redis info ---'
-                redis-cli info 2>/dev/null || echo 'Redis CLI not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info 2>/dev/null || echo 'Redis CLI not accessible'
                 echo '--- Redis process ---'
                 ps aux | grep redis | grep -v grep || echo 'No Redis processes found'
             " > "$CENTRALIZED_DIR/$vm_name/service/redis-$timestamp.log" 2>/dev/null

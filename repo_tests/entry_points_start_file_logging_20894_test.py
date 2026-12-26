@@ -41,6 +41,7 @@ from repo_tests._compose_files import COMPOSE_FILES
 from repo_tests._paths import repo_root
 from repo_tests.service_units_set_logs_dir_20894_test import _python_units
 
+from autobot_shared.ast_own_scope import block_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._file_size_guard import count_lines
@@ -213,19 +214,6 @@ def _bound_in(nodes: list[ast.AST]) -> tuple[set[str], set[str]]:
 
 _HANDLER_DECORATORS = frozenset({"connect", "on_event", "on_startup"})
 _FACTORY_NAMES = frozenset({"create_app", "lifespan"})
-_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
-
-
-def _walk_no_defs(nodes: list[ast.stmt]) -> list[ast.AST]:
-    """Every node under *nodes* without descending into a def, class or lambda body."""
-    out: list[ast.AST] = []
-    stack: list[ast.AST] = list(nodes)
-    while stack:
-        node = stack.pop()
-        out.append(node)
-        if not isinstance(node, _DEFS):
-            stack.extend(ast.iter_child_nodes(node))
-    return out
 
 
 def _startup_statements(tree: ast.Module) -> list[ast.stmt]:
@@ -270,7 +258,7 @@ def calls_setup_logging(tree: ast.Module) -> bool:
     references, or in a nested def, does not count. An import binds ``setup_logging`` only in its own
     lexical scope: module level, or the function that holds it, never a sibling's (#20894).
     """
-    startup = _walk_no_defs(_startup_statements(tree))
+    startup = list(block_nodes(_startup_statements(tree)))
     funcs, modules = _bound_in(startup)  # module scope: visible to startup and to every function
     if any(_is_setup_call(n, funcs, modules) for n in startup):
         return True
@@ -280,7 +268,7 @@ def calls_setup_logging(tree: ast.Module) -> bool:
             continue
         if fn.name not in referenced and not _is_handler(fn):
             continue
-        body = _walk_no_defs(fn.body)
+        body = list(block_nodes(fn.body))
         local_funcs, local_modules = _bound_in(body)  # a function's own imports are visible only inside it
         if any(_is_setup_call(n, funcs | local_funcs, modules | local_modules) for n in body):
             return True
@@ -507,7 +495,7 @@ def installs_paths_before_importing_shared(source: str, func: str, installer: st
     whose ``sys.path`` holds the script's directory, not the repo root) after the paths are installed.
     """
     fn = next(n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == func)
-    inner = _walk_no_defs(fn.body)
+    inner = list(block_nodes(fn.body))
     imports = [
         n.lineno for n in inner if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("autobot_shared")
     ]

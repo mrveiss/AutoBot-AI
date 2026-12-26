@@ -90,7 +90,6 @@ def _install_shared_stubs(stubs: StubSet) -> None:
         "autobot_shared.redis_management.config",
         package=True,
         REDIS_DATABASES=MagicMock(),
-        DEFAULT_MAX_CONNECTIONS=20,
     )
     _install_redis_stub(stubs)
     _put_missing(stubs, "autobot_shared.models", package=True)

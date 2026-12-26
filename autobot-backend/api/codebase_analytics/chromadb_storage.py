@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.runtime_data_paths import chromadb_data_dir
+from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from autobot_shared.ssot_config import config
 from utils.chroma_paging import gather_pages
 from utils.file_categorization import FILE_CATEGORY_CODE
@@ -266,27 +267,21 @@ async def _clear_redis_codebase_cache(task_id: str, source_id: str | None = None
 async def _delete_source_documents(collection, task_id: str, source_id: str):
     """Delete all ChromaDB documents belonging to a source (#1710).
 
-    Helper for _recreate_chromadb_collection.
-    Deletes in batches to avoid SQLite C-extension limits.
+    Deletes in batches to avoid SQLite C-extension limits. A failure raises (#22642): the source
+    delete keeps its record, and a reindex does not write over documents that were not deleted.
     """
-    try:
-        # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are
-        # async def and must be awaited directly. Wrapping in asyncio.to_thread
-        # produced an unawaited coroutine, silently masking source-doc deletion.
-        existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
-        if existing and existing.get("ids"):
-            ids_to_delete = existing["ids"]
-            batch_size = 5000
-            for i in range(0, len(ids_to_delete), batch_size):
-                batch = ids_to_delete[i : i + batch_size]
-                await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)
-            logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
-        else:
-            logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
-    except IndexLeaseLost:
-        raise
-    except Exception as del_exc:
-        logger.warning("[Task %s] Could not delete source %s docs: %s", task_id, source_id, del_exc)
+    # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are async def and must be awaited
+    # directly; asyncio.to_thread produced an unawaited coroutine, silently masking source-doc deletion.
+    existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
+    if not (existing and existing.get("ids")):
+        logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
+        return
+    ids_to_delete = existing["ids"]
+    batch_size = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
+    for i in range(0, len(ids_to_delete), batch_size):
+        batch = ids_to_delete[i : i + batch_size]
+        await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)
+    logger.info("[Task %s] Deleted %d documents for source %s", task_id, len(ids_to_delete), source_id)
 
 
 async def _recreate_chromadb_collection(task_id: str, source_id: str | None = None):
@@ -368,9 +363,9 @@ async def _open_collection(task_id: str, update_progress, source_id: str | None)
             current_file="Dropping and recreating collection...",
             phase="init",
         )
+        # #22642: no fallback on None. It can mean the old documents were not deleted, so the run
+        # must not write; _init_chromadb_with_retry retries once, then fails the run.
         code_collection = await _recreate_chromadb_collection(task_id, source_id=source_id)
-        if not code_collection:
-            code_collection = await get_code_collection_async()
 
     return code_collection
 

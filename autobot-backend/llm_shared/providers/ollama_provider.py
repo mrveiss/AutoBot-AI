@@ -30,12 +30,14 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_config import get_ollama_url
-from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
 from llm_shared.structured_output import StructuredOutputMode
 from llm_shared.types import ProviderType
 
 from ..base_provider import BaseProvider
+from ..provider_egress import assert_provider_call_allowed
 from .chat_template_loader import render_chat_template
 
 logger = get_logger(__name__)
@@ -100,6 +102,10 @@ class OllamaProvider(BaseProvider):
             or self._ensure_delegate().settings.default_model
         )
 
+    def model_sent_for(self, request: LLMRequest) -> str:
+        """``_model_for``: the executor's configured default is this provider's last resort (#23834)."""
+        return self._model_for(request)
+
     def _resolve_base_url(self) -> str:
         """Resolve the Ollama base URL from settings, SSOT config, or env."""
         if self._base_url:
@@ -143,7 +149,8 @@ class OllamaProvider(BaseProvider):
 
             delegate = self._ensure_delegate()
             delegate.ollama_host = self._resolve_base_url()
-            response = await delegate.chat_completion(dataclasses.replace(request, model_name=self._model_for(request)))
+            routed = dataclasses.replace(request, model_name=self._model_for(request))
+            response = await delegate.chat_completion(await self._gate_think(routed))
             if response.error:
                 self._total_errors += 1
             else:
@@ -169,6 +176,20 @@ class OllamaProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+
+    async def _gate_think(self, request: LLMRequest) -> LLMRequest:
+        """*request* with thinking off when it asked for that and THIS model and endpoint support thinking (#23532).
+
+        Decided here because only the provider knows both. The caller's request is not changed: a fallback hop
+        decides again for its own model.
+        """
+        if not request.metadata.get(THINK_OFF_IF_CAPABLE):
+            return request
+        from chat_workflow.reasoning_kwargs import ollama_think_kwargs  # noqa: PLC0415
+
+        endpoint = ollama_generate_url(self._resolve_base_url())
+        think = await ollama_think_kwargs(request.model_name, endpoint, False)
+        return dataclasses.replace(request, metadata={**request.metadata, **think})
 
     async def _chat_completion_templated(self, request: LLMRequest, chat_template: str) -> LLMResponse:
         """Render ``chat_template`` and POST to /api/generate directly (#4525)."""
@@ -199,7 +220,7 @@ class OllamaProvider(BaseProvider):
 
         async def _generate() -> Dict[str, Any]:
             http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+            timeout = aiohttp.ClientTimeout(total=None, connect=_ssot_config.timeout.connect, sock_read=None)
             async with await http_client.post(
                 ollama_generate_url(base_url),
                 headers={"Content-Type": "application/json"},
@@ -270,7 +291,7 @@ class OllamaProvider(BaseProvider):
         }
         if request.max_tokens:
             payload["options"]["num_predict"] = request.max_tokens
-        timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+        timeout = aiohttp.ClientTimeout(total=None, connect=_ssot_config.timeout.connect, sock_read=None)
         async with await get_http_client().post(
             ollama_generate_url(self._resolve_base_url()),
             headers={"Content-Type": "application/json"},
@@ -305,6 +326,7 @@ class OllamaProvider(BaseProvider):
     async def list_models(self) -> List[str]:
         """Discover locally available models via the Ollama /api/tags endpoint."""
         try:
+            await assert_provider_call_allowed(self)
             http_client = get_http_client()
             timeout = aiohttp.ClientTimeout(total=10.0)
             async with await http_client.get(

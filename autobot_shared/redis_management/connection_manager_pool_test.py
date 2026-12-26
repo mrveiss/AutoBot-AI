@@ -16,17 +16,23 @@ from autobot_shared.redis_management.connection_manager import (
     RedisConfigurationError,
     RedisConnectionManager,
 )
+from autobot_shared.redis_management.loop_pools import LoopPools
+from autobot_shared.single_flight import SingleFlight
 
 
 def _bare_manager() -> RedisConnectionManager:
     """Manager instance with only the pool-registry state initialised —
     avoids the full config/circuit-breaker boot in __init__."""
     m = object.__new__(RedisConnectionManager)
-    m._async_pools = {}
-    m._async_pool_tasks = {}
+    m._async_pools = LoopPools()
+    m._async_pool_builds = SingleFlight()
     m._configs = {}
-    m._async_lock = asyncio.Lock()
     return m
+
+
+def _stored(m: RedisConnectionManager):
+    """The "main" pool stored for the running loop."""
+    return m._async_pools.get(asyncio.get_running_loop(), "main")
 
 
 def _bare_validate_manager() -> RedisConnectionManager:
@@ -109,13 +115,13 @@ class TestEnsureAsyncPoolLockScope:
         m._create_async_pool = _slow_create
         await asyncio.gather(*[m._ensure_async_pool_exists("main") for _ in range(5)])
         assert calls["n"] == 1, "creation must run once for concurrent callers"
-        assert m._async_pools["main"] is pool
-        assert "main" not in m._async_pool_tasks
+        assert _stored(m) is pool
+        assert m._async_pool_builds.current((asyncio.get_running_loop(), "main")) is None
 
     @pytest.mark.asyncio
     async def test_deadline_cancelled_caller_does_not_kill_creation(self):
         """A caller cancelled by its own asyncio.wait_for must not cancel the
-        shared creation for everyone else (shield semantics, #11449)."""
+        shared creation for everyone else (#11449)."""
         m = _bare_manager()
         pool = object()
 
@@ -129,26 +135,25 @@ class TestEnsureAsyncPoolLockScope:
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(m._ensure_async_pool_exists("main"), timeout=0.05)
         await patient  # the patient caller still completes
-        assert m._async_pools["main"] is pool
+        assert _stored(m) is pool
 
     @pytest.mark.asyncio
-    async def test_lock_not_held_during_creation(self):
-        """While a slow creation is in flight, the registry lock must be free
-        (pre-#11449 it was held for the whole retry sequence)."""
+    async def test_a_slow_build_does_not_block_another_database(self):
+        """Pre-#11449 one lock was held for the whole retry sequence."""
         m = _bare_manager()
-        started = asyncio.Event()
+        release = asyncio.Event()
 
-        async def _slow_create(name, decode_responses=None):
-            started.set()
-            await asyncio.sleep(0.2)
+        async def _create(name, decode_responses=None):
+            if name == "main":
+                await release.wait()
             return object()
 
-        m._create_async_pool = _slow_create
-        task = asyncio.ensure_future(m._ensure_async_pool_exists("main"))
-        # Wait for creation to actually start, not a fixed delay (#16255)
-        await eventually(started.is_set, watch=task)
-        assert not m._async_lock.locked(), "lock must not be held during creation"
-        await task
+        m._create_async_pool = _create
+        slow = asyncio.ensure_future(m._ensure_async_pool_exists("main"))
+        await asyncio.wait_for(m._ensure_async_pool_exists("cache"), timeout=5)
+        assert not slow.done()
+        release.set()
+        await slow
 
     @pytest.mark.asyncio
     async def test_failed_creation_propagates_and_allows_retry(self):
@@ -165,29 +170,28 @@ class TestEnsureAsyncPoolLockScope:
         m._create_async_pool = _flaky_create
         with pytest.raises(RedisConfigurationError):
             await m._ensure_async_pool_exists("main")
-        assert "main" not in m._async_pools
+        assert _stored(m) is None
         await m._ensure_async_pool_exists("main")  # retry succeeds
-        assert m._async_pools["main"] is pool
+        assert _stored(m) is pool
         assert attempts["n"] == 2
 
     @pytest.mark.asyncio
-    async def test_completed_task_is_harvested_not_respawned(self):
-        """A done-successful task whose waiter hasn't written the registry yet
-        must be harvested — not respawned as a duplicate pool (#11451)."""
+    async def test_a_build_nobody_waited_out_stores_its_pool(self):
+        """The finished build's pool is kept, so no duplicate is built (#11451)."""
         m = _bare_manager()
         pool = object()
+        release = asyncio.Event()
+        calls = []
 
-        async def _done_pool():
+        async def _create(name, decode_responses=None):
+            calls.append(name)
+            await release.wait()
             return pool
 
-        task = asyncio.ensure_future(_done_pool())
-        await task  # completed, but registry never written (waiter "not yet run")
-        m._async_pool_tasks["main"] = task
-
-        async def _must_not_run(name, decode_responses=None):  # pragma: no cover - failure path
-            raise AssertionError("duplicate creation spawned")
-
-        m._create_async_pool = _must_not_run
-        await m._ensure_async_pool_exists("main")
-        assert m._async_pools["main"] is pool
-        assert "main" not in m._async_pool_tasks
+        m._create_async_pool = _create
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(m._ensure_async_pool_exists("main"), timeout=0.01)
+        release.set()
+        await eventually(lambda: _stored(m) is not None)
+        assert await m._ensure_async_pool_exists("main") is pool
+        assert calls == ["main"]

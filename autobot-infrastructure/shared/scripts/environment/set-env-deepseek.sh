@@ -7,7 +7,10 @@
 
 # Source centralized network configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${SCRIPT_DIR}/../network/network-config.sh" 2>/dev/null || true
+source "${SCRIPT_DIR}/../network/network-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../network/network-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 echo "🔧 Configuring AutoBot for DeepSeek-R1 model..."
 
@@ -20,14 +23,13 @@ export AUTOBOT_TASK_LLM="ollama_deepseek-r1:14b"
 # Backend Configuration (use network-config defaults)
 # #18810: the listen address and the address clients dial are separate settings
 export AUTOBOT_BACKEND_BIND_HOST="${BACKEND_BIND_HOST:-0.0.0.0}"
-export AUTOBOT_BACKEND_HOST="${BACKEND_HOST:-127.0.0.1}"
-export AUTOBOT_BACKEND_PORT="${BACKEND_PORT:-8001}"
-export AUTOBOT_BACKEND_API_ENDPOINT="${BACKEND_URL:-http://localhost:8001}"
-export AUTOBOT_OLLAMA_HOST="${AUTOBOT_OLLAMA_HOST:-http://localhost:11434}"
+export AUTOBOT_BACKEND_HOST="${BACKEND_HOST}"
+export AUTOBOT_BACKEND_PORT="${BACKEND_PORT}"
+export AUTOBOT_BACKEND_API_ENDPOINT="${BACKEND_URL}"
 export AUTOBOT_OLLAMA_ENDPOINT="${AUTOBOT_OLLAMA_ENDPOINT:-http://localhost:11434/api/generate}"
 
 # Frontend Configuration (use network-config defaults)
-export VITE_API_BASE_URL="${BACKEND_URL:-http://localhost:8001}"
+export VITE_API_BASE_URL="${BACKEND_URL}"
 
 # Message Display - Show relevant debugging info
 export AUTOBOT_SHOW_THOUGHTS="true"

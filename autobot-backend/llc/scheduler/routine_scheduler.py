@@ -28,6 +28,7 @@ from typing import Any, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 from .dispatch_gate import agent_ref_block_reason, record_budget_refusal
 from .schedule_members import reschedule_after_start, routine_due_members
@@ -131,7 +132,7 @@ class RoutineScheduler:
         due_items = routine_due_members(await redis.zrangebyscore(_SCHEDULE_KEY, "-inf", now_ts, withscores=False))
 
         for member in due_items:
-            member_str = member.decode() if isinstance(member, bytes) else member
+            member_str = decode_redis_value(member)
             # Remove from schedule before dispatch to avoid double-fire
             removed = await redis.zrem(_SCHEDULE_KEY, member_str)
             if not removed:

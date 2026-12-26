@@ -157,10 +157,8 @@ def _stringify_info(info: dict) -> dict:
     for k, v in info.items():
         if isinstance(v, dict):
             result[k] = _stringify_info(v)
-        elif isinstance(v, bytes):
-            result[k] = v.decode("utf-8")
         else:
-            result[k] = v
+            result[k] = _decode(v)
     return result
 
 

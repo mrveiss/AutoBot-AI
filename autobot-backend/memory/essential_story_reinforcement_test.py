@@ -370,7 +370,7 @@ async def test_concurrent_misses_for_one_principal_rebuild_once(story_cache):
         await asyncio.sleep(0)
         gate.set()
         results = await asyncio.gather(*calls)
-    assert fetch.await_count == 1 and len(set(results)) == 1 and not es._INFLIGHT
+    assert fetch.await_count == 1 and len(set(results)) == 1 and not es._REBUILDS._tasks
 
 
 @pytest.mark.asyncio
@@ -463,16 +463,13 @@ async def test_a_superadmin_never_touches_the_story_cache_and_audits_every_gener
 
 
 @pytest.mark.asyncio
-async def test_a_rebuild_failure_is_observed_by_the_done_callback():
-    """No unobserved task exception is left behind when the only waiter was cancelled."""
+async def test_a_failed_rebuild_yields_an_empty_story_and_leaves_no_slot(story_cache):
     gen = EssentialStoryGenerator()
     boom = AsyncMock(side_effect=RuntimeError("scan failed"))
     with patch.object(gen, "_rebuild", boom):
-        task = asyncio.ensure_future(gen._single_flight("k", "default", ALICE))
-        with pytest.raises(RuntimeError):
-            await task
-        await asyncio.sleep(0)
-    assert not es._INFLIGHT
+        assert await gen.generate("default", principal=ALICE) == ""
+        assert await gen.generate("default", principal=ALICE) == ""
+    assert boom.await_count == 2 and not es._REBUILDS._tasks
 
 
 @pytest.mark.asyncio

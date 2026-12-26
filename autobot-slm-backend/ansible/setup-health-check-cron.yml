@@ -16,6 +16,7 @@
     - role: monitoring
       vars:
         monitoring_install_prometheus: false
+        monitoring_install_alertmanager: false  # it needs Prometheus in the same run (#23809)
         monitoring_install_grafana: false
         monitoring_install_node_exporter: false
         monitoring_install_health_check_cron: true

@@ -254,11 +254,14 @@ STORE_AUTHORITY: dict[str, Concept] = {
     ),
     "code_index": Concept(
         name="code_index",
-        system_of_record=Store.CHROMADB,
-        projections=(Store.DISK,),
+        system_of_record=Store.DISK,
+        projections=(Store.CHROMADB,),
         write_sites=("autobot-backend/services/knowledge/code_indexer.py",),
-        rebuilt_by="The cache file records which files were indexed and at what hash; deleting it "
-        "costs a re-scan, not data, because the embeddings live in the collection.",
+        rebuilt_by="CodeIndexer.index_directory(root_dir, force=True) re-extracts and re-embeds the source tree; "
+        "force also skips the per-file hash cache, which is itself derived from those files.",
+        note="The repository source files are the record; the code-graph collection is derived from them "
+        "(owner decision 2026-12-23, #23514). Pruning records a re-index no longer produces is projection "
+        "maintenance and needs no #17038 approval.",
     ),
     "codebase_analytics": Concept(
         name="codebase_analytics",

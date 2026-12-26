@@ -42,8 +42,8 @@ class TestDependencyInjection:
             "ollama": {"model": "test_ollama", "models": {}},
             "task_llm": "test_task_llm",
         }
-        mock_config.get_nested.return_value = "local"
-        # ConfigManager.get() returns the caller's default for any key the
+        mock_config.get_nested.side_effect = lambda path, default=None: default
+        # Both getters return the caller's default for any key the
         # settings model does not declare (e.g. orchestrator.max_parallel_tasks),
         # so mirror that instead of handing back bare Mocks that no numeric
         # consumer can use.
@@ -69,9 +69,9 @@ class TestDependencyInjection:
 
         # Verify config is used correctly. OrchestratorConfig reads the model
         # names through get_llm_config() and every orchestrator.* tunable
-        # through get(); it has no get_nested() call to assert on.
+        # through get_nested(), which follows the dots (#23767).
         mock_config.get_llm_config.assert_called_once()
-        mock_config.get.assert_called()
+        mock_config.get_nested.assert_called()
 
     def test_orchestrator_backward_compatibility(self):
         """Test that Orchestrator still works without injected dependencies"""
@@ -102,11 +102,11 @@ class TestDependencyInjection:
         kb = KnowledgeBase(config_manager=mock_config)
 
         # Verify config is properly injected and used. KnowledgeBase reads its
-        # Redis/ChromaDB settings through ConfigManager.get(); the embedding
+        # Redis/ChromaDB settings through ConfigManager.get_nested(); the embedding
         # model it once resolved via get_llm_config() now comes from ssot_config
         # inside the async _configure_llama_index step, not from construction.
         assert kb.config_manager is mock_config
-        mock_config.get.assert_called()
+        mock_config.get_nested.assert_called()
 
     def test_knowledge_base_backward_compatibility(self):
         """Test that KnowledgeBase still works without injected config"""
@@ -195,7 +195,7 @@ class TestDependencyInjection:
             "ollama": {"model": "test_ollama", "models": {}},
             "task_llm": "test_task_llm",
         }
-        mock_config.get_nested.return_value = "local"
+        mock_config.get_nested.side_effect = lambda path, default=None: default
         mock_config.get.side_effect = lambda key, default=None: default
 
         # Create components with mock config
@@ -209,10 +209,10 @@ class TestDependencyInjection:
         assert diagnostics.config_manager is mock_config
 
         # Verify config methods are called on the injected instance. Both
-        # Orchestrator and KnowledgeBase read their settings through get();
+        # Orchestrator and KnowledgeBase read their settings through get_nested();
         # neither reaches for the module-level ConfigManager any more.
         assert mock_config.get_llm_config.called
-        assert mock_config.get.called
+        assert mock_config.get_nested.called
 
 
 if __name__ == "__main__":

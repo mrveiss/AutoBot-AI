@@ -26,6 +26,8 @@ import fnmatch
 import os
 from pathlib import Path
 
+from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+
 # Exact directory names that are always build/deploy artifacts — never synced,
 # never drift-reported. VCS, Python/JS build caches, virtualenvs, bundler output.
 ARTIFACT_DIRS: frozenset[str] = frozenset(
@@ -115,6 +117,32 @@ SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system")
 # post-sync command runs it from the node's code source (`staged_frontend_publish`), and api/roles.py
 # classifies that command as a build by this file name.
 STAGED_PUBLISH_HELPER = "autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh"
+
+
+# Where a node's components are installed; the post-sync commands are built under it.
+NODE_BASE_DIR = os.environ.get("AUTOBOT_BASE_DIR", FLEET_INSTALL_ROOT)
+
+
+def optional_media_install(base_dir: str) -> str:
+    """The backend's media libraries, as a command of their own so they never gate an update (#23661).
+
+    ``timeout`` ends pip on the node itself: closing the connection could leave it changing the venv.
+    The rewritten manifest lies in the backend's own directory: a fixed name in /tmp can be taken by another account.
+    """
+    from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S  # here: this module is also loaded alone
+
+    filtered = "filtered-requirements-media.txt"
+    return (
+        f"cd {base_dir}/autobot-backend && "
+        f"bash {base_dir}/code_source/scripts/build-filtered-requirements.sh requirements-media.txt "
+        f"{base_dir}/code_source > {filtered} && "
+        f"timeout -k 30 {OPTIONAL_POST_SYNC_TIMEOUT_S} venv/bin/pip install -r {filtered}"
+    )
+
+
+# Role name -> the optional step run as its own post-sync action: a failure is recorded and shown,
+# and neither aborts the plan nor fails the sync (#23661). Each takes the node's base directory.
+OPTIONAL_POST_SYNC = {"backend": optional_media_install}
 
 
 def staged_frontend_publish(base_dir: str, workdir: str, build_script: str = "") -> str:

@@ -4,7 +4,7 @@
 # Author: mrveiss
 #
 # Shared backend .env template variables (#2727)
-# Used by both deploy-backend-env.yml and update-all-nodes.yml
+# Used by deploy-backend-env.yml, update-all-nodes.yml, and the plays that check or repair the backend (#23807)
 # to avoid duplication and keep vars in sync.
 # backend_workers is deliberately NOT set here (#17856): roles/backend/defaults owns it (4) and
 # inventory/group_vars/slm.yml overrides it for the co-located box; a play-level include_vars
@@ -12,6 +12,7 @@
 # backend_app_log_dir is deliberately NOT set here either (#20894): a vars file outranks the inventory, so an
 # operator's override would be lost; deploy-backend-env.yml derives it only when undefined, and the update
 # path takes it from the role defaults (include_role puts them in scope).
+# backend_redis_port likewise (#17854): backend.env.j2 falls back to redis_port itself.
 ---
 backend_user: autobot
 backend_group: autobot
@@ -22,7 +23,6 @@ backend_data_dir: /var/lib/autobot
 backend_host: "0.0.0.0"
 backend_port: 8001
 backend_redis_host: "{{ hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1') }}"
-backend_redis_port: 6379
 backend_redis_password: ""
 backend_cors_origins: "http://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},https://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},http://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }},https://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }}"
 backend_llm_provider: "ollama"

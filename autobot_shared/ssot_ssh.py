@@ -18,7 +18,7 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 DEFAULT_SSH_USER = "autobot"
 # The port ``sshd`` listens on when a node row does not name one (#22391). The one place the literal lives.
@@ -32,7 +32,7 @@ def _default_management_ssh_key() -> str:
 class SSHIdentitySettings(BaseSettings):
     """Fields shared by ``PathConfig`` and ``TLSConfig``; each subclass reads them as its own attribute."""
 
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     # Management-plane SSH key (#14173), DISTINCT from ``PathConfig.ssh_key_path`` (the service
     # account's key under /etc/autobot/ssh, #12429). ``setup-ssh-keys.sh`` generates this one under

@@ -27,6 +27,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.text_tokens import word_token_list
 from utils.chroma_paging import gather_pages
 
@@ -297,7 +298,7 @@ class VerbatimStore:
             for chunk_id in chunk_ids:
                 chunk_key = _SYM_CHUNK_KEY.format(chunk_id=chunk_id)
                 raw_terms = await redis.smembers(chunk_key)
-                terms = [t.decode() if isinstance(t, bytes) else t for t in raw_terms]
+                terms = [decode_redis_value(t) for t in raw_terms]
                 if not terms:
                     continue
                 pipe = redis.pipeline()
@@ -339,7 +340,7 @@ class VerbatimStore:
         except Exception:
             logger.debug("VerbatimStore.search_symbolic union failed (non-fatal)", exc_info=True)
             return None
-        candidate_ids = [c.decode() if isinstance(c, bytes) else c for c in raw]
+        candidate_ids = [decode_redis_value(c) for c in raw]
         if not candidate_ids:
             return None
         # Over-broad match (a common term) → not a good entity query. Fall back to

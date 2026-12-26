@@ -127,10 +127,10 @@ def test_permission_check_accepts_a_fresh_jwt(monkeypatch, auth_client):
 
 @pytest.mark.parametrize(("revoked", "expected"), [(True, 401), (False, 429)])
 def test_change_password_gate_refuses_only_a_revoked_jwt(monkeypatch, auth_client, revoked, expected):
-    """A fresh JWT gets past the identity gate and meets the (stood-in) rate limit, a 429."""
+    """A fresh JWT gets past the identity gate and meets the (stood-in) change, here its 429."""
     _epoch_says(monkeypatch, revoked=revoked)
     limited = AsyncMock(side_effect=HTTPException(status_code=429, detail="limited"))
-    monkeypatch.setattr(auth_client.api_auth, "_check_password_change_rate_limit", limited)
+    monkeypatch.setattr(auth_client.api_auth, "_change_own_password", limited)
     response = auth_client.post("/api/auth/change-password", json=_PASSWORD_BODY)
     assert response.status_code == expected
 

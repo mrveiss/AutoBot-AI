@@ -148,6 +148,7 @@ Proactive per-provider token-bucket rate limiter (Redis-backed, shared across al
 | `AUTOBOT_VOICE_ENABLED` | `false` | Enable voice interface |
 | `AUTOBOT_VOICE_RATE` | `1` | Speech rate multiplier |
 | `AUTOBOT_VOICE` | `default` | Voice selection |
+| `AUTOBOT_VOICE_REALTIME_PROVIDER` | unset | Cloud provider that receives realtime voice audio (`openai`). Unset, unknown or without its key: realtime voice is unavailable. There is no default and no fallback; a stored key alone does not enable it |
 
 ## Legacy Configuration
 

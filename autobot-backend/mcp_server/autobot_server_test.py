@@ -264,7 +264,7 @@ _FAKE_AGENT_CLAIMS = {
 async def test_run_jwt_correct_scope_passes():
     """Agent with mcp:knowledge JWT can call kb.* tools."""
     server = make_server()
-    with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_FAKE_KB_CLAIMS)):
+    with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_FAKE_KB_CLAIMS)):
         with patch.object(server, "_kb_list_categories", new=AsyncMock(return_value={"tree": []})):
             resp = await server.handle_request(
                 "tools/call",
@@ -278,7 +278,7 @@ async def test_run_jwt_correct_scope_passes():
 async def test_run_jwt_insufficient_scope_returns_403():
     """Agent with mcp:knowledge JWT cannot call agents.* tools — returns -32003."""
     server = make_server()
-    with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_FAKE_KB_CLAIMS)):
+    with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_FAKE_KB_CLAIMS)):
         resp = await server.handle_request(
             "tools/call",
             {"name": "agents.list", "arguments": {}, "run_jwt": "fake.jwt.token"},
@@ -295,7 +295,9 @@ async def test_run_jwt_invalid_token_returns_401():
     from autobot_shared.auth.jwt_core import JWTDecodeError
 
     server = make_server()
-    with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(side_effect=JWTDecodeError("bad sig"))):
+    with patch(
+        "mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(side_effect=JWTDecodeError("bad sig"))
+    ):
         resp = await server.handle_request(
             "tools/call",
             {"name": "kb.list_categories", "arguments": {}, "run_jwt": "invalid.token.value"},
@@ -309,7 +311,7 @@ async def test_run_jwt_invalid_token_returns_401():
 async def test_run_jwt_agent_invoke_scope_grants_agents_tools():
     """Agent with agent:invoke JWT can call agents.list."""
     server = make_server()
-    with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_FAKE_AGENT_CLAIMS)):
+    with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_FAKE_AGENT_CLAIMS)):
         resp = await server.handle_request(
             "tools/call",
             {"name": "agents.list", "arguments": {}, "run_jwt": "fake.jwt.token2"},

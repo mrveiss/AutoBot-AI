@@ -159,9 +159,9 @@ class TemporalInvalidationService:
         self.default_rules = self._create_default_rules()
 
         # Service settings
-        self.batch_size = config_manager.get("temporal_invalidation.batch_size", 100)
-        self.enable_auto_invalidation = config_manager.get("temporal_invalidation.auto_invalidation", True)
-        self.invalidation_interval_hours = config_manager.get("temporal_invalidation.interval_hours", 24)
+        self.batch_size = config_manager.get_nested("temporal_invalidation.batch_size", 100)
+        self.enable_auto_invalidation = config_manager.get_nested("temporal_invalidation.auto_invalidation", True)
+        self.invalidation_interval_hours = config_manager.get_nested("temporal_invalidation.interval_hours", 24)
 
         logger.info("Temporal Invalidation Service initialized")
 

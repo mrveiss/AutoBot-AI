@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVerdict
 from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT, VerifierDegradation, VerifierObservation
 from chat_workflow import graph, verifier_flag
@@ -183,7 +184,7 @@ async def test_the_reason_is_never_empty_in_the_message_or_the_results(monkeypat
 
 @pytest.mark.asyncio
 async def test_the_reason_is_redacted_capped_and_quoted_as_the_verifiers_words(monkeypatch) -> None:
-    leaked = "sk-" + "a1B2c3D4" * 6  # pragma: allowlist secret
+    leaked = openai_api_key(body="a1B2c3D4" * 6)  # pragma: allowlist secret
     userinfo = "https://admin:hunter2pass@db.internal/x"  # pragma: allowlist secret
     _verifier(monkeypatch, _result(VerifierVerdict.BLOCK, f"it passes {leaked} to {userinfo} then " + "x" * 2000))
 

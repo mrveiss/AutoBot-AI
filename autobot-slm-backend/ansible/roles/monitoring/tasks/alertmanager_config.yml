@@ -1,0 +1,42 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Alertmanager's routing config and the secret its webhook presents (#23809). In a file of its own so the builtin
+# updater can deliver both to a host that already runs Alertmanager, without the install half.
+#
+# Run after prometheus_config.yml, which decides how this host reaches the backend.
+---
+
+- name: "Alertmanager | Write the file its webhook credential is read from (#23809)"
+  ansible.builtin.include_tasks: alertmanager_credential.yml
+
+# Validated with the binary's own amtool before it replaces the live file, so a
+# bad routing config fails the play instead of taking alert delivery down.
+- name: "Alertmanager | Render the routing config (#18556, #23809)"
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    owner: "{{ alertmanager_user }}"
+    group: "{{ alertmanager_group }}"
+    mode: "0644"
+    validate: "{{ alertmanager_install_dir }}/amtool check-config %s"
+    backup: true
+  notify: Restart alertmanager
+
+# alertmanager_update.yml compares the installed file with this record, so that an update keeps later edits.
+- name: "Alertmanager | Read the checksum of the config just written (#23809)"
+  ansible.builtin.stat:
+    path: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    checksum_algorithm: sha1
+  register: _alertmanager_written_config
+
+- name: "Alertmanager | Record the checksum of the config just written (#23809)"
+  ansible.builtin.copy:
+    content: "{{ _alertmanager_written_config.stat.checksum }}\n"
+    dest: "{{ alertmanager_config_record }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: _alertmanager_written_config.stat.exists

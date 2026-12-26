@@ -6,7 +6,7 @@
 
 The CHAT entry reads ``config.llm_temperature`` / ``config.llm_top_p`` (env ``AUTOBOT_LLM_TEMPERATURE`` /
 ``AUTOBOT_LLM_TOP_P``), the same values ``chat_workflow.prompt_window.chat_request_options`` sends (#23428). The table
-is built per call, not at import, so a changed setting is seen by the next request.
+is built per call, not at import, so a changed setting is seen by the next request. GENERAL reads the same temperature.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import LLMDefaults, ModelConfig
 from llm_shared.types import LLMType
 
 
@@ -23,15 +24,15 @@ def task_type_defaults() -> Dict[str, Dict[str, Any]]:
         LLMType.CHAT.value: {
             "temperature": config.llm_temperature,
             "top_p": config.llm_top_p,
-            "max_tokens": 2048,
+            "max_tokens": ModelConfig.DEFAULT_MAX_TOKENS,
         },
-        LLMType.RAG.value: {"temperature": 0.2, "max_tokens": 1024},
-        LLMType.EXTRACTION.value: {"temperature": 0.1, "max_tokens": 1024},
-        LLMType.CLASSIFICATION.value: {"temperature": 0.1, "max_tokens": 256},
-        LLMType.ORCHESTRATOR.value: {"temperature": 0.3, "max_tokens": 2048},
-        LLMType.TASK.value: {"temperature": 0.5, "max_tokens": 1024},
-        LLMType.ANALYSIS.value: {"temperature": 0.4, "max_tokens": 2048},
-        LLMType.GENERAL.value: {"temperature": 0.7, "max_tokens": 1024},
+        LLMType.RAG.value: {"temperature": 0.2, "max_tokens": LLMDefaults.SYNTHESIS_MAX_TOKENS},
+        LLMType.EXTRACTION.value: {"temperature": 0.1, "max_tokens": LLMDefaults.SYNTHESIS_MAX_TOKENS},
+        LLMType.CLASSIFICATION.value: {"temperature": 0.1, "max_tokens": LLMDefaults.CONCISE_MAX_TOKENS},
+        LLMType.ORCHESTRATOR.value: {"temperature": 0.3, "max_tokens": ModelConfig.DEFAULT_MAX_TOKENS},
+        LLMType.TASK.value: {"temperature": 0.5, "max_tokens": LLMDefaults.SYNTHESIS_MAX_TOKENS},
+        LLMType.ANALYSIS.value: {"temperature": 0.4, "max_tokens": ModelConfig.DEFAULT_MAX_TOKENS},
+        LLMType.GENERAL.value: {"temperature": config.llm_temperature, "max_tokens": LLMDefaults.SYNTHESIS_MAX_TOKENS},
     }
 
 

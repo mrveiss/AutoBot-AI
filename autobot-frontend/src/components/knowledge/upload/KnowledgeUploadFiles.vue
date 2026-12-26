@@ -57,7 +57,7 @@
         </ul>
       </div>
 
-      <div v-if="files.selectedFiles.value.length > 0" class="batch-options flex flex-col gap-3">
+      <div v-if="files.waitingCount.value > 0" class="batch-options flex flex-col gap-3">
         <div class="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-3">
           <BaseSelectMenu
             v-model="category"
@@ -70,7 +70,7 @@
         <BaseButton variant="primary" class="upload-btn self-start" :disabled="feedback.isSubmitting.value" :loading="feedback.isSubmitting.value" @click="files.uploadFiles">
           <template v-if="feedback.isSubmitting.value">{{ $t('knowledge.upload.uploading') }}</template>
           <template v-else>
-            <Icon name="cloud-upload-alt" aria-hidden="true" />{{ $t('knowledge.upload.uploadNFiles', { count: files.selectedFiles.value.length }, files.selectedFiles.value.length) }}
+            <Icon name="cloud-upload-alt" aria-hidden="true" />{{ $t('knowledge.upload.uploadNFiles', { count: files.waitingCount.value }, files.waitingCount.value) }}
           </template>
         </BaseButton>
       </div>

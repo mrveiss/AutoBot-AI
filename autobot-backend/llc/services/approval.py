@@ -10,13 +10,15 @@ Provides:
 - ``ApprovalService.get_pending`` — list pending approvals for a company
 - ``ApprovalService.log_decision_to_kb`` — post-decision hook: indexes to decisions KB (GH#8243)
 - ``requires_approval`` — decorator that gates async methods behind a board approval
+
+Rows are created and moved between statuses by ``services.approval_lifecycle``, the platform approval
+service, with the company as its scope (#17043); only what is specific to Company OS lives here.
 """
 
 import functools
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy import func, select
@@ -24,6 +26,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
+from services.approval_lifecycle import (
+    ApprovalTransitionRefused,
+    add_pending_approval,
+    decide_locked_approval,
+    lock_approval_for_decision,
+    pending_approval_clauses,
+)
 
 from ..exceptions import PublicMessageMixin
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType
@@ -109,16 +118,14 @@ class ApprovalService(LLCServiceBase):
         # A gate whose approval executes its payload must carry one that can be executed (#8214); every
         # requester -- route, scheduler, chat tool -- is held to it here, not in one caller.
         validate_payload(gate_type, payload)
-        approval = Approval(
+        approval = await add_pending_approval(
+            session,
             title=f"{gate_type.value} approval",
             approval_type=gate_type.value,
-            status=ApprovalStatus.PENDING.value,
             company_id=company_id,
             requested_by_agent=str(requested_by),
             context=payload,
         )
-        session.add(approval)
-        await session.flush()
         await record_approval_event(
             session, approval, ActivityEventType.APPROVAL_REQUESTED, actor_user_id=actor_user_id
         )
@@ -173,26 +180,16 @@ class ApprovalService(LLCServiceBase):
         if decision not in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED):
             raise ApprovalStateError(f"Decision must be APPROVED or REJECTED, got {decision.value!r}")
 
-        # ``populate_existing``: the route's tenant check already loaded this row into the session. Without it
-        # a decider that waited on the lock keeps that stale ``pending`` copy, so approve could overwrite a
-        # committed reject (and create the hire); with it the locked read replaces the copy with the current row.
-        result = await session.execute(
-            select(Approval)
-            .where(Approval.id == approval_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        approval = result.scalar_one_or_none()
+        approval = await lock_approval_for_decision(session, approval_id)
         if approval is None:
             raise ApprovalNotFoundError(f"Approval {approval_id} not found")
-
-        if approval.status != ApprovalStatus.PENDING.value:
-            raise ApprovalStateError(f"Approval {approval_id} is already in state {approval.status!r}")
-
-        approval.status = decision.value
-        approval.decided_by_user = str(decided_by)
-        approval.decided_at = datetime.now(timezone.utc)
-        await session.flush()
+        try:
+            # PENDING only: a company approval has no revision round, so no other status is decidable here.
+            await decide_locked_approval(
+                session, approval, decision, str(decided_by), allowed_from=(ApprovalStatus.PENDING.value,)
+            )
+        except ApprovalTransitionRefused:
+            raise ApprovalStateError(f"Approval {approval_id} is already in state {approval.status!r}") from None
         # Same transaction as the status change: a hook that raises leaves the approval pending.
         self_approval = await review_decider(session, approval, decision, decided_by)  # four eyes (#8214)
         applied = await run_post_decision_hook(session, approval, decision, decided_by)
@@ -277,14 +274,7 @@ class ApprovalService(LLCServiceBase):
         Returns:
             List of ``Approval`` rows with status=PENDING, ordered oldest-first.
         """
-        stmt = (
-            select(Approval)
-            .where(
-                Approval.company_id == company_id,
-                Approval.status == ApprovalStatus.PENDING.value,
-            )
-            .order_by(Approval.created_at)
-        )
+        stmt = select(Approval).where(*pending_approval_clauses(company_id)).order_by(Approval.created_at)
         if gate_type is not None:
             stmt = stmt.where(Approval.approval_type == gate_type.value)
 
@@ -294,9 +284,7 @@ class ApprovalService(LLCServiceBase):
     async def count_pending(self, session: AsyncSession, company_id: uuid.UUID) -> int:
         """Number of PENDING approvals in *company_id* (sidebar badge)."""
         result = await session.execute(
-            select(func.count())
-            .select_from(Approval)
-            .where(Approval.company_id == company_id, Approval.status == ApprovalStatus.PENDING.value)
+            select(func.count()).select_from(Approval).where(*pending_approval_clauses(company_id))
         )
         return int(result.scalar_one())
 

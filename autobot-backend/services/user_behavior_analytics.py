@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientLockedMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.ttl_constants import TTL_24_HOURS, TTL_30_DAYS, TTL_90_DAYS
@@ -246,7 +247,7 @@ class UserBehaviorAnalytics(AsyncRedisClientLockedMixin):
 
             steps = []
             for item in journey_data:
-                data = item if isinstance(item, str) else item.decode("utf-8")
+                data = decode_redis_value(item)
                 parts = data.split("|")
                 if len(parts) >= 3:
                     steps.append(
@@ -296,11 +297,7 @@ class UserBehaviorAnalytics(AsyncRedisClientLockedMixin):
 
                 stats = await redis.hgetall(daily_key)
                 if stats:
-                    decoded = {}
-                    for k, v in stats.items():
-                        key = k if isinstance(k, str) else k.decode("utf-8")
-                        val = v if isinstance(v, str) else v.decode("utf-8")
-                        decoded[key] = int(val)
+                    decoded = {decode_redis_value(k): int(decode_redis_value(v)) for k, v in stats.items()}
                     daily_data[date_str] = decoded
 
                 current += timedelta(days=1)
@@ -339,11 +336,7 @@ class UserBehaviorAnalytics(AsyncRedisClientLockedMixin):
             return None
 
         # Decode bytes to strings if needed
-        decoded_stats = {}
-        for k, v in stats.items():
-            key = k if isinstance(k, str) else k.decode("utf-8")
-            val = v if isinstance(v, str) else v.decode("utf-8")
-            decoded_stats[key] = val
+        decoded_stats = {decode_redis_value(k): decode_redis_value(v) for k, v in stats.items()}
 
         total_views = int(decoded_stats.get("total_views", 0))
         total_time = int(decoded_stats.get("total_time_ms", 0))
@@ -367,8 +360,8 @@ class UserBehaviorAnalytics(AsyncRedisClientLockedMixin):
     def _process_heatmap_data(self, data: dict, heatmap: dict) -> None:
         """Process heatmap data from Redis into heatmap dict. (Issue #315 - extracted)"""
         for key, value in data.items():
-            key_str = key if isinstance(key, str) else key.decode("utf-8")
-            val = int(value if isinstance(value, str) else value.decode("utf-8"))
+            key_str = decode_redis_value(key)
+            val = int(decode_redis_value(value))
             parts = key_str.split(":")
             if len(parts) != 2:
                 continue
@@ -500,15 +493,11 @@ class UserBehaviorAnalytics(AsyncRedisClientLockedMixin):
 
             result = []
             for event_id, data in events:
-                decoded = {}
-                for k, v in data.items():
-                    key = k if isinstance(k, str) else k.decode("utf-8")
-                    val = v if isinstance(v, str) else v.decode("utf-8")
-                    decoded[key] = val
+                decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in data.items()}
 
                 result.append(
                     {
-                        "event_id": (event_id if isinstance(event_id, str) else event_id.decode("utf-8")),
+                        "event_id": decode_redis_value(event_id),
                         **decoded,
                     }
                 )

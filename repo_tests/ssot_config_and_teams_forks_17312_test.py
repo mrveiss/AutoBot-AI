@@ -10,7 +10,6 @@ copy removed). Renamed apart (different concepts, evidence in the new names): se
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
 from repo_tests._paths import repo_root
 
@@ -80,6 +79,6 @@ def test_one_tls_config_serves_the_ssot_and_the_pki_tooling() -> None:
         30,
         4096,
     )
-    assert cfg.cert_dir_path == Path(ssot_tls.PROJECT_ROOT) / "certs"
+    assert cfg.cert_dir_path == ssot_tls.ssot_project_root() / "certs"
     assert cfg.get_vm_cert_info("redis", "10.0.0.1").common_name == "autobot-redis"
     assert ssot_config.AutoBotConfig.model_fields["tls"].annotation in (ssot_tls.TLSConfig, "TLSConfig")

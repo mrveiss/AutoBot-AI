@@ -14,7 +14,7 @@ Issue #23426: every returned factory also carries ``peek()`` (cached instance
 or ``None``, never builds) and records its last build error class, so a health
 probe can report state without ever triggering a build.  ``async_lazy_singleton``
 is single-flight and cancellation-safe: one loop-owned task builds the instance
-and every caller awaits it through ``asyncio.shield``.
+and every caller shares it through ``autobot_shared.single_flight`` (#22597).
 """
 
 import asyncio
@@ -22,6 +22,8 @@ import importlib
 import inspect
 from threading import Lock
 from typing import Any, Awaitable, Callable, TypeVar
+
+from autobot_shared.single_flight import SingleFlight
 
 T = TypeVar("T")
 
@@ -200,12 +202,12 @@ def lazy_singleton(factory: Callable[..., T]) -> Callable[..., T]:
     return _attach(get, slot)
 
 
-class _SingleFlight:
+class _AsyncSlot:
     """The cached instance and the ONE loop-owned build task behind ``async_lazy_singleton`` (#23426)."""
 
     def __init__(self, factory: Callable[..., Any], errors: _LastError) -> None:
         self.instance: Any = None
-        self._task: asyncio.Task | None = None
+        self._flight: SingleFlight[None, Any] = SingleFlight()
         self._factory = factory
         self._errors = errors
 
@@ -215,11 +217,10 @@ class _SingleFlight:
             factory = self._factory
             value = await factory() if inspect.iscoroutinefunction(factory) else factory()
         except Exception as exc:
-            if self._task is me:  # a build dropped by reset()/set_for_test() records nothing, like success
+            if self._flight.current(None) is me:  # a build dropped by reset()/set_for_test() records nothing
                 self._errors.record(exc)
-                self._task = None
             raise
-        if self._task is me:  # a build dropped by reset()/set_for_test() must not repopulate the cache
+        if self._flight.current(None) is me:  # a build dropped by reset()/set_for_test() must not repopulate
             self.instance = value
             self._errors.clear()
         return value
@@ -227,25 +228,19 @@ class _SingleFlight:
     async def get(self) -> Any:
         if self.instance is not None:
             return self.instance
-        loop = asyncio.get_running_loop()
-        task = self._task
-        if task is None or task.done() or task.get_loop() is not loop:
-            task = self._task = loop.create_task(self._build())
-            # A build whose every waiter was cancelled must not log "never retrieved".
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
-        return await asyncio.shield(task)
+        return await self._flight.run(None, self._build)
 
     def drop(self, instance: Any = None) -> None:
         """Forget any in-flight build and set the cached instance (``None`` clears it)."""
         self.instance = instance
-        self._task = None
+        self._flight.forget(None)
 
 
 def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[T]]:
     """Return an async factory that creates and caches a single-flight lazy singleton (#5632, #23426).
 
-    The factory may be sync or ``async def``. The first ``await get()`` starts ONE loop-owned task and every
-    caller awaits it through ``asyncio.shield``, so a cancelled waiter (e.g. a health-probe timeout) leaves the
+    The factory may be sync or ``async def``. The first ``await get()`` starts ONE loop-owned task that every
+    caller shares (``SingleFlight``), so a cancelled waiter (e.g. a health-probe timeout) leaves the
     build running instead of letting the next caller start another. A failed build is cleared so the next call
     retries (#19156); its error class is recorded (``get.peek.last_error()``).
 
@@ -253,7 +248,7 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> Callable[[], Awaitable[
     awaited; drops the instance and any in-flight build) and ``set_for_test(instance)``. Test seams only.
     """
     errors = _LastError()
-    flight = _SingleFlight(factory, errors)
+    flight = _AsyncSlot(factory, errors)
 
     async def get() -> T:
         return await flight.get()

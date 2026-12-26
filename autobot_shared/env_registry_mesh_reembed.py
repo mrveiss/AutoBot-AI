@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mesh re-embed consumer lease registration (#20535).
 
-A sibling of ``env_registry_knowledge.py``, which has no room left under the 600-line ceiling.
+A sibling of ``env_registry_knowledge.py``, which had no room left under the 600-line ceiling.
 """
 
 from __future__ import annotations

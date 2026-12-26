@@ -214,6 +214,13 @@ def test_hidden_directories_below_root_are_still_skipped(tmp_path):
 # ------------------------------------------- what index_directory actually reports
 
 
+class _NoPruner:
+    """``index_directory``'s prune step with no collection behind it: these tests count files, they store no graph."""
+
+    async def prune_missing_files(self, root_dir, live_paths, result):
+        return None
+
+
 class _StubIndexer(CodeIndexer):
     """Drives ``index_directory``'s counting without ChromaDB or a hash cache."""
 
@@ -222,6 +229,7 @@ class _StubIndexer(CodeIndexer):
         self._hash_cache = {}
         self._known_ids = set()
         self._source_id = "src-a"
+        self._pruner = _NoPruner()  # the real one needs the collection this stub never opens (#23514)
 
     def _load_cache(self):
         return {}

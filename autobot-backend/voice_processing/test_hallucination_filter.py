@@ -120,9 +120,15 @@ class TestKnownArtifactDenylist:
         """Review item I: a dictated sign-off with real energy is real speech."""
         assert is_silence_hallucination(transcript, language, rms=SPEECH_RMS) is False
 
-    def test_unknown_language_never_filters(self):
+    @pytest.mark.parametrize("transcript", ["Subtitles by the Amara.org community", "Субтитры сделал DimaTorzok"])
+    def test_an_unknown_language_still_drops_subtitle_credits(self, transcript):
+        assert is_silence_hallucination(transcript, None, rms=SPEECH_RMS) is True
+
+    def test_an_unknown_language_keeps_a_dictated_sign_off(self):
+        assert is_silence_hallucination("Thanks for watching!", None, rms=SPEECH_RMS) is False
+
+    def test_an_uncurated_language_never_filters(self):
         """Acceptance criterion: no denylist for a locale we have not curated."""
-        assert is_silence_hallucination("Subtitles by the Amara.org community", None, rms=SPEECH_RMS) is False
         assert is_silence_hallucination("Subtitles by the Amara.org community", "unknown", rms=SPEECH_RMS) is False
         assert is_silence_hallucination("Subtitles by the Amara.org community", "ja", rms=SPEECH_RMS) is False
 

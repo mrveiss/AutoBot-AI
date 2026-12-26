@@ -4,7 +4,9 @@
 # Author: mrveiss
 """services/web_research_config.py — the one home of the web research settings (#19226)."""
 
-from typing import Any, Dict
+import copy
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator
 
 import pytest
 
@@ -12,7 +14,7 @@ from services import web_research_config as wrc
 
 
 class FakeConfigManager:
-    """The get_nested/set_nested/save_settings surface of config_manager, over a dict."""
+    """The ``ConfigManagerLike`` surface of config_manager, over a dict."""
 
     def __init__(self, data: Dict[str, Any] | None = None):
         self.data = data or {}
@@ -32,6 +34,15 @@ class FakeConfigManager:
         for key in parents:
             node = node.setdefault(key, {})
         node[leaf] = value
+
+    @contextmanager
+    def settings_write(self) -> Iterator[None]:
+        before = copy.deepcopy(self.data)
+        try:
+            yield
+        except BaseException:
+            self.data = before
+            raise
 
     def save_settings(self) -> None:
         self.saves += 1
@@ -135,7 +146,7 @@ def test_every_field_the_old_put_wrote_to_agents_research_is_carried_over():
 
 def test_third_party_fast_paths_default_off_and_gate_follows_the_saved_choice(monkeypatch):
     """#21850: nothing leaves for a third party until a user opts in; an unreadable config stays off."""
-    from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
+    from autobot_shared.ssot_web_research import ThirdPartyReachSettings
 
     for name in ("AUTOBOT_THIRD_PARTY_FAST_PATHS_ENABLED", "AUTOBOT_THIRD_PARTY_READER_BASE_URL"):
         monkeypatch.delenv(name, raising=False)

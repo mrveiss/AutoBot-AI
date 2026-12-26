@@ -154,7 +154,7 @@ def get_deployment_config() -> DeploymentConfig:
 
     # Get user management mode from environment or config
     # Note: AUTOBOT_USER_MODE is separate from AUTOBOT_DEPLOYMENT_MODE (infrastructure)
-    # AUTOBOT_DEPLOYMENT_MODE = hybrid/local/distributed (infrastructure)
+    # AUTOBOT_DEPLOYMENT_MODE = local/distributed/docker_local/kubernetes (infrastructure)
     # AUTOBOT_USER_MODE = single_company/multi_company/provider (user mgmt)
     mode_str = config.user_mode.lower()
 

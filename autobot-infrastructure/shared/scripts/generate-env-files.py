@@ -162,7 +162,7 @@ def generate_main_env(config):
         "# Run 'python scripts/generate-env-files.py' to regenerate",
         "",
         "# Deployment Mode Configuration",
-        "AUTOBOT_DEPLOYMENT_MODE=hybrid",
+        "AUTOBOT_DEPLOYMENT_MODE=local",
         "AUTOBOT_DEBUG=true",
         f"AUTOBOT_LOG_LEVEL={config['monitoring']['log_level']}",
         "",

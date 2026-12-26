@@ -34,6 +34,7 @@ from typing import Any, Dict, List
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from utils.async_initializable import AsyncInitializable
 from utils.chroma_paging import METADATA_PAGE_SIZE, fold_pages
@@ -363,7 +364,7 @@ class SemanticQueryCache(AsyncInitializable):
             raw = await client.get(key)
             if raw is None:
                 return None
-            return json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            return json.loads(decode_redis_value(raw))
         except Exception as exc:
             logger.debug("Redis fetch failed for %s: %s", key, exc)
             return None

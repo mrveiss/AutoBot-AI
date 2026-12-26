@@ -218,8 +218,8 @@ def display_summary(config: ConfigManager):
     logger.info(f"\n📈 Total timeout values configured: {total}")
 
     # Environment overrides
-    dev_overrides = config.get("environments.development.timeouts", {})
-    prod_overrides = config.get("environments.production.timeouts", {})
+    dev_overrides = config.get_nested("environments.development.timeouts", {})
+    prod_overrides = config.get_nested("environments.production.timeouts", {})
 
     logger.info(f"\n🔧 Development overrides: {count_timeouts(dev_overrides)}")
     logger.info(f"🔧 Production overrides: {count_timeouts(prod_overrides)}")

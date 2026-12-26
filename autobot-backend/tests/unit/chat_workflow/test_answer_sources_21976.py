@@ -319,11 +319,12 @@ def test_the_proof_message_replaces_the_streamed_respond_bubble():
     assert proof_message(stored).to_dict()["id"] == respond.to_dict()["id"] == stored["id"]
 
 
-def test_a_fenced_example_tool_call_in_prose_keeps_its_text():
+def test_a_fenced_tool_call_in_prose_is_removed_with_its_fence():
+    """The parser executes a fenced call, so the stored prose drops it like any other call (#23174)."""
     from chat_workflow.reply_persistence import reply_prose_text
 
     example = 'Write it like this:\n```\n<TOOL_CALL name="web_search" params=\'{"query":"x"}\'>go</TOOL_CALL>\n```'
-    assert "TOOL_CALL" in reply_prose_text(example)
+    assert reply_prose_text(example) == "Write it like this:"
 
 
 def test_the_production_path_keeps_the_streamed_respond_id():

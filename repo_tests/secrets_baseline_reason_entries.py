@@ -283,16 +283,6 @@ SPECIFIC_REASONS: dict[BaselineKey, str] = {
         "ccff80b45596a033326d7d752630354fcfc07a7f",  # pragma: allowlist secret
     ): ("line 73's fake `_PASSWORD_SHAPED` fixture, proving extracted document text is redacted before indexing."),
     (
-        "autobot-backend/llc/tests/test_replay.py",
-        "Secret Keyword",
-        "d0422de28f09f6db00bb3d5e2e4b5f3319b703fa",  # pragma: allowlist secret
-    ): ("line 580's fake api_key fixture asserting replay redacts it (line 588)."),
-    (
-        "autobot-backend/llm_shared/tests/test_credential_redaction.py",
-        "Base64 High Entropy String",
-        "48cbefb36880934b2caaf8c73c7d473fb57389d6",  # pragma: allowlist secret
-    ): ("line 24's fake API-key-shaped text fixture for test_redact_string."),
-    (
         "autobot-backend/llm_shared/tests/test_credential_redaction.py",
         "Secret Keyword",
         "192f7ad3497a1742d5dff94c0c7115f90de787b8",  # pragma: allowlist secret
@@ -351,24 +341,6 @@ SPECIFIC_REASONS: dict[BaselineKey, str] = {
     ): ("the comment above `_BASIC_AUTH_URL_RE` documenting its matched shape, not a credential."),
     (
         "autobot_shared/secret_redaction_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): (
-        "one of lines 30-47's constructed credential-shaped fixtures (provider-token-shaped constants "
-        "built via string concatenation specifically so no literal-looking secret sits in source)."
-    ),
-    (
-        "autobot_shared/secret_redaction_test.py",
-        "Base64 High Entropy String",
-        "57a52faeaafd478fd9527b1ede01f458c42342e3",  # pragma: allowlist secret
-    ): ("one of lines 30-47's constructed credential-shaped fixtures -- same file/mechanism as the entry above."),
-    (
-        "autobot_shared/secret_redaction_test.py",
-        "Base64 High Entropy String",
-        "8c98e5c29e7bcb5cd07e007a5962734f632fd8de",  # pragma: allowlist secret
-    ): ("one of lines 30-47's constructed credential-shaped fixtures -- same file/mechanism as the two entries above."),
-    (
-        "autobot_shared/secret_redaction_test.py",
         "Basic Auth Credentials",
         "9b2628a7a9d2683aea301f13f0f366437b0200a8",  # pragma: allowlist secret
     ): (
@@ -384,82 +356,7 @@ SPECIFIC_REASONS: dict[BaselineKey, str] = {
         "concatenation, proving scan_content_for_credentials does NOT flag ordinary commit-SHA-shaped "
         "text -- not the PEM fixture; correcting an earlier mislabel in this entry (review)."
     ),
-    # #13708's redaction-feature test files (carried by #17102 into #17108):
-    # 7 of the 8 files below share one local fixture, an OpenAI-key-shaped
-    # literal (same value as autobot_shared/secret_redaction_test.py's own
-    # _OPENAI_SHAPED constant) assigned to a local `_SECRET`/`secret` name,
-    # flagged twice each (Base64 High Entropy String + Secret Keyword) --
-    # verified per file at its own flagged line, not assumed from the others.
-    (
-        "autobot-backend/api/knowledge_upload_redaction_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 25's local `_SECRET` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/api/knowledge_upload_redaction_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 25's local `_SECRET` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/knowledge/bulk_restore_redaction_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 22's local `_SECRET` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/knowledge/bulk_restore_redaction_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 22's local `_SECRET` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/knowledge/connectors/gdrive_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 259's local `secret` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/knowledge/connectors/gdrive_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 259's local `secret` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/knowledge/connectors/onedrive_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 250's local `secret` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/knowledge/connectors/onedrive_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 250's local `secret` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/knowledge/pipeline/runner_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 167's local `secret` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/knowledge/pipeline/runner_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 167's local `secret` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/knowledge/versioning_redaction_16985_test.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 21's local `_SECRET` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/knowledge/versioning_redaction_16985_test.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 21's local `_SECRET` fixture -- same line as the entry above, second plugin match."),
-    (
-        "autobot-backend/tests/knowledge/test_facts_redaction_16985.py",
-        "Base64 High Entropy String",
-        "18fdf21db6a592dac66e4bcefad19d6b8d0428f4",  # pragma: allowlist secret
-    ): ("line 23's local `_SECRET` fixture (see the module note above SPECIFIC_REASONS)."),
-    (
-        "autobot-backend/tests/knowledge/test_facts_redaction_16985.py",
-        "Secret Keyword",
-        "7ce6ed3727ece51d2219f2bdc7f6db3594dc4d7f",  # pragma: allowlist secret
-    ): ("line 23's local `_SECRET` fixture -- same line as the entry above, second plugin match."),
+    # #13708's redaction-feature test files (carried by #17102 into #17108).
     # store_fact_sanitize_16770_test.py: 3 test functions, each a fake
     # credential-bearing URL proving add_url_to_knowledge's metadata fields
     # (source/source_url/url) are redacted -- #13708 round 4's own named gap.

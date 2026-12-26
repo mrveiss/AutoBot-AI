@@ -7,11 +7,10 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true
+source "$SCRIPT_DIR/../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 # Colors for output
 RED='\033[0;31m'
@@ -37,8 +36,9 @@ fi
 
 # Check for .env file
 # Define centralized defaults (should match defaults.js)
-DEFAULT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+DEFAULT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 DEFAULT_BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
+DEFAULT_FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT}"
 
 if [ ! -f ".env" ]; then
     echo -e "${YELLOW}⚠️  Warning: .env file not found. Using centralized defaults.${NC}"
@@ -51,11 +51,14 @@ if [ -f ".env" ]; then
     echo -e "${GREEN}✅ Loaded environment variables from .env${NC}"
 fi
 
+# The .env above may leave the port blank; the port the library resolved then stands (#19316).
+FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT:-$DEFAULT_FRONTEND_PORT}"
+
 # Show configuration
 echo -e "${BLUE}📋 Configuration:${NC}"
 echo -e "   Backend Host: ${VITE_BACKEND_HOST:-$DEFAULT_BACKEND_HOST}"
 echo -e "   Backend Port: ${VITE_BACKEND_PORT:-$DEFAULT_BACKEND_PORT}"
-echo -e "   Frontend Port: 5173"
+echo -e "   Frontend Port: ${FRONTEND_PORT}"
 echo -e "   Environment: ${VITE_ENV:-development}"
 
 # Check if backend is accessible
@@ -70,21 +73,21 @@ else
     echo -e "${YELLOW}   Frontend will still start but API calls may fail${NC}"
 fi
 
-# Kill any existing processes on port 5173
-if lsof -ti:5173 > /dev/null 2>&1; then
-    echo -e "${YELLOW}🔄 Stopping existing processes on port 5173...${NC}"
-    kill -9 $(lsof -ti:5173) 2>/dev/null || true
+# Kill any existing processes on port ${FRONTEND_PORT}
+if lsof -ti:${FRONTEND_PORT} > /dev/null 2>&1; then
+    echo -e "${YELLOW}🔄 Stopping existing processes on port ${FRONTEND_PORT}...${NC}"
+    kill -9 $(lsof -ti:${FRONTEND_PORT}) 2>/dev/null || true
 fi
 
 echo -e "${GREEN}🚀 Starting Vue.js development server...${NC}"
 echo -e "${GREEN}   Available at:${NC}"
-echo -e "${GREEN}   - http://localhost:5173/${NC}"
-echo -e "${GREEN}   - http://${AUTOBOT_BACKEND_HOST:-localhost}:5173/${NC}"
+echo -e "${GREEN}   - http://localhost:${FRONTEND_PORT}/${NC}"
+echo -e "${GREEN}   - http://${DEFAULT_BACKEND_HOST}:${FRONTEND_PORT}/${NC}"
 echo ""
 echo -e "${BLUE}The desktop interface will be available at:${NC}"
-echo -e "${BLUE}   http://${AUTOBOT_BACKEND_HOST:-localhost}:5173/desktop${NC}"
+echo -e "${BLUE}   http://${DEFAULT_BACKEND_HOST}:${FRONTEND_PORT}/desktop${NC}"
 echo ""
 echo -e "${YELLOW}Press Ctrl+C to stop the server${NC}"
 
 # Start the development server
-npm run dev -- --host 0.0.0.0 --port 5173
+npm run dev -- --host 0.0.0.0 --port ${FRONTEND_PORT}
