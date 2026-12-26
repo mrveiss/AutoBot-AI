@@ -14,6 +14,8 @@ _PLACEHOLDERS = frozenset({REDACTED_PLACEHOLDER}) | LEGACY_PLACEHOLDERS
 #: The mask as it can sit inside a string: as it is, or percent-encoded in a URL query.
 _MARKS = (*_PLACEHOLDERS, quote(REDACTED_PLACEHOLDER, safe=""))
 _ABSENT = object()
+#: What says which list item is which. A list position does not: removing or reordering moves it (#23716).
+_IDENTITY_KEYS = ("id", "name")
 
 
 class MaskedValueError(PassThroughError, ValueError):
@@ -22,7 +24,7 @@ class MaskedValueError(PassThroughError, ValueError):
     def __init__(self, path: Tuple[str, ...]) -> None:
         super().__init__(
             f"'{'.'.join(path)}' still holds the mask it was shown with, so nothing was saved. "
-            "Enter the whole value, or leave it as it was shown."
+            "Enter the whole value, leave it as it was shown, or reload the page."
         )
 
 
@@ -35,13 +37,46 @@ def _echoes_live_read(value: Any, live_value: Any, name: str) -> bool:
     return isinstance(value, str) and live_value is not _ABSENT and value == redact_nested(live_value, name=name)
 
 
+def _identity(item: Any) -> Any:
+    """``(key, value)`` naming a dict item, or None when it has neither an ``id`` nor a ``name``."""
+    if not isinstance(item, dict):
+        return None
+    return next(((k, item[k]) for k in _IDENTITY_KEYS if isinstance(item.get(k), (str, int)) and item[k] != ""), None)
+
+
+def _counterpart(item: Any, items: list, live_items: list, name: str) -> Any:
+    """The live list item that *item* stands for, or ``_ABSENT``. Never chosen by position.
+
+    By ``id`` or ``name`` when that names one item on each side. Otherwise the live item that is *item*,
+    or that a read showed as *item*; two different ones shown alike give no safe match.
+    """
+    identity = _identity(item)
+    if identity is not None and sum(_identity(other) == identity for other in items) == 1:
+        named = [live for live in live_items if _identity(live) == identity]
+        if len(named) <= 1:
+            return named[0] if named else _ABSENT
+    alike = [live for live in live_items if item == live or item == redact_nested(live, name=name)]
+    return alike[0] if alike and all(live == alike[0] for live in alike) else _ABSENT
+
+
+def _restore_list(values: list, live_value: Any, name: str) -> list:
+    """A list sent back as shown is the live list; otherwise each item is restored from its own counterpart.
+
+    An item with no counterpart is left as sent, mask and all, so the save or rollback is refused.
+    """
+    live_items = live_value if isinstance(live_value, list) else []
+    if live_items and values == redact_nested(live_items, name=name):
+        return live_items
+    held = [(item, _counterpart(item, values, live_items, name)) for item in values]
+    return [item if live is _ABSENT else _restore_value(item, live, name) for item, live in held]
+
+
 def _restore_value(value: Any, live_value: Any, name: str = "") -> Any:
     """Restore one value: containers recurse, a string echoing the scrubbed live read keeps the live value."""
     if isinstance(value, dict):
         return keep_live_secrets(value, live_value if isinstance(live_value, dict) else {})
     if isinstance(value, list):
-        live_items = live_value if isinstance(live_value, list) else []
-        return [_restore_value(v, live_items[i] if i < len(live_items) else _ABSENT, name) for i, v in enumerate(value)]
+        return _restore_list(value, live_value, name)
     return live_value if _echoes_live_read(value, live_value, name) else value
 
 
@@ -51,7 +86,7 @@ def keep_live_secrets(snapshot: Dict[str, Any], live: Dict[str, Any]) -> Dict[st
     A placeholder, or any string equal to ``redact_nested`` of the live value at that path (URL userinfo
     stripped, inline secret masked), is what GET showed, so the stored value stays (#18207, #18478).
     Recurses into dicts and lists. A placeholder with no live counterpart is dropped from a dict, never
-    written (#18478).
+    written (#18478). List items are matched by ``id`` or ``name``, never by position (#23716).
     """
     live = live if isinstance(live, dict) else {}
     restored: Dict[str, Any] = {}
@@ -70,9 +105,10 @@ def refuse_masked(values: Any, live: Any, path: Tuple[str, ...] = ()) -> None:
         for key, value in values.items():
             refuse_masked(value, live.get(key) if isinstance(live, dict) else None, (*path, str(key)))
     elif isinstance(values, list):
+        live_items = live if isinstance(live, list) else []
         for index, value in enumerate(values):
-            held = live[index] if isinstance(live, list) and index < len(live) else None
-            refuse_masked(value, held, (*path, str(index)))
+            held = _counterpart(value, values, live_items, path[-1] if path else "")
+            refuse_masked(value, None if held is _ABSENT else held, (*path, str(index)))
     elif isinstance(values, str) and values != live and any(mark in values for mark in _MARKS):
         raise MaskedValueError(path)
 
