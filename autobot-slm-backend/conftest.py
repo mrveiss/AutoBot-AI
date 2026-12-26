@@ -163,6 +163,7 @@ _REAL_SERVICE_MODULES = (
     # #16712: reconciler.py imports this at module scope; its co-located test
     # drives the real read/write/clear logic, not MagicMocks.
     "service_remediation_tracker",
+    "node_reachability",  # #23943: reconciler.py awaits its ping_all
     "remediation_pass",  # #14383: reconciler.py awaits its helpers; it imports the tracker above, so it loads after it
     # #15495: the pure hardware-capability -> LLM tier-set mapping and the
     # node capability-profile store, both added with co-located tests that

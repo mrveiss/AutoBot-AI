@@ -56,6 +56,7 @@ from services.node_health_status import (
     status_level_and_reason,
     strip_reserved,
 )
+from services.node_reachability import ping_all
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
 from services.remediation_pass import (
     NodeSelection,
@@ -651,10 +652,11 @@ class ReconcilerService:
             tracked = [s.value for s in (NodeStatus.ONLINE, NodeStatus.DEGRADED, NodeStatus.ERROR, NodeStatus.OFFLINE)]
             stale = or_(Node.last_heartbeat < cutoff, Node.last_heartbeat.is_(None))
             result = await db.execute(select(Node).where(Node.status.in_(tracked)).where(stale))
-            for node in result.scalars().all():
-                if is_manager_node(node.node_id):
-                    continue
-                await self._demote_stale_node(db, node, cutoff)
+            nodes = [node for node in result.scalars().all() if not is_manager_node(node.node_id)]
+            # Only the pings run side by side; the session stays in this task (#23943).
+            answers = await ping_all(self._ping_host, [node.ip_address for node in nodes])
+            for node, is_reachable in zip(nodes, answers):
+                await self._demote_stale_node(db, node, cutoff, is_reachable)
 
             await db.commit()
 
@@ -670,9 +672,8 @@ class ReconcilerService:
         beat = as_utc(getattr(node, "last_heartbeat", None))
         return beat is None or beat < cutoff
 
-    async def _demote_stale_node(self, db: AsyncSession, node: Node, cutoff: datetime) -> None:
-        """Ping one stale node and mark it degraded (no_heartbeat) or offline (#665, #19292)."""
-        is_reachable = await self._ping_host(node.ip_address)
+    async def _demote_stale_node(self, db: AsyncSession, node: Node, cutoff: datetime, is_reachable: bool) -> None:
+        """Mark one stale node degraded (no_heartbeat) or offline, by its ping (#665, #19292)."""
         if not await self._still_stale(db, node, cutoff):
             await db.commit()  # release the row lock; a beat landed during the ping
             return

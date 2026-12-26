@@ -52,6 +52,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_NODE_PING_CONCURRENCY",
+        type=int,
+        default=20,
+        description=(
+            "How many nodes with a missing heartbeat the reconciler pings at the same time "
+            "(services/node_reachability.py, #23943)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_RESTART_CHURN_WINDOW_S",
         type=int,
         default=600,
