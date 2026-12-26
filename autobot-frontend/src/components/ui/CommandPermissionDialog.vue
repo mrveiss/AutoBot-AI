@@ -15,9 +15,9 @@
           <div class="operation-info">
             <div class="info-item" v-if="calls && calls.length > 1">
               <span class="label">{{ t('ui.commandPermission.commandLabel') }} ({{ calls.length }}):</span>
-              <ul class="approval-calls-list">
-                <li v-for="(call, idx) in calls" :key="idx" class="approval-call-item">
-                  <code class="command">{{ formatCallSummary(call) }}</code>
+              <ul class="m-0 ps-4" data-testid="dialog-approval-calls">
+                <li v-for="(call, idx) in calls" :key="idx">
+                  <code class="command [overflow-wrap:anywhere] whitespace-pre-wrap">{{ approvalCallLine(call, t('chat.approval.unnamedTool')) }}</code>
                 </li>
               </ul>
             </div>
@@ -143,41 +143,23 @@ import { BaseButton, BaseModal } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useCommandPermissions } from '@/composables/useCommandPermissions'
 import { approvalErrorMessage } from '@/utils/approvalResult'
+import { approvalCallLine, type ApprovalCall } from '@/utils/approvalCalls'
 
 const logger = createLogger('CommandPermissionDialog')
 const { t } = useI18n()
 const { isProcessing, error, errorApprove, errorComment, approveOrDeny, postComment } = useCommandPermissions()
 
-export interface ApprovalCallItem {
-  tool?: string
-  name?: string
-  command?: string
-  args?: Record<string, unknown>
-  params?: Record<string, unknown>
-}
-
 const props = defineProps<{
   show?: boolean
   command?: string
-  calls?: ApprovalCallItem[]
+  /** Every call this approval covers; the list shows when there is more than one (#23376). */
+  calls?: ApprovalCall[]
   purpose?: string
   riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   chatId?: string | null
   originalMessage?: string
   terminalSessionId?: string | null
 }>()
-
-const formatCallSummary = (call: ApprovalCallItem): string => {
-  const toolName = call.tool || call.name || ''
-  if (call.command) {
-    return toolName ? `${toolName}: ${call.command}` : call.command
-  }
-  const params = call.args ?? call.params
-  if (params && Object.keys(params).length > 0) {
-    return toolName ? `${toolName}(${JSON.stringify(params)})` : JSON.stringify(params)
-  }
-  return toolName || t('ui.commandPermission.systemOperation')
-}
 
 const emit = defineEmits<{
   (e: 'approved', payload: { command: string; result: unknown; rememberChoice: boolean }): void

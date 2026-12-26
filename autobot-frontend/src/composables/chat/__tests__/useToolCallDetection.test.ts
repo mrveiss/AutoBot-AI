@@ -32,7 +32,20 @@ describe('useToolCallDetection', () => {
     const content = '<TOOL_CALL name="execute_command" params=\'{"command":"ls"}\'>list files</TOOL_CALL>'
     detectToolCalls(msg('1', { content, metadata: { terminal_session_id: 's1' } }))
     expect(emit).toHaveBeenCalledWith({
-      command: 'ls', host: 'main', purpose: 'list files', params: { command: 'ls' }, terminal_session_id: 's1',
+      command: 'ls', host: 'main', purpose: 'list files', params: { command: 'ls' }, terminal_session_id: 's1', calls: [],
     })
+  })
+
+  it('carries every call the approval in the metadata covers (#23591)', () => {
+    setActivePinia(createPinia())
+    const emit = vi.fn()
+    const { detectToolCalls } = useToolCallDetection(emit)
+    const calls = [
+      { tool: 'execute_command', params: { command: 'ls' } },
+      { tool: 'browser_click', params: { role: 'button', name: 'Save' } },
+    ]
+    const content = '<TOOL_CALL name="execute_command" params=\'{"command":"ls"}\'>list files</TOOL_CALL>'
+    detectToolCalls(msg('1', { content, metadata: { terminal_session_id: 's1', calls } }))
+    expect(emit.mock.calls[0][0].calls).toEqual(calls)
   })
 })

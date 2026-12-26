@@ -11,6 +11,7 @@
  * exposes `detectToolCalls` so the path stays reachable instead of being deleted.
  */
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
+import { approvalCalls, type ApprovalCall } from '@/utils/approvalCalls'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useToolCallDetection')
@@ -23,6 +24,8 @@ export interface DetectedToolCall {
   purpose: string
   params: Record<string, unknown>
   terminal_session_id: string | null
+  /** Every call the message's approval covers, not only the one in the marker (#23591). */
+  calls: ApprovalCall[]
 }
 
 /** The session id may sit on a recent streaming chunk instead of the message with the marker. */
@@ -53,6 +56,7 @@ export function useToolCallDetection(emit: (toolCall: DetectedToolCall) => void)
           purpose,
           params,
           terminal_session_id: findTerminalSessionId(message, store.currentMessages),
+          calls: approvalCalls(message.metadata),
         })
       } catch (error) {
         logger.error('Failed to parse TOOL_CALL:', error)

@@ -301,6 +301,7 @@ import VoiceConversationPanel from './VoiceConversationPanel.vue'
 import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
+import type { ApprovalCall } from '@/utils/approvalCalls'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
 // Issue #3232: chain-of-thought reasoning trace
 import ReasoningTrace from './ReasoningTrace.vue'
@@ -331,7 +332,8 @@ interface ContextWindowEventPayload {
 interface DetectedToolCall {
   command: string
   purpose: string
-  terminal_session_id?: string | null; calls?: unknown
+  terminal_session_id?: string | null
+  calls?: ApprovalCall[]
 }
 
 // i18n
@@ -553,8 +555,12 @@ const showChatSettings = ref(false)
 // Dialog data
 const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
-  command: '', calls: [] as Array<Record<string, unknown>>, purpose: '',
-  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH', originalMessage: '', terminalSessionId: null as string | null
+  command: '',
+  calls: [] as ApprovalCall[],
+  purpose: '',
+  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
+  originalMessage: '',
+  terminalSessionId: null as string | null
 })
 const currentWorkflowId = ref<string | null>(null)
 
@@ -797,8 +803,9 @@ const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
-    calls: Array.isArray(toolCall.calls) ? (toolCall.calls as Array<Record<string, unknown>>) : [],
-    purpose: toolCall.purpose, riskLevel: riskLevel,
+    calls: toolCall.calls ?? [],
+    purpose: toolCall.purpose,
+    riskLevel: riskLevel,
     originalMessage: JSON.stringify(toolCall),
     terminalSessionId: toolCall.terminal_session_id || null
   }

@@ -158,6 +158,7 @@ import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { isGraphApproval } from '@/composables/useGraphApproval'
 import { useMessageApproval } from '@/composables/chat/useMessageApprovalContext'
 import { riskBadgeVariant } from '@/utils/riskLevel'
+import { approvalCallLine, approvalCalls } from '@/utils/approvalCalls'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const props = defineProps<{ message: ChatMessage }>()
@@ -182,8 +183,6 @@ interface ApprovalMeta {
   reasons?: string[]
   is_interactive?: boolean
   interactive_reasons?: string[]
-  /** Every call the graph approval covers (backend `approval_card`, #23376). */
-  calls?: Array<{ tool?: string; params?: Record<string, unknown> }>
 }
 
 const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: string }> = {
@@ -197,12 +196,7 @@ const confirmed = computed(() => CONFIRMED[meta.value.approval_status ?? ''])
 const statusClass = computed(() => (meta.value.approval_status ?? '').replace('_', '-'))
 /** One `tool {params}` line per call, so the human sees every call they approve (#23376). */
 const callLines = computed(() =>
-  (Array.isArray(meta.value.calls) ? meta.value.calls : [])
-    .map((call) => {
-      const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
-      const tool = (call.tool ?? '').trim() || t('chat.approval.unnamedTool')
-      return `${tool}${params}`
-    }),
+  approvalCalls(props.message.metadata).map((call) => approvalCallLine(call, t('chat.approval.unnamedTool'))),
 )
 const sessionId = computed(() => meta.value.terminal_session_id as string)
 const locked = computed(() => processingApproval.value || showCommentInput.value)

@@ -314,6 +314,7 @@
       "purpose": "Mērķis",
       "reasons": "Iemesli",
       "calls": "Izsaukumi",
+      "unnamedTool": "(rīks bez nosaukuma)",
       "interactiveCommand": "Interaktīvā komanda",
       "interactiveInfo": "Šī komanda izpildes laikā var prasīt lietotāja ievadi. Tas darbosies interaktīvā termināļa sesijā.",
       "inputRequired": "Nepieciešama ievade",
