@@ -23,7 +23,7 @@ vi.mock('@/utils/debugUtils', async (importOriginal) => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: logError }),
 }))
 vi.mock('@/models/repositories', () => ({
-  chatRepository: { createNewChat: vi.fn(), saveChatMessages: vi.fn() },
+  chatRepository: { createNewChat: vi.fn(), saveChatMessages: vi.fn(), getChatMessages: vi.fn() },
 }))
 
 import { addContextSummary, useContextOverflowProtection } from '../useContextOverflowProtection'
@@ -60,8 +60,7 @@ async function summarize() {
       sessionId: ref(id),
       messages: computed(() => store.currentSession?.messages ?? []),
       modelName: ref('model'),
-      onSummarize: (summary, sessionId) =>
-        addContextSummary(store.sessions.find((s) => s.id === sessionId), summary),
+      onSummarize: addContextSummary(store),
     }),
   )
   usagePercent.value = 90
@@ -126,12 +125,65 @@ describe('useContextOverflowProtection', () => {
     scope.stop()
   })
 
+  it('adds the summary to the chat it was made for when another is open by then', async () => {
+    post.mockImplementation(async () => {
+      useChatStore().createNewSession('Other chat', 'chat-2')
+      return okReply
+    })
+    const { store, scope } = await summarize()
+    const of = (id: string) => store.sessions.find((s) => s.id === id)?.messages ?? []
+    expect(of('chat-1')).toHaveLength(history().length + 1)
+    expect(of('chat-2')).toEqual([])
+    scope.stop()
+  })
+
   it('does not summarise the same chat again while it holds a summary', async () => {
     const { scope } = await summarize()
     usagePercent.value = 95
     await nextTick()
     await flushPromises()
     expect(post).toHaveBeenCalledTimes(1)
+    scope.stop()
+  })
+
+  /** What the server holds after the summary: the same history, its last reply grown. */
+  const reloaded = (): ChatMessage[] => history().map((m) => (m.id === 'f' ? { ...m, content: 'f, and more' } : m))
+
+  const summaries = (messages: ChatMessage[]) => messages.filter((m) => m.metadata?.is_summary)
+
+  it('a poll shows a growing last reply while the summary stays, and asks for no second one', async () => {
+    const { store, scope } = await summarize()
+    const [summary] = store.sessions[0].messages
+    vi.mocked(chatRepository.getChatMessages).mockResolvedValue(reloaded())
+    await new ChatController().loadChatMessages('chat-1')
+    const messages = store.sessions[0].messages
+    expect(messages.at(-1)?.content).toBe('f, and more')
+    expect(summaries(messages)).toEqual([summary])
+    expect(messages).toHaveLength(history().length + 1)
+
+    usagePercent.value = 95
+    await nextTick()
+    await flushPromises()
+    expect(post).toHaveBeenCalledTimes(1)
+    scope.stop()
+  })
+
+  it('a server snapshot keeps the summary once, in its own chat only', async () => {
+    const { store, scope } = await summarize()
+    store.createNewSession('Other chat', 'chat-2')
+    store.applyServerSnapshot('chat-1', reloaded())
+    store.applyServerSnapshot('chat-1', reloaded())
+    store.applyServerSnapshot('chat-2', reloaded())
+    const of = (id: string) => store.sessions.find((s) => s.id === id)?.messages ?? []
+    expect(summaries(of('chat-1'))).toHaveLength(1)
+    expect(summaries(of('chat-2'))).toHaveLength(0)
+    scope.stop()
+  })
+
+  it('drops the summary when the chat is cleared', async () => {
+    const { store, scope } = await summarize()
+    store.applyServerSnapshot('chat-1', [])
+    expect(store.sessions[0].messages).toEqual([])
     scope.stop()
   })
 })

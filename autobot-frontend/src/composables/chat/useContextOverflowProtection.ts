@@ -10,6 +10,7 @@ import type { components } from '@/types/generated/api'
 import { useContextWindow, type ContextWindowState } from './useContextWindow'
 import { createLogger } from '@/utils/debugUtils'
 import { useApiClient } from '@/plugins/api'
+import { isContextSummary } from '@/utils/contextSummary'
 
 const logger = createLogger('useContextOverflowProtection')
 
@@ -18,11 +19,14 @@ type SummarizeRequest = components['schemas']['ConversationSummarizeRequest']
 type SummarizeReply = components['schemas']['DataResponse_Dict_str__Any__']
 
 /**
- * Add the summary to a chat without removing anything (#23911): the list is what the session-save
- * paths send to the server and what an export downloads, so a summarised message must stay in it.
+ * The `onSummarize` of the chat page (#23911): adds the summary to the chat it was made for, open or not,
+ * and removes nothing. The list is what a session save sends and an export downloads.
  */
-export function addContextSummary(session: { messages: ChatMessage[] } | undefined, summary: ChatMessage): void {
-  if (session) session.messages = [summary, ...session.messages]
+export function addContextSummary(store: { sessions: Array<{ id: string; messages: ChatMessage[] }> }) {
+  return (summary: ChatMessage, sessionId: string): void => {
+    const session = store.sessions.find(s => s.id === sessionId)
+    if (session) session.messages = [summary, ...session.messages]
+  }
 }
 
 export interface ContextOverflowProtectionOptions {
@@ -59,9 +63,7 @@ export interface ContextOverflowProtectionState {
  *     sessionId: computed(() => currentSession.value?.id ?? null),
  *     messages: computed(() => currentSession.value?.messages ?? []),
  *     modelName: computed(() => settings.value.model),
- *     onSummarize: (summary, sessionId) => {
- *       addContextSummary(findSession(sessionId), summary)
- *     }
+ *     onSummarize: addContextSummary(useChatStore()),
  *   })
  * ```
  */
@@ -110,7 +112,7 @@ export function useContextOverflowProtection(
     }
 
     // #23911: the summarised messages stay, so usage does not drop; one summary per loaded chat
-    if (messages.some(msg => msg.metadata?.is_summary)) return
+    if (messages.some(isContextSummary)) return
 
     isSummarizing.value = true
 

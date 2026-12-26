@@ -375,7 +375,7 @@ const { isProtectionActive: _isProtectionActive, isSummarizing } = useContextOve
   modelName: computed(() => store.settings.model),
   enabled: computed(() => store.settings.persistHistory), // Only when history is persistent
   // #23911: added to the chat it was made for; no message is removed, so no later save can drop one
-  onSummarize: (summary, sessionId) => addContextSummary(store.sessions.find(s => s.id === sessionId), summary),
+  onSummarize: addContextSummary(store),
 })
 
 // Issue #4952: agent-loop tool approval via POST /api/agent-terminal/tools/approve/{id}

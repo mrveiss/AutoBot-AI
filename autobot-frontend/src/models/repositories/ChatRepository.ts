@@ -9,6 +9,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { clearStoredAuth } from '@/utils/authToken'
 import { storedMessageText } from '@/utils/attachmentNotice'
+import { withoutContextSummary } from '@/utils/contextSummary'
 import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
 import type { ApiResponse } from '@/types/models'
@@ -457,11 +458,10 @@ export class ChatRepository {
 
   async saveChatMessages(params: { chatId: string; messages: ChatMessage[]; name?: string }): Promise<unknown> {
     try {
-      // CRITICAL FIX Issue #259: Wrap messages in 'data' object to match backend expectation
-      // Backend expects: { data: { messages: [...], name: "..." } }
+      // CRITICAL FIX Issue #259: the backend expects { data: { messages: [...], name: "..." } }
       const response = await this.post(`${getApiBase()}/chats/${params.chatId}/save`, {
         data: {
-          messages: params.messages,
+          messages: withoutContextSummary(params.messages), // #23911: the model would read a saved summary as a turn
           name: params.name || ''
         }
       })
