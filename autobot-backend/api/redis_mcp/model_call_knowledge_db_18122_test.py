@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A run JWT has none of its user's admin reach through raw Redis tools (#18122)."""
+"""A run JWT gets the user limits on the raw Redis tools, whatever its user's role (#18122)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from api.redis_mcp.rbac import RESTRICTED_DATABASES, model_call_refusal
-from api.redis_mcp.router import RedisToolCallRequest, call_redis_mcp_tool, redis_mcp_tool_endpoint
+from api.redis_mcp.rbac import RESTRICTED_DATABASES
+from api.redis_mcp.router import (
+    RedisToolCallRequest,
+    call_redis_mcp_tool,
+    get_redis_mcp_tools,
+    redis_mcp_tool_endpoint,
+)
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from services.run_jwt import run_jwt_principal
 
@@ -22,79 +27,76 @@ router_module = importlib.import_module("api.redis_mcp.router")
 
 MODEL = run_jwt_principal({"run_id": "r1", "user_id": "a1", "user_role": "admin"})
 ADMIN = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
-READ = {"key": "fact:abc", "database": "knowledge"}
+OUTSIDE = "app:note"
+INSIDE = "autobot:agent:note"
+RESTRICTED_NAMES = sorted(
+    name for name, number in DATABASE_MAPPING.items() if number in {DATABASE_MAPPING[n] for n in RESTRICTED_DATABASES}
+)
+REFUSED = [
+    ("redis_get", {"key": OUTSIDE}),
+    ("redis_get", {"key": OUTSIDE, "database": "main"}),
+    ("redis_scan_keys", {}),
+    ("redis_scan_keys", {"pattern": "*"}),
+    ("redis_xrange", {"key": OUTSIDE}),
+    ("redis_stream_health", {"key": OUTSIDE}),
+    ("redis_vector_search", {"index_name": "idx:other", "query_text": "q"}),
+    ("redis_vector_index_info", {"index_name": "idx:other"}),
+    ("redis_set", {"key": OUTSIDE, "value": "v"}),
+    ("redis_slowlog", {}),
+    ("redis_client_list", {}),
+    *[("redis_get", {"key": INSIDE, "database": name}) for name in RESTRICTED_NAMES],
+    ("redis_set", {"key": INSIDE, "value": "v", "database": "sessions"}),
+    ("redis_dbsize", {"database": "knowledge"}),
+]
+
+
+async def _call(user: dict, tool: str, args: dict, via: str = "call") -> AsyncMock:
+    handler = AsyncMock(return_value={"ok": True})
+    request = RedisToolCallRequest(tool_name=tool, arguments=args)
+    with (
+        patch.dict(router_module._TOOL_HANDLERS, {tool: handler}),
+        patch("knowledge.root_read.audit_admin_read", AsyncMock(return_value=True)),
+    ):
+        if via == "call":
+            await call_redis_mcp_tool(request, user)
+        else:
+            await redis_mcp_tool_endpoint(tool, request, user)
+    return handler
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("via", ["call", "per-tool"])
-async def test_a_model_call_is_refused_the_knowledge_database(via: str) -> None:
-    handler = AsyncMock()
-    request = RedisToolCallRequest(tool_name="redis_hgetall", arguments=READ)
-    with patch.dict(router_module._TOOL_HANDLERS, {"redis_hgetall": handler}):
-        with pytest.raises(HTTPException) as refused:
-            if via == "call":
-                await call_redis_mcp_tool(request, MODEL)
-            else:
-                await redis_mcp_tool_endpoint("redis_hgetall", request, MODEL)
+@pytest.mark.parametrize(("tool", "args"), REFUSED)
+async def test_an_admins_run_is_refused_outside_the_agent_scope(tool: str, args: dict, via: str) -> None:
+    with pytest.raises(HTTPException) as refused:
+        await _call(MODEL, tool, args, via)
 
-    assert refused.value.status_code == 403 and "from chat" in refused.value.detail
-    handler.assert_not_awaited()
+    assert refused.value.status_code == 403
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("user", "args"), [(ADMIN, READ), (MODEL, {"key": "autobot:agent:n"})], ids=["admin", "model"])
-async def test_the_direct_admin_and_the_models_other_reads_still_run(user: dict, args: dict) -> None:
-    handler = AsyncMock(return_value={"ok": True})
-    with (
-        patch.dict(router_module._TOOL_HANDLERS, {"redis_hgetall": handler}),
-        patch("knowledge.root_read.audit_admin_read", AsyncMock(return_value=True)),
-    ):
-        await call_redis_mcp_tool(RedisToolCallRequest(tool_name="redis_hgetall", arguments=args), user)
-
-    handler.assert_awaited_once_with(args)
-
-
-RESTRICTED_NUMBERS = {DATABASE_MAPPING[n] for n in RESTRICTED_DATABASES}
-
-
-@pytest.mark.parametrize("name", [n for n, number in DATABASE_MAPPING.items() if number in RESTRICTED_NUMBERS])
-def test_every_name_of_a_restricted_database_is_refused(name: str) -> None:
-    assert model_call_refusal(MODEL, "redis_get", {"database": name})
-    assert model_call_refusal(ADMIN, "redis_get", {"database": name}) is None
+@pytest.mark.parametrize(("tool", "args"), REFUSED)
+async def test_the_same_admin_signed_in_directly_is_unchanged(tool: str, args: dict) -> None:
+    (await _call(ADMIN, tool, args)).assert_awaited_once_with(args)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
-        ("redis_set", {"key": "k", "value": "v", "database": "sessions"}),
-        ("redis_hset", {"key": "k", "field": "f", "value": "v", "database": "agents"}),
-        ("redis_slowlog", {}),
-        ("redis_slowlog", {"database": "main"}),
+        ("redis_get", {"key": INSIDE}),
+        ("redis_scan_keys", {"pattern": INSIDE + "*"}),
+        ("redis_set", {"key": INSIDE, "value": "v"}),
+        ("redis_vector_search", {"query_text": "q"}),
     ],
 )
-async def test_a_model_call_neither_writes_there_nor_reads_the_slow_log(tool: str, args: dict) -> None:
-    handler = AsyncMock()
-    with patch.dict(router_module._TOOL_HANDLERS, {tool: handler}):
-        with pytest.raises(HTTPException) as refused:
-            await call_redis_mcp_tool(RedisToolCallRequest(tool_name=tool, arguments=args), MODEL)
-
-    assert refused.value.status_code == 403
-    handler.assert_not_awaited()
+async def test_the_agent_namespace_still_works_for_a_run(tool: str, args: dict) -> None:
+    (await _call(MODEL, tool, args)).assert_awaited_once_with(args)
 
 
-@pytest.mark.parametrize("database", [DATABASE_MAPPING["knowledge"], str(DATABASE_MAPPING["knowledge"]), "", None])
-def test_a_number_or_blank_is_not_a_way_in(database) -> None:
-    """Neither is a database name: the client lookup the handlers use refuses it, so nothing is read."""
-    from autobot_shared.redis_management.database_names import database_number
+@pytest.mark.asyncio
+async def test_the_listing_hides_admin_tools_from_a_run() -> None:
+    model = {tool["name"] for tool in await get_redis_mcp_tools(MODEL)}
+    admin = {tool["name"] for tool in await get_redis_mcp_tools(ADMIN)}
 
-    assert model_call_refusal(MODEL, "redis_get", {"database": database}) is None
-    with pytest.raises((KeyError, TypeError, AttributeError)):
-        database_number(database)
-
-
-def test_a_call_naming_no_database_is_refused_when_the_default_is_a_restricted_one() -> None:
-    """An override can put a restricted database on the default number."""
-    with patch.dict(DATABASE_MAPPING, {"knowledge": DATABASE_MAPPING["main"]}):
-        assert model_call_refusal(MODEL, "redis_get", {})
-    assert model_call_refusal(MODEL, "redis_get", {}) is None
+    assert admin - model == {"redis_client_list", "redis_slowlog"}

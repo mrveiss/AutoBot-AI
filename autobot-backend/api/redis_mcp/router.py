@@ -46,7 +46,6 @@ from api.redis_mcp.rbac import (
     get_tool_access,
     is_agent_index,
     is_restricted_database,
-    model_call_refusal,
     read_keys,
     requires_grant,
     validate_key_namespace,
@@ -65,6 +64,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.root_read import VERIFIED_AUTH_METHODS
 from services.mcp_approval_grant import GRANT_HEADER, GRANT_SESSION_HEADER, redeem_grant
 from type_defs.common import Metadata
 
@@ -191,9 +191,6 @@ async def call_redis_mcp_tool(
             status_code=400,
             detail=f"Invalid database '{db}'. Valid: {sorted(_VALID_DATABASES)}",
         )
-
-    if refusal := model_call_refusal(current_user, tool_name, args):  # #18122
-        raise HTTPException(status_code=403, detail=refusal)
 
     # Raw reads: confine non-admins, audit admin reads of user-content databases (#21605)
     await _enforce_read_scope(tool_name, args, current_user, is_admin, access)
@@ -456,15 +453,21 @@ _TOOL_HANDLERS = {
 
 
 def _is_admin(user: dict) -> bool:
-    """The one admin predicate (#16333); the old literal tuple refused "Admin" and Role members."""
-    return is_admin_role(user.get("role"))
+    """Admin reach needs the one admin predicate (#16333) on a verified identity (#18122).
+
+    A verified sign-in (``VERIFIED_AUTH_METHODS``) or the auth-disabled admin. A run token, a device token or a
+    dict that does not say how it authenticated gets the user limits, whatever its role.
+    """
+    verified = user.get("auth_method") in VERIFIED_AUTH_METHODS or user.get("auth_disabled") is True
+    return verified and is_admin_role(user.get("role"))
 
 
 async def _enforce_read_scope(
     tool_name: str, args: dict, current_user: dict, is_admin: bool, access: ToolAccess
 ) -> None:
     """403 a non-admin raw read outside the agent namespace; audit an admin read of a user-content database."""
-    ok, error = validate_read_scope(args, is_admin)
+    # A scan with no pattern reads every key, so it is judged as the "*" its handler would use (#18122).
+    ok, error = validate_read_scope({"pattern": "*", **args} if tool_name == "redis_scan_keys" else args, is_admin)
     if not ok:
         raise HTTPException(status_code=403, detail=error)
     sensitive = is_restricted_database(args.get("database")) or not is_agent_index(args)
