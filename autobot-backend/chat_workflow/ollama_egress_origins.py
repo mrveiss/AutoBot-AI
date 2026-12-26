@@ -26,6 +26,7 @@ from typing import List, Optional
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from dependencies import provide_config_manager
 
 from .outbound_url import _normalize_outbound_url
@@ -43,6 +44,16 @@ def _request_origin(url: object) -> Optional[str]:
     return strict_origin(_normalize_outbound_url(url)) if isinstance(url, str) else None
 
 
+def _dialled_form(endpoint: object) -> Optional[str]:
+    """What the request path dials for a ``config.yaml`` endpoint written as a bare host or without a scheme.
+
+    Nothing for a value carrying credentials: the request path drops them, and that origin is not trusted here.
+    """
+    if "@" in str(endpoint):
+        return None
+    return configured_ollama_url(config, endpoint, "backend.llm.ollama.endpoint")
+
+
 def _config_origins() -> List[str]:
     """Request-path origins of the config manager's ``endpoint`` and ``gpu_endpoint`` and the SSOT Ollama URLs.
 
@@ -51,8 +62,10 @@ def _config_origins() -> List[str]:
     """
     # loaded config only: this runs on every egress check, where a stale-cache reload would block (#23502)
     ollama_cfg = provide_config_manager().get_nested_loaded("backend.llm.ollama", {}) or {}
+    endpoint = ollama_cfg.get("endpoint")
     urls = (
-        ollama_cfg.get("endpoint"),
+        endpoint,
+        _dialled_form(endpoint),
         ollama_cfg.get("gpu_endpoint"),
         config.ollama_url,
         config.llm.ollama_gpu_endpoint,

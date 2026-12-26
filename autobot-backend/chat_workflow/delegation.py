@@ -161,6 +161,15 @@ async def _run_claude_code_subagent(
     return result.stdout or result.stderr or ""
 
 
+def _subagent_endpoint(model: str) -> str:
+    """The ``/api/generate`` URL a subagent posts to: the one the chat turn resolves for *model* (#18357)."""
+    from autobot_shared.ollama_urls import ollama_generate_url
+    from chat_workflow.outbound_url import _normalize_outbound_url
+    from dependencies import provide_config_manager
+
+    return _normalize_outbound_url(ollama_generate_url(provide_config_manager().get_ollama_endpoint_for_model(model)))
+
+
 async def _run_internal_subagent(
     task: str, agent_type: str, depth: int, auth_role: str = DEFAULT_AUTH_ROLE, inherited: Inheritance = NO_INHERITANCE
 ) -> str:
@@ -180,7 +189,7 @@ async def _run_internal_subagent(
     session_id = f"delegate-{agent_type}-d{depth}"
     agent_ctx, work_item_id, approval_categories = build_governed_identity({"agent_id": agent_type}, session_id)
     ctx = LLMIterationContext(
-        ollama_endpoint=config.ollama_endpoint,
+        ollama_endpoint=_subagent_endpoint(config.llm.default_model),
         selected_model=config.llm.default_model,
         session_id=session_id,
         terminal_session_id=session_id,

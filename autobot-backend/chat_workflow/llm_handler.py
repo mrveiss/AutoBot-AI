@@ -24,6 +24,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from chat_history.rolling_summary import prompt_summary
 from dependencies import provide_config_manager
 from intent_classifier import apply_topic_guidance
@@ -384,20 +385,19 @@ class LLMHandlerMixin:
         return _normalize_outbound_url(ollama_generate_url(_ssot_config.ollama_url))
 
     def _get_ollama_endpoint(self) -> str:
-        """Get Ollama endpoint from config with fallbacks.
+        """The ``/api/generate`` URL of the configured Ollama: a typed ``config.yaml`` endpoint, else the SSOT's.
 
-        Returns the Ollama API endpoint URL including /api/generate path.
-        Config may store just the base URL, so we ensure the path is appended.
+        The loopback default that ``config.yaml`` ships counts as unset (#18357).
         """
         try:
-            endpoint = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
-            if endpoint and endpoint.startswith(_VALID_URL_SCHEMES):  # Issue #380
-                return _normalize_outbound_url(ollama_generate_url(endpoint))
-            logger.error("Invalid endpoint URL: %s, using config-based default", endpoint)
-            return self._get_ollama_endpoint_fallback()
+            typed = provide_config_manager().get_nested("backend.llm.ollama.endpoint", None)
+            url = configured_ollama_url(_ssot_config, typed, "backend.llm.ollama.endpoint")
         except Exception as e:
             logger.error("Failed to load Ollama endpoint from config: %s", e)
+            url = None
+        if url is None:
             return self._get_ollama_endpoint_fallback()
+        return _normalize_outbound_url(ollama_generate_url(url))
 
     def _get_ollama_endpoint_for_model(self, model_name: str) -> str:
         """Get Ollama endpoint routed by model name (#1070).
