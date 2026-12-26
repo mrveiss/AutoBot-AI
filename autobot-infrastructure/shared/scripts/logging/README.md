@@ -146,7 +146,11 @@ rate({job="autobot-performance"} |= "API" [5m])
 
 ### Grafana Dashboard
 - **URL**: http://<backend-ip>:3001
-- **Credentials**: admin / autobot123
+- **Credentials**: user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `docker/.env.secrets`.
+  Grafana reads it only when it first creates its data; an older installation keeps its earlier password until
+  someone changes it in Grafana
+- **Reachable from**: the logging host only, unless `AUTOBOT_LOKI_BIND_ADDRESS` opens it. This is the logging
+  stack's own Grafana; the monitoring Grafana listens on port 3000
 - **Features**: Pre-configured AutoBot dashboards, GPU regression visualization
 
 ## 📁 Log Organization
