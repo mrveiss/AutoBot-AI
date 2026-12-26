@@ -236,7 +236,7 @@ show_summary() {
     log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"
     log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
-    log "INFO" "  VNC Server:  vnc://${AUTOBOT_BROWSER_SERVICE_HOST}:5901"
+    log "INFO" "  VNC Server:  vnc://${AUTOBOT_VNC_SERVER_HOST}:${AUTOBOT_VNC_SERVER_PORT}"
     log "INFO" ""
     log "INFO" "Management:"
     log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST}"
@@ -307,7 +307,7 @@ start_services() {
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=started enabled=yes" --become
     sleep 5
 
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=started enabled=yes" --become
+    run_playbook "vnc-service-control.yml" "Starting the VNC desktop" "-e vnc_service_state=started"
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=started enabled=yes" --become
 
     success "All services started"
@@ -316,9 +316,9 @@ start_services() {
 stop_services() {
     log "INFO" "🛑 Stopping AutoBot services..."
 
-    # Stop services in reverse order
+    # Stop services in reverse order; run_playbook exits on failure, so it runs in a subshell and the rest still stop
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-vnc-server state=stopped" --become || true
+    (run_playbook "vnc-service-control.yml" "Stopping the VNC desktop" "-e vnc_service_state=stopped") || warn "The VNC desktop was not stopped on every node"
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=nginx state=stopped" --become || true

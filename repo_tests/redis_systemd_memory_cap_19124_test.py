@@ -26,7 +26,12 @@ def _render(memory_limit: str) -> dict[str, str]:
     role_vars = yaml.safe_load((_ROLE / "vars" / "main.yml").read_text(encoding="utf-8"))
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
     text = env.from_string(_TEMPLATE.read_text(encoding="utf-8")).render(
-        {**role_vars, "redis_memory_limit": memory_limit, "redis_config_file": "/etc/redis-stack.conf"}
+        {
+            **role_vars,
+            "redis_memory_limit": memory_limit,
+            "redis_config_file": "/etc/redis-stack.conf",
+            "redis_port": 1,  # an inventory may set it, so it is in the role's defaults (#17854); no matter here
+        }
     )
     return dict(line.split("=", 1) for line in text.splitlines() if line.startswith("Memory"))
 

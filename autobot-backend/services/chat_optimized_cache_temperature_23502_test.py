@@ -33,7 +33,9 @@ def service(monkeypatch):
     async def chat_completion(request):
         return LLMResponse(content=next(answers), model="m", provider="vllm", tokens_used=1)
 
-    provider = MagicMock(chat_completion=AsyncMock(side_effect=chat_completion))
+    provider = MagicMock(
+        chat_completion=AsyncMock(side_effect=chat_completion), answers_with=lambda _request: ("m", "")
+    )
     svc._registry = MagicMock(get_provider_by_name=lambda _name: provider)
     return svc
 

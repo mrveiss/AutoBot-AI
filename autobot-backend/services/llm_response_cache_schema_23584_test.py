@@ -45,7 +45,11 @@ def service(monkeypatch):
     async def chat_completion(request):
         return LLMResponse(content=next(answers), model="m", provider="vllm", tokens_used=1)
 
-    provider = MagicMock(provider_name="vllm", chat_completion=AsyncMock(side_effect=chat_completion))
+    provider = MagicMock(
+        provider_name="vllm",
+        chat_completion=AsyncMock(side_effect=chat_completion),
+        answers_with=lambda _request: ("m", ""),
+    )
     registry = MagicMock(
         get_provider_for_request=AsyncMock(return_value=provider),
         get_provider_by_name=lambda _name: provider,
@@ -120,7 +124,11 @@ async def test_chat_requests_naming_different_providers_do_not_share_a_reply(ser
     named = {}
     for name in ("ollama", "openai"):
         reply = LLMResponse(content=f"from {name}", model="m", provider=name)
-        named[name] = MagicMock(provider_name=name, chat_completion=AsyncMock(return_value=reply))
+        named[name] = MagicMock(
+            provider_name=name,
+            chat_completion=AsyncMock(return_value=reply),
+            answers_with=lambda _request: ("m", ""),
+        )
 
     async def resolve(provider_name=None, conversation_id=None):
         return named[provider_name]
