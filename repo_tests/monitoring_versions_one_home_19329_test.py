@@ -10,6 +10,11 @@ installed Grafana ``latest``. CI already reads ``prometheus_version`` from the h
 
 node_exporter (one version in both places) is also stated by the slm_agent role, which installs it on nodes.
 
+Known exception, not read by this guard: ``autobot-slm-backend/ansible/playbooks/deploy-base.yml`` installs the
+distribution's ``prometheus-node-exporter`` apt package when ``monitoring.enabled``. It names no version, so the
+host gets whatever its apt sources offer, which need not be the home's; ``state: present`` never upgrades an
+installed one.
+
 Consumers that cannot read an Ansible role default -- the two compose stacks' image tags -- carry
 ONE pinned copy each; every Ansible Grafana install includes the monitoring role's (#19661). This guard fails
 when a copy differs from the home, when a version literal appears anywhere else in the compose,
