@@ -78,7 +78,7 @@ def staged_approval_id(new: Path) -> str | None:
         try:
             return json.loads(marker.read_text(encoding="utf-8")).get("approval_id")
         except (OSError, ValueError, AttributeError) as exc:
-            logger.warning("The staging marker %s cannot be read: %s", marker, type(exc).__name__)
+            logger.warning("The staging marker %s cannot be read: %s", marker.name, type(exc).__name__)
             return None
     return None
 
@@ -155,7 +155,10 @@ def _staged_hashes(staging: Path) -> dict[str, str]:
 
 
 def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
-    """Rewrite each recording's absolute ``filepath`` from the old store prefix to the new one."""
+    """Rewrite each recording's absolute ``filepath``, and each file listed for removal, to the new store.
+
+    A listed path left in the old store would be removed there, and its copy in the new one forgotten (#23906).
+    """
     old_prefix, new_prefix = f"{old}{os.sep}", f"{new}{os.sep}"
     conn = sqlite3.connect(str(db_file))  # sqlite-defaults: one update in the staged copy, then checkpointed below
     try:
@@ -163,6 +166,11 @@ def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
             "UPDATE recordings SET filepath = ? || substr(filepath, ?) WHERE substr(filepath, 1, ?) = ?",
             (new_prefix, len(old_prefix) + 1, len(old_prefix), old_prefix),
         )
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='files_to_remove'").fetchone():
+            conn.execute(
+                "UPDATE files_to_remove SET path = ? || substr(path, ?) WHERE substr(path, 1, ?) = ?",
+                (new_prefix, len(old_prefix) + 1, len(old_prefix), old_prefix),
+            )
         conn.commit()
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return cur.rowcount

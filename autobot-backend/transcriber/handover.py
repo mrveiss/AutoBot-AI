@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -72,7 +73,7 @@ def _language_code(value: str | None) -> str | None:
 def _kb_note(user: dict, kb: KbEntry) -> dict:
     """The entry to add, and who asked: the background write is theirs."""
     org_id = user.get("org_id")
-    by = {"user_id": resolve_principal_id(user), "org_id": str(org_id) if org_id else None, "role": user.get("role")}
+    by = {"user_id": resolve_principal_id(user), "org_id": str(org_id) if org_id else None}
     return {"kb": asdict(kb), "by": by}
 
 
@@ -107,10 +108,21 @@ async def _close_cancelled(db: Database, insert: asyncio.Future, dest: Path) -> 
 
 
 async def _create(db: Database, new: _NewRecording) -> int:
-    """The recording row, note and language in the same write."""
+    """The recording row, note and language in the same write. The upload is removed when no row can name it."""
+    try:
+        try:
+            return await _insert(db, new)
+        except sqlite3.IntegrityError:  # the automatic project was deleted meanwhile: it is made again
+            return await _insert(db, new)
+    except Exception:
+        new.dest.unlink(missing_ok=True)  # the row was not written
+        raise
+
+
+async def _insert(db: Database, new: _NewRecording) -> int:
     try:
         project_id = await db.project_named(HANDOVER_PROJECT, user_id=new.user_id)
-    except BaseException:
+    except asyncio.CancelledError:
         new.dest.unlink(missing_ok=True)  # no row can name it yet
         raise
     insert = asyncio.ensure_future(
@@ -127,9 +139,6 @@ async def _create(db: Database, new: _NewRecording) -> int:
         return await asyncio.shield(insert)
     except asyncio.CancelledError:
         await asyncio.shield(_close_cancelled(db, insert, new.dest))  # a second cancellation leaves it running
-        raise
-    except Exception:
-        new.dest.unlink(missing_ok=True)  # the row was not written
         raise
 
 

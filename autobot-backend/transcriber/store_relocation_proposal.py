@@ -172,7 +172,8 @@ async def recover_run_record() -> None:
     async with get_async_session_factory()() as db:
         approval = await _approval_of(db, staged_approval_id(new))
         if approval is None:
-            logger.warning("The staged transcriber store names no request; no record is written for it")
+            log = logger.warning if is_staged(new) else logger.debug  # in place: nothing left to do about it
+            log("The staged transcriber store names no request; no record is written for it")
             return
         query = select(ApprovalComment.id).where(
             ApprovalComment.approval_id == approval.id, ApprovalComment.body.startswith(_STAGED_WORD)

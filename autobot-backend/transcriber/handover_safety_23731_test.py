@@ -38,9 +38,11 @@ async def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_MEDIA_DISK_RESERVE_BYTES", "0")
     monkeypatch.setenv("AUTOBOT_MEDIA_WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setattr(handover, "_broker_reachable", lambda: True)
+    monkeypatch.setattr(handover_run, "_current_role", AsyncMock(return_value="user"))
     monkeypatch.setattr(handover, "is_long_upload", AsyncMock(return_value=True))
     uploads = tmp_path / "uploads"
     uploads.mkdir()
+    monkeypatch.setattr("transcriber.upload_security.get_upload_base_dir", lambda: uploads)
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
     state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(uploads))

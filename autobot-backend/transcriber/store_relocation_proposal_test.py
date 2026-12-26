@@ -7,7 +7,7 @@
 import pathlib
 import types
 import uuid
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -349,3 +349,22 @@ async def test_an_emptied_new_store_beside_the_one_in_use_is_put_to_the_owner(mo
 
     assert await proposal.propose_store_relocation() == "gate"
     assert created == [(*pair, proposal.KIND_EMPTIED, "An emptied transcriber store lies beside the one in use")]
+
+
+def _mark_copied(folder) -> None:
+    (folder / proposal.STAGED_MARKER).write_text("{}", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("staged", "level"), [(True, "warning"), (False, "debug")])
+async def test_a_copy_already_in_place_that_names_no_request_is_not_warned_about(monkeypatch, tmp_path, staged, level):
+    _mark_copied(tmp_path)
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: staged)
+    monkeypatch.setattr(proposal, "staged_approval_id", lambda _new: None)
+    session = FakeAsyncSession()
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    logger = MagicMock()
+    monkeypatch.setattr(proposal, "logger", logger)
+    await proposal.recover_run_record()
+    assert [name for name, _args, _kwargs in logger.method_calls] == [level]

@@ -107,7 +107,7 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B
     + "transcriber/handover_run.py": (
         CALLER_SCOPED,
-        "a handed-over entry: a caller's title, category and tags, written as who handed it over (#23731)",
+        "a handed-over entry: a caller's title, category and tags, written as who hands it over or pushes it (#23731)",
     ),
     "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py": (
         CALLER_SCOPED,

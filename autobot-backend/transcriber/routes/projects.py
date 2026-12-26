@@ -79,8 +79,8 @@ async def delete_project(project_id: int, request: Request, db: Database = Depen
     if not project or not caller_can_access(project, request):
         raise HTTPException(404, "Project not found")
     try:
-        paths = await db.delete_project(project_id)
+        files = await db.delete_project(project_id)
     except KeyError:
         raise HTTPException(404, "Project not found")
-    await remove_audio(db, paths)  # as for one recording: their audio goes with them (#23906)
+    await remove_audio(db, files)  # as for one recording: their audio goes with them (#23906)
     return Response(status_code=204)

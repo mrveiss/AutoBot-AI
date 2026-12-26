@@ -4,6 +4,7 @@
 
 import asyncio
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -315,9 +316,13 @@ async def test_opening_the_store_removes_partial_copies_left_in_the_upload_direc
     monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
     cleaned = []
     monkeypatch.setattr("transcriber.handover_run.remove_abandoned_parts", cleaned.append)
+    retried = AsyncMock()
+    monkeypatch.setattr("transcriber.handover_run.remove_audio", retried)
     app = types.SimpleNamespace(state=types.SimpleNamespace())
     await store_startup._open_store(app)
     try:
+        await asyncio.wait_for(app.state.transcriber_removal_task, 5)  # a task: the start did not wait
+        retried.assert_awaited_once_with(app.state.transcriber_db, [])
         assert [str(folder) for folder in cleaned] == [app.state.transcriber_upload_dir]
     finally:
         await app.state.transcriber_db.close()

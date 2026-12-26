@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """#23906: deleting a project removes its recordings' audio, and a file that stays is logged and listed."""
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -10,6 +11,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
+from services.transcriber_store_transfer import _rewrite_prefix
 from transcriber import handover_run
 from transcriber.database import Database
 from transcriber.routes import projects, recordings
@@ -21,6 +23,7 @@ async def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_MEDIA_WORK_DIR", str(tmp_path / "work"))
     uploads = tmp_path / "uploads"
     uploads.mkdir()
+    monkeypatch.setattr("transcriber.upload_security.get_upload_base_dir", lambda: uploads)
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
     project_id = await db.create_project("P", "", "u1")
@@ -106,13 +109,11 @@ async def test_a_file_that_cannot_be_removed_is_logged_and_stays_listed(store):
             raise PermissionError("read-only")
         unlink(path, *args, **kwargs)
 
-    with patch.object(Path, "unlink", refuse), patch.object(handover_run.logger, "error") as logged:
+    with patch.object(Path, "unlink", refuse), patch.object(handover_run.logger, "warning") as logged:
         await _delete(store)
     assert stuck.exists() and not other.exists()
-    assert await store.db.files_to_remove() == [str(stuck)]
-    assert str(stuck) in logged.call_args.args
-    await handover_run.remove_audio(store.db, await store.db.files_to_remove())  # once it can be
-    assert not stuck.exists() and await store.db.files_to_remove() == []
+    assert [path for _, path in await store.db.files_to_remove()] == [str(stuck)]
+    assert str(stuck) not in str(logged.call_args_list) and "PermissionError" in logged.call_args.args
 
 
 @pytest.mark.asyncio
@@ -121,4 +122,79 @@ async def test_deleting_one_recording_lists_its_file_the_same_way(store):
     recording_id = (await store.db.list_recordings(store.project_id))[0]["id"]
     with patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
         await recordings.delete_recording(recording_id, store.request, store.db)
-    assert await store.db.files_to_remove() == [str(path)]
+    assert await store.db.files_to_remove() == [(recording_id, str(path))]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["at_startup", "at_the_next_delete"])
+async def test_a_listed_file_is_removed_when_it_is_tried_again(store, when):
+    stuck = store.uploads / "stuck.wav"
+    _write(stuck)
+    await store.db.note_file_to_remove(7, str(stuck))
+    if when == "at_startup":
+        await handover_run.remove_audio(store.db, [])
+    else:
+        await _recording(store, "next.wav")
+        await _delete(store)
+    assert not stuck.exists() and await store.db.files_to_remove() == []
+
+
+@pytest.mark.asyncio
+async def test_a_listed_file_that_a_recording_names_is_kept(store):
+    live = await _recording(store, "live.wav")
+    await store.db.note_file_to_remove(7, str(live))
+    await handover_run.remove_audio(store.db, [])
+    assert live.exists() and await store.db.files_to_remove() == [(7, str(live))]
+
+
+@pytest.mark.asyncio
+async def test_a_listed_file_outside_the_media_directory_is_refused(store):
+    outside = store.uploads.parent / "elsewhere.wav"
+    _write(outside)
+    await store.db.note_file_to_remove(7, str(outside))
+    with patch.object(handover_run.logger, "warning") as logged:
+        await handover_run.remove_audio(store.db, [])
+    assert outside.exists() and await store.db.files_to_remove() == [(7, str(outside))]
+    assert 7 in logged.call_args.args and str(outside) not in str(logged.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_a_file_being_moved_in_stays_listed_through_a_delete(store):
+    note = '{"url": "https://media.example.com/a.mp3"}'
+    link = store.uploads / f"{'b' * 32}.link"
+    recording_id = await store.db.create_recording(store.project_id, "a", str(link), "u1", handover=note)
+    loop, move, listed = asyncio.get_running_loop(), handover_run._move_into_store, []
+
+    def on_the_loop(coroutine):
+        return asyncio.run_coroutine_threadsafe(coroutine, loop).result(5)
+
+    def moving(source, dest):
+        on_the_loop(recordings.delete_recording(recording_id, store.request, store.db))
+        path = move(source, dest)
+        listed.extend(on_the_loop(store.db.files_to_remove()))  # a worker killed here leaves this behind
+        return path
+
+    async def download(_url, dest_dir):
+        _write(Path(dest_dir) / "a.mp3")
+        return f"{dest_dir}/a.mp3", {}
+
+    recording = await store.db.get_recording(recording_id)
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        with patch.object(handover_run, "_move_into_store", moving):
+            with pytest.raises((KeyError, FileNotFoundError)):
+                await handover_run.fetch_source(store.db, recording)
+    assert (recording_id, str(link.with_suffix(".mp3"))) in listed
+    assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
+
+
+@pytest.mark.asyncio
+async def test_a_moved_store_lists_its_files_in_the_new_place(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    db = Database(str(tmp_path / "copy.db"))
+    await db.connect()
+    await db.note_arriving_file(7, str(old / "uploads" / "a.wav"))
+    await db.close()
+    _rewrite_prefix(tmp_path / "copy.db", old, new)
+    await db.connect()
+    assert await db.files_to_remove() == [(7, str(new / "uploads" / "a.wav"))]
+    await db.close()

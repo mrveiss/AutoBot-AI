@@ -20,6 +20,7 @@ from typing import BinaryIO
 from autobot_shared.doc_chunking import chunk_plain_text
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_constants import SecurityConstants
 from knowledge.write_scope import caller_write_scope
 from media.audio.decode import UndecodableAudioError, sniff_suffix
@@ -33,6 +34,8 @@ logger = get_logger(__name__)
 
 #: The name :func:`part_path` gives: hidden, the stored file's 32 hex digits and suffix, then ``.part``.
 _PART_NAME = re.compile(r"\.[0-9a-f]{32}\.(\w+)\.part")
+#: Listed files tried again in one pass.
+_RETRY_BATCH = 50
 #: Enough of a file to name its container.
 HEAD_BYTES = 16
 #: What a recording shows when its transcript is there and the knowledge base add is not.
@@ -180,20 +183,67 @@ def remove_abandoned_parts(upload_dir: Path) -> int:
     return removed
 
 
-def _unlink_audio(path: Path) -> None:
-    path.unlink(missing_ok=True)
-    part_path(path).unlink(missing_ok=True)  # a fetched file caught on its way in
+#: What a listed file that was never moved into the store answers; it may still come.
+_NOT_THERE = "it has not arrived"
 
 
-async def remove_audio(db: Database, filepaths: list[str]) -> None:
-    """Remove the files of deleted recordings. One that cannot be removed is logged and stays noted."""
-    for filepath in filepaths:
+def _unlink_audio(filepath: str, arriving: bool = False) -> str | None:
+    """Remove the file and its partial copy; a fixed reason when that may not or cannot be done. BLOCKING."""
+    from transcriber.upload_security import get_upload_base_dir
+
+    try:
+        validate_path(filepath, allowed_roots=[str(get_upload_base_dir())])
+    except ValueError:
+        return "it is outside the media directory"
+    try:
+        path = Path(filepath)
+        if arriving and not (path.exists() or part_path(path).exists()):
+            return _NOT_THERE
+        path.unlink(missing_ok=True)
+        part_path(path).unlink(missing_ok=True)  # a fetched file caught on its way in
+    except OSError as exc:
+        return type(exc).__name__
+    return None
+
+
+async def _remove_listed(db: Database, recording_id: int, filepath: str) -> None:
+    """One listed file: removed, or kept and put back. A file a recording names is never removed."""
+    name = os.path.basename(filepath)
+    if await db.names_file(filepath):
+        logger.warning("The audio %s of deleted recording %s is kept: a recording names it", name, recording_id)
+        await db.put_back_file(filepath)
+        return
+    arriving = await db.file_is_arriving(filepath)
+    if arriving and await db.get_recording(recording_id) is not None:
+        await db.put_back_file(filepath)  # its fetch may be moving it in now
+        return
+    refused = await asyncio.to_thread(_unlink_audio, filepath, arriving)
+    if refused:
+        level = logger.debug if refused == _NOT_THERE else logger.warning
+        level("The audio %s of deleted recording %s was not removed: %s", name, recording_id, refused)
+        await db.put_back_file(filepath)
+        return
+    await db.forget_removed_file(filepath)
+
+
+async def _remove_each(db: Database, files: list[tuple[int, str]]) -> None:
+    for recording_id, filepath in files:
         try:
-            await asyncio.to_thread(_unlink_audio, Path(filepath))
-        except OSError as exc:
-            logger.error("The audio %s of a deleted recording was not removed: %s", filepath, type(exc).__name__)
-            continue
-        await db.forget_removed_file(filepath)
+            await _remove_listed(db, recording_id, filepath)
+        except Exception as exc:  # it stays listed, and the others are still tried
+            logger.warning("The audio of deleted recording %s was not removed: %s", recording_id, type(exc).__name__)
+
+
+async def remove_audio(db: Database, deleted: list[tuple[int, str]]) -> None:
+    """Remove the files of *deleted*, then try again some listed earlier. Startup passes none."""
+    await _remove_each(db, deleted)
+    just_tried = {filepath for _, filepath in deleted}
+    try:
+        listed = [entry for entry in await db.files_to_remove() if entry[1] not in just_tried]
+    except Exception as exc:
+        logger.warning("The files still to remove could not be read: %s", type(exc).__name__)
+        return
+    await _remove_each(db, listed[:_RETRY_BATCH])
 
 
 def _title_fields(recording: dict, extra: dict) -> dict:
@@ -226,30 +276,59 @@ async def fetch_source(db: Database, recording: dict) -> str:
         fetched, extra = await download_source(url, media_dir)
         head = await asyncio.to_thread(_read_head, fetched)
         dest = path.with_suffix(stored_suffix(head, fetched))
-        # The row names the file before it is there: whatever fails next, a retry fetches it again into the same
-        # place and deleting the recording finds it. A file no row names could be neither.
-        await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
-        await write_file(lambda: _move_into_store(fetched, dest))
-    await asyncio.shield(_drop_if_unnamed(db, recording["id"], dest))
+        await _install(db, recording["id"], fetched, dest, _title_fields(recording, extra))
     return str(dest)
 
 
-async def _drop_if_unnamed(db: Database, recording_id: int, dest: Path) -> None:
-    """Remove the file this run just put at *dest* when no row names it: a delete meanwhile could not see it."""
-    recording = await db.get_recording(recording_id)
-    if recording is None or recording["filepath"] != str(dest):
-        await db.note_file_to_remove(str(dest))
-        await remove_audio(db, [str(dest)])
+async def _install(db: Database, recording_id: int, fetched: str, dest: Path, fields: dict) -> None:
+    """Move the fetched file into the store and name it on the row. It is listed until the row names it."""
+    await db.note_arriving_file(recording_id, str(dest))
+    named = False
+    try:
+        await write_file(lambda: _move_into_store(fetched, dest))
+        await db.update_recording_fields(recording_id, filepath=str(dest), **fields)
+    finally:
+        named = await asyncio.shield(_settle(db, recording_id, dest))
+    if not named:
         raise FileNotFoundError("The recording was deleted while its file was fetched")
 
 
-def _handed_over_by(recording: dict, note: dict) -> dict:
-    """Who handed the recording over, as stored then; without that, its owner with no role."""
+async def _settle(db: Database, recording_id: int, dest: Path) -> bool:
+    """True when the row names *dest*. Otherwise no row will: this run removes the file it moved."""
+    recording = await db.get_recording(recording_id)
+    named = recording is not None and recording["filepath"] == str(dest)
+    if not named:
+        refused = await asyncio.to_thread(_unlink_audio, str(dest))
+        if refused:
+            logger.warning("The audio %s of recording %s was not removed: %s", dest.name, recording_id, refused)
+            return False
+    await db.forget_removed_file(str(dest))
+    return named
+
+
+async def _current_role(user_id: str) -> str | None:
+    """The role the account holds now; None when it may not act."""
+    from services.workflow_automation.command_step import current_role  # the account lookup login uses
+
+    return await current_role(user_id)
+
+
+async def _principal_for_run(recording: dict, note: dict) -> dict:
+    """Who handed the recording over (without that, its owner), in the role that account holds when this runs.
+
+    A role stored at handover is never used: the account may have been demoted since. None when it cannot be read.
+    """
     by = note.get("by") or {}
-    return {"user_id": by.get("user_id") or recording["user_id"], "org_id": by.get("org_id"), "role": by.get("role")}
+    user_id = by.get("user_id") or recording["user_id"]
+    try:
+        role = await _current_role(user_id)
+    except Exception as exc:
+        logger.warning("Recording %s: the account's role could not be read: %s", recording["id"], type(exc).__name__)
+        role = None
+    return {"user_id": user_id, "org_id": by.get("org_id"), "role": role}
 
 
-async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
+async def _add_to_kb(db: Database, recording: dict, note: dict, principal: dict | None) -> dict | None:
     """What the ingest answered; None when no speech was found."""
     segments = await build_segment_list(recording["id"], db)
     text = " ".join(s["text"].strip() for s in segments if s["text"].strip())
@@ -270,7 +349,7 @@ async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
         "audio_source": source,
     }
     kb = await get_knowledge_base()
-    by = _handed_over_by(recording, note)
+    by = principal or await _principal_for_run(recording, note)
     # The title, category and tags are a caller's: written and read back with that caller's rights (#19517, #16654).
     with caller_write_scope(by["user_id"], by["org_id"], by["role"]):
         result = await ingest_in_kb(kb, text, metadata)
@@ -329,13 +408,15 @@ async def add_handed_over(
     collection_id: str,
     pushed_by: str,
     *,
+    principal: dict | None = None,
     owner: str | None = None,
     only_unpushed: bool = False,
 ) -> dict | None:
     """Add the entry the recording was handed over for, and keep the outcome on the recording.
 
     One owner at a time: raises ``KbAddRunning`` while another adds it. *owner* names a worker's run, which
-    takes its own claim over when it is handed out again; without one the caller is a new owner. With
+    takes its own claim over when it is handed out again; without one the caller is a new owner. *principal* is
+    who the write is made as; a worker's run passes none. With
     *only_unpushed*, one already pushed is left as it is. Raises when it was not stored whole.
     """
     owner = owner or uuid.uuid4().hex
@@ -347,15 +428,17 @@ async def add_handed_over(
     try:
         if only_unpushed and await db.get_latest_kb_push(recording["id"]) is not None:
             return None
-        return await _add_and_record(db, recording, collection_id, pushed_by)
+        return await _add_and_record(db, recording, collection_id, pushed_by, principal)
     finally:
         keeper.cancel()
         await db.release_kb_add(recording["id"], owner)
 
 
-async def _add_and_record(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
+async def _add_and_record(
+    db: Database, recording: dict, collection_id: str, pushed_by: str, principal: dict | None
+) -> dict | None:
     try:
-        result = await _add_to_kb(db, recording, handover_of(recording))
+        result = await _add_to_kb(db, recording, handover_of(recording), principal)
         if result and result.get("status") == "partial":
             from knowledge.kb_ingest_result import reused_parts
 

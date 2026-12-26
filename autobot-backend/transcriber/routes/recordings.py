@@ -217,7 +217,7 @@ async def delete_recording(
         named = await db.delete_recording(recording_id)  # the file it names now: a download may have renamed it
     except KeyError:
         raise HTTPException(404, "Recording not found")
-    await remove_audio(db, [named])
+    await remove_audio(db, [(recording_id, named)])
     logger.info("Recording deleted: recording_id=%s", recording_id)
     return Response(status_code=204)
 

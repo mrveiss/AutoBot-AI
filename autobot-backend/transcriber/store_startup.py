@@ -114,7 +114,10 @@ async def _open_store(app) -> None:
     upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
     (data_dir / "processed").mkdir(exist_ok=True)
     (data_dir / "exports").mkdir(exist_ok=True)
-    from transcriber.handover_run import remove_abandoned_parts  # it imports the database, which imports this
+    from transcriber.handover_run import (  # it imports the database, which imports this
+        remove_abandoned_parts,
+        remove_audio,
+    )
 
     await asyncio.to_thread(remove_abandoned_parts, upload_dir)
     db = Database(str(db_path))  # the one file Celery opens too (#23454)
@@ -122,6 +125,8 @@ async def _open_store(app) -> None:
     app.state.transcriber_db = db
     app.state.transcriber_upload_dir = str(upload_dir)
     app.state.transcriber_export_dir = str(data_dir / "exports")
+    # Deleted recordings' files an earlier run could not remove; the start does not wait for them (#23906).
+    app.state.transcriber_removal_task = asyncio.create_task(remove_audio(db, []), name="transcriber-removals")
     logger.info("Transcriber DB initialized")
 
 

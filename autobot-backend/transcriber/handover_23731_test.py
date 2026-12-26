@@ -48,6 +48,13 @@ async def store(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def account_role(monkeypatch):
+    role = AsyncMock(return_value="user")
+    monkeypatch.setattr(handover_run, "_current_role", role)
+    return role
+
+
+@pytest.fixture(autouse=True)
 def broker(monkeypatch):
     monkeypatch.setattr(handover, "_broker_reachable", lambda: True)
 
@@ -498,8 +505,9 @@ async def test_a_fact_the_owner_may_not_read_is_neither_counted_nor_named(store,
 
 
 @pytest.mark.asyncio
-async def test_an_admins_hand_over_reads_an_ownerless_fact_it_stored(store, long):
+async def test_an_admins_hand_over_reads_an_ownerless_fact_it_stored(store, long, account_role):
     db, request = store
+    account_role.return_value = "admin"
     with patch(_TASK):
         recording_id = await handover.queue_if_long(request, {**_USER, "role": "admin"}, _WAV, "talk.wav", _KB)
     await _finished(db, recording_id)
