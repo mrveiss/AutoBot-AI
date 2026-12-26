@@ -31,7 +31,11 @@ def _service(monkeypatch, system_prompt: str):
     monkeypatch.setattr(mod, "vllm_default_model", lambda: "m")
     monkeypatch.setattr(mod, "chat_budget_refusal", AsyncMock(return_value=None))
     reply = LLMResponse(content="answer", model="m", provider="vllm", tokens_used=1)
-    provider = MagicMock(provider_name="vllm", chat_completion=AsyncMock(return_value=reply))
+    provider = MagicMock(
+        provider_name="vllm",
+        chat_completion=AsyncMock(return_value=reply),
+        answers_with=lambda _request: ("m", ""),
+    )
     svc = mod.LLMService(
         registry=MagicMock(
             get_provider_for_request=AsyncMock(return_value=provider),

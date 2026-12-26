@@ -220,3 +220,13 @@ def test_a_key_removed_is_replaced_by_fresh_adc_not_left_in_the_sdk(vault):
         with patch.dict("sys.modules", {"google.auth": fake_auth}), patch("google.auth", fake_auth, create=True):
             provider._ensure_vertexai()
     assert sdk.credentials is adc
+
+
+def test_the_endpoint_identity_follows_the_location_and_project():
+    """#23834: Vertex has no base URL, so the response cache tells endpoints apart by these two."""
+    identities = {
+        VertexAIProvider(settings={"project": project, "location": location}).endpoint_identity()
+        for project, location in (("p1", "us-central1"), ("p2", "us-central1"), ("p1", "europe-west4"))
+    }
+
+    assert len(identities) == 3
