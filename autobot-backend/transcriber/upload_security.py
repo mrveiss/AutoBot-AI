@@ -29,6 +29,8 @@ LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
 TRANSCRIBER_DB_NAME = "transcriber.db"
 #: In a store that was in use beside an older one with data; see _keep_choice.
 _CHOSEN_MARKER = ".store-in-use"
+#: ``(new, old)`` default locations -> the store this process opened its database in; see active_store_dir.
+_opened: dict[tuple[Path, Path], Path] = {}
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -42,6 +44,11 @@ class UploadSecurityError(Exception):
     """Exception raised for upload security violations."""
 
 
+def _data_dir_setting() -> str | None:
+    """``TRANSCRIBER_DATA_DIR`` as it is set now; this module's one read of it."""
+    return os.getenv("TRANSCRIBER_DATA_DIR")
+
+
 def transcriber_data_dir() -> Path:
     """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310).
 
@@ -49,7 +56,7 @@ def transcriber_data_dir() -> Path:
     configured data dir, never the process's working directory or the code tree: the backend and Celery
     must land on one directory, and a test run must not write into the checkout (#23454, #23511).
     """
-    configured = os.getenv("TRANSCRIBER_DATA_DIR")
+    configured = _data_dir_setting()
     if configured:
         return config.path.resolve(configured).resolve()
     return (config.path.data_path / TRANSCRIBER_DATA_SUBDIR).resolve()
@@ -62,7 +69,7 @@ def store_location_overridden() -> bool:
     themselves; a relocation proposal or a legacy-store warning about the DEFAULT would be wrong for them.
     """
     return bool(
-        os.getenv("TRANSCRIBER_DATA_DIR")
+        _data_dir_setting()
         or (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
         or (_configured_upload_dir() or "").strip()
     )
@@ -110,12 +117,15 @@ def active_store_dir() -> Path:
     holds no project or recording and was never in use beside the old one; otherwise
     :func:`transcriber_data_dir`. An explicit ``TRANSCRIBER_DATA_DIR`` always wins. Nothing is moved, merged or
     deleted by choosing: the backend and Celery both ask here, so neither opens an empty store beside data a
-    human has not yet approved moving (#17038).
+    human has not yet approved moving (#17038). Once this process opened its database in a store, that stays the
+    answer until it restarts, so its database and upload paths never part (#23764).
     """
     new = transcriber_data_dir()
-    if os.getenv("TRANSCRIBER_DATA_DIR"):
+    if _data_dir_setting():
         return new
     legacy = legacy_data_dir()
+    if opened := _opened.get((new, legacy)):
+        return opened
     if legacy == new or not (legacy / TRANSCRIBER_DB_NAME).is_file():
         return new
     if _relocated(new) or _chosen(new) or _holds_data(new):
@@ -131,6 +141,21 @@ def split_stores() -> tuple[Path, Path] | None:
     if legacy == new or _relocated(new) or not ((_chosen(new) or _holds_data(new)) and _holds_data(legacy)):
         return None
     return legacy, new
+
+
+def emptied_beside_old() -> tuple[Path, Path] | None:
+    """``(old, new)`` when the old store is in use beside a new one that was used and holds no data now (#23764).
+
+    Such a new store is not copied over, since it holds files, so the owner is told instead.
+    """
+    from services.transcriber_store_transfer import destination_is_unused
+
+    if store_location_overridden():
+        return None
+    legacy, new = legacy_data_dir(), transcriber_data_dir()
+    if legacy == new or _relocated(new) or _chosen(new) or _holds_data(new) or destination_is_unused(new):
+        return None
+    return (legacy, new) if _holds_data(legacy) else None
 
 
 def _warn_if_legacy_store_unmoved() -> None:
@@ -175,6 +200,13 @@ def _warn_if_legacy_store_unmoved() -> None:
         )
 
 
+def _keep_store(store: Path) -> None:
+    """From here on this process stays with *store*, and a store chosen beside an older one stays chosen."""
+    _keep_choice(store)
+    if not _data_dir_setting():
+        _opened[(transcriber_data_dir(), legacy_data_dir())] = store
+
+
 def transcriber_db_path() -> Path:
     """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
 
@@ -185,10 +217,11 @@ def transcriber_db_path() -> Path:
     configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
     if configured:
         path = config.path.resolve(configured).resolve()
+        _keep_store(active_store_dir())  # uploads and exports still go by the store, wherever the database is
     else:
         _warn_if_legacy_store_unmoved()
         path = active_store_dir() / TRANSCRIBER_DB_NAME
-        _keep_choice(path.parent)
+        _keep_store(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

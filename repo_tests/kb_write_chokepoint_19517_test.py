@@ -104,6 +104,11 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "intelligence/intelligent_agent.py": (SYSTEM, "system context fact: literal metadata"),
     _B + "orchestration/workflow_documentation.py": (SYSTEM, "workflow docs: metadata built by code"),
     _B + "transcriber/knowledge/kb_push.py": (SYSTEM, "transcriber push: metadata built by code"),
+    _B
+    + "transcriber/handover_run.py": (
+        CALLER_SCOPED,
+        "a handed-over entry: a caller's title, category and tags, written as who hands it over or pushes it (#23731)",
+    ),
     "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py": (
         CALLER_SCOPED,
         "embedded MCP client: add_document_as with the client's own principal; none means refused (#20183)",

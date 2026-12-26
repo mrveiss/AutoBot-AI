@@ -9,7 +9,7 @@
 """Orchestration service for the transcription pipeline."""
 
 import asyncio
-import tempfile
+import os
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -19,7 +19,9 @@ from autobot_shared.logging_manager import get_logger
 from media.audio.diarization_service import SpeakerSegment, get_diarization_service, is_diarization_available
 from media.audio.disk_reserve import MediaLimitError
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.pipeline import SpeechModelStalledError
 from media.audio.recorded_model import tracking_models
+from media.audio.work_dir import decode_work_dir
 from transcriber.database import Database, get_transcriber_db
 from transcriber.db_people import seed_placeholders
 from transcriber.draft import (
@@ -35,6 +37,7 @@ from transcriber.draft import (
     run_separation,
     store_draft,
 )
+from transcriber.handover_run import fetch_source, handover_of
 from transcriber.models import RecordingStatus
 from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in
 from transcriber.turn_language import TurnLanguageRoute
@@ -119,11 +122,13 @@ class TranscriberOrchestrator:
                 logger.warning("Heartbeat for recording %d was not written", recording_id, exc_info=True)
 
     async def _run(self, recording: dict, run_id: int) -> dict:
-        recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
+        recording_id, start_ts = recording["id"], time.monotonic()
         try:
+            recording = {**recording, "filepath": await fetch_source(self.db, recording)}
             _validate_file_path(recording["filepath"])  # after the claim, so a refusal is recorded
-            wav_path = await self._extract_audio(recording_id, recording["filepath"])
-            return await self._process_audio(recording, run_id, wav_path, start_ts)
+            with decode_work_dir() as work_dir:
+                wav_path = await self._extract_audio(recording_id, recording["filepath"], work_dir)
+                return await self._process_audio(recording, run_id, wav_path, start_ts)
         except asyncio.CancelledError:
             await asyncio.shield(self._record_cancelled(recording_id, run_id, time.monotonic() - start_ts))
             raise
@@ -134,9 +139,6 @@ class TranscriberOrchestrator:
                 recording_id, run_id, failure_stage, _failure_reason(exc), time.monotonic() - start_ts
             )
             raise
-        finally:
-            if wav_path:
-                Path(wav_path).unlink(missing_ok=True)
 
     async def _process_audio(self, recording: dict, run_id: int, wav_path: str, start_ts: float) -> dict:
         recording_id = recording["id"]
@@ -198,11 +200,10 @@ class TranscriberOrchestrator:
 
     # ── private helpers ───────────────────────────────────────────────────────
 
-    async def _extract_audio(self, recording_id: int, filepath: str) -> str:
-        """Extract audio to a temporary WAV file; return the tmp path."""
+    async def _extract_audio(self, recording_id: int, filepath: str, work_dir: str) -> str:
+        """Extract audio to a WAV file in *work_dir*; return its path."""
         logger.info("Recording %d: extracting audio from %s", recording_id, filepath)
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp_path = tmp.name
+        tmp_path = os.path.join(work_dir, "extracted.wav")
         await self.ffmpeg_service.extract_audio(input_path=filepath, output_path=tmp_path)
         return tmp_path
 
@@ -231,8 +232,12 @@ class TranscriberOrchestrator:
         second third party out.
         """
         expected = recording.get("expected_speakers")
-        session, whole, failure = ExternalSession(), None, None
-        if await self._provider_separates(routing):
+        # A handed-over recording's audio stays on this host, and its speakers are separated only when asked
+        # for: separating takes memory that grows with the square of the length (#23731).
+        local_only = handover_of(recording) is not None
+        separate = not local_only or bool(expected)
+        session, whole, failure = ExternalSession(given_up=local_only), None, None
+        if separate and await self._provider_separates(routing):
             try:
                 whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
             except TranscriptionUnavailableError as exc:
@@ -242,13 +247,14 @@ class TranscriberOrchestrator:
                 logger.warning("Recording %s: no provider took the whole file: %s", recording.get("id"), exc)
             if whole and provider_diarizes(whole.provider, whole.segments):
                 return draft_from_provider(whole.provider, whole.segments)
-        separation = await self._diarize(wav_path, expected)
+        separation = await self._diarize(wav_path, expected) if separate else SeparationResult(None)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
             route = self._turn_route(recording, wav_path, routing, language)
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
         if failure is not None:
             raise failure  # no turns to try instead
-        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing)
+        only = session if local_only else None
+        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         return draft_from_whole_file(whole.provider, whole.segments, separation)
@@ -276,7 +282,7 @@ def _run_metadata(draft: Draft, models: list) -> dict:
 
 def _failure_reason(exc: Exception) -> str:
     """User-facing reason; a media limit and provider outages are named (#17778), everything else stays generic."""
-    if isinstance(exc, MediaLimitError):
+    if isinstance(exc, (MediaLimitError, SpeechModelStalledError)):
         return str(exc)
     if isinstance(exc, TranscriptionUnavailableError):
         return "No speech provider could transcribe this recording — " + "; ".join(exc.reasons)
