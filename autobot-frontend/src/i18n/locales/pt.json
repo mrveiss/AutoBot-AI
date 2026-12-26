@@ -4351,7 +4351,8 @@
       "toastImportFailedMsg": "Falha na importação: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Minhas revisões"
+      "breadcrumbMyReviews": "Minhas revisões",
+      "loadFailed": "Não foi possível carregar as revisões"
     },
     "enums": {
       "workItemType": {

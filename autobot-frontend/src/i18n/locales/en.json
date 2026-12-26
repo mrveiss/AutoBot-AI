@@ -9868,7 +9868,8 @@
     },
     "reviewInbox": {
       "breadcrumbCompanyOs": "Company OS",
-      "breadcrumbMyReviews": "My Reviews"
+      "breadcrumbMyReviews": "My Reviews",
+      "loadFailed": "Could not load the reviews"
     },
     "enums": {
       "workItemType": {

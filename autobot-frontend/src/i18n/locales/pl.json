@@ -4323,6 +4323,9 @@
     "goals": {
       "empty": "Nie ma jeszcze celów",
       "emptyHint": "Zacznij od wizji, a potem podziel ją na misje, cele i kluczowe wyniki."
+    },
+    "reviewInbox": {
+      "loadFailed": "Nie udało się wczytać recenzji"
     }
   },
   "videoCell": {

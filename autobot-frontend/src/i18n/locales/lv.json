@@ -4322,6 +4322,9 @@
     "goals": {
       "empty": "Vēl nav neviena mērķa",
       "emptyHint": "Sāciet ar vīziju un sadaliet to misijās, mērķos un galvenajos rezultātos."
+    },
+    "reviewInbox": {
+      "loadFailed": "Neizdevās ielādēt pārskatīšanas"
     }
   },
   "videoCell": {

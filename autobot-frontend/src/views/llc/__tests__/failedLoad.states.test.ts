@@ -155,7 +155,15 @@ describe('a failed load is not an empty list (#12707)', () => {
     expect(wrapper.find(byId('gantt-load-error')).exists()).toBe(true)
 
     projectsFail = false
+    let answer = () => {}
+    const answered = get.getMockImplementation()!
+    get.mockImplementation((url: string) =>
+      url.endsWith('/projects') ? new Promise((resolve) => { answer = () => resolve(answered(url)) }) : answered(url),
+    )
     await wrapper.find('.gantt-scope-clear').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain(en.llc.gantt.loading)
+    answer()
     await flushPromises()
     expect(wrapper.find(byId('gantt-empty')).text()).toContain(en.llc.gantt.noItems)
     expect(wrapper.text()).not.toContain(en.llc.gantt.noProjects)

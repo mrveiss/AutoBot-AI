@@ -5174,7 +5174,8 @@
       "toastImportFailedMsg": "Import fehlgeschlagen: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Meine Prüfungen"
+      "breadcrumbMyReviews": "Meine Prüfungen",
+      "loadFailed": "Die Prüfungen konnten nicht geladen werden"
     },
     "enums": {
       "workItemType": {
