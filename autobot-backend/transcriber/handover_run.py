@@ -180,6 +180,22 @@ def remove_abandoned_parts(upload_dir: Path) -> int:
     return removed
 
 
+def _unlink_audio(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    part_path(path).unlink(missing_ok=True)  # a fetched file caught on its way in
+
+
+async def remove_audio(db: Database, filepaths: list[str]) -> None:
+    """Remove the files of deleted recordings. One that cannot be removed is logged and stays noted."""
+    for filepath in filepaths:
+        try:
+            await asyncio.to_thread(_unlink_audio, Path(filepath))
+        except OSError as exc:
+            logger.error("The audio %s of a deleted recording was not removed: %s", filepath, type(exc).__name__)
+            continue
+        await db.forget_removed_file(filepath)
+
+
 def _title_fields(recording: dict, extra: dict) -> dict:
     """The fields that take the fetched title, when the caller gave none."""
     note = handover_of(recording) or {}
@@ -222,7 +238,8 @@ async def _drop_if_unnamed(db: Database, recording_id: int, dest: Path) -> None:
     """Remove the file this run just put at *dest* when no row names it: a delete meanwhile could not see it."""
     recording = await db.get_recording(recording_id)
     if recording is None or recording["filepath"] != str(dest):
-        await asyncio.to_thread(dest.unlink, missing_ok=True)
+        await db.note_file_to_remove(str(dest))
+        await remove_audio(db, [str(dest)])
         raise FileNotFoundError("The recording was deleted while its file was fetched")
 
 

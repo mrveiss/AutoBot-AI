@@ -6,6 +6,7 @@
 
 import asyncio
 import os
+import time
 
 import aiosqlite
 
@@ -41,6 +42,11 @@ async def _shown_transcript(conn: aiosqlite.Connection, recording_id: int) -> tu
         await shown_segments(conn, recording_id, None, 0),
         await shown_notes(conn, recording_id, None, 0),
     )
+
+
+async def _note_files(conn: aiosqlite.Connection, paths: list[str]) -> None:
+    rows = [(path, time.time()) for path in paths]
+    await conn.executemany("INSERT OR REPLACE INTO files_to_remove (path, noted_at) VALUES (?, ?)", rows)
 
 
 class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore):
@@ -165,11 +171,16 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if cur.rowcount == 0:
             raise KeyError(f"no project with id={project_id}")
 
-    async def delete_project(self, project_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM projects WHERE id=?", (project_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no project with id={project_id}")
+    async def delete_project(self, project_id: int) -> list[str]:
+        """Delete the project and its recordings; returns their files, noted as still to remove."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT filepath FROM recordings WHERE project_id=?", (project_id,))
+            paths = [row["filepath"] for row in await cur.fetchall()]
+            await _note_files(conn, paths)
+            cur = await conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
+            if cur.rowcount == 0:
+                raise KeyError(f"no project with id={project_id}")
+        return paths
 
     # ── Recordings ────────────────────────────────────────────────────────────
 
@@ -264,14 +275,30 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
             raise KeyError(f"no recording with id={recording_id}")
 
     async def delete_recording(self, recording_id: int) -> str:
-        """Delete the recording; returns the file it named at that moment."""
+        """Delete the recording; returns the file it named at that moment, noted as still to remove."""
         async with self._write() as conn:
             cur = await conn.execute("SELECT filepath FROM recordings WHERE id=?", (recording_id,))
             row = await cur.fetchone()
             if row is None:
                 raise KeyError(f"no recording with id={recording_id}")
+            await _note_files(conn, [row["filepath"]])
             await conn.execute("DELETE FROM recordings WHERE id=?", (recording_id,))
         return row["filepath"]
+
+    # ── Files to remove ───────────────────────────────────────────────────────
+
+    async def note_file_to_remove(self, path: str) -> None:
+        async with self._write() as conn:
+            await _note_files(conn, [path])
+
+    async def forget_removed_file(self, path: str) -> None:
+        async with self._write() as conn:
+            await conn.execute("DELETE FROM files_to_remove WHERE path=?", (path,))
+
+    async def files_to_remove(self) -> list[str]:
+        """The files of deleted recordings that are still there, or were not yet tried."""
+        cur = await self._db().execute("SELECT path FROM files_to_remove ORDER BY noted_at")
+        return [row["path"] for row in await cur.fetchall()]
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
 
