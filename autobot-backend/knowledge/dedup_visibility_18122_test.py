@@ -131,7 +131,13 @@ async def test_a_context_belongs_to_the_signed_in_user_whatever_the_body_says():
     manager.chat_contexts = {}
     body = CreateContextRequest.model_validate({"chat_id": "c1", "user_id": "bob"})
 
-    with patch("api.chat_knowledge.get_chat_knowledge_manager_instance", AsyncMock(return_value=manager)):
+    with (
+        patch("api.chat_knowledge.get_chat_knowledge_manager_instance", AsyncMock(return_value=manager)),
+        # "c1" is a new chat: nothing stored, no recorded owner.
+        patch("api.chat_knowledge_access.read_owner", AsyncMock(return_value=None)),
+        patch("api.chat_knowledge_access.get_chat_history_manager", MagicMock()),
+        patch("api.chat_knowledge_access.session_file_exists", AsyncMock(return_value=False)),
+    ):
         await create_chat_context(body, None, {"user_id": "alice", "role": "user", "auth_method": "jwt"})
 
     compiled = manager._build_chat_kb_metadata({}, "c1", manager.chat_contexts["c1"])

@@ -8,6 +8,7 @@ The router, the ownership validator and the knowledge manager's own methods are 
 chats, the share table and the knowledge base are scripted.
 """
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
@@ -16,8 +17,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.chat_knowledge import router
+from api.chat_knowledge_access import require_chat_ids_access
 from api.chat_knowledge_manager import MANAGER_STATE_KEY, ChatKnowledgeContext, ChatKnowledgeManager
 from api.user_management.dependencies import get_current_user
+from autobot_shared.api_routing.router_routes import route_method_paths
+from chat_history.session_listing import SessionListingMixin
 from knowledge.ownership import KnowledgeOwnership
 from knowledge_base import KnowledgeBase
 from security.session_company import require_session_company
@@ -56,7 +60,7 @@ CHAT_ROUTES = {
 }
 
 
-class _History:
+class _History(SessionListingMixin):
     """What the validator asks of ``ChatHistoryManager``: the recorded owner and where the chat files are."""
 
     def __init__(self, directory, owners: dict):
@@ -92,7 +96,8 @@ def world(monkeypatch, tmp_path):
     storage, chats = tmp_path / "storage", tmp_path / "chats"
     storage.mkdir()
     chats.mkdir()
-    state = SimpleNamespace(user={}, shares=set(), storage=storage, manager=_manager(storage))
+    state = SimpleNamespace(user={}, shares=set(), storage=storage, chats=chats, manager=_manager(storage))
+    state.owners = {ALICE: "alice", BOB: "bob"}
 
     def sign_in(name: str, role: str = "user") -> None:
         state.user = {"username": name, "user_id": name, "role": role}
@@ -103,9 +108,26 @@ def world(monkeypatch, tmp_path):
     async def shared(_validator, session_id, user_id):
         return (session_id, user_id) in state.shares
 
+    async def shared_ids(_validator, user_id):
+        return [chat for chat, user in state.shares if user == user_id]
+
+    @asynccontextmanager
+    async def database():
+        yield None
+
+    async def account(username):
+        return SimpleNamespace(id=f"id-{username}")
+
+    redis = SimpleNamespace(exists=AsyncMock(return_value=False), set=AsyncMock())
     monkeypatch.setattr("security.session_posture.resolve_human_user", signed_in)
+    monkeypatch.setattr("api.chat_knowledge_access.db_session_context", database)
+    monkeypatch.setattr(
+        "api.chat_knowledge_access.UserService", lambda _session: SimpleNamespace(get_user_by_username=account)
+    )
+    monkeypatch.setattr(SessionOwnershipValidator, "get_shared_sessions", shared_ids)
+    monkeypatch.setattr(SessionOwnershipValidator, "set_session_owner", AsyncMock(return_value=True))
     monkeypatch.setattr("security.session_posture.enforce_session_company", AsyncMock())
-    monkeypatch.setattr("api.chat_knowledge_access.get_redis_client", AsyncMock())
+    monkeypatch.setattr("api.chat_knowledge_access.get_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(SessionOwnershipValidator, "is_shared_with_user", shared)
 
     app = FastAPI()
@@ -115,8 +137,10 @@ def world(monkeypatch, tmp_path):
     facts = MagicMock()
     facts.get_facts_by_session = AsyncMock(return_value=[])
     facts.get_fact = MagicMock(return_value=None)
+    facts._get_facts_by_ids = AsyncMock(return_value=[])
+    facts.ownership_manager = KnowledgeOwnership(None)
     app.state.knowledge_base = facts
-    app.state.chat_history_manager = _History(chats, {ALICE: "alice", BOB: "bob"})
+    app.state.chat_history_manager = _History(chats, state.owners)
     setattr(app.state, MANAGER_STATE_KEY, state.manager)
     state.app, state.sign_in = app, sign_in
     sign_in("alice")
@@ -131,13 +155,9 @@ def _send(world, route, chat: str):
     return world.client.request(method.upper(), url, **CHAT_ROUTES[route](chat, world.storage))
 
 
-def test_every_route_of_the_router_is_listed(world):
-    """A new route fails here until it is listed, and then the cross-user test asks it."""
-    declared = {
-        (method, path.removeprefix(PREFIX))
-        for path, operations in world.app.openapi()["paths"].items()
-        for method in operations
-    }
+def test_every_route_of_the_router_is_listed():
+    """A new route, hidden ones included, fails here until it is listed; then the cross-user test asks it."""
+    declared = {(method.lower(), path) for method, path in route_method_paths(router)}
 
     assert declared == set(CHAT_ROUTES) | NO_CHAT_ROUTES
 
@@ -204,3 +224,125 @@ def test_only_a_file_of_the_chat_in_chat_storage_can_be_associated(world, tmp_pa
         assert _associate(world, path) == 400, path
     assert not world.manager.file_associations
     assert _associate(world, world.storage / f"{ALICE}_notes.txt") == 200
+
+
+def _chat(world, chat_id: str, owner: str | None) -> None:
+    """Store one more chat, recorded as *owner*'s."""
+    world.owners[chat_id] = owner
+    (world.chats / f"{chat_id}_chat.json").write_text("{}", encoding="utf-8")
+
+
+def _create(world, chat_id: str):
+    return world.client.post(f"{PREFIX}/context/create", json={"chat_id": chat_id, "topic": "t"})
+
+
+def test_a_sharee_never_becomes_the_owner_of_the_context(world):
+    world.shares.add((ALICE, "bob"))
+    world.sign_in("bob")
+
+    assert _create(world, ALICE).status_code == 200
+    assert world.manager.chat_contexts[ALICE].user_id == "id-alice"
+
+    added = world.client.post(f"{PREFIX}/knowledge/add_temporary", json={"chat_id": ALICE, "content": "a note"})
+    knowledge_id = world.manager.chat_contexts[ALICE].temporary_knowledge[0]["id"]
+    decided = {"chat_id": ALICE, "knowledge_id": knowledge_id, "decision": "add_to_kb"}
+    assert added.status_code == 200 and world.client.post(f"{PREFIX}/knowledge/decide", json=decided).status_code == 200
+    assert world.manager.knowledge_base.add_content.await_args.kwargs["metadata"]["owner_id"] == "id-alice"
+
+
+def test_only_a_new_chat_takes_the_caller_as_context_owner(world):
+    assert _create(world, NEW).status_code == 200
+    assert world.manager.chat_contexts[NEW].user_id == "alice"
+
+    _chat(world, "nobodys-chat", None)
+    world.sign_in("root", role="admin")
+    assert _create(world, "nobodys-chat").status_code == 200
+    assert world.manager.chat_contexts["nobodys-chat"].user_id is None
+
+
+def test_a_file_of_a_chat_with_a_longer_id_is_not_reachable_through_the_shorter(world):
+    _chat(world, f"{ALICE}_2", "bob")
+
+    assert _associate(world, world.storage / f"{ALICE}_2_notes.txt") == 400
+    assert _associate(world, world.storage / f"{ALICE}_notes.txt") == 200
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_chat_id_is_refused_where_a_chat_is_required(world, blank):
+    assert _create(world, blank).status_code == 400
+    added = world.client.post(f"{PREFIX}/knowledge/add_temporary", json={"chat_id": blank, "content": "a note"})
+    assert added.status_code == 400
+    assert blank not in world.manager.chat_contexts
+
+
+def test_a_search_may_name_a_blank_chat(world):
+    assert _found(world, chat_id="") == []
+
+
+@pytest.mark.parametrize(
+    "content_type, body",
+    [("application/json", b'{"chat_id": "x"}'), ("text/plain", b"\xff\xfe"), ("application/json", b"{")],
+)
+def test_an_upload_that_is_not_a_form_is_refused_as_a_client_error(world, content_type, body):
+    url = f"{PREFIX}/files/upload/{ALICE}"
+
+    refused = world.client.post(url, content=body, headers={"content-type": content_type})
+
+    assert 400 <= refused.status_code < 500, refused.text
+
+
+def test_an_upload_with_a_mixed_case_form_content_type_is_read_as_a_form(world):
+    body = (
+        b'--zz\r\nContent-Disposition: form-data; name="file"; filename="n.txt"\r\nContent-Type: text/plain\r\n\r\n'
+        b'text\r\n--zz\r\nContent-Disposition: form-data; name="association_type"\r\n\r\nupload\r\n--zz--\r\n'
+    )
+    headers = {"content-type": "Multipart/Form-Data; boundary=zz"}
+
+    sent = world.client.post(f"{PREFIX}/files/upload/{ALICE}", content=body, headers=headers)
+
+    assert sent.status_code == 200, sent.text
+
+
+@pytest.mark.asyncio
+async def test_the_new_chat_exemption_goes_by_route_and_method_not_by_url(monkeypatch):
+    asked = AsyncMock(return_value={})
+    monkeypatch.setattr("api.chat_knowledge_access.require_chat_access", asked)
+
+    for name, method, must_exist in (
+        ("create_chat_context", "POST", False),
+        ("create_chat_context", "GET", True),
+        ("another_route", "POST", True),
+    ):
+        request = SimpleNamespace(
+            method=method,
+            scope={"route": SimpleNamespace(name=name)},
+            url=SimpleNamespace(path="/x/context/create"),
+            headers={},
+            path_params={"chat_id": "c"},
+            query_params={},
+            json=AsyncMock(return_value=None),
+            state=SimpleNamespace(),
+        )
+        await require_chat_ids_access(request)
+
+        assert asked.await_args.kwargs["must_exist"] is must_exist, (name, method)
+
+
+def test_an_unscoped_search_checks_only_the_caller_s_own_and_shared_chats(world, monkeypatch):
+    from api import chat_knowledge_access as access
+
+    checked, real = [], access.validate_strict_hidden
+
+    async def recording(chat_id, request, **kwargs):
+        checked.append(chat_id)
+        return await real(chat_id, request, **kwargs)
+
+    monkeypatch.setattr(access, "validate_strict_hidden", recording)
+    world.sign_in("bob")
+    _found(world)
+    assert checked == [BOB]
+
+    checked.clear()
+    world.shares.add((ALICE, "bob"))
+    _found(world)
+    assert sorted(checked) == [ALICE, BOB]
