@@ -17,7 +17,10 @@ digits (50, 100..900, 950, and off-scale ones such as 750),
 optionally `/opacity`, anywhere in a `.vue` file outside its `<style>` blocks.
 A variant prefix (`hover:`, `dark:`, `md:`) does not hide it.
 
-What does not: `bg-white`/`text-black` (no step), the design-system utilities
+`bg-white` has no step, so it is a separate sweep over the control plane only (#22340,
+``white_surfaces``): a white panel ignores the theme just as `bg-gray-50` does.
+
+What does not: `text-black` (no step), the design-system utilities
 (`bg-autobot-bg-card`), and `@apply` lines inside `<style>`, which `<style>`
 scanning owns.
 
@@ -49,6 +52,12 @@ _PREFIXES = (
     "outline|decoration|accent|caret|placeholder|shadow"
 )
 RAW_PALETTE_CLASS = re.compile(rf"(?<![\w-])(?:{_PREFIXES})-(?:{_PALETTES})-\d{{2,3}}(?:/\d{{1,3}})?(?![\w-])")
+#: `bg-white` in any spelling: a variant (`dark:bg-white`), an opacity (`bg-white/10`), a selector (`.bg-white`).
+WHITE_SURFACE = re.compile(r"(?<![\w-])bg-white(?:/(?:\d{1,3}|\[[^\]\s]+\]))?(?![\w-])")
+#: The one shape that stays white in every theme: a switch thumb or radio dot on a coloured fill
+#: (docs/developer/DESIGN_SYSTEM.md). It is round and has a fixed width and height.
+_KNOB = tuple(re.compile(rf"(?<![\w:-]){c}(?![\w-])") for c in ("rounded-full", r"h-[\d.]+", r"w-[\d.]+"))
+_QUOTES = "\"'`"
 _STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style>", re.DOTALL | re.IGNORECASE)
 
 
@@ -98,6 +107,31 @@ def scan_tree(
             key = prefix + hit
             counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def _is_knob(text: str, start: int, end: int) -> bool:
+    """Whether the quoted class list around ``text[start:end]`` describes a round, fixed-size knob."""
+    left = max(text.rfind(q, 0, start) for q in _QUOTES)
+    right = min((at for at in (text.find(q, end) for q in _QUOTES) if at != -1), default=-1)
+    if left == -1 or right == -1:
+        return False
+    classes = text[left + 1 : right]
+    return not set(classes) & set("<>{};") and all(part.search(classes) for part in _KNOB)
+
+
+def white_surfaces(repo: Path) -> list[str]:
+    """``path:line`` of every `bg-white` in the control plane that is not a knob (#22340)."""
+    base = repo / _SLM_FRONTEND
+    found: list[str] = []
+    for path in sorted(base.rglob("*")):
+        if "node_modules" in path.parts or path.suffix not in SLM_SUFFIXES or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for hit in WHITE_SURFACE.finditer(text):
+            if path.suffix == ".css" or not _is_knob(text, *hit.span()):
+                line = text.count("\n", 0, hit.start()) + 1
+                found.append(f"{path.relative_to(repo).as_posix()}:{line}")
+    return found
 
 
 def scan(repo: Path) -> dict[str, int]:
