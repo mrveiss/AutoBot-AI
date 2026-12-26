@@ -16,7 +16,7 @@ import re
 from collections import deque
 from typing import Iterator
 
-from security.shell_split import Command, Pipeline, split_pipelines
+from security.shell_split import Pipeline, ShellCommand, split_pipelines
 
 Finding = tuple[str, bool]
 
@@ -98,7 +98,7 @@ def _name(word: str) -> str:
 class _Call:
     """A command with its wrappers taken off."""
 
-    def __init__(self, command: Command) -> None:
+    def __init__(self, command: ShellCommand) -> None:
         self.command = command
         self.prompted = bool(command.words) and command.words[0] == "$"
         self.wrappers: dict[str, list[str]] = {}

@@ -34,7 +34,7 @@ _PROGRAM_REACH = 2000
 
 
 @dataclass
-class Command:
+class ShellCommand:
     """One command of a pipeline."""
 
     words: list[str] = field(default_factory=list)
@@ -44,7 +44,7 @@ class Command:
     unread: bool = False  # stands for text with shell marks nested deeper than is followed
 
 
-Pipeline = list[Command]
+Pipeline = list[ShellCommand]
 
 
 def split_pipelines(text: str) -> list[Pipeline]:
@@ -81,7 +81,7 @@ class _Splitter:
         self.text, self.depth, self.substituted = text, depth, substituted
         self.pipelines: list[Pipeline] = []
         self.pipeline: Pipeline = []
-        self.command = Command(substituted=substituted)
+        self.command = ShellCommand(substituted=substituted)
         self.word: list[str] = []
         self.operator = ""  # a redirect waiting for its target
         self.inner: list[tuple[str, str]] = []  # (text, kind) to split after this pipeline
@@ -135,7 +135,7 @@ class _Splitter:
                 self.command.redirects.append((self.operator, ""))
             self.command.in_shell = self.in_fence
             self.pipeline.append(self.command)
-        self.command, self.operator = Command(substituted=self.substituted), ""
+        self.command, self.operator = ShellCommand(substituted=self.substituted), ""
 
     def _end_pipeline(self) -> None:
         self._end_command()
@@ -143,7 +143,7 @@ class _Splitter:
             self.pipelines.append(self.pipeline)
         self.pipeline = []
         if self.too_deep:
-            self.pipelines.append([Command(unread=True)])
+            self.pipelines.append([ShellCommand(unread=True)])
             self.too_deep = False
         inner, self.inner = self.inner, []
         for text, kind in inner:
