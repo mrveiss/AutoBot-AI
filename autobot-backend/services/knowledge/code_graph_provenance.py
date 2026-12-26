@@ -93,6 +93,22 @@ class GraphProvenance:
         return self.extractor_version == EXTRACTOR_VERSION and self.grammar_versions == grammar_versions_json()
 
 
+def _log_provenance(provenance: GraphProvenance) -> None:
+    """Log the graph totals and the run's own outcome beside them (#13508)."""
+    logger.info(
+        "code_indexer: graph provenance commit=%s coverage=%d/%d nodes=%d edges=%d "
+        "resolved=%d run(stored=%d failed=%d)",
+        provenance.indexed_at_commit[:12] or "unknown",
+        provenance.files_with_extractor,
+        provenance.files_total,
+        provenance.nodes,
+        provenance.edges,
+        provenance.resolved_edges,
+        provenance.last_run_nodes_stored,
+        provenance.last_run_failures,
+    )
+
+
 async def load_graph_provenance(collection: Any, source_id: str) -> "GraphProvenance | None":
     """Return how *source_id*'s graph in *collection* was built, or ``None`` if unknown.
 

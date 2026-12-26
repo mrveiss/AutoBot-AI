@@ -13,12 +13,13 @@ build changed, merged under a cross-process lock into the file as it is now, and
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where
 
 # Key under which the hash cache carries the version that wrote it (EXTRACTOR_VERSION +
 # grammar versions, #21316). Deliberately not a valid relative path, so it can never
@@ -50,16 +51,43 @@ def load_hash_cache(
     """
     cached, reason = _read_cache(path)
     if reason:
-        message = "code_indexer: hash cache %s, source %s: embedding every file"
+        message = "code_indexer: hash cache %s, source %s: reading every file again"
         return {}, partial(logger.warning, message, reason, source_id)
     written_by = cached.pop(CACHE_VERSION_KEY, None)
     if written_by != version:
         message = (
             "code_indexer: hash cache was written by extractor/grammar version %s, now %s — "
-            "re-extracting every file (#13508, #21316)"
+            "re-extracting every file; unchanged units keep their stored embedding (#13508, #21316, #23514)"
         )
         return {}, partial(logger.info, message, written_by, version)
     return cached, None
+
+
+async def forget_emptied_source(
+    read: Callable[..., Awaitable[Any]], entries: dict[str, str], source_id: str, logger: Any
+) -> bool:
+    """Drop *source_id*'s *entries* when the collection holds none of its nodes; True when any were dropped.
+
+    A recreated or emptied collection must not be hidden by a cache that survived it (#23514). A read that fails
+    proves nothing about the collection, so the entries stay.
+    """
+    prefix = f"{source_id}{NODE_NAMESPACE_SEP}"
+    cached = [key for key in entries if key.removeprefix(SIGNATURE_KEY_PREFIX).startswith(prefix)]
+    if not cached:
+        return False
+    try:
+        where = graph_where(source_id, {"record_type": {"$eq": "node"}})
+        found = await read(where=where, limit=1, include=[])
+        if found.get("ids"):
+            return False
+    except Exception as exc:
+        logger.warning("code_indexer: could not check the collection behind the hash cache: %s", exc)
+        return False
+    message = "code_indexer: the collection holds no nodes of source %s: dropping its %d cache entries, full re-embed"
+    logger.warning(message, source_id, len(cached))
+    for key in cached:
+        del entries[key]
+    return True
 
 
 def _merged(path: Path, entries: dict[str, str], saved: dict[str, str], version: str) -> dict[str, str]:

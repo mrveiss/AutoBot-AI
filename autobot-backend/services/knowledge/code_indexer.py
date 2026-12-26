@@ -36,11 +36,13 @@ from api.source_scope import require_source_id
 from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
+from services.knowledge.code_graph_embeddings import plan_node_vectors
 from services.knowledge.code_graph_late_edges import blocked_by_failed_targets, re_resolve_late_edges
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
     _PROVENANCE_RECORD_TYPE,
     GraphProvenance,
     _git_head_commit,
+    _log_provenance,
     graph_commits_behind,
     load_graph_provenance,
     provenance_id,
@@ -59,7 +61,7 @@ from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
 from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
-from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
+from services.knowledge.code_index_cache import forget_emptied_source, load_hash_cache, save_hash_cache
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
     EXTRACTOR_VERSION,
     cache_version,
@@ -113,6 +115,8 @@ class CodeIndexResult:
     unresolved_edges: int = 0
     files_with_extractor: int = 0
     files_total: int = 0
+    embedded: int = 0  # #23514: units sent to the embedding model
+    reused: int = 0  # units whose stored embedding was kept
 
 
 def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
@@ -122,22 +126,6 @@ def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
         suffix = path.suffix.lower()
         counts[suffix] = counts.get(suffix, 0) + 1
     return counts
-
-
-def _log_provenance(provenance: "GraphProvenance") -> None:
-    """Log the graph totals and the run's own outcome beside them (#13508)."""
-    logger.info(
-        "code_indexer: graph provenance commit=%s coverage=%d/%d nodes=%d edges=%d "
-        "resolved=%d run(stored=%d failed=%d)",
-        provenance.indexed_at_commit[:12] or "unknown",
-        provenance.files_with_extractor,
-        provenance.files_total,
-        provenance.nodes,
-        provenance.edges,
-        provenance.resolved_edges,
-        provenance.last_run_nodes_stored,
-        provenance.last_run_failures,
-    )
 
 
 def _make_node_id(name: str, module_path: str, parent_class: str | None = None) -> str:
@@ -484,7 +472,7 @@ class CodeIndexer:
         # actually in the collection.
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
-            await self._index_extraction(rel_path, extracted, result)
+            await self._index_extraction(rel_path, extracted, result, reuse=not force)
         clean = not (result.failed or result.errors)  # both write paths prune; a failed write keeps them (#23514)
         relink = clean and await self._pruner.prune_file(rel_path, extracted, result, self._known_ids)
         if result.failed or result.errors:
@@ -611,7 +599,7 @@ class CodeIndexer:
         return True
 
     def _record_refresh(self, rel_path: str, resolved_by_source: dict, result: CodeIndexResult, nodes: int) -> None:
-        """Count a refreshed file and, as a full index does, queue its unresolved calls for the late pass (#22985)."""
+        """Count a refreshed file and queue its unresolved calls for the late pass, as a full index does (#22985)."""
         result.nodes += nodes
         unresolved = self._count_resolutions(resolved_by_source, result)
         if unresolved and not result.failed:  # a failed refresh is re-indexed in full next run
@@ -660,8 +648,7 @@ class CodeIndexer:
         new_hash = self._compute_hash(file_path)
         if new_hash:
             self._hash_cache[self._cache_key(rel_path)] = new_hash
-            # A missing fingerprint clears any stored one, so the next run takes
-            # the full path rather than comparing against a stale fingerprint.
+            # A missing fingerprint clears a stored one, so the next run takes the full path.
             key = _SIGNATURE_KEY_PREFIX + self._cache_key(rel_path)
             if shape:
                 self._hash_cache[key] = shape
@@ -695,6 +682,8 @@ class CodeIndexer:
         aggregate.edges += result.edges
         aggregate.resolved_edges += result.resolved_edges
         aggregate.unresolved_edges += result.unresolved_edges
+        aggregate.embedded += result.embedded
+        aggregate.reused += result.reused
 
     async def index_directory(
         self,
@@ -712,6 +701,8 @@ class CodeIndexer:
         async with _get_cache_lock(str(self._cache_file)):
             # Reload cache and node ids inside the lock: this batch starts from a fresh snapshot (#4895, #13469).
             self._hash_cache = self._load_cache()
+            if await forget_emptied_source(self._read, self._hash_cache, self._source_id, logger):
+                self._save_cache()
             self._known_ids = await self._seed_known_ids_from_collection()
 
             aggregate = CodeIndexResult()
@@ -723,13 +714,14 @@ class CodeIndexer:
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
+            message = "code_indexer: source %s force=%s: %d unit(s) embedded, %d kept their stored embedding"
+            logger.info(message, self._source_id, force, aggregate.embedded, aggregate.reused)
             return aggregate
 
     async def _embed_provenance(self, document: str) -> "list[float] | None":
         """Embed the provenance record, or None (logged) when the model fails.
 
-        The docs collection's vector dimension is fixed by its first insert: a placeholder vector would be
-        *accepted* on an empty one and break every later real upsert, so the record uses the real model.
+        A collection's vector dimension is fixed by its first insert: a placeholder would break later upserts.
         """
         try:
             return await asyncio.to_thread(self._embed_model.get_text_embedding, document)
@@ -881,15 +873,17 @@ class CodeIndexer:
             logger.warning("Could not seed known code-graph node ids from collection: %s", e)
             return set()
 
-    async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult) -> None:
+    async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult, reuse: bool) -> None:
         """Register nodes, upsert them, resolve their outgoing edges, upsert those too."""
         nodes = extracted["nodes"]
         node_embeddings: dict[str, list[float]] = {}
-        for node in nodes:
-            embedding = await self._upsert_node(node, rel_path)
-            if embedding is not None:
+        plans = await plan_node_vectors(self._read, self._embed_model, nodes, rel_path, self._source_id, reuse)
+        for node, plan in zip(nodes, plans):
+            result.embedded += not plan.reused
+            result.reused += plan.reused
+            if plan.vector is not None and (plan.current or await self._upsert_node(node, rel_path, plan.vector)):
                 result.success += 1
-                node_embeddings[node["id"]] = embedding
+                node_embeddings[node["id"]] = plan.vector
                 self._known_ids.add(node["id"])  # a target whose store failed must not resolve a call to it
             else:
                 result.failed += 1
@@ -933,9 +927,9 @@ class CodeIndexer:
             self._late_edges = None
 
     def _forget_pending_late_files(self) -> None:
-        """An interrupted run never re-resolved its late edges: drop those callers' hashes so the next run does."""
+        """An interrupted run never re-resolved its late edges: its callers lose their hash, not their fingerprint."""
         for rel_path in self._late_edges or {}:
-            self._forget_file(rel_path)
+            self._forget_hash(rel_path)
 
     async def _re_resolve_late_edges(self, aggregate: CodeIndexResult) -> None:
         """#22985: resolve the calls a later file defined, now that every node of the run is known."""
@@ -945,7 +939,7 @@ class CodeIndexer:
             )
             failed += blocked_by_failed_targets(self._late_edges, self._known_ids, self._failed_node_ids)
             for rel_path in failed:
-                self._forget_file(rel_path)  # its edges stay unresolved: drop the cached hash so the next run retries
+                self._forget_hash(rel_path)  # its edges stay unresolved: drop the cached hash so the next run retries
 
     async def _write_edge_metadata(self, **kwargs: Any) -> None:
         """Rewrite late-resolved edges' metadata; the collection is reached only when an edge changed (#22985)."""
@@ -959,14 +953,11 @@ class CodeIndexer:
             resolved_by_source.setdefault(edge["source"], []).append((edge, resolved))
         return resolved_by_source
 
-    async def _upsert_node(self, node: dict, rel_path: str) -> list[float] | None:
-        """Upsert one function/class node. Returns its embedding on success (reused
-        for that node's outgoing edge documents to avoid extra model calls),
-        None on failure."""
+    async def _upsert_node(self, node: dict, rel_path: str, embedding: list[float]) -> bool:
+        """Write one function/class node with the embedding its outgoing edge documents share; False on failure."""
         content = _node_document(node, rel_path)
         metadata: dict[str, Any] = _node_metadata(node, rel_path, self._source_id)
         try:
-            embedding = await asyncio.to_thread(self._embed_model.get_text_embedding, content)
             await self._write(
                 self._collection.upsert,
                 ids=[node["id"]],
@@ -974,12 +965,12 @@ class CodeIndexer:
                 documents=[content],
                 metadatas=[metadata],
             )
-            return embedding
+            return True
         except WriteFenced:
             raise
         except Exception as e:
             logger.error("Failed to upsert node %s: %s", node["id"], e)
-            return None
+            return False
 
     async def _upsert_edges(
         self,
@@ -988,9 +979,8 @@ class CodeIndexer:
         node_embeddings: dict[str, list[float]],
     ) -> bool:
         """Upsert resolved call edges as their own documents (#13469)."""
-        ids, embeddings, documents, metadatas = _build_edge_batch(
-            resolved_by_source, rel_path, node_embeddings, self._source_id
-        )
+        batch = _build_edge_batch(resolved_by_source, rel_path, node_embeddings, self._source_id)
+        ids, embeddings, documents, metadatas = batch
         if not ids:
             return True
         try:
