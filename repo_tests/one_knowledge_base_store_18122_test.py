@@ -33,6 +33,7 @@ import functools
 from typing import NamedTuple
 
 import pytest
+from repo_tests._kb_projection import PREFILTER, state_aliases, writes_projection
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
@@ -260,23 +261,11 @@ def _publication_report(source: str) -> tuple[dict[str, set[str]], set[str], set
     # A write outside every function -- module or class body -- runs at import time and
     # is reported as `<module>`; collecting from function bodies only made it invisible.
     in_funcs = {id(sub) for node in funcs for sub in ast.walk(node)}
-    projectors = {node.name for node in funcs if any(map(_writes_projection, ast.walk(node)))}
-    if any(_writes_projection(sub) and id(sub) not in in_funcs for sub in ast.walk(tree)):
+    aliases = state_aliases(tree)
+    projectors = {node.name for node in funcs if any(writes_projection(sub, aliases) for sub in ast.walk(node))}
+    if any(writes_projection(sub, aliases) and id(sub) not in in_funcs for sub in ast.walk(tree)):
         projectors.add("<module>")
     return callers, assigners, projectors
-
-
-def _writes_projection(node: ast.AST) -> bool:
-    """True when `node` assigns to `<something>.state.knowledge_base`."""
-    if not isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
-        return False
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    return any(
-        isinstance(tgt, ast.Attribute)
-        and tgt.attr == "knowledge_base"
-        and ast.unparse(tgt).endswith(".state.knowledge_base")
-        for tgt in targets
-    )
 
 
 #: Fixture shape for the matchers below; the real-module structural checks (creator hands
@@ -554,7 +543,7 @@ def test_only_the_publisher_writes_the_projection_anywhere_in_the_backend() -> N
             source = (root / rel).read_text(encoding="utf-8")
         except OSError:
             continue
-        if ".state.knowledge_base" not in source:
+        if PREFILTER not in source:
             continue
         try:
             parse_cache.parse(source)
