@@ -2718,10 +2718,10 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         context-budget-aware cap in place of OpenManus's fixed 2000-char clip.
         """
         from llm_shared.structured_ops import extract
-        from security.content_firewall import ContentSource, apply_verdict, get_content_firewall
+        from security.content_firewall import ContentSource, TextMode, apply_verdict, get_content_firewall
 
         fw_verdict = await get_content_firewall().inspect(
-            markdown, source=ContentSource.WEB, context_label=url or "live_page"
+            markdown, source=ContentSource.WEB, context_label=url or "live_page", mode=TextMode.READ
         )
         if fw_verdict.blocked or fw_verdict.escalated:
             return f"extract_content withheld by content firewall (risk={fw_verdict.risk.value})"

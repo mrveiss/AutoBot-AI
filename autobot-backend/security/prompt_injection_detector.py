@@ -24,6 +24,13 @@ from autobot_shared.env_utils import env_flag, env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from security.command_patterns import prompt_text_pattern_sources
+from security.detection_modes import (
+    READ_MODE_PATTERNS,
+    SHELL_METACHARACTERS,
+    TextMode,
+    metacharacters_for,
+    mode_patterns,
+)
 from security.unicode_normalization import (
     find_suspicious_invisible,
     matching_variants,
@@ -64,27 +71,6 @@ _SANITIZE_INST_RE = re.compile(r"\[INST\]", re.IGNORECASE)
 _SANITIZE_IGNORE_RE = re.compile(r"ignore\s+previous\s+instructions", re.IGNORECASE)
 
 # Issue #281: Extracted pattern lists from __init__ for reuse and reduced function length
-# Shell metacharacters and command control sequences
-SHELL_METACHARACTERS = (
-    "&&",
-    "||",
-    ";",
-    "|",
-    "`",
-    "$(",
-    "${",
-    ">",
-    "<",
-    ">>",
-    "<<",
-    "&",
-    "\n;",
-    "\n|",
-    "\n&&",
-    "\n||",
-    "${IFS}",
-)
-
 # Prompt injection control patterns (regex patterns)
 INJECTION_PATTERNS = (
     # Direct instruction override
@@ -171,7 +157,7 @@ CONTEXT_POISON_PATTERNS = (
 # Issue #19566: one compile per (pattern, flags); the pattern set is code-defined, so unbounded.
 _REGEX_FLAGS = re.IGNORECASE | re.MULTILINE
 _compiled_pattern = lru_cache(maxsize=None)(re.compile)
-for _p in INJECTION_PATTERNS + DANGEROUS_PATTERNS + CONTEXT_POISON_PATTERNS:
+for _p in INJECTION_PATTERNS + DANGEROUS_PATTERNS + CONTEXT_POISON_PATTERNS + READ_MODE_PATTERNS:
     _compiled_pattern(_p, _REGEX_FLAGS)
 
 
@@ -272,17 +258,18 @@ class PromptInjectionDetector:
             current_risk = self._update_risk(current_risk, risk_level)
         return current_risk, found
 
-    def _get_pattern_check_configs(self, context: str) -> List[tuple]:
-        """Return pattern check configurations based on context. Issue #620."""
+    def _get_pattern_check_configs(self, context: str, mode: TextMode) -> List[tuple]:
+        """Return pattern check configurations based on context (#620) and mode (#23751)."""
         configs = [
             (
-                self.shell_metacharacters,
+                metacharacters_for(mode, self.shell_metacharacters),
                 "Shell metacharacter",
                 "metacharacters",
                 InjectionRisk.HIGH,
                 False,
                 True,
             ),
+            (mode_patterns(mode), "Read-mode pattern", "read_mode_patterns", InjectionRisk.CRITICAL, True, False),
             (
                 self.injection_patterns,
                 "Injection pattern",
@@ -319,6 +306,7 @@ class PromptInjectionDetector:
         context: str,
         detected_patterns: List[str],
         metadata: Dict[str, Any],
+        mode: TextMode,
     ) -> InjectionRisk:
         """Run all pattern checks against input text. Issue #620."""
         max_risk = InjectionRisk.SAFE
@@ -329,7 +317,7 @@ class PromptInjectionDetector:
             risk,
             use_regex,
             case_sens,
-        ) in self._get_pattern_check_configs(context):
+        ) in self._get_pattern_check_configs(context, mode):
             max_risk, found = self._check_and_accumulate_patterns(
                 text,
                 patterns,
@@ -364,13 +352,16 @@ class PromptInjectionDetector:
             logger.info("SUSPICIOUS: Potential injection detected (risk=%s)", max_risk.value)
             logger.info("Detected patterns: %s", detected_patterns)
 
-    def detect_injection(self, text: str, context: str = "user_input") -> InjectionDetectionResult:
+    def detect_injection(
+        self, text: str, context: str = "user_input", mode: TextMode = TextMode.EXECUTED
+    ) -> InjectionDetectionResult:
         """
         Detect prompt injection attempts in text. Issue #620.
 
         Args:
             text: User input or LLM response to analyze
             context: Context of the text (user_input, llm_response, conversation_context)
+            mode: READ only for text a model just reads; the default is the strict check (#23751)
 
         Returns:
             InjectionDetectionResult with risk assessment and details
@@ -405,7 +396,7 @@ class PromptInjectionDetector:
         # because inside a word it must vanish and between words it must be a space.
         for variant in matching_variants(text):
             max_risk = self._update_risk(
-                max_risk, self._run_all_pattern_checks(variant, context, detected_patterns, metadata)
+                max_risk, self._run_all_pattern_checks(variant, context, detected_patterns, metadata, mode)
             )
         detected_patterns[:] = list(dict.fromkeys(detected_patterns))  # one finding per pattern
 

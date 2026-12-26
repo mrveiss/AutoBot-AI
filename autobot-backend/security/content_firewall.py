@@ -16,7 +16,8 @@ Usage::
     from security.content_firewall import get_content_firewall, ContentSource
 
     firewall = get_content_firewall()
-    verdict = await firewall.inspect(result_text(result), source=ContentSource.MCP, task_id=task_id)
+    # ``mode=TextMode.READ`` only for text a model just reads; the default is the strict check (#23751).
+    verdict = await firewall.inspect(result_text(result), source=ContentSource.MCP, mode=TextMode.READ)
     # ``escalated`` (pending human approval) leaves ``blocked`` False. Withhold on either.
     if verdict.blocked or verdict.escalated:
         raise RuntimeError("Firewall withheld content")
@@ -36,6 +37,7 @@ from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_text
 from autobot_shared.singleton_factory import lazy_singleton
+from security.detection_modes import TextMode
 from security.prompt_injection_detector import InjectionRisk, PromptInjectionDetector
 from security.structured_content import (
     Unrebuildable,
@@ -133,6 +135,7 @@ class FirewallVerdict:
     escalated: bool = False
     approval_id: str | None = None  # Set when action == ESCALATE
     metadata: dict[str, Any] = field(default_factory=dict)
+    mode: TextMode = TextMode.EXECUTED  # how it was rated; cleaned text is rated again the same way (#23751)
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +172,7 @@ class ContentFirewall:
         source: ContentSource = ContentSource.UNKNOWN,
         task_id: str | None = None,
         context_label: str = "",
+        mode: TextMode = TextMode.EXECUTED,
     ) -> FirewallVerdict:
         """Inspect *content* from *source* and apply the configured policy.
 
@@ -177,6 +181,7 @@ class ContentFirewall:
             source:        Provenance label (mcp/web/rag/file/stdout).
             task_id:       Optional task ID used when recording trajectory events.
             context_label: Short label for log messages (e.g. tool name).
+            mode:          READ for text a model only reads; EXECUTED (default) for text that may run (#23751).
 
         Returns:
             FirewallVerdict with safe content, action, and risk metadata.
@@ -184,7 +189,7 @@ class ContentFirewall:
         if not content or not content.strip():
             return FirewallVerdict(content=content, action=FirewallAction.PASS, risk=InjectionRisk.SAFE, source=source)
 
-        detection = self._detector.detect_injection(content, context=f"untrusted_{source.value}")
+        detection = self._detector.detect_injection(content, context=f"untrusted_{source.value}", mode=mode)
 
         # issue #11264 / #11278: when HARDBLOCK_ENABLED=true and confidence >=
         # HARDBLOCK_THRESHOLD, detect_injection now flags result.hard_blocked
@@ -199,13 +204,15 @@ class ContentFirewall:
                 detected_patterns=detection.detected_patterns,
                 blocked=True,
                 metadata={"hard_blocked": True, "confidence": detection.confidence_score},
+                mode=mode,
             )
             self._log_verdict(verdict, context_label)
             await self._record_trajectory(verdict, task_id)
             return verdict
 
         risk = detection.risk_level
-        verdict = self._apply_policy(content, detection.sanitized_text, risk, source, detection.detected_patterns)
+        patterns = detection.detected_patterns
+        verdict = self._apply_policy(content, detection.sanitized_text, risk, source, patterns, mode)
 
         self._log_verdict(verdict, context_label)
         await self._record_trajectory(verdict, task_id)
@@ -215,9 +222,9 @@ class ContentFirewall:
         """*text* as the detector cleans it, without the data-boundary framing."""
         return self._detector.strip_invisible_unicode(self._detector.sanitize_input(text))
 
-    def is_flagged(self, text: str) -> bool:
+    def is_flagged(self, text: str, mode: TextMode = TextMode.EXECUTED) -> bool:
         """Whether the detector rates *text* at or above the quarantine threshold."""
-        detection = self._detector.detect_injection(text, context="untrusted_cleaned")
+        detection = self._detector.detect_injection(text, context="untrusted_cleaned", mode=mode)
         risk = detection.risk_level
         return risk != InjectionRisk.SAFE and _risk_gte(risk, _QUARANTINE_THRESHOLD)
 
@@ -232,13 +239,17 @@ class ContentFirewall:
         risk: InjectionRisk,
         source: ContentSource,
         detected_patterns: list[str],
+        mode: TextMode,
     ) -> FirewallVerdict:
         """Map risk level to FirewallAction and build the verdict."""
         if _risk_gte(risk, _BLOCK_THRESHOLD):
-            return self._verdict_block_or_escalate(sanitized, risk, source, detected_patterns)
-        if _risk_gte(risk, _QUARANTINE_THRESHOLD):
-            return self._verdict_quarantine(sanitized, risk, source, detected_patterns)
-        return self._verdict_pass(raw, risk, source, detected_patterns)
+            verdict = self._verdict_block_or_escalate(sanitized, risk, source, detected_patterns)
+        elif _risk_gte(risk, _QUARANTINE_THRESHOLD):
+            verdict = self._verdict_quarantine(sanitized, risk, source, detected_patterns, mode)
+        else:
+            verdict = self._verdict_pass(raw, risk, source, detected_patterns)
+        verdict.mode = mode
+        return verdict
 
     def _verdict_pass(
         self, raw: str, risk: InjectionRisk, source: ContentSource, detected_patterns: list[str]
@@ -253,14 +264,14 @@ class ContentFirewall:
         )
 
     def _verdict_quarantine(
-        self, sanitized: str, risk: InjectionRisk, source: ContentSource, detected_patterns: list[str]
+        self, sanitized: str, risk: InjectionRisk, source: ContentSource, detected_patterns: list[str], mode: TextMode
     ) -> FirewallVerdict:
         """Moderate risk — return sanitized content with quarantine flag, or nothing if it is still flagged.
 
         Cleaning can build a phrase (deleting ``EXECUTE:`` from ``forget EXECUTE:all``) or leave one in place,
         so the cleaned text is rated again, before framing (#23706).
         """
-        if self.is_flagged(sanitized):
+        if self.is_flagged(sanitized, mode):
             quarantined = _WITHHELD_QUARANTINE
         else:
             quarantined = _delimit(sanitized, source) + "\n" + _SANITIZED_NOTE
@@ -270,6 +281,7 @@ class ContentFirewall:
             risk=risk,
             source=source,
             detected_patterns=detected_patterns,
+            mode=mode,
         )
 
     def _verdict_block_or_escalate(
@@ -461,12 +473,13 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
     except Unrebuildable as exc:
         logger.info("ContentFirewall: quarantined result replaced, cannot rebuild it: %s", exc)
     else:
-        if not firewall.is_flagged(render_text(cleaned)):
+        if not firewall.is_flagged(render_text(cleaned), verdict.mode):
             return cleaned
     text = firewall.sanitize(plain_text(result))
-    if firewall.is_flagged(render_text(text)):  # the view the structure was rated in, not the lines alone
+    if firewall.is_flagged(render_text(text), verdict.mode):  # the view the structure was rated in, not the lines alone
         return replace_structure(result, _WITHHELD_QUARANTINE, withheld=True)
-    replaced = firewall._verdict_quarantine(text, verdict.risk, verdict.source, verdict.detected_patterns)
+    found = verdict.detected_patterns
+    replaced = firewall._verdict_quarantine(text, verdict.risk, verdict.source, found, verdict.mode)
     return replace_structure(result, replaced.content, withheld=False)
 
 
@@ -475,6 +488,7 @@ async def inspect_rag_context(content: str, *, context_label: str = "") -> Firew
     the model (#16771) -- both advanced_rag_optimizer's search-based path and
     knowledge.service's chat retrieval path route through this, so there is
     one place that knows RAG content goes through ContentSource.RAG, not two
-    copies that can drift.
+    copies that can drift. Retrieved context is only read by the model (#23751).
     """
-    return await get_content_firewall().inspect(content, source=ContentSource.RAG, context_label=context_label)
+    firewall = get_content_firewall()
+    return await firewall.inspect(content, source=ContentSource.RAG, context_label=context_label, mode=TextMode.READ)
