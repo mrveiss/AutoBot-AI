@@ -43,6 +43,8 @@ UPDATE_WAIT_S = env_int_clamped("SLM_CODE_TREE_UPDATE_WAIT_S", 900, 1, 7200)
 READER_WAIT_S = env_int_clamped("SLM_CODE_TREE_READER_WAIT_S", 180, 1, 3600)
 #: The same for a run with a time limit of its own: an automatic restart, which is tried again soon anyway.
 TIMED_RUN_WAIT_S = 10
+#: The same for a code pull that a person asked for and whose answer they are waiting for.
+REQUEST_WAIT_S = 10
 _POLL_S = 0.5
 #: Exit code of a :func:`reader_argv` command that did not get the lock, so the command never started.
 #: ``ansible-playbook`` has no such code; ``scripts/sync_code_tree.sh`` uses the same one.
@@ -57,12 +59,20 @@ Sync = Callable[[], Awaitable[str | None]]
 
 
 class CodeTreeBusy(RuntimeError):
-    """The checkout could not be locked, mostly because it stayed in use; the message names who uses it."""
+    """The checkout stayed in use; the message names who uses it."""
+
+    returncode = TREE_BUSY_EXIT
 
     def result(self, playbook_name: str) -> dict:
         """The failed result of a run of *playbook_name* that did not start."""
-        message = f"{playbook_name} was not started: {self}. Try again when that has ended."
-        return {"success": False, "output": message, "returncode": TREE_BUSY_EXIT, "timed_out": False}
+        message = f"{playbook_name} was not started: {self}."
+        return {"success": False, "output": message, "returncode": self.returncode, "timed_out": False}
+
+
+class CodeTreeUnlockable(CodeTreeBusy):
+    """The lock file cannot be opened. No wait cures that, so it counts as a failure, not as busy."""
+
+    returncode = -1
 
 
 @dataclass
@@ -162,7 +172,7 @@ async def _descriptor(path: Path) -> AsyncIterator[int]:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o664)
     except OSError as exc:
-        raise CodeTreeBusy(f"the lock file of the code checkout cannot be opened: {exc.strerror}") from exc
+        raise CodeTreeUnlockable(f"the lock file of the code checkout cannot be opened: {exc.strerror}") from exc
     try:
         yield fd
     finally:
@@ -183,7 +193,8 @@ async def _take(fd: int, mode: int, purpose: str, deadline: float, path: Path) -
     """Lock *fd*, polling so that the event loop stays free; :class:`CodeTreeBusy` at *deadline*."""
     while not _try(fd, mode, purpose):
         if time.monotonic() >= deadline:
-            raise CodeTreeBusy(f"the code checkout is in use by {', '.join(holders(path)) or 'another process'}")
+            users = ", ".join(holders(path)) or "another process"
+            raise CodeTreeBusy(f"the code checkout is in use by {users}; try again when that has ended")
         await asyncio.sleep(_POLL_S)
 
 
@@ -324,15 +335,16 @@ async def tree_for_run(
 
 
 @asynccontextmanager
-async def tree_for_writing(root: Path | None, purpose: str) -> AsyncIterator[None]:
+async def tree_for_writing(root: Path | None, purpose: str, *, wait_s: float | None = None) -> AsyncIterator[None]:
     """Hold the checkout at *root* exclusively, to change it outside a playbook run.
 
-    Waits as an update does, and holds new runs back meanwhile: the code pull is the first step of one.
+    Waits as an update does unless *wait_s* says otherwise, and holds new runs back meanwhile: the code pull is
+    the first step of an update.
     """
     if root is None or not (root / ".git").exists():
         yield
         return
-    deadline = time.monotonic() + UPDATE_WAIT_S
+    deadline = time.monotonic() + (UPDATE_WAIT_S if wait_s is None else wait_s)
     async with _descriptor(lock_path(root)) as fd:
         async with _descriptor(_gate_path(root)) as gate:
             await _take(gate, fcntl.LOCK_EX, purpose, deadline, _gate_path(root))

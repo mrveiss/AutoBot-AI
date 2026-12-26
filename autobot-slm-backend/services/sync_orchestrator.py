@@ -516,7 +516,7 @@ class SyncOrchestrator:
             node_info["commit"] = current_commit
         return current_commit
 
-    async def pull_from_source(self) -> Tuple[bool, str, str | None]:
+    async def pull_from_source(self, wait_s: float | None = None) -> Tuple[bool, str, str | None]:
         """Pull code from code-source node to SLM cache. Ref: #1088, #1194.
 
         When code source is local, runs git pull first to update from GitHub.
@@ -528,7 +528,7 @@ class SyncOrchestrator:
                 return False, msg, None
         is_local = self._is_local_source(node_info["node_ip"])
         try:  # #14570: this host's own checkout must not change under a running playbook
-            async with tree_for_writing(Path(node_info["repo_path"]) if is_local else None, "code pull"):
+            async with tree_for_writing(Path(node_info["repo_path"]) if is_local else None, "code pull", wait_s=wait_s):
                 return await self._pull_from(node_info, is_local)
         except CodeTreeBusy as exc:
             return False, str(exc), None

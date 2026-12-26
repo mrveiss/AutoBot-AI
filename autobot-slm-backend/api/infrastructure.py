@@ -23,11 +23,13 @@ from api.infrastructure_command import build_playbook_command
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config
+from autobot_shared.subprocess_reap import kill_and_reap
 from services.ansible_utils import _extract_failure_summary, ansible_config_env, ansible_run_failure
 from services.auth import get_current_user
-from services.code_tree_lock import TREE_BUSY_EXIT, CodeTreeBusy, playbook_vars, reader_argv, sync_failure_result
+from services.code_tree_lock import CodeTreeBusy, playbook_vars, reader_argv, sync_failure_result
 from services.pending_role_provisioning import provision_before_raw_update
 from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
+from services.process_group import KILL_GRACE_S
 from services.rollback_target import FLEET_UPDATE_PLAYBOOK
 
 logger = logging.getLogger(__name__)
@@ -434,6 +436,8 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
 
 # In-memory storage for executions (in production, use database)
 _executions: dict[str, PlaybookExecution] = {}
+#: The running task of each execution, so that a cancel can stop it (#23955).
+_tasks: dict[str, asyncio.Task] = {}
 
 
 @router.get("/playbooks", response_model=PlaybookListResponse)
@@ -464,17 +468,9 @@ async def execute_playbook(
 ) -> ExecutionResponse:
     """Execute an infrastructure playbook."""
     # Find the playbook
-    playbook = None
-    for p in AVAILABLE_PLAYBOOKS:
-        if p.id == request.playbook_id:
-            playbook = p
-            break
-
+    playbook = next((p for p in AVAILABLE_PLAYBOOKS if p.id == request.playbook_id), None)
     if not playbook:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Playbook '{request.playbook_id}' not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Playbook '{request.playbook_id}' not found")
 
     # Create execution record
     execution_id = str(uuid.uuid4())
@@ -486,14 +482,11 @@ async def execute_playbook(
     )
     _executions[execution_id] = execution
 
-    fire_and_forget(_run_playbook(execution_id, playbook, request.variables, request.limit_hosts), name=execution_id)
+    run = _run_playbook(execution_id, playbook, request.variables, request.limit_hosts)
+    _tasks[execution_id] = fire_and_forget(run, name=execution_id)
+    _tasks[execution_id].add_done_callback(lambda _task: _tasks.pop(execution_id, None))
 
-    logger.info(
-        "Infrastructure playbook execution started: %s (%s) by %s",
-        playbook.name,
-        execution_id,
-        execution.triggered_by,
-    )
+    logger.info("Infrastructure playbook started: %s (%s) by %s", playbook.name, execution_id, execution.triggered_by)
 
     return ExecutionResponse(execution=execution)
 
@@ -509,20 +502,21 @@ async def get_execution(execution_id: str, _: Annotated[dict, Depends(get_curren
 
 @router.post("/executions/{execution_id}/cancel")
 async def cancel_execution(execution_id: str, _: Annotated[dict, Depends(get_current_user)]) -> ExecutionResponse:
-    """Cancel a running playbook execution."""
+    """Cancel a running playbook execution: stop its whole process group, then answer (#23955)."""
     execution = _executions.get(execution_id)
     if not execution:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
 
     if execution.status not in [PlaybookStatus.PENDING, PlaybookStatus.RUNNING]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot cancel execution in status: {execution.status}",
-        )
+        detail = f"Cannot cancel execution in status: {execution.status}"
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
     execution.status = PlaybookStatus.CANCELLED
+    if task := _tasks.get(execution_id):
+        task.cancel()
+        await asyncio.wait({task}, timeout=3 * KILL_GRACE_S)
     execution.completed_at = datetime.now(timezone.utc)
-    execution.output.append("[CANCELLED] Execution cancelled by user")
+    execution.output.append("[CANCELLED] Stopped by the user. What it did before stays, so nodes may be half changed.")
 
     logger.info("Infrastructure playbook execution cancelled: %s", execution_id)
     return ExecutionResponse(execution=execution)
@@ -690,9 +684,14 @@ async def _run_on_code_tree(
                 env=_get_ansible_environment(),
                 cwd=str(_ansible_dir()),
                 limit=PIPE_LINE_LIMIT,  # 64 KiB default truncates `fatal:` (#17317)
+                start_new_session=True,
             )
-            await _stream_process_output(process, execution)
-            return await process.wait()
+            try:
+                await _stream_process_output(process, execution)
+                return await process.wait()
+            except asyncio.CancelledError:  # #23955: ansible and its ssh workers, before the checkout is given back
+                await kill_and_reap(process, process_group=True, terminate_first=True, grace=KILL_GRACE_S)
+                raise
     except CodeTreeBusy as exc:
         execution.output.append(f"[ERROR] {exc}")
-        return TREE_BUSY_EXIT
+        return exc.returncode

@@ -225,7 +225,7 @@ async def test_a_self_update_that_gives_up_names_the_run_in_its_way(checkout, mo
 @pytest.mark.asyncio
 async def test_the_blocking_run_of_another_process_is_named_by_its_playbook(checkout, monkeypatch):
     monkeypatch.setattr(tree, "UPDATE_WAIT_S", 0.2)
-    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", "echo up; sleep 60", "playbooks/deploy-full.yml"])
+    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", "echo up; sleep 60; true", "playbooks/deploy-full.yml"])
     other = subprocess.Popen(argv, stdout=subprocess.PIPE, start_new_session=True)
     try:
         other.stdout.readline()
@@ -427,6 +427,22 @@ def test_by_hand_a_failed_sync_still_holds_the_checkout_and_is_told_to_later_run
     with _hand_started(checkout, tmp_path, calls=2) as synced:
         assert synced == ["rc=1", "rc=1"] and _shared_within(checkout, 5)
         assert "by hand" in tree.last_failure(checkout)
+
+
+def test_a_sync_step_inside_a_run_that_holds_the_checkout_does_not_wait_for_itself(checkout, tmp_path):
+    """A run through ``reader_argv`` alone tells its playbook nothing about the lock."""
+    playbook = tmp_path / "ansible-playbook"
+    playbook.write_text(f"#!/bin/bash\nbash {_SCRIPT} {checkout} main\necho rc=$?\n", encoding="utf-8")
+    playbook.chmod(0o755)
+    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
+    argv = tree.reader_argv(_ansible(checkout), [str(playbook)])
+    done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=30)
+    assert "rc=0" in done.stdout.splitlines(), done.stderr
+
+
+def test_by_hand_a_missing_checkout_is_named(tmp_path):
+    done = _sync_script(tmp_path / "gone")
+    assert done.returncode == 1 and "install.sh" in done.stderr
 
 
 _SYNCING = ("update-all-nodes.yml", "provision-fleet-roles.yml", "pre-flight-code-sync.yml")

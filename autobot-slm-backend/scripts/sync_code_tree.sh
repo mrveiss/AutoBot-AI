@@ -70,10 +70,17 @@ playbook_pid() {
     echo "${found}"
 }
 
-# Whether an earlier call for this same playbook run already holds the lock (see hold_for_playbook).
+# Whether this same playbook run already holds the lock: itself, when the SLM started it, or through an
+# earlier call of this script (see hold_for_playbook).
 held_for() {
-    local pid="$1" lock="$2" args
-    [ -n "${pid}" ] || return 1
+    local pid="$1" lock="$2" args inode
+    [ -n "${pid}" ] && [ -e "${lock}" ] || return 1
+    inode="$(stat -c %i "${lock}")"
+    # "1: FLOCK  ADVISORY  READ 1234 08:01:5678 0 EOF"
+    if awk -v pid="${pid}" -v inode="${inode}" \
+        '$2 == "FLOCK" && $5 == pid && $6 ~ (":" inode "$") { found = 1 } END { exit !found }' /proc/locks; then
+        return 0
+    fi
     for args in /proc/[0-9]*/cmdline; do
         if [ "$(tr '\0' ' ' 2>/dev/null <"${args}")" = "tail --pid=${pid} -f /dev/null ${lock} " ]; then
             return 0
@@ -102,12 +109,16 @@ hold_for_playbook() {
 # Sync by hand: under the exclusive lock, with the result kept for the runs that follow.
 sync_by_hand() {
     local ref="$1" base lock state pid rc=0
+    if [ ! -e "${CHECKOUT}/.git" ]; then
+        echo "There is no code checkout at ${CHECKOUT}. Run install.sh on this host, which creates it." >&2
+        return 1
+    fi
     base="$(dirname "${CHECKOUT}")/.$(basename "${CHECKOUT}")"
     lock="${base}.lock"
     state="${base}.sync.json"
     pid="$(playbook_pid)"
     if held_for "${pid}" "${lock}"; then
-        echo "This playbook run synced ${CHECKOUT} before and still holds it."
+        echo "This playbook run already holds ${CHECKOUT}, so it is not synced again."
         [ ! -e "${state}" ] && point_ref_at_origin "${ref}"
         return
     fi

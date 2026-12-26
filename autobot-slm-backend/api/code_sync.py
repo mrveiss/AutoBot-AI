@@ -114,7 +114,7 @@ from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
-from services.code_tree_lock import reader_argv
+from services.code_tree_lock import REQUEST_WAIT_S, reader_argv
 from services.collection_errors import mark_stage_failed, operational_failure_reason
 from services.database import get_db
 from services.deploy_activity import read_deploy_activity
@@ -4155,7 +4155,7 @@ async def pull_from_source(
     "Latest Version" header matches immediately after pulling.
     """
     orchestrator = get_sync_orchestrator()
-    success, message, commit = await orchestrator.pull_from_source()
+    success, message, commit = await orchestrator.pull_from_source(wait_s=REQUEST_WAIT_S)
 
     if success and commit:
         await _update_version_setting(db, commit)

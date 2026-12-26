@@ -21,6 +21,7 @@ from services import code_tree_lock as tree
 
 _SLM = Path(__file__).resolve().parents[2]
 _FLEET = "update-all-nodes.yml"
+_REAL_EXEC = asyncio.create_subprocess_exec
 _RECAP = "PLAY RECAP ****\nnode : ok=2  changed=0  unreachable=0  failed=0  skipped=0\n"
 
 
@@ -119,6 +120,10 @@ def test_a_restart_that_never_started_is_no_failed_attempt():
     assert tracker.tracker_after_restart({"count": 1}, False, "unreachable")["count"] == 2
     assert tracker.attempts_after_failure(1, None) == 2
 
+    broken = tree.CodeTreeUnlockable("the lock file cannot be opened").result("manage-service.yml")
+    success, cause = tracker.log_restart_result("slm-agent", "node", 180, broken)
+    assert tracker.tracker_after_restart({"count": 1}, success, cause)["count"] == 2, "no wait cures this one"
+
 
 @pytest.fixture()
 def infra(executor, monkeypatch):
@@ -180,3 +185,99 @@ async def test_the_infrastructure_page_says_so_when_the_checkout_stays_busy(exec
         done.set()
         await writer
     assert code == tree.TREE_BUSY_EXIT and "git pull" in output and not executor.started
+
+
+# --- cancelling a run from the infrastructure page (#23955) -------------------------------
+
+
+@pytest.fixture()
+def cancellable(executor, infra, monkeypatch):
+    """``start(script)`` runs a shell script as the playbook, through the page's own task; the process is real."""
+    monkeypatch.setattr(infra, "KILL_GRACE_S", 1)
+    monkeypatch.setattr(infra.asyncio, "create_subprocess_exec", _REAL_EXEC)
+    monkeypatch.setattr(infra, "_stream_process_output", _read_lines)
+
+    async def _start(script: str):
+        execution = infra.PlaybookExecution(
+            execution_id="e1", playbook_id="p", status=infra.PlaybookStatus.RUNNING, triggered_by="t"
+        )
+        monkeypatch.setattr(infra, "build_playbook_command", lambda *_a: ["sh", "-c", script])
+        playbook = SimpleNamespace(playbook_file="restart.yml", tags=[], variables={})
+        run = infra._run_on_code_tree(execution, playbook, ("restart.yml", "inventory"), None, {})
+        monkeypatch.setitem(infra._executions, "e1", execution)
+        monkeypatch.setitem(infra._tasks, "e1", asyncio.create_task(run))
+        return execution
+
+    return _start
+
+
+async def _read_lines(process, execution) -> None:
+    async for line in process.stdout:
+        execution.output.append(line.decode().strip())
+
+
+async def _until(condition) -> bool:
+    for _ in range(200):
+        if condition():
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_cancel_stops_the_playbook_and_its_workers_before_it_answers(infra, cancellable):
+    execution = await cancellable("sleep 60 & echo worker $!; echo playbook $$; wait")
+    assert await _until(lambda: any(line.startswith("playbook ") for line in execution.output))
+    pids = [int(line.split()[1]) for line in execution.output if line.startswith(("worker ", "playbook "))]
+    assert len(pids) == 2 and all(_is_running(pid) for pid in pids)
+    answer = await infra.cancel_execution("e1", {})
+    assert not any(_is_running(pid) for pid in pids)
+    assert answer.execution.status == infra.PlaybookStatus.CANCELLED and answer.execution.completed_at
+    assert "half changed" in execution.output[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_run_cancelled_while_it_waits_for_the_checkout_never_starts(executor, infra, cancellable, tmp_path):
+    started = tmp_path / "started"
+    async with tree.tree_for_writing(_root(executor), "git pull"):
+        await cancellable(f"touch {started}")
+        await asyncio.sleep(0.2)
+        await infra.cancel_execution("e1", {})
+    await asyncio.sleep(0.2)
+    assert not started.exists() and infra._tasks["e1"].cancelled()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_run_stays_cancelled_when_its_task_ends(infra, executor, monkeypatch):
+    """The runner used to write its own result over it."""
+    waiting = asyncio.Event()
+
+    async def _never(*_a) -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(infra, "_run_on_code_tree", _never)
+    monkeypatch.setattr(infra, "provision_before_raw_update", AsyncMock(return_value=[]))
+    secrets = SimpleNamespace(
+        resolve_deploy_secrets=AsyncMock(return_value={}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
+    )
+    inventory = SimpleNamespace(_generate_dynamic_inventory=AsyncMock(return_value=Path("inventory")))
+    monkeypatch.setitem(sys.modules, "services.ansible_secrets", secrets)
+    monkeypatch.setitem(sys.modules, "api.setup_wizard", inventory)
+    page = SimpleNamespace(id="p", name="P", playbook_file="restart.yml", tags=[], variables={})
+    monkeypatch.setattr(infra, "AVAILABLE_PLAYBOOKS", [page])
+
+    request = infra.ExecutePlaybookRequest(playbook_id="p")
+    execution = (await infra.execute_playbook(request, {"sub": "t"})).execution
+    await asyncio.wait_for(waiting.wait(), timeout=10)
+    await infra.cancel_execution(execution.execution_id, {})
+    await asyncio.sleep(0)
+    assert infra._executions[execution.execution_id].status == infra.PlaybookStatus.CANCELLED
+    assert execution.execution_id not in infra._tasks

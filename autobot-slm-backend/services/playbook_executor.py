@@ -949,11 +949,7 @@ class PlaybookExecutor:
         """
         Launch ansible-playbook subprocess and collect output. Ref: #1088.
 
-        Helper for execute_playbook -- see its docstring for what ``detach``
-        and ``timeout_s`` (#14524) each mean; both are passed through
-        unchanged. ``start_new_session=True`` below gives the child its own
-        process group so a ``timeout_s`` expiry can kill the WHOLE tree
-        (_kill_process_group), not just this one PID.
+        Helper for execute_playbook -- see its docstring for ``detach`` and ``timeout_s`` (#14524).
         """
         effective_cmd, log_path, stdout_target, stderr_target = self._resolve_stdio_targets(cmd, env, detach)
 
@@ -986,6 +982,10 @@ class PlaybookExecutor:
             output_lines = await asyncio.wait_for(_collect(), timeout=timeout_s)
         except asyncio.TimeoutError:
             return await self._handle_playbook_timeout(process, effective_cmd, timeout_s)
+        except asyncio.CancelledError:
+            if not detach:  # #23955: a detached run is meant to outlive its caller
+                await self._kill_process_group(process)
+            raise
 
         return self._run_result(output_lines, process.returncode, detached=log_path is not None)
 
@@ -1209,7 +1209,7 @@ class PlaybookExecutor:
         run = (limit, tags, extra_vars, check_mode, progress_callback, inventory_path, detach, timeout_s, must_run)
         try:
             async with self.code_tree(playbook_name, must_sync=detach, timed=timeout_s is not None) as use:
-                # The fleet update deploys what it finds, so it needs a synced checkout attached or not.
+                # The fleet update deploys what it finds, so a failed sync refuses it attached or not.
                 strict = detach or (use.locked and Path(playbook_name).name == FLEET_UPDATE_PLAYBOOK)
                 if refusal := self._code_source_sync_failure_result(playbook_name, strict, use.failure):
                     return refusal
