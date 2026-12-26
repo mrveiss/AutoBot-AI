@@ -136,8 +136,7 @@ def test_a_full_config_round_trip_does_not_store_the_resolved_address(service_on
     ConfigService.save_full_config(ConfigService.get_full_config())
 
     llm = _disk(service_on_disk)["backend"]["llm"]
-    assert llm["ollama"]["endpoint"] == "http://127.0.0.1:11434"
-    assert llm["unified"]["local"]["providers"]["ollama"] == {}
+    assert llm == stored["backend"]["llm"]
 
 
 def test_an_address_the_person_changed_is_stored(service_on_disk):
@@ -169,4 +168,4 @@ def test_a_settings_sync_does_not_store_the_resolved_address(service_on_disk, tm
 
     config_merge.merge_sync_into_settings(path, {"backend": {"llm": _address_view()}}, ConfigService)
 
-    assert json.loads(path.read_text(encoding="utf-8"))["backend"]["llm"]["ollama"] == {}
+    assert json.loads(path.read_text(encoding="utf-8")) == {}
