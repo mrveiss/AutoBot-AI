@@ -414,6 +414,34 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             logger.warning("degradation: all %d candidates degraded — proceeding anyway", len(selectable))
         return selectable, degraded, all_degraded
 
+    async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
+        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
+        return build_candidate_selection(
+            explicit=provider_name,
+            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
+            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
+            chain=self._fallback_chain,
+            registered=self._providers,
+        )
+
+    async def operator_candidates(
+        self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
+    ) -> List[BaseProvider]:
+        """The operator's providers :meth:`get_provider_for_request` could give for the same arguments (#23874).
+
+        Without those that need re-auth, and those a run brought its own settings for: neither is ever given.
+        """
+        selection = await self._candidate_selection(provider_name, conversation_id, None)
+        run_ctx = get_run_credentials()
+        degradation = get_degradation_store()
+        return [
+            self._providers[name]
+            for name in only_allowed(selection.candidates)
+            if name in self._providers
+            and not (run_ctx and run_ctx.get_credentials(name))
+            and not await degradation.needs_reauth(name, model_name)
+        ]
+
     async def get_provider_for_request(
         self,
         provider_name: str | None = None,
@@ -443,14 +471,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         retrying it is a guaranteed failed round-trip; callers can tell it apart from
         the capacity-style ``None``.
         """
-        # Build candidate list in priority order (rules in autobot_shared/llm_provider_candidates.py).
-        selection = build_candidate_selection(
-            explicit=provider_name,
-            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
-            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
-            chain=self._fallback_chain,
-            registered=self._providers,
-        )
+        selection = await self._candidate_selection(provider_name, conversation_id, org_id)
         candidates: List[str] = only_allowed(selection.candidates)  # private content: see allowed_providers
         if held_out := describe_exclusions(selection):
             logger.debug("%s", held_out)

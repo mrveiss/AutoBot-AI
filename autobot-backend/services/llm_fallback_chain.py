@@ -84,8 +84,9 @@ async def resolve_attempt_provider(
     Returns ``(provider, failure)``. ``provider`` is ``None`` when nothing is
     usable; ``failure`` is then the reason when it is more specific than "no
     capacity" -- every candidate credential needs re-auth (#15022), or the
-    external-API switch refuses the providers (#23874), which no retry or
-    fallback hop can fix -- and ``None`` otherwise.
+    external-API switch refuses a provider this attempt could have used
+    (#23874) -- and ``None`` otherwise. It is text for the user, not a verdict
+    that a later request must fail too: a local provider may only be down.
     """
     try:
         provider = await registry.get_provider_for_request(
@@ -94,7 +95,9 @@ async def resolve_attempt_provider(
     except AllCredentialsNeedReauthError as exc:
         return None, str(exc)
     _require_allowed(provider)
-    return provider, None if provider is not None else await switch_refusal(registry)
+    if provider is not None:
+        return provider, None
+    return None, await switch_refusal(registry, current_provider_name, conversation_id)
 
 
 def track_attempt(

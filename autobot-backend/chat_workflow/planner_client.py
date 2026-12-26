@@ -51,7 +51,8 @@ class PlannerLLMClient:
         registry = get_provider_registry()
         provider = await registry.get_provider_for_request(provider_name=request.provider.value, request=request)
         if provider is None:
-            raise RuntimeError(await switch_refusal(registry) or "no provider available for planning")
+            refusal = await switch_refusal(registry, request.provider.value, model_name=request.model_name)
+            raise RuntimeError(refusal or "no provider available for planning")
         response = await provider.chat_completion(request)
         # Planning spend belongs to the turn's session and must reach budgets (#16924).
         await record_response_usage(response, self.session_id, endpoint=PLANNER_ENDPOINT)

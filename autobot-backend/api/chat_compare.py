@@ -105,7 +105,8 @@ async def _resolve_provider(model_spec: str, llm_request):
     except AllCredentialsNeedReauthError as exc:
         return None, _sse({"model": model_spec, "error": str(exc), "done": True})
     if provider is None:
-        error = await switch_refusal(registry) or f"No provider available for {model_spec!r}"
+        refusal = await switch_refusal(registry, provider_name or None, model_name=llm_request.model_name)
+        error = refusal or f"No provider available for {model_spec!r}"
         return None, _sse({"model": model_spec, "error": error, "done": True})
     return provider, None
 
