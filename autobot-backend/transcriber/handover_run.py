@@ -393,15 +393,14 @@ async def _readable_content(kb, fact_id: str, principal: dict) -> str | None:
 
     An admin gets no bypass (#16654): this is no read API, and only what the person can see themselves counts.
     """
-    from knowledge.search_filters import extract_user_context_from_request, object_metadata
+    from knowledge.search_filters import can_read_fact_as_person, object_metadata
 
     fact = await asyncio.to_thread(kb.get_fact, fact_id)
     manager = getattr(kb, "ownership_manager", None)
     if not fact or manager is None:
         return None
     metadata = object_metadata(fact_id, fact.get("metadata"))
-    user_id, org_id, groups = extract_user_context_from_request(principal)
-    if not await manager.check_access(fact_id, user_id, metadata, user_org_id=org_id, user_group_ids=groups):
+    if not await can_read_fact_as_person(manager, fact_id, metadata, principal):
         return None
     return fact["content"]
 
