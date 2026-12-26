@@ -13,6 +13,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import type { Component } from 'vue'
+import { BaseAlert } from '@autobot/ui'
 import en from '@/locales/en.json'
 import BackendSettings from './BackendSettings.vue'
 import GeneralSettings from './GeneralSettings.vue'
@@ -58,7 +59,7 @@ describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
       const url = String(input)
       const method = init.method ?? 'GET'
       if (method === 'GET') {
-        if (!readable) return json({ detail: 'down' }, 503)
+        if (!readable) return json({ detail: 'refused' }, 403) // the client neither retries it nor ends the session
         if (url.endsWith('/api/settings')) return json(listed ? [{ key, value: 'x', version: stored }] : [])
         return json({ timezone: 'UTC', ntp_servers: [] })
       }
@@ -103,10 +104,14 @@ describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
   })
 
   it('has nothing to save when the stored values could not be read', async () => {
+    const disabled = (wrapper: VueWrapper) => wrapper.findAll('button:disabled, select:disabled').length
+    const usual = disabled(await loaded())
     readable = false
     const wrapper = await loaded()
+    const alerts = wrapper.findAllComponents(BaseAlert).map((alert) => alert.props('variant'))
+    expect(alerts, 'loading is over and failed').toContain('error')
     expect((wrapper.vm as unknown as { loaded: boolean }).loaded).toBe(false)
-    expect(wrapper.findAll('button:disabled, select:disabled').length).toBeGreaterThan(0)
+    expect(disabled(wrapper)).toBeGreaterThan(usual)
   })
 
   it('offers to reload when someone else created the missing setting meanwhile', async () => {
