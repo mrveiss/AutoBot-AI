@@ -610,8 +610,10 @@ async def sync_config(
         )
 
     before_config: dict = ConfigService.get_full_config()
-    edited = keep_live_secrets(request.settings, before_config)  # an echoed mask is not a change (#23716)
-    merged_config = deep_merge(copy.deepcopy(before_config), edited)
+    # an echoed mask is not a change (#23716); matching it is work, so it is done off the event loop
+    merged_config = await asyncio.to_thread(
+        lambda: deep_merge(copy.deepcopy(before_config), keep_live_secrets(request.settings, before_config))
+    )
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
     await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, ConfigService)  # raw file only
