@@ -339,12 +339,12 @@ export class ChatRepository {
         const normalizedType = this.normalizeMessageType(rawType)
         const transformed = {
           id: msg.id || msg.metadata?.message_id || msg.rawData?.message_id || `${msg.sender}-${msg.timestamp}-${index}`,
+          message_id: msg.id, // #23911: the stored id only; `id` above may be made up here
           sender: this.normalizeSender(msg.sender),
           content: storedMessageText(msg),
           timestamp: new Date(msg.timestamp || new Date().toISOString()),
           type: normalizedType,
-          // CRITICAL FIX: Backend saves approval metadata in rawData, not metadata
-          // Check both rawData (old format) and metadata (new format) for backward compatibility
+          // CRITICAL FIX: approval metadata is saved in rawData (old format) or metadata (new): check both
           metadata: msg.metadata || msg.rawData || {},
           // #4448, #21976: one reading of stored sources (unified entries and legacy knowledge-base ones)
           sources: Array.isArray(msg.sources) ? msg.sources.map((s) => toSource(s)) : []

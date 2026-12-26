@@ -68,3 +68,17 @@ describe('ChatRepository.getChatMessages stored attachment notices (#21006)', ()
     expect(message.content).toBe('hello')
   })
 })
+
+describe('ChatRepository.getChatMessages stored identifier (#23911)', () => {
+  it('sets message_id from the stored id only, never from the fallback id', async () => {
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ data: { messages: [stored, { ...stored, id: undefined }] } }),
+    })
+    const [kept, unnamed] = await new ChatRepository().getChatMessages('chat-1')
+    expect(kept.message_id).toBe('n1')
+    expect(unnamed.id).toBeTruthy()
+    expect(unnamed.message_id).toBeUndefined()
+  })
+})
