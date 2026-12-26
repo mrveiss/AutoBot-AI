@@ -13,21 +13,25 @@ graph (chat_workflow/graph.py).
 """
 
 import asyncio
+import json
+from contextlib import nullcontext
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.knowledge_mcp_add import add_answer
 from api.knowledge_mcp_llm import _get_chat_ollama
+from api.knowledge_mcp_reads import readable_fact_content, require_searched, visible_to_caller, writer_for
 from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS
 from api.schemas_code import (
     SubscribeResourceRequest,
     UnsubscribeResourceRequest,
 )
 from auth_middleware import get_current_user
+from auth_rbac import check_dispatched_tool_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
@@ -46,9 +50,9 @@ from knowledge.schemas.mcp import (
     McpToolsResponse,
     McpVectorSimilarityResponse,
 )
-from knowledge.search_filters import caller_principal, filter_for_caller, filter_for_user_id, scoped_reader
-from knowledge.write_scope import add_document_as
-from knowledge_base import KnowledgeBase
+from knowledge.search_filters import caller_principal, filter_for_user_id, scoped_reader
+from knowledge.write_scope import add_document_as, caller_write_scope_for
+from knowledge_factory import get_knowledge_base_async, peek_knowledge_base
 from services.kb_wipe_request import request_vector_flush
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import Metadata
@@ -63,11 +67,19 @@ MANIFEST = MCPBridgeManifest(
 )
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["knowledge_mcp", "mcp", "langchain"])
+router = APIRouter(  # #18122: each tool route needs the permission the tool declares
+    tags=["knowledge_mcp", "mcp", "langchain"], dependencies=[Depends(check_dispatched_tool_permission)]
+)
 
-# Issue #13026: KnowledgeBase.__init__() takes no parameters (config is read internally via SSOT config, same as
-# dependencies.provide_knowledge_base()) -- the config_manager= kwarg raised TypeError on every call.
-get_knowledge_base = lazy_singleton(KnowledgeBase)
+_KB_UNAVAILABLE = "Knowledge base not available"
+
+
+async def _live_knowledge_base():
+    """The one shared KnowledgeBase, or 503 when it could not be initialised (#18122)."""
+    kb = await get_knowledge_base_async()
+    if kb is None:
+        raise HTTPException(status_code=503, detail=_KB_UNAVAILABLE)
+    return kb
 
 
 def get_vectors_redis_client():
@@ -76,6 +88,20 @@ def get_vectors_redis_client():
     Issue #692: Migrated from deprecated RedisDatabaseManager to get_redis_client().
     """
     return get_redis_client(database="vectors")
+
+
+async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
+    """What the MCP surface reports, read from ``get_stats()``; a value with no source is left out (#13569)."""
+    source = await kb.get_stats()
+    keys = {"total_documents": "total_documents", "vector_store_type": "vector_store"}
+    keys["embedding_model"] = "embedding_model"
+    if include_details:
+        keys.update(redis_db="redis_db", memory_usage="db_size")  # db_size is Redis used_memory, in bytes
+    if source.get("status") == "error":  # get_stats degrades to zeros; those are not the counts
+        raise RuntimeError("knowledge base statistics are unavailable")
+    stats = {name: source[key] for name, key in keys.items() if key in source}
+    stats["index_name"] = kb.redis_index_name
+    return stats
 
 
 def _create_search_tool() -> McpToolsResponse:
@@ -440,16 +466,16 @@ async def mcp_search_knowledge_base(
     Issue #744: Requires authenticated user. #16665: results are the caller's own visible facts.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
         # #13009/#18946: quarantined facts excluded; caller filter AND-ed in. #18820: KB.search withholds the rest.
         results = await kb.search(
             query=request.query,
             top_k=request.top_k,
             filters=with_quarantine(request.filters),
         )
-        results = await filter_for_caller(results, kb, current_user)  # #16665
+        require_searched(results, kb)
+        results = await visible_to_caller(results, kb, current_user)  # #16665
 
         # Format results for MCP
         formatted_results = []
@@ -488,14 +514,15 @@ async def mcp_add_to_knowledge_base(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: add a document (#744); only admins set who owns or sees it -- platform-wide asks get 403 (#16663)."""
-    if refuses_platform_wide(request.metadata, current_user.get("role")):  # before the try: it swallows errors
+    writer = writer_for(current_user)  # a model call never writes as an admin
+    if refuses_platform_wide(request.metadata, writer.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-        doc_id = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
-            kb, current_user, content=request.content, metadata=request.metadata, source=request.source
+        result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
+            kb, writer, content=request.content, metadata=request.metadata, source=request.source
         )
-        return {"success": True, "document_id": doc_id, "message": "Document added successfully"}
+        return add_answer(result)
 
     except Exception as e:
         logger.error("Error adding to knowledge base: %s", e)
@@ -516,27 +543,9 @@ async def mcp_get_knowledge_stats(
 
     Issue #744: Requires authenticated user.
     """
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
-        stats = {
-            "total_documents": await kb.get_document_count(),
-            "index_name": kb.redis_index_name,
-            "vector_store_type": kb.vector_store_type,
-            "embedding_model": kb.embedding_model_name,
-            "chunk_size": kb.chunk_size,
-        }
-
-        if request.include_details:
-            # Add more detailed statistics
-            stats.update(
-                {
-                    "semantic_chunking_enabled": kb.use_semantic_chunking,
-                    "redis_db": kb.redis_db,
-                    "last_update": await kb.get_last_update_time(),
-                    "memory_usage": await kb.get_memory_usage(),
-                }
-            )
+        stats = await _knowledge_stats(kb, request.include_details)
 
         return {"success": True, "stats": stats}
 
@@ -560,14 +569,15 @@ async def mcp_summarize_knowledge_topic(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are summarised.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         topic = request.get("topic")
         max_length = request.get("max_length", 500)
 
         # Search for relevant documents
         # Issue #13009: exclude quarantined research facts (#12622).
         results = await kb.search(query=topic, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
+        require_searched(results, kb)
         results = await filter_for_user_id(results, kb, scoped_reader(current_user))  # #16665 no bypass
 
         if not results:
@@ -623,8 +633,8 @@ async def mcp_vector_similarity_search(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are returned.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         query = request.get("query")
         top_k = request.get("top_k", QueryDefaults.DEFAULT_TOP_K)
         threshold = request.get("threshold", 0.7)
@@ -636,7 +646,8 @@ async def mcp_vector_similarity_search(
             results = []
             # Issue #13009: exclude quarantined research facts (#12622).
             search_results = await kb.search(query, top_k, filters=RESEARCH_QUARANTINE_FILTER)
-            search_results = await filter_for_caller(search_results, kb, current_user)  # #16665
+            require_searched(search_results, kb)
+            search_results = await visible_to_caller(search_results, kb, current_user)  # #16665
 
             for result in search_results:
                 if result.get("score", 0) >= threshold:
@@ -677,14 +688,15 @@ async def mcp_langchain_qa_chain(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts reach the prompt.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         question = request.get("question")
         context_size = request.get("context_size", 3)
 
         # First get relevant documents
         # Issue #13009: exclude quarantined research facts (#12622).
         search_results = await kb.search(question, context_size, filters=RESEARCH_QUARANTINE_FILTER)
+        require_searched(search_results, kb)
         search_results = await filter_for_user_id(search_results, kb, scoped_reader(current_user))  # #16665 no bypass
 
         if not search_results:
@@ -826,6 +838,7 @@ async def mcp_crawl_site(
 
     try:
         from chat_workflow.tool_handler import _format_crawl_results
+        from knowledge.connectors.claim import ingest_report, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
 
@@ -833,15 +846,19 @@ async def mcp_crawl_site(
             connector_id="mcp_crawl", connector_type="web_crawler", name="mcp_crawl", config={"urls": seed_urls}
         )
         connector = WebCrawlerConnector(cfg)
-        results = await connector.crawl(
-            seed_urls=seed_urls,
-            max_depth=max_depth,
-            max_pages=max_pages,
-            respect_robots=respect_robots,
-            ingest=ingest,
-            same_origin=same_origin,
-        )
-        return {"success": True, "page_count": len(results), "markdown": _format_crawl_results(seed_urls, results)}
+        tally = new_tally("mcp_crawl")
+        with caller_write_scope_for(writer_for(current_user)) if ingest else nullcontext():  # #18122
+            results = await connector.crawl(
+                seed_urls=seed_urls,
+                max_depth=max_depth,
+                max_pages=max_pages,
+                respect_robots=respect_robots,
+                ingest=ingest,
+                same_origin=same_origin,
+                sync_result=tally,
+            )
+        body = {"success": True, "page_count": len(results), "markdown": _format_crawl_results(seed_urls, results)}
+        return body | ingest_report(tally) if ingest else body
     except Exception as exc:
         logger.error("mcp_crawl_site failed: %s", exc)
         return {"success": False, "error": "Internal server error"}
@@ -896,14 +913,14 @@ async def mcp_redis_vector_operations(
     Issue #744: Requires authenticated user. ``flush`` deletes nothing (#21048, #17038): it requests a knowledge
     wipe, for an admin user only, and the wipe runs after a human approves it.
     """
+    operation = request.get("operation")
+    params = request.get("params", {})
+    kb = None if operation == "flush" else await _live_knowledge_base()  # a wipe request needs no KB
     try:
-        operation = request.get("operation")
-        params = request.get("params", {})
         if operation == "flush":
             async with get_async_session_factory()() as session:  # only this branch needs the database
                 return await request_vector_flush(current_user, session)
 
-        kb = get_knowledge_base()
         vectors_client = get_vectors_redis_client()
 
         # Use dispatch table (Issue #315 - reduced depth)
@@ -951,13 +968,15 @@ async def get_mcp_schema(
     error_code_prefix="KNOWLEDGE_MCP",
 )
 async def mcp_health():
-    """Check if MCP bridge is healthy"""
+    """Report the shared knowledge base without starting it: this route needs no sign-in (#18122)."""
     try:
-        kb = get_knowledge_base()
+        kb = peek_knowledge_base()
+        if kb is None:
+            return {"status": "unhealthy", "error": _KB_UNAVAILABLE}
         return {
             "status": "healthy",
-            "knowledge_base_initialized": kb is not None,
-            "vector_store_connected": kb.vector_store is not None if kb else False,
+            "knowledge_base_initialized": True,
+            "vector_store_connected": kb.vector_store is not None,
         }
     except Exception:
         logger.exception("Unexpected error")
@@ -989,13 +1008,14 @@ async def list_kb_resources(
     - kb://doc/<ID> - specific document
     - kb://chunk/<ID> - specific chunk
     """
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         resources = []
 
         # Get recent documents as resources
         # Note: This is a simplified implementation - in production,
         # you'd want pagination and proper document listing
+        await _knowledge_stats(kb)  # raises when degraded: never list a zero count for that
         stats = {
             "total_documents": await kb.get_document_count(),
         }
@@ -1056,48 +1076,21 @@ async def read_kb_resource(
     resource_type = parts[0]
     identifier = parts[1] if len(parts) > 1 else None
 
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
         if resource_type == "stats":
             # Return KB statistics as JSON
-            stats = {
-                "total_documents": await kb.get_document_count(),
-                "index_name": kb.redis_index_name,
-                "vector_store_type": kb.vector_store_type,
-                "embedding_model": kb.embedding_model_name,
-                "chunk_size": kb.chunk_size,
-            }
-            content = str(stats)
+            content = json.dumps(await _knowledge_stats(kb))
             mime_type = "application/json"
 
-        elif resource_type == "doc":
+        elif resource_type in ("doc", "chunk"):
+            label = "Document" if resource_type == "doc" else "Chunk"
             if not identifier:
-                return {"success": False, "error": "Document ID required"}
-            # Retrieve document by ID
-            # Note: This is a simplified implementation - you'd need to
-            # implement document retrieval by ID in the knowledge base
-            # Issue #13009: exclude quarantined research facts (#12622).
-            results = await kb.search(query=f"id:{identifier}", top_k=1, filters=RESEARCH_QUARANTINE_FILTER)
-            results = await filter_for_caller(results, kb, current_user)  # #16665
-            if results:
-                content = results[0].get("content", "")
-                mime_type = "text/plain"
-            else:
-                return {"success": False, "error": f"Document not found: {identifier}"}
-
-        elif resource_type == "chunk":
-            if not identifier:
-                return {"success": False, "error": "Chunk ID required"}
-            # Retrieve chunk by ID
-            # Issue #13009: exclude quarantined research facts (#12622).
-            results = await kb.search(query=f"chunk_id:{identifier}", top_k=1, filters=RESEARCH_QUARANTINE_FILTER)
-            results = await filter_for_caller(results, kb, current_user)  # #16665
-            if results:
-                content = results[0].get("content", "")
-                mime_type = "text/plain"
-            else:
-                return {"success": False, "error": f"Chunk not found: {identifier}"}
+                return {"success": False, "error": f"{label} ID required"}
+            content = await readable_fact_content(kb, identifier, current_user)
+            if content is None:
+                return {"success": False, "error": f"{label} not found: {identifier}"}
+            mime_type = "text/plain"
 
         else:
             return {"success": False, "error": f"Unknown resource type: {resource_type}"}
@@ -1189,7 +1182,9 @@ async def subscribe_kb_resource(
         "uri": request.uri,
         "session_id": request.session_id,
         "channel": channel,
-        "message": f"Subscribed to {request.uri}. Connect to WebSocket at /ws/live and subscribe to channel: {channel}",
+        "notifications": False,  # nothing calls publish_change for kb:// resources yet
+        "message": f"Subscription to {request.uri} is registered on channel {channel}, but nothing publishes "
+        "knowledge base changes yet, so no notification will arrive",
     }
 
 

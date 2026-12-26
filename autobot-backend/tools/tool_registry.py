@@ -306,8 +306,10 @@ class ToolRegistry(
     ) -> Dict[str, Any]:
         """BFS crawl seed URLs and return a markdown index of fetched pages."""
         from chat_workflow.tool_handler import _format_crawl_results
+        from knowledge.connectors.claim import ingest_note, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
+        from knowledge.write_scope import agent_write_scope
 
         try:
             cfg = ConnectorConfig(
@@ -317,18 +319,15 @@ class ToolRegistry(
                 config={"urls": seed_urls},
             )
             connector = WebCrawlerConnector(cfg)
-            results = await connector.crawl(
-                seed_urls=seed_urls,
-                max_depth=max_depth,
-                max_pages=max_pages,
-                respect_robots=respect_robots,
-                ingest=ingest,
-                same_origin=same_origin,
-            )
+            tally = new_tally("registry_crawl")
+            with agent_write_scope():  # #18122: ingested pages are the turn's user's own, never an admin's
+                results = await connector.crawl(
+                    seed_urls, max_depth, max_pages, respect_robots, ingest, same_origin, sync_result=tally
+                )
             return {
                 "tool_name": "crawl_site",
                 "tool_args": {"seed_urls": seed_urls},
-                "result": _format_crawl_results(seed_urls, results),
+                "result": _format_crawl_results(seed_urls, results) + ingest_note(tally, ingest),
                 "status": "success",
             }
         except Exception as exc:

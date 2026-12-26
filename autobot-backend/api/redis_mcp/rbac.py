@@ -165,7 +165,7 @@ def validate_read_scope(args: dict, is_admin: bool) -> tuple[bool, str | None]:
     """Confine a non-admin raw read like a write: agent namespace only, no user-content database (#21605)."""
     if is_admin:
         return True, None
-    database = args.get("database")
+    database = args.get("database") or "main"  # #18122: the handlers' default, which an override can move
     if is_restricted_database(database):
         return False, f"Read denied: database '{database}' is admin-only for raw tools"
     for key in read_keys(args):

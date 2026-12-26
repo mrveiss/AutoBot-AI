@@ -3967,7 +3967,6 @@ class CreateContextRequest(BaseModel):
     chat_id: str
     topic: str | None = None
     keywords: List[str] | None = None
-    user_id: str | None = None
 
 
 class AssociateFileRequest(BaseModel):

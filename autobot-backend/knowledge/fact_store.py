@@ -161,20 +161,25 @@ async def existing_fact_ids(fact_ids: Sequence[str]) -> set[str]:
         return set(found.scalars().all())
 
 
-async def fact_id_for_content_hash(digest: str) -> str | None:
-    """The recorded fact carrying *digest*, for deduplication on create."""
-    factory = get_async_session_factory()
-    async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest).limit(1))
-        return found.scalar_one_or_none()
+#: The most copies of one text a duplicate check reads. A copy past it is missed (stored again), never misjudged.
+SAME_CONTENT_LIMIT = 200
 
 
-async def fact_id_for_unique_key(unique_key: str) -> str | None:
-    """The recorded fact carrying *unique_key*, for idempotent ingest."""
+async def facts_for_content_hash(digest: str) -> list[tuple[str, Dict[str, Any]]]:
+    """``(id, metadata)`` of the facts carrying *digest*, in one query: each owner has their own copy (#18122)."""
+    columns = select(KnowledgeFact.id, KnowledgeFact.metadata_json)
     factory = get_async_session_factory()
     async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key).limit(1))
-        return found.scalar_one_or_none()
+        found = await session.execute(columns.where(KnowledgeFact.content_hash == digest).limit(SAME_CONTENT_LIMIT))
+        return [(fact_id, dict(metadata or {})) for fact_id, metadata in found.all()]
+
+
+async def fact_ids_for_unique_key(unique_key: str) -> list[str]:
+    """Every recorded fact carrying *unique_key*, for idempotent ingest."""
+    factory = get_async_session_factory()
+    async with factory() as session:
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key))
+        return list(found.scalars().all())
 
 
 def backfill_candidates() -> tuple:

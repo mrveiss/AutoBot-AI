@@ -12,8 +12,9 @@ This pins the current population so a new one cannot appear quietly and so drain
 a deliberate edit here. The baseline only shrinks (slices S4..n drain it).
 
 Matching is by AST on call nodes whose callee resolves to the class defined in
-`knowledge/_composed.py` (exported by `knowledge`, re-exported by `knowledge_base`). A
-docstring mention, `MockKnowledgeBase`, and a same-named class from another module are not
+`knowledge/_composed.py` (exported by `knowledge`, re-exported by `knowledge_base`), or that
+take the class as a factory or argument (`lazy_singleton(KnowledgeBase)`, `factory=KnowledgeBase`);
+type checks and patch specs do not. A docstring mention, `MockKnowledgeBase`, and a same-named class from another module are not
 that class. Decision on the last: a locally defined `class KnowledgeBase` outside the
 defining module shadows the name, so its bare calls do NOT count. Simple assignment aliases
 (`cls = KnowledgeBase; cls()`) are followed when every assignment to the name is the class.
@@ -22,7 +23,8 @@ Scope (`_SEARCH_ROOTS`): every tracked non-test Python code tree, not only `auto
 The operator scripts and the embedded MCP tool under `autobot-infrastructure/` put the backend
 on `sys.path` and `from knowledge_base import KnowledgeBase`, so they build the same class; the
 scripts are separate processes that cannot share the backend's published instance. Files matched
-by `_is_test_path` are out of scope in every root. Reach is declared (`REACH`), not hand-floored.
+by `_is_test_path` are out of scope in every root, except a `__main__` script under a `scripts/`
+tree: it is run by an operator whatever its name is. Reach is declared (`REACH`), not hand-floored.
 """
 
 from __future__ import annotations
@@ -68,6 +70,14 @@ _SEARCH_ROOTS = (
 )
 _TEST_DIRS = frozenset({"tests", "testing", "testkit"})
 
+#: Callees that take the class without ever constructing it.
+_NOT_FACTORY_CALLS = frozenset(
+    "isinstance issubclass hasattr getattr setattr cast dir vars signature getsource create_autospec patch object".split()
+)
+_SPEC_KEYWORDS = frozenset({"spec", "spec_set", "autospec"})
+#: Their first positional argument is the spec.
+_MOCK_CONSTRUCTORS = frozenset("Mock MagicMock AsyncMock NonCallableMock NonCallableMagicMock PropertyMock".split())
+
 #: Owner decision #18122 D6: these sites never drain. A reason is permanent only by being listed
 #: in `PERMANENT_SITES`, not by how its text starts.
 PERMANENT_SITES = frozenset({"autobot-backend/tasks/knowledge_tasks.py"})
@@ -90,6 +100,26 @@ def _is_test_path(rel: str) -> bool:
     """Decided on REPO-RELATIVE parts only (#18972: absolute paths blind worktrees)."""
     *dirs, name = rel.split("/")
     return is_test_filename(name, include_js=False) or bool(_TEST_DIRS & set(dirs))
+
+
+def _is_main_check(node: ast.stmt) -> bool:
+    test = node.test if isinstance(node, ast.If) else None
+    if not isinstance(test, ast.Compare) or not isinstance(test.left, ast.Name):
+        return False
+    return test.left.id == "__name__" and getattr(test.comparators[0], "value", None) == "__main__"
+
+
+def _in_scope(root: Path, rel: str) -> bool:
+    """Non-test files, and `__main__` scripts under `scripts/` however they are named."""
+    if not _is_test_path(rel):
+        return True
+    if "scripts" not in rel.split("/")[:-1]:
+        return False
+    try:
+        tree = parse_cache.parse((root / rel).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return True  # kept, so the scan reports it as lost reach
+    return any(map(_is_main_check, tree.body))
 
 
 def _from_source(module: str | None) -> bool:
@@ -146,37 +176,55 @@ def _bindings(tree: ast.Module, defines_it: bool) -> tuple[set[str], set[str]]:
     return classes, modules
 
 
+def _holds_class(value: ast.expr, classes: set[str], modules: set[str]) -> bool:
+    """True when *value* is the class, or a list, tuple, set or dict literal that holds it at any depth."""
+    if isinstance(value, ast.Starred):
+        value = value.value
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        inner = value.elts
+    elif isinstance(value, ast.Dict):
+        inner = [v for v in [*value.keys, *value.values] if v is not None]
+    else:
+        return _is_class_ref(value, classes, modules)
+    return any(_holds_class(v, classes, modules) for v in inner)
+
+
+def _passes_class(call: ast.Call, classes: set[str], modules: set[str]) -> bool:
+    """True when the class is handed to a call that may construct it."""
+    callee = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", None)
+    if callee in _NOT_FACTORY_CALLS:
+        return False
+    positional = call.args[1:] if callee in _MOCK_CONSTRUCTORS else call.args
+    values = [*positional, *(kw.value for kw in call.keywords if kw.arg not in _SPEC_KEYWORDS)]
+    return any(_holds_class(v, classes, modules) for v in values)
+
+
 def _construction_lines(source: str, rel: str = "") -> list[int]:
-    """Line numbers of calls that construct the real KnowledgeBase."""
+    """Line numbers of calls that construct the real KnowledgeBase, or are given it to construct."""
     tree = parse_cache.parse(source)
     classes, modules = _bindings(tree, rel == DEFINER)
     lines = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        f = node.func
-        if isinstance(f, ast.Name) and f.id in classes:
+        if _is_class_ref(node.func, classes, modules) or _passes_class(node, classes, modules):
             lines.append(node.lineno)
-        elif isinstance(f, ast.Attribute) and f.attr == "KnowledgeBase":
-            tail = f.value.id if isinstance(f.value, ast.Name) else getattr(f.value, "attr", None)
-            if tail in modules:
-                lines.append(node.lineno)
     return sorted(lines)
 
 
 def _population(root: Path) -> list[str]:
-    """Non-test tracked python under `_SEARCH_ROOTS`; [] on an empty tree (declare() contract)."""
+    """In-scope tracked python under `_SEARCH_ROOTS`; [] on an empty tree (declare() contract)."""
     try:
         tracked = tracked_paths(root, "*.py")
     except EmptyEnumeration:
         return []
-    return [rel for rel in tracked if rel.startswith(_SEARCH_ROOTS) and not _is_test_path(rel)]
+    return [rel for rel in tracked if rel.startswith(_SEARCH_ROOTS) and _in_scope(root, rel)]
 
 
 REACH = declare(
     "kb-construction-18122-scan",
     discover=_population,
-    what="non-test python source",
+    what="non-test python source and __main__ scripts",
     roots=_SEARCH_ROOTS,
     growth=300,
 )
@@ -274,6 +322,23 @@ _IMPORT = "from knowledge_base import KnowledgeBase\n"
         ("alias reassigned elsewhere", _IMPORT + "cls = KnowledgeBase\ncls = dict\ncls()\n", "", 0),
         ("alias of other class", "from other.store import KnowledgeBase\ncls = KnowledgeBase\ncls()\n", "", 0),
         ("unrelated attribute", "import other\nother.KnowledgeBase()\n", "", 0),
+        ("factory argument", _IMPORT + "get = lazy_singleton(KnowledgeBase)\n", "", 1),
+        ("type check, not a factory", _IMPORT + "isinstance(kb, KnowledgeBase)\n", "", 0),
+        ("partial", _IMPORT + "make = functools.partial(KnowledgeBase)\n", "", 1),
+        ("patch of the class, not a factory", _IMPORT + 'patch.object(KnowledgeBase, "search")\n', "", 0),
+        ("factory keyword", _IMPORT + "Holder(factory=KnowledgeBase)\n", "", 1),
+        ("spec keyword, not a factory", _IMPORT + "MagicMock(spec=KnowledgeBase)\n", "", 0),
+        ("module attribute argument", "import knowledge_base as m\nlazy_singleton(m.KnowledgeBase)\n", "", 1),
+        ("autospec, not a factory", _IMPORT + "create_autospec(KnowledgeBase, instance=True)\n", "", 0),
+        ("in a list argument", _IMPORT + "register([KnowledgeBase])\n", "", 1),
+        ("in a tuple keyword", _IMPORT + "Holder(factories=(dict, KnowledgeBase))\n", "", 1),
+        ("in a set argument", _IMPORT + "register({KnowledgeBase})\n", "", 1),
+        ("a dict value, nested", _IMPORT + 'register({"kb": [KnowledgeBase]})\n', "", 1),
+        ("a dict key", _IMPORT + 'register({KnowledgeBase: "kb"})\n', "", 1),
+        ("starred list", _IMPORT + "register(*[KnowledgeBase])\n", "", 1),
+        ("type check on a tuple", _IMPORT + "isinstance(kb, (KnowledgeBase, dict))\n", "", 0),
+        ("mock spec, positional", _IMPORT + "AsyncMock(KnowledgeBase)\n", "", 0),
+        ("mock side effect constructs", _IMPORT + "MagicMock(side_effect=KnowledgeBase)\n", "", 1),
     ],
 )
 def test_matcher_contrast_fixtures(label: str, source: str, rel: str, expected: int) -> None:
@@ -295,6 +360,21 @@ def test_matcher_contrast_fixtures(label: str, source: str, rel: str, expected: 
 )
 def test_test_files_are_excluded(rel: str, is_test: bool) -> None:
     assert _is_test_path(rel) is is_test, rel
+
+
+@pytest.mark.parametrize(
+    ("rel", "body", "in_scope"),
+    [
+        ("x/scripts/test_tool.py", 'if __name__ == "__main__":\n    run()\n', True),
+        ("x/scripts/test_tool.py", "def test_x(): ...\n", False),
+        ("x/tests/test_tool.py", 'if __name__ == "__main__":\n    run()\n', False),
+        ("x/scripts/tool.py", "run()\n", True),
+    ],
+)
+def test_a_main_script_is_in_scope_whatever_its_name(tmp_path: Path, rel: str, body: str, in_scope: bool) -> None:
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text(body, encoding="utf-8")
+    assert _in_scope(tmp_path, rel) is in_scope
 
 
 def test_the_scan_is_not_vacuous() -> None:

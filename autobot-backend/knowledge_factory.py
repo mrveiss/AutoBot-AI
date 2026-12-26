@@ -76,6 +76,18 @@ async def _try_initialize_existing_kb(kb, app: "FastAPI | None" = None):
         return None
 
 
+_adopt_in_this_process = True
+
+
+def skip_legacy_adoption_in_this_process() -> None:
+    """A one-shot script calls this first: its exit would cancel the background adoption midway (#18122).
+
+    Nothing is lost by skipping: the server starts adoption on its next start.
+    """
+    global _adopt_in_this_process
+    _adopt_in_this_process = False
+
+
 def _adopt_legacy_facts(kb) -> None:
     """Give a durable row to any fact that still exists only as a Redis hash (#15663).
 
@@ -86,7 +98,7 @@ def _adopt_legacy_facts(kb) -> None:
     knowledge base, and a failure leaves the facts exactly where they already were.
     The ownerless-document visibility backfill (#16693) follows it.
     """
-    if kb is not None and hasattr(kb, "adopt_legacy_facts"):
+    if _adopt_in_this_process and kb is not None and hasattr(kb, "adopt_legacy_facts"):
         fire_and_forget(_adopt_then_backfill(kb), name="kb-adopt-legacy-facts")
 
 

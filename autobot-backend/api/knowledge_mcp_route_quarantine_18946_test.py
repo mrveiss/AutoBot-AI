@@ -33,7 +33,7 @@ from testkit.quarantined_kb_collection import SAME_VECTOR, seeded_quarantine_col
 async def test_mcp_route_ands_caller_filter_with_quarantine():
     mock_kb = create_autospec(KnowledgeBase, instance=True)
     mock_kb.search.return_value = []
-    with patch("api.knowledge_mcp.get_knowledge_base", return_value=mock_kb):
+    with patch("api.knowledge_mcp.get_knowledge_base_async", return_value=mock_kb):
         await mcp_search_knowledge_base(
             request=KnowledgeSearchRequest(query="q", top_k=5, filters={"category": "docs"}),
             current_user={"user_id": "u"},
@@ -71,7 +71,7 @@ async def test_mcp_route_with_caller_filter_never_returns_a_quarantined_fact():
     assert len(collection.get(where=caller_filters)["ids"]) == 2  # both facts match the caller's filter alone
     engine_patch = "knowledge.search_components.basic_vector_search.get_vector_search_engine"
     with (
-        patch("api.knowledge_mcp.get_knowledge_base", return_value=kb),
+        patch("api.knowledge_mcp.get_knowledge_base_async", return_value=kb),
         patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)),
         patch(engine_patch, AsyncMock(return_value=vse.VectorSearchEngine())),
         patch.object(vse, "_npu_enabled", return_value=False),

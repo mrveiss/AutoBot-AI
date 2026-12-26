@@ -44,7 +44,7 @@ _LABEL_SUFFIX = frozenset({"id", "ids", "name", "type", "alg", "algorithm", "enc
 _COMPARE_ALLOWLIST: dict[str, str] = {
     'autobot-backend/routers/code_completion.py::CodePattern.signature == pattern_data["signature"],': "SQL predicate on a code-pattern fingerprint, not a credential",
     'autobot-backend/knowledge/document_ingest.py::if record.get("content_digest") != digest:': "content-digest dedupe of documents, not authentication",
-    "autobot-backend/knowledge/fact_store.py::found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest).limit(1))": "SQL dedupe predicate on a content hash",
+    "autobot-backend/knowledge/fact_store.py::found = await session.execute(columns.where(KnowledgeFact.content_hash == digest).limit(SAME_CONTENT_LIMIT))": "SQL dedupe predicate on a content hash",
     "autobot-backend/api/auth.py::_owns = (_token_sub and _token_sub == _caller_sub) or (_token_uid and _token_uid == _caller_uid)": "compares decoded identity claims (sub/uid) of a verified JWT, not secret material",
     "autobot-backend/api/chat_shared_links.py::ChatSharedLink.token == token,": "SQL predicate: the share token is looked up through the database index, no in-process secret compare",
     "autobot-backend/services/chunked_upload.py::if expected_sha256 and digest != expected_sha256.lower():": "upload integrity checksum against the client-declared sha256, not an authentication secret",

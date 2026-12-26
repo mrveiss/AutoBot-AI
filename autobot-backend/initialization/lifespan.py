@@ -674,11 +674,11 @@ async def _init_knowledge_base(app: FastAPI):
     """
     logger.info("✅ [ 70%] Knowledge Base: Initializing knowledge base...")
     try:
-        # #18122: the factory publishes both stores; a None write here clobbered a live one.
         knowledge_base = await get_or_create_knowledge_base(app)
-        await update_app_state("knowledge_base", knowledge_base)
-        logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
-        start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
+        if knowledge_base is not None:  # #18147: None (init failed or cooling down) must not hide a live one
+            await update_app_state("knowledge_base", knowledge_base)
+            logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
+            start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
 
         # Issue #2309: Wire KB into the already-initialized chat workflow manager.
         # Phase 1 initializes the manager before the KB is ready, leaving

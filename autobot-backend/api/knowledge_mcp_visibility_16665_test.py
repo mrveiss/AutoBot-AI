@@ -28,7 +28,7 @@ BOB = {"user_id": "bob"}
 @pytest.fixture(autouse=True)
 def _kb():
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=FakeKB()),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=FakeKB()),
         patch.object(knowledge_mcp, "_get_chat_ollama", return_value=None),
     ):
         yield
@@ -91,7 +91,7 @@ async def test_read_resource_withholds_another_users_private_fact():
         await read({})
 
 
-ADMIN = {"user_id": "root", "role": "admin"}
+ADMIN = {"user_id": "root", "role": "admin", "auth_method": "jwt"}
 USERS = [ALICE, BOB, ADMIN]
 
 
@@ -103,12 +103,12 @@ async def _read_chunk(user):
     return await knowledge_mcp.read_kb_resource({"uri": "kb://chunk/f-q"}, user)
 
 
-QUARANTINE_ROUTES = [_search, _summarize, _vector, _qa, _read_doc, _read_chunk]
+QUARANTINE_ROUTES = [_search, _summarize, _vector, _qa]
 
 
 async def _as(route, user, kb):
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=kb),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=kb),
         patch("services.audit_logger.audit_log", new=AsyncMock(return_value=True)),
     ):
         return text_of(await route(user))
@@ -124,3 +124,18 @@ async def test_mcp_tool_never_returns_a_research_quarantined_fact(route, user):
 
     assert RESEARCH in await _as(route, user, ungated), "control: ungated, the fact is returned"
     assert RESEARCH not in await _as(route, user, QuarantineGatedKB(only_quarantined=True))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user", USERS)
+@pytest.mark.parametrize("route", [_read_doc, _read_chunk])
+async def test_a_read_by_id_never_returns_a_research_quarantined_fact(route, user):
+    """AC3 (#16665, #13569): the same fact outside the quarantine is returned, so the gate is what hides it."""
+    released = quarantined_fact()
+    del released["metadata"]["collection"]
+    open_kb, held_kb = FakeKB(), FakeKB()
+    open_kb.get_fact = lambda _fact_id: released
+    held_kb.get_fact = lambda _fact_id: quarantined_fact()
+
+    assert RESEARCH in await _as(route, user, open_kb), "control: released, the fact is returned"
+    assert RESEARCH not in await _as(route, user, held_kb)

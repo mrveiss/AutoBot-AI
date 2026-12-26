@@ -46,7 +46,7 @@ def is_superadmin_role(role: "Role | str | None") -> bool:
 
 #: ``auth_method`` values whose role came out of a verified credential (a signed token or a server-side session).
 #: Auth-disabled, run/device tokens and a hand-built dict carry a role nobody verified (#19860).
-_VERIFIED_AUTH_METHODS = frozenset({"jwt", "jwt_websocket", "session"})
+VERIFIED_AUTH_METHODS = frozenset({"jwt", "jwt_websocket", "session"})
 
 
 def is_superadmin_user(user) -> bool:
@@ -62,7 +62,7 @@ def is_superadmin_user(user) -> bool:
         return is_superadmin_role(getattr(user, "role", None))  # the model has no role column: fails closed
     if not isinstance(user, Mapping):
         return False
-    if user.get("auth_method") not in _VERIFIED_AUTH_METHODS or user.get("auth_disabled") or user.get("service"):
+    if user.get("auth_method") not in VERIFIED_AUTH_METHODS or user.get("auth_disabled") or user.get("service"):
         return False
     return is_superadmin_role(user.get("role"))
 
