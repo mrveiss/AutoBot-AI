@@ -23,6 +23,10 @@ Usage:
     GET  /api/permissions/memory/{path} - Get project approvals
     DELETE /api/permissions/memory/{path} - Clear project approvals
     GET  /api/permissions/status        - Get system status
+
+Every route requires an administrator, so admin status is never read from the request
+(#23919). The rules and mode changed here live in this process's shared matcher only: the
+command executor builds its own, so they do not apply to the commands it runs (#23919).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -49,11 +53,16 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
 from services.approval_memory import get_approval_memory
-from services.permission_matcher import get_permission_matcher
+from services.permission_matcher import PermissionMatcher, get_permission_matcher
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/permissions", tags=["permissions"])
+
+
+def _admin_matcher() -> PermissionMatcher:
+    """The shared matcher for a caller ``check_admin_permission`` has admitted (#23919)."""
+    return get_permission_matcher(is_admin=True)
 
 
 # =============================================================================
@@ -76,7 +85,7 @@ async def get_permission_status(admin_check: bool = Depends(check_admin_permissi
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = get_permission_matcher()
+        matcher = _admin_matcher()
         rules = matcher.get_all_rules()
 
         return PermissionStatusResponse(
@@ -105,18 +114,14 @@ async def get_permission_status(admin_check: bool = Depends(check_admin_permissi
 )
 async def get_permission_mode(
     admin_check: bool = Depends(check_admin_permission),
-    is_admin: bool = Query(default=False),
 ):
     """
     Get current permission mode.
 
-    Args:
-        is_admin: Whether user has admin privileges (affects allowed modes)
-
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = get_permission_matcher(is_admin=is_admin)
+        matcher = _admin_matcher()
         allowed_modes = [m.value for m in matcher.get_allowed_modes()]
 
         return PermissionModeResponse(
@@ -139,14 +144,12 @@ async def get_permission_mode(
 async def set_permission_mode(
     request: PermissionModeRequest,
     admin_check: bool = Depends(check_admin_permission),
-    is_admin: bool = Query(default=False),
 ):
     """
     Set permission mode.
 
     Args:
         request: New mode to set
-        is_admin: Whether user has admin privileges
 
     Issue #744: Requires admin authentication.
     """
@@ -160,14 +163,7 @@ async def set_permission_mode(
                 detail=f"Invalid mode: {request.mode}. " f"Valid modes: {[m.value for m in PermissionMode]}",
             )
 
-        # Check admin requirement
-        if config.permission.is_admin_only_mode(new_mode) and not is_admin:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Mode '{new_mode.value}' requires admin privileges",
-            )
-
-        matcher = get_permission_matcher(is_admin=is_admin)
+        matcher = _admin_matcher()
         if not matcher.set_mode(new_mode):
             raise HTTPException(
                 status_code=403,
@@ -202,7 +198,7 @@ async def get_permission_rules(admin_check: bool = Depends(check_admin_permissio
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = get_permission_matcher()
+        matcher = _admin_matcher()
         rules = matcher.get_all_rules()
 
         return PermissionRulesResponse(
@@ -248,7 +244,6 @@ async def get_permission_rules(admin_check: bool = Depends(check_admin_permissio
 async def add_permission_rule(
     request: PermissionAddRuleRequest,
     admin_check: bool = Depends(check_admin_permission),
-    is_admin: bool = Query(default=False),
 ):
     """
     Add a new permission rule.
@@ -267,7 +262,7 @@ async def add_permission_rule(
                 detail=f"Invalid action: {request.action}. " f"Valid actions: {[a.value for a in PermissionAction]}",
             )
 
-        matcher = get_permission_matcher(is_admin=is_admin)
+        matcher = _admin_matcher()
 
         if not matcher.add_rule(
             tool=request.tool,
@@ -306,7 +301,7 @@ async def remove_permission_rule(
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = get_permission_matcher()
+        matcher = _admin_matcher()
 
         if not matcher.remove_rule(request.tool, request.pattern):
             raise HTTPException(
@@ -334,7 +329,6 @@ async def remove_permission_rule(
 async def check_command(
     request: CheckCommandRequest,
     admin_check: bool = Depends(check_admin_permission),
-    is_admin: bool = Query(default=False),
 ):
     """
     Check what action would be taken for a command.
@@ -344,7 +338,7 @@ async def check_command(
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = get_permission_matcher(is_admin=is_admin)
+        matcher = _admin_matcher()
         result, rule = matcher.match(request.tool, request.command)
 
         return CheckCommandResponse(

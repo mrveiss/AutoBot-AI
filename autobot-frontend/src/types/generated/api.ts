@@ -131694,9 +131694,7 @@ export interface operations {
     };
     get_permission_mode_api_permissions_mode_get: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131711,21 +131709,11 @@ export interface operations {
                     "application/json": components["schemas"]["PermissionModeResponse"];
                 };
             };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
     set_permission_mode_api_permissions_mode_put: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131775,9 +131763,7 @@ export interface operations {
     };
     add_permission_rule_api_permissions_rules_post: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131839,9 +131825,7 @@ export interface operations {
     };
     check_command_api_permissions_check_post: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
