@@ -28,6 +28,7 @@ from llm_shared.models import UNSET_TOP_P, LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, response_format_for_mode
 
 from ..base_provider import BaseProvider
+from ..provider_egress import assert_provider_call_allowed
 from ..run_scoped_client import without_server_extras
 from .cache_utils import sorted_for_cache
 from .message_formatting import openai_function_tool_schemas
@@ -323,6 +324,7 @@ class OpenAICompatibleProvider(BaseProvider):
         """Return live models, falling back to the provider's static list."""
         client = None
         try:
+            await assert_provider_call_allowed(self)
             client = acquire_client(self, self._ensure_client())
             model_list = await client.models.list()
             models = [m.id for m in (model_list.data or [])]

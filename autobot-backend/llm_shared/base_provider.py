@@ -37,7 +37,7 @@ from .notify_delivery import AttemptState, deliver, deliver_terminal
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
-from .provider_egress import assert_provider_egress_allowed, guard_stream, provider_base_url
+from .provider_egress import assert_provider_egress_allowed, guard_health_check, guard_stream, provider_base_url
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
@@ -99,10 +99,12 @@ class BaseProvider(AnswerIdentity, ABC):
     structured_output_requires_schema: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Put the privacy-switch gate (#19822) on every subclass's own ``stream_completion``."""
+        """Put the privacy-switch gate (#19822) on every subclass's own stream and health check."""
         super().__init_subclass__(**kwargs)
         if "stream_completion" in cls.__dict__:
             cls.stream_completion = guard_stream(cls.__dict__["stream_completion"])  # type: ignore[method-assign]
+        if "is_available" in cls.__dict__:
+            cls.is_available = guard_health_check(cls.__dict__["is_available"])  # type: ignore[method-assign]
 
     def __init__(
         self,

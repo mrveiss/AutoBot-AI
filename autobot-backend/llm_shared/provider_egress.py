@@ -9,7 +9,8 @@ Every provider subclasses :class:`~llm_shared.base_provider.BaseProvider`, whose
 provider SDK or HTTP client is touched. With ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on, a cloud provider is refused
 there; a local provider (Ollama, vLLM) and a provider that calls a private or loopback address keep working. The
 address judged is the one the provider's resolver returns, which is the one it calls; a ``base_url`` setting that a
-provider does not send to is never read here (#23874). The switch reader is
+provider does not send to is never read here (#23874). A health check passes the same gate, and so does a model
+listing that asks the provider: neither reaches a refused host. The switch reader is
 :func:`autobot_shared.http_egress_guard.external_apis_disabled`, the only one.
 """
 
@@ -17,13 +18,16 @@ from __future__ import annotations
 
 import functools
 import inspect
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from autobot_shared.egress_allowlist import is_internal_origin
 from autobot_shared.http_egress_guard import EgressBlockedError, external_apis_disabled
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.url_safety import PUBLIC, url_locality_async
 
 from .failover_policy import is_external_provider
+
+logger = get_logger(__name__)
 
 
 def provider_base_url(provider: Any) -> str | None:
@@ -67,6 +71,30 @@ async def assert_provider_egress_allowed(provider_name: str, base_url: str | Non
             f"Refusing provider {provider_name!r}: it reaches an external API and "
             "AUTOBOT_DISABLE_EXTERNAL_APIS is on."
         )
+
+
+async def assert_provider_call_allowed(provider: Any) -> None:
+    """:func:`assert_provider_egress_allowed` for a call *provider* is about to make, whatever the call is."""
+    if external_apis_disabled():
+        await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
+
+
+def guard_health_check(check: Callable[..., Awaitable[bool]]) -> Callable[..., Awaitable[bool]]:
+    """Wrap a provider's ``is_available``: a provider the switch refuses is not available, and is not asked."""
+    if getattr(check, "_egress_guarded", False):
+        return check
+
+    @functools.wraps(check)
+    async def guarded(self: Any) -> bool:
+        try:
+            await assert_provider_call_allowed(self)
+        except EgressBlockedError as exc:
+            logger.info("Health check skipped: %s", exc)
+            return False
+        return await check(self)
+
+    guarded._egress_guarded = True  # type: ignore[attr-defined]
+    return guarded
 
 
 def guard_stream(stream: Callable[..., AsyncIterator[str]]) -> Callable[..., AsyncIterator[str]]:

@@ -45,6 +45,7 @@ from services.provider_key_vault import resolve_provider_key
 from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
+from ..provider_egress import assert_provider_call_allowed
 from .message_formatting import openai_function_tool_schemas
 from .rotating_client import acquire_client, release_client, retire_client
 
@@ -241,6 +242,7 @@ class MistralProvider(BaseProvider):
         """Return available Mistral models, falling back to the static list."""
         client = None
         try:
+            await assert_provider_call_allowed(self)
             client = acquire_client(self, self._ensure_client())
             model_list = await client.models.list()
             return [m.id for m in model_list.data]

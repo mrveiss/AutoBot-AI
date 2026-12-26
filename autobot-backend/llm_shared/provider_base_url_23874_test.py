@@ -211,3 +211,43 @@ async def test_no_system_or_sign_in_token_goes_to_a_callers_huggingface_base_url
     await provider._chat_completion_impl(_request())
 
     assert "Authorization" not in posted[-1][1]
+
+
+def _refuse_the_network(monkeypatch) -> list:
+    """Every way a provider reaches its host from a health check or a model listing; returns the attempts."""
+    attempts: list = []
+
+    def reach(*args, **_kwargs):
+        attempts.append(args)
+        raise RuntimeError("reached for the network")
+
+    for stem in ("huggingface", "ollama_provider"):
+        monkeypatch.setattr(_provider_module(stem), "get_http_client", reach)
+    monkeypatch.setattr(_provider_module("bedrock"), "build_boto3_client", reach)
+    return attempts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(set(_MODULES) - {"OpenAICompatibleProvider", "VLLMBaseProvider"}))
+async def test_a_refused_provider_is_not_contacted_by_its_health_check_or_model_listing(switch_on, monkeypatch, name):
+    attempts = _refuse_the_network(monkeypatch)
+    provider = _provider_class(name)(settings={"base_url": "http://public.example.test", "api_key": "k", "model": "m"})
+    # The SDK-backed ones reach their host through this client; the others have none.
+    monkeypatch.setattr(provider, "_ensure_client", lambda: attempts.append(name), raising=False)
+    monkeypatch.setattr(provider, "_ensure_runtime_client", lambda *_a: attempts.append(name), raising=False)
+
+    assert await provider.is_available() is False
+    assert isinstance(await provider.list_models(), list)
+    assert attempts == []
+
+
+@pytest.mark.asyncio
+async def test_a_provider_on_an_internal_address_is_still_checked_with_the_switch_on(switch_on, monkeypatch):
+    checked: list = []
+    provider = _provider_class("MistralProvider")(settings={"base_url": _INTERNAL, "api_key": "k"})
+    client = MagicMock()
+    client.models.list = AsyncMock(side_effect=lambda: checked.append("asked"))
+    monkeypatch.setattr(provider, "_ensure_client", lambda: client)
+
+    assert await provider.is_available() is True
+    assert checked == ["asked"]
