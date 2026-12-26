@@ -445,7 +445,7 @@ async def test_a_recording_deleted_while_its_link_is_fetched_leaves_no_file(stor
     monkeypatch.setattr(handover_run, "_move_into_store", installing)
     recording = await store.db.get_recording(recording_id)
     with patch("knowledge.connectors.audio_connector.download_source", download):
-        with pytest.raises((KeyError, FileNotFoundError)):
+        with pytest.raises(handover_run.RecordingDeleted):
             await handover_run.fetch_source(store.db, recording)
     assert list(store.uploads.iterdir()) == []
 

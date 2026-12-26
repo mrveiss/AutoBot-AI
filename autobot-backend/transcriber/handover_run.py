@@ -47,6 +47,10 @@ KB_SIMILAR_REASON = (
 )
 
 
+class RecordingDeleted(FileNotFoundError):
+    """The recording was deleted while its file was fetched: there is nothing left to transcribe."""
+
+
 class SimilarTextKept(RuntimeError):
     """The knowledge base answered "duplicate" with an entry whose text is not this one."""
 
@@ -287,11 +291,12 @@ async def _install(db: Database, recording_id: int, fetched: str, dest: Path, fi
     named = False
     try:
         await write_file(lambda: _move_into_store(fetched, dest))
-        await db.update_recording_fields(recording_id, filepath=str(dest), **fields)
+        with contextlib.suppress(KeyError):  # the row is gone: settled and said below
+            await db.update_recording_fields(recording_id, filepath=str(dest), **fields)
     finally:
         named = await asyncio.shield(_settle(db, recording_id, dest))
     if not named:
-        raise FileNotFoundError("The recording was deleted while its file was fetched")
+        raise RecordingDeleted("The recording was deleted while its file was fetched")
 
 
 async def _settle(db: Database, recording_id: int, dest: Path) -> bool:
@@ -340,6 +345,7 @@ async def _add_to_kb(db: Database, recording: dict, note: dict, principal: dict 
     from knowledge.kb_ingest_result import ingest_in_kb
 
     entry = note["kb"]
+    by = principal or await _principal_for_run(recording, note)
     source = note.get("url") or recording["filename"]
     metadata = {
         "title": entry["title"] or recording["filename"],
@@ -348,9 +354,12 @@ async def _add_to_kb(db: Database, recording: dict, note: dict, principal: dict 
         "tags": entry["tags"],
         "type": "audio_transcript",
         "audio_source": source,
+        # Named here because an admin's write is stored as given: without an owner nobody could read it back.
+        "owner_id": by["user_id"],
     }
+    if by["org_id"]:
+        metadata["organization_id"] = by["org_id"]
     kb = await get_knowledge_base()
-    by = principal or await _principal_for_run(recording, note)
     # The title, category and tags are a caller's: written and read back with that caller's rights (#19517, #16654).
     with caller_write_scope(by["user_id"], by["org_id"], by["role"]):
         result = await ingest_in_kb(kb, text, metadata)
@@ -380,15 +389,19 @@ async def _require_this_text(kb, result: dict, text: str, principal: dict) -> No
 
 
 async def _readable_content(kb, fact_id: str, principal: dict) -> str | None:
-    """The text of *fact_id* when *principal* may read it; None when not, or when there is none."""
-    from knowledge.search_filters import can_read_fact, object_metadata
+    """The text of *fact_id* when *principal* may read it; None when not, or when there is none.
+
+    An admin gets no bypass (#16654): this is no read API, and only what the person can see themselves counts.
+    """
+    from knowledge.search_filters import extract_user_context_from_request, object_metadata
 
     fact = await asyncio.to_thread(kb.get_fact, fact_id)
     manager = getattr(kb, "ownership_manager", None)
     if not fact or manager is None:
         return None
     metadata = object_metadata(fact_id, fact.get("metadata"))
-    if not await can_read_fact(manager, fact_id, metadata, principal):
+    user_id, org_id, groups = extract_user_context_from_request(principal)
+    if not await manager.check_access(fact_id, user_id, metadata, user_org_id=org_id, user_group_ids=groups):
         return None
     return fact["content"]
 

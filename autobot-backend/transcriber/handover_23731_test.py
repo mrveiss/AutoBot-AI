@@ -505,15 +505,20 @@ async def test_a_fact_the_owner_may_not_read_is_neither_counted_nor_named(store,
 
 
 @pytest.mark.asyncio
-async def test_an_admins_hand_over_reads_an_ownerless_fact_it_stored(store, long, account_role):
+@pytest.mark.parametrize(("owner", "reads"), [({"owner_id": "u1"}, True), ({"owner_id": "u2"}, False), ({}, False)])
+async def test_an_admins_hand_over_reads_back_only_what_is_theirs(store, long, account_role, owner, reads):
+    """An admin has no bypass here (#16654), so the entry they store names them as its owner."""
     db, request = store
     account_role.return_value = "admin"
     with patch(_TASK):
         recording_id = await handover.queue_if_long(request, {**_USER, "role": "admin"}, _WAV, "talk.wav", _KB)
     await _finished(db, recording_id)
     ingest = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
-    assert await _deliver(db, recording_id, _kb_holding("said"), ingest) is True
-    assert await db.get_latest_kb_push(recording_id)
+    assert await _deliver(db, recording_id, _kb_holding("said", **owner), ingest) is True
+    assert ingest.await_args.args[2]["owner_id"] == "u1"
+    assert bool(await db.get_latest_kb_push(recording_id)) is reads
+    reason = (await db.get_recording(recording_id))["failure_reason"]
+    assert reason == (None if reads else handover_run.KB_FAILURE_REASON)
 
 
 @pytest.mark.asyncio
