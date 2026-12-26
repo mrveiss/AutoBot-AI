@@ -136,3 +136,26 @@ async def test_a_context_belongs_to_the_signed_in_user_whatever_the_body_says():
 
     compiled = manager._build_chat_kb_metadata({}, "c1", manager.chat_contexts["c1"])
     assert compiled["owner_id"] == "alice"
+
+
+@pytest.mark.asyncio
+async def test_an_admins_repeat_of_their_own_add_stores_one_fact(kb) -> None:
+    first = await _store(kb, "root", role="admin")
+    again = await _store(kb, "root", role="admin")
+    bob = await _store(kb, "bob")
+
+    assert again["status"] == "duplicate" and again["fact_id"] == first["fact_id"]
+    assert bob["status"] == "success" and bob["fact_id"] != first["fact_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_compile_for_one_owner_stores_one_fact(kb) -> None:
+    """#18122: the owner and visibility a chat compile writes; a different reach is not answered."""
+    mine = {"owner_id": "alice", "visibility": "private"}
+    first = await _store(kb, None, mine)
+
+    again = await _store(kb, None, mine)
+    other = await _store(kb, None, {"owner_id": "carol", "visibility": "private"})
+
+    assert again["status"] == "duplicate" and again["fact_id"] == first["fact_id"]
+    assert other["status"] == "success" and other["fact_id"] != first["fact_id"]
