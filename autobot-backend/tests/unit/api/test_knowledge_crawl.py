@@ -277,7 +277,7 @@ async def test_crawl_endpoint_ingest_true_sets_indexed() -> None:
     admin = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
     with (
         patch("api.knowledge_crawl.WebCrawlerConnector") as MockConnector,
-        patch("api.knowledge_crawl.check_admin_permission", AsyncMock(return_value=True)),
+        patch("api.knowledge_crawl.check_knowledge_write_permission", AsyncMock()),
     ):
         instance = MockConnector.return_value
         instance.crawl = AsyncMock(side_effect=crawl)

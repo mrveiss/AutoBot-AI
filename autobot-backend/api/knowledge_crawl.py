@@ -43,7 +43,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.knowledge_web_profile import require_profile_or_501
 from api.schemas_knowledge_web import CrawlRequest, CrawlResponse
-from auth_middleware import check_admin_permission, get_current_user
+from auth_middleware import get_current_user
+from auth_rbac import check_knowledge_write_permission
 from autobot_shared.logging_manager import get_logger
 from knowledge.connectors.claim import new_tally
 from knowledge.connectors.models import ConnectorConfig
@@ -112,8 +113,8 @@ async def crawl_url_endpoint(
     round-trip per URL keeps link extraction and content extraction in sync).
     The field is accepted on the wire for forward-compatibility.
     """
-    if request.ingest:  # #18122: storing needs what the add routes need; crawling alone stays open (#16375)
-        await check_admin_permission(http_request)
+    if request.ingest:  # #18122: storing needs knowledge.write; crawling alone stays open (#16375)
+        await check_knowledge_write_permission(http_request, current_user)
     RenderMode(request.render)  # validate enum; surfaced in future connector update
     profile = require_profile_or_501(request.profile)
 
