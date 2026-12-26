@@ -38,7 +38,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
-from services.llm_default_route import ollama_turn_model
+from services.llm_default_route import SwitchRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
 
@@ -361,12 +361,25 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     return stream_turn(session_id, body, unfinished)
 
 
+async def _stored_refusal(manager, session_id: str, refusal: SwitchRefused) -> WorkflowMessage:
+    """The refusal as the turn's error message, stored as the graph path stores it (#23730)."""
+    message = WorkflowMessage(type="error", content=str(refusal), metadata={"error": True})
+    try:
+        await manager._persist_workflow_messages(session_id, [message], [], selected_model="")
+    except Exception as exc:  # noqa: BLE001 - the user is still told
+        logger.error("Failed to persist a refused turn for session %s: %s", session_id, exc, exc_info=True)
+    return message
+
+
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:
     """The pre-LangGraph fallback as a turn, so it is as cancellable and bounded as the graph path."""
 
     async def body(queue: BoundedEventQueue) -> None:
-        async with aclosing(manager._process_message_stream_legacy(session_id, message, context)) as stream:
-            async for msg in stream:
-                await emit_turn_message_async(queue, msg)
+        try:
+            async with aclosing(manager._process_message_stream_legacy(session_id, message, context)) as stream:
+                async for msg in stream:
+                    await emit_turn_message_async(queue, msg)
+        except SwitchRefused as exc:
+            await emit_turn_message_async(queue, await _stored_refusal(manager, session_id, exc))
 
     return stream_turn(session_id, body)

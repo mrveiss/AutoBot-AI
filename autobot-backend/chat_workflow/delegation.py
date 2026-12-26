@@ -161,19 +161,16 @@ async def _run_claude_code_subagent(
     return result.stdout or result.stderr or ""
 
 
-async def _subagent_target(default_model: str) -> Dict[str, str]:
+async def _subagent_target(manager: Any, default_model: str) -> Dict[str, str]:
     """The model a subagent runs on and the ``/api/generate`` URL it posts to, as the chat turn resolves them.
 
     Raises ``SwitchRefused`` while the provider switch points away from Ollama (#23730).
     """
-    from autobot_shared.ollama_urls import ollama_generate_url
-    from chat_workflow.outbound_url import _normalize_outbound_url
-    from dependencies import provide_config_manager
     from services.llm_default_route import ollama_turn_model
 
     model = await ollama_turn_model(default_model, named=False)
-    base = provide_config_manager().get_ollama_endpoint_for_model(model)  # #18357
-    return {"selected_model": model, "ollama_endpoint": _normalize_outbound_url(ollama_generate_url(base))}
+    endpoint = await manager._resolve_ollama_endpoint(model)  # SLM discovery first, as the turn (#18357)
+    return {"selected_model": model, "ollama_endpoint": endpoint}
 
 
 async def _run_internal_subagent(
@@ -194,8 +191,9 @@ async def _run_internal_subagent(
 
     session_id = f"delegate-{agent_type}-d{depth}"
     agent_ctx, work_item_id, approval_categories = build_governed_identity({"agent_id": agent_type}, session_id)
+    manager = get_chat_workflow_manager()
     ctx = LLMIterationContext(
-        **await _subagent_target(config.llm.default_model),
+        **await _subagent_target(manager, config.llm.default_model),
         session_id=session_id,
         terminal_session_id=session_id,
         used_knowledge=False,
@@ -229,7 +227,7 @@ async def _run_internal_subagent(
     # state off the per-call ctx (sessions/history never touched). The lone shared
     # instance var it toggles, ``_current_lightweight_mode``, only tags stream-cost
     # metadata (best-effort; GH#11216 tracks moving it onto ctx for full isolation).
-    async for item in get_chat_workflow_manager()._execute_llm_continuation_loop(ctx):
+    async for item in manager._execute_llm_continuation_loop(ctx):
         # The loop streams WorkflowMessages, then yields a final
         # ``(all_llm_responses, execution_history, error)`` tuple.
         if isinstance(item, tuple) and len(item) == 3:

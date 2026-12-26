@@ -6,7 +6,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -69,23 +69,37 @@ def test_credentials_in_an_endpoint_add_no_trusted_origin(monkeypatch):
     assert "http://evil.example.test:80" not in ollama_egress_origins._config_origins()
 
 
-def test_a_subagent_posts_where_the_chat_turn_would(monkeypatch):
+@pytest.mark.parametrize(
+    ("discovered", "routed", "dialled"),
+    [
+        pytest.param(None, _SSOT, _SSOT, id="config"),
+        pytest.param("http://slm.example.test:11434", _SSOT, "http://slm.example.test:11434", id="slm-first"),
+        # a GPU endpoint without a scheme is dialled by neither: both fall back to the configured default
+        pytest.param(None, "gpu.example.test:11500", _SSOT, id="no-scheme"),
+        pytest.param(None, RuntimeError("config down"), _SSOT, id="config-raises"),
+    ],
+)
+def test_a_subagent_posts_where_the_chat_turn_would(monkeypatch, discovered, routed, dialled):
     seen: list = []
 
     async def loop(ctx):
         seen.append(ctx.ollama_endpoint)
         yield (["done"], [], None)
 
-    asked: list = []
-    manager = SimpleNamespace(get_ollama_endpoint_for_model=lambda model: asked.append(model) or _SSOT)
-    monkeypatch.setattr("dependencies.provide_config_manager", lambda: manager)
+    def route(model):
+        if isinstance(routed, Exception):
+            raise routed
+        return routed
 
-    with patch.object(
-        chat_workflow,
-        "get_chat_workflow_manager",
-        return_value=SimpleNamespace(_execute_llm_continuation_loop=loop),
-    ):
+    config = SimpleNamespace(get_nested=lambda path, default=None: default, get_ollama_endpoint_for_model=route)
+    monkeypatch.setattr(llm_handler, "provide_config_manager", lambda: config)
+    manager = LLMHandlerMixin()
+    manager._discover_ollama_from_slm = AsyncMock(return_value=discovered)
+    manager._execute_llm_continuation_loop = loop
+
+    with patch.object(chat_workflow, "get_chat_workflow_manager", return_value=manager):
         answer = asyncio.run(delegation._run_internal_subagent("task", "research_agent", 0))
+    turn = asyncio.run(manager._resolve_ollama_endpoint(ssot_config.llm.default_model))
 
-    assert (answer, seen) == ("done", [f"{_SSOT}/api/generate"])
-    assert asked == [ssot_config.llm.default_model]
+    assert (answer, seen) == ("done", [f"{dialled}/api/generate"])
+    assert seen == [turn]

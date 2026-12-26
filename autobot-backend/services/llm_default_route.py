@@ -254,7 +254,10 @@ class SwitchRefused(RuntimeError):
 
 
 async def ollama_turn_model(chosen: str, *, named: bool) -> str:
-    """The model of a turn that posts straight to Ollama; *named* says the caller chose *chosen*."""
+    """The model of a turn that posts straight to Ollama; *named* says the caller chose *chosen*.
+
+    A conversation pinned to a provider is not consulted: a workflow turn never used those pins.
+    """
     if _chosen_elsewhere(None, None):
         return chosen
     try:
