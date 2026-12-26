@@ -15,6 +15,7 @@ from typing import Any, Dict
 
 from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_nested
 from config.settings_merge import edited_only
 from services import config_merge
 from services.config_masks import is_placeholder, keep_live_secrets, refuse_masked
@@ -60,6 +61,7 @@ def _leaf_delta(after: Dict[str, Any], before: Dict[str, Any] | None, path: tupl
     *before* and absent from *after*. The writers that record ``system``
     revisions replace their section whole, so an absent key really was deleted.
     With no *before*, everything in *after* counts as changed and nothing as deleted.
+    A value that is *before* as a page showed it (masked) was not changed (#23716).
 
     Intended ("restore the revision's state"): a key in *before* and absent from
     *after* is deleted on rollback even if it was re-added later, and a subtree
@@ -76,7 +78,7 @@ def _leaf_delta(after: Dict[str, Any], before: Dict[str, Any] | None, path: tupl
             deleted += sub_deleted
             if sub:
                 changes[key] = sub
-        elif old is _ABSENT or old != value:
+        elif old is _ABSENT or (old != value and value != redact_nested(old, name=str(key))):
             changes[key] = value
     return changes, deleted
 
@@ -95,7 +97,9 @@ def _merged_live(live: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     from config.loader import deep_merge
 
     changes, deleted = _leaf_delta(snapshot, before)
-    merged = deep_merge(copy.deepcopy(live), keep_live_secrets(changes, live))
+    changes = keep_live_secrets(changes, live)
+    refuse_masked(changes, live)
+    merged = deep_merge(copy.deepcopy(live), changes)
     for path in deleted:
         _delete_path(merged, path)
     return merged

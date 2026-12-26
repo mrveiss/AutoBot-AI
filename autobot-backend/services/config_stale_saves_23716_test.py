@@ -10,15 +10,21 @@ The other worker is a direct write to the file, which this process's caches do n
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from api import settings_config
+from api.settings import router
+from api.user_management.dependencies import get_db_session
 from autobot_shared.secret_redaction import redact_nested
 from config.loader import ENV_VAR_MAPPINGS
 from config.manager import ConfigManager
 from services import config_merge, config_service
-from services.config_masks import MaskedValueError
+from services.config_masks import MaskedValueError, restore_masks
 from services.config_rollback import apply_snapshot
 from services.config_service import ConfigService
 
@@ -72,13 +78,81 @@ def test_a_patch_save_does_not_write_a_cached_key_back(manager, tmp_path):
     _old_key_is_gone_and_new_kept(tmp_path)
 
 
-def test_an_echoed_mask_does_not_restore_the_key_another_worker_replaced(manager, tmp_path):
-    shown = redact_nested(ConfigService.get_full_config())
+def _settings_client(monkeypatch) -> TestClient:
+    """The real settings routes over this worker's ``ConfigService``; only the audit row is faked."""
+
+    async def _no_session():
+        yield MagicMock()
+
+    revisions = MagicMock(return_value=MagicMock(create_revision=AsyncMock()))
+    monkeypatch.setattr(settings_config, "ConfigRevisionService", revisions)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/settings")
+    app.dependency_overrides[get_db_session] = _no_session
+    return TestClient(app)
+
+
+def test_an_echoed_mask_does_not_restore_the_key_another_worker_replaced(manager, tmp_path, monkeypatch):
+    client = _settings_client(monkeypatch)
+    shown = client.get("/api/settings/").json()  # this worker now caches the view with the old key
     _write(tmp_path, _file(_NEW))
 
-    ConfigService.save_full_config({**shown, "ui": {"theme": "new"}})
+    response = client.post("/api/settings/", json={**shown, "ui": {"theme": "new"}})
 
+    assert response.status_code == 200, response.text
     _old_key_is_gone_and_new_kept(tmp_path)
+
+
+def _url(password: str, path: str = "v1") -> str:
+    return f"https://user:{password}@api.example.test/{path}"
+
+
+@pytest.mark.parametrize("entity", ["settings", "backend"])
+def test_an_old_revision_still_rolls_back_after_a_url_changed(manager, tmp_path, entity):
+    old, new = "-".join(["pw", "old"]), "-".join(["pw", "new"])
+    before = {"timeout": 7, "llm": {"endpoint": _url(old)}}
+    after = {**redact_nested(before), "timeout": 9}  # the page sends the URL back masked
+    if entity == "settings":
+        before, after = {"backend": before}, {"backend": after}
+    _write(tmp_path, {"backend": {"timeout": 7, "llm": {"endpoint": _url(new, "v2")}}})  # changed since
+
+    apply_snapshot("system", entity, after, before)
+
+    assert _stored(tmp_path)["backend"]["timeout"] == 9
+    assert _stored(tmp_path)["backend"]["llm"]["endpoint"] == _url(new, "v2")
+
+
+def _hosts(*names: str) -> list:
+    return [{"name": name, "password": "-".join(["pw", name])} for name in names]
+
+
+@pytest.mark.parametrize("kept", [("b", "a", "c"), ("b", "c")], ids=["reordered", "removed"])
+def test_a_list_item_keeps_its_own_hidden_value(kept):
+    live = {"hosts": _hosts("a", "b", "c")}
+    shown = {item["name"]: item for item in redact_nested(live)["hosts"]}
+
+    restored = restore_masks({"hosts": [shown[name] for name in kept]}, live)
+
+    assert restored["hosts"] == _hosts(*kept)
+
+
+def test_a_list_item_with_no_safe_match_is_refused_not_given_a_neighbours_value():
+    live = {"hosts": _hosts("a", "b")}
+    renamed = {**redact_nested(live)["hosts"][0], "name": "z"}
+
+    with pytest.raises(MaskedValueError) as refusal:
+        restore_masks({"hosts": [renamed]}, live)
+
+    assert "hosts.0.password" in str(refusal.value)
+
+
+def test_strings_that_read_alike_are_not_told_apart_by_position():
+    live = {"urls": [_url("one"), _url("two"), "https://spare.example.test"]}
+    shown = redact_nested(live)["urls"]
+
+    assert restore_masks({"urls": list(shown)}, live) == live  # sent back as shown
+    with pytest.raises(MaskedValueError):
+        restore_masks({"urls": [shown[1], shown[2]]}, live)
 
 
 def test_a_mask_with_changed_surroundings_is_refused_by_the_key_name(manager, tmp_path):
