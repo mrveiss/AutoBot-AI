@@ -94,3 +94,14 @@ async def test_reindex_says_it_is_not_available_and_touches_nothing() -> None:
     assert response["success"] is False
     assert response["error"] == "Reindexing is not available through this tool"
     assert client.method_calls == []
+
+
+@pytest.mark.asyncio
+async def test_backup_reports_nothing_done_and_names_the_route_that_does_it() -> None:
+    client = MagicMock()
+
+    response = await _vector_op("backup", client)
+
+    assert response["success"] is False
+    assert "/api/knowledge-maintenance/backup" in response["error"]
+    assert client.method_calls == []

@@ -34,11 +34,12 @@ async def _vector_op_reindex(kb, vectors_client, params: dict) -> dict:
 
 
 async def _vector_op_backup(kb, vectors_client, params: dict) -> dict:
-    """Handle vector backup operation. (Issue #315 - extracted)"""
+    """Handle vector backup operation: nothing is backed up here, and it says where to do it (#13569)."""
     return {
-        "success": True,
+        "success": False,
         "operation": "backup",
-        "message": "Backup operation not yet implemented",
+        "error": "Backup is not available through this tool. An administrator can back up the knowledge "
+        "base facts with POST /api/knowledge-maintenance/backup",
     }
 
 
