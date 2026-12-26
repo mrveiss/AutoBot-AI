@@ -19,6 +19,9 @@ class _Redis:
     def __init__(self) -> None:
         self.saved = 0
 
+    async def get(self, key):
+        return None
+
     async def set(self, key, value, ex=None) -> None:
         self.saved += 1
 

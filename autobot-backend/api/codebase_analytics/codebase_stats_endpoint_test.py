@@ -12,169 +12,35 @@ Tests the following functionality:
 - Thread-safe access to indexing_tasks
 """
 
-from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from autobot_shared.status_enums import Severity
-from autobot_shared.time_utils import now_utc
 
 
-class TestIsTaskStale:
-    """Tests for _is_task_stale function."""
+class TestActiveTask:
+    """``/stats`` shows a job as indexing only when the shared reader says it runs (#18764)."""
 
-    def test_returns_false_when_no_started_at(self):
-        """Task without started_at should not be considered stale."""
-        from api.codebase_analytics.endpoints.stats import _is_task_stale
+    def test_a_running_job_is_shown_with_its_progress(self):
+        from api.codebase_analytics.endpoints.stats import _active_task
 
-        task_info = {"status": "running"}
-        assert _is_task_stale(task_info) is False
+        job = {"has_active_job": True, "status": "running", "task_id": "t", "progress": {"current": 50}}
+        assert _active_task(job)["progress"] == {"current": 50}
 
-    def test_returns_false_for_recent_task(self):
-        """Task started recently should not be stale."""
-        from api.codebase_analytics.endpoints.stats import _is_task_stale
+    @pytest.mark.parametrize(
+        "job",
+        [
+            {"has_active_job": False, "status": "idle"},
+            {"has_active_job": True, "status": "queued"},
+            {"has_active_job": True, "status": "failed"},
+            {"has_active_job": False, "status": "running"},
+        ],
+    )
+    def test_anything_else_is_not_indexing(self, job):
+        from api.codebase_analytics.endpoints.stats import _active_task
 
-        task_info = {
-            "status": "running",
-            "started_at": now_utc().isoformat(),
-        }
-        assert _is_task_stale(task_info) is False
-
-    def test_returns_true_for_old_task(self):
-        """Task started more than 1 hour ago should be stale."""
-        from api.codebase_analytics.endpoints.stats import (
-            _STALE_TASK_TIMEOUT_SECONDS,
-            _is_task_stale,
-        )
-
-        old_time = now_utc() - timedelta(seconds=_STALE_TASK_TIMEOUT_SECONDS + 60)
-        task_info = {
-            "status": "running",
-            "started_at": old_time.isoformat(),
-        }
-        assert _is_task_stale(task_info) is True
-
-    def test_handles_invalid_timestamp_gracefully(self):
-        """Invalid timestamp should not crash, returns False."""
-        from api.codebase_analytics.endpoints.stats import _is_task_stale
-
-        task_info = {
-            "status": "running",
-            "started_at": "invalid-timestamp",
-        }
-        assert _is_task_stale(task_info) is False
-
-    def test_handles_none_timestamp(self):
-        """None timestamp should return False."""
-        from api.codebase_analytics.endpoints.stats import _is_task_stale
-
-        task_info = {
-            "status": "running",
-            "started_at": None,
-        }
-        assert _is_task_stale(task_info) is False
-
-
-class TestGetActiveIndexingTask:
-    """Tests for _get_active_indexing_task function."""
-
-    def test_returns_none_when_no_tasks(self):
-        """Should return None when no indexing tasks exist."""
-        from api.codebase_analytics.endpoints import stats
-        from api.codebase_analytics.endpoints.stats import _get_active_indexing_task
-
-        with patch.object(stats, "indexing_tasks", {}):
-            result = _get_active_indexing_task(source_id="s1")
-            assert result is None
-
-    def test_returns_none_when_all_tasks_completed(self):
-        """Should return None when all tasks are completed."""
-        from api.codebase_analytics.endpoints import stats
-        from api.codebase_analytics.endpoints.stats import _get_active_indexing_task
-
-        mock_tasks = {
-            "task-1": {"status": "completed"},
-            "task-2": {"status": "failed"},
-        }
-        with patch.object(stats, "indexing_tasks", mock_tasks):
-            result = _get_active_indexing_task(source_id="s1")
-            assert result is None
-
-    def test_returns_running_task(self):
-        """Should return info for a running task."""
-        from api.codebase_analytics.endpoints import stats
-        from api.codebase_analytics.endpoints.stats import _get_active_indexing_task
-
-        mock_tasks = {
-            "task-1": {
-                "status": "running",
-                "source_id": "s1",
-                "progress": {"current": 50, "total": 100},
-                "phases": {"current_phase": "scan"},
-                "stats": {"files_scanned": 50},
-                "started_at": now_utc().isoformat(),
-            }
-        }
-        with patch.object(stats, "indexing_tasks", mock_tasks):
-            result = _get_active_indexing_task(source_id="s1")
-            assert result is not None
-            assert result["task_id"] == "task-1"
-            assert result["progress"]["current"] == 50
-
-    def test_ignores_stale_running_task(self):
-        """Should ignore tasks that have been running too long."""
-        from api.codebase_analytics.endpoints import stats
-        from api.codebase_analytics.endpoints.stats import (
-            _STALE_TASK_TIMEOUT_SECONDS,
-            _get_active_indexing_task,
-        )
-
-        old_time = now_utc() - timedelta(seconds=_STALE_TASK_TIMEOUT_SECONDS + 60)
-        mock_tasks = {
-            "stale-task": {
-                "status": "running",
-                "source_id": "s1",
-                "progress": {"current": 10, "total": 100},
-                "phases": {},
-                "stats": {},
-                "started_at": old_time.isoformat(),
-            }
-        }
-        with patch.object(stats, "indexing_tasks", mock_tasks):
-            result = _get_active_indexing_task(source_id="s1")
-            assert result is None
-
-    def test_returns_fresh_task_ignoring_stale(self):
-        """Should return fresh running task, ignoring stale ones."""
-        from api.codebase_analytics.endpoints import stats
-        from api.codebase_analytics.endpoints.stats import (
-            _STALE_TASK_TIMEOUT_SECONDS,
-            _get_active_indexing_task,
-        )
-
-        old_time = now_utc() - timedelta(seconds=_STALE_TASK_TIMEOUT_SECONDS + 60)
-        fresh_time = now_utc()
-
-        mock_tasks = {
-            "stale-task": {
-                "status": "running",
-                "source_id": "s1",
-                "started_at": old_time.isoformat(),
-            },
-            "fresh-task": {
-                "status": "running",
-                "source_id": "s1",
-                "progress": {"current": 75, "total": 100},
-                "phases": {"current_phase": "store"},
-                "stats": {"files_scanned": 200},
-                "started_at": fresh_time.isoformat(),
-            },
-        }
-        with patch.object(stats, "indexing_tasks", mock_tasks):
-            result = _get_active_indexing_task(source_id="s1")
-            assert result is not None
-            assert result["task_id"] == "fresh-task"
+        assert _active_task(job) is None
 
 
 class TestParseStatsMetadata:

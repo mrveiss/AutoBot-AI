@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 
-from . import progress_tracker
+from . import progress_tracker, run_status
 from .index_dedup import peek_running_task, source_key
 
 if TYPE_CHECKING:
@@ -133,3 +133,24 @@ async def remote_running_body(source_id: str) -> dict | None:
         return None
     task_data = await progress_tracker.load_task_from_redis(task_id) or {}
     return running_body(task_id, {"source_id": source_id, **task_data})
+
+
+async def ended_job(source_id: str, task_id: str | None = None) -> dict | None:
+    """How this source's job ended, ``{task_id, status, error}``, from the task record the status route reads (#18764).
+
+    Without *task_id* the source's run record names the newest run; that record's own status and reason answer
+    only when the task record has expired. None while the job has not ended or when nothing is recorded.
+    """
+    run: dict = {}
+    if task_id is None:
+        run = (await run_status.run_response_fields(source_id))["run"] or {}
+        task_id = run.get("run_id")
+    if not task_id:
+        return None
+    task = await progress_tracker.load_task_from_redis(task_id) or {}
+    if task.get("source_id") not in (None, source_id):
+        return None
+    status = task.get("status") if task.get("status") in run_status.TERMINAL_STATUSES else run.get("status")
+    if status not in run_status.TERMINAL_STATUSES:
+        return None
+    return {"task_id": task_id, "status": status, "error": task.get("error") or run.get("reason") or None}

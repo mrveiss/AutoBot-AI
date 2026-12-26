@@ -161,12 +161,32 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
         if redis is None:  # an outage the connection manager reports as no client: same path as a refused connection
             raise ConnectionError("Redis client unavailable")
         if state:
-            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-            await redis.set(f"{_TASK_REDIS_PREFIX}{task_id}", json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
+            key = f"{_TASK_REDIS_PREFIX}{task_id}"
+            if not _is_finished(await redis.get(key)):  # #18764: a finished record is final
+                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+                await redis.set(key, json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
             _note_save_recovered(task_id)
     except Exception as e:
         _record_save_failure(task_id, e, state)
+
+
+def _is_finished(saved: str | bytes | None) -> bool:
+    """Whether a saved task record is already terminal; an unreadable one is not, so it can be replaced."""
+    try:
+        return bool(saved) and json.loads(saved).get("status") in TERMINAL_STATUSES
+    except (ValueError, AttributeError) as e:
+        logger.warning("Unreadable task record will be replaced: %s", e)
+        return False
+
+
+async def adopt_saved_task(task_id: str, indexing_tasks: Dict) -> None:
+    """Take the shared record over this process's copy, which stops at the initial state once a worker writes (#18764).
+
+    Ending a job from the stale copy would reset its progress and ``started_at``. No record leaves the copy as is.
+    """
+    if saved := await load_task_from_redis(task_id):
+        indexing_tasks[task_id] = saved
 
 
 def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> None:

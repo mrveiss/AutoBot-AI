@@ -76,16 +76,18 @@ from ..index_target import (
     _queued_body,
     _SyncNeeded,
     _validate_and_get_path,
+    ended_job,
     remote_running_body,
     running_body,
 )
-from ..progress_tracker import _forget_save_failure, _load_queue_from_redis, _remove_queue_key_redis
+from ..progress_tracker import _forget_save_failure, _load_queue_from_redis, _remove_queue_key_redis, adopt_saved_task
 from ..scanner import (
     _active_tasks,
     _index_queue,
     _persist_queue_entry,
     _pop_queue_entry_redis,
     _run_indexing_subprocess,
+    _save_task_to_redis_bound,
     _tasks_lock,
     _tasks_sync_lock,
     indexing_tasks,
@@ -516,16 +518,29 @@ async def get_current_indexing_job(source_id: SourceIdQuery):
     - status: Current job status
     - progress: Current progress details
     """
-    # All accesses to shared state under lock
+    return JSONResponse(await current_job_body(source_id))
+
+
+async def current_job_body(source_id: str) -> dict:
+    """This source's job as ``/index/current`` and ``/stats`` report it; ``last_job`` once it has ended (#18764)."""
+    body = await _current_job_state(source_id)
+    if body.get("status") not in ("running", "queued"):
+        if ended := await ended_job(source_id, body.get("task_id")):
+            return {**body, "last_job": ended}
+    return body
+
+
+async def _current_job_state(source_id: str) -> dict:
+    """The job in this process's slot, else the source's job on another worker or its queued request, else idle."""
     async with _tasks_lock:
         task_id = _current_indexing_task_id
         if task_id is None:
-            return JSONResponse(await _elsewhere_body(source_id) or _idle_job_body())
+            return await _elsewhere_body(source_id) or _idle_job_body()
         existing_task = _active_tasks.get(task_id)
         if existing_task is None or existing_task.done():
-            return JSONResponse(await _finished_job_body(task_id, source_id))
+            return await _finished_job_body(task_id, source_id)
         in_memory = dict(indexing_tasks.get(task_id, {}))
-    return JSONResponse(await _running_job_body(task_id, in_memory, source_id))
+    return await _running_job_body(task_id, in_memory, source_id)
 
 
 def _cancel_active_task(task_id: str, existing_task) -> JSONResponse:
@@ -578,4 +593,7 @@ async def cancel_indexing_job():
             msg = "Indexing job has already completed or was not found"
             return JSONResponse({"success": False, "task_id": task_id, "message": msg})
 
-        return _cancel_active_task(task_id, existing_task)
+        await adopt_saved_task(task_id, indexing_tasks)  # #18764: cancel the worker's record, not the initial one
+        response = _cancel_active_task(task_id, existing_task)
+        await _save_task_to_redis_bound(task_id)
+        return response
