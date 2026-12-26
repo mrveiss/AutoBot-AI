@@ -13,7 +13,7 @@ import socket
 import sys
 from contextlib import asynccontextmanager
 from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import DEFAULT, AsyncMock, MagicMock
 
 import pytest
 
@@ -23,12 +23,13 @@ import services.llm_response_cache_mixin as mixin_mod
 from autobot_shared.content_digest import content_digest
 from autobot_shared.endpoint_identity import endpoint_without_credentials
 from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 from llm_shared.providers.groq import GroqProvider
 from llm_shared.providers.ollama_provider import OllamaProvider
 from llm_shared.providers.openai import OpenAIProvider
 from llm_shared.providers.vllm_base import VLLMBaseProvider
-from llm_shared.run_credentials import llm_principal_scope
+from llm_shared.run_credentials import llm_principal_scope, watch_answering_credential
 from testkit.real_llm_cache import load_real_llm_cache
 from testkit.real_llm_service import load_real_llm_service
 
@@ -43,7 +44,12 @@ _SECRET_URL = "https://alice-token:s3cret-pass@llm.internal/v1?api_key=qwerty-ke
 def _provider(base_url: str, reply: str = "answer", default_model: str = "model-a") -> CustomOpenAIProvider:
     provider = CustomOpenAIProvider(settings={"base_url": base_url, "default_model": default_model, "api_key": "k"})
     response = LLMResponse(content=reply, model=default_model, provider=provider.provider_name)
-    provider.chat_completion = AsyncMock(return_value=response)
+
+    async def look_up_the_sign_in_as_the_send_does(_request):
+        await oauth_mod.resolve_signed_in_token(provider.provider_name)
+        return DEFAULT  # the mock then answers with its return_value
+
+    provider.chat_completion = AsyncMock(return_value=response, side_effect=look_up_the_sign_in_as_the_send_does)
     return provider
 
 
@@ -299,3 +305,59 @@ async def test_no_sign_in_is_looked_up_for_a_call_the_external_api_switch_refuse
         source = await _provider("http://gateway.example.test/v1").credential_source()
 
     assert (walk.await_count, source) == ((1, "") if walked else (0, None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signed_in,found_by_the_send",
+    [({"org-a"}, None), (set(), "org-a")],
+    ids=["sign_in_lapses", "sign_in_appears"],
+)
+async def test_a_reply_made_on_another_credential_than_the_lookup_found_is_not_stored(
+    service, monkeypatch, signed_in, found_by_the_send
+):
+    """The credential changes only while the request is sent; a check before and after would see none of it."""
+    _system_sign_ins(monkeypatch, signed_in)
+    provider = _provider("http://one.internal/v1")
+    send = provider.chat_completion
+    found = (oauth_mod.org_vault_subject(found_by_the_send), "t") if found_by_the_send else None
+
+    async def on_the_other_credential(request):
+        with monkeypatch.context() as during_the_send:
+            during_the_send.setattr(oauth_mod, "first_usable_sign_in", AsyncMock(return_value=found))
+            return await send(request)
+
+    provider.chat_completion = on_the_other_credential
+    await _ask_as(service, provider, "u1", "org-a")
+
+    send.assert_awaited_once()
+    assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_does_not_say_which_credential_it_used_stores_nothing_where_sign_in_is_possible(
+    service, monkeypatch
+):
+    _system_sign_ins(monkeypatch, set())
+    provider = _provider("http://one.internal/v1")
+    provider.chat_completion.side_effect = None
+
+    await _ask_as(service, provider, "u1", "org-a")
+
+    provider.chat_completion.assert_awaited_once()
+    assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_class", [CustomOpenAIProvider, AnthropicProvider])
+@pytest.mark.parametrize("org,source", [("org-a", oauth_mod.org_vault_subject("org-a")), ("org-b", "")])
+async def test_the_client_a_send_picks_is_on_the_credential_it_notes(monkeypatch, provider_class, org, source):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    provider = provider_class(settings={"base_url": "http://one.internal/v1", "api_key": "k"})
+    sent = watch_answering_credential()
+
+    with llm_principal_scope("u1", org):
+        client = await provider._request_client()
+
+    assert sent.source == source
+    assert ("token-of-" in repr((client.api_key, getattr(client, "auth_token", None)))) == bool(source)

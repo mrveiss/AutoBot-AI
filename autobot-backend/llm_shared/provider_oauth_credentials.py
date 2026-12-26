@@ -56,7 +56,7 @@ from .provider_token_refresh import (
     mark_unusable,
     single_flight_refresh,
 )
-from .run_credentials import get_llm_principal
+from .run_credentials import get_llm_principal, note_answering_credential
 
 logger = get_logger(__name__)
 
@@ -219,9 +219,13 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
 
 
 async def first_usable_token(session: Any, provider_name: str, user_id: str, org_id: str) -> str | None:
-    """The token :func:`first_usable_sign_in` finds, or None."""
+    """The token :func:`first_usable_sign_in` finds, or None. It is the one the send uses, so its subject is noted."""
     found = await first_usable_sign_in(session, provider_name, user_id, org_id)
-    return found[1] if found else None
+    if found is None:
+        return None
+    subject, token = found
+    note_answering_credential(subject)
+    return token
 
 
 async def first_usable_sign_in(session: Any, provider_name: str, user_id: str, org_id: str) -> tuple[str, str] | None:
@@ -269,7 +273,11 @@ async def sign_in_source(provider_name: str, address: Callable[[], str | None]) 
 
 
 async def resolve_signed_in_token(provider_name: str) -> str | None:
-    """The signed-in token for this call, or None to use the API key (see module docstring)."""
+    """The signed-in token for this call, or None to use the API key (see module docstring).
+
+    Which of the two it is, is noted for whoever wants to share the reply (#23876).
+    """
+    note_answering_credential("")  # the API key, until a sign-in is found
     if not sign_in_configured(provider_name):
         return None
     from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
@@ -280,6 +288,7 @@ async def resolve_signed_in_token(provider_name: str) -> str | None:
             return await first_usable_token(session, provider_name, user_id, org_id)
     except Exception as exc:  # store unreachable: the API key path still works, so say so and use it
         logger.warning("%s sign-in token lookup failed (%s); using the API key", provider_name, type(exc).__name__)
+        note_answering_credential("")
         return None
 
 

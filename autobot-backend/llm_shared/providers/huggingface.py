@@ -32,6 +32,7 @@ from services.provider_key_vault import resolve_provider_key
 from services.vault_bound_key import SCOPED_CREDENTIALS_KEY, resolve_llm_api_key
 
 from ..base_provider import BaseProvider
+from ..run_credentials import note_answering_credential
 
 logger = get_logger(__name__)
 
@@ -69,6 +70,7 @@ class HuggingFaceProvider(BaseProvider):
     async def _signed_in_token(self) -> str | None:
         """No sign-in token goes to a caller ``base_url``: a sign-in is for the public service (#23874)."""
         if self._get_setting("base_url"):
+            note_answering_credential("")
             return None
         return await super()._signed_in_token()
 
