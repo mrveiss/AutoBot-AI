@@ -4,16 +4,18 @@
 # Author: mrveiss
 """#16625: Redis replication edits the config file that provisioning writes and the server loads.
 
-The path's one spelling is held by ``repo_tests/redis_config_path_is_canonical_17434_test.py``. This
-holds the chain: the redis role writes the file, its drop-in starts the server with it, and every
-edit the replication role makes goes to it.
+The redis role writes the file, its drop-in starts the server with it, and every edit the replication
+role makes goes to it. No other ``/etc/redis*.conf`` is named in the SLM's playbooks or services.
+``playbooks/deploy-database.yml`` builds another path from ``redis_config_dir``; it cannot run (#17441).
 """
 
+import re
 from pathlib import Path
 
 import yaml
 
-_ROLES = Path(__file__).resolve().parents[1] / "ansible" / "roles"
+_SLM = Path(__file__).resolve().parents[1]
+_ROLES = _SLM / "ansible" / "roles"
 _VARIABLE = "{{ redis_config_file }}"
 
 
@@ -49,3 +51,18 @@ def test_every_replication_edit_goes_to_that_file():
     assert {args["path"] for args in edits} == {_VARIABLE}
     homes = {_yaml(f"{role}/defaults/main.yml")["redis_config_file"] for role in ("redis", "redis-replication")}
     assert len(homes) == 1, homes
+
+
+def test_the_slm_names_no_other_redis_config_file():
+    written = _yaml("redis/defaults/main.yml")["redis_config_file"]
+    named: dict[str, set[str]] = {}
+    for folder, suffixes in (("ansible", {".yml", ".j2"}), ("services", {".py"}), ("api", {".py"})):
+        for path in (_SLM / folder).rglob("*"):
+            if path.suffix not in suffixes or path.name.endswith("_test.py") or not path.is_file():
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()
+            code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+            for spelling in re.findall(r"/etc/redis[\w./-]*\.conf\b", code):
+                named.setdefault(spelling, set()).add(path.relative_to(_SLM).as_posix())
+    assert "ansible/enable-tls.yml" in named.get(written, set()), "the search reaches the TLS playbook"
+    assert set(named) == {written}, named

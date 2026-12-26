@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 _ANSIBLE_DIR = _BACKEND_ROOT / "ansible"
@@ -74,15 +75,34 @@ def test_no_entry_sets_the_redis_port():
     assert [p.id for p in _CATALOG if "redis_port" in p.variables] == []
 
 
-#: How a playbook or a role's file names another file, and a role.
+#: How a playbook or a role's file names another file.
 _FILE_REFERENCE = re.compile(
     r"(?:import_playbook|include_tasks|import_tasks|include_vars|src|template)\s*:\s*[\"']?([^\"'\s]+\.(?:ya?ml|j2))"
 )
-_ROLE_REFERENCE = re.compile(r"^\s*-?\s*(?:role:|name:)?\s*[\"']?([\w-]+)[\"']?\s*$", re.MULTILINE)
+_ROLE_MODULES = {"include_role", "import_role", "ansible.builtin.include_role", "ansible.builtin.import_role"}
+
+
+def _role_name(entry) -> str:
+    return str(entry.get("role") or entry.get("name") or "") if isinstance(entry, dict) else str(entry)
+
+
+def _roles_run(node) -> set[str]:
+    """The roles that parsed YAML runs: a play's ``roles``, a role's ``dependencies`` and role includes."""
+    if isinstance(node, list):
+        return set().union(*map(_roles_run, node))
+    if not isinstance(node, dict):
+        return set()
+    names = _roles_run(list(node.values()))
+    for key, value in node.items():
+        if key in ("roles", "dependencies") and isinstance(value, list):
+            names |= {_role_name(entry) for entry in value}
+        elif key in _ROLE_MODULES:
+            names.add(_role_name(value))
+    return names
 
 
 def _files_of(playbook_file: str) -> dict[Path, str]:
-    """The playbook, the playbooks and task files it includes, and every file of the roles they name."""
+    """The playbook, the playbooks and task files it includes, and every file of the roles they run."""
     found: dict[Path, str] = {}
     pending = [(_ANSIBLE_DIR / playbook_file).resolve()]
     while pending:
@@ -93,15 +113,16 @@ def _files_of(playbook_file: str) -> dict[Path, str]:
         for name in _FILE_REFERENCE.findall(text):
             pending += [(base / name).resolve() for base in (path.parent, _ANSIBLE_DIR, _ANSIBLE_DIR / "templates")]
         if path.suffix in (".yml", ".yaml"):
-            roles = [_ANSIBLE_DIR / "roles" / name for name in set(_ROLE_REFERENCE.findall(text))]
+            roles = [_ANSIBLE_DIR / "roles" / name for name in _roles_run(list(yaml.safe_load_all(text))) if name]
             pending += [file.resolve() for role in roles if role.is_dir() for file in role.rglob("*") if file.is_file()]
     return found
 
 
 def _is_read(variable: str, texts) -> bool:
-    """Whether a line that is no comment mentions *variable* other than to set it."""
-    mention = re.compile(rf"\b{re.escape(variable)}\b(?!\s*:)|:.*\b{re.escape(variable)}\b")
-    lines = (line for text in texts for line in text.splitlines() if not line.lstrip().startswith("#"))
+    """Whether a line mentions *variable* other than to set it, to register it, in a name or in a comment."""
+    mention = re.compile(rf"\b{re.escape(variable)}\b(?!\s*:)")
+    no_reader = re.compile(r"\s*(?:#|(?:- )?(?:name|register)\s*:)")
+    lines = (line.split(" #")[0] for text in texts for line in text.splitlines() if not no_reader.match(line))
     return any(mention.search(line) for line in lines)
 
 
@@ -120,8 +141,15 @@ def test_the_redis_memory_limit_has_one_name_and_no_catalog_default():
     assert [p.id for p in _CATALOG if {"redis_memory_limit", "redis_maxmemory"} & set(p.variables)] == []
 
 
+def test_a_role_that_is_only_mentioned_is_not_run():
+    plays = yaml.safe_load(
+        "- hosts: [redis]\n  roles: [common, {role: monitoring}]\n  tasks:\n  - include_role: {name: npu}"
+    )
+    assert _roles_run(plays) == {"common", "monitoring", "npu"}
+
+
 def test_setting_a_variable_is_not_reading_it():
-    assert not _is_read("limit", ["limit: 4gb\n# {{ limit }}\n"])
+    assert not _is_read("limit", ["limit: 4gb  # not {{ limit }}\n# {{ limit }}\n- name: limit\n  register: limit\n"])
     assert _is_read("limit", ["maxmemory {{ limit }}\n"]) and _is_read("limit", ["when: limit == 1\n"])
 
 
