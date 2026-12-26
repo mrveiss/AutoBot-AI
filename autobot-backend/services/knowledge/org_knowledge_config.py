@@ -137,9 +137,7 @@ class OrgKnowledgeConfigService(AsyncRedisClientMixin):
         from autobot_shared.ssot_config import get_config as get_ssot_config
 
         ssot = get_ssot_config()
-        default_provider = getattr(ssot.llm, "llamaindex_embedding_provider", None) or getattr(
-            ssot.llm, "provider", "ollama"
-        )
+        default_provider = ssot.llm.llamaindex_embedding_provider or ssot.llm.provider
         default_llm_model = getattr(ssot.llm, "default_model", None) or getattr(ssot.llm, "llamaindex_llm_model", "")
         from autobot_shared.embedding_model import active_embedding_model
 

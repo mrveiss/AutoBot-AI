@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.ollama_urls import ollama_base_url
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import RetryConfig
 from config.registry import ConfigRegistry
 from constants.network_constants import NetworkConstants
 from constants.path_constants import PATH
@@ -57,7 +58,7 @@ _STATIC_HOSTS = {
 # change take effect within the ConfigRegistry TTL instead of being frozen for
 # the lifetime of the process.
 _DYNAMIC_HOST_RESOLVERS = {
-    "ollama": lambda: ConfigRegistry.get("vm.ollama", "127.0.0.1"),
+    "ollama": lambda: ConfigRegistry.get("vm.ollama", ssot_config.vm.ollama),
 }
 
 _PORT_SERVICE_ATTRS = {
@@ -210,7 +211,7 @@ class ServiceConfigMixin:
             "server_port": ssot_config.port.backend,
             "api_endpoint": (f"http://localhost:{ssot_config.port.backend}"),
             "timeout": 60,
-            "max_retries": 3,
+            "max_retries": RetryConfig.DEFAULT_RETRIES,
             "streaming": False,
             "cors_origins": self.get_cors_origins(),
             "allowed_hosts": ["*"],
