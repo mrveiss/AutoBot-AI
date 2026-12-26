@@ -18,6 +18,7 @@ from services import llm_default_route, llm_provider_switch
 from services.llm_default_route import SwitchRefused, ollama_turn_model, user_error_text
 from services.llm_provider_switch import SWITCH_KEY, SWITCH_UNREADABLE
 from testkit.provider_switch_fakes import redis, store
+from testkit.stored_chat_fakes import history_over, request_for, stored_message
 
 _GENERIC = "I encountered an error processing your message. Please try again."
 
@@ -125,14 +126,13 @@ def test_the_summarize_route_is_tied_to_ollama(monkeypatch):
         summary = SimpleNamespace(text="s", total_tokens=1)
         return SimpleNamespace(summarize_with_usage=AsyncMock(return_value=summary))
 
-    history = SimpleNamespace(get_messages=AsyncMock(return_value=[{"message_id": "m1", "content": "hi"}]))
+    history = history_over(stored_message("m1", "hi"))
     monkeypatch.setattr(context_overflow, "ConversationSummarizer", summarizer)
     monkeypatch.setattr(chat, "validate_chat_ownership", AsyncMock())
-    monkeypatch.setattr(chat, "get_chat_history_manager", lambda: history)
     monkeypatch.setattr(chat, "provide_config_manager", lambda: SimpleNamespace(get_selected_model=lambda: "m"))
     body = SimpleNamespace(session_id="s", message_ids=["m1"], target_length=None)
 
-    asyncio.run(chat.summarize_conversation(body, MagicMock(), current_user={}))
+    asyncio.run(chat.summarize_conversation(body, request_for(history), current_user={}))
 
     assert [gateway._provider_name for gateway in seen] == [llm_default_route.OLLAMA_ONLY]
 

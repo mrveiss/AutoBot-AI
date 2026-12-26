@@ -2501,12 +2501,12 @@ async def summarize_conversation(
     # Validate session ownership
     await validate_chat_ownership(body.session_id, request)
 
-    # Get chat history manager and retrieve messages
-    chat_history = get_chat_history_manager()
-    all_messages = await chat_history.get_messages(body.session_id)
+    # limit=0 reads every message: the default limit drops the oldest, which are the ones asked for (#23911).
+    all_messages = await get_chat_history_manager(request).get_session_messages(body.session_id, limit=0)
 
-    # Filter to requested message IDs
-    messages_to_summarize = [msg for msg in all_messages if msg.get("message_id") in body.message_ids]
+    # A stored message's identifier is ``id``; one saved by the client may also be asked for by its ``message_id``.
+    wanted = set(body.message_ids)
+    messages_to_summarize = [msg for msg in all_messages if wanted & {msg.get("id"), msg.get("message_id")}]
 
     if not messages_to_summarize:
         raise HTTPException(status_code=404, detail="No messages found with the provided IDs")

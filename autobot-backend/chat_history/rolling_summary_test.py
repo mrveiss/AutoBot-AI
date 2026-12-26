@@ -17,6 +17,7 @@ from chat_history.summarization_prompt import SummaryResult, build_prompt
 from chat_history.turn_projection import project_indexed_pairs
 from chat_workflow.conversation import ConversationHandlerMixin
 from chat_workflow.llm_handler import LLMHandlerMixin
+from testkit.stored_chat_fakes import history_over, request_for, stored_message
 
 CONSTRAINT = "CONSTRAINT: never use sudo on the build host"
 LATE = "CONSTRAINT: deploys only on Tuesdays"
@@ -375,19 +376,17 @@ async def test_summarize_endpoint_uses_the_shared_summariser():
     from api import chat as chat_api
 
     sentinel = AsyncMock(return_value=SummaryResult("ENDPOINT-SUMMARY", 321))
-    history = MagicMock()
-    history.get_messages = AsyncMock(return_value=[{"message_id": "a", "role": "user", "content": "hi"}])
+    history = history_over(stored_message("a", "hi"))
     body = SimpleNamespace(session_id="s", message_ids=["a"], target_length=77)
     cfg = MagicMock()
     cfg.get_selected_model.return_value = "local-model"
     with (
         patch.object(ConversationSummarizer, "summarize_with_usage", sentinel),
         patch.object(chat_api, "validate_chat_ownership", AsyncMock()),
-        patch.object(chat_api, "get_chat_history_manager", return_value=history),
         patch.object(chat_api, "provide_config_manager", return_value=cfg),
     ):
         fn = getattr(chat_api.summarize_conversation, "__wrapped__", chat_api.summarize_conversation)
-        resp = await fn(body, MagicMock(), {"user_id": "u"})
+        resp = await fn(body, request_for(history), {"user_id": "u"})
     assert resp.data["summary"] == "ENDPOINT-SUMMARY"
     assert sentinel.await_args.args[1] == "local-model" and sentinel.await_args.kwargs["max_tokens"] == 77
     assert resp.data["summary_token_count"] == 321  # the provider usage, not an estimate
@@ -397,19 +396,17 @@ async def _post_summarize(gateway, model="llama3.2:3b"):
     """Drive the /chat/summarize handler with only the LLM gateway (the provider seam) mocked (#19290)."""
     from api import chat as chat_api
 
-    history = MagicMock()
-    history.get_messages = AsyncMock(return_value=[{"message_id": "a", "role": "user", "content": "hi"}])
+    history = history_over(stored_message("a", "hi"))
     body = SimpleNamespace(session_id="s", message_ids=["a"], target_length=None)
     cfg = MagicMock()
     cfg.get_selected_model.return_value = model
     with (
         patch("services.llm_service.get_llm_service", return_value=gateway),
         patch.object(chat_api, "validate_chat_ownership", AsyncMock()),
-        patch.object(chat_api, "get_chat_history_manager", return_value=history),
         patch.object(chat_api, "provide_config_manager", return_value=cfg),
     ):
         fn = getattr(chat_api.summarize_conversation, "__wrapped__", chat_api.summarize_conversation)
-        return await fn(body, MagicMock(), {"user_id": "u"})
+        return await fn(body, request_for(history), {"user_id": "u"})
 
 
 @pytest.mark.asyncio
