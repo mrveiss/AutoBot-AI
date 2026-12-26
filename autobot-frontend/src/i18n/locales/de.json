@@ -4835,7 +4835,7 @@
       "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
     },
     "boards": {
-      "count": "{count} Boards",
+      "count": "{count} Board | {count} Boards",
       "loading": "Boards werden geladen…",
       "empty": "Noch keine Boards",
       "created": "Erstellt am {date}",
@@ -4848,7 +4848,22 @@
       "creating": "Wird erstellt…",
       "create": "Board erstellen",
       "loadFailed": "Die Boards konnten nicht geladen werden",
-      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern."
+      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern.",
+      "kinds": "Kanban pro Projekt, Sprint pro Sprint",
+      "newSprint": "Neues Sprint-Board",
+      "createSprintTitle": "Sprint-Board erstellen",
+      "selectSprint": "Sprint auswählen…",
+      "loadingSprints": "Sprints werden geladen…",
+      "noSprints": "Dieses Projekt hat keinen offenen Sprint — erstellen Sie zuerst einen.",
+      "sprintsFailed": "Die Sprints konnten nicht geladen werden",
+      "projectsFailed": "Die Projekte konnten nicht geladen werden",
+      "createFailed": "Das Board konnte nicht erstellt werden",
+      "renameFailed": "Das Board konnte nicht umbenannt werden",
+      "rename": "Board umbenennen",
+      "nameLabel": "Name des Boards",
+      "actionsFor": "Weitere Aktionen für {name}",
+      "typeKanbanHint": "Kanban: stetiger Fluss mit WIP-Limits, ohne Sprints",
+      "typeSprintHint": "Sprint: zeitlich begrenztes Board für die zugesagten Elemente eines Sprints"
     },
     "kanban": {
       "title": "Kanban-Board",

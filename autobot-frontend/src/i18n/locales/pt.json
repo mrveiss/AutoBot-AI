@@ -4002,7 +4002,7 @@
     },
     "boards": {
       "title": "Quadros",
-      "count": "{count} quadros",
+      "count": "{count} quadro | {count} quadros",
       "loading": "Carregando quadros…",
       "empty": "Ainda não há quadros",
       "created": "Criado em {date}",
@@ -4015,7 +4015,22 @@
       "creating": "Criando…",
       "create": "Criar quadro",
       "loadFailed": "Não foi possível carregar os quadros",
-      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos."
+      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos.",
+      "kinds": "Kanban por projeto, Sprint por sprint",
+      "newSprint": "Novo quadro de sprint",
+      "createSprintTitle": "Criar quadro de sprint",
+      "selectSprint": "Selecione um sprint…",
+      "loadingSprints": "Carregando sprints…",
+      "noSprints": "Este projeto não tem nenhum sprint aberto — crie um primeiro.",
+      "sprintsFailed": "Não foi possível carregar os sprints",
+      "projectsFailed": "Não foi possível carregar os projetos",
+      "createFailed": "Não foi possível criar o quadro",
+      "renameFailed": "Não foi possível renomear o quadro",
+      "rename": "Renomear quadro",
+      "nameLabel": "Nome do quadro",
+      "actionsFor": "Mais ações para {name}",
+      "typeKanbanHint": "Kanban: fluxo contínuo com limites WIP, sem sprints",
+      "typeSprintHint": "Sprint: quadro com duração fixa para os itens comprometidos de um sprint"
     },
     "kanban": {
       "title": "Quadro Kanban",

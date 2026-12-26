@@ -4311,7 +4311,23 @@
     "boards": {
       "loadFailed": "Nie udało się wczytać tablic",
       "empty": "Nie ma jeszcze tablic",
-      "emptyHint": "Utwórz tablicę, aby zobaczyć, jak elementy pracy projektu przechodzą od zaległości do ukończenia."
+      "emptyHint": "Utwórz tablicę, aby zobaczyć, jak elementy pracy projektu przechodzą od zaległości do ukończenia.",
+      "count": "Tablice: {count}",
+      "kinds": "Kanban dla projektu, tablica sprintu dla sprintu",
+      "newSprint": "Nowa tablica sprintu",
+      "createSprintTitle": "Utwórz tablicę sprintu",
+      "selectSprint": "Wybierz sprint…",
+      "loadingSprints": "Wczytywanie sprintów…",
+      "noSprints": "Ten projekt nie ma otwartego sprintu — najpierw go utwórz.",
+      "sprintsFailed": "Nie udało się wczytać sprintów",
+      "projectsFailed": "Nie udało się wczytać projektów",
+      "createFailed": "Nie udało się utworzyć tablicy",
+      "renameFailed": "Nie udało się zmienić nazwy tablicy",
+      "rename": "Zmień nazwę tablicy",
+      "nameLabel": "Nazwa tablicy",
+      "actionsFor": "Więcej działań: {name}",
+      "typeKanbanHint": "Kanban: ciągły przepływ z limitami WIP, bez sprintów",
+      "typeSprintHint": "Sprint: tablica o stałym czasie dla elementów przyjętych do jednego sprintu"
     },
     "approvals": {
       "noPending": "Brak oczekujących zatwierdzeń",

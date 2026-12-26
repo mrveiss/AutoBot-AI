@@ -4795,7 +4795,7 @@
     },
     "boards": {
       "title": "Tableros",
-      "count": "{count} tableros",
+      "count": "{count} tablero | {count} tableros",
       "loading": "Cargando tableros…",
       "empty": "Aún no hay tableros",
       "created": "Creado el {date}",
@@ -4808,7 +4808,22 @@
       "creating": "Creando…",
       "create": "Crear tablero",
       "loadFailed": "No se pudieron cargar los tableros",
-      "emptyHint": "Crea un tablero para ver cómo los elementos de trabajo de un proyecto pasan de pendientes a terminados."
+      "emptyHint": "Crea un tablero para ver cómo los elementos de trabajo de un proyecto pasan de pendientes a terminados.",
+      "kinds": "Kanban por proyecto, Sprint por sprint",
+      "newSprint": "Nuevo tablero de sprint",
+      "createSprintTitle": "Crear tablero de sprint",
+      "selectSprint": "Selecciona un sprint…",
+      "loadingSprints": "Cargando sprints…",
+      "noSprints": "Este proyecto no tiene ningún sprint abierto — crea uno primero.",
+      "sprintsFailed": "No se pudieron cargar los sprints",
+      "projectsFailed": "No se pudieron cargar los proyectos",
+      "createFailed": "No se pudo crear el tablero",
+      "renameFailed": "No se pudo cambiar el nombre del tablero",
+      "rename": "Cambiar nombre del tablero",
+      "nameLabel": "Nombre del tablero",
+      "actionsFor": "Más acciones para {name}",
+      "typeKanbanHint": "Kanban: flujo continuo con límites WIP, sin sprints",
+      "typeSprintHint": "Sprint: tablero de duración fija para los elementos comprometidos de un sprint"
     },
     "kanban": {
       "title": "Tablero Kanban",
