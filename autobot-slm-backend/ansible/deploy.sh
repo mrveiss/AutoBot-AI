@@ -316,9 +316,8 @@ start_services() {
 stop_services() {
     log "INFO" "🛑 Stopping AutoBot services..."
 
-    # Stop services in reverse order
+    # Stop services in reverse order; run_playbook exits on failure, so it runs in a subshell and the rest still stop
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    # In a subshell: run_playbook exits on failure, and the other services must still be stopped.
     (run_playbook "vnc-service-control.yml" "Stopping the VNC desktop" "-e vnc_service_state=stopped") || warn "The VNC desktop was not stopped on every node"
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
