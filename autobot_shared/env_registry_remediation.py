@@ -56,8 +56,8 @@ register_env_var(
         type=int,
         default=20,
         description=(
-            "How many nodes with a missing heartbeat the reconciler pings at the same time "
-            "(services/node_reachability.py, #23943)."
+            "How many nodes with a missing heartbeat the reconciler pings at the same time, "
+            "100 at most (services/node_reachability.py, #23943)."
         ),
         component="backend",
     )
