@@ -52,10 +52,14 @@ _PREFIXES = (
     "outline|decoration|accent|caret|placeholder|shadow"
 )
 RAW_PALETTE_CLASS = re.compile(rf"(?<![\w-])(?:{_PREFIXES})-(?:{_PALETTES})-\d{{2,3}}(?:/\d{{1,3}})?(?![\w-])")
-#: White as a surface: `bg-white` in any spelling (`dark:bg-white`, `bg-white/10`, `.bg-white`) or a
-#: `background: white` declaration. A white hex value belongs to the colour ratchet (#17560).
+#: White itself, however a declaration or an arbitrary-value utility spells it.
+_WHITE = r"(?:white|#fff(?:fff)?|var\(\s*--color-white\s*\))"
+#: White as a surface: `bg-white` in any spelling (`dark:bg-white`, `bg-white/10`, `.bg-white`), `bg-[#fff]`, or a
+#: `background` declaration that names white. White as a text colour is not a surface.
 WHITE_SURFACE = re.compile(
-    r"(?<![\w-])(?:bg-white(?:/(?:\d{1,3}|\[[^\]\s]+\]))?|background(?:-color)?:\s*white)(?![\w-])", re.IGNORECASE
+    r"(?<![\w-])(?:bg-white(?:/(?:\d{1,3}|\[[^\]\s]+\]))?"
+    rf"|bg-\[{_WHITE}\]|background(?:-color)?:\s*{_WHITE})(?![\w-])",
+    re.IGNORECASE,
 )
 _STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style>", re.DOTALL | re.IGNORECASE)
 

@@ -153,6 +153,11 @@ class TestTheControlPlaneHasNoWhiteSurface:
             ("src/A.vue", "<style>.x { @apply bg-white; }</style>"),
             ("src/A.vue", "<style>.x { background: white; }</style>"),
             ("src/A.vue", "<style>.x { background-color:white }</style>"),
+            ("src/A.vue", "<style>.x { background: var(--color-white); }</style>"),
+            ("src/A.vue", "<style>.x { background: #fff; }</style>"),
+            ("src/A.vue", "<style>.x { background-color: #FFFFFF; }</style>"),
+            ("src/A.vue", '<template><div class="bg-[white]"/></template>'),
+            ("src/A.vue", '<template><div class="bg-[#fff]"/></template>'),
             ("src/panel.ts", "export const c = 'bg-white p-6'"),
             ("src/main.css", ":root[data-theme='dark'] .bg-white { color: red; }"),
             ("index.html", '<body class="bg-white">'),
@@ -166,6 +171,7 @@ class TestTheControlPlaneHasNoWhiteSurface:
         [
             ("src/A.vue", '<template><i class="bg-autobot-bg-secondary text-white bg-white-ish"/></template>'),
             ("src/A.vue", "<style>.x { color: white; background: var(--white-ish); }</style>"),
+            ("src/A.vue", "<style>.x { color: var(--color-white); background: #fff3cd; }</style>"),
             ("src/a.test.ts", "expect(classes).not.toContain('bg-white')"),
         ],
     )
