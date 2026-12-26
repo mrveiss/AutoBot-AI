@@ -346,6 +346,7 @@ def _blocks(node: ast.stmt) -> list[list[ast.stmt]]:
     return [block for block in (body, *handlers, *cases, orelse, final) if block]
 
 
+# scope-walk: follows statements in order, so it knows which names are bound at each one; branches are copied
 def _scan(statements: list, bound: set[str], found: list[int], nested: list) -> None:
     """Walk one scope's statements in order, updating *bound*; definitions are left in *nested*.
 

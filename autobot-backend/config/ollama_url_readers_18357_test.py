@@ -17,6 +17,7 @@ from autobot_shared.ssot_config import config as ssot_config
 from config.defaults import get_default_config
 from config.model_config import ModelConfigMixin
 from config.service_config import ServiceConfigMixin
+from testkit.ollama_host import choose_ollama_host
 from utils.system_validator import SystemValidator
 
 _SHIPPED = "http://127.0.0.1:11434"
@@ -37,7 +38,7 @@ def dialed(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_chosen_host(monkeypatch):
     """Whatever this runner's environment says, no ``AUTOBOT_OLLAMA_HOST`` was chosen unless a test sets one."""
-    monkeypatch.setattr(ssot_config.ollama_inputs, "_chosen_host", None)
+    choose_ollama_host(monkeypatch, None)
 
 
 class _Reader(ModelConfigMixin, ServiceConfigMixin):
@@ -171,7 +172,7 @@ _DUMPED = {"local": {"providers": {"ollama": {"endpoint": "http://old.example.te
 
 def test_a_chosen_loopback_host_beats_the_last_resort_in_both_readers(monkeypatch, dialed):
     dialed("http://127.0.0.1:11434")
-    monkeypatch.setattr(ssot_config.ollama_inputs, "_chosen_host", "127.0.0.1")
+    choose_ollama_host(monkeypatch, "127.0.0.1")
 
     assert _both(_DUMPED) == ("http://127.0.0.1:11434", "http://127.0.0.1:11434")
 
