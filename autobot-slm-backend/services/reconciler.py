@@ -246,7 +246,7 @@ def _effective_tracker_expiry_s() -> int:
     The margin is NOT `reconcile_interval` alone (review, round 6): one
     node's own attempt can outlast it. Time a node spends waiting for OTHER
     nodes is not in the margin and needs no margin: a node selected in two
-    passes in a row is never forgiven (`NodeSelection`, #14515).
+    recent passes is never forgiven (`NodeSelection`, #14515).
 
     #14524 (round 8): `execute_playbook`'s own runtime is now bounded too
     (`REMEDIATION_PLAYBOOK_TIMEOUT_S`, wired through `_restart_service_via_
@@ -737,13 +737,13 @@ class ReconcilerService:
         """
         from services.database import db_service
 
-        self._node_selection.begin_pass()
         async with db_service.session() as db:
             # Check if auto-remediation is enabled
             auto_remediate = await db.execute(select(Setting).where(Setting.key == "auto_remediate"))
             setting = auto_remediate.scalar_one_or_none()
 
             if not setting or setting.value != "true":
+                self._node_selection.clear()
                 return
 
             now = datetime.now(timezone.utc)
@@ -753,7 +753,12 @@ class ReconcilerService:
                 if node.node_id in self._remediation_tracker:
                     self._forgive_if_expired(node.node_id, self._remediation_tracker[node.node_id], now)
             due = nodes_by_last_attempt(due, self._remediation_tracker)
-            await run_within_budget("nodes", due, lambda node: self._remediate_node(db, node))
+            await run_within_budget("nodes", due, lambda node: self._remediate_queued_node(db, node))
+
+    async def _remediate_queued_node(self, db: AsyncSession, node: Node) -> None:
+        """Restart one selected node, unless a maintenance window opened while it waited."""
+        if not await self._is_remediation_suppressed(db, node.node_id):
+            await self._remediate_node(db, node)
 
     async def _nodes_due_for_restart(self, db: AsyncSession, now: datetime) -> list:
         """Nodes degraded for no_heartbeat (#19292) and not in a maintenance window. Helper for _attempt_remediation."""
@@ -785,8 +790,8 @@ class ReconcilerService:
         `exhausted` trackers are deliberately excluded: that flag means human
         intervention was already required, and forgiving it on a timer alone
         would be a silent, unbounded auto-retry -- a scope change this issue
-        does not ask for, not a bug fix. So is a node the last two passes both
-        selected: it was waiting for its turn, not idle (#14515).
+        does not ask for, not a bug fix. So is a node that recent passes
+        also selected: it was waiting for its turn, not idle (#14515).
         """
         if self._node_selection.was_waiting(node_id):
             return tracker
@@ -1047,16 +1052,10 @@ class ReconcilerService:
         # transition, then behind a dwell window there. All three cleared on a
         # POSITIVE observation of health that a later flap does not retract,
         # which made each one fakeable by a flap in a different way. Replaced
-        # with `_forgive_if_expired`, inside `_check_remediation_limits` --
-        # gated on elapsed time since the last ATTEMPT rather than any
-        # heartbeat/streak signal, but NOT a complete fix on its own: see
-        # `_effective_tracker_expiry_s` for what its margin does and does not
-        # bound (`execute_playbook`'s own runtime IS now bounded --
-        # REMEDIATION_PLAYBOOK_TIMEOUT_S, #14524 -- and folded into that
-        # margin). It is also not the reason `count` stays low for a
-        # node whose agent keeps heartbeating;
-        # `success = restarted and await self._heartbeat_returned(...)`, a
-        # few lines below, is.
+        # with `_forgive_if_expired`, inside `_check_remediation_limits`, gated
+        # on elapsed time since the last ATTEMPT. It is not the reason `count`
+        # stays low for a node whose agent keeps heartbeating: `_heartbeat_
+        # returned`, a few lines below, is.
 
         # Check remediation limits (cooldown and max attempts)
         can_proceed, skip_reason, tracker = self._check_remediation_limits(node_id, now)
@@ -1073,6 +1072,10 @@ class ReconcilerService:
             tracker["count"] + 1,
             MAX_REMEDIATION_ATTEMPTS,
         )
+
+        # Stamped before any work: an attempt that raises must still pace the next one and
+        # give up its place at the head of the queue (`nodes_by_last_attempt`).
+        self._remediation_tracker[node_id] = {**tracker, "last_attempt": now}
 
         # Create remediation started event
         event = NodeEvent(

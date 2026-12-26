@@ -42,8 +42,8 @@ register_env_var(
         description=(
             "Seconds after which one reconciler pass starts no further node restarts; the same "
             "budget applies on its own to failed services. The rest wait for the next pass, longest "
-            "waiting first. A pass can hold up the health, rollback and role checks for this long "
-            "plus one restart, whatever the number of failed nodes "
+            "waiting first. Each of the two can hold up the health, rollback and role checks for this "
+            "long plus one restart, whatever the number of failed nodes or services "
             "(services/remediation_pass.py, #14383)."
         ),
         component="backend",

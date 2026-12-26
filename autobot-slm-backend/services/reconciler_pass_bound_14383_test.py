@@ -152,6 +152,73 @@ def test_a_count_from_an_old_incident_still_expires_when_the_node_has_to_wait(cl
     assert service._remediation_tracker["old"]["count"] == 0
 
 
+def _waiting_with_an_old_count(service, clock) -> list:
+    """Two nodes the last pass selected; ``old`` has a count that only the waiting keeps from expiring."""
+    long_ago = clock.now() - timedelta(seconds=reconciler._effective_tracker_expiry_s() + 1)
+    service._remediation_tracker["old"] = {"count": 2, "last_attempt": long_ago}
+    service._node_selection.select(["old", "new"])
+    return [_dead_node("old"), _dead_node("new")]
+
+
+def test_a_failed_pass_does_not_make_the_waiting_nodes_look_idle(clock, monkeypatch):
+    service, _ = _service(clock)
+    nodes = _waiting_with_an_old_count(service, clock)
+
+    with pytest.raises(RuntimeError):
+        _run(monkeypatch, service._attempt_remediation, [[_ON], RuntimeError("database gone for a moment")])
+    _run(monkeypatch, service._attempt_remediation, [[_ON], nodes])
+
+    assert service._remediation_tracker["old"]["count"] == 2
+
+
+def test_a_node_missing_from_one_pass_is_still_waiting(clock, monkeypatch):
+    service, _ = _service(clock)
+    nodes = _waiting_with_an_old_count(service, clock)
+    service._node_selection.select(["new"])  # one dropped ping: "old" was OFFLINE for this pass
+
+    _run(monkeypatch, service._attempt_remediation, [[_ON], nodes])
+
+    assert service._remediation_tracker["old"]["count"] == 2
+
+
+def test_switching_remediation_off_ends_the_wait(clock, monkeypatch):
+    service, _ = _service(clock)
+    nodes = _waiting_with_an_old_count(service, clock)
+
+    _run(monkeypatch, service._attempt_remediation, [[SimpleNamespace(value="false")]])
+    _run(monkeypatch, service._attempt_remediation, [[_ON], nodes])
+
+    assert service._remediation_tracker["old"]["count"] == 0
+
+
+def test_a_node_whose_attempt_raises_gives_up_its_place(clock, monkeypatch):
+    service, restarted = _service(clock)
+    works = service._restart_service_via_ansible
+
+    async def _raises_for_the_first(target, unit, timeout_s):
+        if target == "bad":
+            raise RuntimeError("simulated")
+        return await works(target, unit, timeout_s)
+
+    service._restart_service_via_ansible = _raises_for_the_first
+    nodes = [_dead_node("bad"), _dead_node("good")]
+
+    with pytest.raises(RuntimeError):
+        _run(monkeypatch, service._attempt_remediation, [[_ON], nodes])
+    _run(monkeypatch, service._attempt_remediation, [[_ON], nodes])
+
+    assert restarted == ["good"]
+
+
+def test_a_maintenance_window_opened_during_the_wait_is_respected(clock, monkeypatch):
+    service, restarted = _service(clock)
+    service._is_remediation_suppressed = AsyncMock(side_effect=[False, True])  # selected, then its turn
+
+    _run(monkeypatch, service._attempt_remediation, [[_ON], [_dead_node("n0")]])
+
+    assert restarted == []
+
+
 def test_one_failing_duty_does_not_cost_the_others_their_turn():
     ran: list[str] = []
 

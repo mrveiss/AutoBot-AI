@@ -16,12 +16,14 @@ the budget plus one restart:
 * nodes: budget + ``AUTOBOT_REMEDIATION_PLAYBOOK_TIMEOUT_S`` + ``AUTOBOT_REMEDIATION_HEARTBEAT_WAIT_S``
 * services: budget + ``AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S``
 
-plus the code sync before that one playbook, whose git commands have their own timeouts. The number
-of nodes or services does not appear in it.
+plus the code sync before that one playbook, whose git commands have their own timeouts. The two
+duties run back to back, so the other checks can wait for the sum: 390 s + 300 s at the defaults. The
+number of nodes or services does not appear in it.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from time import monotonic
@@ -75,24 +77,29 @@ def services_by_last_attempt(services: Iterable) -> list:
 
 
 class NodeSelection:
-    """Which nodes the last two passes selected for a restart.
+    """Which nodes the last few passes selected for a restart.
 
-    A node selected in both has been waiting for its turn, however long that took. Its attempt count
-    must not expire meanwhile, or a large outage could never reach the attempt limit (#14515).
+    A node selected now and in one of the passes before has been waiting for its turn, however long
+    that took. Its attempt count must not expire meanwhile, or a large outage could never reach the
+    attempt limit (#14515). A few passes, not one: a node that misses a single ping is OFFLINE, and
+    so not selected, for one pass. A pass that fails before it selects changes nothing here.
     """
 
-    def __init__(self) -> None:
-        self._previous: frozenset = frozenset()
-        self._current: frozenset = frozenset()
+    _PASSES = 5
 
-    def begin_pass(self) -> None:
-        self._previous, self._current = self._current, frozenset()
+    def __init__(self) -> None:
+        self._passes: deque[frozenset] = deque(maxlen=self._PASSES)
 
     def select(self, node_ids: Iterable[str]) -> None:
-        self._current = frozenset(node_ids)
+        self._passes.append(frozenset(node_ids))
+
+    def clear(self) -> None:
+        """Remediation is switched off, so nothing is waiting for it."""
+        self._passes.clear()
 
     def was_waiting(self, node_id: str) -> bool:
-        return node_id in self._previous and node_id in self._current
+        selected = [node_id in ids for ids in self._passes]
+        return any(selected[:-1]) and selected[-1]
 
 
 async def run_duties(duties: Iterable[Callable[[], Awaitable]]) -> None:
