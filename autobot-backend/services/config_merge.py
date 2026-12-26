@@ -4,12 +4,16 @@
 # Author: mrveiss
 """Merge a settings save into the persisted config instead of overwriting it (#19802)."""
 
-from typing import Any, Dict
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, Tuple
 
 import yaml
 
+from autobot_shared.generated_file_output import exclusive_file_lock
 from config import config_manager
+from config.config_masks import restore_masks
 from config.loader import deep_merge
+from config.settings_merge import apply_changes, edited_only, merge_into_settings_file
 
 
 def _load_persisted_raw() -> Dict[str, Any]:
@@ -21,6 +25,62 @@ def _load_persisted_raw() -> Dict[str, Any]:
     if raw is not None and not isinstance(raw, dict):
         raise ValueError(f"Persisted config at {path.name} is not a mapping ({type(raw).__name__}); refusing to merge")
     return raw or {}
+
+
+def read_fresh(service: Any, read: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+    """*read* over the files as they are now: another worker's save is not in this process's cache.
+
+    *service* is ``ConfigService``. BLOCKING; a file that cannot be loaded is refused first (#23738).
+    """
+    service.prepare_yaml_write()
+    config_manager.reload()
+    service.clear_cache()
+    return read()
+
+
+def full_view(service: Any) -> Dict[str, Any]:
+    """Everything a full-config client may echo: the merged configuration, under the settings view of it."""
+    view = read_fresh(service, service.get_full_config)
+    return deep_merge(config_manager.to_dict(), view)
+
+
+def edited_payload(
+    payload: Dict[str, Any], service: Any, merge: bool, chosen: Iterable[Tuple[str, ...]] = ()
+) -> Dict[str, Any]:
+    """What a full-config save is to store (#23716). Call under the file lock.
+
+    A merged save puts echoed masks back and keeps only what was edited, both against one fresh view; a replacing
+    save (rollback) already holds the file's content.
+    """
+    if not merge:
+        return payload
+    view = full_view(service)
+    return edited_only(restore_masks(payload, view), view, chosen)
+
+
+def changed_values(submitted: Dict[str, Any], view: Dict[str, Any]) -> Dict[str, Any]:
+    """The entries of a flat section that differ from *view*; a number sent back as text is not a change."""
+    return {
+        key: value
+        for key, value in submitted.items()
+        if key not in view or (value != view[key] and str(value) != str(view[key]))
+    }
+
+
+def with_section_edits(section: str, submitted: Dict[str, Any], view: Dict[str, Any]) -> Dict[str, Any]:
+    """The persisted config with *section* changed as *submitted* changes *view*; a key it dropped is removed."""
+    content = _load_persisted_raw()
+    held = content.get(section) if isinstance(content.get(section), dict) else {}
+    apply_changes(held, view, restore_masks(submitted, view), set())
+    content[section] = held
+    return content
+
+
+def merge_sync_into_settings(path: Path, changes: Dict[str, Any], service: Any) -> None:
+    """Merge what a settings sync edits into ``settings.json``; echoes and masked values are not stored. BLOCKING."""
+    with exclusive_file_lock(config_manager.base_config_file):  # before the settings lock, as every writer takes it
+        view = full_view(service)
+        merge_into_settings_file(path, edited_only(restore_masks(changes, view), view))
 
 
 def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:

@@ -29,7 +29,7 @@ from autobot_shared.egress_allowlist import normalize_origin
 from autobot_shared.embedding_model import active_embedding_model, npu_worker_model_name
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.http_client import get_http_client
-from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
@@ -447,11 +447,11 @@ async def _try_ollama_embedding(text: str, model_name: str, ollama_url: str) -> 
     200-with-empty-result — previously indistinguishable in the logs.
     """
     try:
-        # pending #18357: two Ollama host homes
         async with get_http_client().tracked_request(
             "POST",
             ollama_url,
             json={"model": model_name, "prompt": text},
+            guard_egress=EGRESS_POLICY,
             timeout=aiohttp.ClientTimeout(total=EMBEDDING_TIMEOUT),
             suppress_error_log=True,
         ) as response:
@@ -504,10 +504,10 @@ async def generate_embedding_with_fallback(
     model_name = model_name or active_embedding_model()
 
     # Fallback to Ollama - use SSOT config for defaults
-    # config.port.ollama is the canonical path for the port (MVA-1454 / 6c0726ec1).
-    ollama_host = ollama_host or config.vm.ollama
-    ollama_port = ollama_port or config.port.ollama
-    ollama_url = ollama_api_url(f"http://{ollama_host}:{ollama_port}", PATH_OLLAMA_EMBEDDINGS)
+    base_url = config.ollama_url  # the one Ollama home (#18357); a caller's host or port overrides it
+    if ollama_host or ollama_port:
+        base_url = f"http://{ollama_host or config.vm.ollama}:{ollama_port or config.port.ollama}"
+    ollama_url = ollama_api_url(base_url, PATH_OLLAMA_EMBEDDINGS)
 
     last_reason = "no attempts made"
     for attempt in range(1, max_attempts + 1):

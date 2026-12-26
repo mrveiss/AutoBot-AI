@@ -51,9 +51,13 @@ def dump_extra_vars(extra_vars: Mapping[str, Any], fh: TextIO, unsafe_keys: Iter
 
 
 def port_vars(cfg: Any) -> dict[str, int]:
-    """The two backend ports every play may read, from the SSOT config (#21400).
+    """The backend and Redis ports every play may read, from the SSOT config (#21400, #23838).
 
     ``backend_port`` is the plain uvicorn listener; ``backend_nginx_port`` is the TLS listener nginx
     holds. They are different ports: a probe that builds an https URL reads ``backend_nginx_port``.
     """
-    return {"backend_port": cfg.port.backend, "backend_nginx_port": cfg.tls.backend_tls_port}
+    return {
+        "backend_port": cfg.port.backend,
+        "backend_nginx_port": cfg.tls.backend_tls_port,
+        "redis_port": cfg.port.redis,
+    }

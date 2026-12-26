@@ -67,6 +67,12 @@ def test_playbook_file_resolves_to_real_file(playbook):
     )
 
 
+def test_no_entry_sets_the_redis_port():
+    """An extra var beats the one home of the port, so a UI-run Redis deployment ignored the configured one (#23838)."""
+    assert {p.id for p in _CATALOG} >= {"redis-stack", "setup-redis-stack"}
+    assert [p.id for p in _CATALOG if "redis_port" in p.variables] == []
+
+
 def test_setup_ai_stack_provisions_chromadb_on_the_ssot_port():
     # #19321: the catalog passed `-e chromadb_port=8080` -- the AI-stack's own port -- which beats the
     # playbook's 8100, so a UI-run "Setup AI Stack Node" put ChromaDB where no client dials it.
