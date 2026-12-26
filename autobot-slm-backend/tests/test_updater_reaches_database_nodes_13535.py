@@ -172,7 +172,7 @@ def test_code_only_renders_nothing_that_carries_the_redis_password():
     """A code-only render must not be able to strip the data store's credential.
 
     ``redis_password`` resolves from ``vault_redis_password``
-    (roles/redis/vars/main.yml), which no inventory in this repository defines.
+    (roles/redis/defaults/main.yml), which no inventory in this repository defines.
     Rendering ``redis-stack.conf.j2`` or ``redis_exporter.service.j2`` on the
     update path would therefore emit both files WITHOUT the credential — silently
     removing authentication from a live data store on every update. Those two

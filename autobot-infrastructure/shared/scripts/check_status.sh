@@ -28,9 +28,9 @@ source "$SCRIPT_DIR/lib/ssot-config.sh" 2>/dev/null || source "$SCRIPT_DIR/../li
 
 # Assign SSOT variables with fallbacks
 BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
-BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
+BACKEND_PORT="${AUTOBOT_BACKEND_PORT}"
 FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
-FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT:-5173}"
+FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT}"
 REDIS_HOST="${AUTOBOT_REDIS_HOST}"
 
 echo ""
@@ -55,8 +55,8 @@ else
 fi
 
 # Check Redis
-echo -n "Redis ($REDIS_HOST:6379): "
-if redis-cli -h "$REDIS_HOST" ping 2>/dev/null | grep -q "PONG"; then
+echo -n "Redis ($REDIS_HOST:$AUTOBOT_REDIS_PORT): "
+if redis-cli -h "$REDIS_HOST" -p "$AUTOBOT_REDIS_PORT" ping 2>/dev/null | grep -q "PONG"; then
     echo -e "\033[0;32mCONNECTED\033[0m"
 else
     echo -e "\033[0;31mNOT CONNECTED\033[0m"

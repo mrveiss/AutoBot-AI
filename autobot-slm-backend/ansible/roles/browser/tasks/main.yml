@@ -344,7 +344,7 @@
 - name: "Browser | Configure firewall - Allow VNC"
   ufw:
     rule: allow
-    port: "{{ vnc_port }}"
+    port: "{{ vnc_rfb_port }}"
     proto: tcp
     from_ip: "{{ network_subnet }}"
     comment: "VNC Server"
