@@ -44,28 +44,21 @@
 # Handlers (`reload systemd`, `restart redis-stack`, `restart chromadb`) live in
 # the role, so this file is only usable via include_role/import_role.
 
-- name: "Redis | Create systemd override directory"
-  ansible.builtin.file:
-    path: "{{ redis_systemd_override_dir }}"
-    state: directory
-    mode: '0755'
+# The updater does not render the Redis config, and its inventory may not carry the limit the node was provisioned
+# with. The caps follow the maxmemory Redis runs with, or a larger one would be killed at the default's cap (#23833).
+# On the provisioning path tasks/main.yml has just rendered that file. Empty (no file, or no limit): redis_memory_limit.
+- name: "Redis | Read the maxmemory of the installed config"
+  ansible.builtin.command:
+    argv: [grep, -oiP, '^\s*maxmemory\s+\K[1-9][0-9]*([kmg]b?)?(?=\s*$)', "{{ redis_config_file }}"]
+  register: _redis_installed_maxmemory
+  changed_when: false
+  failed_when: false
+  check_mode: false
   become: true
   tags: ['redis', 'systemd']
 
-# Content comes entirely from roles/redis/vars/main.yml (redis_memory_limit,
-# redis_port), so a re-render on an unchanged host reports `ok` and the
-# restart handler never fires. Restarting the live data store on every update
-# would otherwise drop every client connection in the fleet.
-- name: "Redis | Configure systemd service override"
-  ansible.builtin.template:
-    src: redis-stack-override.conf.j2
-    dest: "{{ redis_systemd_override_dir }}/override.conf"
-    mode: '0644'
-  become: true
-  notify:
-    - reload systemd
-    - restart redis-stack
-  tags: ['redis', 'systemd']
+- name: "Redis | Install the systemd service override"
+  ansible.builtin.import_tasks: systemd_override.yml
 
 # A shell script rendered from a role template — worker code by any other name,
 # and the same shape that left the TTS worker four days stale in #12886.
