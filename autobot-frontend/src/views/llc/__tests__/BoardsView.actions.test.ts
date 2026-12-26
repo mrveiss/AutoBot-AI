@@ -54,6 +54,14 @@ async function openRename(): Promise<void> {
   await flushPromises()
 }
 
+const cancelButton = () => page().findAll('button').find((b) => b.text() === en.common.cancel)
+/** Every way out but the answer: Escape on the dialog, and its close button. */
+async function expectLocked(): Promise<void> {
+  expect(cancelButton()?.attributes('disabled')).toBeDefined()
+  expect(page().find(`[aria-label="${en.ui.modal.closeDialog}"]`).exists()).toBe(false)
+  await page().get('[role="dialog"]').trigger('keydown', { key: 'Escape' })
+  expect(page().find('[role="dialog"]').exists()).toBe(true)
+}
 const nameField = () => byId('board-name').find('input')
 
 beforeEach(() => {
@@ -108,6 +116,20 @@ describe('renaming a board', () => {
     expect(byId('board-name').exists()).toBe(false)
   })
 
+  it('cannot be closed while the name is being saved', async () => {
+    let answer!: (saved: unknown) => void
+    put.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    await show()
+    await openRename()
+    await nameField().setValue('Release')
+    await byId('board-rename-save').trigger('click')
+    await expectLocked()
+    answer(board('b1', 'kanban', 'Release'))
+    await flushPromises()
+    expect(byId('board-name').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Release')
+  })
+
   it('cannot save an empty or an unchanged name', async () => {
     await show()
     await openRename()
@@ -121,7 +143,10 @@ describe('renaming a board', () => {
   it('gives focus back to the menu button when the dialog is cancelled', async () => {
     await show()
     await openRename()
-    await page().findAll('button').find((b) => b.text() === en.common.cancel)!.trigger('click')
+    // Let the closing menu hand focus back first: what is checked is the dialog's own hand-back.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    ;(nameField().element as HTMLInputElement).focus()
+    await cancelButton()!.trigger('click')
     await flushPromises()
     expect(byId('board-name').exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.find('[data-testid="board-actions"]').element)
@@ -201,8 +226,7 @@ describe('making a sprint board', () => {
     await flushPromises()
     await byId('board-sprint').setValue('s1')
     await byId('board-create').trigger('click')
-    const cancel = page().findAll('button').find((b) => b.text() === en.common.cancel)
-    expect(cancel?.attributes('disabled')).toBeDefined()
+    await expectLocked()
     answer(board('b9', 'sprint', 'Sprint 14 · Fleet'))
     await flushPromises()
     expect(push).toHaveBeenCalledOnce()
