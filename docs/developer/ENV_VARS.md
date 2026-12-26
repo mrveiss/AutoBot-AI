@@ -37,6 +37,28 @@ Host keys use one format in every file:
 - A `*_URL` or `*_ENDPOINT` key carries the scheme, as in `http://`, `redis://` or `ws://`.
 - `OLLAMA_HOST` is Ollama's own variable. Its upstream format is `host[:port]`, and it is the only exception.
 
+AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_ENDPOINT`, `AUTOBOT_OLLAMA_URL`,
+`AUTOBOT_OLLAMA_HOST` with `AUTOBOT_OLLAMA_PORT`, then `OLLAMA_HOST` as a legacy input, then loopback.
+
+- An endpoint or URL may omit the scheme; only `http` and `https` are accepted; a trailing `/` or `/api` is removed.
+  Without a port, a URL uses its scheme's default (80, 443) and a bare host uses `AUTOBOT_OLLAMA_PORT`.
+- **These count as unset:** `http://127.0.0.1:11434`, `http://localhost:11434` and `http://[::1]:11434` (also with
+  a trailing `/` or `/api`), because the shipped env files and installers write them. They never beat a configured
+  host.
+- A port written in `OLLAMA_HOST` wins over a default `AUTOBOT_OLLAMA_PORT`; any other port there wins over it.
+- A bind-all value such as `0.0.0.0` is never dialed. Credentials in an address are not supported and are dropped.
+- `AUTOBOT_OLLAMA_HOST` is a host: a scheme, port or path written in it is not used.
+- In the backend's chat and config manager, a `backend.llm.ollama.endpoint` in `config.yaml` that is not one of the
+  unset forms still beats every environment variable above. Next comes the legacy `providers.ollama.endpoint` in the
+  `local` section of `backend.llm`, unless it ends in `/api/generate` (the defaults write that form), then the
+  variables. When none names an address, the config manager uses `infrastructure.hosts.ollama`, and failing
+  that the legacy endpoint that does end in `/api/generate`, without that suffix.
+  A `backend.llm.ollama.gpu_endpoint` applies to its `gpu_models`.
+
+The URL is what AutoBot dials. A few readers use the host and `AUTOBOT_OLLAMA_PORT` instead (the node): an endpoint
+or URL sets that host only when it is plain `http`, has no path and uses the node's port, and never sets the port.
+For a gateway, also set `AUTOBOT_OLLAMA_HOST` if the node is not on this machine.
+
 `repo_tests/env_file_family_18555_test.py` enforces both rules over every tracked env file. It fails when
 a host key breaks the format, when two files disagree on a key's format, when a second Docker env file
 appears, when an overlay repeats a `.env.base` key with the same value, or when a root `.env.<env>` file

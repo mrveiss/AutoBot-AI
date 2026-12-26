@@ -24,7 +24,6 @@ _SYSTEMCTL = re.compile(rf"systemctl\s+(?:-\S+\s+)*(?:re)?start\s+{_UNIT}(?:\.se
 _WRITERS = ("template", "copy", "ansible.builtin.template", "ansible.builtin.copy")
 #: file -> why it may still name the unit. Only shrinks.
 _ALLOWED = {
-    "playbooks/deploy-full.yml": "#23836 removes the start; that change waits for #23825",
     "roles/dependency_patching/handlers/main.yml": "#23870 corrects the unit names of this role",
     "roles/frontend/handlers/main.yml": "nothing notifies this handler; parked with the unit's template (#12767)",
 }

@@ -5,10 +5,10 @@
 # Author: mrveiss
 """Recording upload, list, delete, audio playback and waveform routes."""
 
-import array
 import asyncio
 import json
 import mimetypes
+import sqlite3
 import time
 import uuid
 import wave
@@ -39,6 +39,7 @@ from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.db_runs import run_is_live
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
+from transcriber.handover_run import remove_audio
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
 from transcriber.routes.transcripts import present_recording, present_row
@@ -112,6 +113,9 @@ async def upload_recording(
         rid = await db.create_recording(
             project_id, file.filename or safe_name, str(dest), user_id=caller_id_of(request)
         )
+    except sqlite3.IntegrityError:  # the project was deleted while the file was on its way
+        dest.unlink(missing_ok=True)
+        raise HTTPException(404, "Project not found")
     except Exception:
         dest.unlink(missing_ok=True)
         raise
@@ -209,13 +213,11 @@ async def delete_recording(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    filepath = Path(rec["filepath"])
-    if filepath.exists():
-        filepath.unlink(missing_ok=True)
     try:
-        await db.delete_recording(recording_id)
+        named = await db.delete_recording(recording_id)  # the file it names now: a download may have renamed it
     except KeyError:
         raise HTTPException(404, "Recording not found")
+    await remove_audio(db, [(recording_id, named)])
     logger.info("Recording deleted: recording_id=%s", recording_id)
     return Response(status_code=204)
 
@@ -267,35 +269,47 @@ def _resolve_audio_path(filepath: str, upload_dir: Path) -> Path:
 # ── Waveform generation ───────────────────────────────────────────────────────
 
 
-def _wav_frames_to_peaks(frames: bytes, n_channels: int, sampwidth: int, width: int) -> list[float]:
-    """Downsample raw PCM bytes from a WAV file into `width` peak values in [0,1]."""
-    typecode = {1: "B", 2: "h", 4: "i"}.get(sampwidth)
-    if not typecode:
-        return []
-    samples = array.array(typecode, frames)
-    mono = samples[::n_channels] if n_channels > 1 else samples
-    arr = np.frombuffer(bytes(mono), dtype=np.dtype(typecode))
-    if arr.size == 0:
-        return []
-    max_val = float((1 << (sampwidth * 8 - 1)) if sampwidth > 1 else 255)
-    normalized = np.abs(arr.astype(np.float32) / max_val)
-    bucket_size = max(1, len(normalized) // width)
-    n_buckets = min(width, len(normalized))
-    peaks = [float(np.max(normalized[i * bucket_size : (i + 1) * bucket_size])) for i in range(n_buckets)]
-    return peaks
+#: Frames read at a time while one peak is measured.
+_PEAK_BLOCK_FRAMES = 65536
+
+_SAMPLE_TYPES = {1: "B", 2: "h", 4: "i"}
+
+
+def _peak_of_next(wav: "wave.Wave_read", frames: int, dtype: np.dtype) -> float | None:
+    """The largest amplitude in the next *frames* of the first channel, scaled to [0,1]; None at the end."""
+    sampwidth, channels = wav.getsampwidth(), wav.getnchannels()
+    scale = float((1 << (sampwidth * 8 - 1)) if sampwidth > 1 else 255)
+    peak = None
+    while frames > 0:
+        raw = wav.readframes(min(frames, _PEAK_BLOCK_FRAMES))
+        if not raw:
+            break
+        first = np.frombuffer(raw, dtype=dtype)[::channels]
+        peak = max(peak or 0.0, float(np.max(np.abs(first.astype(np.float32) / scale))))
+        frames -= first.size
+    return peak
 
 
 def _generate_waveform(path: str, width: int) -> list[float]:
-    """Read a WAV file and return up to `width` normalized peak amplitude values in [0,1].
+    """Read a WAV file and return up to `width` normalized peak amplitude values in [0,1]. BLOCKING.
 
+    One block is held at a time, whatever the length of the recording.
     Returns an empty list for non-WAV files or on any read error (graceful fallback).
     """
     try:
         with wave.open(path, "rb") as wf:
-            n_channels = wf.getnchannels()
-            sampwidth = wf.getsampwidth()
-            frames = wf.readframes(wf.getnframes())
-        return _wav_frames_to_peaks(frames, n_channels, sampwidth, width)
+            typecode = _SAMPLE_TYPES.get(wf.getsampwidth())
+            total = wf.getnframes()
+            if not typecode or not total:
+                return []
+            bucket_size = max(1, total // width)
+            peaks: list[float] = []
+            for _ in range(min(width, total)):
+                peak = _peak_of_next(wf, bucket_size, np.dtype(typecode))
+                if peak is None:
+                    break
+                peaks.append(peak)
+        return peaks
     except Exception:
         logger.debug("Waveform generation skipped for non-WAV or unreadable file: %s", path)
         return []
@@ -401,7 +415,7 @@ async def audio_waveform(
         raise HTTPException(404, "Recording not found")
 
     audio_path = _resolve_audio_path(rec["filepath"], _upload_dir(request))
-    peaks = _generate_waveform(str(audio_path), width)
+    peaks = await asyncio.to_thread(_generate_waveform, str(audio_path), width)
     segments_raw = await db.list_segments(recording_id)
     segments = [
         {

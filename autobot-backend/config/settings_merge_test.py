@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from config.manager import ConfigManager
-from config.settings_merge import merge_into_settings_file
+from config.settings_merge import edited_only, merge_into_settings_file
 from services.config_manager_writer import merge_nested_and_save, set_nested_and_save
 from voice_processing.providers import selection
 
@@ -224,3 +224,11 @@ def test_a_first_write_that_fails_leaves_no_file_and_the_next_one_works(tmp_path
     merge_into_settings_file(settings_file, {"ui": {"theme": "b"}})
 
     assert _saved(tmp_path) == {"ui": {"theme": "b"}}
+
+
+def test_a_new_empty_section_is_kept_and_an_echoed_one_is_not_stored():
+    """An empty section nobody had is an edit; one the view already holds changes nothing (#23716)."""
+    view = {"hardware": {"order": 1}}
+
+    assert edited_only({"new": {}, "other": {"inner": {}}}, view) == {"new": {}, "other": {"inner": {}}}
+    assert edited_only({"hardware": {}}, view) == {}

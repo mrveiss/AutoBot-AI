@@ -80,6 +80,17 @@ def _remove_output(path: str) -> None:
         logger.warning("Could not remove %s: %s", path, exc)
 
 
+def _reported_seconds(report: str) -> float | None:
+    """The last output time in an ffmpeg ``-progress`` report; None when it holds none."""
+    seconds = None
+    with open(report, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            key, _, value = line.strip().partition("=")
+            if key == "out_time_us" and value.isdigit():
+                seconds = int(value) / 1_000_000
+    return seconds or None
+
+
 async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None:
     """Return when *work* ends; raise when the output stops changing, the disk reserve is reached, or it is too long."""
     loop = asyncio.get_running_loop()
@@ -299,6 +310,49 @@ class FFmpegService:
         if process.returncode != 0:
             return None
         return "0" in stdout.decode("utf-8", errors="replace").split()
+
+    async def header_duration(self, file_path: str) -> float | None:
+        """Seconds the container's header states, without decoding; None when it states none.
+
+        Raises ``RuntimeError`` when FFprobe cannot read the file.
+        """
+        cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
+        cmd += ["-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+        except OSError as exc:
+            raise RuntimeError(f"FFprobe could not run: {exc}") from exc
+        stdout, _stderr = await _communicate_bounded(process)
+        if process.returncode != 0:
+            raise RuntimeError("FFprobe could not read the file")
+        try:
+            return float(stdout.decode("utf-8").strip())
+        except ValueError:
+            return None
+
+    async def packet_duration(self, file_path: str) -> float | None:
+        """Seconds the audio packets span, read without decoding; None when they give no time.
+
+        A stream copy to the null muxer. It reports into a file beside the input, which the stall watch follows.
+        Raises ``RuntimeError`` when FFmpeg cannot read the file.
+        """
+        report = f"{file_path}.progress"
+        cmd = [self.ffmpeg_path, "-nostdin", "-nostats", "-loglevel", "error", "-protocol_whitelist", "file"]
+        if input_format := EXTENSION_TO_FORMAT.get(Path(file_path).suffix.lower()):
+            cmd += ["-f", input_format]
+        cmd += ["-i", file_path, "-vn", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+            )
+        except OSError as exc:
+            raise RuntimeError(f"FFmpeg could not run: {exc}") from exc
+        await _communicate_bounded(process, report)
+        if process.returncode != 0:
+            raise RuntimeError("FFmpeg could not read the file")
+        return await asyncio.to_thread(_reported_seconds, report)
 
     async def get_audio_duration(self, file_path: str) -> float:
         """Get audio duration in seconds using FFprobe.
