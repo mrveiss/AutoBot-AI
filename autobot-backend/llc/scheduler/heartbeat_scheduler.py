@@ -54,11 +54,11 @@ from ..services.controls_service import ControlsService
 from ..services.work_item_queue import has_pending_work
 from .adapter_dispatch import _dispatch_adapter
 from .auth_failure import pause_after_auth_failure
+from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dispatchable
 
 # Aliased to the name `_run_adapter` already calls (#17726). Renaming the call
 # site would put that unrelated 82-line function in scope for the function-length
 # guard, and refactoring it is not this change.
-from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dispatchable
 from .replay_recording import record_run_for_replay as _record_run_for_replay
 from .run_context import enrich_run_context
 from .run_resume import requeue_run_for_resume
