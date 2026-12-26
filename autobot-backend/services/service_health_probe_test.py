@@ -22,17 +22,23 @@ def _registry(report: dict) -> MagicMock:
 def test_probe_stores_last_check_and_failure_count_per_service():
     report = {
         "backend": ServiceHealth(status=HealthStatus.HEALTHY, last_check=100.0, failure_count=0, response_time=0.1),
-        "redis": ServiceHealth(status=HealthStatus.UNHEALTHY, last_check=101.0, failure_count=2),
+        "redis": ServiceHealth(status=HealthStatus.UNHEALTHY, last_check=101.0, failure_count=7, error="no connection"),
     }
     pipe = MagicMock(execute=AsyncMock())
-    redis_client = MagicMock(pipeline=MagicMock(return_value=pipe))
+    redis_client = MagicMock(pipeline=MagicMock(return_value=pipe), hgetall=AsyncMock(return_value={}))
     with (
         patch.object(probe, "get_service_registry", return_value=_registry(report)),
         patch.object(probe, "get_redis_client", new=AsyncMock(return_value=redis_client)),
     ):
         snapshot = asyncio.run(probe.probe_and_store())
 
-    assert snapshot["redis"] == {"status": "unhealthy", "last_check": 101.0, "failure_count": 2, "response_time": 0}
+    assert snapshot["redis"] == {
+        "status": "unhealthy",
+        "last_check": 101.0,
+        "failure_count": 1,  # the first failure in the snapshot, whatever this process has counted
+        "response_time": None,
+        "error": "no connection",
+    }
     redis_client.pipeline.assert_called_once_with(transaction=True)
     # Full replacement plus expiry in one MULTI/EXEC: delete, write, expire, then a single execute.
     pipe.delete.assert_called_once_with(probe.SERVICE_HEALTH_SNAPSHOT_KEY)
@@ -42,10 +48,54 @@ def test_probe_stores_last_check_and_failure_count_per_service():
     pipe.execute.assert_awaited_once()
 
 
+class _StoredHashes:
+    """A Redis that keeps the snapshot hash between runs."""
+
+    def __init__(self) -> None:
+        self.hash: dict = {}
+
+    def pipeline(self, transaction: bool) -> "_StoredHashes":
+        return self
+
+    def delete(self, _key: str) -> None:
+        self.hash = {}
+
+    def hset(self, _key: str, mapping: dict) -> None:
+        self.hash = dict(mapping)
+
+    def expire(self, _key: str, _ttl: int) -> None: ...
+
+    async def execute(self) -> None: ...
+
+    async def hgetall(self, _key: str) -> dict:
+        return self.hash
+
+
+def test_the_failure_count_does_not_depend_on_which_process_ran_the_probe():
+    """#23691: two pool children each count their own runs, so the stored count jumped between the two counters."""
+
+    def seen(status: HealthStatus, own_count: int) -> MagicMock:
+        return _registry({"frontend": ServiceHealth(status=status, last_check=1.0, failure_count=own_count)})
+
+    runs = [
+        (seen(HealthStatus.UNHEALTHY, 4), 1),  # child 1
+        (seen(HealthStatus.UNHEALTHY, 1), 2),  # child 2
+        (seen(HealthStatus.CIRCUIT_OPEN, 5), 2),  # child 1 skipped its check
+        (seen(HealthStatus.UNHEALTHY, 2), 3),
+        (seen(HealthStatus.HEALTHY, 0), 0),
+        (seen(HealthStatus.UNHEALTHY, 6), 1),
+        (seen(HealthStatus.UNKNOWN, 0), 0),
+    ]
+    with patch.object(probe, "get_redis_client", new=AsyncMock(return_value=_StoredHashes())):
+        for registry, expected in runs:
+            with patch.object(probe, "get_service_registry", return_value=registry):
+                assert asyncio.run(probe.probe_and_store())["frontend"]["failure_count"] == expected
+
+
 def test_an_empty_probe_still_clears_the_stored_snapshot():
     """Every service left the registry: the old snapshot must not keep answering for them."""
     pipe = MagicMock(execute=AsyncMock())
-    redis_client = MagicMock(pipeline=MagicMock(return_value=pipe))
+    redis_client = MagicMock(pipeline=MagicMock(return_value=pipe), hgetall=AsyncMock(return_value={}))
     with (
         patch.object(probe, "get_service_registry", return_value=_registry({})),
         patch.object(probe, "get_redis_client", new=AsyncMock(return_value=redis_client)),

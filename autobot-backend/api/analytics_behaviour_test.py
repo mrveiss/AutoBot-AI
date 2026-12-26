@@ -208,6 +208,42 @@ def test_detailed_health_reports_each_configured_service(client, ana, monkeypatc
     assert probe.await_args.args[1:] == ("ollama", "ollama-url")
 
 
+def test_detailed_health_trusts_the_installations_own_ca_and_names_a_failure_by_type(client, ana, monkeypatch) -> None:
+    """#23691: the frontend presents the installation's certificate, and every failure read "Internal server error"."""
+    opened: list = []
+
+    class _Client:
+        def __init__(self, *, timeout: float, verify) -> None:
+            self.verify = verify
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc) -> None: ...
+
+        async def get(self, url: str):
+            opened.append((url, self.verify))
+            raise ConnectionRefusedError(LEAK)
+
+    monkeypatch.setattr(analytics_api.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(analytics_api, "assert_egress_policy", AsyncMock())
+    monkeypatch.setattr(analytics_api, "get_internal_tls_context", lambda url, ca: ("verified by", ca))
+    monkeypatch.setattr(analytics_api, "try_frontend_url", lambda _config: "https://served")
+    fake = SimpleNamespace(ollama_url="http://ollama", misc=SimpleNamespace(tls_ca_path="own-ca"))
+    monkeypatch.setattr(analytics_api, "config", fake)
+
+    response = client.get(f"{_BASE}/system/health-detailed")
+
+    assert dict(opened) == {"http://ollama/health": True, "https://served/health": ("verified by", "own-ca")}
+    refused = {"status": "unreachable", "error": "ConnectionRefusedError"}
+    assert response.json()["service_connectivity"] == {
+        "ollama": refused,
+        "frontend": refused,
+        "redis": "checked_via_redis",
+    }
+    assert LEAK not in response.text
+
+
 # ------------------------------------------------------------------ GET /performance/metrics
 
 

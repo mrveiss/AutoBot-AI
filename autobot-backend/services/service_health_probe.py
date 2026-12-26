@@ -6,10 +6,9 @@
 
 ``ServiceRegistry.check_all_services_health`` used to run only from the CLI, so every
 service stayed UNKNOWN with ``last_check`` 0. The scheduled ``tasks.probe_service_health``
-calls :func:`probe_and_store`: it probes through the registry, which updates ``last_check``
-and ``failure_count`` on its own health records, then writes one Redis hash entry per
-service. The hash is what the backend process, the SLM plane and the self-model read via
-:func:`read_service_health_snapshot`; the worker's in-process registry is not visible to them.
+calls :func:`probe_and_store`: it probes through the registry, then writes one Redis hash entry
+per service. ``services.self_model_producer`` reads the hash through
+:func:`read_service_health_snapshot`; the worker's in-process registry is not visible to it.
 """
 
 import json
@@ -18,6 +17,7 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.status_enums import HealthStatus
 from utils.celery_schedules import SERVICE_HEALTH_PROBE_INTERVAL_SECONDS
 from utils.service_registry import get_service_registry
 
@@ -30,14 +30,26 @@ SERVICE_HEALTH_SNAPSHOT_KEY = "autobot:service_health:snapshot"
 _SNAPSHOT_TTL_INTERVALS = 5
 
 
-def _record(health: Any) -> str:
-    """One service's health as the JSON stored in the snapshot."""
+def _failures(health: Any, stored: Dict[str, Any]) -> int:
+    """Failed checks in a row, counted on from the *stored* record.
+
+    Every worker process has its own registry, so a registry's own count covers only the runs it handled (#23691).
+    """
+    before = stored.get("failure_count", 0)
+    if health.status is HealthStatus.CIRCUIT_OPEN:  # skipped: this run says nothing new
+        return before
+    return before + 1 if health.status is HealthStatus.UNHEALTHY else 0
+
+
+def _record(health: Any, stored: Dict[str, Any]) -> str:
+    """One service's health as the JSON stored in the snapshot, after the *stored* record of the run before."""
     return json.dumps(
         {
             "status": health.status.value,
             "last_check": health.last_check,
-            "failure_count": health.failure_count,
+            "failure_count": _failures(health, stored),
             "response_time": health.response_time,
+            "error": health.error,
         }
     )
 
@@ -60,7 +72,8 @@ async def _publish_snapshot(redis_client: Any, records: Dict[str, str]) -> None:
 async def probe_and_store() -> Dict[str, Dict[str, Any]]:
     """Probe every registered service, store the snapshot, and return it."""
     report = await get_service_registry().check_all_services_health()
-    records = {name: _record(health) for name, health in report.items()}
+    before = await read_service_health_snapshot()
+    records = {name: _record(health, before.get(name, {})) for name, health in report.items()}
     redis_client = await get_redis_client(async_client=True, database="main")
     if redis_client is not None:
         await _publish_snapshot(redis_client, records)
