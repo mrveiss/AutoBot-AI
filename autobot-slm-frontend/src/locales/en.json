@@ -2385,7 +2385,7 @@
     "placeholderDisplayName": "e.g. Redis Server",
     "placeholderHealthCheckPath": "/health",
     "placeholderHealthCheckPort": "8000",
-    "placeholderName": "e.g. redis-server",
+    "placeholderName": "e.g. redis",
     "placeholderPostSyncCmd": "systemctl restart autobot-slm",
     "placeholderPreSyncCmd": "systemctl stop autobot-slm",
     "placeholderSourcePaths": "autobot-slm-backend/, autobot_shared/",
