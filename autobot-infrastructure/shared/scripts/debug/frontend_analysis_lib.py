@@ -12,9 +12,6 @@ Issue: #148 - Extract frontend analysis library (Phase 3 - 200 line reduction)
 """
 
 import logging
-import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -31,7 +28,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.ssot_config import config  # noqa: E402
 from autobot_shared.status_enums import Severity  # noqa: E402 - follows the sys.path setup above
 
 logger = logging.getLogger(__name__)
@@ -41,33 +37,6 @@ logger = logging.getLogger(__name__)
 # Only identity comparisons and the four members are used here -- the enum is never
 # iterated, serialized by member, or rendered by name -- so the alias is wire-neutral.
 IssueSeverity = Severity
-
-
-def _deployment_ca() -> Optional[Path]:
-    """The CA that signs the deployment's certificates, if this machine has it."""
-    candidates = [Path(config.misc.tls_ca_path)] if config.misc.tls_ca_path else []
-    return next((ca for ca in [*candidates, config.tls.ca_cert_path] if ca.is_file()), None)
-
-
-def browser_environment(home: str, ca: Optional[Path]) -> Dict[str, str]:
-    """The browser's environment, with a home of its own where only ``ca`` is trusted in addition to the usual CAs.
-
-    Chromium on Linux takes extra CAs from the certificate database in its home directory. The user's own database
-    is left alone. Without a CA or without ``certutil`` the normal checks apply, and an unknown CA is reported.
-    """
-    env = dict(os.environ)
-    certutil = shutil.which("certutil")
-    if not ca or not certutil:
-        logger.warning("The browser is not told of a deployment CA: %s", "no certutil" if ca else "no CA file here")
-        return env
-    database = Path(home) / ".pki" / "nssdb"
-    database.mkdir(parents=True)
-    store = ["-d", f"sql:{database}"]
-    subprocess.run([certutil, *store, "-N", "--empty-password"], check=True, timeout=30)  # noqa: S603
-    trust = ["-A", "-n", "deployment-ca", "-t", "C,,", "-i", str(ca)]
-    subprocess.run([certutil, *store, *trust], check=True, timeout=30)  # noqa: S603
-    env.setdefault("XAUTHORITY", str(Path.home() / ".Xauthority"))  # the visible browser still needs the display
-    return {**env, "HOME": home}
 
 
 class IssueType(Enum):
@@ -263,12 +232,15 @@ class FrontendDebugger:
 
         result = AnalysisResult()
 
+        # Imported here: the module sits beside this file, which only a run of the scripts has on its path.
+        from browser_trust import browser_environment, deployment_ca
+
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, sync_playwright() as p:
             browser = p.chromium.launch(
                 headless=self.headless,
                 devtools=self.devtools,
                 args=self._get_browser_args(),
-                env=browser_environment(home, _deployment_ca()),
+                env=browser_environment(home, deployment_ca()),
             )
 
             context = browser.new_context(viewport={"width": self.viewport_width, "height": self.viewport_height})

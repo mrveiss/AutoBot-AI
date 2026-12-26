@@ -193,10 +193,10 @@ def test_the_seq_wrapper_does_not_load_the_env_file_over_the_environment() -> No
 
 
 def test_the_frontend_analysis_checks_certificates_and_trusts_the_deployments_ca(monkeypatch, tmp_path: Path) -> None:
-    path = _SCRIPTS / "debug/frontend_analysis_lib.py"
-    assert "ignore_https_errors" not in path.read_text(encoding="utf-8")
-    pytest.importorskip("playwright.sync_api")
-    module = load_module_from_path("frontend_analysis_lib_23856", path, register=True)
+    library = (_SCRIPTS / "debug/frontend_analysis_lib.py").read_text(encoding="utf-8")
+    assert "ignore_https_errors" not in library
+    assert "env=browser_environment(home, deployment_ca())" in library
+    module = load_module_from_path("browser_trust_23856", _SCRIPTS / "debug/browser_trust.py", register=True)
     ca, home, runs = tmp_path / "ca.pem", tmp_path / "home", []
     ca.touch()
     monkeypatch.setattr(module.subprocess, "run", lambda argv, **_kw: runs.append(argv))
