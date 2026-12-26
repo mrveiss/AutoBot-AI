@@ -36,8 +36,10 @@ _READER = _ANSIBLE / "_shared" / "tasks" / "read_postgres_app_credentials.yml"
 
 def _run_reader(directory: Path) -> str:
     """What the shared reader's own shell command prints for the credentials files in ``directory``."""
-    cmd = yaml.safe_load(_READER.read_text(encoding="utf-8"))[0]["ansible.builtin.shell"]["cmd"]
-    script = jinja2.Environment().from_string(cmd).render(postgresql_credentials_dir=str(directory))
+    task = yaml.safe_load(_READER.read_text(encoding="utf-8"))[0]
+    env = jinja2.Environment()
+    path = env.from_string(task["vars"]["_credentials_path"]).render(postgresql_credentials_dir=str(directory))
+    script = env.from_string(task["ansible.builtin.shell"]["cmd"]).render(_credentials_path=path)
     return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True, timeout=30).stdout
 
 

@@ -81,11 +81,23 @@ def test_both_reads_are_the_same_command_and_stay_out_of_the_log() -> None:
 
 def test_the_readers_path_is_the_one_the_postgresql_role_writes() -> None:
     written = _yaml(_ANSIBLE / "roles" / "postgresql" / "defaults" / "main.yml")
-    command = _yaml(_READER)[0]["ansible.builtin.shell"]["cmd"]
-    single_box = _yaml(_SINGLE_BOX)[0]["vars"]["autobot_creds_file"]
-    for name in ("postgresql_credentials_dir", "postgresql_credentials_file"):
-        assert f"{name} | default('{written[name]}')" in command
-        assert f"{name} | default('{written[name]}')" in single_box
+    path = f"{written['postgresql_credentials_dir']}/{written['postgresql_credentials_file']}"
+    assert _path_read() == path
+    assert _render(_yaml(_SINGLE_BOX)[0]["vars"]["autobot_creds_file"]) == path
+
+
+def _path_read(task: int = 0, **variables) -> str:
+    return _render(_yaml(_READER)[task]["vars"]["_credentials_path"], **variables)
+
+
+def test_the_other_nodes_file_is_where_that_nodes_variables_say() -> None:
+    """``delegate_to`` moves the command and not the variables, so this node's own path would be read there."""
+    here = {"postgresql_credentials_dir": "/here", "postgresql_credentials_file": "h.env"}
+    there = {"postgresql_credentials_dir": "/there", "postgresql_credentials_file": "t.env"}
+    variables = {**here, "postgres_credentials_node": "db", "hostvars": {"db": there}}
+    assert (_path_read(0, **variables), _path_read(1, **variables)) == ("/here/h.env", "/there/t.env")
+    assert _path_read(1, **{**variables, "hostvars": {"db": {}}}) == "/etc/autobot/db-credentials.env"
+    assert _path_read(0, **variables, postgres_credentials_path="/chosen/c.env") == "/chosen/c.env"
 
 
 @pytest.mark.parametrize(
@@ -94,24 +106,37 @@ def test_the_readers_path_is_the_one_the_postgresql_role_writes() -> None:
         ({"_postgres_app_password_node": "ai"}, "127.0.0.1"),  # pragma: allowlist secret
         ({"_postgres_app_password_node": "db"}, "db.invalid"),  # pragma: allowlist secret
         ({"_postgres_app_password_node": "local-db"}, "lan.invalid"),  # pragma: allowlist secret
+        ({"_postgres_app_password_node": "no-address"}, ""),  # pragma: allowlist secret
         ({"_postgres_app_password_node": ""}, "127.0.0.1"),
         (
             {"_postgres_app_password_node": "db", "backend_postgres_host": "set.invalid"},  # pragma: allowlist secret
             "set.invalid",
         ),
     ],
-    ids=["same node", "another node", "a node this run reaches over loopback", "no password", "set by the operator"],
+    ids=[
+        "same node",
+        "another node",
+        "a node this run reaches over loopback",
+        "a node without an address",
+        "no password",
+        "set by the operator",
+    ],
 )
 def test_the_ai_stack_dials_the_node_the_database_is_on(variables: dict, host: str) -> None:
     hostvars = {
         "db": {"ansible_host": "db.invalid"},
         "local-db": {"ansible_host": "127.0.0.1", "network_address": "lan.invalid"},
+        "no-address": {"ansible_host": "127.0.0.1"},
     }
     variables = {"inventory_hostname": "ai", "hostvars": hostvars, **variables}
     derived = _render(_yaml(_AI / "defaults" / "main.yml")["ai_postgres_host"], **variables)
     template = (_AI / "templates" / "ai-stack.env.j2").read_text(encoding="utf-8")
     line = next(ln for ln in template.splitlines() if ln.startswith("AUTOBOT_POSTGRES_HOST="))
     assert _render(line, ai_postgres_host=derived, **variables) == f"AUTOBOT_POSTGRES_HOST={host}"
+    tasks = _yaml(_AI / "tasks" / "env_files.yml")
+    stop = _named(tasks, "Fail when the user database's node has no address")
+    assert _holds(stop, ai_postgres_host=derived, **variables) is (host == "")
+    assert tasks.index(stop) < next(i for i, t in enumerate(tasks) if "ansible.builtin.template" in t)
 
 
 def test_the_ai_stack_asks_the_backends_node() -> None:
@@ -202,4 +227,20 @@ def test_the_single_box_playbook_keeps_the_password_across_an_update() -> None:
     role = _named(_yaml(_ANSIBLE / "roles" / "postgresql" / "tasks" / "databases.yml"), "Save credentials to file")
     marker = role["ansible.builtin.blockinfile"]["marker"].replace("{{ db_env_prefix }}", "AUTOBOT")
     assert written["marker"] == marker, "one block, whoever writes it"
-    assert written["path"] == "{{ autobot_creds_file }}"
+    settled = _named(tasks, "Settle the credentials file")["ansible.builtin.set_fact"]
+    assert settled == {"_autobot_creds_path": "{{ autobot_creds_file }}"}
+    read = _named(tasks, "Read existing autobot_app password")
+    assert written["path"] == read["vars"]["postgres_credentials_path"] == "{{ _autobot_creds_path }}"
+
+
+def test_the_single_box_playbook_leaves_one_password_line() -> None:
+    """The role reads every line with the key, and an old file has one outside the block (#12907)."""
+    tasks = _yaml(_SINGLE_BOX)[0]["tasks"]
+    collapse = _named(tasks, "Leave one assignment for each AUTOBOT key")
+    assert collapse["ansible.builtin.include_role"] == {"name": "postgresql", "tasks_from": "credentials_reconcile"}
+    assert collapse["vars"] == {
+        "db_env_prefix": "AUTOBOT",
+        "postgresql_credentials_dir": "{{ _autobot_creds_path | dirname }}",
+        "postgresql_credentials_file": "{{ _autobot_creds_path | basename }}",
+    }
+    assert tasks.index(collapse) > tasks.index(_named(tasks, "Write the AUTOBOT block"))
