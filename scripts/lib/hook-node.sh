@@ -15,6 +15,8 @@
 #     version is the lockfile's. Otherwise `npm ci --ignore-scripts` runs from copies of the frontend's manifest,
 #     lockfile and linked packages' manifests in <cache>/autobot/hook-node/<hash of those files>, built
 #     atomically (temp dir + mv -T) and reused; <cache> is an absolute $XDG_CACHE_HOME, else $HOME/.cache.
+#     A flock on <entry>.lock makes one resolver per key build at a time; without a flock command they are
+#     not serialised (the build stays atomic, but a broken entry may be moved while another replaces it).
 #     That first run installs the frontend's whole dependency tree, so it needs network access to the npm
 #     registry and takes as long as a fresh `npm ci`. The checkout's own node_modules is never written.
 
@@ -48,6 +50,7 @@ import os
 import sys
 
 frontend = sys.argv[1]
+root = os.path.realpath(os.curdir)
 with open(os.path.join(frontend, "package-lock.json"), encoding="utf-8") as lock:
     packages = json.load(lock)["packages"]
 print(os.path.join(frontend, "package.json"))
@@ -55,7 +58,8 @@ print(os.path.join(frontend, "package-lock.json"))
 for entry in packages.values():
     if entry.get("link"):
         linked = os.path.normpath(os.path.join(frontend, entry["resolved"], "package.json"))
-        if os.path.isabs(linked) or linked.split(os.sep)[0] == "..":
+        inside = os.path.commonpath([root, os.path.realpath(linked)]) == root  # a symlink may lead out
+        if os.path.isabs(linked) or linked.split(os.sep)[0] == ".." or not inside:
             sys.exit(f"hook-node: {frontend}'s lockfile links a package outside the repository: {linked}")
         print(linked)
 INPUTS
@@ -71,7 +75,7 @@ _hook_node_build() {
     for file in "$@"; do
         mkdir -p -- "$tmp/$(dirname "$file")" && cp -- "$file" "$tmp/$file" || { _hook_venv_drop "$tmp"; return 1; }
     done
-    if (cd "$tmp/$dir" && npm ci --ignore-scripts --no-audit --no-fund >&2) &&
+    if (cd "$tmp/$dir" && npm ci --ignore-scripts --no-audit --no-fund >&2 9>&-) &&
         [ -x "$tmp/$dir/node_modules/.bin/openapi-typescript" ]; then
         mv -T -- "$tmp" "$final" 2>/dev/null || [ -x "$final/$dir/node_modules/.bin/openapi-typescript" ] ||
             { _hook_venv_drop "$tmp"; return 1; }
@@ -81,6 +85,26 @@ _hook_node_build() {
     _hook_venv_drop "$tmp"
     return 1
 }
+
+# Builds the entry CACHE ($1) for frontend $2 from the input files $3..., one resolver per key at a time. The lock
+# file sits beside the entry and only this subshell holds it, so it is released however the subshell ends.
+_hook_node_publish() (
+    cache="$1" dir="$2" tool="node_modules/.bin/openapi-typescript"
+    shift 2
+    mkdir -p -- "$(dirname "$cache")" || exit 1
+    if command -v flock >/dev/null 2>&1; then
+        { exec 9>"$cache.lock" && flock 9; } || { echo "hook-node: cannot lock $cache.lock" >&2; exit 1; }
+    else
+        echo "hook-node: no flock command; concurrent commits are not serialised" >&2
+    fi
+    [ -x "$cache/$dir/$tool" ] && exit 0  # published while this one waited
+    # An entry without the tool can never be published over: move it aside (pruned like a dead build).
+    if [ -e "$cache" ] && ! mv -T -- "$cache" "$cache.build.broken.$$"; then
+        echo "hook-node: cannot move the broken cache entry $cache aside" >&2
+        exit 1
+    fi
+    _hook_node_build "$cache" "$dir" "$@"
+)
 
 resolve_openapi_typescript() {
     local root="$1" dir="$2" py="$3" tool="node_modules/.bin/openapi-typescript" list inputs=() key cache
@@ -95,12 +119,7 @@ resolve_openapi_typescript() {
     if [ -x "$cache/$dir/$tool" ]; then
         touch -- "$cache" 2>/dev/null || true
     else
-        # An entry without the tool can never be published over: move it aside (pruned like a dead build).
-        if [ -e "$cache" ] && ! mv -T -- "$cache" "$cache.build.broken.$$"; then
-            echo "hook-node: cannot move the broken cache entry $cache aside" >&2
-            return 1
-        fi
-        (cd "$root" && _hook_node_build "$cache" "$dir" "${inputs[@]}") || {
+        (cd "$root" && _hook_node_publish "$cache" "$dir" "${inputs[@]}") || {
             echo "hook-node: could not install openapi-typescript into $cache" >&2
             return 1
         }

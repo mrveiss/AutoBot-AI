@@ -183,7 +183,7 @@ _hook_venv_prune() {
         n=$((n + 1))
         [ "$n" -gt 3 ] || continue
         [ -z "$(find "$dir" -maxdepth 0 -mtime +14 2>/dev/null)" ] || rm -rf -- "$dir"
-    done < <(ls -1dt "$parent"/* 2>/dev/null | grep -v '\.build\.' | grep -vxF "$keep")
+    done < <(ls -1dt "$parent"/* 2>/dev/null | grep -v -e '\.build\.' -e '\.lock$' | grep -vxF "$keep")
 }
 
 # The CPU torch index (the default wheel drags in ~1.6GB of CUDA) lives in ci-parity-pins.sh, which

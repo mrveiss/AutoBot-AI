@@ -336,6 +336,8 @@ python:
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
+  - 'scripts/lib/hook-python.sh'  # #22937: repo_tests/hook_pinned_python_22937_test.py sources it
+  - 'scripts/lib/hook-node.sh'  # #22937: repo_tests/hook_pinned_node_22937_test.py sources it
   - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
