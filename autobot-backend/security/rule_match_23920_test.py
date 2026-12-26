@@ -4,12 +4,14 @@
 # Author: mrveiss
 """A denied command written another way gets the same verdict (#23920)."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionMode, config
+from secure_command_executor import SecureCommandExecutor
 from security.permission_ruleset import SOURCE_RULESET
 from services.permission_matcher import MatchResult, PermissionMatcher
 
@@ -146,3 +148,81 @@ def test_a_link_out_of_the_temporary_folder_is_followed(tmp_path, base: Permissi
         assert _verdict(base, f"rm -rf {link}/ssl") == MatchResult.DENY
         assert _verdict(base, f"rm -rf {link}/") == MatchResult.DENY
         assert _verdict(base, f"rm -rf {link}") == MatchResult.DEFAULT
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "re\\\nboot",
+        "sudo \\\nreboot",
+        "rm -rf \\\n/etc",
+        "ls # don't\necho $(reboot)",
+        "cat <<'E'\ndon't\nE\necho $(reboot)",
+        "cat <<E\n$(reboot)\nE",
+        "rm -rf ./*",
+        "cd / && rm -rf ./*",
+        "rm -rf /tmp/a/../b",
+        "ln -s / /tmp/x && rm -rf /tmp/x/etc",
+        "rm -rf /tmp/*/etc",
+        "f () { reboot; }; f",
+        "X+=1 reboot",
+        "a[0]=1 reboot",
+        "builtin eval reboot",
+        "$((reboot) )",
+        "pkexec reboot",
+        "runuser -u bob reboot",
+        "runuser -l bob -c 'reboot'",
+        "systemd-run --scope reboot",
+        "unshare -r reboot",
+        "strace -f reboot",
+        "watch -n 5 reboot",
+        "parallel reboot ::: a",
+        "su -c 'reboot' root",
+        "trap 'reboot' EXIT",
+        "$HOME/bin/reboot",
+    ],
+)
+def test_a_reviewed_bypass_is_denied(base: PermissionMatcher, command: str) -> None:
+    assert base.match("Bash", command)[0] == MatchResult.DENY
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "# $(reboot)",
+        "ls # `reboot`",
+        "cat <<'E'\n$(reboot)\nE",
+        "command -v reboot",
+        "command -V reboot",
+        "rm -rf ./dist",
+        "rm -rf ./build/*",
+        "rm -rf /tmp/build/*",
+        "echo $((1+2))",
+        "trap - INT",
+    ],
+)
+def test_contrast_a_reviewed_false_refusal_is_gone(base: PermissionMatcher, command: str) -> None:
+    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+
+
+@pytest.mark.parametrize("command", ["rm -rf /tmp/a\0b", "watch -d reboot", "parallel ::: reboot", "su -c"])
+def test_a_reviewed_unreadable_form_asks_or_is_refused(base: PermissionMatcher, command: str) -> None:
+    assert base.match("Bash", command)[0] in (MatchResult.ASK, MatchResult.DENY)
+
+
+def test_sudo_list_hits_no_rule_for_the_named_command(base: PermissionMatcher) -> None:
+    result, rule = base.match("Bash", "sudo -l reboot")
+
+    assert result != MatchResult.DENY
+    assert rule is None or rule.pattern != "reboot"
+
+
+@pytest.mark.asyncio
+async def test_a_matcher_that_fails_asks_instead_of_skipping_the_rules(monkeypatch) -> None:
+    executor = SecureCommandExecutor(use_docker_sandbox=False)
+    broken = SimpleNamespace(match=lambda tool, command: 1 / 0)
+    monkeypatch.setattr(executor, "_get_permission_matcher", lambda: broken)
+
+    action, _info = await executor.check_permission_rules("ls")
+
+    assert action == "ask"

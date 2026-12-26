@@ -63,6 +63,12 @@ def _options_and_operands(command: ParsedCommand) -> Tuple[Set[str], List[str]]:
     return flags, operands
 
 
+def _leaves_the_folder(target: str) -> bool:
+    """A ``..`` part, or a glob with more path behind it: where it ends up is not on the line."""
+    parts = target.split("/")
+    return ".." in parts or any(c in part for part in parts[:-1] for c in _GLOB_CHARS)
+
+
 def _in_scratch(target: str, path: str) -> bool:
     """True when *path* (normalised) is strictly inside a scratch root, links followed."""
     for root in scratch_roots():
@@ -79,15 +85,20 @@ def _in_scratch(target: str, path: str) -> bool:
     return False
 
 
-def _target_named(target: str, pattern: str) -> bool:
+def _target_named(target: str, pattern: str, linked: bool) -> bool:
     """Whether the ``rm`` target falls under the rule's target pattern."""
     if target.startswith("/"):
         path = "/" + posixpath.normpath(target).lstrip("/")
-        if pattern == "/*":
-            return not _in_scratch(target, path)
+        if pattern == "/*":  # a line that makes links may point a scratch path anywhere
+            return linked or _leaves_the_folder(target) or not _in_scratch(target, path)
         return fnmatch.fnmatchcase(path, pattern)
     if pattern == ".*":
-        return not target.startswith("~") and posixpath.normpath(target).startswith(".")
+        if target.startswith("~"):
+            return False
+        plain = posixpath.normpath(target)
+        # ``./*`` is everything here: the ``./`` in front must be seen before it is normalised away.
+        everything = target.startswith("./") and plain[:1] in _GLOB_CHARS + "{"
+        return everything or plain.startswith(".")
     if pattern == "~":
         return target.startswith("~") and posixpath.normpath(target) == "~"
     return fnmatch.fnmatchcase(target, pattern)
@@ -111,7 +122,7 @@ def _texts(command: ParsedCommand) -> List[str]:
     return lines + [line + " " for line in lines] + [f"> {target}" for target in command.writes]
 
 
-def _names(pattern: str, command: ParsedCommand) -> bool:
+def _names(pattern: str, command: ParsedCommand, linked: bool) -> bool:
     name, flags, operands = _pattern_parts(pattern)
     if " " not in pattern and not any(c in pattern for c in _GLOB_CHARS):
         return command.name == pattern
@@ -121,12 +132,13 @@ def _names(pattern: str, command: ParsedCommand) -> bool:
     if command.name != name or not flags <= given:
         return False
     if removes_paths(pattern):
-        return any(_target_named(target, operands[0]) for target in targets)
+        return any(_target_named(target, operands[0], linked) for target in targets)
     return fnmatch.fnmatchcase(" ".join(targets), " ".join(operands))
 
 
 def pattern_names_a_command(pattern: str, parsed: ParsedLine) -> bool:
-    return any(_names(pattern, command) for command in parsed.commands)
+    linked = any(command.name == "ln" for command in parsed.commands)
+    return any(_names(pattern, command, linked) for command in parsed.commands)
 
 
 def unreadable_target(parsed: ParsedLine) -> bool:

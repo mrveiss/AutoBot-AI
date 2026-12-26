@@ -250,14 +250,10 @@ class SecureCommandExecutor(CommandResultBuilders):
         if not config.permission.enabled:
             return None
 
-        if self._permission_matcher is None:
-            try:
-                from services.permission_matcher import PermissionMatcher
+        if self._permission_matcher is None:  # an import failure is the caller's to handle: it asks
+            from services.permission_matcher import PermissionMatcher
 
-                self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
-            except ImportError as e:
-                logger.warning(f"Permission matcher not available: {e}")
-                return None
+            self._permission_matcher = PermissionMatcher(is_admin=self.is_admin)
 
         return self._permission_matcher
 
@@ -366,17 +362,16 @@ class SecureCommandExecutor(CommandResultBuilders):
             - action is "allow", "ask", "deny", or None (for default/risk-based)
             - rule_info contains matched rule details or None
         """
-        matcher = self._get_permission_matcher()
-        if not matcher:
-            return None, None
-
         try:
+            matcher = self._get_permission_matcher()
+            if not matcher:
+                return None, None
             result, rule = matcher.match(tool, command)
             return await self._process_permission_match(result, rule, command, tool)
 
-        except Exception as e:
-            logger.error(f"Permission rule check failed: {e}")
-            return None, None
+        except Exception as e:  # unchecked is not allowed: a person decides
+            logger.error(f"Permission rule check failed, so the command needs approval: {e}")
+            return "ask", self._build_rule_info("ask", None, "Permission rules could not be checked")
 
     async def _check_approval_memory(self, command: str, tool: str = "Bash") -> bool:
         """

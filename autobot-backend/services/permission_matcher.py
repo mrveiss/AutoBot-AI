@@ -120,7 +120,7 @@ class _Line:
             return False
         # An ``rm`` rule is about targets, which only the parsed command shows: its text alone
         # would refuse ``rm -rf /tmp/build`` under the root rule.
-        as_text = not (removes_paths(rule.pattern) and self.parsed.readable)
+        as_text = not (removes_paths(rule.pattern) and (self.parsed.readable or self.parsed.nul))
         if as_text and any(rule.matches(tool, form) for form in self.forms):
             return True
         return pattern_names_a_command(rule.pattern, self.parsed)
