@@ -177,6 +177,42 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     return False
 
 
+_STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+
+
+def interpreter_reads_stdin(words: List[str]) -> bool:
+    """True when the interpreter at ``words[0]`` takes its program from standard input (#23300).
+
+    No script operand, no inline code and no module; or ``-`` / ``/dev/stdin`` named as the script. A stdin
+    redirection replaces the pipe, so the program then comes from the file or text instead.
+    """
+    fam = _family(_interpreter_base(words[0]))
+    i = 1
+    while i < len(words):
+        tok = words[i]
+        op, fd, used = redirection(tok, words[i + 1] if i + 1 < len(words) else None)
+        if used:
+            if op in ("<", "<<", "<<<") and fd in ("", "0"):
+                return False
+            i += used
+        elif tok == "--":
+            return i + 1 == len(words) or words[i + 1] in _STDIN_PATHS
+        elif tok in _STDIN_PATHS:
+            return True
+        elif _is_option(tok, fam):
+            inline, takes_next = _read_option(tok, fam)
+            if inline or (fam.modules and tok.startswith("-m")):
+                return False
+            if _sets_stdin(tok, fam):
+                return True
+            i += 2 if takes_next else 1
+        elif tok in fam.subcommands:
+            i += 1
+        else:
+            return False
+    return True
+
+
 def _interpreter_base(word: str) -> str:
     """Basename of the interpreter ``word`` names; a head the wrapper walk left glued to more text (``node;foo``)
     resolves to its first interpreter word, so ``_family`` only ever sees a name of ``INTERPRETERS``."""

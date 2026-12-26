@@ -36,7 +36,8 @@ from security.docker_unwrap import (
     first_word_in,
     strip_docker_quoting,
 )
-from security.script_file_check import redirection
+from security.network_tool_commands import NETWORK_TOOL_COMMANDS
+from security.script_file_check import INTERPRETERS, interpreter_reads_stdin, redirection
 
 # Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
@@ -244,22 +245,39 @@ def _shell_reads_stdin(head: List[str]) -> bool:
     return True
 
 
-def piped_shell_findings(command: str) -> List[str]:
-    """A shell fed by a pipeline runs what the pipeline prints: a container CLI anywhere upstream is denied (#22929).
+def _stdin_program(segment: str) -> Optional[str]:
+    """The interpreter in ``segment`` (behind any wrapper) that runs what it is piped, or None."""
+    tokens = split_or_fallback(segment)
+    head = command_args(tokens, INTERPRETERS)
+    if not head:
+        return None
+    words = [strip_docker_quoting(t) for t in head]
+    shell = command_args(tokens, SHELL_BINARIES)
+    reads = (shell is not None and _shell_reads_stdin(shell)) or interpreter_reads_stdin(words)
+    return os.path.basename(words[0]) if reads else None
 
-    Needs the WHOLE line: the executor judges a chained line segment by segment and calls this on the line first.
+
+def piped_shell_findings(command: str) -> List[str]:
+    """A shell or interpreter fed by a pipeline runs what the pipeline prints: nobody inspected that.
+
+    Denied when a container CLI is anywhere upstream of a shell (#22929), or a network tool is anywhere
+    upstream of a shell or interpreter (#23300). Needs the WHOLE line: the executor judges a chained line
+    segment by segment and calls this on the line first.
     """
     pairs, found = split_command_line(command), []
     for k, (segment, _op) in enumerate(pairs):
-        head = command_args(split_or_fallback(segment), SHELL_BINARIES) if k and pairs[k - 1][1] in _PIPES else None
-        if not head or not _shell_reads_stdin(head):
+        program = _stdin_program(segment) if k and pairs[k - 1][1] in _PIPES else None
+        if not program:
             continue
         start = k
         while start and pairs[start - 1][1] in _PIPES:
             start -= 1
-        cli = next((hit for upstream, _ in pairs[start:k] if (hit := first_word_in(upstream, CONTAINER_CLIS))), None)
-        if cli:
+        upstream = [text for text, _ in pairs[start:k]]
+        cli = next((hit for text in upstream if (hit := first_word_in(text, CONTAINER_CLIS))), None)
+        if cli and program in SHELL_BINARIES:
             found.append(f"Container CLI feeds a shell that reads its program from stdin: {cli.split()[0]}")
+        if any(command_args(split_or_fallback(text), NETWORK_TOOL_COMMANDS) for text in upstream):
+            found.append(f"A network download feeds {program}, which runs it unread (#23300)")
     return found
 
 
