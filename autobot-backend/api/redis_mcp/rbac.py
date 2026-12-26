@@ -327,7 +327,9 @@ async def resolve_bundle_for_user(user_id: str, role: str = "user") -> tuple[str
     # 3. Global env default
     import os  # noqa: PLC0415
 
-    env_bundle = os.getenv("AUTOBOT_VOICE_TOOLSETS", "voice_safe")
+    from autobot_shared.ssot_value import declared_default  # noqa: PLC0415
+
+    env_bundle = os.getenv("AUTOBOT_VOICE_TOOLSETS")
     if env_bundle not in _VALID_BUNDLES:
-        env_bundle = "voice_safe"
+        env_bundle = declared_default("misc.voice_toolset_bundle")
     return env_bundle, "global_env"

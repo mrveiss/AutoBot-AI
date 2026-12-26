@@ -37,6 +37,7 @@ from api.openai_compat import (
 )
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
@@ -142,7 +143,7 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
     return LLMRequest(
         messages=messages,
         model_name=effective_model,
-        temperature=body.temperature if body.temperature is not None else 0.7,
+        temperature=body.temperature if body.temperature is not None else config.llm_temperature,
         max_tokens=body.max_tokens,
         max_tokens_explicit="max_tokens" in body.model_fields_set,  # sent by the client, not the 1024 default (#23416)
         top_p=body.top_p if body.top_p is not None else 1.0,
