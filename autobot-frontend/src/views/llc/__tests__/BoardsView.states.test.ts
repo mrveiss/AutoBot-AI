@@ -33,7 +33,7 @@ let wrapper: VueWrapper
 
 async function show(boards: Promise<unknown>): Promise<void> {
   get.mockReturnValueOnce(boards)
-  wrapper = mount(BoardsView, { global: { plugins: [i18n] } })
+  wrapper = mount(BoardsView, { attachTo: document.body, global: { plugins: [i18n] } })
   await flushPromises()
 }
 
@@ -41,13 +41,16 @@ const createButtons = () => wrapper.findAll('button').filter((b) => b.text() ===
 const has = (id: string) => wrapper.find(`[data-testid="${id}"]`).exists()
 
 describe('BoardsView states', () => {
-  beforeEach(() => { get.mockReset() })
+  // Every other read (the projects of the create dialog) answers empty.
+  beforeEach(() => { get.mockReset().mockResolvedValue([]) })
   afterEach(() => wrapper.unmount())
 
   it('an empty list says so and offers one create button', async () => {
     await show(Promise.resolve([]))
-    expect(wrapper.get('[data-testid="boards-empty"]').text()).toBe(en.llc.boards.empty)
+    expect(wrapper.get('[data-testid="boards-empty"]').text()).toContain(en.llc.boards.empty)
     expect(createButtons()).toHaveLength(1)
+    await createButtons()[0].trigger('click')
+    expect(document.body.textContent).toContain(en.llc.boards.createTitle)
   })
 
   it('a list with boards shows them, with one create button and no empty state', async () => {

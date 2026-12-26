@@ -33,6 +33,12 @@
     <div v-if="!companyId" class="state-msg">{{ $t('llc.approvals.selectCompany') }}</div>
 
     <template v-else>
+      <BaseAlert v-if="loadFailed" variant="error" :message="$t('llc.approvals.loadFailed')" data-testid="approvals-load-error">
+        <template #actions>
+          <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="fetchApprovals">{{ $t('llc.board.retry') }}</BaseButton>
+        </template>
+      </BaseAlert>
+
       <!-- Filters -->
       <div class="inbox-filters">
         <select v-model="filters.type" class="filter-select">
@@ -51,7 +57,16 @@
       <!-- Pending Tab -->
       <div v-if="activeTab === 'pending'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <EmptyState v-else-if="filteredPending.length === 0" :title="$t('llc.approvals.noPending')" data-testid="approvals-pending-empty" />
+        <ListEmptyState
+          v-else-if="pendingCount === 0 && !loadFailed"
+          icon="check-circle"
+          :title="$t('llc.approvals.noPending')"
+          :message="$t('llc.approvals.noPendingHint')"
+          :action-label="$t('llc.approvals.seeActivity')"
+          data-testid="approvals-pending-empty"
+          @action="router.push({ name: 'llc-activity', params: { companyId } })"
+        />
+        <ListEmptyState v-else-if="pendingCount > 0 && filteredPending.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-pending-no-match" />
         <div
           v-for="item in filteredPending"
           :key="item.id"
@@ -114,7 +129,8 @@
       <!-- History Tab -->
       <div v-if="activeTab === 'history'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <EmptyState v-else-if="filteredHistory.length === 0" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
+        <ListEmptyState v-else-if="historyItems.length === 0 && !loadFailed" icon="history" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
+        <ListEmptyState v-else-if="historyItems.length > 0 && filteredHistory.length === 0" icon="search" :title="$t('llc.approvals.noMatch')" data-testid="approvals-history-no-match" />
         <div
           v-for="item in filteredHistory"
           :key="item.id"
@@ -139,11 +155,12 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, EmptyState } from '@autobot/ui'
+import { BaseAlert, BaseButton } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import StuckFileCleanupPanel from '@/components/llc/StuckFileCleanupPanel.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime } from '@/utils/formatHelpers'
@@ -154,6 +171,7 @@ import type { components } from '@/types/generated/api'
 const logger = createLogger('ApprovalsInbox')
 const api = useApiClient()
 const route = useRoute()
+const router = useRouter()
 const { t } = useI18n()
 const { showToast } = useNotificationBus()
 
@@ -173,6 +191,7 @@ const isLoading = ref(false)
 const activeTab = ref<'pending' | 'history'>('pending')
 const expandedPayloads = ref<Set<string>>(new Set())
 const processing = ref<Set<string>>(new Set())
+const loadFailed = ref(false)
 const filters = ref({ type: '', status: '', search: '' })
 const noteTarget = ref<{ id: string; decision: string } | null>(null)
 const decisionNote = ref('')
@@ -270,8 +289,10 @@ async function fetchApprovals() {
       `/api/llc/approvals?company_id=${companyId.value}`
     )
     approvals.value = Array.isArray(data) ? data : (data as { items: Approval[] }).items ?? []
+    loadFailed.value = false
   } catch (err) {
     logger.error('Failed to fetch approvals', err)
+    loadFailed.value = true
   } finally {
     isLoading.value = false
   }

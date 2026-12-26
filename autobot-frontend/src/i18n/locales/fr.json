@@ -4231,7 +4231,8 @@
       "stepRollupEmpty": "Aucune étape de processus n'est encore cartographiée, il n'y a donc rien à totaliser.",
       "stepRollupUnavailable": "Les totaux n'ont pas pu être chargés.",
       "stepRollupToolNote": "Une étape compte pour chaque outil de son rôle : les totaux par outil ne s'additionnent donc pas aux totaux par rôle.",
-      "perMonth": "par mois"
+      "perMonth": "par mois",
+      "loadFailed": "Certains coûts n'ont pas pu être chargés, les totaux ci-dessous sont donc incomplets"
     },
     "heartbeat": {
       "title": "Moniteur de heartbeat",
@@ -4283,7 +4284,7 @@
       "statusChangesRequested": "Modifications demandées",
       "searchPlaceholder": "Rechercher...",
       "loading": "Chargement...",
-      "noPending": "Aucune approbation en attente.",
+      "noPending": "Aucune approbation en attente",
       "requestedBy": "Demandé par : {id}",
       "showPayload": "Afficher la charge utile",
       "hidePayload": "Masquer la charge utile",
@@ -4294,13 +4295,17 @@
       "cancel": "Annuler",
       "confirm": "Confirmer",
       "noHistory": "Aucun historique trouvé.",
-      "decidedBy": "Décidé par : {id}"
+      "decidedBy": "Décidé par : {id}",
+      "noPendingHint": "Lorsqu'un agent a besoin de votre accord avant une action protégée, la demande apparaît ici.",
+      "seeActivity": "Voir l'activité récente",
+      "noMatch": "Aucune approbation ne correspond à ces filtres",
+      "loadFailed": "Impossible de charger les approbations"
     },
     "boards": {
       "title": "Tableaux",
       "count": "{count} tableaux",
       "loading": "Chargement des tableaux…",
-      "empty": "Aucun tableau pour le moment — les tableaux sont créés par projet (Kanban) et par sprint (Sprint).",
+      "empty": "Aucun tableau pour le moment",
       "created": "Créé le {date}",
       "newKanban": "Nouveau tableau Kanban",
       "createTitle": "Créer un tableau Kanban",
@@ -4310,7 +4315,8 @@
       "noProjects": "Aucun projet pour le moment — créez d'abord un projet.",
       "creating": "Création…",
       "create": "Créer le tableau",
-      "loadFailed": "Impossible de charger les tableaux"
+      "loadFailed": "Impossible de charger les tableaux",
+      "emptyHint": "Créez un tableau pour voir les éléments de travail d'un projet passer du backlog à terminé."
     },
     "kanban": {
       "title": "Tableau Kanban",
@@ -4347,7 +4353,8 @@
       "ariaChart": "Diagramme de Gantt de la chronologie du projet",
       "unscheduled": "non planifié",
       "scopedTo": "Limité à {name}",
-      "showAll": "Afficher toute l'entreprise"
+      "showAll": "Afficher toute l'entreprise",
+      "loadFailed": "Impossible de charger la chronologie"
     },
     "backlog": {
       "itemCount": "{count} éléments",
@@ -4570,11 +4577,12 @@
       "title": "Arbre des objectifs",
       "retry": "Réessayer",
       "loading": "Chargement…",
-      "empty": "Aucun objectif trouvé.",
+      "empty": "Aucun objectif pour le moment",
       "linkedItemsFor": "Éléments liés à :",
       "loadingItems": "Chargement des éléments…",
       "noLinkedItems": "Aucun élément de travail lié.",
-      "itemCount": "{count} éléments"
+      "itemCount": "{count} éléments",
+      "emptyHint": "Commencez par une vision, puis déclinez-la en missions, objectifs et résultats clés."
     },
     "companyTree": {
       "title": "Hiérarchie des entreprises",

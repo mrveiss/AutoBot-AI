@@ -11,6 +11,11 @@
     <div v-if="!companyId" class="state-msg">{{ $t('llc.cost.selectCompany') }}</div>
 
     <template v-else>
+    <BaseAlert v-if="failed.budgets || failed.events" variant="error" :message="$t('llc.cost.loadFailed')" data-testid="cost-load-error">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" :disabled="isLoading" @click="loadAll">{{ $t('llc.board.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
     <!-- Summary cards -->
     <div class="summary-cards">
       <div class="summary-card">
@@ -209,8 +214,8 @@
       </template>
     </div>
 
-    <!-- Bar chart: daily spend -->
-    <div class="chart-section">
+    <!-- Bar chart: daily spend. Hidden after a failed load: "no spend" would be a guess. -->
+    <div v-if="!failed.events" class="chart-section">
       <h3 class="section-title">{{ $t('llc.cost.dailySpend') }}</h3>
       <!-- #13617: gated on rows actually carrying dates. `dailyBars` always
            returns thirty entries, so the old `length === 0` branch could never
@@ -270,7 +275,7 @@
           <tr v-if="isLoading">
             <td colspan="8" class="state-msg">{{ $t('llc.cost.loading') }}</td>
           </tr>
-          <tr v-else-if="filteredEvents.length === 0">
+          <tr v-else-if="filteredEvents.length === 0 && !failed.events">
             <td colspan="8"><EmptyState compact :title="$t('llc.cost.noEvents')" data-testid="cost-events-empty" /></td>
           </tr>
           <tr v-for="ev in filteredEvents" :key="ev.id">
@@ -296,9 +301,9 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseModal, EmptyState, saveTextFile } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal, EmptyState, saveTextFile } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
-import type { components } from '@/types/generated/api'
+import { useCostDashboardData, type BudgetEntry, type CostEvent } from '@/composables/llc/useCostDashboardData'
 import { isPendingApproval } from '@/utils/pendingApproval'
 import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct,
   TOKEN_LIMIT_MIN, defaultBudgetForm } from './budgetLimitRequest'
@@ -311,67 +316,16 @@ const { t } = useI18n()
 const props = defineProps<{ companyId?: string }>()
 const companyId = computed(() => (route.params.companyId as string) ?? props.companyId ?? '')
 
-interface BudgetEntry {
-  agent_id: string
-  agent_name?: string
-  budget_mode: 'dollars' | 'tokens'
-  budget_limit: string
-  budget_spent: string
-  token_limit: number | null
-  tokens_spent: number
-  remaining: string
-  is_over_limit: boolean
-  alert_triggered: boolean
-  alert_threshold: number
-}
-
-/**
- * A row from `/api/llc/cost-events` (#13617).
- *
- * Nullable where the server genuinely has nothing to send: today these rows
- * are per-agent budget *totals*, not a per-event log, so there is no date, no
- * single model, and no input/output split. Declaring those non-null is what
- * let the view read `undefined` off every field and crash on the first row.
- */
-interface CostEvent {
-  id: string
-  agent_id: string
-  work_item_id?: string | null
-  model?: string | null
-  provider?: string | null
-  input_tokens?: number | null
-  output_tokens?: number | null
-  /** Total tokens against the budget, when the in/out split is unknown. */
-  tokens_spent?: number | null
-  cost: number
-  created_at?: string | null
-  /** What this row is — `budget_summary` means a running total, not an event. */
-  source?: string | null
-}
-
-const budgets = ref<BudgetEntry[]>([])
-const costEvents = ref<CostEvent[]>([])
-
-/**
- * What the mapped operation costs to run, by role and by tool (#14599).
- *
- * Every bucket reports its coverage next to its total. A step nobody measured
- * is excluded from the sum and counted in `not_costable` — never folded in as
- * zero, which would make a partial total indistinguishable from a complete one.
- */
-type RollupBucket = components['schemas']['RollupBucketOut']
-const rollupByRole = ref<RollupBucket[]>([])
-const rollupByTool = ref<RollupBucket[]>([])
-/** The request did not answer — distinct from answering "nothing is mapped". */
-const rollupFailed = ref(false)
+const {
+  budgets, costEvents, rollupByRole, rollupByTool, rollupFailed,
+  isLoading, costEventsUnavailable, failed, fetchBudgets, loadAll,
+} = useCostDashboardData(companyId)
 
 /** The two groupings, so the table markup is written once rather than twice. */
 const rollupGroups = computed(() => [
   { key: 'role', title: t('llc.cost.byRole'), columnLabel: t('llc.cost.role'), buckets: rollupByRole.value },
   { key: 'tool', title: t('llc.cost.byTool'), columnLabel: t('llc.cost.tool'), buckets: rollupByTool.value },
 ])
-const isLoading = ref(false)
-const costEventsUnavailable = ref(false)
 const filters = ref({ agent: '', dateFrom: '', dateTo: '' })
 
 const settingsModal = reactive({
@@ -557,59 +511,7 @@ async function saveBudgetSettings() {
   }
 }
 
-async function fetchBudgets() {
-  if (!companyId.value) return
-  try {
-    const data = await api.get<BudgetEntry[] | { items: BudgetEntry[] }>(`/api/llc/budget?company_id=${companyId.value}`)
-    budgets.value = Array.isArray(data) ? data : (data as { items: BudgetEntry[] }).items ?? []
-  } catch (err) {
-    logger.warn('Budget fetch failed', err)
-  }
-}
-
-async function fetchStepRollup() {
-  if (!companyId.value) return
-  rollupFailed.value = false
-  try {
-    const data = await api.get<components['schemas']['StepRollupResponse']>(
-      `/api/llc/costs/step-rollup?company_id=${companyId.value}`,
-    )
-    // Validated before it is rendered: a payload of the wrong shape reaching
-    // the template is what took the whole role detail down in #14598, and the
-    // dashboard down in #13617.
-    rollupByRole.value = Array.isArray(data?.by_role) ? data.by_role : []
-    rollupByTool.value = Array.isArray(data?.by_tool) ? data.by_tool : []
-  } catch (err) {
-    logger.error('Step rollup fetch failed', err)
-    rollupByRole.value = []
-    rollupByTool.value = []
-    rollupFailed.value = true
-  }
-}
-
-async function fetchCostEvents() {
-  if (!companyId.value) return
-  isLoading.value = true
-  try {
-    const data = await api.get<CostEvent[] | { items: CostEvent[] }>(`/api/llc/cost-events?company_id=${companyId.value}`)
-    costEvents.value = Array.isArray(data) ? data : (data as { items: CostEvent[] }).items ?? []
-    costEventsUnavailable.value = false
-  } catch (err: unknown) {
-    const status = (err as { status?: number })?.status
-    if (status === 404) {
-      costEventsUnavailable.value = true
-    } else {
-      logger.error('Cost events fetch failed', err)
-    }
-  } finally {
-    isLoading.value = false
-  }
-}
-
-onMounted(async () => {
-  if (!companyId.value) return
-  await Promise.all([fetchBudgets(), fetchCostEvents(), fetchStepRollup()])
-})
+onMounted(loadAll)
 </script>
 
 <style scoped>

@@ -29,7 +29,7 @@
         <h2 class="roles-title">{{ t('llcRoles.title') }}</h2>
         <p class="roles-subtitle">{{ t('llcRoles.subtitle') }}</p>
       </div>
-      <BaseButton variant="primary" :disabled="!companyId" @click="openCreateModal">
+      <BaseButton v-if="!companyId || isLoading || errorMessage || roles.length" variant="primary" :disabled="!companyId" @click="openCreateModal">
         {{ t('llcRoles.addRole') }}
       </BaseButton>
     </header>
@@ -41,7 +41,7 @@
 
       <p v-if="isLoading" class="roles-state">{{ t('llcRoles.loading') }}</p>
 
-      <EmptyState v-else-if="roles.length === 0" :title="t('llcRoles.empty')" data-testid="roles-empty" />
+      <template v-else-if="roles.length === 0"><ListEmptyState v-if="!errorMessage" icon="users" :title="t('llcRoles.empty')" :action-label="t('llcRoles.addRole')" data-testid="roles-empty" @action="openCreateModal" /></template>
 
       <div v-else class="roles-layout">
         <BaseCard class="roles-list-card">
@@ -337,7 +337,8 @@ import type { components } from '@/types/generated/api'
 import { createLogger } from '@/utils/debugUtils'
 import RoleAttachmentPanel from '@/components/llc/RoleAttachmentPanel.vue'
 import RoleWorkflowsPanel from '@/components/llc/RoleWorkflowsPanel.vue'
-import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal, EmptyState } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { describeApiError } from '@/composables/llc/apiErrorMessage'
 
 interface RoleRow {

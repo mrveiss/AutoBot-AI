@@ -16,7 +16,7 @@
     <header class="browser-header">
       <h2 class="browser-title">{{ $t('llc.boards.title') }}</h2>
       <span class="browser-count">{{ $t('llc.boards.count', { count: boards.length }) }}</span>
-      <BaseButton variant="primary" class="new-board-btn" @click="openCreate">
+      <BaseButton v-if="isLoading || error || boards.length" variant="primary" class="new-board-btn" @click="openCreate">
         {{ $t('llc.boards.newKanban') }}
       </BaseButton>
     </header>
@@ -26,7 +26,15 @@
       <BaseAlert variant="error" :message="$t('llc.boards.loadFailed')" data-testid="boards-load-error" />
       <BaseButton variant="secondary" size="sm" class="boards-retry" @click="listBoards">{{ $t('llc.board.retry') }}</BaseButton>
     </template>
-    <EmptyState v-else-if="!boards.length" :title="$t('llc.boards.empty')" data-testid="boards-empty" />
+    <ListEmptyState
+      v-else-if="!boards.length"
+      icon="columns"
+      :title="$t('llc.boards.empty')"
+      :message="$t('llc.boards.emptyHint')"
+      :action-label="$t('llc.boards.newKanban')"
+      data-testid="boards-empty"
+      @action="openCreate"
+    />
 
     <div v-else class="card-grid">
       <button v-for="b in boards" :key="b.id" type="button" class="entity-card" @click="openBoard(b)">
@@ -75,7 +83,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BaseAlert, BaseButton, BaseModal, EmptyState } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useApiClient } from '@/plugins/api'
 import { useKanbanBoardsApi, type BoardSummary } from '@/composables/llc/useKanbanBoardsApi'
 import { createLogger } from '@/utils/debugUtils'

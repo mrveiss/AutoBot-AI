@@ -9,14 +9,9 @@
 -->
 <template>
   <div class="gantt-view">
-
-    <div v-if="loadError" class="board-load-error" role="alert">
-      <span class="board-load-error-text">{{ $t('llc.board.loadFailed') }}</span>
-      <span class="board-load-error-detail">{{ loadError }}</span>
-      <button type="button" class="board-load-error-retry" @click="loadProjects()">
-        {{ $t('llc.board.retry') }}
-      </button>
-    </div>
+    <BaseAlert v-if="loadError" variant="error" :message="$t('llc.gantt.loadFailed')" data-testid="gantt-load-error">
+      <template #actions><BaseButton variant="secondary" size="sm" :disabled="loading" @click="loadAll">{{ $t('llc.board.retry') }}</BaseButton></template>
+    </BaseAlert>
     <header class="gantt-toolbar">
       <h2 class="gantt-title">{{ $t('llc.gantt.title') }}</h2>
       <!-- #11701: board/sprint scope banner — shown when opened from a sprint board -->
@@ -27,7 +22,7 @@
       <div class="gantt-controls">
         <label v-if="!scopeLabel" class="gantt-field">
           <span class="gantt-field-label">{{ $t('llc.gantt.project') }}</span>
-          <select v-model="selectedProjectId" class="gantt-select" @change="loadTimeline">
+          <select v-model="selectedProjectId" class="gantt-select" @change="loadError = false; loadTimeline()">
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </label>
@@ -45,8 +40,7 @@
     </header>
 
     <div v-if="loading" class="gantt-state">{{ $t('llc.gantt.loading') }}</div>
-    <EmptyState v-else-if="!projects.length" :title="$t('llc.gantt.noProjects')" data-testid="gantt-no-projects" />
-    <EmptyState v-else-if="!items.length" :title="$t('llc.gantt.noItems')" data-testid="gantt-no-items" />
+    <template v-else-if="!projects.length || !items.length"><ListEmptyState v-if="!loadError" icon="stream" :title="projects.length ? $t('llc.gantt.noItems') : $t('llc.gantt.noProjects')" data-testid="gantt-empty" /></template>
 
     <div v-else ref="scrollEl" class="gantt-scroll" @scroll.passive="syncViewport">
       <svg
@@ -147,7 +141,8 @@
 
 <script setup lang="ts">
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { EmptyState, saveUrl } from '@autobot/ui'
+import { BaseAlert, BaseButton, saveUrl } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
@@ -560,7 +555,7 @@ async function exportPng() {
 }
 
 // #14064: a load failure must be visible, not just logged.
-const loadError = ref<string | null>(null)
+const loadError = ref(false)
 
 // --- data loading ---------------------------------------------------------
 async function loadProjects() {
@@ -573,7 +568,7 @@ async function loadProjects() {
     // #14064: logged only, so a failed project load rendered as an empty
     // roadmap — the same shape as a company with no projects.
     logger.error('Failed to load projects', err)
-    loadError.value = err instanceof Error ? err.message : String(err)
+    loadError.value = true
   }
 }
 
@@ -602,7 +597,7 @@ async function loadBoardScope() {
     // #14064: silently dropping the scope showed the whole company roadmap as
     // if no board filter had been asked for.
     logger.error('Failed to load board scope', err)
-    loadError.value = err instanceof Error ? err.message : String(err)
+    loadError.value = true
     scopedItemIds.value = null
     scopeLabel.value = ''
   }
@@ -635,6 +630,7 @@ async function loadTimeline() {
     }
   } catch (err) {
     logger.error('Failed to load timeline', err)
+    loadError.value = true
     items.value = []
     edges.value = []
   } finally {
@@ -642,12 +638,16 @@ async function loadTimeline() {
   }
 }
 
-onMounted(async () => {
+async function loadAll() {
+  loadError.value = false
   loading.value = true
   await loadBoardScope()
   await loadProjects()
   await loadTimeline()
-})
+  loading.value = false // loadTimeline returns early when there is no project to load
+}
+
+onMounted(loadAll)
 
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onDragMove)

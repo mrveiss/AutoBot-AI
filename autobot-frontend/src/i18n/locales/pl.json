@@ -3828,7 +3828,8 @@
       "stepRollupEmpty": "Nie zmapowano jeszcze żadnych kroków procesu, więc nie ma czego sumować.",
       "stepRollupUnavailable": "Nie udało się wczytać sum.",
       "stepRollupToolNote": "Krok liczy się do każdego narzędzia swojej roli, więc sumy narzędzi nie składają się na sumy ról.",
-      "perMonth": "miesięcznie"
+      "perMonth": "miesięcznie",
+      "loadFailed": "Nie udało się wczytać części kosztów, dlatego poniższe sumy są niepełne"
     },
     "heartbeat": {
       "skipReasonLabel": "Pominięto:",
@@ -3840,7 +3841,8 @@
     },
     "gantt": {
       "scopedTo": "Zawężono do {name}",
-      "showAll": "Pokaż całą firmę"
+      "showAll": "Pokaż całą firmę",
+      "loadFailed": "Nie udało się wczytać osi czasu"
     },
     "backlog": {
       "allProjects": "Wszystkie projekty",
@@ -4285,7 +4287,20 @@
       }
     },
     "boards": {
-      "loadFailed": "Nie udało się wczytać tablic"
+      "loadFailed": "Nie udało się wczytać tablic",
+      "empty": "Nie ma jeszcze tablic",
+      "emptyHint": "Utwórz tablicę, aby zobaczyć, jak elementy pracy projektu przechodzą od zaległości do ukończenia."
+    },
+    "approvals": {
+      "noPending": "Brak oczekujących zatwierdzeń",
+      "noPendingHint": "Gdy agent będzie potrzebować Twojej zgody przed chronionym działaniem, prośba pojawi się tutaj.",
+      "seeActivity": "Zobacz ostatnią aktywność",
+      "noMatch": "Żadne zatwierdzenia nie pasują do tych filtrów",
+      "loadFailed": "Nie udało się wczytać zatwierdzeń"
+    },
+    "goals": {
+      "empty": "Nie ma jeszcze celów",
+      "emptyHint": "Zacznij od wizji, a potem podziel ją na misje, cele i kluczowe wyniki."
     }
   },
   "videoCell": {

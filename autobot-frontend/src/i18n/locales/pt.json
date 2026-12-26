@@ -3909,7 +3909,8 @@
       "stepRollupEmpty": "Ainda não há passos de processo mapeados, portanto não há nada a totalizar.",
       "stepRollupUnavailable": "Não foi possível carregar os totais.",
       "stepRollupToolNote": "Um passo conta para cada ferramenta da sua função, pelo que os totais por ferramenta não somam os totais por função.",
-      "perMonth": "por mês"
+      "perMonth": "por mês",
+      "loadFailed": "Não foi possível carregar alguns custos, por isso os totais abaixo estão incompletos"
     },
     "heartbeat": {
       "title": "Monitor de heartbeat",
@@ -3961,7 +3962,7 @@
       "statusChangesRequested": "Alterações solicitadas",
       "searchPlaceholder": "Pesquisar...",
       "loading": "Carregando...",
-      "noPending": "Nenhuma aprovação pendente.",
+      "noPending": "Nenhuma aprovação aguardando",
       "requestedBy": "Solicitado por: {id}",
       "showPayload": "Mostrar payload",
       "hidePayload": "Ocultar payload",
@@ -3972,13 +3973,17 @@
       "cancel": "Cancelar",
       "confirm": "Confirmar",
       "noHistory": "Nenhum histórico encontrado.",
-      "decidedBy": "Decidido por: {id}"
+      "decidedBy": "Decidido por: {id}",
+      "noPendingHint": "Quando um agente precisar do seu aval antes de uma ação restrita, a solicitação aparecerá aqui.",
+      "seeActivity": "Ver atividade recente",
+      "noMatch": "Nenhuma aprovação corresponde a estes filtros",
+      "loadFailed": "Não foi possível carregar as aprovações"
     },
     "boards": {
       "title": "Quadros",
       "count": "{count} quadros",
       "loading": "Carregando quadros…",
-      "empty": "Ainda não há quadros — os quadros são criados por projeto (Kanban) e por sprint (Sprint).",
+      "empty": "Ainda não há quadros",
       "created": "Criado em {date}",
       "newKanban": "Novo quadro Kanban",
       "createTitle": "Criar quadro Kanban",
@@ -3988,7 +3993,8 @@
       "noProjects": "Ainda não há projetos — crie um projeto primeiro.",
       "creating": "Criando…",
       "create": "Criar quadro",
-      "loadFailed": "Não foi possível carregar os quadros"
+      "loadFailed": "Não foi possível carregar os quadros",
+      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos."
     },
     "kanban": {
       "title": "Quadro Kanban",
@@ -4025,7 +4031,8 @@
       "ariaChart": "Gráfico de Gantt da linha do tempo do projeto",
       "unscheduled": "não agendado",
       "scopedTo": "Limitado a {name}",
-      "showAll": "Mostrar toda a empresa"
+      "showAll": "Mostrar toda a empresa",
+      "loadFailed": "Não foi possível carregar a linha do tempo"
     },
     "backlog": {
       "itemCount": "{count} itens",
@@ -4259,11 +4266,12 @@
       "title": "Árvore de objetivos",
       "retry": "Tentar novamente",
       "loading": "Carregando…",
-      "empty": "Nenhum objetivo encontrado.",
+      "empty": "Ainda não há objetivos",
       "linkedItemsFor": "Itens vinculados a:",
       "loadingItems": "Carregando itens…",
       "noLinkedItems": "Nenhum item de trabalho vinculado.",
-      "itemCount": "{count} itens"
+      "itemCount": "{count} itens",
+      "emptyHint": "Comece com uma visão e divida-a em missões, objetivos e resultados-chave."
     },
     "companyTree": {
       "title": "Hierarquia de empresas",

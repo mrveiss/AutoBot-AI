@@ -26,7 +26,7 @@
         <h2 class="members-title">{{ t('llcMembers.title') }}</h2>
         <p class="members-subtitle">{{ t('llcMembers.subtitle') }}</p>
       </div>
-      <BaseButton variant="primary" :disabled="!companyId" @click="openAddModal">
+      <BaseButton v-if="!companyId || isLoading || errorMessage || members.length" variant="primary" :disabled="!companyId" @click="openAddModal">
         {{ t('llcMembers.addMember') }}
       </BaseButton>
     </header>
@@ -44,7 +44,9 @@
 
       <p v-if="isLoading" class="members-state">{{ t('llcMembers.loading') }}</p>
 
-      <EmptyState v-else-if="members.length === 0" :title="t('llcMembers.empty')" data-testid="members-empty" />
+      <template v-else-if="members.length === 0">
+        <ListEmptyState v-if="!errorMessage" icon="users" :title="t('llcMembers.empty')" :action-label="t('llcMembers.addMember')" data-testid="members-empty" @action="openAddModal" />
+      </template>
 
       <BaseTable v-else :columns="columns" :rows="rows" row-key="user_id" :aria-label="t('llcMembers.title')" :actions-label="t('llcMembers.colActions')">
         <template #cell-display_name="{ value }">
@@ -169,7 +171,8 @@ import { createLogger } from '@/utils/debugUtils'
 import { useCompanyMembers, canChangeRole, canGrantRole, rolesToOffer, type Member } from '@/composables/llc/useCompanyMembers'
 import { useRoleLabel } from '@/composables/llc/roleLabel'
 import { useCollaborationInvite } from '@/composables/collaboration/useCollaborationInvite'
-import { BaseAlert, BaseBadge, BaseButton, BaseModal, BaseTable, EmptyState, type BaseTableColumn } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseModal, BaseTable, type BaseTableColumn } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 
 // Backend MembershipRole enum (autobot-backend/llc/models/enums.py).
 const MEMBERSHIP_ROLES = ['owner', 'admin', 'member', 'guest', 'lead'] as const
