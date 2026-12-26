@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,7 +86,7 @@ def test_a_config_that_did_not_get_the_block_is_left_as_it_was(tmp_path: Path, b
     result = subprocess.run(["sh", "-c", command.replace("sudo ", "")], timeout=10)  # noqa: S603, S607
     assert result.returncode != 0
     assert path.read_text(encoding="utf-8") == before
-    assert {entry.name for entry in tmp_path.iterdir()} <= {path.name, snippet.name}, "the edited copy is removed"
+    assert set(os.listdir(tmp_path)) <= {path.name, snippet.name}, "the edited copy is removed"
 
 
 @pytest.mark.parametrize("fails", [False, True])
