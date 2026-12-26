@@ -15,6 +15,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConstants
+from autobot_shared.ssot_ollama_host import configured_ollama_url
 from config.loader import require_loadable
 from config.sync_ops import reload_if_repaired, restored_on_failure
 from services.config_write_lock import locked_config_write
@@ -107,10 +108,7 @@ class ModelConfigMixin:
         Returns default backend.llm configuration with Ollama provider settings.
         Issue #620.
         """
-        # Lazy import to avoid circular dependency
-        from constants.network_constants import NetworkConstants
-
-        local_host = ollama_base_url(f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.OLLAMA_PORT}")
+        local_host = config.ollama_url
         return {
             "provider_type": "local",
             "local": {
@@ -149,18 +147,21 @@ class ModelConfigMixin:
         # Fall back to default endpoint
         return self._resolve_default_ollama_endpoint()
 
+    def _default_ollama_url(self) -> str:
+        """``config.ollama_url``; when that is only the shipped default, the ``config.yaml`` infrastructure host."""
+        if configured_ollama_url(config, config.ollama_url, "ollama_url"):
+            return config.ollama_url
+        node = f"{self.get_host('ollama')}:{self.get_port('ollama')}"
+        return configured_ollama_url(config, node, "infrastructure.hosts.ollama") or config.ollama_url
+
     def _resolve_default_ollama_endpoint(self) -> str:
         """Get the default (CPU) Ollama endpoint URL."""
         endpoint = self.get_nested("backend.llm.ollama.endpoint")
-        if endpoint:
-            return ollama_base_url(endpoint)
-        ollama_host = self.get_host("ollama")
-        ollama_port = self.get_port("ollama")
-        return ollama_base_url(f"http://{ollama_host}:{ollama_port}")
+        return configured_ollama_url(config, endpoint, "backend.llm.ollama.endpoint") or self._default_ollama_url()
 
     def _resolve_ollama_endpoint(self, backend_llm: Dict[str, Any]) -> str:
         """
-        Resolve Ollama endpoint from config or infrastructure settings.
+        Resolve Ollama endpoint from config or the SSOT.
 
         Args:
             backend_llm: Backend LLM configuration dictionary.
@@ -169,20 +170,16 @@ class ModelConfigMixin:
             Ollama endpoint URL string.
         Issue #620.
         """
-        # Check old nested format (legacy: backend.llm.local.providers.ollama.endpoint)
-        ollama_endpoint = backend_llm.get("local", {}).get("providers", {}).get("ollama", {}).get("endpoint")
-
-        # Check new flat format (current: backend.llm.ollama.endpoint in config.yaml) (#1193)
-        if not ollama_endpoint:
-            ollama_endpoint = backend_llm.get("ollama", {}).get("endpoint")
-
-        # Fall back to infrastructure host registry
-        if not ollama_endpoint:
-            ollama_host = self.get_host("ollama")
-            ollama_port = self.get_port("ollama")
-            ollama_endpoint = ollama_base_url(f"http://{ollama_host}:{ollama_port}")
-
-        return ollama_endpoint
+        # The old nested format first, then the flat format of config.yaml (#1193)
+        providers = backend_llm.get("local", {}).get("providers", {}).get("ollama", {})
+        for name, value in (
+            ("backend.llm.local.providers.ollama.endpoint", providers.get("endpoint")),
+            ("backend.llm.ollama.endpoint", backend_llm.get("ollama", {}).get("endpoint")),
+        ):
+            url = configured_ollama_url(config, value, name)
+            if url:
+                return url
+        return self._default_ollama_url()
 
     def get_llm_config(self) -> Dict[str, Any]:
         """Get LLM configuration with correct model reading"""

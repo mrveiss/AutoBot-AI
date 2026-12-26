@@ -216,6 +216,23 @@ def _named_address(name: str, value: str, node_port: int, default_port: int) -> 
     return url, parsed
 
 
+def configured_ollama_url(config: AutoBotConfig, value: object, name: str) -> str | None:
+    """The URL the setting *name* (a ``config.yaml`` key) dials; ``None`` when blank, unusable or a shipped default."""
+    if not isinstance(value, str):
+        return None
+    default_port = int(type(config.port).model_fields["ollama"].default)
+    named = _named_address(name, value, config.port.ollama, default_port)
+    return named[0] if named else None
+
+
+def dial_address(url: str) -> tuple[str, int]:
+    """The host and port a resolved Ollama URL dials, as a socket takes them (an IPv6 host without brackets)."""
+    parsed = parse_ollama_address(url)
+    if parsed is None or parsed.host is None or parsed.port is None:
+        raise ValueError("not a dialable Ollama URL")
+    return parsed.host.strip("[]"), parsed.port
+
+
 def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     """The URL to dial and the node, by the contract in the module docstring."""
     default_port = int(type(config.port).model_fields["ollama"].default)
