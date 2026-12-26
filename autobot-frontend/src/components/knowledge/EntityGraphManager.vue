@@ -10,7 +10,7 @@
       </div>
       <div class="header-actions">
         <button @click="refreshStats" class="action-btn" :disabled="isLoadingStats">
-          <i :class="isLoadingStats ? 'fas fa-spinner fa-spin' : 'sync'"></i>
+          <Icon :name="isLoadingStats ? 'spinner' : 'sync'" :spin="isLoadingStats" />
           {{ $t('knowledge.entityGraph.refreshStats') }}
         </button>
         <router-link to="/knowledge/graph" class="action-btn">
@@ -318,7 +318,9 @@ onMounted(() => {
   margin: var(--spacing-0);
 }
 
-.header-content h3 i {
+.header-content h3 .icon,
+.stats-section h4 .icon,
+.stats-section h5 .icon {
   color: var(--color-primary);
 }
 
@@ -397,8 +399,9 @@ onMounted(() => {
   box-shadow: var(--shadow-sm);
 }
 
-.tab-button i {
-  font-size: var(--text-base);
+.tab-button .icon {
+  width: var(--text-base);
+  height: var(--text-base);
 }
 
 /* Tab Content */
@@ -431,11 +434,6 @@ onMounted(() => {
   align-items: center;
   gap: var(--spacing-sm);
   margin: var(--spacing-0);
-}
-
-.stats-section h4 i,
-.stats-section h5 i {
-  color: var(--color-primary);
 }
 
 .loading-state,
@@ -599,8 +597,9 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.component-status i {
-  font-size: var(--text-xs);
+.component-status .icon {
+  width: var(--text-xs);
+  height: var(--text-xs);
 }
 
 .text-success { color: var(--color-success); }

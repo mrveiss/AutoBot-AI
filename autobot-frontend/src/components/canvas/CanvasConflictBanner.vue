@@ -8,7 +8,7 @@
     aria-live="assertive"
   >
     <span class="font-medium">⚡ Conflict</span>
-    <span class="text-text-secondary flex-1">
+    <span class="text-autobot-text-secondary flex-1">
       You edited a cell the agent was writing. The agent will continue in a new cell below.
     </span>
     <button
@@ -20,7 +20,7 @@
     </button>
     <button
       aria-label="Dismiss conflict banner"
-      class="px-3 py-1 rounded border border-border-default text-xs hover:bg-bg-hover"
+      class="px-3 py-1 rounded border border-autobot-border text-xs hover:bg-autobot-bg-hover"
       @click="$emit('dismiss')"
     >
       Dismiss
