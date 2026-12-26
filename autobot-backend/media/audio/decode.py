@@ -31,12 +31,13 @@ from typing import AsyncIterator
 
 import numpy as np
 
-from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, AudioFormat, describe_wav
+from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.wav_reader import open_wav
 from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
@@ -79,24 +80,27 @@ class NotPcmWavError(ValueError):
 
 
 def decode_audio_bytes(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> np.ndarray:
-    """Decode PCM WAV *data* to mono float32 at *target_rate* (synchronous).
+    """Decode PCM WAV *data*, RIFF or RF64, to mono float32 at *target_rate* (synchronous).
 
     Raises :class:`NotPcmWavError` for anything else; use
     :func:`decoded_audio` to accept any container.
     """
     try:
-        fmt = describe_wav(data)
-    except ValueError as exc:
+        with open_wav(io.BytesIO(data)) as wav:
+            channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            raw = wav.readframes(wav.getnframes())
+    except (wave.Error, EOFError) as exc:
         raise NotPcmWavError(UNDECODABLE_MESSAGE) from exc
-    if fmt.sample_rate <= 0 or fmt.channels <= 0 or fmt.sample_width not in (1, 2, 3, 4):
+    if rate <= 0 or channels <= 0 or width not in (1, 2, 3, 4):
         raise NotPcmWavError(UNDECODABLE_MESSAGE)
-    return _decode_pcm_wav(data, fmt, target_rate)
+    samples = _to_float(raw[: len(raw) - len(raw) % (width * channels)], width)
+    return _resample(samples.reshape(-1, channels).mean(axis=1), rate, target_rate).astype(np.float32)
 
 
 def _pcm_wav_seconds(data: bytes) -> float | None:
     """Seconds a PCM WAV header states and the bytes really hold; None when not one, or it states none."""
     try:
-        with wave.open(io.BytesIO(data), "rb") as wav:
+        with open_wav(io.BytesIO(data)) as wav:
             if wav.getsampwidth() not in (1, 2, 3, 4):
                 return None
             return wav_duration_seconds(wav, file_bytes=len(data)) or None
@@ -132,7 +136,7 @@ async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> Asyn
         return
     with decode_work_dir() as work_dir:
         wav_path = await _decode_to_wav(data, work_dir, target_rate)
-        with wave.open(wav_path, "rb") as wav:
+        with open_wav(wav_path) as wav:
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
         if seconds > limit:
             yield wav_path
@@ -173,6 +177,8 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
+    if data[:4] == b"RF64" and data[8:12] == b"WAVE":
+        return ".wav"
     if data[:4] == b"RIFF" and data[8:12] in _RIFF_FORMS:
         return _RIFF_FORMS[data[8:12]]
     for magic, offset, suffix in _MAGIC:
@@ -189,16 +195,6 @@ def _to_float(raw: bytes, width: int) -> np.ndarray:
         return ((value ^ 0x800000) - 0x800000) / 8388608.0
     dtype, offset, scale = _INT_DTYPES[width]
     return (np.frombuffer(raw, dtype=dtype).astype(np.float64) - offset) / scale
-
-
-def _decode_pcm_wav(data: bytes, fmt: AudioFormat, target_rate: int) -> np.ndarray:
-    """PCM WAV -> mono float32 in [-1, 1], resampled to *target_rate*."""
-    with wave.open(io.BytesIO(data), "rb") as wav:
-        raw = wav.readframes(wav.getnframes())
-    frame_bytes = fmt.sample_width * fmt.channels
-    samples = _to_float(raw[: len(raw) - len(raw) % frame_bytes], fmt.sample_width)
-    mono = samples.reshape(-1, fmt.channels).mean(axis=1)
-    return _resample(mono, fmt.sample_rate, target_rate).astype(np.float32)
 
 
 def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:

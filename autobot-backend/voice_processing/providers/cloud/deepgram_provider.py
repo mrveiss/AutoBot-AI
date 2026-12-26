@@ -14,11 +14,9 @@ from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
-
-_DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
 
 
 class DeepgramProvider(CloudSpeechProvider):
@@ -46,7 +44,13 @@ class DeepgramProvider(CloudSpeechProvider):
         from autobot_shared.http_client import get_http_client
 
         async with get_http_client().tracked_request(
-            "POST", _DEEPGRAM_URL, params=params, headers=headers, data=audio_bytes, timeout=_DEFAULT_TIMEOUT
+            "POST",
+            service_address("AUTOBOT_DEEPGRAM_LISTEN_URL"),
+            params=params,
+            headers=headers,
+            data=audio_bytes,
+            timeout=_DEFAULT_TIMEOUT,
+            guard_egress=False,  # public addresses only: the key and the recording go there
         ) as resp:
             if resp.status != 200:
                 err = await resp.text()

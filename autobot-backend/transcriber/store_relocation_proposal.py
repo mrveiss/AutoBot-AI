@@ -13,25 +13,25 @@ Importing the module registers the handler, so it is in place before any approva
 
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
+import asyncio
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
-from services.audit.taxonomy import AuditAction
-from services.audit_logger import get_audit_logger
+from services.transcriber_owed_records import OwedRecord, new_run_id, owed_records, save_owed_record
 from services.transcriber_store_relocation_action import (
     ACTION,
     KIND_COPY,
     KIND_EMPTIED,
     KIND_SPLIT,
+    audit_holds,
+    complete_or_retry,
+    load_approval,
     pending_relocation,
     record_on_approval,
     record_run_or_retry,
-    record_without_approval,
     register_transcriber_store_relocation,
 )
 from services.transcriber_store_transfer import STAGED_MARKER, is_staged, staged_approval_id
@@ -94,87 +94,87 @@ _EMPTIED_TEXT = (
 )
 
 
-async def _approval_of(db, approval_id: str | None):
-    """The request a staged copy names; None when it names none, never a guess among the approved ones."""
-    from models.approval import Approval
-
-    try:
-        ident = uuid.UUID(approval_id or "")
-    except ValueError:
-        return None
-    return await db.get(Approval, ident)
+#: The record of a startup copy that is not stored yet, so that another try is the same run.
+_recopy_records: dict[tuple[str | None, bool, str], OwedRecord] = {}
 
 
 async def record_recopy(*, ok: bool, body: str, approval_id: str | None = None) -> None:
     """Comment and audit entry on the approval for the copy taken again at startup (#23459).
 
     *approval_id* is what the staged copy names. Without one, or when that request is gone, the audit entry is
-    made alone. Raises ``RuntimeError`` when nothing could be stored, so that the caller tries again.
+    made alone. Raises ``RuntimeError`` when something could not be stored, so that the caller tries again.
     """
     from user_management.database import get_async_session_factory
 
+    key = (approval_id, ok, body)
+    record = _recopy_records.get(key)
+    if record is None:
+        record = _recopy_records[key] = OwedRecord(new_run_id(), approval_id, ok, body)
+        await asyncio.to_thread(save_owed_record, record)  # a restart must not lose a failed copy
     async with get_async_session_factory()() as db:
-        approval = await _approval_of(db, approval_id)
+        approval = await load_approval(db, approval_id)
         if approval is None:
             logger.error("No relocation request is named to record the startup copy on: %s", body)
-            recorded = await record_without_approval(ok=ok, body=body)
-        else:
-            recorded = await record_on_approval(approval, db, ok=ok, body=body)
+        recorded = await record_on_approval(approval, db, record)
     if not recorded:
         raise RuntimeError("neither the approval nor the audit log took the record")
+    _recopy_records.pop(key, None)
 
 
 #: How the comment of a successful run begins; the action writes it.
 _STAGED_WORD = "Staged"
-#: How many audit rows one read of the trail asks for.
-_AUDIT_PAGE = 1000
 
 
 async def _success_audited(approval_id) -> bool:
-    """Whether the audit trail holds the staging run of this approval. Raises when it cannot be read.
+    """Whether the audit trail holds the staging run of this approval.
 
     A later startup copy is recorded against the same approval, so the outcome's own words are matched.
     """
-    trail = await get_audit_logger()
-    offset = 0
-    while True:  # newest first: a row written meanwhile repeats one on the next page, and hides none
-        entries = await trail.query(
-            start_time=datetime.fromtimestamp(0, tz=timezone.utc),
-            limit=_AUDIT_PAGE,
-            offset=offset,
-            operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
-            result="success",
-        )
-        if any(
-            (entry.details or {}).get("approval_id") == str(approval_id)
-            and str((entry.details or {}).get("outcome") or "").startswith(_STAGED_WORD)
-            for entry in entries
-        ):
-            return True
-        if len(entries) < _AUDIT_PAGE:
-            return False
-        offset += len(entries)
+    return await audit_holds(
+        "success",
+        lambda details: details.get("approval_id") == str(approval_id)
+        and str(details.get("outcome") or "").startswith(_STAGED_WORD),
+    )
+
+
+async def _complete_owed_records() -> set[str]:
+    """Complete what a restart left owing; the approvals whose successful staging was among it."""
+    from user_management.database import get_async_session_factory
+
+    owing = set()
+    for record in await asyncio.to_thread(owed_records):
+        if record.ok and record.body.startswith(_STAGED_WORD):  # a startup copy's record says nothing of the staging
+            owing.add(str(record.approval_id))
+        try:
+            async with get_async_session_factory()() as db:
+                await complete_or_retry(await load_approval(db, record.approval_id), db, record)
+        except Exception as exc:  # it stays on disk for the next start, and the others are still tried
+            logger.warning("A kept relocation record was not completed: %s", type(exc).__name__)
+    return owing
 
 
 async def recover_run_record() -> None:
     """Write again the parts of a run's record that a restart lost: the comment, the audit row (#23526).
 
-    What is stored says it ran: the verified copy, staged or already in place, which names its request. A
-    failed run leaves nothing on disk; the approval dispatcher records that one. When the audit trail cannot be
-    read, nothing is written and the next start tries again.
+    First what was kept on disk as owed, which is all a failed run leaves. Then, for a verified copy, staged or
+    already in place, which names its request: what is stored says it ran. When the audit trail cannot be read,
+    nothing is written and the next start tries again.
     """
     from models.approval import ApprovalComment
     from user_management.database import get_async_session_factory
 
+    owing = await _complete_owed_records()
     new = transcriber_data_dir()
     if not (is_staged(new) or (new / STAGED_MARKER).is_file()):
         return
     async with get_async_session_factory()() as db:
-        approval = await _approval_of(db, staged_approval_id(new))
+        approval = await load_approval(db, staged_approval_id(new))
         if approval is None:
             log = logger.warning if is_staged(new) else logger.debug  # in place: nothing left to do about it
             log("The staged transcriber store names no request; no record is written for it")
             return
+        if str(approval.id) in owing:
+            return  # its own record was just completed, or is kept for the next start
         query = select(ApprovalComment.id).where(
             ApprovalComment.approval_id == approval.id, ApprovalComment.body.startswith(_STAGED_WORD)
         )
@@ -183,7 +183,8 @@ async def recover_run_record() -> None:
             have.add("audit")
         if len(have) < 2:
             body = f"{_STAGED_WORD} a verified copy of the store; this record was written again after a restart."
-            await record_run_or_retry(approval, db, ok=True, body=body, have=frozenset(have))
+            run_id = f"restaged-{approval.id}"  # one per request, whichever process rebuilds it
+            await record_run_or_retry(approval, db, ok=True, body=body, have=frozenset(have), run_id=run_id)
 
 
 async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:

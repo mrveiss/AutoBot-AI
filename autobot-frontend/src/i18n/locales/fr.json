@@ -5562,6 +5562,8 @@
         "token_unreadable": "HF_TOKEN est enregistré mais illisible. Vérifiez la page Secrets.",
         "licence_not_accepted": "La licence du modèle n’est pas acceptée pour ce jeton. Acceptez-la sur huggingface.co.",
         "model_integrity": "Les fichiers du modèle ne correspondent pas aux empreintes épinglées ; rien n’a été chargé.",
+        "not_enough_memory": "Le serveur n’avait pas assez de mémoire libre pour séparer les locuteurs d’un enregistrement aussi long. Le texte est complet.",
+        "disk_full": "Le serveur n’avait pas assez d’espace disque libre pour séparer les locuteurs. Le texte est complet.",
         "error": "Consultez les journaux du serveur pour connaître la cause."
       },
       "failedTurns": "Prises de parole non transcrites : {count}.",
@@ -5765,7 +5767,6 @@
     "failure": {
       "stopped": "Le traitement s’est arrêté sans résultat. Relancez-le.",
       "diskFull": "L’espace disque libre est insuffisant. Libérez de l’espace, puis relancez le traitement.",
-      "tooLong": "L’enregistrement est trop long pour être décodé (environ 37 heures au maximum). Divisez-le en parties plus courtes et téléversez-les.",
       "decodingStalled": "Le décodage du fichier n’avançait plus. Vérifiez que le fichier se lit, puis relancez le traitement.",
       "modelStalled": "Le chargement du modèle vocal n’avançait plus. Vérifiez le réseau, puis relancez le traitement.",
       "engineHung": "Le moteur vocal ne répond pas. Demandez à un administrateur de le redémarrer, puis relancez le traitement.",

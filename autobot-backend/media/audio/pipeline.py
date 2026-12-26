@@ -31,6 +31,7 @@ from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
 from media.audio import model_load
 from media.audio.decode import NotPcmWavError, decode_audio_bytes
+from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
 # pulled torch in at module import time (#22946).
@@ -369,7 +370,7 @@ def transcribe_path(
 def _wav_seconds(path: str) -> float | None:
     """Duration of the PCM WAV at *path*, or ``None`` when it is not one (a container, or unreadable)."""
     try:
-        with wave.open(path, "rb") as wav:
+        with open_wav(path) as wav:
             return wav_duration_seconds(wav, file_bytes=os.path.getsize(path))
     except (wave.Error, EOFError, OSError):
         return None
@@ -500,14 +501,14 @@ def _leading_clip(path: str, seconds: float) -> np.ndarray | None:
     Only the leading frames are read, so an hour-long recording is never decoded whole to pick its language.
     """
     try:
-        with wave.open(path, "rb") as source:
+        with open_wav(path) as source:
             params = source.getparams()
             frames = source.readframes(int(params.framerate * seconds))
     except (wave.Error, EOFError, OSError):
         return None
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as leading:
-        leading.setparams(params)
+        leading.setparams(params._replace(nframes=0))  # counted as written; the source's may not fit
         leading.writeframes(frames)
     try:
         return decode_audio_bytes(buffer.getvalue())

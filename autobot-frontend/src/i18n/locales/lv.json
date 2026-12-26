@@ -4897,6 +4897,8 @@
         "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai tik garā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
+        "disk_full": "Serverim nepietika brīvas vietas diskā, lai nošķirtu runātājus. Teksts ir pilnīgs.",
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
@@ -5100,7 +5102,6 @@
     "failure": {
       "stopped": "Apstrāde apstājās bez rezultāta. Palaidiet vēlreiz.",
       "diskFull": "Diskā nepietiek brīvas vietas. Atbrīvojiet vietu un palaidiet vēlreiz.",
-      "tooLong": "Ieraksts ir pārāk garš, lai to atkodētu (ne vairāk kā aptuveni 37 stundas). Sadaliet to īsākās daļās un augšupielādējiet tās.",
       "decodingStalled": "Faila atkodēšana vairs nevirzījās uz priekšu. Pārbaudiet, vai failu var atskaņot, un palaidiet vēlreiz.",
       "modelStalled": "Runas modeļa ielāde vairs nevirzījās uz priekšu. Pārbaudiet tīklu un palaidiet vēlreiz.",
       "engineHung": "Runas dzinējs neatbild. Lūdziet administratoram to restartēt un palaidiet vēlreiz.",

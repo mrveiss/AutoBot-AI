@@ -164,8 +164,6 @@
 1|other|autobot-backend/api/user_management/users.py|50
 1|other|autobot-backend/api/user_management/users.py|offset=0
 1|other|autobot-backend/api/verbatim_memory.py|100
-1|other|autobot-backend/api/voice.py|"user"
-1|other|autobot-backend/api/voice_bundle_admin.py|"user"
 1|other|autobot-backend/api/whatsapp.py|"user"
 1|other|autobot-backend/api/workflow_permissions.py|100
 1|other|autobot-backend/async_chat_workflow.py|"system"
@@ -256,7 +254,6 @@
 2|other|autobot-backend/knowledge/categories.py|50
 1|other|autobot-backend/knowledge/collections.py|100
 1|other|autobot-backend/knowledge/collections.py|50
-1|other|autobot-backend/knowledge/connectors/audio_connector.py|https://www.youtube.com/watch?v=...
 1|other|autobot-backend/knowledge/connectors/confluence.py|https://your-domain.atlassian.net/wiki
 1|other|autobot-backend/knowledge/connectors/gdrive.py|https://www.googleapis.com/drive/v3
 2|other|autobot-backend/knowledge/connectors/gitlab.py|https://gitlab.com
@@ -521,8 +518,6 @@
 1|other|autobot-backend/utils/path_validation.py|"/opt/autobot/backups/kb_backup.json
 1|other|autobot-backend/utils/service_client.py|30
 1|other|autobot-backend/utils/timeout_migration_examples.py|300
-1|other|autobot-backend/voice_processing/providers/cloud/assemblyai_provider.py|https://api.assemblyai.com/v2
-1|other|autobot-backend/voice_processing/providers/cloud/deepgram_provider.py|https://api.deepgram.com/v1/listen
 1|other|autobot-backend/web_fetch/site_mapper.py|http://www.sitemaps.org/schemas/sitemap/0.9
 1|other|autobot-backend/workers/audit_tasks.py|60
 1|ssot|autobot-frontend/cypress.config.ts|:5173
@@ -551,9 +546,6 @@
 4|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://gitlab.com
 1|other|autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue|https://www.googleapis.com/auth/drive.readonly
 1|ssot|autobot-frontend/src/components/security/SecretsManager.vue|:5432
-1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://console.anthropic.com/
-1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://huggingface.co/kyutai/pocket-tts
-1|other|autobot-frontend/src/components/settings/ApiKeySetupWizard.vue|https://platform.openai.com/api-keys
 1|ssot|autobot-frontend/src/components/ui/SystemStatusNotification.stories.ts|:8001
 5|other|autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue|offset=0
 1|other|autobot-frontend/src/components/workflow/WorkflowCanvas.vue|offset=0
@@ -835,11 +827,7 @@
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/tmp/autobot/models
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/chroma_db
 2|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models
-1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models/audio
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models/cache
-1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models/embeddings
-1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models/llm
-1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|"/var/lib/autobot-ai/models/vision
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|120
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|60
 1|other|autobot-slm-backend/ansible/inventory/group_vars/aiml.yml|https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
@@ -1016,8 +1004,6 @@
 1|other|autobot-slm-backend/ansible/roles/slm_manager/tasks/main.yml|120
 2|other|autobot-slm-backend/ansible/roles/time_sync/tasks/main.yml|120
 1|other|autobot-slm-backend/ansible/roles/time_sync/vars/main.yml|120
-1|other|autobot-slm-backend/ansible/roles/tts-worker/tasks/main.yml|120
-1|other|autobot-slm-backend/ansible/roles/tts-worker/tasks/main.yml|https://download.pytorch.org/whl/cpu
 1|other|autobot-slm-backend/ansible/roles/xrdp/tasks/main.yml|30
 1|other|autobot-slm-backend/ansible/setup-backup-admin.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/utils/backup.sh|/home/autobot
@@ -1073,7 +1059,6 @@
 1|other|autobot-slm-frontend/src/views/AgentsView.vue|30
 2|other|autobot-slm-frontend/src/views/OrchestrationView.vue|'/opt/autobot
 2|other|autobot-slm-frontend/src/views/RolesView.vue|'/opt/autobot
-1|other|autobot-slm-frontend/src/views/SetupWizardView.vue|https://huggingface.co/SWivid/F5-TTS
 1|other|autobot-slm-frontend/src/views/settings/BackendSettings.vue|60
 3|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|'user'
 1|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|https://accounts.google.com/o/oauth2/v2/auth

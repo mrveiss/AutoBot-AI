@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from api.voice_bundle_constants import VALID_BUNDLES, BundleAssignRequest
 from api.voice_bundle_helpers import voice_bundle_user_id
 from auth_middleware import check_admin_permission, get_current_user
-from autobot_shared.auth.permissions import is_admin_role
+from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.logging_manager import get_logger
 from services.audit.audit import ComplianceEventType, emit_compliance
 
@@ -68,7 +68,7 @@ async def get_my_bundle(
     from api.voice_bundle_user import _count_tools_for_bundle  # noqa: PLC0415
 
     user_id = voice_bundle_user_id(current_user)
-    role = current_user.get("role", "user")
+    role = current_user.get("role", Role.USER.value)
     is_admin = is_admin_role(role)  # #12717: superadmin must not see a reduced tool count
 
     bundle_name, resolution = await resolve_bundle_for_user(str(user_id), role=role)

@@ -143,6 +143,7 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { BaseModal, BaseButton } from '@autobot/ui'
+import { KEY_SOURCE_LINKS } from '@/constants/keySourceLinks'
 import apiClient from '@/utils/ApiClient'
 
 const logger = createLogger('ApiKeySetupWizard')
@@ -196,7 +197,7 @@ const roleKeyMapping: Record<string, Omit<KeyEntry, 'configured'>[]> = {
       roleName: 'TTS Worker',
       roleId: 'tts-worker',
       description: 'HuggingFace token for gated model access',
-      licenseUrl: 'https://huggingface.co/kyutai/pocket-tts',
+      licenseUrl: KEY_SOURCE_LINKS.ttsModel,
       required: true,
     },
   ],
@@ -206,7 +207,7 @@ const roleKeyMapping: Record<string, Omit<KeyEntry, 'configured'>[]> = {
       roleName: 'AI Stack',
       roleId: 'ai-stack',
       description: 'OpenAI API key for GPT models',
-      licenseUrl: 'https://platform.openai.com/api-keys',
+      licenseUrl: KEY_SOURCE_LINKS.openai,
       required: false,
     },
     {
@@ -214,7 +215,7 @@ const roleKeyMapping: Record<string, Omit<KeyEntry, 'configured'>[]> = {
       roleName: 'AI Stack',
       roleId: 'ai-stack',
       description: 'Anthropic API key for Claude models',
-      licenseUrl: 'https://console.anthropic.com/',
+      licenseUrl: KEY_SOURCE_LINKS.anthropic,
       required: false,
     },
   ],

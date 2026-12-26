@@ -6069,6 +6069,8 @@
         "token_unreadable": "HF_TOKEN está guardado pero no se puede leer. Revise la página de secretos.",
         "licence_not_accepted": "La licencia del modelo no está aceptada para este token. Acéptela en huggingface.co.",
         "model_integrity": "Los archivos del modelo no coinciden con los resúmenes fijados; no se cargó nada.",
+        "not_enough_memory": "El servidor no tenía suficiente memoria libre para separar a los hablantes de una grabación tan larga. El texto está completo.",
+        "disk_full": "El servidor no tenía suficiente espacio libre en el disco para separar a los hablantes. El texto está completo.",
         "error": "Consulte los registros del servidor para conocer la causa."
       },
       "failedTurns": "Intervenciones no transcritas: {count}.",
@@ -6272,7 +6274,6 @@
     "failure": {
       "stopped": "El proceso se detuvo sin resultado. Vuelve a ejecutarlo.",
       "diskFull": "No hay suficiente espacio libre en el disco. Libera espacio y vuelve a ejecutarlo.",
-      "tooLong": "La grabación es demasiado larga para decodificarla (unas 37 horas como máximo). Divídela en partes más cortas y súbelas.",
       "decodingStalled": "La decodificación del archivo dejó de avanzar. Comprueba que el archivo se reproduce y vuelve a ejecutarlo.",
       "modelStalled": "La carga del modelo de voz dejó de avanzar. Comprueba la red y vuelve a ejecutarlo.",
       "engineHung": "El motor de voz no responde. Pide a un administrador que lo reinicie y vuelve a ejecutarlo.",

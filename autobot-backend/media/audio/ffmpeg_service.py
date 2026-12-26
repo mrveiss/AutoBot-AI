@@ -21,7 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.subprocess_reap import kill_and_reap
-from media.audio.disk_reserve import AudioTooLongError, require_disk_reserve
+from media.audio.disk_reserve import require_disk_reserve
 
 logger = get_logger(__name__)
 
@@ -30,8 +30,6 @@ logger = get_logger(__name__)
 #: it this is the longest one probe of the headers may take.
 FFMPEG_STALL_SECONDS = env_float_clamped("AUTOBOT_FFMPEG_TIMEOUT_SECONDS", 300.0, positive_finite=True)
 _POLL_SECONDS = 1.0
-#: A WAV header counts its data in 32 bits; a larger file cannot be read back whole.
-_WAV_MAX_BYTES = 2**32 - 1
 
 # Allowed audio extensions. The "must match upload_security.py" comment this
 # replaces was an invariant nothing enforced — it is now the same object (#13512).
@@ -92,7 +90,7 @@ def _reported_seconds(report: str) -> float | None:
 
 
 async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None:
-    """Return when *work* ends; raise when the output stops changing, the disk reserve is reached, or it is too long."""
+    """Return when *work* ends; raise when the output stops changing or the disk reserve is reached."""
     loop = asyncio.get_running_loop()
     size, moved_at = _size_of(output_path) if output_path else 0, loop.time()
     while True:
@@ -102,8 +100,6 @@ async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None
         if output_path:
             require_disk_reserve(os.path.dirname(output_path) or ".")
             latest = _size_of(output_path)
-            if latest > _WAV_MAX_BYTES:
-                raise AudioTooLongError()
             if latest != size:
                 size, moved_at = latest, loop.time()
         if loop.time() - moved_at >= FFMPEG_STALL_SECONDS:
@@ -195,6 +191,8 @@ class FFmpegService:
                 "-ac",
                 str(channels),  # Mono/stereo
                 *(["-t", f"{max_duration:g}"] if max_duration else []),
+                "-rf64",  # plain WAV up to 4 GB, RF64 above: no length limit (#23731)
+                "auto",
                 "-y",  # Overwrite output
                 output_path,
             ]
@@ -233,7 +231,6 @@ class FFmpegService:
             FileNotFoundError: If input file doesn't exist
             ValueError: If file extension is not allowed
             DiskReserveError: If decoding would use up the reserved disk space
-            AudioTooLongError: If the decoded audio is more than one WAV file can hold
         """
         # Security: Validate extension
         input_ext = Path(input_path).suffix.lower()
@@ -273,9 +270,6 @@ class FFmpegService:
                 error_msg = stderr.decode("utf-8", errors="replace")
                 logger.error("FFmpeg extraction failed: %s", error_msg)
                 raise RuntimeError(f"FFmpeg extraction failed: {error_msg}")
-            if _size_of(output_path) > _WAV_MAX_BYTES:
-                raise AudioTooLongError()
-
             logger.info("Audio extracted successfully to %s", output_path)
             return output_path
 
