@@ -86,6 +86,14 @@ def test_a_blank_or_bind_all_autobot_host_does_not_hide_the_legacy_one(monkeypat
     assert config.ollama_url == "http://legacy.example.test:11434"
 
 
+@pytest.mark.parametrize(("written", "chosen"), [("", False), ("  ", False), ("127.0.0.1", True)])
+def test_a_blank_host_is_the_default_and_not_a_choice(monkeypatch, written, chosen):
+    monkeypatch.setenv("AUTOBOT_OLLAMA_HOST", written)
+    vm = VMConfig(_env_file=None)
+
+    assert (vm.ollama, "ollama" in vm.model_fields_set) == ("127.0.0.1", chosen)
+
+
 def test_an_explicit_autobot_port_beats_the_legacy_port(monkeypatch):
     config = _config(monkeypatch, OLLAMA_HOST="ollama.example.test:21434", AUTOBOT_OLLAMA_PORT="31434")
 

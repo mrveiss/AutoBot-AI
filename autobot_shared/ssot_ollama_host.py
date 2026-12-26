@@ -61,13 +61,18 @@ _SCHEME_PORTS = {"http": 80, "https": 443}  # what Ollama itself assumes for a U
 
 
 class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
-    """The raw environment inputs, kept as written so that blank and unset stay distinguishable."""
+    """The raw inputs that have no other field; ``AUTOBOT_OLLAMA_HOST`` is the field ``vm.ollama``."""
 
     model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
-    primary_host: str = Field(default="", alias="AUTOBOT_OLLAMA_HOST")
     legacy_host: str = Field(default="", alias="OLLAMA_HOST")
     client_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
+
+
+def without_blank_ollama_host(cls: type[BaseSettings], data: dict[str, object]) -> dict[str, object]:
+    """``VMConfig``'s input without a blank ``AUTOBOT_OLLAMA_HOST``, so ``model_fields_set`` says if one was chosen."""
+    alias = cls.model_fields["ollama"].alias
+    return {key: value for key, value in data.items() if key.upper() != alias or str(value).strip()}
 
 
 @dataclass(frozen=True)
@@ -193,10 +198,10 @@ def _legacy_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
 
 def _configured_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
     """The node ``AUTOBOT_OLLAMA_HOST`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
-    raw, current, port = config.ollama_inputs.primary_host, config.vm.ollama, config.port.ollama
-    host = _primary_host(raw)
-    if host is None and not raw.strip() and current != _DEFAULT_HOST and _is_dialable(current):
-        host = current  # handed in on the VMConfig
+    written, port = config.vm.ollama, config.port.ollama
+    # a blank variable is not in the set, so an explicit loopback and no choice stay apart
+    chosen = written != _DEFAULT_HOST or "ollama" in config.vm.model_fields_set
+    host = _primary_host(written) if chosen else None
     if host:
         return OllamaTarget(_render("http", host, port), host, port)
     return _legacy_node(config, default_port)

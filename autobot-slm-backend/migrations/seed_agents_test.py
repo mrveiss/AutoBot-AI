@@ -165,9 +165,9 @@ def test_migrate_seeds_every_agent_in_the_canonical_roster(monkeypatch, real_age
 
 def test_the_seeder_default_endpoint_is_the_ssot_ollama_url(monkeypatch, real_agent_seeder):
     """#18357: ``services/agent_seeder.py`` seeds with ``config.ollama_url``, not ``llm.ollama_endpoint``."""
-    from autobot_shared.ssot_config import config as ssot_config
+    from autobot_shared.ssot_config import get_config
 
-    monkeypatch.setattr(type(ssot_config), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
+    monkeypatch.setattr(type(get_config()), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
     database = types.ModuleType("models.database")
     database.SlmAgent = object  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "models.database", database)
@@ -182,12 +182,13 @@ def test_migrate_writes_the_configured_fields_per_agent(monkeypatch, real_agent_
     """Not just presence -- the seeded row must carry the roster's own model,
     default flag, and the SSOT-resolved Ollama endpoint."""
     from autobot_shared.ssot_config import config as ssot_config
+    from autobot_shared.ssot_config import get_config
 
     store: dict = {}
     monkeypatch.setattr(seed_agents, "get_connection", lambda db_url: _FakeConnection(store))
     monkeypatch.setattr(seed_agents, "table_exists", lambda cursor, name: True)
     # #18357: a value only ``ollama_url`` can supply, so reading ``llm.ollama_endpoint`` fails here
-    monkeypatch.setattr(type(ssot_config), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
+    monkeypatch.setattr(type(get_config()), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
 
     seed_agents.migrate("postgresql://fake/slm")
 

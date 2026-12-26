@@ -51,7 +51,8 @@ def apply_changes(
         elif isinstance(new, dict) and (old is _MISSING or isinstance(old, dict)):
             child = saved.get(key) if isinstance(saved.get(key), dict) else {}
             apply_changes(child, {} if old is _MISSING else old, new, set_paths, here)
-            if child or isinstance(saved.get(key), dict) or here in set_paths:
+            # a section that is new and empty was added as such; one that only echoes what was loaded was not
+            if child or old is _MISSING or isinstance(saved.get(key), dict) or here in set_paths:
                 saved[key] = child
         elif here in set_paths or new != old:
             saved[key] = deepcopy(new)
