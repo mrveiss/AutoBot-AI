@@ -630,6 +630,20 @@
       "novnc": "Pulpit zdalny",
       "ariaLabel": "Sekcje czatu"
     },
+    "contentNotice": {
+      "flagged": "Treść została wstrzymana (źródło: {source}), ponieważ kontrola bezpieczeństwa oceniła ją jako możliwą próbę wydania poleceń asystentowi lub uruchomienia szkodliwej komendy.",
+      "unchecked": "Treść została wstrzymana (źródło: {source}), ponieważ nie udało się przeprowadzić dla niej kontroli bezpieczeństwa.",
+      "source": {
+        "mcp": "podłączone narzędzie",
+        "web": "strona internetowa",
+        "web_title": "tytuł strony internetowej",
+        "rag": "baza wiedzy",
+        "history": "wcześniejsze rozmowy",
+        "file": "plik",
+        "stdout": "wynik działania narzędzia",
+        "unknown": "źródło zewnętrzne"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "Nie znaleziono załączonego pliku w tej rozmowie, więc nie został użyty.",
       "too_many": "Użyto tylko pierwszych {limit} załączonych plików; pozostałe pominięto.",
@@ -1348,6 +1362,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Brak treści",
+      "readFailed": "Nie udało się wczytać zawartości zasobu."
+    },
     "title": "Baza wiedzy",
     "upload": {
       "tagsPlaceholder": "Wprowadź tagi oddzielone przecinkami...",

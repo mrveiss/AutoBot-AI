@@ -101,6 +101,7 @@ import { provideMessageApproval } from '@/composables/chat/useMessageApprovalCon
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
 import { useToolCallDetection, type DetectedToolCall } from '@/composables/chat/useToolCallDetection'
 import { createLogger } from '@/utils/debugUtils'
+import { isNoticeType } from '@/utils/attachmentNotice'
 import ChatMessageContent from '@/components/chat/ChatMessageContent.vue'
 import ChatMessageEditModal from '@/components/chat/ChatMessageEditModal.vue'
 import ChatMessageRow from '@/components/chat/ChatMessageRow.vue'
@@ -161,7 +162,7 @@ function resolveFallbackTargetMessage(conversationId: string): string | null {
   if (!session) return null
   const msgs = session.messages ?? []
   for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].sender === 'assistant') return msgs[i].id
+    if (msgs[i].sender === 'assistant' && !isNoticeType(msgs[i].type)) return msgs[i].id // #17820
   }
   return null
 }
