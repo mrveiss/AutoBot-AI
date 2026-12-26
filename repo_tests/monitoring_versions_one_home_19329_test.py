@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Prometheus and Grafana versions have ONE home: the monitoring role's defaults (#19329).
+"""Prometheus, Grafana and node_exporter versions have ONE home: the monitoring role's defaults (#19329).
 
 Maintainer decision 2026-10-26: the compose values win -- Prometheus 2.53.0, Grafana 11.1.0.
 Before, the VM fleet ran 2.48.0 / 10.2.0, compose ran 2.53.0 / 11.1.0, and two Ansible paths
 installed Grafana ``latest``. CI already reads ``prometheus_version`` from the home to pin promtool.
+
+node_exporter (one version in both places) is also stated by the slm_agent role, which installs it on nodes.
 
 Consumers that cannot read an Ansible role default -- the two compose stacks' image tags -- carry
 ONE pinned copy each; every Ansible Grafana install includes the monitoring role's (#19661). This guard fails
@@ -34,7 +36,7 @@ _SUFFIXES = (".yml", ".yaml", ".ini", ".sh")
 _SITE = re.compile(
     r"\$\{(?P<stool>PROMETHEUS|GRAFANA)_VERSION:[-=](?P<sv>[^}\s]+)\}"
     r"|(?P<etool>PROMETHEUS|GRAFANA)_VERSION\s*=\s*[\"']?(?P<ev>[^\s\"'#]+)"
-    r"|(?P<tool>prometheus|grafana)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|]+?)[\"']?\s*(?:#.*)?$"
+    r"|(?P<tool>prometheus|grafana|node_exporter)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|]+?)[\"']?\s*(?:#.*)?$"
     r"|image:\s*[\"']?(?:[\w.-]+(?::\d+)?/)*(?:prom/(?P<itool>prometheus)|grafana/(?P<gtool>grafana)(?:-oss)?)"
     r"(?::v?(?P<iv>[^\s@\"'#]+))?(?:@\S+?)?[\"']?\s*(?:#.*)?$"
     r"|apt-get\s+install\b[^\n]*?\s[\"']?(?P<atool>prometheus|grafana)"
@@ -46,6 +48,8 @@ _SITE = re.compile(
 _PINNED = {
     (_HOME, "prometheus"): 1,
     (_HOME, "grafana"): 1,
+    (_HOME, "node_exporter"): 1,
+    ("autobot-slm-backend/ansible/roles/slm_agent/defaults/main.yml", "node_exporter"): 1,
     ("docker-compose.yml", "prometheus"): 1,
     ("docker-compose.yml", "grafana"): 1,
     ("autobot-infrastructure/shared/config/logging/loki/docker-compose-loki.yml", "grafana"): 1,
@@ -97,6 +101,7 @@ def test_the_home_holds_the_decided_versions() -> None:
     assert home() == {
         "prometheus": "2.53.0",
         "grafana": "11.6.16",
+        "node_exporter": "1.7.0",
     }, "maintainer decisions 2026-10-26, #19804; was (#19329)"
 
 
@@ -123,6 +128,7 @@ def test_every_statement_is_a_pinned_copy_equal_to_the_home() -> None:
         ('prometheus_version: "2.48.0"\n', [("prometheus", "2.48.0")]),
         ("grafana_version: latest\n", [("grafana", "latest")]),
         ("grafana_version=latest\n", [("grafana", "latest")]),
+        ('node_exporter_version: "1.7.0"\n', [("node_exporter", "1.7.0")]),
         ("    image: prom/prometheus:v2.53.0\n", [("prometheus", "2.53.0")]),
         ("    image: grafana/grafana\n", [("grafana", "latest")]),
         ('grafana_version: "11.1.0"  # pinned copy\n', [("grafana", "11.1.0")]),
