@@ -19,7 +19,7 @@ FRONTEND = ROOT / "autobot-frontend" / "src"
 _IMPORT = re.compile(
     r"^import \{[^}]*\buseLlcCompanyNotices\b[^}]*\} from ['\"]@/composables/useLlcCompanyNotices['\"]", re.M
 )
-_CALL = re.compile(r"^\s*useLlcCompanyNotices\(\w", re.M)
+_CALL = re.compile(r"^\s*useLlcCompanyNotices\(\s*\w", re.M)
 
 
 def _wires_notices(vue_source: str) -> bool:
@@ -43,6 +43,7 @@ def _component(*lines: str) -> str:
 
 def test_contrast_an_import_and_a_call_count_as_wired():
     assert _wires_notices(_component(_IMPORT_LINE, _CALL_LINE))
+    assert _wires_notices(_component(_IMPORT_LINE, "useLlcCompanyNotices(", "  routeCompanyId,", ")"))
 
 
 @pytest.mark.parametrize(
