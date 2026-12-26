@@ -123,6 +123,10 @@ class VertexAIProvider(BaseProvider):
         self._location = self._get_setting("location") or config.vertex_ai_location or _DEFAULT_LOCATION
         return self._location
 
+    def endpoint_identity(self) -> str:
+        """Vertex has no base URL: the location and project pick the endpoint (#23834)."""
+        return f"{self._resolve_location()} {self._resolve_project()}"
+
     def _sync_credentials(self) -> None:
         """Rebuild credentials when the vaulted JSON changed; call with ``self._lock`` held (#23464).
 
