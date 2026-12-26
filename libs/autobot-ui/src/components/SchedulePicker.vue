@@ -348,6 +348,11 @@ const fmtRun = createDateFormatter({
   color: var(--aui-color-text);
   font-family: var(--aui-font-sans);
   font-size: var(--aui-text-sm);
+  box-shadow: none;
+}
+/* An app's form reset may replace the browser's arrow with a background image, which the fill above removes. */
+select.aui-field {
+  appearance: auto;
 }
 .aui-mono {
   font-family: var(--aui-font-mono);

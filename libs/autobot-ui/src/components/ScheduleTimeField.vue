@@ -68,6 +68,11 @@ const pad = (n: number): string => (n < 10 ? `0${n}` : String(n))
   color: var(--aui-color-text);
   font-family: var(--aui-font-sans);
   font-size: var(--aui-text-sm);
+  box-shadow: none;
+}
+/* An app's form reset may replace the browser's arrow with a background image, which the fill above removes. */
+select.aui-field {
+  appearance: auto;
 }
 .aui-field:focus-visible {
   outline: var(--aui-focus-ring-width) solid var(--aui-color-focus-ring);

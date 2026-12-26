@@ -108,6 +108,20 @@ describe('error words use the readable error colour, not the status fill', () =>
   })
 })
 
+describe("a native list of the kit keeps its arrow under an app's form reset", () => {
+  const withSelect = Object.entries(SOURCES).filter(([, source]) => /<select\b/.test(source))
+
+  it('finds the components that have one', () => {
+    expect(withSelect.map(([file]) => file.replace('../', ''))).toEqual(
+      expect.arrayContaining(['LanguageSwitcher.vue', 'SchedulePicker.vue', 'ScheduleTimeField.vue']),
+    )
+  })
+
+  it.each(withSelect)('%s', (_file, source) => {
+    expect(source.split('<style')[1]).toMatch(/appearance: auto;/)
+  })
+})
+
 describe('ember colours a table itself', () => {
   it.each(['light', 'dark'])('%s', (theme) => {
     const builtIn = tokenResolver('main', { 'data-theme': theme })
