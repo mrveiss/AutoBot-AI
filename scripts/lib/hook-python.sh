@@ -108,6 +108,14 @@ resolve_repo_python() {
     return 1
 }
 
+# $XDG_CACHE_HOME when it is absolute (the XDG spec ignores a relative one), else $HOME/.cache.
+_hook_cache_home() {
+    case "${XDG_CACHE_HOME:-}" in
+        (/*) printf '%s' "$XDG_CACHE_HOME" ;;
+        (*) printf '%s' "$HOME/.cache" ;;
+    esac
+}
+
 # 0 when "$1" has every package in $3... installed at its exact "name==version" pin in constraints file $2.
 _hook_python_pins_match() {
     local py="$1" constraints="$2"
@@ -236,7 +244,7 @@ resolve_pinned_python() {
     if (cd "$root" && _hook_python_pins_match "$py" "$constraints" $pins); then printf '%s' "$py"; return 0; fi
     # shellcheck disable=SC2086
     key="$(cd "$root" && _hook_venv_key "$py" "$constraints" $pins)" || return 1
-    venv="${XDG_CACHE_HOME:-$HOME/.cache}/autobot/hook-venvs/$key"
+    venv="$(_hook_cache_home)/autobot/hook-venvs/$key"
     if [ -x "$venv/bin/python" ]; then
         touch -- "$venv" 2>/dev/null || true
     else

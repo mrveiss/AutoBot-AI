@@ -11,13 +11,33 @@
 #
 # Provides:
 # - resolve_openapi_typescript ROOT FRONTEND_DIR PYTHON
-#     prints the absolute path of openapi-typescript. The one in ROOT/FRONTEND_DIR/node_modules is used as-is.
-#     Without it, `npm ci --ignore-scripts` runs once from copies of the frontend's manifest, lockfile and
-#     linked packages' manifests in ${XDG_CACHE_HOME:-$HOME/.cache}/autobot/hook-node/<hash of those files>,
-#     built atomically (temp dir + mv -T). The checkout's own node_modules is never written.
+#     prints the absolute path of openapi-typescript. The one in ROOT/FRONTEND_DIR/node_modules is used when its
+#     version is the lockfile's. Otherwise `npm ci --ignore-scripts` runs from copies of the frontend's manifest,
+#     lockfile and linked packages' manifests in <cache>/autobot/hook-node/<hash of those files>, built
+#     atomically (temp dir + mv -T) and reused; <cache> is an absolute $XDG_CACHE_HOME, else $HOME/.cache.
+#     That first run installs the frontend's whole dependency tree, so it needs network access to the npm
+#     registry and takes as long as a fresh `npm ci`. The checkout's own node_modules is never written.
 
 # shellcheck source=hook-python.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hook-python.sh"
+
+# 0 when frontend directory $1 has the openapi-typescript version its lockfile names installed. $2 is a Python.
+_hook_node_version_matches() {
+    "$2" -I - "$1" 2>/dev/null <<'VERSIONS'
+import json
+import os
+import sys
+
+
+def load(*parts):
+    with open(os.path.join(sys.argv[1], *parts), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+locked = load("package-lock.json")["packages"]["node_modules/openapi-typescript"]["version"]
+sys.exit(load("node_modules", "openapi-typescript", "package.json")["version"] != locked)
+VERSIONS
+}
 
 # Prints the files (relative to the current dir) that decide what `npm ci` installs for frontend $1: its
 # manifest, its lockfile and the manifest of each package the lockfile links from the tree. $2 is a Python.
@@ -34,7 +54,10 @@ print(os.path.join(frontend, "package.json"))
 print(os.path.join(frontend, "package-lock.json"))
 for entry in packages.values():
     if entry.get("link"):
-        print(os.path.normpath(os.path.join(frontend, entry["resolved"], "package.json")))
+        linked = os.path.normpath(os.path.join(frontend, entry["resolved"], "package.json"))
+        if os.path.isabs(linked) or linked.split(os.sep)[0] == "..":
+            sys.exit(f"hook-node: {frontend}'s lockfile links a package outside the repository: {linked}")
+        print(linked)
 INPUTS
 }
 
@@ -50,7 +73,8 @@ _hook_node_build() {
     done
     if (cd "$tmp/$dir" && npm ci --ignore-scripts --no-audit --no-fund >&2) &&
         [ -x "$tmp/$dir/node_modules/.bin/openapi-typescript" ]; then
-        mv -T -- "$tmp" "$final" 2>/dev/null || [ -d "$final" ] || { _hook_venv_drop "$tmp"; return 1; }
+        mv -T -- "$tmp" "$final" 2>/dev/null || [ -x "$final/$dir/node_modules/.bin/openapi-typescript" ] ||
+            { _hook_venv_drop "$tmp"; return 1; }
         _hook_venv_drop "$tmp"
         return 0
     fi
@@ -60,16 +84,27 @@ _hook_node_build() {
 
 resolve_openapi_typescript() {
     local root="$1" dir="$2" py="$3" tool="node_modules/.bin/openapi-typescript" list inputs=() key cache
-    if [ -x "$root/$dir/$tool" ]; then printf '%s' "$root/$dir/$tool"; return 0; fi
+    if [ -x "$root/$dir/$tool" ] && _hook_node_version_matches "$root/$dir" "$py"; then
+        printf '%s' "$root/$dir/$tool"
+        return 0
+    fi
     list="$(cd "$root" && _hook_node_inputs "$dir" "$py")" || return 1
     mapfile -t inputs <<< "$list"
     key="$(cd "$root" && cat -- "${inputs[@]}" | sha256sum | cut -c1-16)" || return 1
-    cache="${XDG_CACHE_HOME:-$HOME/.cache}/autobot/hook-node/$key"
+    cache="$(_hook_cache_home)/autobot/hook-node/$key"
     if [ -x "$cache/$dir/$tool" ]; then
         touch -- "$cache" 2>/dev/null || true
     else
-        (cd "$root" && _hook_node_build "$cache" "$dir" "${inputs[@]}") || return 1
+        # An entry without the tool can never be published over: move it aside (pruned like a dead build).
+        if [ -e "$cache" ] && ! mv -T -- "$cache" "$cache.build.broken.$$"; then
+            echo "hook-node: cannot move the broken cache entry $cache aside" >&2
+            return 1
+        fi
+        (cd "$root" && _hook_node_build "$cache" "$dir" "${inputs[@]}") || {
+            echo "hook-node: could not install openapi-typescript into $cache" >&2
+            return 1
+        }
         _hook_venv_prune "$cache" || true
     fi
-    [ -x "$cache/$dir/$tool" ] && printf '%s' "$cache/$dir/$tool"
+    printf '%s' "$cache/$dir/$tool"
 }

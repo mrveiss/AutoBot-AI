@@ -27,6 +27,25 @@ mkdir -p node_modules/.bin && : > {_TOOL} && chmod +x {_TOOL}
 """
 
 
+def _lock(root: Path, linked: str) -> None:
+    packages = {"node_modules/kit": {"resolved": linked, "link": True}}
+    packages["node_modules/openapi-typescript"] = {"version": "7.0.0"}
+    (root / "front/package-lock.json").write_text(json.dumps({"packages": packages}), encoding="utf-8")
+
+
+def _checkout_tool(env: dict[str, str], version: str) -> Path:
+    """An installed openapi-typescript of *version* in the checkout's node_modules."""
+    modules = Path(env["ROOT"]) / "front/node_modules"
+    (modules / "openapi-typescript").mkdir(parents=True)
+    manifest = json.dumps({"version": version})
+    (modules / "openapi-typescript/package.json").write_text(manifest, encoding="utf-8")
+    tool = Path(env["ROOT"]) / "front" / _TOOL
+    tool.parent.mkdir()
+    tool.write_text("", encoding="utf-8")
+    os.chmod(tool, 0o755)
+    return tool
+
+
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
     root = tmp_path / "repo"
@@ -34,8 +53,7 @@ def env(tmp_path: Path) -> dict[str, str]:
     (root / "libs/kit").mkdir(parents=True)
     (root / "libs/kit/package.json").write_text("{}", encoding="utf-8")
     (root / "front/package.json").write_text("{}", encoding="utf-8")
-    lock = {"packages": {"node_modules/kit": {"resolved": "../libs/kit", "link": True}}}
-    (root / "front/package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    _lock(root, "../libs/kit")
     (bin_dir := tmp_path / "bin").mkdir()
     (npm := bin_dir / "npm").write_text(_FAKE_NPM, encoding="utf-8")
     npm.chmod(0o755)
@@ -61,14 +79,18 @@ def _installs(env: dict[str, str]) -> list[str]:
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
-def test_the_checkouts_own_tool_is_used_as_is(env: dict[str, str]) -> None:
-    tool = Path(env["ROOT"]) / "front" / _TOOL
-    tool.parent.mkdir(parents=True)
-    tool.write_text("", encoding="utf-8")
-    os.chmod(tool, 0o755)
+def test_the_checkouts_tool_at_the_locked_version_is_used_as_is(env: dict[str, str]) -> None:
+    tool = _checkout_tool(env, "7.0.0")
     done = _resolve(env)
     assert done.returncode == 0 and done.stdout == str(tool), done.stderr
     assert not _installs(env)
+
+
+def test_the_checkouts_tool_at_another_version_is_not_used(env: dict[str, str]) -> None:
+    _checkout_tool(env, "6.0.0")
+    done = _resolve(env)
+    assert done.returncode == 0 and done.stdout.startswith(env["XDG_CACHE_HOME"]), done.stderr
+    assert len(_installs(env)) == 1
 
 
 def test_a_missing_tool_is_installed_once_outside_the_checkout(env: dict[str, str]) -> None:
@@ -84,3 +106,28 @@ def test_a_failing_install_publishes_nothing(env: dict[str, str]) -> None:
     done = _resolve(env, FAKE_NPM_FAIL="1")
     assert done.returncode != 0 and done.stdout == ""
     assert not list((Path(env["XDG_CACHE_HOME"]) / "autobot/hook-node").iterdir())
+
+
+def test_a_cache_entry_without_the_tool_is_replaced(env: dict[str, str]) -> None:
+    first = _resolve(env)
+    Path(first.stdout).unlink()
+    again = _resolve(env)
+    assert again.returncode == 0 and again.stdout == first.stdout and Path(again.stdout).exists(), again.stderr
+    assert len(_installs(env)) == 2
+
+
+def test_a_failed_install_names_the_cache_path(env: dict[str, str]) -> None:
+    done = _resolve(env, FAKE_NPM_FAIL="1")
+    assert f"{env['XDG_CACHE_HOME']}/autobot/hook-node/" in done.stderr
+
+
+def test_a_relative_cache_home_is_ignored(env: dict[str, str]) -> None:
+    done = _resolve(env, XDG_CACHE_HOME="relative")
+    assert done.returncode == 0 and done.stdout.startswith(f"{env['HOME']}/.cache/"), done.stderr
+
+
+def test_a_linked_package_outside_the_repository_is_refused(env: dict[str, str]) -> None:
+    _lock(Path(env["ROOT"]), "../../elsewhere")
+    done = _resolve(env)
+    assert done.returncode != 0 and done.stdout == "" and "outside the repository" in done.stderr
+    assert not _installs(env)

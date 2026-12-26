@@ -21,6 +21,8 @@
 # regenerated file that differs from the committed one leaves the tree modified, and pre-commit fails the
 # commit on that, so drift is caught before push (stage the regenerated file). The CI auto-fix job stays
 # commit-free (#15362); CI's pre-commit sweep skips these hooks because verify-generated-types is its gate.
+# Where a frontend's node_modules lacks the lockfile's openapi-typescript, the first run installs that tree into
+# a cache (scripts/lib/hook-node.sh); it needs network access.
 # Not caught here (the gate still catches it): a commit whose only schema change is deleting a router.
 
 set -euo pipefail
