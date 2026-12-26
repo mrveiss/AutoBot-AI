@@ -98,10 +98,23 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CHAT_TRAJECTORY_TASK_CHARS",
+        type=int,
+        default=1000,
+        description=(
+            "Characters of each past task kept in the pre-answer trajectory block, clamped to 100-4000. "
+            "It bounds the content firewall's scan, which the search timeout cannot interrupt (#23812)."
+        ),
+        component="ai",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CHAT_TRAJECTORY_TOP_K",
         type=int,
         default=3,
-        description=("How many past trajectories the pre-answer search retrieves."),
+        description=("How many past trajectories the pre-answer search retrieves, clamped to 1-10."),
         component="ai",
     )
 )
@@ -330,7 +343,8 @@ register_env_var(
         description=(
             "Scope trajectory retrieval by user as well as tenant. tenant_id alone is "
             "insufficient in single-company deployments where org_id is empty or identical "
-            "for everyone (#11089)."
+            "for everyone (#11089). On, a search needs a user id. Off (shared organisation "
+            "learning), it needs a tenant id instead and returns nothing without one (#23812)."
         ),
         component="ai",
     )
@@ -418,9 +432,9 @@ register_env_var(
         type=float,
         default=600.0,
         description=(
-            "Longest audio, in seconds, the upload decoder will transcode. ffmpeg is told to stop one "
-            "second past this and anything longer is refused, so a decompression bomb cannot outlive the "
-            "request timeout (media/audio/decode.py, #17778)."
+            "Longest audio, in seconds, taken whole into memory. It refuses nothing: a longer recording stays on "
+            "disk and is transcribed piece by piece, without a voice command or an audio embedding "
+            "(media/audio/decode.py, chunked_transcription.py, #23731)."
         ),
         component="voice",
     )
@@ -428,13 +442,27 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_AUDIO_DECODE_MAX_OUTPUT_BYTES",
+        name="AUTOBOT_MEDIA_DISK_RESERVE_BYTES",
         type=int,
-        default=33554432,
+        default=1073741824,
         description=(
-            "Largest transcoded WAV, in bytes, the upload decoder will read back into memory; the file is "
-            "stat-ed first and refused when over (media/audio/decode.py, #17778)."
+            "Disk space, in bytes, media downloads and decoding keep free. Work stops with a clear message before "
+            "the reserve would be used up (media/audio/disk_reserve.py, #23731)."
         ),
         component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MEDIA_DOWNLOAD_STALL_SECONDS",
+        type=float,
+        default=120.0,
+        description=(
+            "Longest a media download by URL may go without receiving anything before it is stopped. There is no "
+            "limit on its total time (knowledge/connectors/audio_connector.py, #23731)."
+        ),
+        component="voice",
+        range=(0.1, 86400.0),
     )
 )

@@ -35,6 +35,9 @@ def _hits():
 class _Store(SearchMixin):
     """A SearchMixin whose every retrieval leg returns all three facts, ignoring any filter."""
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self) -> None:
         super().__init__()
         self.vector_store = MagicMock()

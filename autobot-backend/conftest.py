@@ -23,16 +23,12 @@ from autobot_shared.ssot_config import config
 from testkit.auth_middleware_stub import install_auth_middleware_stub
 from testkit.celery_stub import install_celery_stub
 
-# Ensure autobot-backend and autobot_shared are importable
+# Ensure autobot-backend and autobot_shared are importable. The repo root provides `autobot_shared`;
+# the directory itself never goes on the path, or each module in it gets a second bare name (#23161).
+# backend_root is inserted last so that it ends up at position 0 (highest priority).
 project_root = Path(__file__).parent.parent
 backend_root = Path(__file__).parent
-shared_root = project_root / "autobot_shared"
 sys.path.insert(0, str(project_root))
-# Insert shared_root before backend_root so that backend_root ends up at
-# position 0 (highest priority).  This ensures bare `models.*` imports in
-# autobot-backend code resolve to autobot-backend/models/, not the similarly-
-# named package in autobot_shared/.
-sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
 from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
@@ -405,10 +401,10 @@ if "llm_shared" not in sys.modules:
     _real_load_and_bind("llm_shared.observability", _llm_root / "observability" / "__init__.py")
     # #15026: header -> headroom-window mapping, imported at module level by base_provider.
     _real_load_and_bind("llm_shared.rate_limit_headers", _llm_root / "rate_limit_headers.py")
-    # #11541/#23031: token budget gate + notify_delivery, both imported at module level by
-    # base_provider; the stub's empty __path__ cannot resolve them, and a miss fails its whole load.
-    _real_load_and_bind("llm_shared.token_budget", _llm_root / "token_budget.py")
-    _real_load_and_bind("llm_shared.notify_delivery", _llm_root / "notify_delivery.py")
+    # #11541/#23031/#23834: imported at module level by base_provider; the stub's empty __path__
+    # cannot resolve them, and a miss fails its whole load.
+    for _base_dep in ("token_budget", "notify_delivery", "answer_identity"):
+        _real_load_and_bind(f"llm_shared.{_base_dep}", _llm_root / f"{_base_dep}.py")
     _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")

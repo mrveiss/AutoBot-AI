@@ -18,6 +18,7 @@ import aiofiles
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
 from config.loader import (
     REPAIRED_SINCE_LOAD,
@@ -25,7 +26,6 @@ from config.loader import (
     require_loadable,
 )
 from config.sync_ops import reload_if_repaired
-from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = logging.getLogger(__name__)
 

@@ -15,7 +15,7 @@ import pytest
 
 from autobot_shared import subprocess_reap
 from autobot_shared.process_group import process_group_is_dead
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap, wait_or_kill
 
 
 @pytest.mark.asyncio
@@ -207,3 +207,65 @@ async def test_group_sigkill_arrives_within_one_grace_when_leader_and_sibling_ig
     await kill_and_reap(process, process_group=True, terminate_first=True, bounded=True, grace=1.0)
     assert sent_at[signal.SIGKILL] - sent_at[signal.SIGTERM] < 1.6  # a second grace would put it at ~2.0s
     assert process_group_is_dead(process.pid)
+
+
+_SLEEPER = (sys.executable, "-c", "import time; time.sleep(60)")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait", [communicate_or_kill, wait_or_kill])
+async def test_a_bounded_wait_stops_the_child_and_raises_the_timeout(wait):
+    process = await asyncio.create_subprocess_exec(*_SLEEPER, stdout=asyncio.subprocess.PIPE)
+    with pytest.raises(asyncio.TimeoutError):
+        await wait(process, timeout=0.2)
+    assert process.returncode == -signal.SIGKILL
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait", [communicate_or_kill, wait_or_kill])
+async def test_a_cancelled_bounded_wait_stops_the_child(wait):
+    process = await asyncio.create_subprocess_exec(*_SLEEPER, stdout=asyncio.subprocess.PIPE)
+    task = asyncio.ensure_future(wait(process, timeout=60))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.returncode == -signal.SIGKILL
+
+
+@pytest.mark.asyncio
+async def test_a_child_that_finishes_in_time_returns_its_result():
+    pipes = {"stdin": asyncio.subprocess.PIPE, "stdout": asyncio.subprocess.PIPE}
+    echo = "import sys; sys.stdout.write(sys.stdin.read())"
+    process = await asyncio.create_subprocess_exec(sys.executable, "-c", echo, **pipes)
+    out, _ = await communicate_or_kill(process, timeout=30, input=b"hello")
+    assert (out, process.returncode) == (b"hello", 0)
+    assert await wait_or_kill(process, timeout=30) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", [False, True])
+async def test_a_child_that_may_not_be_signalled_still_reports_the_timeout(monkeypatch, group):
+    """A ``sudo`` child runs as root: the refused signal is logged and must not replace the timeout (#23741)."""
+
+    async def never(*_args, **_kwargs):
+        await asyncio.sleep(60)
+
+    refused = MagicMock(side_effect=PermissionError)
+    process = MagicMock(pid=4242, returncode=None, communicate=never, wait=never, kill=refused)
+    monkeypatch.setattr(subprocess_reap.os, "killpg", refused)
+    log = MagicMock()
+    monkeypatch.setattr(subprocess_reap, "logger", log)
+    with pytest.raises(asyncio.TimeoutError):
+        await communicate_or_kill(process, timeout=0.01, process_group=group, grace=0.01)
+    refused.assert_called_once()
+    assert "Not permitted to signal" in log.warning.call_args_list[0].args[0]
+
+
+@pytest.mark.asyncio
+async def test_a_group_id_that_means_every_process_is_refused(monkeypatch):
+    killpg = MagicMock()
+    monkeypatch.setattr(subprocess_reap.os, "killpg", killpg)
+    with pytest.raises(ValueError):
+        await kill_and_reap(MagicMock(pid=1, returncode=None), process_group=True)
+    killpg.assert_not_called()

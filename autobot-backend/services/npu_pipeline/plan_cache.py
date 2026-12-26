@@ -17,6 +17,7 @@ from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.npu_pipeline.shard_planner import LayerRange, ShardAssignment
 
 logger = get_logger(__name__)
@@ -46,7 +47,7 @@ class RedisShardPlanCache:
             raw = await client.get(self._key(plan_id))
             if raw is None:
                 return None
-            data = json.loads(raw if isinstance(raw, str) else raw.decode())
+            data = json.loads(decode_redis_value(raw))
             return [self._deserialise(item) for item in data]
         except Exception as exc:
             logger.warning("ShardPlanCache get error (plan_id=%s): %s", plan_id, exc)

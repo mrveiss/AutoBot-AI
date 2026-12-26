@@ -75,7 +75,7 @@ def credentials() -> dict:
         "slm_mfa_pending_token": bearer({"sub": "alice", "mfa_pending": True, "admin": True, **ADVANTAGE}),
         # The token the backend mints for itself to call the SLM.
         "slm_service_token": bearer({"sub": "service:backend", "service": True, **ADVANTAGE}),
-        "dev_header": {"X-User-Role": "admin", "X-Organization-Id": str(ORG)},
+        "role_header": {"X-User-Role": "admin", "X-Organization-Id": str(ORG)},
         "auth_disabled": {"X-Organization-Id": str(ORG)},
         "llc_agent_api_key": {"Authorization": "Bearer llc-agent-key-not-a-jwt"},
     }
@@ -98,7 +98,7 @@ REFUSED_BY_HUMAN_CHECK = "human"
 #: The cost is real and bounded: those three no longer exercise the human check.
 #: One of them (``device_jwt_on_platform_key``) does not even reach 401 -- the
 #: device reader recognises it and its allow-list refuses it at 403.
-#: Four kinds still do -- see ``REFUSED_BY_HUMAN_CHECK`` below and
+#: Some kinds still do -- see ``REFUSED_BY_HUMAN_CHECK`` below and
 #: ``test_the_human_decision_check_is_still_exercised``, which fails if that
 #: number falls, so the gate cannot quietly stop being tested by everything.
 REFUSED_AT_AUTHENTICATION = "authentication"
@@ -117,7 +117,7 @@ ASYNC_ROUTE_EXPECTED = {
     "device_jwt_on_platform_key": (403, "device-JWT path allow-list"),
     "slm_mfa_pending_token": (401, REFUSED_AT_AUTHENTICATION),  # #17049
     "slm_service_token": (401, REFUSED_AT_AUTHENTICATION),  # #17049
-    "dev_header": (403, REFUSED_BY_HUMAN_CHECK),
+    "role_header": (401, REFUSED_AT_AUTHENTICATION),  # #23767: a header names no one
     "auth_disabled": (403, REFUSED_BY_HUMAN_CHECK),
     "llc_agent_api_key": (401, "resolution"),
 }
@@ -132,9 +132,10 @@ ASYNC_ROUTE_EXPECTED = {
 #: (service principals are not tenant admins), so that kind is refused before
 #: the human check there and still reaches it on the async route. Asserting one
 #: shared number would be wrong for one of the two tables.
-#: #16333 moved the internal service key to an earlier refusal (it is no longer a user), so 3 remain.
-MIN_KINDS_REACHING_HUMAN_CHECK = 3
-MIN_KINDS_REACHING_HUMAN_CHECK_LLC = 3
+#: #16333 moved the internal service key to an earlier refusal (it is no longer a user).
+#: #23767 removed the login by role header, so 2 remain: a login token without its marker, and auth disabled.
+MIN_KINDS_REACHING_HUMAN_CHECK = 2
+MIN_KINDS_REACHING_HUMAN_CHECK_LLC = 2
 
 
 def token_validator(secret_of, audience: str):
@@ -164,7 +165,7 @@ def install_real_resolution(real_auth_middleware, monkeypatch) -> SimpleNamespac
     """Route every credential through production resolution for the rest of a test.
 
     Returns ``configure(kind)``, which sets the one deployment switch a kind
-    needs (auth disabled, debug on, a platform-key fallback secret), and
+    needs (auth disabled, a platform-key fallback secret), and
     ``middleware()``, the middleware currently in force.
     """
     state = SimpleNamespace(middleware=None, run_secret=RUN_SECRET, device_secret=DEVICE_SECRET)
@@ -174,12 +175,6 @@ def install_real_resolution(real_auth_middleware, monkeypatch) -> SimpleNamespac
         on_platform_key = kind.endswith("_on_platform_key")
         state.run_secret = PLATFORM_SECRET if on_platform_key else RUN_SECRET
         state.device_secret = PLATFORM_SECRET if on_platform_key else DEVICE_SECRET
-        debug = kind == "dev_header"
-
-        def _config_get(key, default=None):
-            return True if debug and key == "development.debug" else default
-
-        monkeypatch.setattr(real_auth_middleware, "config", SimpleNamespace(get=_config_get))
 
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: state.middleware)
     # user_management's gate delegates here (#18688); under pytest its import is the stub.

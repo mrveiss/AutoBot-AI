@@ -12,26 +12,36 @@ config_manager), instead of the pre-fix broken/partial dict that
 referenced nonexistent SSOT attributes.
 """
 
+import pytest
+
 import config as config_pkg
 
 
-def test_config_stub_redis_config_matches_canonical_shape():
+@pytest.fixture
+def no_manager(monkeypatch):
+    """The stand-in's own answers: with a manager built it forwards to that instead (#23781)."""
+    monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)
+
+
+def test_config_stub_redis_config_matches_canonical_shape(monkeypatch):
     """_ConfigStub.get_redis_config() must return the same keys as canonical."""
-    stub_result = config_pkg._ConfigStub().get_redis_config()
     canonical_result = config_pkg.config_manager.get_redis_config()
+    monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)
+    stub_result = config_pkg._ConfigStub().get_redis_config()
 
     assert set(stub_result.keys()) == set(canonical_result.keys())
 
 
-def test_config_stub_redis_config_matches_canonical_values():
+def test_config_stub_redis_config_matches_canonical_values(monkeypatch):
     """_ConfigStub.get_redis_config() must resolve the same values as canonical."""
-    stub_result = config_pkg._ConfigStub().get_redis_config()
     canonical_result = config_pkg.config_manager.get_redis_config()
+    monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)
+    stub_result = config_pkg._ConfigStub().get_redis_config()
 
     assert stub_result == canonical_result
 
 
-def test_config_stub_redis_config_has_no_attribute_error():
+def test_config_stub_redis_config_has_no_attribute_error(no_manager):
     """Regression: pre-fix stub read config.redis_enabled/config.redis_db_main,
     attributes that do not exist on AutoBotConfig and raised AttributeError.
     """

@@ -167,21 +167,19 @@ EXEMPT_MARKER = "ssot-config-exempt"
 #: this landed; a sweep that suddenly finds a handful has broken.
 FIELD_DEFAULT_FLOOR = 300
 
-#: Floor for the number of in-scope ``os.getenv``/``os.environ.get`` call
-#: sites this guard must find that name an existing ``ssot_config`` alias
-#: (i.e. an actually-comparable pair). Only 10 such pairs exist today — most
-#: direct env reads are for names ``ssot_config`` never migrated — so the
-#: floor is set just below that, not at the much larger raw call-site count.
-#: An empty offender list from a sweep that matched zero pairs asserts
-#: nothing.
-#: 8 until #19232 moved the Redis env reads into one resolver (6 matched after);
-#: #19317 routed the AUTOBOT_TLS_CERT_DIR reads through ssot_tls (5 matched after).
-GETENV_CALL_FLOOR = 5
+#: Floor for the in-scope ``os.getenv``/``os.environ.get`` calls with a literal default this
+#: guard reads, whatever variable they name (69 when it was set, #23747). It used to count only
+#: the calls that name an ``ssot_config`` alias, but those are the duplicates being removed: each
+#: fix pushed the count (8, 6, 5, 4) towards a floor meant to notice a broken sweep. That a
+#: comparable pair is still matched is pinned by the planted drift in
+#: ``repo_tests/scan_helpers_vacuity_migrated_test.py``.
+GETENV_CALL_FLOOR = 30
 
 #: SSOT settings modules split out of ``ssot_config.py`` for its size ceiling; their
 #: ``Field`` aliases are SSOT config exactly like ``ssot_config.py``'s (#17312: ``TLSConfig``
-#: moved to ``ssot_tls.py``, which took the TLS getenv-pair sites out of the sweep).
-SSOT_FIELD_SOURCES = ("ssot_config.py", "ssot_tls.py")
+#: moved to ``ssot_tls.py``, which took the TLS getenv-pair sites out of the sweep; #22346: the web-research
+#: fields moved to ``ssot_web_research.py``).
+SSOT_FIELD_SOURCES = ("ssot_config.py", "ssot_tls.py", "ssot_web_research.py")
 
 
 def _call_name(node: ast.Call) -> str | None:
@@ -333,7 +331,7 @@ def _swept_files(repo_root: Path) -> list[Path]:
 
 
 def find_drift(repo_root: Path) -> tuple[list[str], int]:
-    """Offender strings, and the number of in-scope call sites examined."""
+    """Offender strings, and the number of in-scope literal-default env reads examined."""
     field_defaults: dict[str, Any] = {}
     for name in SSOT_FIELD_SOURCES:
         source = (repo_root / "autobot_shared" / name).read_text(encoding="utf-8")
@@ -349,9 +347,9 @@ def find_drift(repo_root: Path) -> tuple[list[str], int]:
         except (UnicodeDecodeError, OSError):
             continue
         for name, default, lineno in extract_getenv_defaults(source):
+            calls_examined += 1
             if name not in field_defaults:
                 continue
-            calls_examined += 1
             field_default = field_defaults[name]
             if values_disagree(default, field_default):
                 rel = path.relative_to(repo_root)
@@ -370,7 +368,7 @@ def _summary(n: int) -> str:
 
 
 def _collect(argv: list[str], repo_root: Path) -> tuple[int, list[str]]:
-    """``(comparable getenv/ssot_config pairs examined, finding lines)``; *argv* is unused."""
+    """``(literal-default env reads examined, finding lines)``; *argv* is unused."""
     del argv  # full-repo only, by construction
     for name in SSOT_FIELD_SOURCES:
         # Every SSOT field source must be present: a missing one is a refusal (exit 2), never a skip.
@@ -387,9 +385,9 @@ def main(argv: list[str] | None = None) -> int:
 
     Two floors, and they are different ones: :data:`PY_FLOOR` (inside
     ``_swept_files``) proves the file sweep had reach; :data:`GETENV_CALL_FLOOR`
-    proves the sweep actually *matched* getenv/ssot_config pairs. An empty
-    offender list from zero comparable pairs asserts nothing (#14896). Either
-    shortfall exits ``2``.
+    proves the sweep actually *read* env calls with a literal default. An empty
+    offender list from zero reads asserts nothing (#14896). Either shortfall
+    exits ``2``.
     """
     del argv
     return run_anchored(HOOK_ID, _collect, [], anchor=Path(__file__), floor=GETENV_CALL_FLOOR, summary=_summary)

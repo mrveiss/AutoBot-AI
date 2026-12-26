@@ -12,6 +12,7 @@ Delegates to the shared ``autobot_shared.rate_limiter.RateLimiter`` for the
 core sliding-window logic (Issue #4460).
 """
 
+import math
 import uuid
 
 from autobot_shared.env_utils import env_int
@@ -32,11 +33,15 @@ user_rate_limiter = _SharedRateLimiter(
 
 
 class RateLimitExceeded(Exception):
-    """Raised when rate limit is exceeded."""
+    """Raised when rate limit is exceeded; ``wait_minutes`` is what a caller may show to the client."""
+
+    def __init__(self, wait_minutes: int) -> None:
+        super().__init__(f"Too many attempts. Try again in {wait_minutes} minutes.")
+        self.wait_minutes = wait_minutes
 
 
-#: Session-surface limits, read here so BOTH password-change policies are decided
-#: in one module (#15757). api/auth.py imports these rather than defining its own:
+#: Limits on attempts as they arrive, read here so BOTH password-change policies are decided
+#: in one module (#15757); user_management/password_change.py applies both (#23797). Never one each:
 #: two files each holding half the policy is how the surfaces drifted apart while
 #: sharing a class name.
 SESSION_MAX_ATTEMPTS = env_int("AUTOBOT_PASSWORD_CHANGE_SESSION_MAX_ATTEMPTS", 5)
@@ -50,11 +55,13 @@ class TargetedPasswordChangeRateLimiter:
     Issue #15743: a target-only key constrains repeated attempts against one
     victim, but not a caller walking many different target ids (the admin-
     reset path, since self-service always has actor == target). Both are
-    enforced when an ``actor_id`` is supplied.
+    recorded when an ``actor_id`` differs from the target, but only the
+    caller's own counter can refuse that caller: the target's counter is
+    filled by its own mistyped passwords, which must not block a reset (#23797).
     """
 
     #: Env-var-backed rather than literals (#15757). STRICTER than the session
-    #: limiter in api/auth.py (5 per 300s), and deliberately so: that one guards a
+    #: limits above (5 per 300s), and deliberately so: that one guards a
     #: self-service form where a mistyped current password is the common case;
     #: this one also covers an admin resetting ANOTHER user's password, where
     #: repeated attempts against one victim -- or one caller walking many target
@@ -72,13 +79,18 @@ class TargetedPasswordChangeRateLimiter:
             keys.append(f"password_change_attempts:by-caller:{actor_id}")
         return keys
 
+    def _enforced_keys(self, user_id: uuid.UUID, actor_id: uuid.UUID | None) -> list[str]:
+        """The keys that can refuse this caller: its own, which is the target's on self-service (#23797)."""
+        keys = self._keys(user_id, actor_id)
+        return keys[1:] or keys
+
     async def check_rate_limit(
         self,
         user_id: uuid.UUID,
         actor_id: uuid.UUID | None = None,
     ) -> tuple[bool, int]:
         """
-        Check if the target or the calling actor has exceeded the limit.
+        Check if the calling actor has exceeded the limit (on self-service, the target itself).
 
         Args:
             user_id: Target user id being changed
@@ -88,16 +100,16 @@ class TargetedPasswordChangeRateLimiter:
             (is_allowed, attempts_remaining)
 
         Raises:
-            RateLimitExceeded: If either key is at or over the limit
+            RateLimitExceeded: If the enforced key is at or over the limit
         """
         redis_client = await get_async_redis_client(database="main")
         remaining = self.MAX_ATTEMPTS
-        for key in self._keys(user_id, actor_id):
+        for key in self._enforced_keys(user_id, actor_id):
             attempts = await redis_client.get(key)
             current = int(attempts) if attempts else 0
             if current >= self.MAX_ATTEMPTS:
                 ttl = await redis_client.ttl(key)
-                raise RateLimitExceeded(f"Too many attempts. Try again in {ttl // 60} minutes.")
+                raise RateLimitExceeded(max(1, math.ceil(ttl / 60)))  # never "0 minutes"
             remaining = min(remaining, self.MAX_ATTEMPTS - current)
 
         return True, remaining

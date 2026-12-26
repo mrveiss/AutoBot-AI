@@ -1,12 +1,10 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 ---
-# Frontend role variables
+# Values this role does not let an inventory change: role vars outrank group_vars and host_vars, and only
+# --extra-vars, set_fact or include_vars win over them. What an operator may set is in defaults/main.yml (#17854).
 
-nodejs_version: "{{ node_major }}"
-frontend_port: 5173
 nginx_port: 80
 nginx_ssl_port: 443
 vue_build_mode: "production"
-frontend_user: autobot
 frontend_home: /home/autobot/autobot-vue

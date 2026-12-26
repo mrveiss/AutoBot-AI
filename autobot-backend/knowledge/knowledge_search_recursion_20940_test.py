@@ -33,6 +33,9 @@ class _FakeKB(SearchMixin):
     vector_store = object()  # present, so search() reaches dispatch; no vector_index, so NPU falls back
     vector_index = None
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self) -> None:
         super().__init__()
         self.entry_count = 0

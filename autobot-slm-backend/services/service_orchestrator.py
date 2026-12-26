@@ -28,6 +28,7 @@ from autobot_shared.paths import project_root
 from autobot_shared.service_registry_core import shared_endpoint as _shared_endpoint
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_user
+from autobot_shared.subprocess_reap import wait_or_kill
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Service, SystemdState
 from services.orchestrator_ssh import report_ssh, spawn_ssh, ssh_base_cmd, systemctl_sudo_call, systemctl_user_cmd
@@ -310,9 +311,9 @@ _SERVICE_DEFINITIONS = {
         systemd_service="autobot-frontend",
         health_check_type="http",
         requires_sudo=True,
-        # Distinct from the "frontend" entry above, which is the nginx-served
-        # production surface. This is the unit the frontend role ships.
-        description="Frontend dev server unit (autobot-frontend.service)",
+        # Distinct from the nginx-served "frontend" entry above. No role installs this unit's template
+        # (#12767, #23862), so a node has the unit only if an earlier TLS run left it behind.
+        description="Frontend dev server unit (autobot-frontend.service, not installed by any role)",
     ),
 }
 
@@ -884,11 +885,9 @@ class ServiceOrchestrator:
             "echo ok",
         ]
         process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
         )
-        await asyncio.wait_for(process.wait(), timeout=5.0)
+        await wait_or_kill(process, timeout=5.0)
         return process.returncode == 0
 
     async def _check_port_open(self, host: str, port: int) -> bool:

@@ -421,9 +421,9 @@ async def get_optimization_config(admin_check: bool = Depends(check_admin_permis
     Issue #744: Requires admin authentication."""
     try:
         optimization_config = {
-            "performance_threshold": config.get("llm.optimization.performance_threshold", 0.8),
-            "cache_ttl": config.get("llm.optimization.cache_ttl", 3600),
-            "min_samples": config.get("llm.optimization.min_samples", 5),
+            "performance_threshold": config.get_nested("llm.optimization.performance_threshold", 0.8),
+            "cache_ttl": config.get_nested("llm.optimization.cache_ttl", 3600),
+            "min_samples": config.get_nested("llm.optimization.min_samples", 5),
             "model_classification": {
                 "lightweight_threshold": "< 2B parameters",
                 "standard_range": "2-8B parameters",

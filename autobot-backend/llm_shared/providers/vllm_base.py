@@ -13,6 +13,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
@@ -117,6 +118,17 @@ class VLLMBaseProvider(BaseProvider):
         """
         return str(raw["message"]["content"])
 
+    def model_sent_for(self, request: LLMRequest) -> str:
+        """The loaded model: the engine answers with it whatever model the request names (#23834)."""
+        return str(self.settings["model"])
+
+    @classmethod
+    def request_as_sent(cls, request: LLMRequest) -> LLMRequest:
+        """*request* carrying the sampling values the engine really gets, for whoever has to key on them (#23499)."""
+        sent = cls._inference_kwargs(request)
+        names = ("temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty", "stop")
+        return dataclasses.replace(request, **{name: sent[name] for name in names})
+
     @staticmethod
     def _inference_kwargs(request: LLMRequest) -> Dict[str, Any]:
         """Assemble the vLLM sampling kwargs for *request*.
@@ -130,14 +142,16 @@ class VLLMBaseProvider(BaseProvider):
         # ``temperature`` is the resolved default (#23428); an unset ``top_p`` (None) falls back to VLLM_UNSET_TOP_P.
         api_kwargs = request.metadata.get("api_kwargs", {})
         request_top_p = request.top_p if request.top_p is not None else VLLM_UNSET_TOP_P
+        # Only a caller's own cap replaces the engine default; a task default is not a cap to send (#23416, #23832).
+        own_cap = request.max_tokens if request.max_tokens_explicit and request.max_tokens else 512
         kwargs: Dict[str, Any] = {
             "temperature": api_kwargs.get("temperature", request.temperature),
-            "max_tokens": api_kwargs.get("max_tokens", 512),
+            "max_tokens": api_kwargs.get("max_tokens", own_cap),
             "top_p": vllm_top_p(api_kwargs.get("top_p", request_top_p)),
             "top_k": api_kwargs.get("top_k", -1),
-            "frequency_penalty": api_kwargs.get("frequency_penalty", 0.0),
-            "presence_penalty": api_kwargs.get("presence_penalty", 0.0),
-            "stop": api_kwargs.get("stop", None),
+            "frequency_penalty": api_kwargs.get("frequency_penalty", request.frequency_penalty),
+            "presence_penalty": api_kwargs.get("presence_penalty", request.presence_penalty),
+            "stop": api_kwargs.get("stop", request.stop),
         }
         chat_template = request.metadata.get("chat_template")
         if chat_template:

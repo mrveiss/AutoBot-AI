@@ -31,9 +31,10 @@ import asyncio
 import getpass
 import shutil
 from pathlib import Path
-from typing import List
+from typing import Awaitable, Callable, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes, rsync_host_state_args
 from services.deployed_dir_resolver import get_release_component_dir
 from services.drift_checker import deploy_only_entries, owned_subtrees
@@ -55,6 +56,59 @@ _CHOWN_TIMEOUT_S: float = 30.0
 #: Seconds to wait for a snapshot restore rsync. Longer than the chown because
 #: it copies a whole component tree rather than adjusting metadata.
 _SNAPSHOT_RESTORE_TIMEOUT_S: float = 120.0
+
+#: Reads that outlive their caller. The event loop keeps only a weak reference to a task.
+_READING: set = set()
+
+#: How many of the last bytes of a late child's output to log when it failed.
+_LATE_OUTPUT_TAIL: int = 500
+
+
+def _shielded(output: Awaitable, finished: Callable[[asyncio.Future], None]) -> asyncio.Future:
+    """Read *output* in a task of its own, which a cancelled wait does not stop, and call *finished* after it."""
+    task = asyncio.ensure_future(output)
+    _READING.add(task)
+    task.add_done_callback(finished)
+    return asyncio.shield(task)
+
+
+def _log_late_end(task: asyncio.Future, what: str, returncode: int | None) -> None:
+    """Record how a child ended after its caller gave up on it: nothing else reports that."""
+    if task.cancelled():
+        return
+    if error := task.exception():
+        logger.error("%s: its output was lost after its caller stopped waiting: %s", what, error)
+    elif returncode:
+        tail = (task.result()[0] or b"")[-_LATE_OUTPUT_TAIL:].decode(errors="replace")
+        logger.error("%s failed after its caller stopped waiting: rc=%s: %s", what, returncode, tail)
+    else:
+        logger.warning("%s completed after its caller stopped waiting", what)
+
+
+async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: str, *, timeout: float) -> bytes:
+    """The output of *proc*; on a timeout the error propagates and *proc* runs on to its end (#23741).
+
+    For an rsync that writes a live component tree: killed halfway it leaves files of two versions, left
+    running it completes. Its output is still read after the timeout, because a full pipe would stall it.
+    A restart of this service ends it early, and nothing yet refuses a second copy meanwhile: #23746.
+    """
+    late, ended = False, None
+
+    def finished(task: asyncio.Future) -> None:
+        nonlocal ended
+        _READING.discard(task)
+        ended = task
+        if late:
+            _log_late_end(task, what, proc.returncode)
+
+    try:
+        stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)
+        return stdout or b""
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        late = True
+        if ended is not None:  # it finished in the same step in which the wait gave up
+            _log_late_end(ended, what, proc.returncode)
+        raise
 
 
 def _with_blocked_paths(message: str, blocked: List[str]) -> str:
@@ -135,7 +189,7 @@ async def _chown_dist(dist_dir: Path, owner_spec: str) -> int:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_S)
+    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_S)
     return proc.returncode
 
 
@@ -180,6 +234,27 @@ def _prune_old_snapshots(snap_base: Path, component: str, max_keep: int) -> None
             logger.warning("snapshot prune: failed to remove %s: %s", old, exc)
 
 
+def _discard_partial(path: Path) -> None:
+    """Remove the unfinished file or directory *path*; one that cannot be removed is logged, not raised (#23741)."""
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("unfinished %s could not be removed: %s", path, exc)
+
+
+def _discard_snapshot(snap_base: Path, name: str) -> None:
+    """Remove the unfinished snapshot *name*, so that pruning never keeps it over a complete one (#23741)."""
+    try:
+        for entry in snap_base.iterdir():
+            if entry.name == name:
+                _discard_partial(entry)
+    except OSError as exc:
+        logger.warning("snapshot: unfinished %s could not be looked up: %s", name, exc)
+
+
 async def _restore_component_snapshot(component: str, snapshot: str, steps: List[str]) -> bool:
     """Rsync *snapshot* back over the deployed dir for *component* (#11404).
 
@@ -203,8 +278,10 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_SNAPSHOT_RESTORE_TIMEOUT_S)
-        out = stdout.decode(errors="replace") if stdout else ""
+        stdout = await communicate_or_leave_running(
+            proc, f"rollback: rsync restore of {component}", timeout=_SNAPSHOT_RESTORE_TIMEOUT_S
+        )
+        out = stdout.decode(errors="replace")
         if proc.returncode == 0:
             steps.append(f"rollback: restored from {snapshot}")
             logger.info("rollback: %s restored from %s", component, snapshot)
@@ -213,7 +290,7 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
         logger.error("rollback: rsync restore failed for %s: %s", component, out[-300:])
         return False
     except asyncio.TimeoutError:
-        steps.append(f"rollback: rsync restore timed out after {_SNAPSHOT_RESTORE_TIMEOUT_S:g}s")
+        steps.append(f"rollback: rsync restore timed out after {_SNAPSHOT_RESTORE_TIMEOUT_S:g}s; still running")
         logger.error("rollback: rsync restore timed out for %s", component)
         return False
     except Exception as exc:

@@ -153,7 +153,6 @@ def _get_multimodal_config() -> Dict[str, Any]:
 def _get_system_config() -> Dict[str, Any]:
     """Get system and desktop streaming configuration."""
     return {
-        "environment": {"DISPLAY": ":0", "USER": "unknown", "SHELL": "unknown"},
         "desktop_streaming": {
             "default_resolution": config.misc.desktop_resolution or "1024x768",
             "default_depth": int(config.misc.desktop_depth or "24"),
@@ -253,7 +252,6 @@ def _get_simple_configs() -> Dict[str, Any]:
             "enable_sandboxing": True,
             "allowed_commands": [],
             "blocked_commands": ["rm -rf", "format", "delete"],
-            "secrets_key": None,
         },
         "ui": {
             "theme": "light",

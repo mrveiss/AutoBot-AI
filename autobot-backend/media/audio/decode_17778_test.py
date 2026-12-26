@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
-from media.audio.decode import NotPcmWavError, decode_audio_bytes, decode_audio_bytes_async
+from media.audio.decode import NotPcmWavError, decode_audio_bytes, decoded_audio
 
 SOURCE_RATE, SECONDS, FREQ_HZ, PEAK = 22_050, 1.0, 440, 12_000
 
@@ -125,14 +125,15 @@ def _ffmpeg_fixture(codec: str, fmt: str) -> bytes:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("codec, fmt", [("libopus", "webm"), ("libvorbis", "ogg")])
 async def test_browser_containers_are_transcoded_then_decoded(codec, fmt):
-    samples = await decode_audio_bytes_async(_ffmpeg_fixture(codec, fmt))
-    assert samples.dtype == np.float32
-    assert len(samples) == pytest.approx(2 * STT_SAMPLE_RATE, rel=0.05)
-    assert _dominant_hz(samples, STT_SAMPLE_RATE) == pytest.approx(FREQ_HZ, abs=5)
+    async with decoded_audio(_ffmpeg_fixture(codec, fmt)) as samples:
+        assert samples.dtype == np.float32
+        assert len(samples) == pytest.approx(2 * STT_SAMPLE_RATE, rel=0.05)
+        assert _dominant_hz(samples, STT_SAMPLE_RATE) == pytest.approx(FREQ_HZ, abs=5)
 
 
 @pytest.mark.asyncio
 async def test_undecodable_upload_gets_the_sanitised_message():
     with pytest.raises(ValueError) as caught:
-        await decode_audio_bytes_async(b"\x1a\x45\xdf\xa3 not really matroska")
+        async with decoded_audio(b"\x1a\x45\xdf\xa3 not really matroska"):
+            pass
     assert str(caught.value) == "Unsupported or unreadable audio format"
