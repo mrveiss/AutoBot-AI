@@ -8,6 +8,16 @@ import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
+vi.mock('@/composables/useCommandPermissions', () => ({
+  useCommandPermissions: () => ({
+    isProcessing: ref(false),
+    error: ref(null),
+    errorApprove: ref(null),
+    errorComment: ref(null),
+    approveOrDeny: vi.fn(),
+    postComment: vi.fn(),
+  }),
+}))
 vi.mock('@/composables/useModal', () => ({ useModal: () => ({ isOpen: ref(true) }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => `t:${k}` }) }))
 
