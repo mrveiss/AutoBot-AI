@@ -389,6 +389,7 @@ default_rules:
     - tool: Bash
       pattern: "ls *"
       description: "List files"
+      reviewed: true
   ask:
     - tool: Bash
       pattern: "curl *"

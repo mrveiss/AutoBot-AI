@@ -1052,6 +1052,14 @@
       when: "'backend' in group_names"
       tags: [backend]
 
+    # #17852: the ruleset is not part of the backend archive, so the update copies it too.
+    - name: "[PLAY 2] Backend | Deploy the base permission ruleset (#17852)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: permission_rules
+      when: "'backend' in group_names"
+      tags: [backend]
+
     - name: "[PLAY 2] Backend | Fix shared ownership (#1632)"
       file:
         path: "{{ autobot.base_dir }}/autobot_shared"

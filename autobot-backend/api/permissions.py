@@ -84,7 +84,7 @@ async def get_permission_status(admin_check: bool = Depends(check_admin_permissi
             mode=config.permission.mode.value,
             approval_memory_enabled=config.permission.approval_memory_enabled,
             approval_memory_ttl_days=config.permission.approval_memory_ttl // 86400,
-            rules_file=config.permission.rules_file,
+            rules_file=str(matcher.rules_path),
             rules_count={
                 "allow": len(rules["allow"]),
                 "ask": len(rules["ask"]),
@@ -311,7 +311,7 @@ async def remove_permission_rule(
         if not matcher.remove_rule(request.tool, request.pattern):
             raise HTTPException(
                 status_code=404,
-                detail=f"Rule not found: {request.tool}({request.pattern})",
+                detail=f"Rule not found or protected: {request.tool}({request.pattern})",
             )
 
         return {

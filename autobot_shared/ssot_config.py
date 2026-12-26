@@ -1140,9 +1140,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Permission rules YAML file; empty means the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these

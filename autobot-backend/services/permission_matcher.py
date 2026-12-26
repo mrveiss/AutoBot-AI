@@ -10,6 +10,12 @@ Supports Allow/Ask/Deny rules with wildcard patterns.
 
 Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based)
 
+DENY and ASK rules are tried against the whole line and each command in it, with
+spacing collapsed. An ALLOW rule only covers a line holding a single command. This
+is pattern matching, not a shell: a wrapper (``sudo``, ``bash -c``), another
+spelling (``rm -fr``), quoting inside a word or a command substitution gets past a
+pattern. With no readable base ruleset every line is ASK (#17852).
+
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
 
@@ -36,11 +42,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import yaml
-
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
+from security.command_segments import command_segments
+from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
 
 logger = get_logger(__name__)
 
@@ -62,6 +68,8 @@ class PermissionRule:
     pattern: str
     action: PermissionAction
     description: str = ""
+    #: A deny rule of the base ruleset: nothing loaded or added later removes it.
+    protected: bool = False
 
     def matches(self, tool: str, command: str) -> bool:
         """
@@ -85,6 +93,16 @@ class PermissionRule:
 
         # Pattern matching using fnmatch (glob-style)
         return fnmatch.fnmatch(command, self.pattern)
+
+
+def _forms(command: str) -> List[str]:
+    """The line and each command in it, as written and with spacing collapsed (#17852)."""
+    texts = [command, *command_segments(command)]
+    return list(dict.fromkeys([*texts, *(" ".join(text.split()) for text in texts)]))
+
+
+def _first_match(rules: List[PermissionRule], tool: str, forms: List[str]) -> PermissionRule | None:
+    return next((rule for rule in rules if any(rule.matches(tool, form) for form in forms)), None)
 
 
 class PermissionMatcher:
@@ -114,8 +132,8 @@ class PermissionMatcher:
         Initialize permission matcher with rules.
 
         Args:
-            rules_file: Path to permission rules YAML file.
-                       If not provided, uses config.permission.rules_file
+            rules_file: Path to permission rules YAML file. If not provided, uses
+                       config.permission.rules_file, else the base ruleset
             mode: Permission mode to use. If not provided, uses config.permission.mode
             is_admin: Whether current user has admin privileges
         """
@@ -128,8 +146,11 @@ class PermissionMatcher:
         self.is_admin = is_admin
 
         # Load rules from file
-        rules_path = rules_file or config.permission.rules_file
-        self._load_rules(rules_path)
+        self.unavailable_reason: str | None = None
+        configured = rules_file or config.permission.rules_file
+        # A relative configured path is relative to the project root.
+        self.rules_path = project_root() / configured if configured else base_ruleset_path()
+        self._load_rules(self.rules_path)
 
         logger.info(
             f"PermissionMatcher initialized: mode={self.mode.value}, "
@@ -138,71 +159,34 @@ class PermissionMatcher:
             f"deny={len(self.deny_rules)}"
         )
 
-    def _load_rules(self, rules_file: str) -> None:
+    def _load_rules(self, rules_path: Path) -> None:
         """
         Load permission rules from YAML file.
 
         Args:
-            rules_file: Path to the YAML rules file
+            rules_path: The ruleset file. If it cannot be used, every line is ASK.
         """
         try:
-            rules_path = Path(rules_file)
-            if not rules_path.is_absolute():
-                # Relative to project root
-                rules_path = project_root() / rules_file
+            entries = read_rules(rules_path)
+        except RulesetUnavailable as e:
+            self.unavailable_reason = str(e)
+            logger.error("Permission rules unavailable, every command needs approval: %s", e)
+            return
 
-            if not rules_path.exists():
-                logger.warning(f"Permission rules file not found: {rules_path}")
-                return
-
-            with open(rules_path, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-
-            if not data:
-                logger.warning("Empty permission rules file")
-                return
-
-            default_rules = data.get("default_rules", {})
-            self._populate_rule_lists(default_rules)
-
-            logger.debug(
-                f"Loaded {len(self.allow_rules)} allow, "
-                f"{len(self.ask_rules)} ask, {len(self.deny_rules)} deny rules"
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to load permission rules: {e}")
-
-    def _populate_rule_lists(self, default_rules: dict) -> None:
-        """Helper for _load_rules. Ref: #1088."""
-        for rule_data in default_rules.get("allow", []):
-            self.allow_rules.append(
+        for action, rules in (
+            (PermissionAction.ALLOW, self.allow_rules),
+            (PermissionAction.ASK, self.ask_rules),
+            (PermissionAction.DENY, self.deny_rules),
+        ):
+            rules.extend(
                 PermissionRule(
-                    tool=rule_data.get("tool", "Bash"),
-                    pattern=rule_data.get("pattern", ""),
-                    action=PermissionAction.ALLOW,
-                    description=rule_data.get("description", ""),
+                    tool=entry.get("tool", "Bash"),
+                    pattern=entry["pattern"],
+                    action=action,
+                    description=entry.get("description", ""),
+                    protected=action == PermissionAction.DENY,
                 )
-            )
-
-        for rule_data in default_rules.get("ask", []):
-            self.ask_rules.append(
-                PermissionRule(
-                    tool=rule_data.get("tool", "Bash"),
-                    pattern=rule_data.get("pattern", ""),
-                    action=PermissionAction.ASK,
-                    description=rule_data.get("description", ""),
-                )
-            )
-
-        for rule_data in default_rules.get("deny", []):
-            self.deny_rules.append(
-                PermissionRule(
-                    tool=rule_data.get("tool", "Bash"),
-                    pattern=rule_data.get("pattern", ""),
-                    action=PermissionAction.DENY,
-                    description=rule_data.get("description", ""),
-                )
+                for entry in entries[action.value]
             )
 
     def match(self, tool: str, command: str) -> Tuple[MatchResult, PermissionRule | None]:
@@ -223,42 +207,43 @@ class PermissionMatcher:
             if result == MatchResult.ALLOW:
                 logger.info(f"Auto-approved by rule: {rule.description}")
         """
-        # Check mode overrides first
-        mode_result = self._check_mode_override(tool, command)
-        if mode_result is not None:
-            return mode_result, None
+        forms = _forms(command)
+
+        # Unknown base rules: no mode or allow rule may approve anything (#17852)
+        if self.unavailable_reason is None:
+            mode_result = self._check_mode_override(tool, forms)
+            if mode_result is not None:
+                return mode_result, None
 
         # Precedence: DENY > ASK > ALLOW > DEFAULT
+        if rule := _first_match(self.deny_rules, tool, forms):
+            logger.debug(f"DENY rule matched: {rule.pattern}")
+            return MatchResult.DENY, rule
 
-        # 1. Check DENY rules first (highest precedence)
-        for rule in self.deny_rules:
-            if rule.matches(tool, command):
-                logger.debug(f"DENY rule matched: {rule.pattern}")
-                return MatchResult.DENY, rule
+        if self.unavailable_reason is not None:
+            description = f"Permission rules unavailable: {self.unavailable_reason}"
+            return MatchResult.ASK, PermissionRule(tool, "*", PermissionAction.ASK, description)
 
-        # 2. Check ASK rules (second highest)
-        for rule in self.ask_rules:
-            if rule.matches(tool, command):
-                logger.debug(f"ASK rule matched: {rule.pattern}")
-                return MatchResult.ASK, rule
+        if rule := _first_match(self.ask_rules, tool, forms):
+            logger.debug(f"ASK rule matched: {rule.pattern}")
+            return MatchResult.ASK, rule
 
-        # 3. Check ALLOW rules (third)
-        for rule in self.allow_rules:
-            if rule.matches(tool, command):
-                logger.debug(f"ALLOW rule matched: {rule.pattern}")
-                return MatchResult.ALLOW, rule
+        # An allow rule names one command; it must not carry a second one through.
+        if len(command_segments(command)) <= 1 and (rule := _first_match(self.allow_rules, tool, [command])):
+            logger.debug(f"ALLOW rule matched: {rule.pattern}")
+            return MatchResult.ALLOW, rule
 
-        # 4. No rule matched - use DEFAULT (risk-based)
+        # No rule matched - use DEFAULT (risk-based)
         logger.debug(f"No rule matched for {tool}: {command[:50]}...")
         return MatchResult.DEFAULT, None
 
-    def _check_mode_override(self, tool: str, command: str) -> MatchResult | None:
+    def _check_mode_override(self, tool: str, forms: List[str]) -> MatchResult | None:
         """
         Check if permission mode overrides normal rule matching.
 
         Args:
             tool: Tool name
-            command: Command string
+            forms: The command in every form a deny rule is tried against
 
         Returns:
             MatchResult if mode override applies, None otherwise
@@ -282,10 +267,9 @@ class PermissionMatcher:
             # dontAsk: Auto-approve everything except DENY rules (ADMIN ONLY)
             if self.is_admin:
                 # Still check deny rules
-                for rule in self.deny_rules:
-                    if rule.matches(tool, command):
-                        logger.debug(f"DONT_ASK mode: DENY rule still applies: {rule.pattern}")
-                        return MatchResult.DENY
+                if rule := _first_match(self.deny_rules, tool, forms):
+                    logger.debug(f"DONT_ASK mode: DENY rule still applies: {rule.pattern}")
+                    return MatchResult.DENY
                 logger.debug("DONT_ASK mode: Auto-allowing (admin, no deny rule)")
                 return MatchResult.ALLOW
             return None
@@ -357,11 +341,11 @@ class PermissionMatcher:
             pattern: Glob pattern
 
         Returns:
-            True if rule was found and removed
+            True if rule was found and removed. A base deny rule is never removed.
         """
         for rule_list in [self.allow_rules, self.ask_rules, self.deny_rules]:
             for rule in rule_list[:]:  # Iterate over copy
-                if rule.tool.lower() == tool.lower() and rule.pattern == pattern:
+                if not rule.protected and rule.tool.lower() == tool.lower() and rule.pattern == pattern:
                     rule_list.remove(rule)
                     logger.info(f"Removed {rule.action.value} rule: {tool}({pattern})")
                     return True

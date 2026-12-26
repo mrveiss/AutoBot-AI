@@ -52,15 +52,8 @@ _ALLOWED: dict[str, frozenset[str]] = {
             "autobot-slm-backend/ansible/roles/monitoring/tasks/prometheus.yml",
         }
     ),
-    # The 492-line infrastructure ruleset is NOT a copy of the 5-line backend file: Docker
-    # overwrites the backend file with it. Which one is canonical is the policy decision owned by
-    # #17852; until it lands both stay, and the list shrinks there.
-    "permission_rules.yaml": frozenset(
-        {
-            "autobot-backend/config/permission_rules.yaml",
-            "autobot-infrastructure/shared/config/permission_rules.yaml",
-        }
-    ),
+    # #17852: one ruleset. Ansible and the Docker image copy it into place.
+    "permission_rules.yaml": frozenset({"autobot-infrastructure/shared/config/permission_rules.yaml"}),
     # #18884: the Docker image ships the backend registry; the infrastructure copy (a different,
     # loader-incompatible file that overwrote it) is removed.
     "llm_models.yaml": frozenset({"autobot-backend/config/llm_models.yaml"}),
