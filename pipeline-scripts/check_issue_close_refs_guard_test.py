@@ -24,7 +24,7 @@ import os
 import pathlib
 import subprocess
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import isolated_git_env
 
 _SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "pipeline-scripts" / "check-issue-close-refs.sh"
 
@@ -78,7 +78,7 @@ def test_usage_error_still_exits_two(tmp_path: pathlib.Path) -> None:
 
 def _repo_with(tmp_path: pathlib.Path, line: str) -> pathlib.Path:
     """A repository whose files mention the issue far more often than the report prints."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], env=scrubbed_git_env(), check=True, timeout=60)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], env=isolated_git_env(), check=True, timeout=60)
     for number in range(30):
         (tmp_path / f"notes_{number}.md").write_text(f"{line}\n" * 5000, encoding="utf-8")
     return tmp_path

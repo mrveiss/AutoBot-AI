@@ -115,18 +115,16 @@ async def _owned_and_shared(current_user: Dict, request: Request) -> Tuple[set, 
 async def chats_of_caller(current_user: Dict, chat_ids: Iterable[str], request: Request) -> List[str]:
     """Those of *chat_ids* the caller owns or has shared with them: what a search naming no chat may read.
 
-    Only the caller's own and shared chats are checked. An admin's right to open any chat does not widen
-    an unscoped search: the recorded owner is asked.
+    Only the caller's own and shared chats are checked. The right of some callers to open any chat does not
+    widen an unscoped search: for a chat not shared with the caller, the recorded owner is asked.
     """
     owned, shared = await _owned_and_shared(current_user, request)
     mine: List[str] = []
     for chat_id in [c for c in list(chat_ids) if c in owned or c in shared]:
         try:
             decision = await require_chat_access(chat_id, request)
-            username = decision["user_data"].get("username")
-            if decision["reason"] == "admin" and chat_id not in shared:
-                if await read_owner(chat_id, request) != username:
-                    continue
+            if chat_id not in shared and await read_owner(chat_id, request) != decision["user_data"].get("username"):
+                continue
         except HTTPException as refused:
             if refused.status_code not in (403, 404):
                 raise

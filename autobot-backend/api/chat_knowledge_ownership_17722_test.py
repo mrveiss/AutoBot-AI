@@ -82,6 +82,7 @@ def _manager(storage) -> ChatKnowledgeManager:
     manager = object.__new__(ChatKnowledgeManager)
     manager.knowledge_base = create_autospec(KnowledgeBase, instance=True)
     manager.knowledge_base.search.return_value = []
+    manager.knowledge_base.store_fact.return_value = {"status": "success", "fact_id": "kb-1", "action": "created"}
     manager.knowledge_base.ownership_manager = KnowledgeOwnership(None)
     manager.chat_contexts = {ALICE: ChatKnowledgeContext(chat_id=ALICE), BOB: ChatKnowledgeContext(chat_id=BOB)}
     manager.file_associations, manager.pending_decisions = {}, {}
@@ -249,7 +250,9 @@ def test_a_sharee_never_becomes_the_owner_of_the_context(world):
     decided = {"chat_id": ALICE, "knowledge_id": knowledge_id, "decision": "add_to_kb"}
     assert added.status_code == 200 and world.client.post(f"{PREFIX}/knowledge/decide", json=decided).status_code == 200
     assert world.manager.chat_contexts[ALICE].user_id == "id-alice"
-    assert world.manager.knowledge_base.add_content.await_args.kwargs["metadata"]["owner_id"] == "id-alice"
+    stored = world.manager.knowledge_base.store_fact.await_args.kwargs["metadata"]
+    assert (stored["owner_id"], stored["visibility"]) == ("id-alice", "private")
+    assert world.manager.chat_contexts[ALICE].persistent_knowledge_ids == ["kb-1"]
 
 
 def test_only_a_new_chat_takes_the_caller_as_context_owner(world):
@@ -366,14 +369,36 @@ def test_the_first_compile_of_a_chat_without_a_context_is_the_owner_s(world, mon
     messages = [{"role": "user", "content": "hello"}]
     world.manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _id: {"messages": messages})
     world.manager.llm_interface = MagicMock()
-    world.manager.knowledge_base.add_content.return_value = "kb-1"
     monkeypatch.setattr("api.chat_knowledge_manager.summarise_transcript", AsyncMock(return_value="summary"))
 
     compiled = world.client.post(f"{PREFIX}/compile", json={"chat_id": "fresh-chat"})
 
     assert compiled.status_code == 200, compiled.text
     assert compiled.json()["data"]["compiled"]["title"] == "Chat Session fresh-chat"
-    assert world.manager.knowledge_base.add_content.await_args.kwargs["metadata"]["owner_id"] == filed_for
+    assert compiled.json()["data"]["compiled"]["kb_id"] == "kb-1"
+    stored = world.manager.knowledge_base.store_fact.await_args.kwargs["metadata"]
+    assert (stored["owner_id"], stored["visibility"]) == (filed_for, "private")
+
+
+@pytest.mark.parametrize(
+    "answer, stored",
+    [
+        ({"status": "success", "fact_id": "f1"}, True),
+        ({"status": "duplicate", "fact_id": "f0"}, True),
+        ({"status": "error", "message": "Knowledge operation failed"}, False),
+        ({"status": "success"}, False),
+    ],
+)
+def test_a_note_counts_as_kept_only_when_the_knowledge_base_holds_it(world, answer, stored):
+    world.manager.knowledge_base.store_fact.return_value = answer
+    world.client.post(f"{PREFIX}/knowledge/add_temporary", json={"chat_id": ALICE, "content": "a note"})
+    context = world.manager.chat_contexts[ALICE]
+    decided = {"chat_id": ALICE, "knowledge_id": context.temporary_knowledge[0]["id"], "decision": "add_to_kb"}
+
+    reply = world.client.post(f"{PREFIX}/knowledge/decide", json=decided)
+
+    assert reply.status_code == (200 if stored else 500), reply.text
+    assert context.persistent_knowledge_ids == ([answer["fact_id"]] if stored else [])
 
 
 @pytest.mark.parametrize("status", [403, 503])

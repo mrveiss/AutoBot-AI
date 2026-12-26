@@ -68,6 +68,7 @@ from api.schemas_knowledge import (
     CompileChatRequest,
     CreateContextRequest,
     FileAssociationType,
+    KnowledgeDecision,
     KnowledgeDecisionRequest,
 )
 from api.user_management.dependencies import get_current_user
@@ -297,12 +298,13 @@ async def apply_knowledge_decision(request_data: KnowledgeDecisionRequest, reque
             decision=request_data.decision,
         )
 
+        if not success and request_data.decision == KnowledgeDecision.ADD_TO_KB:
+            # The page reads the status only: a note that was not stored must not look stored (#19160).
+            raise HTTPException(status_code=500, detail="The knowledge could not be added to the knowledge base")
+        outcome = "applied" if success else "could not be applied"
         return {
-            "success": True,
-            "data": {
-                "success": success,
-                "message": f"Knowledge {request_data.decision.value} applied",
-            },
+            "success": success,
+            "data": {"success": success, "message": f"Knowledge {request_data.decision.value} {outcome}"},
         }
 
     except HTTPException:

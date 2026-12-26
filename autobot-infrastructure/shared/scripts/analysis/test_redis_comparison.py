@@ -47,6 +47,14 @@ def _require_indexable(database: str) -> None:
         )
 
 
+def _log_failed_probe(name: str, exc: Exception) -> None:
+    """A probe that could not be run is not a failed one, and says so."""
+    if isinstance(exc, SearchIndexUnavailable):
+        logger.warning("%s probe NOT RUN, nothing was written: %s", name, exc)
+    else:
+        logger.error("❌ %s Redis test failed: %s", name, exc, exc_info=exc)
+
+
 async def test_redis_connection():
     """Test basic Redis connectivity"""
     logger.info("=== Testing Redis Connection ===")
@@ -125,14 +133,8 @@ async def test_llamaindex_redis():
 
         return True, len(response.source_nodes)
 
-    except SearchIndexUnavailable as exc:
-        logger.warning("LlamaIndex probe NOT RUN: %s", exc)
-        return False, 0
     except Exception as e:
-        logger.error(f"❌ LlamaIndex Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LlamaIndex", e)
         return False, 0
 
 
@@ -283,14 +285,8 @@ async def test_langchain_redis():
 
         return True, len(results), arm
 
-    except SearchIndexUnavailable as exc:
-        logger.warning("LangChain probe NOT RUN, nothing was written: %s", exc)
-        return False, 0, NOT_MEASURED
     except Exception as e:
-        logger.error(f"❌ LangChain Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LangChain", e)
         return False, 0, arm
 
 
