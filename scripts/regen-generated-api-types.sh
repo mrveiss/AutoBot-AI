@@ -21,6 +21,8 @@
 # regenerated file that differs from the committed one leaves the tree modified, and pre-commit fails the
 # commit on that, so drift is caught before push (stage the regenerated file). The CI auto-fix job stays
 # commit-free (#15362); CI's pre-commit sweep skips these hooks because verify-generated-types is its gate.
+# Where a frontend's node_modules lacks the lockfile's openapi-typescript, the first run installs that tree into
+# a cache (scripts/lib/hook-node.sh); it needs network access.
 # Not caught here (the gate still catches it): a commit whose only schema change is deleting a router.
 
 set -euo pipefail
@@ -61,6 +63,8 @@ fi
 # cached venv from the CI gate's own requirements under those constraints; nothing to set up by hand.
 # shellcheck source=lib/hook-python.sh
 . "$ROOT/scripts/lib/hook-python.sh"
+# shellcheck source=lib/hook-node.sh
+. "$ROOT/scripts/lib/hook-node.sh"
 requirements_for() {
     case "$1" in
         main) echo "requirements-ci.txt" ;;
@@ -81,21 +85,21 @@ done
 SCRATCH="$(mktemp -d)"
 trap 'rm -r -- "$SCRATCH"' EXIT
 
-# openapi_ts FRONTEND_DIR SCHEMA: the gate's openapi-typescript step, from the frontend's own lockfile.
+# openapi_ts FRONTEND_DIR SCHEMA PYTHON: the gate's openapi-typescript step, from the frontend's own lockfile.
 openapi_ts() {
-    local dir=$1 schema=$2
-    if [ ! -x "$dir/node_modules/.bin/openapi-typescript" ]; then
-        echo "regen-api-types: $dir/node_modules has no openapi-typescript; run 'npm ci' in $dir first" >&2
+    local dir=$1 schema=$2 py=$3 bin
+    bin="$(resolve_openapi_typescript "$ROOT" "$dir" "$py")" || {
+        echo "regen-api-types: cannot get openapi-typescript for $dir from its lockfile" >&2
         return 1
-    fi
-    (cd "$dir" && npx --no-install openapi-typescript "$schema" -o src/types/generated/api.ts --additional-properties)
+    }
+    (cd "$dir" && "$bin" "$schema" -o src/types/generated/api.ts --additional-properties)
 }
 
 regen_main() {
     mkdir -p data logs static config  # the gate's own setup: the app factory expects these to exist
     PYTHONPATH="$ROOT:$ROOT/autobot-backend${PYTHONPATH:+:$PYTHONPATH}" \
         "$PY_MAIN" scripts/audit_api_wiring.py --dump-openapi "$SCRATCH/main.json" --no-websocket-paths
-    openapi_ts autobot-frontend "$SCRATCH/main.json"
+    openapi_ts autobot-frontend "$SCRATCH/main.json" "$PY_MAIN"
 }
 
 # The SLM schema is written the way the gate writes it: x-websocket-paths dropped, keys sorted, indent 2.
@@ -115,7 +119,7 @@ with open(sys.argv[2], "w", encoding="utf-8") as out:
     json.dump(schema, out, indent=2, sort_keys=True, ensure_ascii=False)
     out.write("\n")
 EOF
-    openapi_ts autobot-slm-frontend openapi.json
+    openapi_ts autobot-slm-frontend openapi.json "$PY_SLM"
 }
 
 for target in "${targets[@]}"; do

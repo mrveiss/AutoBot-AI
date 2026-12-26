@@ -100,9 +100,20 @@ resolve_repo_python() {
     done
     echo "ERROR: no Python ${major}.${minor}+ interpreter found${modules[@]+ with: ${modules[*]}}." >&2
     echo "  .python-version requires ${major}.${minor}; autobot_shared refuses anything older at import." >&2
-    echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
+    # A venv only helps a --require caller: with no module asked for, the interpreter itself is what is missing,
+    # and resolve_pinned_python (#22937) builds its own venv once one is there.
+    [ "${#modules[@]}" -eq 0 ] ||
+        echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
     echo "  (A system python3 below ${major}.${minor} is deliberately not used.)" >&2
     return 1
+}
+
+# $XDG_CACHE_HOME when it is absolute (the XDG spec ignores a relative one), else $HOME/.cache.
+_hook_cache_home() {
+    case "${XDG_CACHE_HOME:-}" in
+        (/*) printf '%s' "$XDG_CACHE_HOME" ;;
+        (*) printf '%s' "$HOME/.cache" ;;
+    esac
 }
 
 # 0 when "$1" has every package in $3... installed at its exact "name==version" pin in constraints file $2.
@@ -172,7 +183,7 @@ _hook_venv_prune() {
         n=$((n + 1))
         [ "$n" -gt 3 ] || continue
         [ -z "$(find "$dir" -maxdepth 0 -mtime +14 2>/dev/null)" ] || rm -rf -- "$dir"
-    done < <(ls -1dt "$parent"/* 2>/dev/null | grep -v '\.build\.' | grep -vxF "$keep")
+    done < <(ls -1dt "$parent"/* 2>/dev/null | grep -v -e '\.build\.' -e '\.lock$' | grep -vxF "$keep")
 }
 
 # The CPU torch index (the default wheel drags in ~1.6GB of CUDA) lives in ci-parity-pins.sh, which
@@ -233,7 +244,7 @@ resolve_pinned_python() {
     if (cd "$root" && _hook_python_pins_match "$py" "$constraints" $pins); then printf '%s' "$py"; return 0; fi
     # shellcheck disable=SC2086
     key="$(cd "$root" && _hook_venv_key "$py" "$constraints" $pins)" || return 1
-    venv="${XDG_CACHE_HOME:-$HOME/.cache}/autobot/hook-venvs/$key"
+    venv="$(_hook_cache_home)/autobot/hook-venvs/$key"
     if [ -x "$venv/bin/python" ]; then
         touch -- "$venv" 2>/dev/null || true
     else
