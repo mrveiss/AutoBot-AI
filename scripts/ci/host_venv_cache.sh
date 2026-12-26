@@ -23,6 +23,8 @@
 # The first to publish wins under the per-KIND lock; a loser keeps its own copy for its job, removed as unpublished.
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
+# A build no key points at is removed at that same age, by a publish and by every miss (#23938): a kind that never
+# publishes has no other moment for it, and a killed job cannot clean up after itself.
 #
 # Isolation (#22910): only trusted runs reach the host (push to main, merge_group, same-repo dispatch); forks and
 # pull_request code never do. The seal defends against ACCIDENTAL mutation and corruption, not a malicious same-repo
@@ -208,6 +210,7 @@ lookup() {
       return 0
     fi
   fi
+  sweep_unpublished "$dir"
   miss "$dir" "$key" "$got_lock"
 }
 
@@ -254,9 +257,21 @@ drop_unpublished() {
     [ -d "$build" ] || continue
     grep -qxF "$build" <<<"$live" && continue
     [ "$(age_s "$build")" -ge "$MIN_AGE_S" ] || continue
-    remove_tree "$build"
-    echo "venv cache: removed unpublished build $(basename "$build")"
+    if remove_tree "$build"; then
+      echo "venv cache: removed unpublished build $(basename "$build")"
+    else
+      echo "::warning title=host venv clean-up::could not remove $(basename "$build") (#23938)" >&2
+    fi
   done
+}
+
+# sweep_unpublished DIR: drop_unpublished for a miss. When another job holds DIR's lock this one does not wait: the
+# next miss or publish removes what is left.
+sweep_unpublished() {
+  (
+    flock -n 9 || exit 0
+    drop_unpublished "$1"
+  ) 9>"$1/.lock"
 }
 
 publish() {
