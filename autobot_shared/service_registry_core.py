@@ -42,13 +42,12 @@ _ROOT_PATH = "/"
 
 
 class DeploymentMode(Enum):
-    """Deployment mode detection."""
+    """The valid modes: the registry's ``choices`` for ``AUTOBOT_DEPLOYMENT_MODE`` (#19187)."""
 
     LOCAL = "local"  # Single machine, no containers
     DOCKER_LOCAL = "docker_local"  # Docker Compose on single machine
     DISTRIBUTED = "distributed"  # Services across multiple machines
     KUBERNETES = "kubernetes"  # Kubernetes deployment
-    CLOUD = "cloud"  # Cloud-managed services
 
 
 def parse_deployment_mode(raw: str, log: logging.Logger, source: str) -> Optional[DeploymentMode]:
