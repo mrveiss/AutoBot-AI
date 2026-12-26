@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from config.registry import ConfigRegistry
-from llc.kb.sprint_summarizer import SprintSummarizer
+from llc.kb.sprint_summarizer import SprintKbSummarizer
 from services import audit_logger
 from tasks import knowledge_tasks, memory_tasks
 
@@ -101,7 +101,7 @@ async def test_the_sprint_summarizer_builds_its_llm_service_off_the_loop() -> No
         llm.chat.side_effect = _Stop  # indexing is not under test
         return llm
 
-    summarizer = SprintSummarizer.__new__(SprintSummarizer)
+    summarizer = SprintKbSummarizer.__new__(SprintKbSummarizer)
     with _redis_readers() as readers, patch("services.llm_service.get_llm_service", build):
         with pytest.raises(_Stop):
             await summarizer._llm_summarize_and_index([], "c", uuid.uuid4(), uuid.uuid4())
