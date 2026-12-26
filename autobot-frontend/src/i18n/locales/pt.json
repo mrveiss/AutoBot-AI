@@ -632,6 +632,20 @@
       "novnc": "Área de trabalho remota",
       "ariaLabel": "Seções do chat"
     },
+    "contentNotice": {
+      "flagged": "O conteúdo foi retido (origem: {source}), porque a verificação de segurança o classificou como uma possível tentativa de dar instruções ao assistente ou de executar um comando prejudicial.",
+      "unchecked": "O conteúdo foi retido (origem: {source}), porque não foi possível efetuar a verificação de segurança.",
+      "source": {
+        "mcp": "uma ferramenta ligada",
+        "web": "uma página web",
+        "web_title": "o título de uma página web",
+        "rag": "a base de conhecimento",
+        "history": "conversas anteriores",
+        "file": "um ficheiro",
+        "stdout": "a saída de uma ferramenta",
+        "unknown": "uma fonte externa"
+      }
+    },
     "attachmentNotice": {
       "unavailable": "Não foi possível encontrar um arquivo anexado nesta conversa, por isso ele não foi usado.",
       "too_many": "Somente os primeiros {limit} arquivos anexados foram usados; os demais foram deixados de fora.",
@@ -1351,6 +1365,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Sem conteúdo disponível",
+      "readFailed": "Não foi possível carregar o conteúdo do recurso."
+    },
     "title": "Base de conhecimento",
     "upload": {
       "tagsPlaceholder": "Insira tags separadas por vírgulas...",
