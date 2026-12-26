@@ -16,10 +16,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, load_verified
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS
 from llm_shared.torch_loader import lazy_torch
+from media.audio import model_load
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
     build_speech_pipeline,
+    loaded_whisper_pipeline,
     whisper_device_kwargs,
 )
 
@@ -32,7 +34,7 @@ NOTE_UNKNOWN = "unknown_model"
 _loaded: dict[str, Any] = {}
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
-_lock = threading.Lock()
+_locks: dict[str, threading.Lock] = {}  # one per model, so that one model's load never waits for another's
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
 
 
@@ -83,14 +85,20 @@ def load_recorded(model_id: str) -> Any | None:
 
     Raises ModelIntegrityError: a tampered model is never swapped for another silently.
     """
-    with _lock:
+    if model_id in _integrity_errors:
+        raise _integrity_errors[model_id]
+    if (loaded := _loaded.get(model_id)) is not None:
+        return loaded  # no lock: another model's stalled load must not hold this one up
+    model_load.needs(model_id)
+    with _locks.setdefault(model_id, threading.Lock()):
         if model_id in _integrity_errors:
             raise _integrity_errors[model_id]
         if model_id not in _loaded:
             try:
-                (_loaded[model_id],) = load_verified(
-                    model_id, lambda revision: build_speech_pipeline(model_id, revision)
-                )
+                with model_load.loading(model_id):  # the same stall limit as the live-speech model (#23783)
+                    (_loaded[model_id],) = load_verified(
+                        model_id, lambda revision: build_speech_pipeline(model_id, revision)
+                    )
             except ModelIntegrityError as exc:
                 _integrity_errors[model_id] = exc
                 raise
@@ -102,8 +110,19 @@ def load_recorded(model_id: str) -> Any | None:
         return _loaded.get(model_id)
 
 
+def stalled_fallback() -> tuple[Any, ModelChoice] | None:
+    """The loaded live-speech model in place of a configured one whose load stalled; None when not so."""
+    wanted = env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL")
+    if not wanted or wanted == WHISPER_MODEL or not model_load.stalled({wanted}):
+        return None
+    live = loaded_whisper_pipeline()
+    return None if live is None else (live, _choice(WHISPER_MODEL, NOTE_LOAD_FAILED))
+
+
 def recorded_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
     """``(pipeline, choice)``; *default_loader* loads the live-speech model. BLOCKING."""
+    if for_recording() and (fallback := stalled_fallback()):
+        return fallback
     choice = select_model()
     if choice.model_id != WHISPER_MODEL:
         pipe = load_recorded(choice.model_id)

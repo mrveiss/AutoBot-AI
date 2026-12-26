@@ -251,6 +251,13 @@ describe('useTranscriberApi', () => {
       })
     })
 
+    it('kbPush names no collection when the field is blank (#23731)', async () => {
+      mockPost.mockResolvedValue({ success: true })
+      const api = useTranscriberApi()
+      await api.kbPush(1, '')
+      expect(mockPost).toHaveBeenCalledWith('/api/transcriber/recordings/1/kb/push', {})
+    })
+
     it('kbStatus calls GET /api/transcriber/recordings/:id/kb/status', async () => {
       mockGet.mockResolvedValue({ pushed: true, pushed_at: '2025-01-01' })
       const api = useTranscriberApi()
