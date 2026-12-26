@@ -18,7 +18,7 @@ and an unattended run refuses (``CommandRunPolicy.refuse_approval``). What stays
 import itertools
 import os
 import re
-from typing import FrozenSet, Iterator, List, NamedTuple
+from typing import FrozenSet, Iterator, List, NamedTuple, Optional
 
 from security.docker_unwrap import SHELL_BINARIES, command_args, first_word_in, strip_docker_quoting
 
@@ -177,7 +177,7 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     return False
 
 
-_STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 
 
 def interpreter_reads_stdin(words: List[str]) -> bool:
@@ -196,8 +196,8 @@ def interpreter_reads_stdin(words: List[str]) -> bool:
                 return False
             i += used
         elif tok == "--":
-            return i + 1 == len(words) or words[i + 1] in _STDIN_PATHS
-        elif tok in _STDIN_PATHS:
+            return i + 1 == len(words) or words[i + 1] in STDIN_PATHS
+        elif tok in STDIN_PATHS:
             return True
         elif _is_option(tok, fam):
             inline, takes_next = _read_option(tok, fam)
@@ -211,6 +211,36 @@ def interpreter_reads_stdin(words: List[str]) -> bool:
         else:
             return False
     return True
+
+
+def program_source(words: List[str]) -> Optional[str]:
+    """The word the interpreter at ``words[0]`` takes its program from, or None (#23300).
+
+    Inline code, the script operand, or what ``<`` / ``<<<`` puts on its stdin. Later words are data.
+    """
+    fam = _family(_interpreter_base(words[0]))
+    i = 1
+    while i < len(words):
+        tok, nxt = words[i], words[i + 1] if i + 1 < len(words) else None
+        op, fd, used = redirection(tok, nxt)
+        if used:
+            if op in ("<", "<<<") and fd in ("", "0"):
+                return nxt if used == 2 else tok
+            i += used
+        elif tok == "--":
+            i += 1
+        elif _is_option(tok, fam):
+            inline, takes_next = _read_option(tok, fam)
+            if inline:
+                return tok if "=" in tok else nxt
+            if fam.modules and tok.startswith("-m"):
+                return None
+            i += 2 if takes_next else 1
+        elif tok in fam.subcommands or tok in fam.inline_subcommands:
+            i += 1
+        else:
+            return tok
+    return None
 
 
 def _interpreter_base(word: str) -> str:

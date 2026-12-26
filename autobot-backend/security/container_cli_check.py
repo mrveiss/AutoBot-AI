@@ -17,7 +17,8 @@ from typing import List, Optional, Tuple
 from security.command_segments import (
     UNTERMINATED_HEREDOC,
     command_segments,
-    split_command_line,
+    piped_segments,
+    split_substitutions,
     unparsed_segment_reasons,
 )
 from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
@@ -35,9 +36,16 @@ from security.docker_unwrap import (
     find_exec_operands,
     first_word_in,
     strip_docker_quoting,
+    unwrapped_command,
 )
 from security.network_tool_commands import NETWORK_TOOL_COMMANDS
-from security.script_file_check import INTERPRETERS, interpreter_reads_stdin, redirection
+from security.script_file_check import (
+    INTERPRETERS,
+    STDIN_PATHS,
+    interpreter_reads_stdin,
+    program_source,
+    redirection,
+)
 
 # Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
@@ -206,7 +214,6 @@ def _cli_findings(head: List[str], depth: int) -> List[str]:
     return []
 
 
-_PIPES = frozenset({"|", "|&"})
 _FIND = frozenset({"find"})
 
 
@@ -257,28 +264,84 @@ def _stdin_program(segment: str) -> Optional[str]:
     return os.path.basename(words[0]) if reads else None
 
 
+#: What stands for a substitution that downloads: its value is text nobody has read.
+_FETCHED = "__downloaded__"
+_SOURCES = frozenset({"source", "."})
+_INPUT_RUNNERS = frozenset({"xargs", "parallel"})
+
+
+def _downloads(text: str) -> bool:
+    """True when the command ``text`` runs a network tool, or holds a substitution that does."""
+    return _FETCHED in text or command_args(split_or_fallback(text), NETWORK_TOOL_COMMANDS) is not None
+
+
+def _mark_download(whole: str, inner: str) -> str:
+    """:data:`_FETCHED` for a substitution that downloads; any other one stays as written."""
+    masked = _marked(inner)
+    return _FETCHED if any(_downloads(segment) for segment in command_segments(masked)) else whole
+
+
+def _marked(command: str) -> str:
+    split = split_substitutions(command, _mark_download)
+    return command if split is None else split[0]
+
+
+def _runs_fetched(segment: str) -> Optional[str]:
+    """The command in ``segment`` that runs a downloading substitution as its program, or None (#23300)."""
+    tokens = split_or_fallback(segment)
+    words = [strip_docker_quoting(t) for t in unwrapped_command(tokens) or []]
+    if not words:
+        return None
+    name = os.path.basename(words[0])
+    if _FETCHED in words[0]:
+        return "the shell"
+    if name == "eval":
+        return name if any(_FETCHED in word for word in words[1:]) else None
+    if name in _SOURCES:
+        return name if words[1:2] == [_FETCHED] else None
+    head = command_args(tokens, INTERPRETERS)
+    if not head:
+        return None
+    parts = shell_c_parts(head) if command_args(tokens, SHELL_BINARIES) else None
+    source = parts[0] if parts else program_source([strip_docker_quoting(t) for t in head])
+    return os.path.basename(strip_docker_quoting(head[0])) if _FETCHED in (source or "") else None
+
+
+def _fed_program(segment: str) -> Optional[str]:
+    """What in ``segment`` runs its piped input: an interpreter, ``source``, or one behind ``xargs``."""
+    tokens = split_or_fallback(segment)
+    words = [strip_docker_quoting(t) for t in unwrapped_command(tokens) or []]
+    if words and words[0] in _SOURCES and words[1:2] and words[1] in STDIN_PATHS:
+        return words[0]
+    runner = command_args(tokens, OPAQUE_WRAPPERS)
+    if runner and os.path.basename(strip_docker_quoting(runner[0])) in _INPUT_RUNNERS:
+        behind = find_binary(runner[1:], INTERPRETERS)
+        if behind:
+            return os.path.basename(behind[0].split()[0])
+    return _stdin_program(segment)
+
+
 def piped_shell_findings(command: str) -> List[str]:
-    """A shell or interpreter fed by a pipeline runs what the pipeline prints: nobody inspected that.
+    """A shell or interpreter given text from elsewhere runs what nobody inspected.
 
     Denied when a container CLI is anywhere upstream of a shell (#22929), or a network tool is anywhere
-    upstream of a shell or interpreter (#23300). Needs the WHOLE line: the executor judges a chained line
-    segment by segment and calls this on the line first.
+    upstream of a shell or interpreter, or its output is substituted in as the program (#23300). Needs
+    the WHOLE line: the executor judges a chained line segment by segment and calls this on the line first.
     """
-    pairs, found = split_command_line(command), []
-    for k, (segment, _op) in enumerate(pairs):
-        program = _stdin_program(segment) if k and pairs[k - 1][1] in _PIPES else None
+    found = []
+    for segment, upstream in piped_segments(_marked(command)):
+        program = _runs_fetched(segment)
+        if program:
+            found.append(f"A network download is run by {program}, unread (#23300)")
+        program = _fed_program(segment) if upstream else None
         if not program:
             continue
-        start = k
-        while start and pairs[start - 1][1] in _PIPES:
-            start -= 1
-        upstream = [text for text, _ in pairs[start:k]]
         cli = next((hit for text in upstream if (hit := first_word_in(text, CONTAINER_CLIS))), None)
         if cli and program in SHELL_BINARIES:
             found.append(f"Container CLI feeds a shell that reads its program from stdin: {cli.split()[0]}")
-        if any(command_args(split_or_fallback(text), NETWORK_TOOL_COMMANDS) for text in upstream):
+        if any(_downloads(text) for text in upstream):
             found.append(f"A network download feeds {program}, which runs it unread (#23300)")
-    return found
+    return list(dict.fromkeys(found))
 
 
 def container_cli_findings(command: str, depth: int = 0) -> List[str]:

@@ -30,7 +30,7 @@ with no line after it has no body to hide anything, so it splits normally.) A he
 
 from __future__ import annotations
 
-from typing import AbstractSet, List, Optional, Tuple
+from typing import AbstractSet, Callable, List, Optional, Tuple
 
 #: Longest first, so ``&&`` is never read as two ``&``.
 _OPERATORS = ("&&", "||", "|&", ";", "|", "&", "\n")
@@ -99,11 +99,12 @@ def _skip_literal(command: str, i: int) -> int | None:
     return None
 
 
-def split_command_line(command: str) -> List[Tuple[str, str]]:
+def split_command_line(command: str, unwrap: bool = True) -> List[Tuple[str, str]]:
     """``(segment, operator_after_it)`` pairs; the last operator is ``""``.
 
     Empty segments (``ls;``, ``a;;b``) are dropped, keeping the operator of the
     segment before them. Here-doc bodies are skipped (see the module docstring).
+    ``unwrap=False`` keeps the grouping words, for :func:`piped_segments`.
     """
     pairs: List[Tuple[str, str]] = []
     heredocs: List[_HereDoc] = []
@@ -115,14 +116,14 @@ def split_command_line(command: str) -> List[Tuple[str, str]]:
         elif command.startswith("<<", i):
             i = _read_heredoc(command, i + 2, heredocs)
         elif op := _operator_at(command, i):
-            _append(pairs, command[start:i], op)
+            _append(pairs, command[start:i], op, unwrap)
             start = i = _past_bodies(command, i, heredocs) if op == "\n" and heredocs else i + len(op)
         else:
             i += 1
     if start < 0:  # a here-doc body never reached its terminator: fail closed (module docstring)
         pairs.append((UNTERMINATED_HEREDOC, ""))
     else:
-        _append(pairs, command[start:], "")
+        _append(pairs, command[start:], "", unwrap)
     return pairs
 
 
@@ -213,9 +214,9 @@ def _without_unbalanced_closers(segment: str) -> str:
     return segment
 
 
-def _append(pairs: List[Tuple[str, str]], segment: str, op: str) -> None:
+def _append(pairs: List[Tuple[str, str]], segment: str, op: str, unwrap: bool) -> None:
     """Add a non-empty segment; an empty one passes its operator to the last."""
-    segment = _unwrapped(segment)
+    segment = _unwrapped(segment) if unwrap else segment.strip()
     if segment:
         pairs.append((segment, op))
     elif pairs and op:
@@ -225,6 +226,53 @@ def _append(pairs: List[Tuple[str, str]], segment: str, op: str) -> None:
 def command_segments(command: str) -> List[str]:
     """The commands ``command`` runs, in order (one entry for a plain command)."""
     return [segment for segment, _op in split_command_line(command)]
+
+
+PIPES = frozenset({"|", "|&"})
+
+
+def _group_change(segment: str) -> Tuple[int, int]:
+    """``(groups opened, groups closed)`` by the unquoted ``( )`` and ``{ }`` words of a segment."""
+    opened, closed, i = 0, 0, 0
+    while i < len(segment):
+        skipped = _skip_literal(segment, i)
+        if skipped is not None:
+            i = skipped
+            continue
+        alone = (i == 0 or segment[i - 1] in " \t(") and segment[i + 1 : i + 2] in ("", " ", "\t")
+        if segment[i] == "(" or (segment[i] == "{" and alone):
+            opened += 1
+        elif segment[i] == ")" or (segment[i] == "}" and alone):
+            if opened:
+                opened -= 1
+            else:
+                closed += 1
+        i += 1
+    return opened, closed
+
+
+def piped_segments(command: str) -> List[Tuple[str, List[str]]]:
+    """``(command, the commands whose output can reach its stdin)`` for each command of the line (#23300).
+
+    A ``( )`` or ``{ }`` group feeds a pipe with everything it runs, and a group that is fed by a pipe
+    gives that input to every command inside it.
+    """
+    found: List[Tuple[str, List[str]]] = []
+    groups: List[Tuple[List[str], List[str]]] = [([], [])]  # (the group's stdin, everything it ran)
+    incoming: Optional[List[str]] = None
+    for text, operator in split_command_line(command, unwrap=False):
+        opened, closed = _group_change(text)
+        groups.extend((groups[-1][0] if incoming is None else incoming, []) for _ in range(opened))
+        fed = groups[-1][0] if incoming is None else incoming
+        body = _unwrapped(text)
+        if body:
+            found.append((body, fed))
+        flowed = fed + [body] if body else fed
+        for _ in range(min(closed, len(groups) - 1)):
+            flowed = groups.pop()[1] + flowed
+        groups[-1][1].extend(flowed)
+        incoming = flowed if operator in PIPES else None
+    return found
 
 
 def unparsed_segment_reasons(segments: List[str]) -> List[str]:
@@ -250,11 +298,13 @@ def without_comment(segment: str) -> str:
 SUBSTITUTED = "$_"
 
 
-def split_substitutions(command: str) -> Optional[Tuple[str, List[str]]]:
+def split_substitutions(
+    command: str, mask: Callable[[str, str], str] = lambda whole, inner: SUBSTITUTED
+) -> Optional[Tuple[str, List[str]]]:
     """``command`` with each ``$(...)``, backtick and ``<(...)`` replaced by :data:`SUBSTITUTED`, and their texts.
 
     None if one never closes. Single quotes keep their text as data; inside double quotes a
-    substitution still runs (#23920).
+    substitution still runs (#23920). ``mask(whole, inner)`` chooses what stands in each place.
     """
     kept: List[str] = []
     found: List[str] = []
@@ -276,7 +326,7 @@ def split_substitutions(command: str) -> Optional[Tuple[str, List[str]]]:
             if end < 0:
                 return None
             found.append(command[start:end])
-            kept.append(command[done:i] + SUBSTITUTED)
+            kept.append(command[done:i] + mask(command[i : end + 1], command[start:end]))
             i, done = end, end + 1
         i += 1
     return "".join(kept) + command[done:], found
