@@ -76,6 +76,7 @@ async def test_a_discovered_host_is_admitted_whichever_source_answered(monkeypat
 
 _LEGACY = "backend.llm.local.providers.ollama.endpoint"
 _HOST, _PORT = "infrastructure.hosts.ollama", "infrastructure.ports.ollama"
+_WITH_CREDENTIALS = "http://10.0.0.6:11434@evil.example.test:80/"
 
 
 def _loaded(monkeypatch, settings: dict) -> None:
@@ -158,13 +159,27 @@ async def test_an_explicit_loopback_variable_is_trusted_at_the_port_chat_dials(m
     await _refused("http://10.0.0.8:11500")
 
 
-async def test_a_host_only_the_config_registry_holds_is_trusted(monkeypatch):
-    held = {"vm.ollama": "10.0.0.7"}
+def _registry_holds(monkeypatch, host: str) -> None:
+    """The registry's memory holds *host*; asking it in the way that can read Redis fails the test."""
+    held = {"vm.ollama": host}
     monkeypatch.setattr(mod.ConfigRegistry, "peek", classmethod(lambda cls, key, default=None: held.get(key, default)))
     monkeypatch.setattr(mod.ConfigRegistry, "get", classmethod(lambda cls, *_: pytest.fail("may read Redis")))
+
+
+async def test_a_host_only_the_config_registry_holds_is_trusted(monkeypatch):
+    _registry_holds(monkeypatch, "10.0.0.7")
     _loaded(monkeypatch, {})
 
-    await assert_egress_policy("http://10.0.0.7:11434/api/generate")
+    # not assert_egress_policy: the static origins ask the registry for other hosts
+    assert "http://10.0.0.7:11434" in mod._config_origins()
+
+
+@pytest.mark.parametrize("settings", [{}, {_HOST: _WITH_CREDENTIALS}], ids=["registry", "yaml"])
+async def test_a_host_with_credentials_is_not_trusted_and_asks_no_redis(monkeypatch, settings):
+    _registry_holds(monkeypatch, _WITH_CREDENTIALS)
+    _loaded(monkeypatch, settings)
+
+    assert not [origin for origin in mod._config_origins() if "evil" in origin or "10.0.0.6" in origin]
 
 
 async def test_a_failing_resolution_keeps_the_other_routes(monkeypatch):
@@ -176,7 +191,7 @@ async def test_a_failing_resolution_keeps_the_other_routes(monkeypatch):
 
 @pytest.mark.parametrize("key", [_LEGACY, _HOST])
 async def test_credentials_in_a_config_address_add_no_trusted_origin(monkeypatch, key):
-    _loaded(monkeypatch, {key: "http://10.0.0.6:11434@evil.example.test:80/"})
+    _loaded(monkeypatch, {key: _WITH_CREDENTIALS})
 
     assert not [origin for origin in mod._config_origins() if "evil" in origin or "10.0.0.6" in origin]
 
