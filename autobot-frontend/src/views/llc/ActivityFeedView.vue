@@ -63,7 +63,7 @@
 
     <div v-if="isLoading && entries.length === 0" class="state-msg">{{ $t('llc.activity.loading') }}</div>
     <div v-else-if="loadError" class="state-msg state-error">{{ loadError }}</div>
-    <div v-else-if="entries.length === 0" class="state-msg">{{ $t('llc.activity.empty') }}</div>
+    <EmptyState v-else-if="entries.length === 0" :title="$t('llc.activity.empty')" data-testid="activity-empty" />
 
     <ul v-else class="event-list">
       <li v-for="entry in entries" :key="entry.id" class="event-item">
@@ -92,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, formatRelativeTime } from '@autobot/ui'
+import { BaseButton, EmptyState, formatRelativeTime } from '@autobot/ui'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'

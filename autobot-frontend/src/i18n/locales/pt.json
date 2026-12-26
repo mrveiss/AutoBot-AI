@@ -3987,7 +3987,8 @@
       "loadingProjects": "Carregando projetos…",
       "noProjects": "Ainda não há projetos — crie um projeto primeiro.",
       "creating": "Criando…",
-      "create": "Criar quadro"
+      "create": "Criar quadro",
+      "loadFailed": "Não foi possível carregar os quadros"
     },
     "kanban": {
       "title": "Quadro Kanban",

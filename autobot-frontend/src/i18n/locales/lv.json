@@ -4282,6 +4282,9 @@
         "convertFailed": "Neizdevās izveidot darbplūsmas.",
         "retryFailed": "Neizdevās atkārtot MI rindu priekšlikumus."
       }
+    },
+    "boards": {
+      "loadFailed": "Neizdevās ielādēt tāfeles"
     }
   },
   "videoCell": {

@@ -4309,7 +4309,8 @@
       "loadingProjects": "Chargement des projets…",
       "noProjects": "Aucun projet pour le moment — créez d'abord un projet.",
       "creating": "Création…",
-      "create": "Créer le tableau"
+      "create": "Créer le tableau",
+      "loadFailed": "Impossible de charger les tableaux"
     },
     "kanban": {
       "title": "Tableau Kanban",

@@ -41,9 +41,7 @@
 
       <p v-if="isLoading" class="roles-state">{{ t('llcRoles.loading') }}</p>
 
-      <BaseCard v-else-if="roles.length === 0" class="roles-empty">
-        {{ t('llcRoles.empty') }}
-      </BaseCard>
+      <EmptyState v-else-if="roles.length === 0" :title="t('llcRoles.empty')" data-testid="roles-empty" />
 
       <div v-else class="roles-layout">
         <BaseCard class="roles-list-card">
@@ -339,7 +337,7 @@ import type { components } from '@/types/generated/api'
 import { createLogger } from '@/utils/debugUtils'
 import RoleAttachmentPanel from '@/components/llc/RoleAttachmentPanel.vue'
 import RoleWorkflowsPanel from '@/components/llc/RoleWorkflowsPanel.vue'
-import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal, EmptyState } from '@autobot/ui'
 import { describeApiError } from '@/composables/llc/apiErrorMessage'
 
 interface RoleRow {

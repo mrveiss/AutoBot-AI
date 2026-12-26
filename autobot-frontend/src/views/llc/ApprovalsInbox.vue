@@ -51,7 +51,7 @@
       <!-- Pending Tab -->
       <div v-if="activeTab === 'pending'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <div v-else-if="filteredPending.length === 0" class="state-msg">{{ $t('llc.approvals.noPending') }}</div>
+        <EmptyState v-else-if="filteredPending.length === 0" :title="$t('llc.approvals.noPending')" data-testid="approvals-pending-empty" />
         <div
           v-for="item in filteredPending"
           :key="item.id"
@@ -114,7 +114,7 @@
       <!-- History Tab -->
       <div v-if="activeTab === 'history'" class="approval-list">
         <div v-if="isLoading" class="state-msg">{{ $t('llc.approvals.loading') }}</div>
-        <div v-else-if="filteredHistory.length === 0" class="state-msg">{{ $t('llc.approvals.noHistory') }}</div>
+        <EmptyState v-else-if="filteredHistory.length === 0" :title="$t('llc.approvals.noHistory')" data-testid="approvals-history-empty" />
         <div
           v-for="item in filteredHistory"
           :key="item.id"
@@ -139,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, EmptyState } from '@autobot/ui'
 import StuckFileCleanupPanel from '@/components/llc/StuckFileCleanupPanel.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'

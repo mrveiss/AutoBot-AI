@@ -219,7 +219,7 @@
       <div v-if="!hasDatedEvents" class="state-msg" data-testid="cost-no-dated-events">
         {{ $t('llc.cost.noDatedEvents') }}
       </div>
-      <div v-else-if="dailyBars.length === 0" class="state-msg">{{ $t('llc.cost.noSpendData') }}</div>
+      <EmptyState v-else-if="dailyBars.length === 0" compact :title="$t('llc.cost.noSpendData')" data-testid="cost-daily-empty" />
       <div v-else class="bar-chart" data-testid="cost-bar-chart">
         <div
           v-for="bar in dailyBars"
@@ -271,7 +271,7 @@
             <td colspan="8" class="state-msg">{{ $t('llc.cost.loading') }}</td>
           </tr>
           <tr v-else-if="filteredEvents.length === 0">
-            <td colspan="8" class="state-msg">{{ $t('llc.cost.noEvents') }}</td>
+            <td colspan="8"><EmptyState compact :title="$t('llc.cost.noEvents')" data-testid="cost-events-empty" /></td>
           </tr>
           <tr v-for="ev in filteredEvents" :key="ev.id">
             <td>{{ formatDate(ev.created_at) || '—' }}</td>
@@ -296,7 +296,7 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseModal, saveTextFile } from '@autobot/ui'
+import { BaseModal, EmptyState, saveTextFile } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import type { components } from '@/types/generated/api'
 import { isPendingApproval } from '@/utils/pendingApproval'

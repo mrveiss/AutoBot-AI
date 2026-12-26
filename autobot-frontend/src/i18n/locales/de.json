@@ -4820,7 +4820,8 @@
       "loadingProjects": "Projekte werden geladen…",
       "noProjects": "Noch keine Projekte — erstellen Sie zuerst ein Projekt.",
       "creating": "Wird erstellt…",
-      "create": "Board erstellen"
+      "create": "Board erstellen",
+      "loadFailed": "Die Boards konnten nicht geladen werden"
     },
     "kanban": {
       "title": "Kanban-Board",

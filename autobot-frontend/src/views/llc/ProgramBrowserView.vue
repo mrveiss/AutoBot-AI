@@ -32,9 +32,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!programs.length" class="browser-state">
-      {{ t('llcBrowser.programs.empty') }}
-    </div>
+    <EmptyState v-else-if="!programs.length" :title="t('llcBrowser.programs.empty')" data-testid="programs-empty" />
 
     <div v-else class="card-grid">
       <button
@@ -104,7 +102,7 @@ import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, EmptyState } from '@autobot/ui'
 
 interface ProgramResponse {
   id: string

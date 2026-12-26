@@ -32,9 +32,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!portfolios.length" class="browser-state">
-      {{ t('llcBrowser.portfolios.empty') }}
-    </div>
+    <EmptyState v-else-if="!portfolios.length" :title="t('llcBrowser.portfolios.empty')" data-testid="portfolios-empty" />
 
     <div v-else class="card-grid">
       <button
@@ -108,7 +106,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, EmptyState } from '@autobot/ui'
 
 interface PortfolioResponse {
   id: string

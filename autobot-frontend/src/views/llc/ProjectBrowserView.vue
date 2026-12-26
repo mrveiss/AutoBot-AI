@@ -34,9 +34,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!projects.length" class="browser-state">
-      {{ t('llcBrowser.projects.empty') }}
-    </div>
+    <EmptyState v-else-if="!projects.length" :title="t('llcBrowser.projects.empty')" data-testid="projects-empty" />
 
     <div v-else class="card-grid">
       <article v-for="p in projects" :key="p.id" class="entity-card">
@@ -436,7 +434,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/ui/Icon.vue'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import Sparkline from '@/components/llc/Sparkline.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, EmptyState } from '@autobot/ui'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
 
 // GH#11271: finding proposal returned from the API.

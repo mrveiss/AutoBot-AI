@@ -44,9 +44,7 @@
 
       <p v-if="isLoading" class="members-state">{{ t('llcMembers.loading') }}</p>
 
-      <BaseCard v-else-if="members.length === 0" class="members-empty">
-        {{ t('llcMembers.empty') }}
-      </BaseCard>
+      <EmptyState v-else-if="members.length === 0" :title="t('llcMembers.empty')" data-testid="members-empty" />
 
       <BaseTable v-else :columns="columns" :rows="rows" row-key="user_id" :aria-label="t('llcMembers.title')" :actions-label="t('llcMembers.colActions')">
         <template #cell-display_name="{ value }">
@@ -171,7 +169,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { useCompanyMembers, canChangeRole, canGrantRole, rolesToOffer, type Member } from '@/composables/llc/useCompanyMembers'
 import { useRoleLabel } from '@/composables/llc/roleLabel'
 import { useCollaborationInvite } from '@/composables/collaboration/useCollaborationInvite'
-import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseModal, BaseTable, type BaseTableColumn } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseModal, BaseTable, EmptyState, type BaseTableColumn } from '@autobot/ui'
 
 // Backend MembershipRole enum (autobot-backend/llc/models/enums.py).
 const MEMBERSHIP_ROLES = ['owner', 'admin', 'member', 'guest', 'lead'] as const
@@ -335,11 +333,6 @@ onMounted(() => {
 .members-state {
   text-align: center;
   padding: 2.5rem;
-  color: var(--text-secondary);
-}
-
-.members-empty {
-  text-align: center;
   color: var(--text-secondary);
 }
 

@@ -4283,6 +4283,9 @@
         "convertFailed": "Nie udało się utworzyć przepływów pracy.",
         "retryFailed": "Nie udało się ponowić propozycji linii AI."
       }
+    },
+    "boards": {
+      "loadFailed": "Nie udało się wczytać tablic"
     }
   },
   "videoCell": {

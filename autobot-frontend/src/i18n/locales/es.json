@@ -4780,7 +4780,8 @@
       "loadingProjects": "Cargando proyectos…",
       "noProjects": "Aún no hay proyectos — crea un proyecto primero.",
       "creating": "Creando…",
-      "create": "Crear tablero"
+      "create": "Crear tablero",
+      "loadFailed": "No se pudieron cargar los tableros"
     },
     "kanban": {
       "title": "Tablero Kanban",

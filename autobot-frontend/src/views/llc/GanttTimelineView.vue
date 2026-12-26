@@ -45,8 +45,8 @@
     </header>
 
     <div v-if="loading" class="gantt-state">{{ $t('llc.gantt.loading') }}</div>
-    <div v-else-if="!projects.length" class="gantt-state">{{ $t('llc.gantt.noProjects') }}</div>
-    <div v-else-if="!items.length" class="gantt-state">{{ $t('llc.gantt.noItems') }}</div>
+    <EmptyState v-else-if="!projects.length" :title="$t('llc.gantt.noProjects')" data-testid="gantt-no-projects" />
+    <EmptyState v-else-if="!items.length" :title="$t('llc.gantt.noItems')" data-testid="gantt-no-items" />
 
     <div v-else ref="scrollEl" class="gantt-scroll" @scroll.passive="syncViewport">
       <svg
@@ -147,7 +147,7 @@
 
 <script setup lang="ts">
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { saveUrl } from '@autobot/ui'
+import { EmptyState, saveUrl } from '@autobot/ui'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
