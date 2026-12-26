@@ -89,7 +89,7 @@ from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
-from .turn_identity import start_stop_hook, turn_identity
+from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -3266,14 +3266,7 @@ before summarizing.
 
         # Issue #5073: pre-compact hook — fire-and-forget before returning so
         # the snapshot is enqueued before the next LLM call consumes the context.
-        asyncio.create_task(
-            self._fire_pre_compact_hook(
-                session_id=session.session_id,
-                conversation_history=session.conversation_history or [],
-                user_id=turn_identity(context)[0],  # this turn's verified user, not the shared session's (#23822)
-                model_name=llm_params.get("model", ""),
-            )
-        )
+        start_pre_compact_hook(self, session, context, llm_params.get("model", ""))
 
         return llm_params
 
@@ -3403,7 +3396,7 @@ before summarizing.
         Issue #5073: Delegates to chat_workflow.stop_hook.on_turn_complete
         which enqueues write_verbatim + extract_facts Celery tasks.
         #11261: also passes tenant_id so trajectory capture stays scoped.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.stop_hook import on_turn_complete
 
@@ -3427,7 +3420,7 @@ before summarizing.
 
         Issue #5073: Delegates to chat_workflow.compact_hook.on_pre_compact
         which enqueues compact_snapshot_task when usage ≥ 85 %.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.compact_hook import on_pre_compact
 

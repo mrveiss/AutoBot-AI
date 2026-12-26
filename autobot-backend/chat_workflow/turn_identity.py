@@ -47,3 +47,17 @@ def start_stop_hook(
     turn = len([m for m in workflow_messages if m.type == "response"])
     hook = manager._fire_stop_hook(session_id, message, response, user_id or None, turn, company_id or None)
     fire_and_forget(hook, name=f"chat-stop-hook:{session_id}")
+
+
+def start_pre_compact_hook(manager: Any, session: Any, context: Mapping[str, Any] | None, model_name: str) -> None:
+    """Start the pre-compact hook of one turn without blocking it.
+
+    The snapshot belongs to the verified user of the turn's own *context*, not of the shared session.
+    """
+    hook = manager._fire_pre_compact_hook(
+        session_id=session.session_id,
+        conversation_history=session.conversation_history or [],
+        user_id=turn_identity(context)[0],
+        model_name=model_name,
+    )
+    fire_and_forget(hook, name=f"chat-pre-compact-hook:{session.session_id}")

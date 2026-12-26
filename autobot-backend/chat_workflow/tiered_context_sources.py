@@ -60,7 +60,7 @@ def resolve_owner_scope(principal: Any) -> Any | None:
     if not user_id:
         return None
     try:
-        return OwnerScope.for_user(user_id, principal.org_id or None)  # same key graph_owner.py stamps
+        return OwnerScope.for_user(user_id, principal.company_id or None)  # same key graph_owner.py stamps
     except OwnerScopeRequired:
         return None
 

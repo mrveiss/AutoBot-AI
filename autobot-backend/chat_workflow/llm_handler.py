@@ -749,7 +749,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         principal: Any,
     ) -> str:
         """System prompt: the stable hashed text first, then the volatile memory context (#17278)."""
-        company_id = getattr(principal, "org_id", None)  # SYSTEM_SCOPE (no verified user) has none
+        company_id = getattr(principal, "company_id", None)  # SYSTEM_SCOPE (no verified user) has none
         system_prompt = self._get_system_prompt(language=language, company_id=company_id)
         # #17278: the stable text (hook-rewritten, hashed for drift) leads; volatile memory follows it.
         system_prompt = await _emit_system_prompt_ready(system_prompt, session)
