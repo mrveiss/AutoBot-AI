@@ -11,6 +11,9 @@ VNC server through websockify. This page lists the ports involved and where each
 | Raw VNC | `AUTOBOT_VNC_SERVER_PORT` | `5901` | The VNC server itself (RFB protocol) |
 | Raw VNC base | `AUTOBOT_VNC_BASE_PORT` | `5900` | Nothing. X display `N` listens on this port plus `N`, so display `:1` is `5901` |
 
+These settings tell AutoBot's own programs which ports to use. They do not configure the VNC role, which has its own
+variables (see below): `AUTOBOT_VNC_BASE_PORT` does not move the port that the role's desktop listens on.
+
 `PortConfig` in `autobot_shared/ssot_config.py` defines them as `vnc`, `vnc_server` and `vnc_base`. Shell scripts
 get `AUTOBOT_VNC_PORT` and `AUTOBOT_VNC_SERVER_PORT` from `autobot-infrastructure/shared/scripts/lib/ssot-config.sh`.
 
@@ -52,8 +55,21 @@ Its own variables are:
   The role's main tasks run neither. `provision-fleet-roles.yml` runs both after the role, `bootstrap-node.yml` and
   `deploy-full.yml` open the ports, and `health-check.yml` runs the check.
 
-If you change `VNC_DISPLAY` or `WEBSOCKIFY_PORT`, set `AUTOBOT_VNC_SERVER_PORT` or `AUTOBOT_VNC_PORT` to match.
-Otherwise the backend looks for the desktop on the old port.
+## Where the backend finds the desktop
+
+The backend asks the SLM for the registered desktop. The host and the web port always come from there. The raw VNC
+port does too, and `AUTOBOT_VNC_SERVER_PORT` is used only when the registration has none.
+
+The role registers a node once, when the SLM has no VNC credential for it and the run knows the node's SLM id. It does
+not change an existing registration. After you change `WEBSOCKIFY_PORT`, `VNC_DISPLAY` or the base port, compare the
+registration with the new ports and correct it through the SLM's API, signed in as an administrator:
+
+- `GET /api/nodes/<node id>/vnc-credentials` shows the credential's id, `port` (websockify) and `vnc_port` (raw VNC).
+- `PATCH /api/vnc/credentials/<credential id>` changes them.
+
+Changing `AUTOBOT_VNC_PORT` alone does not change a registered port.
+
+Also set `AUTOBOT_VNC_SERVER_PORT` and `AUTOBOT_VNC_PORT` to match, for the scripts and checks that read them.
 
 Set `AUTOBOT_VNC_SERVER_HOST` to the node that has the desktop. It defaults to the backend host, and `deploy.sh` and
 `utils/health-check.sh` use it to show and check the raw VNC port.
@@ -78,5 +94,6 @@ journalctl -u browser-vnc -u browser-vnc-websockify -n 50
 ```
 
 - **The page does not load:** check that websockify runs and that you use `https` on a node with the `vnc` role.
-- **The page loads but does not connect:** check that the VNC server listens on 5900 plus the display number.
+- **The page loads but does not connect:** check that the VNC server listens on `vnc_rfb_base_port` (5900 unless your
+  inventory changes it) plus the display number, and that the port registered in the SLM is the one websockify uses.
 - **Connection refused from another machine:** check that it is in the subnet the firewall rule allows.

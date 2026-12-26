@@ -67,11 +67,25 @@ def test_a_stated_port_is_reported() -> None:
     assert _stated_ports('curl "http://$VM:${AUTOBOT_FRONTEND_PORT}/api"\nid=15173\n') == []
 
 
+def _ports_read(text: str) -> set[str]:
+    return set(re.findall(r"\$\{?(AUTOBOT_\w+_PORT)\b", text))
+
+
+def _ports_set(library: str) -> set[str]:
+    return set(re.findall(r'^: "\$\{(AUTOBOT_\w+_PORT):=', library, re.MULTILINE))
+
+
 def test_the_library_sets_every_port_the_scripts_read() -> None:
-    read = {name for rel in _SCRIPTS for name in re.findall(r"\$\{?(AUTOBOT_\w+_PORT)\b", _text(rel))}
-    defined = set(re.findall(r'^: "\$\{(AUTOBOT_\w+_PORT):=', _text(_LIB), re.MULTILINE))
+    read = {name for rel in _SCRIPTS for name in _ports_read(_text(rel))}
     assert read, "read no port variable -- the scan is broken"
-    assert read - defined == set()
+    assert read - _ports_set(_text(_LIB)) == set()
+
+
+def test_a_port_the_library_does_not_set_is_reported() -> None:
+    """Control: one name the library sets and one it does not."""
+    library = ': "${AUTOBOT_REDIS_PORT:=1}"\n# AUTOBOT_OTHER_PORT is not set here\n'
+    assert _ports_read("a $AUTOBOT_REDIS_PORT\n") - _ports_set(library) == set()
+    assert _ports_read("a ${AUTOBOT_OTHER_PORT}\n") - _ports_set(library) == {"AUTOBOT_OTHER_PORT"}
 
 
 def _ports_not_given(text: str) -> list[str]:
@@ -111,6 +125,11 @@ def test_the_staging_port_follows_the_frontend_port(rel: str) -> None:
     assert re.findall(rf"(?<!\d){default}(?!\d)", _text(rel)) == []
 
 
+def _port_is_set_before_install(script: str, unit: str, pattern: str, configured: str) -> bool:
+    rewrite = script.find(f"sed -i 's|{pattern}|{configured}|' /tmp/{unit}")
+    return 0 <= rewrite < script.find(f"sudo mv /tmp/{unit}")
+
+
 @pytest.mark.parametrize(
     ("unit", "pattern", "configured"),
     [
@@ -123,15 +142,41 @@ def test_the_installed_vnc_units_use_the_ports_the_script_prints(unit: str, patt
     infra = f"{_SHARED}/scripts/infrastructure"
     assert len(re.findall(pattern, _text(f"{infra}/{unit}"))) == 1
     script = _text(f"{infra}/deploy_browser_vnc_services.sh")
-    rewrite = script.index(f"sed -i 's|{pattern}|{configured}|' /tmp/{unit}")
-    assert rewrite < script.index(f"sudo mv /tmp/{unit}"), "the unit is installed before its port is set"
+    assert _port_is_set_before_install(
+        script, unit, pattern, configured
+    ), "the unit is installed before its port is set"
+
+
+def test_a_unit_rewritten_after_its_installation_is_reported() -> None:
+    """Control: the same two commands in both orders, and the rewrite left out."""
+    rewrite, install = "sed -i 's|a|b|' /tmp/x.service\n", "sudo mv /tmp/x.service /etc/systemd/system/\n"
+    assert _port_is_set_before_install(rewrite + install, "x.service", "a", "b")
+    assert not _port_is_set_before_install(install + rewrite, "x.service", "a", "b")
+    assert not _port_is_set_before_install(install, "x.service", "a", "b")
+
+
+def _backend_address_faults(text: str) -> list[str]:
+    """What keeps the backend's address out of the nginx config the installer writes."""
+    (config,) = re.findall(r"^    sed (.*?) > \"\$NGINX_CONF\" << 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL)
+    command, body = config
+    faults = [] if command == '"s|__BACKEND__|${DEV_HOST}:${AUTOBOT_BACKEND_PORT}|"' else ["not substituted"]
+    faults += [] if body.count("proxy_pass http://__BACKEND__/") == 2 else ["not two proxied paths"]
+    return faults + (["a shell variable reaches nginx as text"] if "${" in body else [])
 
 
 def test_the_installer_fills_in_the_backend_address() -> None:
     """The nginx config is a quoted heredoc, so a shell variable inside it would reach nginx as text."""
-    text = _text(_INSTALL_SLM)
-    (config,) = re.findall(r"^    sed (.*?) > \"\$NGINX_CONF\" << 'EOF'\n(.*?)^EOF$", text, re.MULTILINE | re.DOTALL)
-    command, body = config
-    assert command == '"s|__BACKEND__|${DEV_HOST}:${AUTOBOT_BACKEND_PORT}|"'
-    assert body.count("proxy_pass http://__BACKEND__/") == 2
-    assert "${" not in body
+    assert _backend_address_faults(_text(_INSTALL_SLM)) == []
+
+
+def test_an_address_left_in_the_nginx_config_is_reported() -> None:
+    """Control: the old form, and a config whose substitution names another placeholder."""
+    good = """    sed "s|__BACKEND__|${DEV_HOST}:${AUTOBOT_BACKEND_PORT}|" > "$NGINX_CONF" << 'EOF'
+proxy_pass http://__BACKEND__/api/;
+proxy_pass http://__BACKEND__/ws/;
+EOF
+"""
+    assert _backend_address_faults(good) == []
+    old = good.replace("http://__BACKEND__/ws/", "http://${DEV_HOST}/ws/")
+    assert _backend_address_faults(old) == ["not two proxied paths", "a shell variable reaches nginx as text"]
+    assert _backend_address_faults(good.replace("s|__BACKEND__|", "s|__OTHER__|")) == ["not substituted"]

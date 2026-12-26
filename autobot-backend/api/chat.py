@@ -75,7 +75,7 @@ from chat_history.message_schema import llm_role, message_text, message_type
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
 from chat_history.session_merge import dropped_keys
-from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, resolve_reasoning_effort
+from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, effort_context, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
 from chat_workflow.stall_pending import guarded_resume
 from constants.threshold_constants import TimingConstants
@@ -735,7 +735,7 @@ def _validate_and_pin_provider(provider: str | None, session_id: str | None) -> 
 async def _resolve_chat_reasoning_effort(message: "ChatMessage", user_id: str | None) -> str:
     """Resolve reasoning effort for /chat endpoint (#9017): per-message field > user default > 'auto' (inert)."""
     requested = message.reasoning_effort if message.reasoning_effort != "auto" else None
-    return await resolve_reasoning_effort({"reasoning_effort": requested, "user_id": user_id})
+    return await resolve_reasoning_effort(effort_context(requested, user_id))
 
 
 def _context_warning(overflow_status: Dict[str, Any]) -> Dict[str, Any]:

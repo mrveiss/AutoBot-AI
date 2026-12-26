@@ -18,7 +18,7 @@ vnc_display: ":1"
 vnc_rfb_port: "{{ vnc_rfb_base_port | int + (vnc_display | string | replace(':', '') | int) }}"
 
 # Playwright configuration
-playwright_port: 9001
+playwright_port: "{{ browser_port | default(9001) }}"
 playwright_ports_legacy:
   - "3000"
 browser_timeout: 30

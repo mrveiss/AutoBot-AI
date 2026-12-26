@@ -38,6 +38,7 @@ import llc.api.approvals as llc_api
 from api.user_management.human_decider import HUMAN_DECISION_REQUIRED, classify_author_type
 from autobot_shared.auth.interactive_principal import LOGIN_TOKEN_TYPE, is_interactive_human, is_login_token
 from llc.deps import get_session as llc_get_session
+from models.approval import ApprovalType
 from tests.security._credential_harness import (
     ASYNC_ROUTE_EXPECTED,
     CALLER,
@@ -145,7 +146,8 @@ def harness(real_auth_middleware, monkeypatch):
     llc_session = AsyncMock()
     llc_session.begin = MagicMock(return_value=AsyncMock())
     found = MagicMock()
-    found.scalar_one_or_none.return_value = _llc_approval()
+    company_row = _llc_approval()
+    found.scalar_one_or_none.return_value = company_row
     llc_session.execute = AsyncMock(return_value=found)
 
     async def _llc_session():
@@ -162,7 +164,8 @@ def harness(real_auth_middleware, monkeypatch):
     for method in _GATE_ACTIONS.values():
         setattr(gates.return_value, method, AsyncMock(return_value=_gate_approval()))
     # a visible row: ownership has its own tests (#18413); this file is about the human-decider check
-    gates.return_value.get_visible = AsyncMock(return_value=_gate_approval())
+    gate_row = _gate_approval()
+    gates.return_value.get_visible = AsyncMock(return_value=gate_row)
     logger = MagicMock()
     with (
         patch.object(llc_api.ApprovalService, "decide", new=decide),
@@ -180,6 +183,7 @@ def harness(real_auth_middleware, monkeypatch):
             gates=gates,
             logger=logger,
             middleware=resolution.middleware,
+            rows=(company_row, gate_row),
         )
 
 
@@ -257,6 +261,49 @@ def test_approval_gate_refuses_a_non_interactive_credential(harness, kind, actio
     if refuser == REFUSED_BY_HUMAN_CHECK:
         assert response.json()["detail"] == HUMAN_DECISION_REQUIRED
     getattr(harness.gates.return_value, _GATE_ACTIONS[action]).assert_not_awaited()
+
+
+#: Every approval type a destructive, data-cleanup or credential proposal is filed as (#17043). Cleanup and
+#: credential proposals have no type of their own: each proposer files ``destructive_action``, unscoped or
+#: company-scoped, and disposing of a project files ``project_disposal``.
+_DESTRUCTIVE_TYPES = (ApprovalType.DESTRUCTIVE_ACTION.value, ApprovalType.PROJECT_DISPOSAL.value)
+
+
+def _file_rows_as(harness, approval_type: str) -> None:
+    for row in harness.rows:
+        row.approval_type = approval_type
+
+
+@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+@pytest.mark.parametrize("kind", sorted(_LLC_EXPECTED))
+def test_llc_decision_refuses_each_destructive_type(harness, kind, approval_type):
+    _file_rows_as(harness, approval_type)
+
+    for decision in ("approved", "rejected"):
+        response = _decide(harness, kind, {"decision": decision})
+        assert response.status_code == _LLC_EXPECTED[kind][0], response.text
+
+    harness.decide.assert_not_awaited()
+
+
+@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+@pytest.mark.parametrize("kind", sorted(ASYNC_ROUTE_EXPECTED))
+def test_approval_gate_refuses_each_destructive_type(harness, kind, approval_type):
+    _file_rows_as(harness, approval_type)
+
+    for action, method in _GATE_ACTIONS.items():
+        response = _gate(harness, kind, action)
+        assert response.status_code == ASYNC_ROUTE_EXPECTED[kind][0], response.text
+        getattr(harness.gates.return_value, method).assert_not_awaited()
+
+
+@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+def test_a_person_can_decide_each_destructive_type(harness, approval_type):
+    """The positive control: the refusals above come from the credential, not from the type."""
+    _file_rows_as(harness, approval_type)
+
+    for response in (_decide(harness, "login_jwt"), _gate(harness, "login_jwt", "approve")):
+        assert response.status_code == 200, response.text
 
 
 def test_auth_disabled_deployment_is_refused(harness):

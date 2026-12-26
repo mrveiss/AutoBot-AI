@@ -19,7 +19,8 @@ def documents(text: str) -> int:
 def test_every_playbook_is_one_document() -> None:
     playbooks = sorted(repo_root().glob("autobot-slm-backend/ansible/playbooks/*.yml"))
     counts = {p.name: documents(p.read_text(encoding="utf-8")) for p in playbooks}
-    assert "deploy-hybrid-docker.yml" in counts, "the scan does not reach the playbooks"
+    assert len(playbooks) >= 60, "the scan does not reach the playbooks"
+    assert "deploy-hybrid-docker.yml" in counts
     assert {name: count for name, count in counts.items() if count != 1} == {}
 
 

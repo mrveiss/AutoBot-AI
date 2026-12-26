@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_text
 from type_defs.common import MessageTypes
 
+from .models import filter_internal_prompts
 from .state_messages import workflow_message_from_state
 from .step_outcome import did_execute
 from .turn_control import REASON_CLIENT_CANCEL, REASON_DISCONNECT, REASON_ERROR, REASON_TIMEOUT
@@ -116,7 +117,7 @@ def _iteration_responses(state: Dict[str, Any]) -> List[str]:
     ``persist_conversation`` groups each iteration's entries and stamps its token usage and model on them. An
     unfinished turn has no prose for the iteration that was cut off, but its steps still belong to one (#22123).
     """
-    responses = list(state.get("all_llm_responses", []))
+    responses = [filter_internal_prompts(r) for r in state.get("all_llm_responses", [])]  # #23893
     tagged = (int((m.get("metadata") or {}).get("iteration") or 0) for m in state.get("workflow_messages", []))
     last = max(tagged, default=0)
     return responses + [""] * (last - len(responses))

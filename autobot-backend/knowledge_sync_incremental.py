@@ -32,7 +32,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.kb_doc_set import DOC_PATTERNS, EXCLUDE_PATTERNS, should_exclude_file
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.ssot_config import config
-from constants.threshold_constants import TimingConstants
+from constants.threshold_constants import KnowledgeSyncConfig, TimingConstants
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge_base import get_knowledge_base
 from knowledge_sync_removal_proposals import (
@@ -223,8 +223,8 @@ class IncrementalKnowledgeSync:
         self.current_sync_time = time.time()
 
         # Performance optimization settings
-        self.max_concurrent_files = 4  # Parallel file processing
-        self.chunk_batch_size = 50  # GPU batch optimization
+        self.max_concurrent_files = KnowledgeSyncConfig.MAX_CONCURRENT_FILES  # Parallel file processing
+        self.chunk_batch_size = KnowledgeSyncConfig.CHUNK_BATCH_SIZE  # GPU batch optimization
         self.enable_background_sync = True
 
         # Temporal settings

@@ -89,6 +89,7 @@ from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
+from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -2907,9 +2908,9 @@ before summarizing.
             # that never matched the full grammar (genuinely unparsed)
             # so raw markup never renders. Guarded no-op otherwise.
             # Tool output is data, not a reply: only the guarded strip applies, never the reply cleaner (#21843).
-            content = (
-                clean_reply_text(wf_msg.content) if sender == "assistant" else strip_unparsed_tool_tags(wf_msg.content)
-            )
+            content = strip_unparsed_tool_tags(wf_msg.content or "")
+            if sender == "assistant":  # an answer given through a tool has its echoes removed here (#23893)
+                content = clean_reply_text(filter_internal_prompts(wf_msg.content or ""))
             # Issue #4448: Extract KB-only citations into top-level sources list.
             # metadata.citations holds knowledge-base entries only (#21976: the answer's own
             # sources, tool steps included, are attached at the turn's end) — keep those here.
@@ -3235,12 +3236,11 @@ before summarizing.
         if language:
             session.metadata["language"] = language
 
-        # #11261/#18825: tenant scopes trajectory reads (#11089); user/org are the VERIFIED principal, every turn.
+        # #18825: the session's user/org are the VERIFIED principal, every turn. #23822: this turn reads its own.
         stamp_verified_identity(session.metadata, context)
         if context:
-            session.metadata["tenant_id"] = context.get("tenant_id") or context.get("org_id") or ""
-            # #11501 T2: the board-tool teaching is appended for this turn only. The company is the VERIFIED one, never
-            # the request body's own ``company_id`` (#16692).
+            # #16692: the VERIFIED company, never the request body's own ``company_id``. #23822: the prompt takes the
+            # turn's company from its context, not from here.
             session.metadata["company_id"] = context.get(VERIFIED_COMPANY_KEY) or ""
             # #11585: per-request model override — persisted on the session so
             # later messages in this conversation inherit the choice.
@@ -3248,7 +3248,12 @@ before summarizing.
                 session.metadata["model_override"] = str(context["model"])
 
         llm_params = await self._prepare_llm_request_params(
-            session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode
+            session,
+            message,
+            use_knowledge=use_knowledge,
+            language=language,
+            lightweight_mode=lightweight_mode,
+            context=context,
         )
         # MVA-1993: Store lightweight_mode in params for response metadata
         llm_params["lightweight_mode_used"] = lightweight_mode
@@ -3261,14 +3266,7 @@ before summarizing.
 
         # Issue #5073: pre-compact hook — fire-and-forget before returning so
         # the snapshot is enqueued before the next LLM call consumes the context.
-        asyncio.create_task(
-            self._fire_pre_compact_hook(
-                session_id=session.session_id,
-                conversation_history=session.conversation_history or [],
-                user_id=session.metadata.get("user_id"),  # the verified identity stamped above (#18825)
-                model_name=llm_params.get("model", ""),
-            )
-        )
+        start_pre_compact_hook(self, session, context, llm_params.get("model", ""))
 
         return llm_params
 
@@ -3381,13 +3379,8 @@ before summarizing.
         if proof is not None:
             yield proof  # #21976: the answer's sources and proof, live as stored
 
-        # Issue #5073: fire-and-forget memory tasks via stop hook (non-blocking).
-        # Replaces the direct verbatim-store asyncio.create_task from #5070 with
-        # a Celery-backed stop hook so writes are durable and off the hot path.
-        user_id = context.get("user_id") if context else None
-        tenant_id = (context.get("tenant_id") or context.get("org_id")) if context else None
-        turn = len([m for m in workflow_messages if m.type == "response"])
-        asyncio.create_task(self._fire_stop_hook(session_id, message, combined_response, user_id, turn, tenant_id))
+        # Issue #5073: memory tasks via the stop hook (non-blocking), saved under this turn's verified identity.
+        start_stop_hook(self, session_id, message, combined_response, context, workflow_messages)
 
     async def _fire_stop_hook(
         self,
@@ -3403,7 +3396,7 @@ before summarizing.
         Issue #5073: Delegates to chat_workflow.stop_hook.on_turn_complete
         which enqueues write_verbatim + extract_facts Celery tasks.
         #11261: also passes tenant_id so trajectory capture stays scoped.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.stop_hook import on_turn_complete
 
@@ -3427,7 +3420,7 @@ before summarizing.
 
         Issue #5073: Delegates to chat_workflow.compact_hook.on_pre_compact
         which enqueues compact_snapshot_task when usage ≥ 85 %.
-        Called via asyncio.create_task — never blocks the response stream.
+        Called via fire_and_forget — never blocks the response stream.
         """
         from chat_workflow.compact_hook import on_pre_compact
 
