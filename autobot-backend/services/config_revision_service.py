@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry, redact_nested
 from models.config_revision import ConfigRevision
 from services.config_rollback import rollback_locked
 
@@ -39,21 +39,24 @@ def _is_secret_key(key: str, value: Any) -> bool:
 
 
 def redact_secrets(config_dict: Dict[str, Any] | None) -> Dict[str, Any] | None:
-    """Return a copy of config_dict with secret values replaced (#1404).
+    """Return a copy of config_dict with secret values masked at every depth (#1404, #23909).
 
-    Only top-level keys are inspected. Nested structures are not
-    recursively redacted to keep the implementation focused.
+    A top-level key is judged as before, counts included (#17336); everything
+    below it goes to the canonical recursive redactor.
     """
     if config_dict is None:
         return None
-    return {k: (_REDACTED if _is_secret_key(k, v) else v) for k, v in config_dict.items()}
+    return {k: (_REDACTED if _is_secret_key(k, v) else redact_nested(v, name=str(k))) for k, v in config_dict.items()}
 
 
 def compute_diff(
     before: Dict[str, Any] | None,
     after: Dict[str, Any],
 ) -> List[str]:
-    """Return sorted list of top-level keys that differ between snapshots (#1404)."""
+    """Return sorted list of top-level keys that differ between snapshots (#1404).
+
+    Snapshots arrive masked, so a change to a credential alone lists no key.
+    """
     before = before or {}
     all_keys = set(before) | set(after)
     return sorted(k for k in all_keys if before.get(k) != after.get(k))
