@@ -1093,9 +1093,7 @@ class RUMExportResponse(BaseModel):
     data: Any
 
 
-# ---------------------------------------------------------------------------
-# data_storage.py schemas  (Issue #5989)
-# ---------------------------------------------------------------------------
+# --- data_storage.py schemas  (Issue #5989) ---
 
 
 class DataStorageDeleteConversationResponse(BaseModel):
@@ -1105,6 +1103,7 @@ class DataStorageDeleteConversationResponse(BaseModel):
     files_deleted: List[str]
     errors: List[str]
     success: bool
+    memory_cleanup: Dict[str, Any] | None = None
 
 
 class DataStorageDatabasesResponse(BaseModel):

@@ -135,6 +135,16 @@ async def is_deleted(redis, session_id: str) -> bool:
     return bool(await redis.exists(tombstone_key(session_id)))
 
 
+async def chat_was_deleted(session_id: str) -> bool:
+    """For writers of a chat's saved memory (#23894). A marker that cannot be read counts as absent."""
+    try:
+        redis = await get_chat_async_redis()
+        return redis is not None and await is_deleted(redis, session_id)
+    except Exception as e:  # noqa: BLE001 - an unreachable Redis must not stop every memory write
+        logger.warning("Could not read the delete tombstone of session %s: %r", session_id, e)
+        return False
+
+
 async def drop_session_cache(redis_client, session_id: str) -> bool:
     """Delete the session's cache keys (sync client), retrying a bounded number of times. False if still failing."""
     if not redis_client:

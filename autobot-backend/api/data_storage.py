@@ -18,6 +18,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.chat_memory_cleanup import purge_memory_after_delete, purge_memory_before_delete
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
     category_dir,
@@ -446,6 +447,7 @@ async def delete_conversation(
         chats_dir = Path(manager.chats_directory())  # the directory delete_session itself works on
         names = [f"{conversation_id}{suffix}" for suffix in _SESSION_FILE_SUFFIXES] + [f"chat_{conversation_id}.json"]
         present = [n for n in names if validate_relative_path(n, chats_dir).exists()]
+        memory_before = await purge_memory_before_delete(manager, conversation_id)  # #23894
         try:
             deleted = await manager.delete_session(conversation_id)
             if not deleted and any(validate_relative_path(n, chats_dir).exists() for n in present):
@@ -460,11 +462,15 @@ async def delete_conversation(
         if not files_deleted and not errors:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
 
+        memory_cleanup = await purge_memory_after_delete(conversation_id, memory_before)
+        errors.extend(e for k, e in memory_cleanup.items() if k.endswith("_error") and e)
+
         return {
             "conversation_id": conversation_id,
             "files_deleted": files_deleted,
             "errors": errors,
             "success": len(errors) == 0,
+            "memory_cleanup": memory_cleanup,
         }
 
     except (HTTPException, SessionLeaseError):

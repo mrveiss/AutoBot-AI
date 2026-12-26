@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, Field
 
+from api.schemas_chat_memory import MemoryCleanupResult
 from constants.threshold_constants import CategoryDefaults
 from type_defs.common import Metadata
 
@@ -95,10 +96,9 @@ class SessionDeleteData(BaseModel):
     terminal_cleanup: TerminalCleanupResult | None = None
     kb_cleanup: KbCleanupResult | None = None
     transcript_cleanup: TranscriptCleanupResult | None = None
-    #: Undeclared until #16502: the handler set it, this model did not list it,
-    #: and no `extra: allow` is in force -- so Pydantic dropped it at
-    #: serialization and the caller never learned whether the context went.
+    #: Declared since #16502: with no `extra: allow`, an unlisted key is dropped.
     knowledge_context_cleanup: KnowledgeContextCleanupResult | None = None
+    memory_cleanup: MemoryCleanupResult | None = None
 
 
 class ChatResetData(BaseModel):

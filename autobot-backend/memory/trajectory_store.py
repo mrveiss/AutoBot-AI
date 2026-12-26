@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from autobot_shared.env_utils import env_flag, env_float, env_int
 from autobot_shared.logging_manager import get_logger
+from memory.trajectory_sessions import chat_session_of, delete_session_rows
 
 logger = get_logger(__name__)
 
@@ -345,7 +346,7 @@ class TrajectoryStore:
             timestamp: UTC capture time (defaults to now).
 
         Returns:
-            ``trajectory_id`` of the stored entry.
+            ``trajectory_id`` of the stored entry, or ``""`` when its chat was deleted.
 
         Raises:
             ValueError: ``task_text`` is empty, ``reward`` is out of range,
@@ -357,6 +358,13 @@ class TrajectoryStore:
             raise ValueError(f"reward must be in [0.0, 1.0], got {reward}")
         if outcome not in {"success", "partial", "failure"}:
             raise ValueError(f"outcome must be 'success', 'partial', or 'failure', got {outcome!r}")
+
+        session_id = chat_session_of(action_sequence)
+        if session_id:  # #23894: a late turn of a deleted chat saves nothing
+            from chat_history.conversation_tombstone import chat_was_deleted
+
+            if await chat_was_deleted(session_id):
+                return ""
 
         ts = timestamp or datetime.now(tz=timezone.utc)
         traj_id = f"traj_{uuid.uuid4().hex}"
@@ -497,6 +505,10 @@ class TrajectoryStore:
                 break
 
         return results
+
+    async def delete_session(self, session_id: str) -> int:
+        """Delete the past questions saved for one chat session (#23894)."""
+        return await delete_session_rows(await self._get_collection(), session_id)
 
     # ------------------------------------------------------------------
     # Public API: maintenance path

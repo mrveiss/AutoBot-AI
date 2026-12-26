@@ -47,8 +47,11 @@ async def _async_write_verbatim(
     """Obtain VerbatimStore singleton and append one turn chunk."""
     from datetime import datetime, timezone
 
+    from chat_history.conversation_tombstone import chat_was_deleted
     from memory.verbatim_store import get_verbatim_store
 
+    if await chat_was_deleted(session_id):  # #23894: a late turn of a deleted chat
+        return ""
     ts = datetime.fromisoformat(timestamp_iso).replace(tzinfo=timezone.utc)
     store = await get_verbatim_store()
     return await store.append(
@@ -172,7 +175,11 @@ async def _async_compact_snapshot(session_id: str, conversation_snapshot: str, u
     """Persist pre-compaction snapshot to verbatim store."""
     from datetime import datetime, timezone
 
+    from chat_history.conversation_tombstone import chat_was_deleted
     from memory.verbatim_store import get_verbatim_store
+
+    if await chat_was_deleted(session_id):  # #23894
+        return
 
     store = await get_verbatim_store()
     ts = datetime.now(tz=timezone.utc)

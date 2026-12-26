@@ -53136,6 +53136,10 @@ export interface components {
             errors: string[];
             /** Success */
             success: boolean;
+            /** Memory Cleanup */
+            memory_cleanup?: {
+                [key: string]: unknown;
+            } | null;
         } & {
             [key: string]: unknown;
         };
@@ -64379,6 +64383,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** MemoryCleanupResult */
+        MemoryCleanupResult: {
+            /**
+             * Verbatim Turns Deleted
+             * @default 0
+             */
+            verbatim_turns_deleted: number;
+            /** Verbatim Error */
+            verbatim_error?: string | null;
+            /**
+             * Past Questions Deleted
+             * @default 0
+             */
+            past_questions_deleted: number;
+            /** Past Questions Error */
+            past_questions_error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** MemoryDeleteEntityResponse */
         MemoryDeleteEntityResponse: {
             [key: string]: unknown;
@@ -74112,6 +74135,7 @@ export interface components {
             kb_cleanup?: components["schemas"]["KbCleanupResult"] | null;
             transcript_cleanup?: components["schemas"]["TranscriptCleanupResult"] | null;
             knowledge_context_cleanup?: components["schemas"]["KnowledgeContextCleanupResult"] | null;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };

@@ -25,6 +25,9 @@ class _FakeHistory:
     def __init__(self, sessions):
         self.sessions = set(sessions)
 
+    def chats_directory(self):
+        return "no-chat-files-here"  # #23894: nothing stored, so no memory purge
+
     async def get_session_message_count(self, session_id):
         return 0
 

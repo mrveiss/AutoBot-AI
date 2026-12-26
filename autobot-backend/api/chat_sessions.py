@@ -870,24 +870,12 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
     """
     # Validate session ID
     if not validate_chat_session_id(session_id):
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        ValidationError = get_exceptions_lazy()[3]
         raise ValidationError("Invalid session ID format", client_message="Invalid session ID format")
 
     # Validate file_action (Issue #380: use module-level constant)
     if file_action not in _VALID_FILE_ACTIONS:
-        (
-            AutoBotError,
-            InternalError,
-            ResourceNotFoundError,
-            ValidationError,
-            get_error_code,
-        ) = get_exceptions_lazy()
+        ValidationError = get_exceptions_lazy()[3]
         raise ValidationError(
             f"Invalid file_action. Must be one of: {sorted(_VALID_FILE_ACTIONS)}",
             client_message=f"Invalid file_action. Must be one of: {sorted(_VALID_FILE_ACTIONS)}",
@@ -899,13 +887,7 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
         try:
             parsed_file_options = json.loads(file_options)
         except json.JSONDecodeError:
-            (
-                AutoBotError,
-                InternalError,
-                ResourceNotFoundError,
-                ValidationError,
-                get_error_code,
-            ) = get_exceptions_lazy()
+            ValidationError = get_exceptions_lazy()[3]
             raise ValidationError("Invalid file_options JSON format")
 
     return parsed_file_options
@@ -1009,6 +991,7 @@ async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
 # api/chat_sessions_delete_cleanup.py -- split out, not added here, because
 # this file was already at scripts/check_python_file_size.py's recorded
 # ceiling. See that module's docstring for why.
+from api.chat_memory_cleanup import purge_memory_after_delete, purge_memory_before_delete
 from api.chat_sessions_delete_cleanup import _cleanup_chat_knowledge_context, _cleanup_knowledge_base_facts
 from api.legacy_transcript_disposal import (  # #18293: delete first, owner-verified transcript removal
     delete_session_or_refer,
@@ -1073,6 +1056,7 @@ def _build_delete_session_response(
     kb_cleanup_result: dict,
     transcript_cleanup_result: dict,
     knowledge_context_cleanup_result: dict,
+    memory_cleanup_result: dict | None = None,
 ) -> dict:
     """
     Build response data for delete_session endpoint.
@@ -1087,6 +1071,7 @@ def _build_delete_session_response(
         kb_cleanup_result: Result from KB cleanup
         transcript_cleanup_result: Result from transcript cleanup
         knowledge_context_cleanup_result: Result from chat-knowledge context cleanup (#16490)
+        memory_cleanup_result: Result from the memory stores (#23894)
 
     Returns:
         Success response with deletion details
@@ -1100,6 +1085,7 @@ def _build_delete_session_response(
             "kb_cleanup": kb_cleanup_result,
             "transcript_cleanup": transcript_cleanup_result,
             "knowledge_context_cleanup": knowledge_context_cleanup_result,
+            "memory_cleanup": memory_cleanup_result,
         },
         message="Session deleted successfully",
         request_id=request_id,
@@ -1136,7 +1122,10 @@ async def delete_session(
     message_count = await chat_history_manager.get_session_message_count(session_id)
     # #18293: delete first, then clean up -- a missing session is a 404 with nothing touched.
     requested_by = (ownership.get("user_data") or {}).get("username")
+    # #23894: saved memory goes first, so a store that fails keeps the chat for a retry.
+    memory_before = await purge_memory_before_delete(chat_history_manager, session_id)
     await delete_session_or_refer(chat_history_manager, session_id, requested_by)
+    memory_result = await purge_memory_after_delete(session_id, memory_before)
     file_result, terminal_result, kb_result, transcript_result, knowledge_context_result = (
         await _perform_all_session_cleanup(
             request,
@@ -1186,6 +1175,7 @@ async def delete_session(
         kb_result,
         transcript_result,
         knowledge_context_result,
+        memory_result,
     )
 
 
