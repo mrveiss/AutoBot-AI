@@ -12,11 +12,14 @@
 
     <header class="inbox-header">
       <h2 class="inbox-title">{{ $t('nav.llcReviewInbox') }}</h2>
-      <span class="inbox-count">{{ items.length }}</span>
+      <span v-if="!loadFailed" class="inbox-count">{{ items.length }}</span>
     </header>
 
     <div v-if="loading" class="inbox-state">{{ $t('common.loading') }}</div>
-    <div v-else-if="!items.length" class="inbox-state">{{ $t('nav.llcReviewInboxEmpty') }}</div>
+    <BaseAlert v-else-if="loadFailed" variant="error" :message="$t('llc.reviewInbox.loadFailed')" data-testid="reviews-load-error">
+      <template #actions><BaseButton variant="secondary" size="sm" @click="load">{{ $t('llc.board.retry') }}</BaseButton></template>
+    </BaseAlert>
+    <ListEmptyState v-else-if="!items.length" icon="check-circle" :title="$t('nav.llcReviewInboxEmpty')" data-testid="reviews-empty" />
 
     <ul v-else class="review-list">
       <li v-for="item in items" :key="item.id">
@@ -42,10 +45,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { BaseAlert, BaseButton } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import WorkItemDetail from './WorkItemDetail.vue'
 import type { WorkItem } from './workItemTypes'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
@@ -60,6 +65,8 @@ const logger = createLogger('ReviewInboxView')
 const companyId = computed(() => route.params.companyId as string)
 const items = ref<WorkItem[]>([])
 const loading = ref(false)
+// #12707: a failed load must not read as an empty queue.
+const loadFailed = ref(false)
 const detailItem = ref<WorkItem | null>(null)
 
 const breadcrumb = computed<BreadcrumbItem[]>(() => [
@@ -71,6 +78,7 @@ async function load(): Promise<void> {
   const uid = userStore.currentUser?.id
   if (!uid) return
   loading.value = true
+  loadFailed.value = false
   try {
     items.value = await api.get<WorkItem[]>(
       `/api/llc/work-items?company_id=${companyId.value}&reviewer=${uid}&status=in_review`,
@@ -78,6 +86,7 @@ async function load(): Promise<void> {
   } catch (err) {
     logger.error('Failed to load review inbox', err)
     items.value = []
+    loadFailed.value = true
   } finally {
     loading.value = false
   }

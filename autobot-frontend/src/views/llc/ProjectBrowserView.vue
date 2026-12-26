@@ -20,7 +20,7 @@
           {{ t('llcBrowser.projects.count', { count: projects.length }) }}
         </span>
       </div>
-      <BaseButton variant="primary" :disabled="!programId" @click="openCreate">
+      <BaseButton v-if="loading || loadError || projects.length" variant="primary" :disabled="!programId" @click="openCreate">
         {{ t('llcBrowser.projects.create') }}
       </BaseButton>
     </header>
@@ -34,9 +34,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!projects.length" class="browser-state">
-      {{ t('llcBrowser.projects.empty') }}
-    </div>
+    <ListEmptyState v-else-if="!projects.length" icon="folder" :title="t('llcBrowser.projects.empty')" :action-label="t('llcBrowser.projects.create')" :action-disabled="!programId" data-testid="projects-empty" @action="openCreate" />
 
     <div v-else class="card-grid">
       <article v-for="p in projects" :key="p.id" class="entity-card">
@@ -437,6 +435,7 @@ import Icon from '@/components/ui/Icon.vue'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import Sparkline from '@/components/llc/Sparkline.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
 
 // GH#11271: finding proposal returned from the API.

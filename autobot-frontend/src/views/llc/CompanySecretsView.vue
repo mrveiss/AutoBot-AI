@@ -16,12 +16,12 @@
         <h2 class="view-title">{{ $t('llc.secrets.title') }}</h2>
         <p class="view-sub">{{ $t('llc.secrets.subtitle') }}</p>
       </div>
-      <button class="btn-primary" @click="openCreate">{{ $t('llc.secrets.newSecret') }}</button>
+      <button v-if="isLoading || loadError || secrets.length" class="btn-primary" @click="openCreate">{{ $t('llc.secrets.newSecret') }}</button>
     </div>
 
     <div v-if="isLoading && secrets.length === 0" class="state-msg">{{ $t('llc.secrets.loading') }}</div>
     <div v-else-if="loadError" class="state-msg state-error">{{ loadError }}</div>
-    <div v-else-if="secrets.length === 0" class="state-msg">{{ $t('llc.secrets.empty') }}</div>
+    <ListEmptyState v-else-if="secrets.length === 0" icon="key" :title="$t('llc.secrets.empty')" :action-label="$t('llc.secrets.newSecret')" data-testid="secrets-empty" @action="openCreate" />
 
     <div v-else class="secrets-grid-wrapper">
       <table class="secrets-grid">
@@ -114,6 +114,7 @@ import { useUserStore } from '@/stores/useUserStore'
 import type { components } from '@/types/generated/api'
 import { useI18n } from 'vue-i18n'
 import { BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 
 const props = defineProps<{ companyId?: string }>()

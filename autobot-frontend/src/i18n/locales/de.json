@@ -4766,7 +4766,8 @@
       "stepRollupEmpty": "Es sind noch keine Prozessschritte abgebildet, daher gibt es nichts zu summieren.",
       "stepRollupUnavailable": "Die Summen konnten nicht geladen werden.",
       "stepRollupToolNote": "Ein Schritt zählt für jedes Werkzeug seiner Rolle; die Werkzeugsummen ergeben daher nicht die Rollensummen.",
-      "perMonth": "pro Monat"
+      "perMonth": "pro Monat",
+      "loadFailed": "Einige Kosten konnten nicht geladen werden, die Summen unten sind daher unvollständig"
     },
     "heartbeat": {
       "title": "Heartbeat-Monitor",
@@ -4816,7 +4817,7 @@
       "statusChangesRequested": "Änderungen angefordert",
       "searchPlaceholder": "Suchen...",
       "loading": "Wird geladen...",
-      "noPending": "Keine ausstehenden Genehmigungen.",
+      "noPending": "Keine Genehmigungen ausstehend",
       "requestedBy": "Angefordert von: {id}",
       "showPayload": "Payload anzeigen",
       "hidePayload": "Payload ausblenden",
@@ -4827,12 +4828,16 @@
       "cancel": "Abbrechen",
       "confirm": "Bestätigen",
       "noHistory": "Kein Verlauf gefunden.",
-      "decidedBy": "Entschieden von: {id}"
+      "decidedBy": "Entschieden von: {id}",
+      "noPendingHint": "Wenn ein Agent vor einer geschützten Aktion Ihre Zustimmung braucht, erscheint die Anfrage hier.",
+      "seeActivity": "Letzte Aktivitäten ansehen",
+      "noMatch": "Keine Genehmigungen entsprechen diesen Filtern",
+      "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
     },
     "boards": {
       "count": "{count} Boards",
       "loading": "Boards werden geladen…",
-      "empty": "Noch keine Boards — Boards werden pro Projekt (Kanban) und pro Sprint (Sprint) erstellt.",
+      "empty": "Noch keine Boards",
       "created": "Erstellt am {date}",
       "newKanban": "Neues Kanban-Board",
       "createTitle": "Kanban-Board erstellen",
@@ -4841,7 +4846,9 @@
       "loadingProjects": "Projekte werden geladen…",
       "noProjects": "Noch keine Projekte — erstellen Sie zuerst ein Projekt.",
       "creating": "Wird erstellt…",
-      "create": "Board erstellen"
+      "create": "Board erstellen",
+      "loadFailed": "Die Boards konnten nicht geladen werden",
+      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern."
     },
     "kanban": {
       "title": "Kanban-Board",
@@ -4878,7 +4885,9 @@
       "ariaChart": "Projekt-Zeitachsen-Gantt-Diagramm",
       "unscheduled": "ungeplant",
       "scopedTo": "Eingegrenzt auf {name}",
-      "showAll": "Gesamtes Unternehmen anzeigen"
+      "showAll": "Gesamtes Unternehmen anzeigen",
+      "loadFailed": "Die Zeitleiste konnte nicht geladen werden",
+      "scopeLoadFailed": "Der Board-Filter konnte nicht geladen werden und ist nicht aktiv"
     },
     "backlog": {
       "itemCount": "{count} Elemente",
@@ -5103,11 +5112,12 @@
       "title": "Zielbaum",
       "retry": "Erneut versuchen",
       "loading": "Wird geladen…",
-      "empty": "Keine Ziele gefunden.",
+      "empty": "Noch keine Ziele",
       "linkedItemsFor": "Verknüpfte Elemente für:",
       "loadingItems": "Elemente werden geladen…",
       "noLinkedItems": "Keine verknüpften Arbeitselemente.",
-      "itemCount": "{count} Elemente"
+      "itemCount": "{count} Elemente",
+      "emptyHint": "Beginnen Sie mit einer Vision und unterteilen Sie sie in Missionen, Ziele und Schlüsselergebnisse."
     },
     "companyTree": {
       "title": "Unternehmenshierarchie",
@@ -5164,7 +5174,8 @@
       "toastImportFailedMsg": "Import fehlgeschlagen: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Meine Prüfungen"
+      "breadcrumbMyReviews": "Meine Prüfungen",
+      "loadFailed": "Die Prüfungen konnten nicht geladen werden"
     },
     "enums": {
       "workItemType": {

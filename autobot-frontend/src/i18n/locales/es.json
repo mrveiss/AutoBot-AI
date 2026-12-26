@@ -4722,7 +4722,8 @@
       "stepRollupEmpty": "Aún no hay pasos de proceso mapeados, por lo que no hay nada que sumar.",
       "stepRollupUnavailable": "No se pudieron cargar los totales.",
       "stepRollupToolNote": "Un paso cuenta para cada herramienta de su función, por lo que los totales por herramienta no suman los de función.",
-      "perMonth": "al mes"
+      "perMonth": "al mes",
+      "loadFailed": "No se pudieron cargar algunos costes, por lo que los totales de abajo están incompletos"
     },
     "heartbeat": {
       "title": "Monitor de heartbeat",
@@ -4775,7 +4776,7 @@
       "statusChangesRequested": "Cambios solicitados",
       "searchPlaceholder": "Buscar...",
       "loading": "Cargando...",
-      "noPending": "No hay aprobaciones pendientes.",
+      "noPending": "No hay aprobaciones en espera",
       "requestedBy": "Solicitado por: {id}",
       "showPayload": "Mostrar payload",
       "hidePayload": "Ocultar payload",
@@ -4786,13 +4787,17 @@
       "cancel": "Cancelar",
       "confirm": "Confirmar",
       "noHistory": "No se encontró historial.",
-      "decidedBy": "Decidido por: {id}"
+      "decidedBy": "Decidido por: {id}",
+      "noPendingHint": "Cuando un agente necesite tu visto bueno antes de una acción restringida, la solicitud aparecerá aquí.",
+      "seeActivity": "Ver actividad reciente",
+      "noMatch": "Ninguna aprobación coincide con estos filtros",
+      "loadFailed": "No se pudieron cargar las aprobaciones"
     },
     "boards": {
       "title": "Tableros",
       "count": "{count} tableros",
       "loading": "Cargando tableros…",
-      "empty": "Aún no hay tableros — los tableros se crean por proyecto (Kanban) y por sprint (Sprint).",
+      "empty": "Aún no hay tableros",
       "created": "Creado el {date}",
       "newKanban": "Nuevo tablero Kanban",
       "createTitle": "Crear tablero Kanban",
@@ -4801,7 +4806,9 @@
       "loadingProjects": "Cargando proyectos…",
       "noProjects": "Aún no hay proyectos — crea un proyecto primero.",
       "creating": "Creando…",
-      "create": "Crear tablero"
+      "create": "Crear tablero",
+      "loadFailed": "No se pudieron cargar los tableros",
+      "emptyHint": "Crea un tablero para ver cómo los elementos de trabajo de un proyecto pasan de pendientes a terminados."
     },
     "kanban": {
       "title": "Tablero Kanban",
@@ -4838,7 +4845,9 @@
       "ariaChart": "Diagrama de Gantt del cronograma del proyecto",
       "unscheduled": "sin planificar",
       "scopedTo": "Limitado a {name}",
-      "showAll": "Mostrar toda la empresa"
+      "showAll": "Mostrar toda la empresa",
+      "loadFailed": "No se pudo cargar la cronología",
+      "scopeLoadFailed": "No se pudo cargar el filtro del tablero, por lo que no se aplica"
     },
     "backlog": {
       "itemCount": "{count} elementos",
@@ -5071,11 +5080,12 @@
       "title": "Árbol de objetivos",
       "retry": "Reintentar",
       "loading": "Cargando…",
-      "empty": "No se encontraron objetivos.",
+      "empty": "Aún no hay objetivos",
       "linkedItemsFor": "Elementos vinculados a:",
       "loadingItems": "Cargando elementos…",
       "noLinkedItems": "No hay elementos de trabajo vinculados.",
-      "itemCount": "{count} elementos"
+      "itemCount": "{count} elementos",
+      "emptyHint": "Empieza con una visión y divídela en misiones, objetivos y resultados clave."
     },
     "companyTree": {
       "title": "Jerarquía de empresas",
@@ -5133,7 +5143,8 @@
       "toastImportFailedMsg": "La importación falló: {msg}"
     },
     "reviewInbox": {
-      "breadcrumbMyReviews": "Mis revisiones"
+      "breadcrumbMyReviews": "Mis revisiones",
+      "loadFailed": "No se pudieron cargar las revisiones"
     },
     "enums": {
       "workItemType": {
