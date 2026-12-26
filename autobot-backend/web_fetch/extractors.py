@@ -116,7 +116,9 @@ async def _passed_title(title: str, body: str, url: str) -> str:
     if document == body:
         return ""  # no title, or the body opens with its own heading: ingest stores the body alone
     firewall = get_content_firewall()
-    verdict = await firewall.inspect(document, source=ContentSource.WEB, context_label=url, mode=TextMode.READ)
+    verdict = await firewall.inspect(
+        document, source=ContentSource.WEB, context_label=url, mode=TextMode.READ, notice_kind="web_title"
+    )
     if verdict.blocked or verdict.escalated or verdict.action != FirewallAction.PASS:
         logger.warning("title of %s left out of the stored page: the firewall did not pass it with the body", url)
         return ""

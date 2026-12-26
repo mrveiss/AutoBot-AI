@@ -117,7 +117,7 @@ class OptimizedContextMixin:
 
         fw_verdict = await inspect_rag_context(final_context, context_label=query[:80])
         if fw_verdict.blocked or fw_verdict.escalated:
-            return "[RAG context withheld by content firewall]"
+            return ""  # #17820: nothing, not a placeholder; the person is told by the chat turn's notice
         safe_context = apply_verdict(fw_verdict, final_context)
         logger.info("Optimized context generated: %s characters from %s sources", len(safe_context), len(context_parts))
         return safe_context

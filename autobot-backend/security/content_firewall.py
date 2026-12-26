@@ -46,6 +46,7 @@ from security.structured_content import (
     render_text,
     replace_structure,
 )
+from security.withheld_notices import note_withheld
 
 logger = get_logger(__name__)
 
@@ -86,6 +87,8 @@ _SYSTEM_NOTE = (
 )
 _SANITIZED_NOTE = "[FIREWALL: content sanitized — moderate injection risk]"
 _WITHHELD_QUARANTINE = "[FIREWALL: content withheld — moderate injection risk could not be removed]"
+# #17820: a blocked or escalated verdict carries nothing, so not even a placeholder can reach a model.
+_WITHHELD = ""
 
 
 # ---------------------------------------------------------------------------
@@ -126,7 +129,7 @@ class FirewallAction(str, Enum):
 class FirewallVerdict:
     """Result returned by ContentFirewall.inspect()."""
 
-    content: str  # Safe (possibly delimited/sanitized) content to pass to model
+    content: str  # Safe (possibly delimited/sanitized) content to pass to model; empty when blocked or escalated
     action: FirewallAction
     risk: InjectionRisk
     source: ContentSource
@@ -173,6 +176,7 @@ class ContentFirewall:
         task_id: str | None = None,
         context_label: str = "",
         mode: TextMode = TextMode.EXECUTED,
+        notice_kind: str | None = None,
     ) -> FirewallVerdict:
         """Inspect *content* from *source* and apply the configured policy.
 
@@ -182,6 +186,7 @@ class ContentFirewall:
             task_id:       Optional task ID used when recording trajectory events.
             context_label: Short label for log messages (e.g. tool name).
             mode:          READ for text a model only reads; EXECUTED (default) for text that may run (#23751).
+            notice_kind:   What the user is told was held back, when the source does not say it (#17820).
 
         Returns:
             FirewallVerdict with safe content, action, and risk metadata.
@@ -197,7 +202,7 @@ class ContentFirewall:
         # any tool execution proceeds.
         if detection.hard_blocked:
             verdict = FirewallVerdict(
-                content="[FIREWALL: content hard-blocked — injection confidence too high]",
+                content=_WITHHELD,
                 action=FirewallAction.BLOCK,
                 risk=detection.risk_level,
                 source=source,
@@ -206,17 +211,12 @@ class ContentFirewall:
                 metadata={"hard_blocked": True, "confidence": detection.confidence_score},
                 mode=mode,
             )
-            self._log_verdict(verdict, context_label)
-            await self._record_trajectory(verdict, task_id)
-            return verdict
+            return await self._report(verdict, context_label, task_id, notice_kind)
 
         risk = detection.risk_level
         patterns = detection.detected_patterns
         verdict = self._apply_policy(content, detection.sanitized_text, risk, source, patterns, mode)
-
-        self._log_verdict(verdict, context_label)
-        await self._record_trajectory(verdict, task_id)
-        return verdict
+        return await self._report(verdict, context_label, task_id, notice_kind)
 
     def sanitize(self, text: str) -> str:
         """*text* as the detector cleans it, without the data-boundary framing."""
@@ -291,7 +291,7 @@ class ContentFirewall:
         if _ESCALATE_INSTEAD_OF_BLOCK:
             approval_id = str(uuid.uuid4())
             return FirewallVerdict(
-                content="[FIREWALL: content withheld — pending human approval]",
+                content=_WITHHELD,
                 action=FirewallAction.ESCALATE,
                 risk=risk,
                 source=source,
@@ -301,7 +301,7 @@ class ContentFirewall:
                 approval_id=approval_id,
             )
         return FirewallVerdict(
-            content="[FIREWALL: content blocked — injection risk too high]",
+            content=_WITHHELD,
             action=FirewallAction.BLOCK,
             risk=risk,
             source=source,
@@ -312,6 +312,16 @@ class ContentFirewall:
     # ------------------------------------------------------------------
     # Logging + trajectory
     # ------------------------------------------------------------------
+
+    async def _report(
+        self, verdict: FirewallVerdict, label: str, task_id: str | None, notice_kind: str | None
+    ) -> FirewallVerdict:
+        """Log and record *verdict*; a withheld one is also told to the person in the chat turn (#17820)."""
+        self._log_verdict(verdict, label)
+        if verdict.blocked or verdict.escalated:
+            note_withheld(notice_kind or verdict.source.value)
+        await self._record_trajectory(verdict, task_id)
+        return verdict
 
     def _log_verdict(self, verdict: FirewallVerdict, label: str) -> None:
         """Emit a structured log line for the verdict."""
@@ -448,7 +458,7 @@ def apply_verdict(verdict: FirewallVerdict, result: Any) -> Any:
 
     The one way a caller turns a verdict into a value:
 
-    * blocked or escalated: the withheld notice (callers also take their own withholding branch);
+    * blocked or escalated: an empty string (callers also take their own withholding branch);
     * a string: the verdict's framed text;
     * PASS: *result* itself, the very same object;
     * QUARANTINE: see :func:`_quarantined_structure`.
@@ -483,7 +493,9 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
     return replace_structure(result, replaced.content, withheld=False)
 
 
-async def inspect_rag_context(content: str, *, context_label: str = "") -> FirewallVerdict:
+async def inspect_rag_context(
+    content: str, *, context_label: str = "", notice_kind: str | None = None
+) -> FirewallVerdict:
     """The one inspection point every RAG path calls before context reaches
     the model (#16771) -- both advanced_rag_optimizer's search-based path and
     knowledge.service's chat retrieval path route through this, so there is
@@ -491,4 +503,6 @@ async def inspect_rag_context(content: str, *, context_label: str = "") -> Firew
     copies that can drift. Retrieved context is only read by the model (#23751).
     """
     firewall = get_content_firewall()
-    return await firewall.inspect(content, source=ContentSource.RAG, context_label=context_label, mode=TextMode.READ)
+    return await firewall.inspect(
+        content, source=ContentSource.RAG, context_label=context_label, mode=TextMode.READ, notice_kind=notice_kind
+    )

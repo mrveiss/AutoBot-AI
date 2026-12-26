@@ -81,7 +81,7 @@ async def _clean_rows(rows: list) -> list:
     clean = []
     for row in rows:
         # With the line break it gets in the block: some patterns end in whitespace.
-        verdict = await inspect_rag_context(f"{row}\n", context_label="chat_trajectory")
+        verdict = await inspect_rag_context(f"{row}\n", context_label="chat_trajectory", notice_kind="history")
         if verdict.action == FirewallAction.PASS:
             clean.extend(apply_verdict(verdict, [row]))
         await asyncio.sleep(0)  # the scan never yields: let the step's timeout cancel between rows
@@ -101,7 +101,7 @@ async def _format_trajectory_block(trajectories: list) -> str:
     if not clean:
         return ""
     body = "\n".join(f"{i}. {row}" for i, row in enumerate(clean, start=1))
-    verdict = await inspect_rag_context(body, context_label="chat_trajectory")
+    verdict = await inspect_rag_context(body, context_label="chat_trajectory", notice_kind="history")
     if verdict.blocked or verdict.escalated:
         return ""
     framed = apply_verdict(verdict, body)
