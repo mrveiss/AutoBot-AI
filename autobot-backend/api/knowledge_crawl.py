@@ -36,16 +36,19 @@ API contract::
     }
 """
 
+from contextlib import nullcontext
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.knowledge_web_profile import require_profile_or_501
 from api.schemas_knowledge_web import CrawlRequest, CrawlResponse
-from auth_middleware import get_current_user
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.logging_manager import get_logger
+from knowledge.connectors.claim import new_tally
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.connectors.web_crawler import WebCrawlerConnector
+from knowledge.write_scope import caller_write_scope_for
 from web_fetch import FetchResult, RenderMode
 
 logger = get_logger(__name__)
@@ -90,7 +93,11 @@ def _fetch_results_to_pages(results: List[FetchResult]) -> List[Dict[str, Any]]:
 
 
 @router.post("/crawl", response_model=CrawlResponse, summary="BFS crawl seed URLs and optionally ingest into KB")
-async def crawl_url_endpoint(request: CrawlRequest) -> CrawlResponse:
+async def crawl_url_endpoint(
+    request: CrawlRequest,
+    http_request: Request = None,  # injected by FastAPI
+    current_user: dict = Depends(get_current_user),
+) -> CrawlResponse:
     """BFS-crawl *request.seeds* and return the fetched pages.
 
     Delegates entirely to :class:`knowledge.connectors.web_crawler.WebCrawlerConnector`
@@ -105,20 +112,26 @@ async def crawl_url_endpoint(request: CrawlRequest) -> CrawlResponse:
     round-trip per URL keeps link extraction and content extraction in sync).
     The field is accepted on the wire for forward-compatibility.
     """
+    if request.ingest:  # #18122: storing needs what the add routes need; crawling alone stays open (#16375)
+        await check_admin_permission(http_request)
     RenderMode(request.render)  # validate enum; surfaced in future connector update
     profile = require_profile_or_501(request.profile)
 
     connector = _make_connector(request)
+    tally = new_tally(_CONNECTOR_ID)
     try:
-        results: List[FetchResult] = await connector.crawl(
-            seed_urls=request.seeds,
-            max_depth=request.max_depth,
-            max_pages=request.max_pages,
-            respect_robots=request.respect_robots,
-            ingest=request.ingest,
-            same_origin=request.same_origin,
-            profile=profile,
-        )
+        # #18122: what is stored belongs to the caller, private.
+        with caller_write_scope_for(current_user) if request.ingest else nullcontext():
+            results: List[FetchResult] = await connector.crawl(
+                seed_urls=request.seeds,
+                max_depth=request.max_depth,
+                max_pages=request.max_pages,
+                respect_robots=request.respect_robots,
+                ingest=request.ingest,
+                same_origin=request.same_origin,
+                profile=profile,
+                **({"sync_result": tally} if request.ingest else {}),
+            )
     except Exception as exc:
         logger.error("crawl failed for seeds %s: %s", request.seeds, exc)
         raise HTTPException(
@@ -150,4 +163,5 @@ async def crawl_url_endpoint(request: CrawlRequest) -> CrawlResponse:
         except Exception as exc:
             logger.warning("scrape_template integration failed: %s", exc)
 
-    return CrawlResponse(pages=pages, count=len(pages), indexed=request.ingest)
+    stored = bool(tally.added or tally.duplicates)  # #18122: not merely asked for
+    return CrawlResponse(pages=pages, count=len(pages), indexed=stored)
