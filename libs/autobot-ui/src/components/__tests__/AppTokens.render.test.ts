@@ -112,7 +112,7 @@ describe("a native list of the kit keeps its arrow under an app's form reset", (
   const withSelect = Object.entries(SOURCES).filter(([, source]) => /<select\b/.test(source))
 
   it('finds the components that have one', () => {
-    expect(withSelect.map(([file]) => file.replace('../', ''))).toEqual(
+    expect(withSelect.map(([file]) => file.replace(/^(?:\.\.\/)+/, ''))).toEqual(
       expect.arrayContaining(['LanguageSwitcher.vue', 'SchedulePicker.vue', 'ScheduleTimeField.vue']),
     )
   })
