@@ -9368,7 +9368,8 @@
       "stepRollupEmpty": "No process steps are mapped yet, so there is nothing to total.",
       "stepRollupUnavailable": "The totals could not be loaded.",
       "stepRollupToolNote": "A step counts towards every tool its role carries, so the tool totals do not add up to the role totals.",
-      "perMonth": "per month"
+      "perMonth": "per month",
+      "loadFailed": "Some costs could not be loaded, so the totals below are incomplete"
     },
     "heartbeat": {
       "title": "Heartbeat Monitor",
@@ -9437,7 +9438,7 @@
       "statusChangesRequested": "Changes Requested",
       "searchPlaceholder": "Search...",
       "loading": "Loading...",
-      "noPending": "No pending approvals.",
+      "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
       "showPayload": "Show Payload",
       "hidePayload": "Hide Payload",
@@ -9448,13 +9449,17 @@
       "cancel": "Cancel",
       "confirm": "Confirm",
       "noHistory": "No history found.",
-      "decidedBy": "Decided by: {id}"
+      "decidedBy": "Decided by: {id}",
+      "noPendingHint": "When an agent needs your OK before a gated action, the request shows up here.",
+      "seeActivity": "See recent activity",
+      "noMatch": "No approvals match these filters",
+      "loadFailed": "Could not load the approvals"
     },
     "boards": {
       "title": "Boards",
       "count": "{count} boards",
       "loading": "Loading boards…",
-      "empty": "No boards yet — boards are created per project (Kanban) and per sprint (Sprint).",
+      "empty": "No boards yet",
       "created": "Created {date}",
       "newKanban": "New Kanban Board",
       "createTitle": "Create Kanban Board",
@@ -9463,7 +9468,9 @@
       "loadingProjects": "Loading projects…",
       "noProjects": "No projects yet — create a project first.",
       "creating": "Creating…",
-      "create": "Create Board"
+      "create": "Create Board",
+      "loadFailed": "Could not load the boards",
+      "emptyHint": "Create a board to see a project's work items move from backlog to done."
     },
     "kanban": {
       "title": "Kanban Board",
@@ -9505,7 +9512,9 @@
       "ariaChart": "Project timeline Gantt chart",
       "unscheduled": "unscheduled",
       "scopedTo": "Scoped to {name}",
-      "showAll": "Show whole company"
+      "showAll": "Show whole company",
+      "loadFailed": "Could not load the timeline",
+      "scopeLoadFailed": "The board filter could not be loaded, so it is not applied"
     },
     "backlog": {
       "title": "Backlog",
@@ -9795,11 +9804,12 @@
       "title": "Goal Tree",
       "retry": "Retry",
       "loading": "Loading…",
-      "empty": "No goals found.",
+      "empty": "No goals yet",
       "linkedItemsFor": "Linked items for:",
       "loadingItems": "Loading items…",
       "noLinkedItems": "No linked work items.",
-      "itemCount": "{count} items"
+      "itemCount": "{count} items",
+      "emptyHint": "Start with a vision, then break it into missions, objectives and key results."
     },
     "companyTree": {
       "title": "Company Hierarchy",
@@ -9858,7 +9868,8 @@
     },
     "reviewInbox": {
       "breadcrumbCompanyOs": "Company OS",
-      "breadcrumbMyReviews": "My Reviews"
+      "breadcrumbMyReviews": "My Reviews",
+      "loadFailed": "Could not load the reviews"
     },
     "enums": {
       "workItemType": {

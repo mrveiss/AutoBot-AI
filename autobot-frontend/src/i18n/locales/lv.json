@@ -3841,7 +3841,8 @@
       "stepRollupEmpty": "Procesa soļi vēl nav kartēti, tāpēc nav ko summēt.",
       "stepRollupUnavailable": "Kopsummas neizdevās ielādēt.",
       "stepRollupToolNote": "Solis tiek ieskaitīts katram tā lomas rīkam, tāpēc rīku kopsummas nesakrīt ar lomu kopsummām.",
-      "perMonth": "mēnesī"
+      "perMonth": "mēnesī",
+      "loadFailed": "Daļu izmaksu neizdevās ielādēt, tāpēc zemāk redzamās kopsummas ir nepilnīgas"
     },
     "heartbeat": {
       "skipReasonLabel": "Izlaists:",
@@ -3853,7 +3854,9 @@
     },
     "gantt": {
       "scopedTo": "Ierobežots uz {name}",
-      "showAll": "Rādīt visu uzņēmumu"
+      "showAll": "Rādīt visu uzņēmumu",
+      "loadFailed": "Neizdevās ielādēt laika joslu",
+      "scopeLoadFailed": "Tāfeles filtru neizdevās ielādēt, tāpēc tas nav lietots"
     },
     "backlog": {
       "allProjects": "Visi projekti",
@@ -4303,6 +4306,25 @@
         "convertFailed": "Neizdevās izveidot darbplūsmas.",
         "retryFailed": "Neizdevās atkārtot MI rindu priekšlikumus."
       }
+    },
+    "boards": {
+      "loadFailed": "Neizdevās ielādēt tāfeles",
+      "empty": "Vēl nav nevienas tāfeles",
+      "emptyHint": "Izveidojiet tāfeli, lai redzētu, kā projekta darba vienumi virzās no neizpildīto saraksta līdz pabeigtiem."
+    },
+    "approvals": {
+      "noPending": "Neviens apstiprinājums negaida",
+      "noPendingHint": "Kad aģentam pirms ierobežotas darbības būs vajadzīga jūsu piekrišana, pieprasījums parādīsies šeit.",
+      "seeActivity": "Skatīt nesenās darbības",
+      "noMatch": "Neviens apstiprinājums neatbilst šiem filtriem",
+      "loadFailed": "Neizdevās ielādēt apstiprinājumus"
+    },
+    "goals": {
+      "empty": "Vēl nav neviena mērķa",
+      "emptyHint": "Sāciet ar vīziju un sadaliet to misijās, mērķos un galvenajos rezultātos."
+    },
+    "reviewInbox": {
+      "loadFailed": "Neizdevās ielādēt pārskatīšanas"
     }
   },
   "videoCell": {
