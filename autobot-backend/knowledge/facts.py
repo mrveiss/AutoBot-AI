@@ -25,7 +25,7 @@ from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_content_hash import FactContentHashMixin
-from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin
+from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -1026,7 +1026,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         sanitized_metadata = _sanitize(with_window_metadata(current_metadata, content))  # #20076
         sanitized_metadata["fact_id"] = fact_id
         space = await current_space(self)  # #19379: one model and its store for the re-vectorize
-        await asyncio.to_thread(space.vector_store.delete, fact_id)
+        await delete_fact_vector(space.vector_store, fact_id)
         embedding = await embed_in_windows(_generate_embedding_with_npu_fallback, content, model_name=space.model)
 
         # Issue #12312: The stale vector was already deleted above; if embedding
