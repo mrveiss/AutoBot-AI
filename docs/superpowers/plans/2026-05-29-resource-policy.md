@@ -1,5 +1,7 @@
 # Resource Policy Implementation Plan
 
+> **Historical record:** this plan was not carried out as written, and the playbooks it names do not exist. A deployed host is updated only through the SLM's builtin updater (Maintenance → Updates → Code Sync).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Implement a single Ansible role (`autobot-resource-policy`) that computes percentage-based memory/CPU limits from host facts and enforces them via systemd cgroup slices + drop-ins (bare-metal) and docker-compose.override.yml (Docker), so no AutoBot service can starve others or the OS regardless of host size.

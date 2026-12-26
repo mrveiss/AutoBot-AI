@@ -2381,7 +2381,7 @@
     "online": "Online",
     "optionalRoleWithout": "⚠ Optional role. Without it: {detail}",
     "pending": "Pending",
-    "placeholderAnsiblePlaybook": "deploy-backend.yml",
+    "placeholderAnsiblePlaybook": "playbooks/deploy_role.yml",
     "placeholderDisplayName": "e.g. Redis Server",
     "placeholderHealthCheckPath": "/health",
     "placeholderHealthCheckPort": "8000",
