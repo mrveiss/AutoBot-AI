@@ -154,9 +154,9 @@ done
 ### Migration Path
 
 **If SLM server was manually configured:**
-**No builtin action applies this to the SLM host today.** The Roles page's **Redeploy** for `slm-monitoring` does not reach
-it (#20484), and Code Sync re-renders Prometheus configuration but has no Grafana step. Do not hand-run a playbook against
-the SLM host to get around that; follow #20484.
+Use **Redeploy** for `slm-monitoring` on the SLM's Roles page and choose the SLM host. It runs the `monitoring` role on
+that node, which writes `grafana.ini` from its template (#20484). Code Sync re-renders the Prometheus configuration but has
+no Grafana step. Do not hand-run a playbook against the SLM host.
 
 ```bash
 # Verify settings

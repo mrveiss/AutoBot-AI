@@ -1456,18 +1456,14 @@
         tags: ['backend', 'config']
     tags: ['backend', 'config']
 
-  # #10636 / #12520: autobot-db-credentials.env is the SINGLE role-managed
-  # authority for the autobot_app DB password. The postgresql include above
-  # ALTERs the autobot_app role in Postgres and records that exact value as
-  # AUTOBOT_DB_PASSWORD (reuse-existing so a redeploy never regenerates it —
-  # #12224). Read that authority UNCONDITIONALLY (never the SLM's
-  # db-credentials.env) so backend_postgres_password — and therefore the .env's
-  # AUTOBOT_POSTGRES_PASSWORD, which autobot-backend.service.j2 loads as the ONLY
-  # EnvironmentFile carrying it — is rendered FROM the role-managed credential and
-  # cannot drift from Postgres (#12520). Reading even when the in-memory
-  # db_password fact is present is safe: the role wrote both in the same include,
-  # so they are identical in a full run; on a tag-skip / separate-provisioning
-  # run the file is the only truth.
+  # #10636 / #12520: the credentials file the postgresql include above writes is the
+  # SINGLE authority for the autobot_app DB password: the role ALTERs autobot_app in
+  # Postgres and records that exact value as AUTOBOT_DB_PASSWORD (reuse-existing, so a
+  # redeploy never regenerates it -- #12224). Read it UNCONDITIONALLY, so the .env's
+  # AUTOBOT_POSTGRES_PASSWORD -- the ONLY one autobot-backend.service.j2 loads -- cannot
+  # drift from Postgres (#12520). Reading even when the in-memory db_password fact is
+  # present is safe: the role wrote both in the same include. On a tag-skip /
+  # separate-provisioning run the file is the only truth. Which file: the reader's header.
   - name: "Backend | Read role-managed AUTOBOT_DB_PASSWORD (single authority, #10636, #12520, #21089)"
     ansible.builtin.include_tasks:
       file: ../../../_shared/tasks/read_postgres_app_credentials.yml
@@ -1521,11 +1517,13 @@
 
   # ==========================================================
   # #12520: Regression guard — the backend .env AUTOBOT_POSTGRES_PASSWORD MUST
-  # match the role-managed autobot-db-credentials.env AUTOBOT_DB_PASSWORD.
+  # match the role-managed AUTOBOT_DB_PASSWORD, as the shared reader above found it.
+  # #21336: it used to read the superseded autobot-db-credentials.env itself, which is
+  # renamed on every update, so the check was skipped from then on.
   #
   # The autobot_app DB password has ONE authority: the postgresql role, which
   # ALTERs the autobot_app role in Postgres and records the value as
-  # AUTOBOT_DB_PASSWORD in autobot-db-credentials.env (reuse-existing, #12224).
+  # AUTOBOT_DB_PASSWORD in the credentials file (reuse-existing, #12224).
   # The backend systemd unit loads ONLY its private .env, whose
   # AUTOBOT_POSTGRES_PASSWORD is rendered from backend_postgres_password. If that
   # ever drifts from the role-managed value the backend bakes a wrong password
@@ -1543,36 +1541,18 @@
   # value must NEVER reach Ansible stdout/logs (learned from the #12297 fail_msg
   # leak): the parsed maps' VALUES are the DB password, so they are never emitted.
   # ==========================================================
-  - name: "Backend | #12520: stat role-managed creds file"
-    ansible.builtin.stat:
-      path: "/etc/autobot/autobot-db-credentials.env"
-    register: _backend_dbcreds_stat
-    tags: ['backend', 'config']
-
   - name: "Backend | #12520: verify .env DB password matches role-managed creds"
     when:
+      - not ansible_check_mode  # the .env is not rendered then, but the password is read
       - _backend_env_stat.stat.exists
-      - _backend_dbcreds_stat.stat.exists
+      - (_postgres_app_password_read | default('') | trim) | length > 0
       - (backend_postgres_host | default('127.0.0.1')) in ['127.0.0.1', 'localhost', '::1']
     tags: ['backend', 'config']
     block:
-      - name: "Backend | #12520: slurp role-managed creds file"
-        ansible.builtin.slurp:
-          src: "/etc/autobot/autobot-db-credentials.env"
-        register: _backend_dbcreds_raw
-        no_log: true
-
       - name: "Backend | #12520: slurp rendered backend .env"
         ansible.builtin.slurp:
           src: "{{ backend_code_dir | default(backend_install_dir) }}/.env"
         register: _backend_env_raw
-        no_log: true
-
-      - name: "Backend | #12520: parse role-managed AUTOBOT_DB_PASSWORD (key->value)"
-        ansible.builtin.set_fact:
-          _backend_dbcreds_map: >-
-            {{ dict(_backend_dbcreds_raw.content | b64decode
-                    | regex_findall('(?m)^(AUTOBOT_DB_PASSWORD)=(.*)$')) }}
         no_log: true
 
       - name: "Backend | #12520: parse rendered AUTOBOT_POSTGRES_PASSWORD (key->value)"
@@ -1589,14 +1569,11 @@
       - name: "Backend | #12520: assert .env DB password matches role-managed creds"
         ansible.builtin.assert:
           that:
-            - "'AUTOBOT_DB_PASSWORD' in _backend_dbcreds_map"
             - "'AUTOBOT_POSTGRES_PASSWORD' in _backend_env_map"
-            - (_backend_env_map['AUTOBOT_POSTGRES_PASSWORD'] | trim) == (_backend_dbcreds_map['AUTOBOT_DB_PASSWORD'] | trim)
+            - (_backend_env_map['AUTOBOT_POSTGRES_PASSWORD'] | trim) == (_postgres_app_password_read | trim)
           fail_msg: >-
             backend .env AUTOBOT_POSTGRES_PASSWORD drifted from the role-managed
-            autobot-db-credentials.env AUTOBOT_DB_PASSWORD
-            (role_pw_present={{ 'AUTOBOT_DB_PASSWORD' in _backend_dbcreds_map }},
-             env_pw_present={{ 'AUTOBOT_POSTGRES_PASSWORD' in _backend_env_map }}).
+            AUTOBOT_DB_PASSWORD (env_pw_present={{ 'AUTOBOT_POSTGRES_PASSWORD' in _backend_env_map }}).
             Re-run the backend postgresql include so both derive from the single
             role-managed authority (#12520).
           success_msg: "backend .env AUTOBOT_POSTGRES_PASSWORD matches role-managed creds (#12520)."

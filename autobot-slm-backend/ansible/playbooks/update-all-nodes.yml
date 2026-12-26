@@ -1267,38 +1267,15 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # Full user management requires the autobot_app DB password (#10636).
-    #
-    # GH#12883: this used to read ONLY /etc/autobot/autobot-db-credentials.env.
-    # On a live host that file was a month stale and held a value PostgreSQL
-    # rejects — that is what tried to overwrite a working credential and would
-    # have taken the database out on the next backend restart.
-    #
-    # /etc/autobot/db-credentials.env is the canonical store: PLAY 1 already
-    # slurps it for the SLM migrations above, and its value is the one that
-    # actually authenticates. Prefer it; keep the legacy file as a fallback for
-    # hosts provisioned before it existed.
-    #
-    # `tail -n 1` is load-bearing, not defensive. db-credentials.env is appended
-    # to rather than rewritten, so this key can appear more than once with the
-    # CURRENT value LAST. That matches `set -a; . file` semantics (last
-    # assignment wins); a `head -1` would read the stale first copy and
-    # reintroduce the exact outage this fixes.
+    # Full user management requires the autobot_app DB password (#10636). Which file holds it, and
+    # which of two assignments counts, is the shared reader's business (#12883, #21336): a copy of
+    # it here is how this play and the roles came to read different files.
     - name: "[PLAY 2] Backend | Read autobot_app DB password (#10636, #12883)"
-      ansible.builtin.shell:
-        cmd: |
-          k=AUTOBOT_DB_PASSWORD
-          v=$(grep -oP "^${k}=\K.*" /etc/autobot/db-credentials.env 2>/dev/null | tail -n 1)
-          if [ -z "$v" ]; then
-            v=$(grep -oP "^${k}=\K.*" /etc/autobot/autobot-db-credentials.env 2>/dev/null | tail -n 1)
-          fi
-          printf '%s' "$v"
-      register: existing_autobot_db_password
-      become: true
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/read_postgres_app_credentials.yml
+        apply:
+          tags: [backend, env]
       when: "'backend' in group_names"
-      failed_when: false
-      changed_when: false
-      no_log: true
       tags: [backend, env]
 
     # Initial platform-admin password — backend seeds the default admin into
@@ -1343,11 +1320,11 @@
     - name: "[PLAY 2] Backend | Refuse to overwrite a working DB password (#12883)"
       vars:
         _current: "{{ current_env_db_password.stdout | default('') | trim }}"
-        _incoming: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        _incoming: "{{ _postgres_app_password_read | default('') }}"
       ansible.builtin.fail:
         msg: >-
-          Refusing to rewrite .env: the DB password in
-          /etc/autobot/autobot-db-credentials.env differs from the one currently
+          Refusing to rewrite .env: the DB password in the node's
+          database credentials file differs from the one currently
           authenticating in {{ autobot.base_dir }}/autobot-backend/.env. Writing it would
           break PostgreSQL auth on the next backend restart (#12883). Reconcile
           the two credential stores, then re-run. The working value is the one in
@@ -1384,7 +1361,7 @@
         backend_jwt_secret: "{{ (existing_slm_secret_key.stdout | default('') | trim) if (existing_slm_secret_key.stdout | default('') | trim) | length > 0 else (existing_secret_key.stdout | default('') | trim) }}"
         # #10636: full-user-management DB password, read from /etc/autobot above. The internal
         # service API key is the fact resolved above (#20750), not passed here.
-        backend_postgres_password: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        backend_postgres_password: "{{ _postgres_app_password_read | default('') }}"
         # #10636: seed the default platform admin on first boot (full user mgmt).
         autobot_admin_password: "{{ _admin_seed_password_read | default('') }}"
       tags: [backend, env]

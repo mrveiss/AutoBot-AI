@@ -85,14 +85,31 @@
       | rejectattr('rc', 'equalto', 1) | list | length > 0
   tags: ['ai', 'config']
 
+# #21336: where the SLM's secrets file exists it is the key's only source, as for the backend
+# (#19051): a file without a key means the vault is in use and this process could not open it.
+# A run without that file is a deployment without a key, and goes on.
+- name: "AI Stack | Fail when the SLM secrets file yields no root key (#21336)"
+  ansible.builtin.fail:
+    msg: >-
+      AUTOBOT_SECRETS_ROOT_KEY is empty in the SLM's slm-secrets.env, so the AI Stack could
+      not open the System vault. Nothing was changed in its env files. Run the builtin update,
+      whose PLAY 1 back-fills the key (slm_manager secrets_root_key.yml), then re-run this deploy.
+  when:
+    - _slm_root_key_file_exists | default(false)
+    - (autobot_secrets_root_key | default('') | trim) | length == 0
+  tags: ['ai', 'config']
+
 # #21089: the process opens the user database too (the System vault, provider keys), so it
 # needs the same AUTOBOT_POSTGRES_* the backend renders. The password is read by the one
-# reader the backend uses, never copied; `apply` carries the tags into it.
+# reader the backend uses, never copied; `apply` carries the tags into it. When the AI Stack
+# has a node of its own, the credentials file is on the backend's node (#21336).
 - name: "AI Stack | Read the role-managed Postgres app password (#21089)"
   ansible.builtin.include_tasks:
     file: ../../../_shared/tasks/read_postgres_app_credentials.yml
     apply:
       tags: ['ai', 'config']
+  vars:
+    postgres_credentials_node: "{{ ai_backend_node if ai_stack_assigned | bool else '' }}"
   tags: ['ai', 'config']
 
 - name: "AI Stack | Adopt the role-managed Postgres app password when none is set (#21089)"
@@ -129,6 +146,33 @@
     - (backend_postgres_password | default('') | trim) | length == 0
     - _ai_env_postgres_password_present.results | default([]) | selectattr('rc', 'defined')
       | rejectattr('rc', 'equalto', 1) | list | length > 0
+  tags: ['ai', 'config']
+
+# #21336: the check above protects a password an env file has. Without one there was nothing to
+# protect, so the render went on, the run was green, and the AI Stack could not log in.
+- name: "AI Stack | Fail when the user database's password was not found (#21336)"
+  ansible.builtin.fail:
+    msg: >-
+      No password for the user database was found, on this node or on the backend's
+      ({{ ai_backend_node | default('no backend in the inventory', true) }}), so the AI Stack could not log in
+      and every provider key from the vault would be refused. Its env files were not changed.
+      Deploy the backend first, which creates the database and its credentials file. If this run is for
+      selected nodes only, include the backend's node, or set backend_postgres_password. For a database
+      that needs no password, set ai_postgres_password_required to false.
+  when:
+    - ai_postgres_password_required | bool
+    - (backend_postgres_password | default('') | trim) | length == 0
+  tags: ['ai', 'config']
+
+- name: "AI Stack | Fail when the user database's node has no address to dial (#21336)"
+  ansible.builtin.fail:
+    msg: >-
+      The user database's password was read on {{ _postgres_app_password_node }}, but the inventory has no
+      address at which this node can reach that one. The AI Stack's env files were not changed. Set
+      network_address for {{ _postgres_app_password_node }}, or set backend_postgres_host.
+  when:
+    - backend_postgres_host is not defined
+    - ai_postgres_host | trim | length == 0
   tags: ['ai', 'config']
 
 # #20724: the updater renders these files on every update now, not only at install.
