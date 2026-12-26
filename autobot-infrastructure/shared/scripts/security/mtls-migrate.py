@@ -744,6 +744,8 @@ class MTLSMigration:
                     f"sudo sed -i '/# TLS Configuration/,/tls-auth-clients/d' {REDIS_STACK_CONFIG_PATH}",
                     check=True,
                 )
+                # Without TLS the plain port is the only way in, so it must not stay off.
+                await conn.run(f"sudo sed -i 's/^port 0$/port {_PLAIN_PORT}/' {REDIS_STACK_CONFIG_PATH}", check=True)
                 logger.info("TLS configuration removed from Redis")
 
                 # Restart Redis

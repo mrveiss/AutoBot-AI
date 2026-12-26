@@ -16,6 +16,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -24,6 +25,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import repo_root_bootstrap  # noqa: E402,F401
 
+from autobot_shared.slm_credential_actions import is_loopback_host  # noqa: E402
 from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -154,11 +156,22 @@ def _run_seqcli_password_reset(seq_container: str, new_password: str) -> bool:
     return False
 
 
+def _can_reset_password(seq_url: str) -> bool:
+    """Whether ``seq_url`` is on this machine: the reset runs in a local container and reaches no other Seq."""
+    if is_loopback_host(urlsplit(seq_url).hostname or ""):
+        return True
+    logger.error("The password of %s cannot be reset from here: run the reset on the machine Seq runs on,", seq_url)
+    logger.error("   with --reset-password and a loopback address as --seq-url")
+    return False
+
+
 def reset_seq_admin_password(seq_url=None, new_password=None):
     """Reset Seq admin password using Docker container access (#1792)."""
     import subprocess
 
     seq_url = seq_url or log_viewer_url()
+    if not _can_reset_password(seq_url):
+        return False
     logger.info("Attempting to reset Seq admin password...")
 
     try:
@@ -300,7 +313,9 @@ def main(seq_url=None, username=None):
         logger.error("Authentication failed!")
         logger.info("This often happens after Docker container restart.")
 
-        reset_choice = input("\nWould you like to reset the Seq admin password? (y/N): ").strip().lower()
+        reset_choice = ""
+        if _can_reset_password(seq_url):
+            reset_choice = input("\nWould you like to reset the Seq admin password? (y/N): ").strip().lower()
 
         if reset_choice in ["y", "yes"]:
             if reset_seq_admin_password(seq_url):

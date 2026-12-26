@@ -20,7 +20,6 @@ _FILES = {
     "autobot-backend/utils/hardware_metrics.py": "port.redis",
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": "NetworkConstants.REDIS_PORT",
     f"{_INFRA}/autobot-slm-backend/scripts/bootstrap-slm.sh": "REDIS_PORT=${AUTOBOT_REDIS_PORT}",
-    f"{_INFRA}/shared/config/prometheus/alertmanager_rules.yml": "${AUTOBOT_REDIS_PORT}",
     f"{_INFRA}/shared/config/ufw-defaults.sh": 'ufw allow "${AUTOBOT_REDIS_PORT}/tcp"',
     f"{_INFRA}/shared/scripts/utilities/npu_worker.py": "config.port.redis",
     f"{_TRACKER}/connection.cjs": "AUTOBOT_REDIS_PORT",
@@ -51,6 +50,14 @@ def test_the_file_reads_the_port_and_does_not_state_it(rel: str, setting: str) -
 @pytest.mark.parametrize("rel", [rel for rel in _FILES if rel.startswith(_TRACKER)])
 def test_a_tracker_script_states_no_address(rel: str) -> None:
     assert not _ADDRESS.search(_text(rel))
+
+
+def test_the_alert_rules_state_no_port_and_no_unresolved_variable() -> None:
+    """The monitoring role copies the file as it is, and Prometheus expands no environment variable."""
+    text = _text(f"{_INFRA}/shared/config/prometheus/alertmanager_rules.yml")
+    assert "alert: RedisServerDown" in text
+    assert not _PORT.search(text)
+    assert "${" not in text
 
 
 def test_the_firewall_opens_the_same_ports_when_nothing_is_configured() -> None:

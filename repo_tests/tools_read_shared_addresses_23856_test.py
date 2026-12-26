@@ -9,9 +9,11 @@ Each stated its own, so on an install with another host or port it talked to the
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -132,3 +134,106 @@ def test_the_full_seq_setup_passes_its_options_on(monkeypatch: pytest.MonkeyPatc
     calls.clear()
     module.main()
     assert calls[0] == ("http://viewer.invalid", None)
+
+
+@pytest.mark.parametrize(
+    ("listen", "target", "loops"),
+    [
+        (("127.0.0.3", 7001), ("127.0.0.3", 7001), True),
+        (("0.0.0.0", 7001), ("127.0.0.1", 7001), True),  # noqa: S104 - compared, never bound
+        (("127.0.0.3", 7001), ("127.0.0.1", 7001), False),
+        (("127.0.0.3", 7001), ("127.0.0.3", 7002), False),
+        (("0.0.0.0", 7001), ("192.0.2.1", 7001), False),  # noqa: S104 - a documentation address, never this machine's
+    ],
+)
+def test_the_forwarder_refuses_its_own_listener_as_target(monkeypatch, listen, target, loops: bool) -> None:
+    module = _forwarder(monkeypatch, "http://backend.invalid:9001")
+    assert module.reaches_itself(*listen, *target) is loops
+    if loops:
+        with pytest.raises(SystemExit, match="to itself"):
+            module.start_forwarder(*listen, *target)
+
+
+def test_a_failed_login_to_a_remote_seq_offers_no_local_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reset runs in a container on this machine, so it would change another Seq than the one named."""
+    module = load_module_from_path("seq_auth_setup_23856", _SCRIPTS / _SEQ_TOOLS[0], register=False)
+    asked, searched = [], []
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt) or "n")
+    monkeypatch.setattr(module, "_find_seq_container", lambda: searched.append(1) or "")
+    monkeypatch.setattr(module, "create_seq_api_key", lambda *_args: None)
+    monkeypatch.setattr(module, "setup_basic_seq_queries", lambda *_args: None)
+    monkeypatch.setattr(module, "verify_seq_logs", lambda *_args: False)
+    module.main("http://viewer.invalid:1234")
+    assert module.reset_seq_admin_password("http://viewer.invalid:1234") is False
+    assert (asked, searched) == ([], [])
+    module.main("http://localhost:1234")
+    assert len(asked) == 1
+    assert module.reset_seq_admin_password("http://localhost:1234") is False
+    assert searched == [1], "a Seq on this machine is still looked for"
+
+
+@pytest.mark.parametrize(
+    ("slm_url", "expected"),
+    [
+        ("", "https://slm.invalid/grafana"),
+        ("https://edge.invalid:9443", "https://edge.invalid:9443/grafana"),
+        ("https://edge.invalid:9443/slm/", "https://edge.invalid:9443/grafana"),
+    ],
+)
+def test_the_grafana_links_name_the_slms_web_server(slm_url: str, expected: str) -> None:
+    module = load_module_from_path("grafana_23856", _SCRIPTS / "test_grafana_integration.py", register=False)
+    config = SimpleNamespace(misc=SimpleNamespace(slm_url=slm_url), vm=SimpleNamespace(slm="slm.invalid"))
+    assert module.grafana_url(config) == expected
+
+
+def test_the_seq_wrapper_does_not_load_the_env_file_over_the_environment() -> None:
+    """``ssot-config.sh`` lets ``.env`` win; the forwarder itself lets the environment win."""
+    lines = (_SCRIPTS / "utilities/start-seq-forwarder.sh").read_text(encoding="utf-8").splitlines()
+    assert not [line for line in lines if line.lstrip().startswith(("source ", ". "))]
+
+
+def test_the_frontend_analysis_checks_certificates_and_trusts_the_deployments_ca(monkeypatch, tmp_path: Path) -> None:
+    path = _SCRIPTS / "debug/frontend_analysis_lib.py"
+    assert "ignore_https_errors" not in path.read_text(encoding="utf-8")
+    pytest.importorskip("playwright.sync_api")
+    module = load_module_from_path("frontend_analysis_lib_23856", path, register=True)
+    ca, home, runs = tmp_path / "ca.pem", tmp_path / "home", []
+    ca.touch()
+    monkeypatch.setattr(module.subprocess, "run", lambda argv, **_kw: runs.append(argv))
+    monkeypatch.setattr(module.shutil, "which", lambda name: f"/bin/{name}")
+    before = module.os.environ.get("HOME")
+    assert module.browser_environment(str(home), None).get("HOME") == before and not runs
+    assert module.browser_environment(str(home), ca)["HOME"] == str(home)
+    database = f"sql:{home / '.pki' / 'nssdb'}"
+    assert [argv[:4] for argv in runs] == [["/bin/certutil", "-d", database, flag] for flag in ("-N", "-A")]
+    assert runs[1][-3:] == ["C,,", "-i", str(ca)]
+    monkeypatch.setattr(module.shutil, "which", lambda _name: None)
+    assert module.browser_environment(str(home), ca).get("HOME") == before
+
+
+def _monitor(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.syspath_prepend(str(_SCRIPTS))
+    module = load_module_from_path("monitoring_system_23856", _SCRIPTS / "monitoring_system.py", register=False)
+    return module, module.SystemMonitor.__new__(module.SystemMonitor)
+
+
+@pytest.mark.parametrize(("error", "status"), [("ClientConnectorSSLError", "error"), ("ClientConnectorError", "down")])
+def test_a_refused_certificate_is_not_a_service_that_is_down(monkeypatch, error: str, status: str) -> None:
+    module, monitor = _monitor(monkeypatch)
+    failure = getattr(module.aiohttp, error)(MagicMock(), OSError("refused"))
+    monkeypatch.setattr(module, "_tls_for", MagicMock(side_effect=failure))
+    metrics: dict = {}
+    asyncio.run(monitor._check_http_service_health("https://frontend.invalid", "frontend", metrics))
+    assert metrics["status"] == status
+
+
+def test_the_monitor_asks_redis_itself_not_a_local_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a listener on this machine a healthy Redis on another one was reported as down."""
+    module, monitor = _monitor(monkeypatch)
+    stored: list = []
+    monkeypatch.setattr(module.psutil, "net_connections", lambda **_kw: [])
+    monkeypatch.setattr(module, "get_async_redis_client", AsyncMock(return_value=AsyncMock()))
+    monitor._get_process_metrics = lambda _name: {}
+    monitor._store_application_metrics = lambda name, metrics: stored.append((name, metrics["status"]))
+    asyncio.run(monitor._collect_service_metrics({"name": "redis", "url": None}))
+    assert stored == [("redis", "healthy")]

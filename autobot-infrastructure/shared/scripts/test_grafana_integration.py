@@ -13,6 +13,16 @@ the compatibility API layer is functional.
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def grafana_url(config) -> str:
+    """Grafana's address: the monitoring role serves it under this path of the SLM's web server.
+
+    ``SLM_URL`` names that server, port included, when it is not on the usual HTTPS port.
+    """
+    edge = urlsplit(config.misc.slm_url or f"https://{config.vm.slm}")
+    return f"{edge.scheme}://{edge.netloc}/grafana"
 
 
 def main() -> int:
@@ -30,8 +40,7 @@ def main() -> int:
 
     from autobot_shared.ssot_config import config
 
-    # The monitoring role serves Grafana under this path of the SLM's web server.
-    grafana = f"https://{config.vm.slm}/grafana"
+    grafana = grafana_url(config)
     print("=" * 70)
     print("Testing Phase 4 Grafana Integration (Issue #347)")
     print("=" * 70)

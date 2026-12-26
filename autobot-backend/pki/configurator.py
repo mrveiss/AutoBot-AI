@@ -61,15 +61,26 @@ def _build_redis_tls_config(
         Redis TLS configuration string
     """
     plain_port = 0 if disable_plain_port else ssot_config.port.redis
+    # The plain port stands above the block's first line, so removing the block (mtls-migrate's rollback) keeps it.
     return f"""
+port {plain_port}
 # TLS Configuration (AutoBot PKI)
 tls-port {ssot_config.tls.redis_tls_port}
-port {plain_port}
 tls-cert-file {remote_cert_dir}/server-cert.pem
 tls-key-file {remote_cert_dir}/server-key.pem
 tls-ca-cert-file {remote_cert_dir}/ca-cert.pem
 tls-auth-clients {auth_clients}
 """
+
+
+def _append_replacing_port(snippet: str, config_path: str) -> str:
+    """Shell command that adds ``snippet`` to the config and drops the port lines it had.
+
+    One edit, so the file never lacks a port line; an empty file, where ``sed`` adds nothing, fails. A second
+    port line would stop mtls-migrate's cutover (#23851).
+    """
+    edit = f"sed -i -E -e '$r {snippet}' -e '/^[[:space:]]*port[[:space:]]/Id' {config_path}"
+    return f"sudo test -s {config_path} && sudo {edit}"
 
 
 async def _write_tls_config_to_redis(conn, tls_config: str) -> None:
@@ -93,10 +104,7 @@ async def _write_tls_config_to_redis(conn, tls_config: str) -> None:
     # other spelling. The comment cited a ruling that says the opposite, so the
     # TLS block was appended to a path whose directory does not exist and the
     # append silently reached nothing.
-    await conn.run(
-        f"sudo cat {temp_config} | sudo tee -a {REDIS_STACK_CONFIG_PATH} > /dev/null",
-        check=True,
-    )
+    await conn.run(_append_replacing_port(temp_config, REDIS_STACK_CONFIG_PATH), check=True)
     await conn.run(f"rm {temp_config}")
 
 

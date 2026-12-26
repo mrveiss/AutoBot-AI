@@ -5,12 +5,6 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
-# Loads the installation's .env, so the forwarder sees AUTOBOT_LOG_VIEWER_URL (#23856).
-# shellcheck source=/dev/null
-source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
-    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
-    return 1 2>/dev/null || exit 1
-}
 
 echo "🚀 Starting Seq Log Forwarder..."
 
@@ -38,7 +32,8 @@ echo "✅ Starting log forwarder..."
 echo "   Forwarder: ${FORWARDER}"
 echo ""
 
-# The forwarder names Seq's address, and stops when nothing answers there.
+# The forwarder takes Seq's address from AUTOBOT_LOG_VIEWER_URL, first the environment's and then .env's (#23856).
+# It names the address, and stops when nothing answers there.
 if ! python3 "${FORWARDER}" --tail-and-forward; then
     echo "❌ Error: the log forwarder stopped, see the message above" >&2
     echo "   If Seq is not running, start it with: docker-compose up -d seq" >&2

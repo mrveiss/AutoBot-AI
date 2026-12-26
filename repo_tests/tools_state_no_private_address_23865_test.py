@@ -102,7 +102,7 @@ def test_the_deployment_check_uses_the_configured_addresses(monkeypatch: pytest.
 @pytest.mark.parametrize("tls", [False, True])
 def test_an_exported_redis_endpoint_is_read_back_unchanged(monkeypatch: pytest.MonkeyPatch, tls: bool) -> None:
     exported = RedisEndpoint(host="redis.invalid", port=7001, tls=tls)
-    monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", "false")
+    monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", str(not tls).lower())  # the reader starts from the opposite
     for name, value in exported.env_settings().items():
         monkeypatch.setenv(name, value)
     read = resolve_redis_endpoint()

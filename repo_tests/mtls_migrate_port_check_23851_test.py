@@ -11,6 +11,7 @@ as disabled.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,11 +43,40 @@ def mod():
         ("port {plain}\ntls-port 7000\n", True),
     ],
 )
-def test_only_a_port_line_the_sed_can_edit_passes(mod, tmp_path: Path, config: str, passes: bool) -> None:
+def test_only_a_port_line_the_sed_can_edit_passes(
+    mod, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str, passes: bool
+) -> None:
+    monkeypatch.setattr(mod, "_PLAIN_PORT", 6390)  # never one of the other ports above, whatever is configured
     path = tmp_path / "redis.conf"
     path.write_text(config.replace("{plain}", str(mod._PLAIN_PORT)), encoding="utf-8")
     command = mod._plain_port_check(str(path)).replace("sudo ", "")
     assert (subprocess.run(["sh", "-c", command], timeout=10).returncode == 0) is passes  # noqa: S603, S607
+
+
+@pytest.mark.parametrize("before", ["bind *\nport 7000\nsave 60 1\n", "bind *\n  Port 7000", "bind *\n"])
+def test_dual_auth_leaves_a_config_the_cutover_accepts(mod, tmp_path: Path, before: str) -> None:
+    """It added its port line below the old one, and the cutover then refused the file."""
+    producer = importlib.import_module("pki.configurator")
+    path, snippet = tmp_path / "redis.conf", tmp_path / "tls.conf"
+    path.write_text(before, encoding="utf-8")
+    snippet.write_text(producer._build_redis_tls_config("/certs"), encoding="utf-8")
+    for command in (producer._append_replacing_port(str(snippet), str(path)), mod._plain_port_check(str(path))):
+        subprocess.run(["sh", "-c", command.replace("sudo ", "")], timeout=10, check=True)  # noqa: S603, S607
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "bind *"
+    assert [line for line in lines if line.lower().split()[:1] == ["port"]] == [f"port {mod._PLAIN_PORT}"]
+    assert lines.index(f"port {mod._PLAIN_PORT}") < lines.index("# TLS Configuration (AutoBot PKI)")
+    assert ("save 60 1" in lines) is ("save 60 1" in before)
+
+
+def test_the_tls_block_is_not_reported_as_added_to_an_empty_config(tmp_path: Path) -> None:
+    pytest.importorskip("asyncssh")
+    path, snippet = tmp_path / "redis.conf", tmp_path / "tls.conf"
+    path.touch()
+    snippet.write_text("tls-port 1\n", encoding="utf-8")
+    command = importlib.import_module("pki.configurator")._append_replacing_port(str(snippet), str(path))
+    result = subprocess.run(["sh", "-c", command.replace("sudo ", "")], timeout=10)  # noqa: S603, S607
+    assert result.returncode != 0
 
 
 def test_a_failed_check_changes_nothing_and_rolls_nothing_back(mod) -> None:
