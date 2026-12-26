@@ -12,7 +12,7 @@ import pytest
 from models.approval import ApprovalComment
 from services import transcriber_owed_records as owed
 from services import transcriber_store_relocation_action as action
-from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_async_session import FakeAsyncSession, FakeResult
 from transcriber import store_relocation_proposal as proposal
 
 _BODY = "Transcriber store relocation did NOT run: StoreRelocationRefused"
@@ -76,7 +76,7 @@ def world(tmp_path, monkeypatch):
 
     monkeypatch.setattr(action, "audit_log", audit)
     monkeypatch.setattr(action, "get_audit_logger", AsyncMock(return_value=types.SimpleNamespace(query=query)))
-    monkeypatch.setattr(proposal, "_approval_of", approval_of)
+    monkeypatch.setattr(proposal, "load_approval", approval_of)
     monkeypatch.setattr(action, "_record_later", state.later.append)
     monkeypatch.setattr(
         "user_management.database.get_async_session_factory", lambda: lambda: _Scope(database.session())
@@ -148,3 +148,33 @@ def test_a_record_another_holder_writes_is_left_to_it(world):
         owed.forget_owed_record(record)
     with owed.claimed_owed_record(record) as after:
         assert after == owed.GONE
+
+
+@pytest.mark.asyncio
+async def test_a_record_with_an_unusable_approval_id_gets_its_audit_row(monkeypatch, world):
+    record = owed.OwedRecord(owed.new_run_id(), "not-an-id", True, "Copied the store again")
+    owed.save_owed_record(record)
+    world.audit_up = True
+    monkeypatch.setattr(action, "_RETRY_FIRST_SECONDS", 0)
+
+    await asyncio.wait_for(action._record_until_stored(record), 5)
+
+    assert [row.details["outcome"] for row in world.rows] == ["Copied the store again"]
+    assert owed.owed_records() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("body", "rebuilt"), [("Copied the store again", True), ("Staged 3 files", False)])
+async def test_only_the_record_of_the_staging_itself_stops_its_rebuilding(monkeypatch, world, body, rebuilt):
+    owed.save_owed_record(owed.OwedRecord(owed.new_run_id(), str(world.approval.id), True, body))
+    world.audit_up = True
+    record = AsyncMock()
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
+    monkeypatch.setattr(proposal, "staged_approval_id", lambda _new: str(world.approval.id))
+    monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=False))
+    monkeypatch.setattr(proposal, "record_run_or_retry", record)
+    monkeypatch.setattr(FakeAsyncSession, "execute", AsyncMock(return_value=FakeResult([])))
+
+    await proposal.recover_run_record()
+
+    assert record.await_count == int(rebuilt)

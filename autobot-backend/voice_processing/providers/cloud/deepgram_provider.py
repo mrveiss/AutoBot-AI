@@ -12,10 +12,9 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 
 from typing import List, Optional
 
-from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
 
@@ -46,7 +45,7 @@ class DeepgramProvider(CloudSpeechProvider):
 
         async with get_http_client().tracked_request(
             "POST",
-            env("AUTOBOT_DEEPGRAM_LISTEN_URL"),
+            service_address("AUTOBOT_DEEPGRAM_LISTEN_URL"),
             params=params,
             headers=headers,
             data=audio_bytes,

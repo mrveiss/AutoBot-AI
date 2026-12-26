@@ -39,3 +39,32 @@ async def test_a_cancelled_insert_keeps_the_file_unless_surely_unnamed(tmp_path,
     assert dest.exists() is kept and not part.exists()
     named.assert_awaited_once_with(str(dest))
     start.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_waits_until_a_cancelled_upload_is_queued(tmp_path):
+    chunks, inserting, go_on = [b"", b"audio"], asyncio.Event(), asyncio.Event()
+
+    async def read(_size):
+        return chunks.pop()
+
+    async def insert(_path):
+        inserting.set()
+        await go_on.wait()
+        return 7
+
+    start = AsyncMock()
+    upload = asyncio.ensure_future(
+        upload_store.store_upload(
+            read, tmp_path / "a.wav", insert, start, named=AsyncMock(), max_bytes=100, chunk_bytes=10
+        )
+    )
+    await asyncio.wait_for(inserting.wait(), 5)
+    upload.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await upload
+    start.assert_not_awaited()
+
+    go_on.set()
+    await asyncio.wait_for(upload_store.finish_uploads(), 5)
+    start.assert_awaited_once_with(7)

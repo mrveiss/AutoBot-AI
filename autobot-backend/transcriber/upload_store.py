@@ -27,6 +27,11 @@ logger = get_logger(__name__)
 _keeping_tasks: set[asyncio.Task] = set()
 
 
+async def finish_uploads() -> None:
+    """Wait for the uploads whose bytes are all in; called at shutdown, before the database they write to closes."""
+    await asyncio.gather(*_keeping_tasks, return_exceptions=True)
+
+
 async def _may_be_named(named: Callable[[str], Awaitable[bool]], path: str) -> bool:
     """Whether a row names *path*; True when that cannot be told, and the leftover listing finds it later."""
     try:

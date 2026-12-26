@@ -200,8 +200,13 @@ async def record_on_approval(approval: "Approval | None", session: "AsyncSession
     return True
 
 
-async def _load_approval(session: "AsyncSession", approval_id: str | None):
-    return await session.get(Approval, uuid.UUID(approval_id)) if approval_id else None
+async def load_approval(session: "AsyncSession", approval_id: str | None) -> "Approval | None":
+    """The approval a record names; None when it names none, or not by a valid id, never a guess."""
+    try:
+        ident = uuid.UUID(approval_id or "")
+    except ValueError:
+        return None
+    return await session.get(Approval, ident)
 
 
 async def _record_until_stored(record: OwedRecord) -> None:
@@ -213,7 +218,7 @@ async def _record_until_stored(record: OwedRecord) -> None:
         await asyncio.sleep(pause)
         try:
             async with get_async_session_factory()() as session:
-                if await record_on_approval(await _load_approval(session, record.approval_id), session, record):
+                if await record_on_approval(await load_approval(session, record.approval_id), session, record):
                     return
         except Exception:
             logger.exception("The relocation record of approval %s is still incomplete", record.approval_id)
@@ -290,6 +295,7 @@ __all__ = [
     "audit_holds",
     "complete_or_retry",
     "execute_transcriber_store_relocate",
+    "load_approval",
     "pending_relocation",
     "record_on_approval",
     "record_run_or_retry",

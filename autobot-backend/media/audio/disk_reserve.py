@@ -10,7 +10,10 @@ is still free.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import shutil
+from typing import Iterator
 
 from autobot_shared.env_registry import env
 
@@ -37,6 +40,17 @@ class DecodingStalledError(MediaLimitError):
 
     def __init__(self) -> None:
         super().__init__(self.user_message)
+
+
+@contextlib.contextmanager
+def full_disk_is_a_reserve_error() -> Iterator[None]:
+    """A disk that fills up inside the block raises :class:`DiskReserveError`; any other error stays as it is."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno != errno.ENOSPC:
+            raise
+        raise DiskReserveError(DiskReserveError.user_message) from exc
 
 
 def require_disk_reserve(directory: str, upcoming_bytes: int = 0) -> None:

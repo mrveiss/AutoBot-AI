@@ -14,7 +14,6 @@ Importing the module registers the handler, so it is in place before any approva
 from __future__ import annotations
 
 import asyncio
-import uuid
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select
@@ -29,6 +28,7 @@ from services.transcriber_store_relocation_action import (
     KIND_SPLIT,
     audit_holds,
     complete_or_retry,
+    load_approval,
     pending_relocation,
     record_on_approval,
     record_run_or_retry,
@@ -94,17 +94,6 @@ _EMPTIED_TEXT = (
 )
 
 
-async def _approval_of(db, approval_id: str | None):
-    """The request a staged copy names; None when it names none, never a guess among the approved ones."""
-    from models.approval import Approval
-
-    try:
-        ident = uuid.UUID(approval_id or "")
-    except ValueError:
-        return None
-    return await db.get(Approval, ident)
-
-
 #: The record of a startup copy that is not stored yet, so that another try is the same run.
 _recopy_records: dict[tuple[str | None, bool, str], OwedRecord] = {}
 
@@ -123,7 +112,7 @@ async def record_recopy(*, ok: bool, body: str, approval_id: str | None = None) 
         record = _recopy_records[key] = OwedRecord(new_run_id(), approval_id, ok, body)
         await asyncio.to_thread(save_owed_record, record)  # a restart must not lose a failed copy
     async with get_async_session_factory()() as db:
-        approval = await _approval_of(db, approval_id)
+        approval = await load_approval(db, approval_id)
         if approval is None:
             logger.error("No relocation request is named to record the startup copy on: %s", body)
         recorded = await record_on_approval(approval, db, record)
@@ -149,15 +138,16 @@ async def _success_audited(approval_id) -> bool:
 
 
 async def _complete_owed_records() -> set[str]:
-    """Complete what a restart left owing; the approvals that still had something to complete."""
+    """Complete what a restart left owing; the approvals whose successful staging was among it."""
     from user_management.database import get_async_session_factory
 
     owing = set()
     for record in await asyncio.to_thread(owed_records):
-        owing.add(str(record.approval_id))
+        if record.ok and record.body.startswith(_STAGED_WORD):  # a startup copy's record says nothing of the staging
+            owing.add(str(record.approval_id))
         try:
             async with get_async_session_factory()() as db:
-                await complete_or_retry(await _approval_of(db, record.approval_id), db, record)
+                await complete_or_retry(await load_approval(db, record.approval_id), db, record)
         except Exception as exc:  # it stays on disk for the next start, and the others are still tried
             logger.warning("A kept relocation record was not completed: %s", type(exc).__name__)
     return owing
@@ -178,7 +168,7 @@ async def recover_run_record() -> None:
     if not (is_staged(new) or (new / STAGED_MARKER).is_file()):
         return
     async with get_async_session_factory()() as db:
-        approval = await _approval_of(db, staged_approval_id(new))
+        approval = await load_approval(db, staged_approval_id(new))
         if approval is None:
             log = logger.warning if is_staged(new) else logger.debug  # in place: nothing left to do about it
             log("The staged transcriber store names no request; no record is written for it")

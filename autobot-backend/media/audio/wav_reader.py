@@ -21,6 +21,8 @@ _RF64 = b"RF64"
 _PCM, _EXTENSIBLE = 1, 0xFFFE
 #: What a 32-bit size field holds when the real size is in ``ds64``.
 _IN_DS64 = 0xFFFFFFFF
+#: How much of a chunk is read; the rest of it, and every other chunk, is skipped unread.
+_READ_BYTES = {b"ds64": 24, b"fmt ": 26}
 
 
 class WavParams(NamedTuple):
@@ -60,7 +62,9 @@ class Rf64Reader:
         self._stream, self._owns = stream, owns_stream
         self._position = 0
         self._channels, self._rate, self._width, self._data_start, data_size = self._parse()
-        self._frames = data_size // (self._channels * self._width)
+        available = self._stream.seek(0, os.SEEK_END) - self._data_start  # the header may state more than there is
+        self._stream.seek(self._data_start)
+        self._frames = max(0, min(data_size, available)) // (self._channels * self._width)
 
     def _parse(self) -> tuple[int, int, int, int, int]:
         """Walk the chunks up to the samples: ``(channels, rate, width, where they start, their size)``."""
@@ -74,7 +78,8 @@ class Rf64Reader:
                 if fmt is None or (size == _IN_DS64 and data_size_64 is None):
                     raise wave.Error("data chunk before its description")
                 return (*fmt, self._stream.tell(), data_size_64 if size == _IN_DS64 else size)
-            body = _exactly(self._stream, size + size % 2)[:size]
+            body = _exactly(self._stream, min(size, _READ_BYTES.get(name, 0)))
+            self._stream.seek(size + size % 2 - len(body), os.SEEK_CUR)
             if name == b"ds64" and size >= 24:
                 data_size_64 = struct.unpack("<QQQ", body[:24])[1]
             elif name == b"fmt ":

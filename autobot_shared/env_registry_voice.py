@@ -78,7 +78,7 @@ register_env_var(
         default=_SPEECH_SERVICE_DEFAULTS["AUTOBOT_ASSEMBLYAI_BASE_URL"],
         description=(
             "Base address of the AssemblyAI speech service, for example to use its EU region. "
-            "The egress guard admits public addresses only (voice_processing/providers/cloud, #23921)."
+            "HTTPS and public addresses only (voice_processing/providers/cloud, #23921)."
         ),
         component="voice",
     )
@@ -91,7 +91,7 @@ register_env_var(
         default=_SPEECH_SERVICE_DEFAULTS["AUTOBOT_DEEPGRAM_LISTEN_URL"],
         description=(
             "Address of the Deepgram transcription endpoint, for example to use its EU region. "
-            "The egress guard admits public addresses only (voice_processing/providers/cloud, #23921)."
+            "HTTPS and public addresses only (voice_processing/providers/cloud, #23921)."
         ),
         component="voice",
     )

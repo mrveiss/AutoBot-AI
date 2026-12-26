@@ -13,11 +13,10 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 import asyncio
 from typing import List, Optional
 
-from autobot_shared.env_registry import env
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
 
@@ -27,7 +26,7 @@ _POLL_TIMEOUT = 600.0
 
 def _api_request(method: str, path: str, **kwargs):
     """A request to the configured service; public addresses only, as the key and the recording go there."""
-    url = f"{env('AUTOBOT_ASSEMBLYAI_BASE_URL').rstrip('/')}/{path}"
+    url = f"{service_address('AUTOBOT_ASSEMBLYAI_BASE_URL').rstrip('/')}/{path}"
     return get_http_client().tracked_request(method, url, timeout=_DEFAULT_TIMEOUT, guard_egress=False, **kwargs)
 
 

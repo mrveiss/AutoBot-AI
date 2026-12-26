@@ -70,6 +70,30 @@ def test_an_rf64_file_is_read_like_a_wav(tmp_path):
             wav.setpos(501)
 
 
+def test_a_header_that_states_too_much_gives_only_what_is_there():
+    header = _rf64_header(2)
+    stated = header[:28] + b"\xff" * 8 + header[36:]  # the 64-bit size of the samples
+    with open_wav(io.BytesIO(stated + b"\x01\x02")) as wav:
+        assert wav.getnframes() == 1
+        assert wav.readframes(2**62) == b"\x01\x02"
+
+
+def test_a_chunk_that_is_not_needed_is_skipped_unread():
+    class _Counting(io.BytesIO):
+        largest = 0
+
+        def read(self, size=-1):
+            data = super().read(size)
+            _Counting.largest = max(_Counting.largest, len(data))
+            return data
+
+    header, junk = _rf64_header(4), 2**20 + 1
+    data = header[:12] + struct.pack("<4sI", b"JUNK", junk) + bytes(junk + 1) + header[12:] + b"\x01\x02\x03\x04"
+    with open_wav(_Counting(data)) as wav:
+        assert wav.readframes(2) == b"\x01\x02\x03\x04"
+    assert _Counting.largest < 100
+
+
 def test_a_plain_wav_is_still_read_by_the_standard_library(tmp_path):
     with wave.open(str(tmp_path / "a.wav"), "wb") as out:
         out.setparams((1, 2, _RATE, 0, "NONE", "not compressed"))

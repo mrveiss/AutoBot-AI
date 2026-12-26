@@ -342,30 +342,31 @@ _ADDRESS_IDS = ["deepgram", "assemblyai"]
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider, key, setting, default, path", _ADDRESSES, ids=_ADDRESS_IDS)
-@pytest.mark.parametrize("configured", [None, "https://speech.example.com/v9"])
+@pytest.mark.parametrize("configured", [None, " ", "https://speech.example.com/v9"])
 async def test_the_service_address_is_the_setting(
     provider, key, setting, default, path, configured, audio_file, speech_vault, monkeypatch
 ):
     from autobot_shared.http_client import get_http_client
 
     monkeypatch.delenv(setting, raising=False)
-    if configured:
+    if configured is not None:
         monkeypatch.setenv(setting, configured)
     speech_vault(key, "k")
     with patch.object(get_http_client(), "tracked_request", side_effect=RuntimeError("stop here")) as sent:
         with pytest.raises(ProviderFailed):
             await provider().transcribe(audio_file, "en")
-    assert sent.call_args.args == ("POST", (configured or default) + path)
+    assert sent.call_args.args == ("POST", ((configured or "").strip() or default) + path)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider, key, setting, default, path", _ADDRESSES, ids=_ADDRESS_IDS)
-async def test_a_private_service_address_is_refused_before_anything_is_sent(
-    provider, key, setting, default, path, audio_file, speech_vault, monkeypatch
+@pytest.mark.parametrize("refused", ["https://127.0.0.1/v2", "http://speech.example.com/v2"], ids=["private", "http"])
+async def test_a_private_or_unencrypted_service_address_is_refused_before_anything_is_sent(
+    provider, key, setting, default, path, refused, audio_file, speech_vault, monkeypatch
 ):
     from autobot_shared.http_client import get_http_client
 
-    monkeypatch.setenv(setting, "http://127.0.0.1/v2")
+    monkeypatch.setenv(setting, refused)
     speech_vault(key, "k")
     with patch.object(get_http_client(), "get_session", AsyncMock()) as session:
         with pytest.raises(ProviderFailed):

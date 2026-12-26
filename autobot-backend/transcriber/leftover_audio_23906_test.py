@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """#23906: audio that no recording names is listed for a person, and removed only when approved and still so."""
 
+import asyncio
 import os
 import sqlite3
+import threading
 import types
+from collections import Counter
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -116,6 +119,28 @@ async def test_an_approval_removes_the_leftover_and_records_it(store):
     outcome = await _approve([_LEFT])
     assert not (store.uploads / _LEFT).exists() and outcome["done"] is True
     assert outcome["reason"] == "1 removed"
+
+
+@pytest.mark.asyncio
+async def test_a_removal_cancelled_midway_is_still_recorded(monkeypatch):
+    started, go_on = threading.Event(), threading.Event()
+
+    def remove(_names):
+        started.set()
+        assert go_on.wait(5)
+        return Counter({None: 1})
+
+    recorded = AsyncMock()
+    monkeypatch.setattr(action, "_remove_all", remove)
+    monkeypatch.setattr(action, "record_cleanup_outcome", recorded)
+    approval = types.SimpleNamespace(id="gate", context={"files": [_LEFT]})
+    removal = asyncio.ensure_future(action.execute_leftover_audio_removal(approval, FakeAsyncSession()))
+    assert await asyncio.to_thread(started.wait, 5)
+    removal.cancel()
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await removal
+    assert recorded.await_args.kwargs["reason"] == "1 removed"
 
 
 @pytest.mark.asyncio

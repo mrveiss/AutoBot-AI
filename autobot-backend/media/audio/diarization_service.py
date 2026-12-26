@@ -10,7 +10,6 @@
 
 import asyncio
 import contextlib
-import errno
 import os
 import wave
 from typing import Any, Iterator, List, Optional, Tuple
@@ -27,7 +26,7 @@ from media.audio.diarization_loader import (
     SeparationError,
     load_pipeline,
 )
-from media.audio.disk_reserve import DiskReserveError, require_disk_reserve
+from media.audio.disk_reserve import DiskReserveError, full_disk_is_a_reserve_error, require_disk_reserve
 from media.audio.separation_memory import separation_memory_hook
 from media.audio.wav_reader import open_wav
 from media.audio.work_dir import decode_work_dir
@@ -225,7 +224,7 @@ def _audio_input(audio_path: str) -> Iterator[Any]:
         if source.getsampwidth() != 2 or total <= 0:
             yield audio_path
             return
-        with decode_work_dir() as work_dir:
+        with full_disk_is_a_reserve_error(), decode_work_dir() as work_dir:
             samples = _float_samples(source, os.path.join(work_dir, "waveform.f32"), total)
             yield {"waveform": lazy_torch().from_numpy(samples), "sample_rate": source.getframerate()}
 
@@ -235,12 +234,7 @@ def _mapped_samples(path: str, channels: int, total: int) -> "np.ndarray":
     size = channels * total * np.dtype(np.float32).itemsize
     require_disk_reserve(os.path.dirname(path), size)
     with open(path, "wb") as handle:
-        try:
-            os.posix_fallocate(handle.fileno(), 0, size)  # a full disk fails here, not at a later write to the map
-        except OSError as exc:
-            if exc.errno != errno.ENOSPC:
-                raise
-            raise DiskReserveError("Not enough free disk space for this recording") from exc
+        os.posix_fallocate(handle.fileno(), 0, size)  # a full disk fails here, not at a later write to the map
     return np.asarray(np.memmap(path, dtype=np.float32, mode="r+", shape=(channels, total)))
 
 

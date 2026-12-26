@@ -158,7 +158,7 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
     session = FakeAsyncSession(results=[FakeResult(comments)])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
-    monkeypatch.setattr(proposal, "_approval_of", _named)
+    monkeypatch.setattr(proposal, "load_approval", _named)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=audited))
     monkeypatch.setattr(action, "record_on_approval", _record)
 
@@ -201,7 +201,7 @@ async def test_a_recovered_record_that_cannot_be_written_is_tried_again(monkeypa
     session = FakeAsyncSession(results=[FakeResult([])])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
-    monkeypatch.setattr(proposal, "_approval_of", _named)
+    monkeypatch.setattr(proposal, "load_approval", _named)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=False))
     monkeypatch.setattr(action, "record_on_approval", AsyncMock(return_value=False))
     monkeypatch.setattr(action, "_record_later", lambda record: later.append((record.approval_id, record.ok)))

@@ -27,6 +27,7 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
@@ -145,7 +146,14 @@ async def execute_leftover_audio_removal(approval: "Approval", session: "AsyncSe
     if not isinstance(names, list) or not names:
         # #17141: raise, so the dispatcher records the failure durably.
         raise ValueError(f"approval {approval.id} lists no files in its action context")
-    counts = await asyncio.to_thread(_remove_all, [str(name) for name in names])
+    # A cancel waits for both: files that are gone must not be left without a record of it.
+    await finish_through_cancel(
+        _remove_and_record(approval, session, [str(name) for name in names]), name="Leftover audio removal"
+    )
+
+
+async def _remove_and_record(approval: "Approval", session: "AsyncSession", names: list[str]) -> None:
+    counts = await asyncio.to_thread(_remove_all, names)
     removed = counts.pop(None, 0)
     failed = sum(n for why, n in counts.items() if why == "it could not be removed" or "database" in why)
     left = "; ".join(f"{count} left because {reason}" for reason, count in sorted(counts.items()))

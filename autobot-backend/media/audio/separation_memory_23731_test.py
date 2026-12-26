@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Speaker separation is refused before it would run out of memory, and the transcript is still made (#23731)."""
 
+import errno
 import wave
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -101,11 +102,20 @@ async def test_a_memory_error_gives_the_same_reason(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_full_disk_gives_its_own_reason(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    "step, error",
+    [
+        ("require_disk_reserve", DiskReserveError("no room")),
+        ("decode_work_dir", OSError(errno.ENOSPC, "full")),
+        ("_mapped_samples", OSError(errno.ENOSPC, "full")),
+    ],
+    ids=["reserve", "work directory", "waveform file"],
+)
+async def test_a_full_disk_gives_its_own_reason(monkeypatch, tmp_path, step, error):
     def full(*_args):
-        raise DiskReserveError("no room")
+        raise error
 
-    monkeypatch.setattr(diarization_service, "require_disk_reserve", full)
+    monkeypatch.setattr(diarization_service, step, full)
 
     result = await run_separation(_service(monkeypatch, _pipeline(1, [])), _recording(tmp_path))
 
