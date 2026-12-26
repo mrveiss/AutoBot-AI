@@ -74,13 +74,17 @@ def _recycle_if_a_thread_is_stuck() -> None:
 async def _run_pipeline(recording_id: int) -> dict:
     """Async wrapper so the orchestrator can use await internally."""
     from transcriber.database import get_transcriber_db
-    from transcriber.handover_run import deliver_to_kb
+    from transcriber.handover_run import RecordingDeleted, deliver_to_kb
     from transcriber.orchestrator import get_transcriber_orchestrator
 
     db = await get_transcriber_db()
     if await deliver_to_kb(db, recording_id):  # handed out again after a restart: transcribed, maybe not added
         return {"recording_id": recording_id, "status": "complete"}
     orchestrator = get_transcriber_orchestrator()
-    result = await orchestrator.process_recording(recording_id)
+    try:
+        result = await orchestrator.process_recording(recording_id)
+    except RecordingDeleted:  # by its user, while the link was fetched: no failure
+        logger.info("Recording %d was deleted while its file was fetched", recording_id)
+        return {"recording_id": recording_id, "status": "deleted"}
     await deliver_to_kb(db, recording_id)
     return result

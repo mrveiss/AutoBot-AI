@@ -12,8 +12,9 @@ import pytest_asyncio
 from fastapi import HTTPException
 
 from services.transcriber_store_transfer import _rewrite_prefix
+from tasks import transcriber_tasks
 from transcriber import handover_run
-from transcriber.database import Database
+from transcriber.database import Database, _note_files
 from transcriber.routes import projects, recordings
 
 
@@ -43,6 +44,12 @@ async def _recording(store, name: str) -> Path:
     _write(path)
     await store.db.create_recording(store.project_id, name, str(path), "u1")
     return path
+
+
+async def _left_behind(db: Database, path: str) -> None:
+    """List *path* as an earlier delete of recording 7 that could not remove it did."""
+    async with db._write() as conn:
+        await _note_files(conn, [(7, path)])
 
 
 async def _delete(store) -> None:
@@ -94,7 +101,7 @@ async def test_a_fetch_that_ends_after_the_project_is_gone_leaves_no_file(store)
     recording = await store.db.get_recording(recording_id)
     with patch("knowledge.connectors.audio_connector.download_source", download):
         with patch.object(handover_run, "write_file", installed_after_the_delete):
-            with pytest.raises(FileNotFoundError):
+            with pytest.raises(handover_run.RecordingDeleted):
                 await handover_run.fetch_source(store.db, recording)
     assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
 
@@ -130,7 +137,7 @@ async def test_deleting_one_recording_lists_its_file_the_same_way(store):
 async def test_a_listed_file_is_removed_when_it_is_tried_again(store, when):
     stuck = store.uploads / "stuck.wav"
     _write(stuck)
-    await store.db.note_file_to_remove(7, str(stuck))
+    await _left_behind(store.db, str(stuck))
     if when == "at_startup":
         await handover_run.remove_audio(store.db, [])
     else:
@@ -142,7 +149,7 @@ async def test_a_listed_file_is_removed_when_it_is_tried_again(store, when):
 @pytest.mark.asyncio
 async def test_a_listed_file_that_a_recording_names_is_kept(store):
     live = await _recording(store, "live.wav")
-    await store.db.note_file_to_remove(7, str(live))
+    await _left_behind(store.db, str(live))
     await handover_run.remove_audio(store.db, [])
     assert live.exists() and await store.db.files_to_remove() == [(7, str(live))]
 
@@ -151,7 +158,7 @@ async def test_a_listed_file_that_a_recording_names_is_kept(store):
 async def test_a_listed_file_outside_the_media_directory_is_refused(store):
     outside = store.uploads.parent / "elsewhere.wav"
     _write(outside)
-    await store.db.note_file_to_remove(7, str(outside))
+    await _left_behind(store.db, str(outside))
     with patch.object(handover_run.logger, "warning") as logged:
         await handover_run.remove_audio(store.db, [])
     assert outside.exists() and await store.db.files_to_remove() == [(7, str(outside))]
@@ -181,7 +188,7 @@ async def test_a_file_being_moved_in_stays_listed_through_a_delete(store):
     recording = await store.db.get_recording(recording_id)
     with patch("knowledge.connectors.audio_connector.download_source", download):
         with patch.object(handover_run, "_move_into_store", moving):
-            with pytest.raises((KeyError, FileNotFoundError)):
+            with pytest.raises(handover_run.RecordingDeleted):
                 await handover_run.fetch_source(store.db, recording)
     assert (recording_id, str(link.with_suffix(".mp3"))) in listed
     assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
@@ -223,3 +230,13 @@ async def test_a_fetch_that_ends_between_the_two_checks_keeps_its_file(store):
     with patch.object(store.db, "names_file", names), patch.object(store.db, "file_is_arriving", arriving):
         await handover_run.remove_audio(store.db, [])
     assert len(checks) == 2 and path.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_worker_ends_quietly_when_the_recording_was_deleted_meanwhile(store, monkeypatch):
+    process = AsyncMock(side_effect=handover_run.RecordingDeleted("deleted"))
+    orchestrator = SimpleNamespace(process_recording=process)
+    monkeypatch.setattr("transcriber.database.get_transcriber_db", AsyncMock(return_value=store.db))
+    monkeypatch.setattr("transcriber.orchestrator.get_transcriber_orchestrator", lambda: orchestrator)
+    assert await transcriber_tasks._run_pipeline(7) == {"recording_id": 7, "status": "deleted"}
+    process.assert_awaited_once_with(7)

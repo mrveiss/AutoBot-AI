@@ -291,7 +291,7 @@ async def test_a_copy_is_recorded_on_the_request_it_names(monkeypatch):
     assert record.await_args.args[0] is request
 
 
-@pytest.mark.parametrize("approval_id", [None, "not-an-id", str(uuid.uuid4())])
+@pytest.mark.parametrize("approval_id", [None, "not-an-id", "00000000-0000-4000-8000-000000000001"])
 @pytest.mark.asyncio
 async def test_a_copy_that_names_no_known_request_is_recorded_on_none(monkeypatch, approval_id):
     """A copy from before names none, and the newest approved request must not be taken for it."""
