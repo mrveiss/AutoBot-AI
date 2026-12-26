@@ -23,6 +23,8 @@
 # The first to publish wins under the per-KIND lock; a loser keeps its own copy for its job, removed as unpublished.
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
+# A build no key points at is removed at that same age, by a publish and by every lookup (#23938): a kind that
+# never publishes has no other moment for it, and a killed job cannot clean up after itself.
 #
 # Isolation (#22910): only trusted runs reach the host (push to main, merge_group, same-repo dispatch); forks and
 # pull_request code never do. The seal defends against ACCIDENTAL mutation and corruption, not a malicious same-repo
@@ -103,11 +105,14 @@ locked() {
 }
 
 # drop_link LINK TARGET: under the lock, remove LINK only if it still names TARGET; a concurrent job may have
-# re-published the key since this one read it, and that fresh venv must stay.
+# re-published the key since this one read it, and that fresh venv must stay. The build's age starts again here,
+# because a job may still be running on it (#23938).
 drop_link() {
   local link=$1 target=$2
-  [ "$(link_target "$link" 2>/dev/null || true)" = "$target" ] && rm -f "$link"
-  return 0
+  if [ "$(link_target "$link" 2>/dev/null || true)" = "$target" ]; then
+    if [ -d "$target" ]; then touch "$target"; fi
+    rm -f "$link"
+  fi
 }
 
 # sealed_target LINK: print the venv LINK points at when it is complete and unchanged since sealing; an invalid
@@ -195,6 +200,7 @@ lookup() {
   local kind=$1 key=$2 dir target got_lock=false
   dir="$CACHE_ROOT/venvs/$kind"
   mkdir -p "$dir"
+  sweep_unpublished "$dir"  # first: on a full disk the writes below would end the job before it freed anything
   pip_cache
   if target=$(sealed_target "$dir/$key"); then
     hit "$dir" "$key" "$target"
@@ -254,9 +260,21 @@ drop_unpublished() {
     [ -d "$build" ] || continue
     grep -qxF "$build" <<<"$live" && continue
     [ "$(age_s "$build")" -ge "$MIN_AGE_S" ] || continue
-    remove_tree "$build"
-    echo "venv cache: removed unpublished build $(basename "$build")"
+    if remove_tree "$build"; then
+      echo "venv cache: removed unpublished build $(basename "$build")"
+    else
+      echo "::warning title=host venv clean-up::could not remove $(basename "$build") (#23938)" >&2
+    fi
   done
+}
+
+# sweep_unpublished DIR: drop_unpublished for a lookup. When another job holds DIR's lock this one does not wait: the
+# next lookup or publish removes what is left.
+sweep_unpublished() {
+  (
+    flock -n 9 || exit 0
+    drop_unpublished "$1"
+  ) 9>"$1/.lock"
 }
 
 publish() {
