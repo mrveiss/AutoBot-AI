@@ -847,7 +847,8 @@ LangGraph's checkpointer and Celery broker URLs; the vector stores are the same 
   #18953).
 - Celery takes broker and result-backend URLs (`autobot-backend/celery_app.py`).
 - The LlamaIndex and LangChain Redis vector stores are given a URL in the analysis scripts
-  `redis_final_analysis.py` and `test_redis_comparison.py`.
+  `redis_final_analysis.py` and `test_redis_comparison.py`. These analysis scripts do not support TLS client
+  certificates.
 
 **Sync cadence:** a change to how `autobot_shared/redis_client.py` authenticates or uses TLS must be checked
 against each client above.

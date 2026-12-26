@@ -79,8 +79,11 @@ async def test_llamaindex_redis():
         )
 
         # Initialize vector store
+        # The store creates a missing index as it is built; this probe only reads, so a missing one fails it here.
+        require_redis_client(database="knowledge").execute_command("FT.INFO", "llama_index")
+        # The database goes in the URL: the store ignores a ``redis_kwargs`` db.
         vector_store = RedisVectorStore(
-            schema=schema, redis_url=resolve_redis_endpoint().url(), redis_kwargs={"db": database_number("knowledge")}
+            schema=schema, redis_url=resolve_redis_endpoint().url(database_number("knowledge"))
         )
 
         # Test embedding model
@@ -148,7 +151,8 @@ def _create_vector_store(modern_langchain: bool, embeddings):
         )
     else:
         return LangChainRedisStore(
-            redis_url=resolve_redis_endpoint().url(),
+            # Takes the test documents too, so it also stays out of the knowledge and main databases.
+            redis_url=resolve_redis_endpoint().url(database_number("prompts")),
             index_name="autobot_langchain_legacy",
             embedding_function=embeddings.embed_query,
             content_key="text",
