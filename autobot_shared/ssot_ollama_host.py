@@ -189,11 +189,10 @@ def _legacy_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
     default = port == default_port
     if default and _is_plain(legacy) and legacy.written_port:
         port = legacy.written_port
-    if legacy.host is None:  # a bind address: only its port says anything
-        return OllamaTarget(_render("http", _DEFAULT_HOST, port), _DEFAULT_HOST, port)
     dialed = legacy.port if default and legacy.port else port  # the https-implied port counts for the URL
-    host = legacy.host if _is_plain(legacy) and dialed == port else _DEFAULT_HOST
-    return OllamaTarget(_render(legacy.scheme, legacy.host, dialed, legacy.path), host, port)
+    name = legacy.host or _DEFAULT_HOST  # a bind address is reached on loopback, at the port the value implies
+    host = name if _is_plain(legacy) and dialed == port else _DEFAULT_HOST
+    return OllamaTarget(_render(legacy.scheme, name, dialed, legacy.path), host, port)
 
 
 def _configured_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:

@@ -258,3 +258,19 @@ def test_an_ignored_value_is_logged_once_without_its_credentials(monkeypatch, ca
     messages = [r.getMessage() for r in caplog.records if r.name == resolver_logger.name]
     assert len(messages) == 1 and "AUTOBOT_OLLAMA_URL" in messages[0]
     assert "not-a-real-value" not in messages[0] and "someone" not in messages[0]
+
+
+@pytest.mark.parametrize(
+    ("legacy", "autobot_port", "url"),
+    [
+        ("http://0.0.0.0", "11434", "http://127.0.0.1:80"),  # the port the scheme implies, as for a dialable host
+        ("http://[::]", "11434", "http://127.0.0.1:80"),
+        ("https://0.0.0.0", "11434", "https://127.0.0.1:443"),
+        ("http://0.0.0.0", "31434", "http://127.0.0.1:31434"),  # a non-default AUTOBOT_OLLAMA_PORT still wins
+        ("0.0.0.0", "11434", "http://127.0.0.1:11434"),  # no scheme, no port
+    ],
+)
+def test_a_bind_all_legacy_url_keeps_the_port_it_implies(monkeypatch, legacy, autobot_port, url):
+    config = _config(monkeypatch, OLLAMA_HOST=legacy, AUTOBOT_OLLAMA_PORT=autobot_port)
+
+    assert (config.ollama_url, config.vm.ollama) == (url, "127.0.0.1")
