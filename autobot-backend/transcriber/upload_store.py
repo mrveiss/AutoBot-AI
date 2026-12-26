@@ -25,11 +25,17 @@ logger = get_logger(__name__)
 
 #: Held so that a task whose request was cancelled is not collected before it ends.
 _keeping_tasks: set[asyncio.Task] = set()
+#: How long a shutdown waits for uploads being stored; what is left is logged.
+_FINISH_WAIT_SECONDS = 15.0
 
 
 async def finish_uploads() -> None:
     """Wait for the uploads whose bytes are all in; called at shutdown, before the database they write to closes."""
-    await asyncio.gather(*_keeping_tasks, return_exceptions=True)
+    if not _keeping_tasks:
+        return
+    _, unfinished = await asyncio.wait(set(_keeping_tasks), timeout=_FINISH_WAIT_SECONDS)
+    if unfinished:
+        logger.error("%d uploads were still being stored when the wait at shutdown ended", len(unfinished))
 
 
 async def _may_be_named(named: Callable[[str], Awaitable[bool]], path: str) -> bool:

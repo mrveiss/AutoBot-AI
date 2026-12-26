@@ -3,10 +3,12 @@
 """#23906: a shutdown that cancels an upload during its insert removes the file only when no row names it."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from initialization import lifespan_shutdown
 from transcriber import upload_store
 
 
@@ -68,3 +70,30 @@ async def test_a_shutdown_waits_until_a_cancelled_upload_is_queued(tmp_path):
     go_on.set()
     await asyncio.wait_for(upload_store.finish_uploads(), 5)
     start.assert_awaited_once_with(7)
+
+
+@pytest.mark.asyncio
+async def test_a_shutdown_does_not_wait_for_ever(monkeypatch):
+    monkeypatch.setattr(upload_store, "_FINISH_WAIT_SECONDS", 0)
+    stuck = asyncio.ensure_future(asyncio.Event().wait())
+    monkeypatch.setattr(upload_store, "_keeping_tasks", {stuck})
+    await asyncio.wait_for(upload_store.finish_uploads(), 5)
+    assert not stuck.done()
+    stuck.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_database_closes_after_the_uploads_are_stored(monkeypatch):
+    steps = []
+
+    async def run(_name, awaitable):
+        await awaitable
+        return True
+
+    async def step(name):
+        steps.append(name)
+
+    monkeypatch.setattr(upload_store, "finish_uploads", lambda: step("uploads"))
+    app = SimpleNamespace(state=SimpleNamespace(transcriber_db=SimpleNamespace(close=lambda: step("closed"))))
+    await lifespan_shutdown.stop_state_services(app, SimpleNamespace(run=run))
+    assert steps == ["uploads", "closed"]
