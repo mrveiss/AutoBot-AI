@@ -160,7 +160,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/views/MaintenanceView.vue": 782,  # #14777 batch 2: 817 -> 794; #20003: -> 790
     "autobot-slm-frontend/src/views/OrchestrationView.vue": 2182,
     "autobot-slm-frontend/src/views/ReplicationView.vue": 697,  # #18819 + #14777: 731 -> 706
-    "autobot-slm-frontend/src/views/SecurityView.vue": 1171,  # #22750 TLS settings tab split out: 1366 -> 1171
+    # #22750 TLS settings tab split out: 1366 -> 1171; #14778 tables split out: 1171 -> 987
+    "autobot-slm-frontend/src/views/SecurityView.vue": 987,
     "autobot-slm-frontend/src/views/SetupWizardView.vue": 1789,
     "autobot-slm-frontend/src/views/SkillsView.vue": 631,  # #18819 + #14777: 645 -> 633; #19482: -> 631
     "autobot-slm-frontend/src/views/SystemUpdatesTab.vue": 621,  # #18819: 638 -> 635; #19482: -> 632; #18863: -> 626

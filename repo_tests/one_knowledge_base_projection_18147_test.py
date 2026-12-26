@@ -15,9 +15,11 @@ import ast
 import pytest
 from repo_tests._kb_projection import PREFILTER, state_aliases, writes_projection
 
+from tools.lint import _parse_cache as parse_cache
+
 
 def _writes(source: str) -> bool:
-    tree = ast.parse(source)
+    tree = parse_cache.parse(source)
     aliases = state_aliases(tree)
     return any(writes_projection(node, aliases) for node in ast.walk(tree))
 

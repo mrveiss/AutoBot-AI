@@ -29,6 +29,7 @@ When reviving a class: remove its per-class skip + add behavior coverage elsewhe
 Converted tests go to a module without this skip; do not restore the file-level skip without updating #22754.
 """
 
+import asyncio
 import inspect
 import time
 import unittest
@@ -20418,7 +20419,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         # Verify the canonical accessor is what the module uses (#18122)
         self.assertTrue(hasattr(knowledge_mcp, "get_knowledge_base_async"))
 
-        # Verify it's used in endpoints
         search_source = inspect.getsource(knowledge_mcp.mcp_search_knowledge_base)
         self.assertIn("_live_knowledge_base()", search_source)
 
@@ -20502,10 +20502,10 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
 
         stats_source = inspect.getsource(knowledge_mcp.mcp_get_knowledge_stats)
         self.assertIn("request.include_details", stats_source)
-        helper_source = inspect.getsource(knowledge_mcp._knowledge_stats)  # #13569
-        self.assertIn("total_documents", helper_source)
-        self.assertIn("vector_store_type", helper_source)
-        self.assertIn("embedding_model", helper_source)
+        stored = {"total_documents": 2, "vector_store": 3, "embedding_model": 4}
+        kb = Mock(redis_index_name=5, get_stats=AsyncMock(return_value=stored))
+        stats = asyncio.run(knowledge_mcp._knowledge_stats(kb))  # #13569
+        self.assertEqual(stats, {"total_documents": 2, "vector_store_type": 3, "embedding_model": 4, "index_name": 5})
 
     def test_batch_162_migration_preserves_topic_summarization(self):
         """Verify migration preserves topic summarization with LLM fallback"""

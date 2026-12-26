@@ -28,11 +28,13 @@ import json
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List
+from urllib.parse import urlsplit
 
 import aiohttp
 import yaml
 
 from autobot_shared.config_file_loading import load_config_file
+from autobot_shared.deployment_profile import FrontendServedByError, frontend_url
 from autobot_shared.http_client import get_http_client
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.service_registry_core import (
@@ -49,8 +51,10 @@ from config.manager import get_config_manager
 
 config = get_config_manager()
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import CircuitBreakerDefaults, RetryConfig
 from autobot_shared.status_enums import HealthStatus
+from autobot_shared.tls import get_internal_tls_context
 from constants.api_constants import PATH_HEALTH
 
 # Alias of the canonical enum (#12771): same members, same identity.
@@ -71,6 +75,7 @@ class ServiceConfig:
     retries: int = None  # Will use config
     circuit_breaker_threshold: int = None  # Will use config
     circuit_breaker_timeout: int = None  # Will use config
+    unknown_url: str = ""  # why this service has no known address; it is then not probed (#23691)
 
 
 class ServiceRegistry:
@@ -81,7 +86,6 @@ class ServiceRegistry:
     1. Local development (localhost)
     2. Docker Compose (container names)
     3. Distributed deployment (external hosts)
-    4. Cloud deployment (managed services)
     """
 
     # Issue #380: Cache service configs to avoid repeated dict creation/config lookups
@@ -136,10 +140,13 @@ class ServiceRegistry:
 
         # Load configuration from unified config
         self._load_default_services()
+        self._point_frontend_at_its_served_url()
         if config_file:
             self._load_config_file(config_file)
         self._load_environment_config()
         self._pin_redis_to_endpoint()
+        for service in self.services.values():
+            self._complete(service)
 
         self.logger.info(f"Service registry initialized in {self.deployment_mode.value} mode")
 
@@ -162,17 +169,25 @@ class ServiceRegistry:
                 port=svc_def["port"],
                 health_endpoint=svc_def["health_endpoint"],
                 scheme=svc_def["schemes"].get(self.deployment_mode.value.split("_")[0], "http"),
-                timeout=config.get_timeout("service_registry", "default"),
-                retries=config.get_nested("service_registry.retries", RetryConfig.DEFAULT_RETRIES),
-                circuit_breaker_threshold=int(
-                    config.get_nested("circuit_breaker.service_registry.failure_threshold")
-                    or CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD
-                ),
-                circuit_breaker_timeout=config.get_timeout("circuit_breaker", "recovery"),
             )
 
             self.services[service_name] = service_config
-            self.health_status[service_name] = ServiceHealth(status=RegistryServiceStatus.UNKNOWN, last_check=0)
+
+    def _complete(self, service: ServiceConfig) -> None:
+        """Give *service* a health record, and the configured limits it does not set itself.
+
+        A service named only in a config file had neither, so its check raised.
+        """
+        if service.timeout is None:
+            service.timeout = config.get_timeout("service_registry", "default")
+        if service.retries is None:
+            service.retries = config.get_nested("service_registry.retries", RetryConfig.DEFAULT_RETRIES)
+        if service.circuit_breaker_threshold is None:
+            configured = config.get_nested("circuit_breaker.service_registry.failure_threshold")
+            service.circuit_breaker_threshold = int(configured or CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD)
+        if service.circuit_breaker_timeout is None:
+            service.circuit_breaker_timeout = config.get_timeout("circuit_breaker", "recovery")
+        self.health_status[service.name] = ServiceHealth(status=RegistryServiceStatus.UNKNOWN, last_check=0)
 
     def _resolve_host(self, service_name: str) -> str:
         """The host of *service_name*: its name under the configured domain, else its configured host.
@@ -247,6 +262,22 @@ class ServiceRegistry:
                 config.get_nested(f"services.{service_key}.health_endpoint") or service.health_endpoint
             )
 
+    def _point_frontend_at_its_served_url(self) -> None:
+        """Scheme and port of the frontend from the served-URL resolver: its SSOT port is Vite's (#23691).
+
+        Runs before the config file and the environment, so an address configured for the service still wins.
+        While what serves the frontend is unknown it has no address to check, configured or not.
+        """
+        service = self.services.get("frontend")
+        if service is None:
+            return
+        try:
+            served = urlsplit(frontend_url(ssot_config, service.host))
+        except FrontendServedByError as exc:
+            service.unknown_url = str(exc)
+            return
+        service.scheme, service.port = served.scheme, served.port
+
     def _pin_redis_to_endpoint(self) -> None:
         """Report Redis where the canonical client dials it (#19232).
 
@@ -303,54 +334,95 @@ class ServiceRegistry:
     def register_service(self, service_config: ServiceConfig):
         """Register a new service"""
         self.services[service_config.name] = service_config
-        self.health_status[service_config.name] = ServiceHealth(status=RegistryServiceStatus.UNKNOWN, last_check=0)
+        self._complete(service_config)
         self.logger.info("Registered service: %s", service_config.name)
 
     async def check_service_health(self, service_name: str) -> ServiceHealth:
-        """Check health of a specific service"""
+        """Check one service now, unless its breaker is open or it cannot be checked, and record what came of it."""
         if service_name not in self.services:
             raise ValueError(f"Service '{service_name}' not found")
 
         service = self.services[service_name]
         health = self.health_status[service_name]
+        started = time.time()
 
-        # Check if circuit breaker is open
-        current_time = time.time()
-        if health.circuit_open_until > current_time:
-            health.status = RegistryServiceStatus.CIRCUIT_OPEN
+        if health.circuit_open_until > started:
+            health.status = RegistryServiceStatus.CIRCUIT_OPEN  # only for a check that was skipped (#23691)
             return health
 
-        try:
-            health_url = self.get_service_url(service_name, service.health_endpoint)
+        health.response_time = None
+        probe = self._probe_for(service)
+        if probe is None:
+            health.status = RegistryServiceStatus.UNKNOWN
+            health.error = service.unknown_url or f"no health check for this {service.scheme}:// service"
+            return health
 
-            start_time = time.time()
-            timeout = aiohttp.ClientTimeout(total=service.timeout)
-
-            # Use singleton HTTP client for connection pooling
-            http_client = get_http_client()
-            async with await http_client.get(health_url, timeout=timeout) as response:
-                health.response_time = time.time() - start_time
-
-                if response.status == 200:
-                    health.status = RegistryServiceStatus.HEALTHY
-                    health.failure_count = 0
-                else:
-                    health.status = RegistryServiceStatus.UNHEALTHY
-                    health.failure_count += 1
-
-        except Exception as e:
-            self.logger.warning("Health check failed for %s: %s", service_name, e)
-            health.status = RegistryServiceStatus.UNHEALTHY
-            health.failure_count += 1
-
-        # Update circuit breaker
-        if health.failure_count >= service.circuit_breaker_threshold:
-            health.circuit_open_until = current_time + service.circuit_breaker_timeout
-            health.status = RegistryServiceStatus.CIRCUIT_OPEN
-            self.logger.error("Circuit breaker opened for %s", service_name)
-
-        health.last_check = current_time
+        health.error = await self._failure_of(probe, service)
+        if health.error is None:
+            health.response_time = time.time() - started
+        self._record_outcome(service, health, started)
         return health
+
+    async def _failure_of(self, probe, service: ServiceConfig) -> str | None:
+        """Run *probe*: None when *service* passed, else the reason, logged once."""
+        try:
+            reason = await asyncio.wait_for(probe(service), timeout=service.timeout)
+        except Exception as e:
+            self.logger.warning("Health check failed for %s: %s: %s", service.name, type(e).__name__, e)
+            return type(e).__name__  # not its text, which can hold an address: the record is shown to users
+        if reason:
+            self.logger.warning("Health check failed for %s: %s", service.name, reason)
+        return reason
+
+    def _probe_for(self, service: ServiceConfig):
+        """The check that speaks the protocol of *service*, or None when there is none (#19075)."""
+        if service.unknown_url:
+            return None
+        if service.scheme in ("http", "https"):
+            return self._probe_http
+        return self._probe_redis if self._is_the_redis(service) else None
+
+    @staticmethod
+    def _is_the_redis(service: ServiceConfig) -> bool:
+        """Whether *service* is the Redis the canonical client dials; its answer says nothing about another one."""
+        from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+
+        if service.scheme not in ("redis", "rediss"):
+            return False
+        resolved = resolve_redis_endpoint()
+        return (service.host, service.port, service.scheme == "rediss") == (resolved.host, resolved.port, resolved.tls)
+
+    async def _probe_http(self, service: ServiceConfig) -> str | None:
+        """None when the health URL answers 200, else what it answered."""
+        url = self.get_service_url(service.name, service.health_endpoint)
+        options: Dict[str, Any] = {"timeout": aiohttp.ClientTimeout(total=service.timeout)}
+        if service.scheme == "https":
+            options["ssl"] = get_internal_tls_context(url, ssot_config.misc.tls_ca_path)
+        async with get_http_client().tracked_request("GET", url, suppress_error_log=True, **options) as response:
+            return None if response.status == 200 else f"HTTP {response.status}"
+
+    async def _probe_redis(self, _service: ServiceConfig) -> str | None:
+        """None when Redis answers a PING through the canonical client."""
+        from autobot_shared.redis_client import get_redis_client  # it reads the config that builds this registry
+
+        client = await get_redis_client(async_client=True, database="main")
+        if client is None:
+            return "no connection"
+        return None if await client.ping() else "no answer to PING"
+
+    def _record_outcome(self, service: ServiceConfig, health: ServiceHealth, checked_at: float) -> None:
+        """Store the result of a check that ran, and open the breaker once enough of them failed in a row."""
+        health.last_check = checked_at
+        if health.error is None:
+            health.status = RegistryServiceStatus.HEALTHY
+            health.failure_count = 0
+            return
+        health.status = RegistryServiceStatus.UNHEALTHY
+        health.failure_count += 1
+        if health.failure_count >= service.circuit_breaker_threshold:
+            health.circuit_open_until = checked_at + service.circuit_breaker_timeout
+        if health.failure_count == service.circuit_breaker_threshold:
+            self.logger.error("Circuit breaker opened for %s", service.name)
 
     async def check_all_services_health(self) -> Dict[str, ServiceHealth]:
         """Check health of all registered services"""
@@ -364,9 +436,9 @@ class ServiceRegistry:
         health_report = {}
         for i, service_name in enumerate(self.services):
             if isinstance(results[i], Exception):
-                self.logger.error(f"Health check error for {service_name}: {results[i]}")
+                self.logger.error("Health check error for %s: %s", service_name, results[i])
                 health_report[service_name] = ServiceHealth(
-                    status=RegistryServiceStatus.UNHEALTHY, last_check=time.time()
+                    status=RegistryServiceStatus.UNHEALTHY, last_check=time.time(), error=type(results[i]).__name__
                 )
             else:
                 health_report[service_name] = results[i]
@@ -395,7 +467,7 @@ class ServiceRegistry:
             "services_count": len(self.services),
             "services": {
                 name: {
-                    "url": self.get_service_url(name),
+                    "url": None if self.services[name].unknown_url else self.get_service_url(name),
                     "health": self.get_service_health(name).status.value,
                 }
                 for name in self.services

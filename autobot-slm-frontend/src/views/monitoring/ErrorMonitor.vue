@@ -11,7 +11,7 @@
  */
 
 import { ref, computed, onMounted } from 'vue'
-import { BaseModal, usePagination, BasePagination, PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
+import { BaseAlert, BaseModal, usePagination, BasePagination, PollingPausedAlert, createLogger, createDateFormatter, useLatestRequest } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
 import type {
@@ -20,9 +20,9 @@ import type {
   ErrorCategoryShare,
   ComponentBreakdown,
 } from '@/types/api-responses'
-import { formatCompactRelativeTime } from '@/utils/dateUtils'
 import { getTimezoneOption } from '@/composables/useTimezone'
 import i18n from '@/i18n'
+import ErrorTable from './ErrorTable.vue'
 
 const logger = createLogger('ErrorMonitor')
 const api = useSlmApi()
@@ -42,6 +42,9 @@ const stats = ref<ErrorStatistics>({
 const categories = ref<ErrorCategoryShare[]>([])
 const components = ref<ComponentBreakdown[]>([])
 const isLoading = ref(false)
+// #14778: figures and lists that never loaded are hidden, so they cannot read as "no errors".
+const hasLoaded = ref(false)
+const loadFailed = ref(false)
 const selectedError = ref<RecentError | null>(null)
 const filterSeverity = ref<string>('all')
 const filterResolved = ref<string>('all')
@@ -126,7 +129,12 @@ const formatTimestamp = createDateFormatter({
 
 
 
+// Only the latest request sets the data and the load status (#14778). The answer is about this read,
+// so the poller still counts a failed one that a newer request replaced.
+const requests = useLatestRequest()
+
 async function fetchData(): Promise<boolean> {
+  const token = requests.begin()
   isLoading.value = true
   try {
     // Build filter options
@@ -151,17 +159,21 @@ async function fetchData(): Promise<boolean> {
         api.getErrorComponents(24),
       ])
 
+    if (!requests.isCurrent(token)) return true
     stats.value = statsData
     errors.value = errorsData.errors
     totalErrors.value = errorsData.total
     categories.value = categoriesData.categories
     components.value = componentsData.components
+    hasLoaded.value = true
+    loadFailed.value = false
     return true
   } catch (err) {
     logger.error('Failed to fetch error data:', err)
+    if (requests.isCurrent(token)) loadFailed.value = true
     return false
   } finally {
-    isLoading.value = false
+    if (requests.isCurrent(token)) isLoading.value = false
   }
 }
 
@@ -260,8 +272,10 @@ onMounted(() => dataPoller.start(''))
       </div>
     </div>
 
+    <BaseAlert v-if="loadFailed" variant="error" class="mb-6" :message="$t(hasLoaded ? 'monitoring.errorMonitor.refreshFailed' : 'monitoring.errorMonitor.loadFailed')" data-testid="errors-load-error" />
+
     <!-- Stats Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
+    <div v-if="hasLoaded" class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6">
       <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4">
         <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.errorMonitor.totalErrors') }}</p>
         <p class="text-2xl font-bold text-autobot-text-primary">{{ stats.total_errors }}</p>
@@ -291,7 +305,7 @@ onMounted(() => dataPoller.start(''))
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div v-if="hasLoaded || !loadFailed" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <!-- Main Error List -->
       <div class="lg:col-span-2 space-y-4">
         <!-- Filters -->
@@ -327,78 +341,9 @@ onMounted(() => dataPoller.start(''))
         </div>
 
         <!-- Error List -->
-        <div
-          class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden"
-        >
-          <div class="max-h-[500px] overflow-y-auto divide-y divide-autobot-border">
-            <div
-              v-for="error in filteredErrors"
-              :key="error.event_id"
-              @click="selectError(error)"
-              class="p-4 hover:bg-autobot-bg-hover cursor-pointer transition-colors"
-            >
-              <div class="flex items-start justify-between">
-                <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2 mb-1">
-                    <span
-                      :class="[
-                        'px-2 py-0.5 text-xs font-medium rounded-sm',
-                        getStatusClass(error.resolved),
-                      ]"
-                    >
-                      {{ error.resolved ? $t('monitoring.errorMonitor.resolved2') : $t('monitoring.errorMonitor.active') }}
-                    </span>
-                    <span
-                      :class="[
-                        'text-xs font-medium',
-                        getSeverityColor(error.severity),
-                      ]"
-                    >
-                      {{ error.severity }}
-                    </span>
-                    <span class="text-xs text-autobot-text-tertiary">{{
-                      error.hostname
-                    }}</span>
-                  </div>
-                  <p class="text-sm font-medium text-autobot-text-primary truncate">
-                    {{ error.message }}
-                  </p>
-                  <p class="text-xs text-autobot-text-tertiary mt-1">
-                    {{ error.event_type }} ·
-                    {{ formatCompactRelativeTime(error.timestamp) }}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div
-              v-if="filteredErrors.length === 0"
-              class="p-8 text-center text-autobot-text-tertiary"
-            >
-              <svg
-                class="w-12 h-12 mx-auto mb-3 text-autobot-text-tertiary"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
-              <p>{{ $t('monitoring.errorMonitor.noErrorsFound') }}</p>
-            </div>
-          </div>
-
-          <!-- Pagination -->
-          <div
-            v-if="totalErrors > perPage"
-            class="px-4 py-3 border-t border-autobot-border flex items-center justify-between"
-          >
+        <ErrorTable :errors="filteredErrors" :loading="!hasLoaded" @open="selectError">
+          <template v-if="totalErrors > perPage" #footer>
             <BasePagination
-              class="flex-1"
               :page="currentPage"
               :total-pages="totalPages"
               :labels="{ previous: $t('monitoring.errorMonitor.previous'), next: $t('monitoring.errorMonitor.next') }"
@@ -407,8 +352,8 @@ onMounted(() => dataPoller.start(''))
             >
               <template #summary>{{ $t('monitoring.errorMonitor.pageValue0OfValue1', { value0: currentPage, value1: totalPages }) }}</template>
             </BasePagination>
-          </div>
-        </div>
+          </template>
+        </ErrorTable>
       </div>
 
       <!-- Sidebar -->
@@ -440,7 +385,7 @@ onMounted(() => dataPoller.start(''))
               </span>
             </div>
             <div
-              v-if="topErrors.length === 0"
+              v-if="hasLoaded && topErrors.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noUnresolvedErrors') }}
@@ -463,7 +408,7 @@ onMounted(() => dataPoller.start(''))
               >
             </div>
             <div
-              v-if="categories.length === 0"
+              v-if="hasLoaded && categories.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noCategories') }}
@@ -486,7 +431,7 @@ onMounted(() => dataPoller.start(''))
               >
             </div>
             <div
-              v-if="components.length === 0"
+              v-if="hasLoaded && components.length === 0"
               class="text-sm text-autobot-text-tertiary text-center py-2"
             >
               {{ $t('monitoring.errorMonitor.noComponents') }}

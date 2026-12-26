@@ -5,6 +5,8 @@
 **Architecture Reference:** [`docs/architecture/REDIS_SERVICE_MANAGEMENT_ARCHITECTURE.md`](../../docs/architecture/REDIS_SERVICE_MANAGEMENT_ARCHITECTURE.md)
 **Priority:** HIGH (User-Requested Feature)
 
+> **Historical record:** this plan was not carried out as written, and the playbooks it names do not exist. A deployed host is updated only through the SLM's builtin updater (Maintenance → Updates → Code Sync).
+
 ---
 
 ## Executive Summary
