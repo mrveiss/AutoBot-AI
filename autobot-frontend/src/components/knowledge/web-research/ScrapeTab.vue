@@ -4,15 +4,20 @@
 <!-- ScrapeTab — "Fetch Page" tab: extract text/markdown from a single URL (MVA-344) -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWebResearch } from '@/composables/knowledge/useWebResearch'
 import type { ScrapeResponse } from '@/composables/knowledge/useWebResearch'
+import { usePermissions } from '@/composables/usePermissions'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ScrapeTab')
 const { t } = useI18n()
 const { scrapePage } = useWebResearch()
+const { holdsPermission } = usePermissions()
+
+// Anyone signed in may read a page; storing it needs the permission the route asks for (#18122).
+const canStore = computed(() => holdsPermission('knowledge.write'))
 
 // #11665: parent blocks submits when the researcher is unavailable/disabled.
 const props = defineProps<{ disabled?: boolean }>()
@@ -39,7 +44,7 @@ async function submit() {
     result.value = await scrapePage({
       url: url.value.trim(),
       render: render.value,
-      ingest: ingest.value,
+      ingest: canStore.value && ingest.value,
       format: format.value,
     })
   } catch (err: unknown) {
@@ -93,7 +98,7 @@ function reset() {
           </select>
         </div>
 
-        <div class="wr-field wr-field--checkbox">
+        <div v-if="canStore" class="wr-field wr-field--checkbox">
           <label class="wr-checkbox-label">
             <input v-model="ingest" type="checkbox" :disabled="isLoading" />
             {{ t('knowledge.webResearch.ingestLabel') }}
