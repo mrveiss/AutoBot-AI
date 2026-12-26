@@ -136,6 +136,7 @@
           -days {{ ca_days }}
           -out {{ ca_cert }}
           -subj '{{ ca_subject }}'
+          -addext 'keyUsage = critical, keyCertSign, cRLSign'
       when: >-
         not _ca_stat.stat.exists
         or (_ca_valid.rc | default(1)) != 0
@@ -261,6 +262,24 @@
       become: true
       when: _key_gen is not skipped
 
+    - name: "Node [{{ inventory_hostname }}] | Resolve the names the cert is valid for (#23858)"
+      ansible.builtin.include_tasks: ../_shared/tasks/node_cert_names.yml
+      when: _key_gen is not skipped
+
+    # `openssl x509 -req` drops what the CSR asks for, so the names are given here.
+    - name: "Node [{{ inventory_hostname }}] | Write the certificate extensions to SLM"
+      ansible.builtin.copy:
+        content: |
+          subjectAltName = {{ autobot_node_cert_san }}
+          basicConstraints = critical, CA:FALSE
+          keyUsage = critical, digitalSignature, keyEncipherment
+          extendedKeyUsage = serverAuth, clientAuth
+        dest: "/tmp/ansible-sign-{{ inventory_hostname }}.ext"
+        mode: "0600"
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+      when: _key_gen is not skipped
+
     - name: "Node [{{ inventory_hostname }}] | Sign CSR with internal CA on SLM"
       ansible.builtin.command:
         cmd: >-
@@ -272,6 +291,7 @@
           -out /tmp/ansible-sign-{{ inventory_hostname }}.crt
           -days {{ node_cert_days }}
           -sha256
+          -extfile /tmp/ansible-sign-{{ inventory_hostname }}.ext
       delegate_to: "{{ slm_manager_inventory_host }}"
       become: true
       when: _key_gen is not skipped
@@ -356,6 +376,7 @@
         state: absent
       loop:
         - "/tmp/ansible-sign-{{ inventory_hostname }}.csr"
+        - "/tmp/ansible-sign-{{ inventory_hostname }}.ext"
         - "/tmp/ansible-sign-{{ inventory_hostname }}.crt"
       delegate_to: "{{ slm_manager_inventory_host }}"
       become: true
