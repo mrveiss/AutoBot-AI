@@ -58,7 +58,7 @@
           <div class="flex items-center gap-1 shrink-0">
             <button
               @click="openRunDialog(template)"
-              class="action-btn text-color-primary"
+              class="action-btn text-autobot-primary!"
               :title="$t('browser.scrapeTemplates.run')"
               :aria-label="$t('browser.scrapeTemplates.run')"
             >
@@ -75,7 +75,7 @@
             </button>
             <button
               @click="confirmDelete(template)"
-              class="action-btn text-red-500"
+              class="action-btn text-autobot-error!"
               :title="$t('browser.scrapeTemplates.delete')"
               :aria-label="$t('browser.scrapeTemplates.delete')"
             >
@@ -112,7 +112,7 @@
               v-model="runDialog.url"
               @keyup.enter="runTemplate"
               type="url"
-              class="flex-1 px-3 py-2 text-sm bg-autobot-bg-secondary border border-autobot-border rounded-lg outline-hidden focus:border-color-primary"
+              class="flex-1 px-3 py-2 text-sm bg-autobot-bg-secondary border border-autobot-border rounded-lg outline-hidden focus:border-autobot-primary"
               :placeholder="runDialog.template?.url_pattern || 'https://...'"
             />
             <button

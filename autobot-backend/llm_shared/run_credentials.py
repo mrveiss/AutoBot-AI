@@ -128,7 +128,36 @@ async def stream_with_llm_principal(principal: tuple | None, stream: AsyncIterat
             yield item
 
 
+class AnsweringCredential:
+    """Per provider, whose credential its last send used: ``""`` the API key, else a sign-in's vault subject."""
+
+    def __init__(self) -> None:
+        self.sources: Dict[str, str] = {}
+
+
+# Filled in by the send itself, so a reply is never filed under a credential that did not make it (#23876). It
+# holds an object, not the value: a send in a child task writes to the same one its caller reads.
+_answering_credential: ContextVar[Optional[AnsweringCredential]] = ContextVar("answering_credential", default=None)
+
+
+def watch_answering_credential() -> AnsweringCredential:
+    """A new record that the sends made from here on, in this task and its children, write to."""
+    record = AnsweringCredential()
+    _answering_credential.set(record)
+    return record
+
+
+def note_answering_credential(provider_name: str, source: str) -> None:
+    """Called where a send picks its credential; the last call before the reply is the one that answered."""
+    record = _answering_credential.get()
+    if record is not None:
+        record.sources[provider_name] = source
+
+
 __all__ = [
+    "AnsweringCredential",
+    "watch_answering_credential",
+    "note_answering_credential",
     "RunCredentialContext",
     "set_run_credentials",
     "get_run_credentials",

@@ -19,27 +19,7 @@ export interface Project {
   user_id: string
 }
 
-/**
- * Outcome of a KB push. `partial` = stored, but the named collection was not
- * joined (#17533).
- *
- * Declared by hand because the route declares no `response_model`, so the
- * generated contract carries `"application/json": unknown` for it
- * (`kb_push_api_transcriber_recordings__recording_id__kb_push_post`) and there
- * is nothing to import. The fields below are read off the handler's own return
- * in `transcriber/routes/kb.py`; the first draft of this interface invented
- * `added`/`already_present`/`missing`, none of which the route sends. Backend
- * fix tracked separately -- until it lands this is an unverified claim, which
- * is what `frontend_api_contract_ratchet_test` counts and why it may not grow.
- */
-export interface KbPushResult {
-  status: 'ok' | 'partial' | string
-  segments: number
-  indexed: number
-  duplicate: number
-  failed: number
-  collection: string | null
-}
+export type KbPushResult = Schemas['KbPushOutcome']
 
 export type RecordingStatus = 'pending' | 'processing' | 'complete' | 'error'
 
@@ -271,8 +251,9 @@ export function useTranscriberApi() {
     //
     // Note the ratchet's detector is a regex over raw file text, so writing the
     // call-site form in a comment counts as one. Do not name it here.
-    kbPush: (recordingId: number, collectionId: string): Promise<KbPushResult> =>
-      api.post(`${base}/recordings/${recordingId}/kb/push`, { collection_id: collectionId }),
+    // Without a collection id the transcript joins none.
+    kbPush: (recordingId: number, collectionId?: string): Promise<KbPushResult> =>
+      api.post(`${base}/recordings/${recordingId}/kb/push`, collectionId ? { collection_id: collectionId } : {}),
     kbStatus: (recordingId: number) =>
       api.get<KbPushStatus>(`${base}/recordings/${recordingId}/kb/status`),
 

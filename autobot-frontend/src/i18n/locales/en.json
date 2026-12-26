@@ -873,7 +873,27 @@
       "realtimeConnecting": "Connecting to Realtime...",
       "realtimeConnected": "Realtime — speak anytime",
       "micRequired": "Mic access required for {mode} mode.",
-      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}.",
+      "session": {
+        "transcriptionFailed": "Transcription failed. Try again.",
+        "sendFailed": "Failed to send message. Try again.",
+        "browserUnsupported": "Voice input requires Chrome, Edge, or Safari 15+.",
+        "micDenied": "Microphone access denied. Allow mic in browser settings.",
+        "speechError": "Speech recognition failed. Try again.",
+        "fullDuplexInitFailed": "Full-duplex mode could not be started.",
+        "micInitFailed": "The microphone could not be started.",
+        "handsFreeInitFailed": "Hands-free mode could not be started.",
+        "isolationRequired": "Hands-free mode requires cross-origin isolation headers (COOP/COEP). Ask your admin to update the nginx config.",
+        "connecting": "Connecting...",
+        "realtimeReady": "Realtime — speak anytime",
+        "connectionFailed": "Connection failed",
+        "ready": "Ready — speak anytime",
+        "listening": "Listening...",
+        "speakingInterrupt": "Speaking — interrupt anytime",
+        "speaking": "AutoBot is speaking...",
+        "serverError": "The voice service reported an error. Try again.",
+        "sessionLimit": "The voice session reached its limit and was ended."
+      }
     },
     "typing": {
       "aiAssistant": "AI Assistant",
@@ -11406,11 +11426,21 @@
       "inKnowledgeBase": "In Knowledge Base",
       "reindex": "Re-index",
       "push": "Push to KB",
-      "collectionIdPlaceholder": "Collection ID",
       "pushing": "Pushing…",
       "confirm": "Confirm",
       "pushFailed": "Could not add this recording to the knowledge base. Please try again.",
-      "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection."
+      "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection.",
+      "collection": "Collection",
+      "noCollection": "No collection",
+      "collectionsFailed": "The collections could not be loaded.",
+      "added": "Added to the knowledge base: {indexed} new, {duplicate} already there.",
+      "alreadyStored": "This recording is already in the knowledge base.",
+      "partialFailed": "Only part was added: {added} of {total} parts. Push again to add the rest.",
+      "allFailed": "Nothing could be added to the knowledge base.",
+      "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed.",
+      "similarKept": "The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again.",
+      "beingAdded": "This recording is being added to the knowledge base already. It will show as added when that is done.",
+      "addNotFinished": "The knowledge base add has not finished. You can push again; if it is still refused, try again later."
     },
     "notices": {
       "separation": {
@@ -11514,17 +11544,25 @@
       "exportWithTranscript": "Word with transcript",
       "saved": "Saved results",
       "failed": "The analysis failed. Please try again.",
-      "failedWithReason": "The analysis failed: {reason}",
-      "exportFailed": "The export failed. Please try again."
+      "exportFailed": "The export failed. Please try again.",
+      "budgetReached": "Your spending limit has been reached. Try again after it resets, or ask an administrator to raise it.",
+      "cutOff": "The analysis was cut off. The text shown is only a part."
     },
     "player": {
       "refused": "Playback was refused. Sign in again or reload the page.",
       "play": "Play",
-      "pause": "Pause"
+      "pause": "Pause",
+      "back": "Back 10 seconds",
+      "forward": "Forward 10 seconds",
+      "position": "Playback position"
     },
     "upload": {
       "failed": "The upload failed. Please try again.",
-      "speakerRange": "Enter a whole number from 1 to {max}."
+      "speakerRange": "Enter a whole number from 1 to {max}.",
+      "title": "Upload recording",
+      "drop": "Drag an audio or video file here, or choose one",
+      "submit": "Upload and process",
+      "uploading": "Uploading…"
     },
     "unsaved": {
       "title": "Text that is not saved",
@@ -11539,8 +11577,9 @@
       "inProgress": "Transcription in progress… The transcript appears here when it is done.",
       "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected. If it is stuck, start it again from the project page.",
       "failed": "Transcription failed.",
-      "failedWithReason": "Transcription failed: {reason}",
-      "noSegments": "No transcript segments were produced for this recording."
+      "noSegments": "No transcript segments were produced for this recording.",
+      "backToProject": "Back to the project",
+      "speakerCount": "Speakers: {count}"
     },
     "project": {
       "loadFailed": "Failed to load this project.",
@@ -11555,11 +11594,63 @@
       "emptyHint": "Upload an audio or video file to start transcribing.",
       "viewTranscript": "View transcript",
       "status": {
-        "pending": "pending",
-        "processing": "processing",
-        "complete": "complete",
-        "error": "error"
+        "pending": "Pending",
+        "processing": "Processing",
+        "complete": "Complete",
+        "error": "Error"
       }
+    },
+    "queued": {
+      "background": "This recording is long, so it is being transcribed in the background.",
+      "queueUnavailable": "The recording was saved, but the background queue is unavailable. Run it again from its page later.",
+      "noSpace": "The server does not have enough free disk space for this recording.",
+      "timedOut": "Processing this recording stopped making progress. Please try again.",
+      "unreadable": "This recording cannot be processed. Check that it is a valid audio file.",
+      "failed": "Transcription is not available right now. Please try again.",
+      "open": "Open the recording",
+      "dismiss": "Dismiss"
+    },
+    "export": {
+      "menu": "Export",
+      "exporting": "Exporting…",
+      "docx": "Word document (.docx)",
+      "pdf": "PDF document (.pdf)",
+      "srt": "Subtitles (.srt)",
+      "vtt": "WebVTT subtitles (.vtt)"
+    },
+    "speaker": {
+      "rename": "Rename {name}",
+      "failed": "The name could not be saved."
+    },
+    "projects": {
+      "title": "Transcriber projects",
+      "subtitle": "Upload audio or video and get a transcript with the speakers told apart.",
+      "new": "New project",
+      "name": "Name",
+      "namePlaceholder": "e.g. Q3 customer interviews",
+      "description": "Description (optional)",
+      "create": "Create project",
+      "creating": "Creating…",
+      "loading": "Loading projects…",
+      "loadFailed": "Failed to load projects.",
+      "empty": "No projects yet.",
+      "emptyHint": "Create a project to upload audio or video.",
+      "created": "Created {date}",
+      "delete": "Delete project {name}",
+      "confirmDelete": "Delete project \"{name}\" and all its recordings?",
+      "deleteFailed": "Failed to delete project.",
+      "createFailed": "Failed to create project.",
+      "nameRequired": "A project name is required."
+    },
+    "failure": {
+      "stopped": "The run stopped without a result. Run it again.",
+      "diskFull": "There is not enough free disk space. Free up space, then run it again.",
+      "tooLong": "The recording is too long to decode (about 37 hours at most). Split it into shorter parts and upload them.",
+      "decodingStalled": "Decoding the file stopped making progress. Check that the file plays, then run it again.",
+      "modelStalled": "Loading the speech model stopped making progress. Check the network, then run it again.",
+      "engineHung": "The speech engine is not responding. Ask an administrator to restart it, then run it again.",
+      "noProvider": "No speech provider could transcribe this recording. Check the language and the speech provider settings, then run it again.",
+      "undecodable": "The file could not be read as audio or video. Upload it in another format."
     }
   },
   "systemStatus": {

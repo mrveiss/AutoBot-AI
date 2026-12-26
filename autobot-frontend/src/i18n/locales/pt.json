@@ -570,7 +570,28 @@
       "hintTapToSpeak": "Toque para falar",
       "fullDuplex": "Duplex completo",
       "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
-      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}.",
+      "session": {
+        "transcriptionFailed": "A transcrição falhou. Tente novamente.",
+        "sendFailed": "Não foi possível enviar a mensagem. Tente novamente.",
+        "browserUnsupported": "A entrada por voz requer Chrome, Edge ou Safari 15 ou superior.",
+        "micDenied": "Acesso ao microfone negado. Permita-o nas definições do navegador.",
+        "speechError": "O reconhecimento de voz falhou. Tente novamente.",
+        "fullDuplexInitFailed": "Não foi possível iniciar o modo full-duplex.",
+        "micInitFailed": "Não foi possível iniciar o microfone.",
+        "handsFreeInitFailed": "Não foi possível iniciar o modo mãos-livres.",
+        "isolationRequired": "O modo mãos-livres requer cabeçalhos de isolamento de origem cruzada (COOP/COEP). Peça ao administrador para atualizar a configuração do nginx.",
+        "connecting": "A ligar...",
+        "realtimeReady": "Tempo real — fale quando quiser",
+        "connectionFailed": "Falha na ligação",
+        "ready": "Pronto — fale quando quiser",
+        "listening": "A ouvir...",
+        "speakingInterrupt": "A falar — interrompa quando quiser",
+        "speaking": "O AutoBot está a falar...",
+        "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
+        "sessionLimit": "A sessão de voz atingiu o limite e foi terminada."
+      },
+      "realtimeWebrtc": "WebRTC em tempo real"
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -5235,11 +5256,21 @@
       "inKnowledgeBase": "Na base de conhecimento",
       "reindex": "Reindexar",
       "push": "Enviar para a base de conhecimento",
-      "collectionIdPlaceholder": "ID da coleção",
       "pushing": "Enviando…",
       "confirm": "Confirmar",
       "pushFailed": "Não foi possível adicionar esta gravação à base de conhecimento. Tente novamente.",
-      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção."
+      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção.",
+      "collection": "Coleção",
+      "noCollection": "Sem coleção",
+      "collectionsFailed": "Não foi possível carregar as coleções.",
+      "added": "Adicionado à base de conhecimento: {indexed} novos, {duplicate} já existentes.",
+      "alreadyStored": "Esta gravação já está na base de conhecimento.",
+      "partialFailed": "Só foi adicionada uma parte: {added} de {total} partes. Adicione novamente para incluir o resto.",
+      "allFailed": "Não foi possível adicionar nada à base de conhecimento.",
+      "handoverFailed": "A transcrição está pronta, mas não foi possível adicioná-la à base de conhecimento.",
+      "similarKept": "A base de conhecimento manteve um texto anterior quase idêntico, por isso esta versão não foi adicionada. Remova ou edite a entrada anterior e adicione novamente.",
+      "beingAdded": "Esta gravação já está a ser adicionada à base de conhecimento. Aparecerá como adicionada quando terminar.",
+      "addNotFinished": "A adição à base de conhecimento não terminou. Pode adicionar novamente; se continuar a ser recusada, tente mais tarde."
     },
     "notices": {
       "separation": {
@@ -5343,17 +5374,25 @@
       "exportWithTranscript": "Word com a transcrição",
       "saved": "Resultados guardados",
       "failed": "A análise falhou. Tente novamente.",
-      "failedWithReason": "A análise falhou: {reason}",
-      "exportFailed": "A exportação falhou. Tente novamente."
+      "exportFailed": "A exportação falhou. Tente novamente.",
+      "budgetReached": "Atingiu o limite de despesas. Tente novamente após a reposição ou peça a um administrador que o aumente.",
+      "cutOff": "A análise foi interrompida. O texto mostrado é apenas uma parte."
     },
     "player": {
       "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",
       "play": "Reproduzir",
-      "pause": "Pausar"
+      "pause": "Pausar",
+      "back": "Recuar 10 segundos",
+      "forward": "Avançar 10 segundos",
+      "position": "Posição de reprodução"
     },
     "upload": {
       "failed": "O carregamento falhou. Tente novamente.",
-      "speakerRange": "Introduza um número inteiro de 1 a {max}."
+      "speakerRange": "Introduza um número inteiro de 1 a {max}.",
+      "title": "Carregar gravação",
+      "drop": "Arraste para aqui um ficheiro de áudio ou vídeo, ou escolha um",
+      "submit": "Carregar e processar",
+      "uploading": "A carregar…"
     },
     "asr": {
       "heading": "Fornecedor de voz para texto",
@@ -5380,8 +5419,9 @@
       "inProgress": "Transcrição em curso… O texto aparece aqui quando terminar.",
       "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida. Se ficar parada, inicie-a de novo na página do projeto.",
       "failed": "A transcrição falhou.",
-      "failedWithReason": "A transcrição falhou: {reason}",
-      "noSegments": "Não foi produzido nenhum segmento para esta gravação."
+      "noSegments": "Não foi produzido nenhum segmento para esta gravação.",
+      "backToProject": "Voltar ao projeto",
+      "speakerCount": "Oradores: {count}"
     },
     "project": {
       "loadFailed": "Não foi possível carregar este projeto.",
@@ -5396,11 +5436,63 @@
       "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
       "viewTranscript": "Ver transcrição",
       "status": {
-        "pending": "pendente",
-        "processing": "a processar",
-        "complete": "concluída",
-        "error": "erro"
+        "pending": "Pendente",
+        "processing": "A processar",
+        "complete": "Concluída",
+        "error": "Erro"
       }
+    },
+    "queued": {
+      "background": "Esta gravação é longa, por isso está a ser transcrita em segundo plano.",
+      "queueUnavailable": "A gravação foi guardada, mas a fila em segundo plano não está disponível. Volte a executá-la mais tarde a partir da respetiva página.",
+      "noSpace": "O servidor não tem espaço livre em disco suficiente para esta gravação.",
+      "timedOut": "O processamento desta gravação deixou de avançar. Tente novamente.",
+      "unreadable": "Não é possível processar esta gravação. Verifique se é um ficheiro de áudio válido.",
+      "failed": "A transcrição não está disponível de momento. Tente novamente.",
+      "open": "Abrir a gravação",
+      "dismiss": "Dispensar"
+    },
+    "export": {
+      "menu": "Exportar",
+      "exporting": "A exportar…",
+      "docx": "Documento Word (.docx)",
+      "pdf": "Documento PDF (.pdf)",
+      "srt": "Legendas (.srt)",
+      "vtt": "Legendas WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Mudar o nome de {name}",
+      "failed": "Não foi possível guardar o nome."
+    },
+    "projects": {
+      "title": "Projetos de transcrição",
+      "subtitle": "Carregue áudio ou vídeo e obtenha uma transcrição com os oradores distinguidos.",
+      "new": "Novo projeto",
+      "name": "Nome",
+      "namePlaceholder": "p. ex. Entrevistas a clientes do 3.º trimestre",
+      "description": "Descrição (opcional)",
+      "create": "Criar projeto",
+      "creating": "A criar…",
+      "loading": "A carregar projetos…",
+      "loadFailed": "Não foi possível carregar os projetos.",
+      "empty": "Ainda não há projetos.",
+      "emptyHint": "Crie um projeto para carregar áudio ou vídeo.",
+      "created": "Criado em {date}",
+      "delete": "Eliminar o projeto {name}",
+      "confirmDelete": "Eliminar o projeto «{name}» e todas as suas gravações?",
+      "deleteFailed": "Não foi possível eliminar o projeto.",
+      "createFailed": "Não foi possível criar o projeto.",
+      "nameRequired": "O nome do projeto é obrigatório."
+    },
+    "failure": {
+      "stopped": "O processamento parou sem resultado. Execute novamente.",
+      "diskFull": "Não há espaço livre suficiente no disco. Liberte espaço e execute novamente.",
+      "tooLong": "A gravação é demasiado longa para descodificar (no máximo cerca de 37 horas). Divida-a em partes mais curtas e carregue-as.",
+      "decodingStalled": "A descodificação do ficheiro deixou de avançar. Verifique se o ficheiro é reproduzido e execute novamente.",
+      "modelStalled": "O carregamento do modelo de voz deixou de avançar. Verifique a rede e execute novamente.",
+      "engineHung": "O motor de voz não responde. Peça a um administrador que o reinicie e execute novamente.",
+      "noProvider": "Nenhum fornecedor de voz conseguiu transcrever esta gravação. Verifique o idioma e as definições do fornecedor e execute novamente.",
+      "undecodable": "Não foi possível ler o ficheiro como áudio ou vídeo. Carregue-o noutro formato."
     }
   },
   "systemStatus": {
