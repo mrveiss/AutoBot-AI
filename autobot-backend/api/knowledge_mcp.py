@@ -30,7 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.ownership_index import refuses_platform_wide
-from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
+from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, servable_unquarantined, with_quarantine
 from knowledge.schemas.mcp import (
     DocumentAddRequest,
     KnowledgeSearchRequest,
@@ -94,6 +94,14 @@ async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
     stats = {name: source[key] for name, key in keys.items() if key in source}
     stats["index_name"] = kb.redis_index_name
     return stats
+
+
+async def _readable_fact_content(kb, fact_id: str, current_user) -> "str | None":
+    """The text of fact *fact_id* if a search would serve it to this caller, else None (#13569)."""
+    fact = await asyncio.to_thread(kb.get_fact, fact_id)
+    hits = servable_unquarantined([{**fact, "id": fact_id}] if fact else [])  # #13009: the search path's gate
+    hits = await filter_for_caller(hits, kb, current_user)  # #16665: and its visibility filter
+    return hits[0].get("content", "") if hits else None
 
 
 def _create_search_tool() -> McpToolsResponse:
@@ -1064,33 +1072,14 @@ async def read_kb_resource(
             content = json.dumps(await _knowledge_stats(kb))
             mime_type = "application/json"
 
-        elif resource_type == "doc":
+        elif resource_type in ("doc", "chunk"):
+            label = "Document" if resource_type == "doc" else "Chunk"
             if not identifier:
-                return {"success": False, "error": "Document ID required"}
-            # Retrieve document by ID
-            # Note: This is a simplified implementation - you'd need to
-            # implement document retrieval by ID in the knowledge base
-            # Issue #13009: exclude quarantined research facts (#12622).
-            results = await kb.search(query=f"id:{identifier}", top_k=1, filters=RESEARCH_QUARANTINE_FILTER)
-            results = await filter_for_caller(results, kb, current_user)  # #16665
-            if results:
-                content = results[0].get("content", "")
-                mime_type = "text/plain"
-            else:
-                return {"success": False, "error": f"Document not found: {identifier}"}
-
-        elif resource_type == "chunk":
-            if not identifier:
-                return {"success": False, "error": "Chunk ID required"}
-            # Retrieve chunk by ID
-            # Issue #13009: exclude quarantined research facts (#12622).
-            results = await kb.search(query=f"chunk_id:{identifier}", top_k=1, filters=RESEARCH_QUARANTINE_FILTER)
-            results = await filter_for_caller(results, kb, current_user)  # #16665
-            if results:
-                content = results[0].get("content", "")
-                mime_type = "text/plain"
-            else:
-                return {"success": False, "error": f"Chunk not found: {identifier}"}
+                return {"success": False, "error": f"{label} ID required"}
+            content = await _readable_fact_content(kb, identifier, current_user)
+            if content is None:
+                return {"success": False, "error": f"{label} not found: {identifier}"}
+            mime_type = "text/plain"
 
         else:
             return {"success": False, "error": f"Unknown resource type: {resource_type}"}

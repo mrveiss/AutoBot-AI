@@ -48,7 +48,11 @@ class _Audit:
 
 
 def _kb(facts):
-    return SimpleNamespace(ownership_manager=KnowledgeOwnership(MagicMock()), search=AsyncMock(return_value=facts))
+    return SimpleNamespace(
+        ownership_manager=KnowledgeOwnership(MagicMock()),
+        search=AsyncMock(return_value=facts),
+        get_fact=MagicMock(return_value=facts[0] if facts else None),
+    )
 
 
 async def _drain():
