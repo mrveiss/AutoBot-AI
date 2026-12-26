@@ -104,3 +104,44 @@ def test_a_download_run_by_substitution_or_group_is_forbidden(executor: SecureCo
 )
 def test_contrast_a_download_that_is_only_data_is_not_flagged(command: str) -> None:
     assert not [finding for finding in piped_shell_findings(command) if "#23300" in finding]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"curl {_URL} |\nbash",
+        f"curl {_URL} |&\nbash",
+        f"curl {_URL} | # c\nbash",
+        f"curl {_URL} | \\\nbash",
+        f"if curl {_URL} | sh; then :; fi",
+        f"while curl {_URL} | sh; do :; done",
+        f"curl {_URL} | if true; then bash; fi",
+        f'curl {_URL} | while read l; do sh -c "$l"; done',
+        f"curl {_URL} | . /dev/stdin",
+        f"curl {_URL} | source /dev/stdin",
+        f"curl {_URL} | $SHELL",
+        f"curl {_URL} | bash -c 'sh'",
+    ],
+)
+def test_a_pipe_hidden_by_shell_syntax_is_forbidden(executor: SecureCommandExecutor, command: str) -> None:
+    assert [finding for finding in piped_shell_findings(command) if "#23300" in finding]
+    assert executor.assess_command_risk(command)[0] is CommandRisk.FORBIDDEN
+
+
+@pytest.mark.parametrize("opening", ["docker ps |\n", "docker ps | # c\n"])
+def test_the_container_rule_keeps_its_pipe_across_a_newline(opening: str) -> None:
+    assert [finding for finding in piped_shell_findings(opening + "sh") if "Container CLI" in finding]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f'curl {_URL} | while read l; do echo "$l"; done',
+        f"curl {_URL} | if true; then jq .; fi",
+        f"curl {_URL} | bash -c 'jq .'",
+        f"if curl {_URL}; then sh x.sh; fi",
+        f"curl {_URL}\nbash x.sh",
+    ],
+)
+def test_contrast_shell_syntax_around_a_download_that_nothing_runs(command: str) -> None:
+    assert not [finding for finding in piped_shell_findings(command) if "#23300" in finding]

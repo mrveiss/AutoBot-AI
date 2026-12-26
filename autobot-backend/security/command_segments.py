@@ -30,7 +30,8 @@ with no line after it has no body to hide anything, so it splits normally.) A he
 
 from __future__ import annotations
 
-from typing import AbstractSet, Callable, List, Optional, Tuple
+import re
+from typing import AbstractSet, Callable, FrozenSet, List, Optional, Tuple
 
 #: Longest first, so ``&&`` is never read as two ``&``.
 _OPERATORS = ("&&", "||", "|&", ";", "|", "&", "\n")
@@ -41,8 +42,10 @@ UNTERMINATED_HEREDOC = "<<here-doc-without-terminator>>"
 #: Characters that end a here-doc's delimiter word when unquoted.
 _WORD_END = " \t\n;&|<>()"
 
-#: A pending here-doc: its delimiter (``None`` if unreadable) and whether ``<<-`` strips tabs.
-_HereDoc = Tuple[Optional[str], bool]
+#: A pending here-doc: delimiter (``None`` if unreadable), ``<<-`` strips tabs, delimiter quoted.
+_HereDoc = Tuple[Optional[str], bool, bool]
+
+PIPES = frozenset({"|", "|&"})
 
 
 def _operator_at(command: str, i: int) -> str:
@@ -106,6 +109,7 @@ def split_command_line(command: str, unwrap: bool = True) -> List[Tuple[str, str
     segment before them. Here-doc bodies are skipped (see the module docstring).
     ``unwrap=False`` keeps the grouping words, for :func:`piped_segments`.
     """
+    command = join_continuations(command)
     pairs: List[Tuple[str, str]] = []
     heredocs: List[_HereDoc] = []
     start = i = 0
@@ -134,7 +138,8 @@ def _read_heredoc(command: str, j: int, heredocs: List[_HereDoc]) -> int:
     while j < len(command) and command[j] in " \t":
         j += 1
     end, delimiter = _heredoc_word(command, j)
-    heredocs.append((delimiter or None, strip_tabs))  # `<<` with no word never terminates
+    quoted = any(ch in "'\"\\" for ch in command[j:end])
+    heredocs.append((delimiter or None, strip_tabs, quoted))  # `<<` with no word never terminates
     return end
 
 
@@ -161,7 +166,7 @@ def _past_bodies(command: str, newline: int, heredocs: List[_HereDoc]) -> int:
     ``newline`` ends the line that opened them; bodies follow in order.
     """
     pos = newline
-    for delimiter, strip_tabs in heredocs:
+    for delimiter, strip_tabs, _quoted in heredocs:
         while True:
             if pos >= len(command):
                 return -1
@@ -173,6 +178,65 @@ def _past_bodies(command: str, newline: int, heredocs: List[_HereDoc]) -> int:
                 break
     heredocs.clear()
     return pos
+
+
+class _Reader:
+    """Where the shell joins lines and expands substitutions: not in ``'...'``, comments or quoted bodies."""
+
+    def __init__(self, command: str) -> None:
+        self.command = command
+        self.in_double = False
+        self.body_end = 0  # inside an unquoted here-doc body below this index: quotes there are text
+        self.heredocs: List[_HereDoc] = []
+
+    def literal(self, i: int) -> bool:
+        return self.in_double or i < self.body_end
+
+    def skip(self, i: int) -> Optional[int]:
+        """Index past what starts at ``command[i]`` and is passed over whole, else ``None``."""
+        command, ch = self.command, self.command[i]
+        if ch == "\\":
+            return i + 2
+        if ch == "\n" and self.heredocs and i >= self.body_end:
+            return self._enter_body(i)
+        if i < self.body_end:
+            return None
+        if ch == '"':
+            self.in_double = not self.in_double
+            return i + 1
+        if self.in_double:
+            return None
+        if ch == "'":
+            return _quoted_end(command, i, escapes=i > 0 and command[i - 1] == "$")
+        if command.startswith("<<", i):
+            return i + 3 if command.startswith("<<<", i) else _read_heredoc(command, i + 2, self.heredocs)
+        return _skip_literal(command, i) if ch == "#" else None
+
+    def _enter_body(self, newline: int) -> Optional[int]:
+        heredoc = self.heredocs.pop(0)
+        end = _past_bodies(self.command, newline, [heredoc])
+        if end < 0:  # no terminator: the splitter rates that; here the rest is read as code
+            self.heredocs.clear()
+            return None
+        if heredoc[2]:
+            return end
+        self.body_end = end
+        return None
+
+
+def join_continuations(command: str) -> str:
+    """``command`` with each backslash-newline removed wherever the shell removes it."""
+    if "\\\n" not in command:
+        return command
+    reader, kept, done, i = _Reader(command), [], 0, 0
+    while i < len(command):
+        if command.startswith("\\\n", i):
+            kept.append(command[done:i])
+            done = i = i + 2
+            continue
+        skipped = reader.skip(i)
+        i = i + 1 if skipped is None else skipped
+    return "".join(kept) + command[done:]
 
 
 #: Openers that wrap a command without being it: ``(cmd)``, ``{ cmd; }``, ``! cmd``.
@@ -217,18 +281,15 @@ def _without_unbalanced_closers(segment: str) -> str:
 def _append(pairs: List[Tuple[str, str]], segment: str, op: str, unwrap: bool) -> None:
     """Add a non-empty segment; an empty one passes its operator to the last."""
     segment = _unwrapped(segment) if unwrap else segment.strip()
-    if segment:
+    if segment and not segment.startswith("#"):
         pairs.append((segment, op))
-    elif pairs and op:
+    elif pairs and op and pairs[-1][1] not in PIPES:  # a newline or comment after ``|`` keeps the pipe
         pairs[-1] = (pairs[-1][0], op)
 
 
 def command_segments(command: str) -> List[str]:
     """The commands ``command`` runs, in order (one entry for a plain command)."""
     return [segment for segment, _op in split_command_line(command)]
-
-
-PIPES = frozenset({"|", "|&"})
 
 
 def _group_change(segment: str) -> Tuple[int, int]:
@@ -251,26 +312,52 @@ def _group_change(segment: str) -> Tuple[int, int]:
     return opened, closed
 
 
-def piped_segments(command: str) -> List[Tuple[str, List[str]]]:
-    """``(command, the commands whose output can reach its stdin)`` for each command of the line (#23300).
+_OPENING_WORDS = frozenset({"if", "while", "until", "for", "case", "select"})
+_CLOSING_WORDS = frozenset({"fi", "done", "esac"})
+_KEYWORD_PREFIX = re.compile(r"^(?:(?:if|then|elif|else|while|until|do|!|time)\s+)+")
 
-    A ``( )`` or ``{ }`` group feeds a pipe with everything it runs, and a group that is fed by a pipe
-    gives that input to every command inside it.
+
+def _past_keywords(segment: str) -> str:
+    """``segment`` from its command on: ``if curl x`` -> ``curl x``."""
+    body = _unwrapped(segment)
+    while match := _KEYWORD_PREFIX.match(body):
+        body = _unwrapped(body[match.end() :])
+    return body
+
+
+def _compound_change(segment: str) -> Tuple[int, int]:
+    """:func:`_group_change` plus the ``if`` / ``while`` ... ``fi`` / ``done`` compound commands."""
+    opened, closed = _group_change(segment)
+    words = segment.lstrip("({! \t").split()
+    while words and words[0] in ("then", "do", "else"):
+        words = words[1:]
+    first = words[0] if words else ""
+    return opened + (first in _OPENING_WORDS), closed + (first in _CLOSING_WORDS)
+
+
+def piped_segments(command: str, facts: Callable[[str], FrozenSet]) -> List[Tuple[str, FrozenSet]]:
+    """``(command, facts about everything that can reach its stdin)`` for each command of the line (#23300).
+
+    A group or compound command feeds a pipe with everything it runs, and one that is fed by a pipe
+    gives that input to every command inside it. ``facts`` is asked once per command, so a long
+    pipeline costs one pass.
     """
-    found: List[Tuple[str, List[str]]] = []
-    groups: List[Tuple[List[str], List[str]]] = [([], [])]  # (the group's stdin, everything it ran)
-    incoming: Optional[List[str]] = None
+    found: List[Tuple[str, FrozenSet]] = []
+    nothing: FrozenSet = frozenset()
+    groups: List[List[FrozenSet]] = [[nothing, nothing]]  # [the group's stdin, everything it ran]
+    incoming: Optional[FrozenSet] = None
     for text, operator in split_command_line(command, unwrap=False):
-        opened, closed = _group_change(text)
-        groups.extend((groups[-1][0] if incoming is None else incoming, []) for _ in range(opened))
+        opened, closed = _compound_change(text)
+        groups.extend([groups[-1][0] if incoming is None else incoming, nothing] for _ in range(opened))
         fed = groups[-1][0] if incoming is None else incoming
-        body = _unwrapped(text)
+        body = _past_keywords(text)
+        flowed = fed
         if body:
             found.append((body, fed))
-        flowed = fed + [body] if body else fed
+            flowed = fed | facts(body)
         for _ in range(min(closed, len(groups) - 1)):
-            flowed = groups.pop()[1] + flowed
-        groups[-1][1].extend(flowed)
+            flowed = groups.pop()[1] | flowed
+        groups[-1][1] = groups[-1][1] | flowed
         incoming = flowed if operator in PIPES else None
     return found
 
@@ -303,49 +390,59 @@ def split_substitutions(
 ) -> Optional[Tuple[str, List[str]]]:
     """``command`` with each ``$(...)``, backtick and ``<(...)`` replaced by :data:`SUBSTITUTED`, and their texts.
 
-    None if one never closes. Single quotes keep their text as data; inside double quotes a
-    substitution still runs (#23920). ``mask(whole, inner)`` chooses what stands in each place.
+    None if one never closes. Single quotes, comments and quoted here-doc bodies keep their text as
+    data; double quotes and unquoted bodies still expand (#23920). Lines are joined first.
+    ``mask(whole, inner)`` chooses what stands in each place.
     """
+    command = join_continuations(command)
+    reader = _Reader(command)
     kept: List[str] = []
     found: List[str] = []
-    in_double, i, done = False, 0, 0
+    i, done = 0, 0
     while i < len(command):
         ch = command[i]
-        opens = command.startswith("$(", i) and not command.startswith("$((", i)
-        if ch == "\\":
-            i += 2
+        opens = command.startswith("$(", i)
+        if opens and _is_arithmetic(command, i):
+            i += 3
             continue
-        if ch == "'" and not in_double:
-            i = _quoted_end(command, i, escapes=i > 0 and command[i - 1] == "$")
+        process = not reader.literal(i) and command.startswith(("<(", ">("), i)
+        if ch != "`" and not opens and not process:
+            skipped = reader.skip(i)
+            i = i + 1 if skipped is None else skipped
             continue
-        if ch == '"':
-            in_double = not in_double
-        elif ch == "`" or opens or (not in_double and command.startswith(("<(", ">("), i)):
-            start = i + 1 if ch == "`" else i + 2
-            end = _closing(command, start, "`" if ch == "`" else ")")
-            if end < 0:
-                return None
-            found.append(command[start:end])
-            kept.append(command[done:i] + mask(command[i : end + 1], command[start:end]))
-            i, done = end, end + 1
-        i += 1
+        start = i + 1 if ch == "`" else i + 2
+        end = _closing(command, start, "`" if ch == "`" else ")")
+        if end < 0:
+            return None
+        found.append(command[start:end])
+        kept.append(command[done:i] + mask(command[i : end + 1], command[start:end]))
+        i = done = end + 1
     return "".join(kept) + command[done:], found
+
+
+def _is_arithmetic(command: str, i: int) -> bool:
+    """True for ``$((...))``; ``$((cmd) )`` is a substitution holding a subshell."""
+    if not command.startswith("$((", i):
+        return False
+    end = _closing(command, i + 2, ")")
+    return end < 0 or _closing(command, i + 3, ")") == end - 1
 
 
 def _closing(command: str, i: int, closer: str) -> int:
     """Index of the ``closer`` ending the substitution whose text starts at ``i``, or -1."""
-    depth = 0
+    reader, depth = _Reader(command), 0
     while i < len(command):
         ch = command[i]
         if ch == "\\":
             i += 2
             continue
-        if ch == closer and not depth:
-            return i
-        if closer == ")" and ch in "'\"":
-            i = _quoted_end(command, i)
+        if closer == ")" and (skipped := reader.skip(i)) is not None:
+            i = skipped
             continue
-        depth += {"(": 1, ")": -1}.get(ch, 0) if closer == ")" else 0
+        if not reader.in_double:
+            if ch == closer and not depth:
+                return i
+            depth += {"(": 1, ")": -1}.get(ch, 0) if closer == ")" else 0
         i += 1
     return -1
 

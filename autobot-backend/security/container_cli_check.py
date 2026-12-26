@@ -11,8 +11,9 @@ pipeline (``echo "docker ..." | sh``) is denied when a container CLI is anywhere
 """
 
 import os
+import re
 import shlex
-from typing import List, Optional, Tuple
+from typing import FrozenSet, List, Optional, Tuple
 
 from security.command_segments import (
     UNTERMINATED_HEREDOC,
@@ -268,6 +269,7 @@ def _stdin_program(segment: str) -> Optional[str]:
 _FETCHED = "__downloaded__"
 _SOURCES = frozenset({"source", "."})
 _INPUT_RUNNERS = frozenset({"xargs", "parallel"})
+_VARIABLE_COMMAND = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
 
 
 def _downloads(text: str) -> bool:
@@ -286,60 +288,92 @@ def _marked(command: str) -> str:
     return command if split is None else split[0]
 
 
-def _runs_fetched(segment: str) -> Optional[str]:
-    """The command in ``segment`` that runs a downloading substitution as its program, or None (#23300)."""
+def _words(tokens: List[str]) -> List[str]:
+    """The command behind its wrappers, unquoted; empty when there is none to read."""
+    return [strip_docker_quoting(t) for t in unwrapped_command(tokens) or []]
+
+
+def _runs_fetched(segment: str, marks: FrozenSet[str]) -> Optional[str]:
+    """The command in ``segment`` that runs one of ``marks`` (downloaded text) as its program (#23300)."""
     tokens = split_or_fallback(segment)
-    words = [strip_docker_quoting(t) for t in unwrapped_command(tokens) or []]
+    words = _words(tokens)
     if not words:
         return None
     name = os.path.basename(words[0])
-    if _FETCHED in words[0]:
+    if any(mark in words[0] for mark in marks):
         return "the shell"
     if name == "eval":
-        return name if any(_FETCHED in word for word in words[1:]) else None
+        return name if any(mark in word for word in words[1:] for mark in marks) else None
     if name in _SOURCES:
-        return name if words[1:2] == [_FETCHED] else None
+        return name if words[1:2] and words[1] in marks else None
     head = command_args(tokens, INTERPRETERS)
     if not head:
         return None
     parts = shell_c_parts(head) if command_args(tokens, SHELL_BINARIES) else None
-    source = parts[0] if parts else program_source([strip_docker_quoting(t) for t in head])
-    return os.path.basename(strip_docker_quoting(head[0])) if _FETCHED in (source or "") else None
+    source = (parts[0] if parts else program_source([strip_docker_quoting(t) for t in head])) or ""
+    return os.path.basename(strip_docker_quoting(head[0])) if any(mark in source for mark in marks) else None
 
 
-def _fed_program(segment: str) -> Optional[str]:
-    """What in ``segment`` runs its piped input: an interpreter, ``source``, or one behind ``xargs``."""
+def _fed_program(segment: str, depth: int = 0) -> Optional[str]:
+    """What in ``segment`` runs its piped input: an interpreter (also inside ``-c``), ``source``, ``$SHELL``."""
     tokens = split_or_fallback(segment)
-    words = [strip_docker_quoting(t) for t in unwrapped_command(tokens) or []]
+    words = _words(tokens)
     if words and words[0] in _SOURCES and words[1:2] and words[1] in STDIN_PATHS:
+        return words[0]
+    if words and _VARIABLE_COMMAND.fullmatch(words[0]):
         return words[0]
     runner = command_args(tokens, OPAQUE_WRAPPERS)
     if runner and os.path.basename(strip_docker_quoting(runner[0])) in _INPUT_RUNNERS:
         behind = find_binary(runner[1:], INTERPRETERS)
         if behind:
             return os.path.basename(behind[0].split()[0])
+    shell = command_args(tokens, SHELL_BINARIES)
+    parts = shell_c_parts(shell) if shell else None
+    if parts and parts[0] and depth < _MAX_DEPTH:  # the string's own commands inherit the pipe
+        inner = (_fed_program(text, depth + 1) for text in command_segments(parts[0]))
+        return next((program for program in inner if program), None)
     return _stdin_program(segment)
+
+
+def _upstream_facts(segment: str) -> FrozenSet:
+    """What a command puts into its pipe that matters here: a download, a container CLI word."""
+    found = {("download", "")} if _downloads(segment) else set()
+    cli = first_word_in(segment, CONTAINER_CLIS)
+    return frozenset(found | ({("cli", cli.split()[0])} if cli else set()))
+
+
+def _read_marks(segment: str) -> FrozenSet[str]:
+    """``$name`` and ``${name}`` for each variable a ``read`` in ``segment`` fills."""
+    words = _words(split_or_fallback(segment))
+    if words[:1] != ["read"]:
+        return frozenset()
+    names = [word for word in words[1:] if word.isidentifier()] or ["REPLY"]
+    return frozenset(mark for name in names for mark in (f"${name}", f"${{{name}}}"))
 
 
 def piped_shell_findings(command: str) -> List[str]:
     """A shell or interpreter given text from elsewhere runs what nobody inspected.
 
     Denied when a container CLI is anywhere upstream of a shell (#22929), or a network tool is anywhere
-    upstream of a shell or interpreter, or its output is substituted in as the program (#23300). Needs
-    the WHOLE line: the executor judges a chained line segment by segment and calls this on the line first.
+    upstream of a shell or interpreter, or its output is substituted in or ``read`` in as the program
+    (#23300). Needs the WHOLE line: the executor judges a chained line segment by segment and calls
+    this on the line first.
     """
-    found = []
-    for segment, upstream in piped_segments(_marked(command)):
-        program = _runs_fetched(segment)
+    found, marks = [], frozenset({_FETCHED})
+    for segment, upstream in piped_segments(_marked(command), _upstream_facts):
+        downloaded = ("download", "") in upstream
+        if downloaded:
+            marks |= _read_marks(segment)
+        program = _runs_fetched(segment, marks)
         if program:
             found.append(f"A network download is run by {program}, unread (#23300)")
         program = _fed_program(segment) if upstream else None
         if not program:
             continue
-        cli = next((hit for text in upstream if (hit := first_word_in(text, CONTAINER_CLIS))), None)
-        if cli and program in SHELL_BINARIES:
-            found.append(f"Container CLI feeds a shell that reads its program from stdin: {cli.split()[0]}")
-        if any(_downloads(text) for text in upstream):
+        clis = sorted(name for kind, name in upstream if kind == "cli")
+        if clis and program in SHELL_BINARIES:
+            found.append(f"Container CLI feeds a shell that reads its program from stdin: {clis[0]}")
+        if downloaded:
             found.append(f"A network download feeds {program}, which runs it unread (#23300)")
     return list(dict.fromkeys(found))
 
