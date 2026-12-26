@@ -286,6 +286,11 @@ def _deletes_facts(op: CollectionOp, selector: dict) -> bool:
     return op is BULK_DELETE or bool(selector.get("delete_facts"))
 
 
+def _leased_collections(op: CollectionOp, kb, selector: dict) -> list[str]:
+    """The Chroma collection whose delete lease this delete needs (#21945): none when no fact is deleted."""
+    return [kb.chromadb_collection] if op is DOCUMENTS_DELETE or _deletes_facts(op, selector) else []
+
+
 async def _refuse_recreated(approval: "Approval", audit: Audit, collection: dict) -> None:
     """Delete nothing when the collection is not the one that was approved (deleted and re-created under its id)."""
     approved = ((approval.context or {}).get("plan") or {}).get("created_at")
@@ -380,6 +385,7 @@ async def execute(op: CollectionOp, approval: "Approval", session: "AsyncSession
         failure=lambda exc: {"error": type(exc).__name__},
         completion=lambda count: {"deleted": count},
         details=lambda fields: decision_details(approval, self_approval, selector=selector, **fields),
+        collections=_leased_collections(op, kb, selector),
     )
     suffix = " (self-approved by the only admin)." if self_approval else "."
     body = f"Ran {op.operation}: {deleted} facts deleted{suffix}"
