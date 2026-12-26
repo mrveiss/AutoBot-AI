@@ -159,7 +159,7 @@ onMounted(() => {
     <div v-if="showForm" class="kb-push-form flex flex-wrap items-center gap-2">
       <label v-if="collections.length" class="flex items-center gap-2 text-sm">
         {{ t('transcriber.kbPush.collection') }}
-        <select v-model="collectionId" class="rounded border border-autobot-border bg-autobot-bg-card p-1">
+        <select v-model="collectionId" class="rounded border border-autobot-border bg-autobot-bg-input p-1">
           <option value="">{{ t('transcriber.kbPush.noCollection') }}</option>
           <option v-for="item in collections" :key="item.id" :value="item.id">{{ item.name }}</option>
         </select>

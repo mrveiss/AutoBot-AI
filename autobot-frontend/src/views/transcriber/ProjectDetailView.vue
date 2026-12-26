@@ -183,7 +183,7 @@ onMounted(load)
 
     <EmptyState v-else-if="!recordings.length" :title="t('transcriber.project.empty')" :description="t('transcriber.project.emptyHint')" />
 
-    <ul v-else class="recordings-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-card p-0">
+    <ul v-else class="recordings-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-elevated p-0">
       <li v-for="recording in recordings" :key="recording.id" class="recording-card flex flex-wrap items-center gap-3 border-b border-autobot-border px-4 py-3 last:border-b-0">
         <div class="recording-main flex min-w-0 flex-1 basis-60 flex-col gap-1">
           <span class="break-words font-mono text-sm font-semibold text-autobot-text-primary">{{ recording.filename }}</span>

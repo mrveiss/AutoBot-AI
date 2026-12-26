@@ -302,7 +302,7 @@ onMounted(load)
       </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <!-- Stays at the top while the transcript scrolls under it (#23668). -->
-      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-card p-2">
+      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-2">
         <VideoPlayer
           v-if="recording?.has_video"
           ref="player"
@@ -321,7 +321,7 @@ onMounted(load)
       </div>
       <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
       <fieldset v-if="recording && speakers.length" class="transcript-controls m-0 min-w-0 border-0 p-0" :disabled="isLocked">
-        <SpeakersPanel class="rounded-lg border border-autobot-border bg-autobot-bg-card p-4" :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
+        <SpeakersPanel class="rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4" :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
         <SpeakerSuggestions
           :recording-id="recordingId"
           :speakers="speakers"
@@ -335,7 +335,7 @@ onMounted(load)
       </BaseButton>
       <AiAnalysisPanel
         v-if="showAi"
-        class="rounded-lg border border-autobot-border bg-autobot-bg-card p-4"
+        class="rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4"
         :recording-id="recordingId"
         :filename="recording?.filename ?? ''"
         :segments="segments"
@@ -344,7 +344,7 @@ onMounted(load)
         @close="showAi = false"
         @seek="onSegmentSeek"
       />
-      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-40 [&>*]:rounded [&>*]:border [&>*]:border-autobot-border [&>*]:bg-autobot-bg-card [&>*]:p-2">
+      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-40 [&>*]:rounded [&>*]:border [&>*]:border-autobot-border [&>*]:bg-autobot-bg-input [&>*]:p-2">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
         <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
           <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
@@ -355,7 +355,7 @@ onMounted(load)
       <p v-if="refreshError" class="transcript-error" role="alert">{{ t('transcriber.correct.refreshFailed') }}</p>
       <SegmentTable
         ref="table"
-        class="rounded-lg border border-autobot-border bg-autobot-bg-card"
+        class="rounded-lg border border-autobot-border bg-autobot-bg-elevated"
         :segments="filtered"
         :order="segmentOrder"
         :speakers="speakers"

@@ -71,7 +71,7 @@ function cancel() {
       v-if="editing"
       ref="input"
       v-model="typed"
-      class="speaker-edit-input rounded border border-autobot-border bg-autobot-bg-card px-1"
+      class="speaker-edit-input rounded border border-autobot-border bg-autobot-bg-input px-1"
       maxlength="100"
       :aria-label="t('transcriber.people.name')"
       @blur="save"

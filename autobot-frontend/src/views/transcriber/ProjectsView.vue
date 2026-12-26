@@ -96,14 +96,14 @@ onMounted(load)
       </template>
     </PageHeader>
 
-    <form v-if="creating" class="project-form flex flex-wrap items-end gap-3 rounded-lg border border-autobot-border bg-autobot-bg-card p-4" @submit.prevent="createProject">
+    <form v-if="creating" class="project-form flex flex-wrap items-end gap-3 rounded-lg border border-autobot-border bg-autobot-bg-elevated p-4" @submit.prevent="createProject">
       <label class="project-form-field flex min-w-0 flex-1 basis-60 flex-col gap-1 text-sm text-autobot-text-secondary">
         <span>{{ t('transcriber.projects.name') }}</span>
         <input
           v-model="newName"
           type="text"
           maxlength="120"
-          class="rounded border border-autobot-border bg-autobot-bg-card p-2 text-autobot-text-primary"
+          class="rounded border border-autobot-border bg-autobot-bg-input p-2 text-autobot-text-primary"
           :placeholder="t('transcriber.projects.namePlaceholder')"
         />
       </label>
@@ -113,7 +113,7 @@ onMounted(load)
           v-model="newDescription"
           type="text"
           maxlength="500"
-          class="rounded border border-autobot-border bg-autobot-bg-card p-2 text-autobot-text-primary"
+          class="rounded border border-autobot-border bg-autobot-bg-input p-2 text-autobot-text-primary"
         />
       </label>
       <BaseButton type="submit" :disabled="saving">
@@ -131,7 +131,7 @@ onMounted(load)
 
     <EmptyState v-else-if="!projects.length" :title="t('transcriber.projects.empty')" :description="t('transcriber.projects.emptyHint')" />
 
-    <ul v-else class="projects-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-card p-0">
+    <ul v-else class="projects-list m-0 flex list-none flex-col overflow-hidden rounded-lg border border-autobot-border bg-autobot-bg-elevated p-0">
       <li v-for="project in projects" :key="project.id" class="project-card flex items-center gap-2 border-b border-autobot-border pe-3 last:border-b-0">
         <button type="button" class="project-card-main flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 break-words p-4 text-start hover:bg-autobot-bg-hover" @click="openProject(project.id)">
           <span class="font-semibold text-autobot-text-primary">{{ project.name }}</span>
