@@ -38,6 +38,8 @@ services:
     volumes:
       - ./autobot-backend:/app/autobot-backend
       - ./autobot_shared:/app/autobot_shared
+      # The first mount hides the image's copy of the permission ruleset (#17852)
+      - ./autobot-infrastructure/shared/config:/app/autobot-infrastructure/shared/config:ro
       # Mount the dev entrypoint script into the container
       - ./docker/backend/dev-entrypoint.sh:/app/docker/backend/dev-entrypoint.sh
     command: >
