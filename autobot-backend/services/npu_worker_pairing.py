@@ -21,6 +21,7 @@ import httpx
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.service_signing import NONCE_HEADER, REQUEST_SIGNATURE_HEADER, request_signature
 from security.service_auth import ServiceAuthManager
 from utils.catalog_http_exceptions import raise_invalid_input, raise_service_unavailable
@@ -39,8 +40,7 @@ async def _npu_worker_key() -> str | None:
     redis = await get_async_redis_client(database="main")
     if redis is None:
         raise_service_unavailable("API_0005", "the service keys cannot be read: Redis is not available")
-    key = await ServiceAuthManager(redis).get_service_key(NPU_WORKER_SERVICE_ID)
-    return key.decode("utf-8") if isinstance(key, bytes) else key
+    return decode_redis_value(await ServiceAuthManager(redis).get_service_key(NPU_WORKER_SERVICE_ID))
 
 
 async def pairing_headers(path: str, body: bytes, instance: str) -> Dict[str, str]:
