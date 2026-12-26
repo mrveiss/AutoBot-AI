@@ -115,7 +115,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/monitoring.py": 1296,
     "autobot-backend/api/multimodal.py": 641,
     "autobot-backend/api/natural_language_search.py": 1256,
-    "autobot-backend/api/npu_workers.py": 1481,
+    "autobot-backend/api/npu_workers.py": 1466,
     "autobot-backend/api/orchestration.py": 608,
     "autobot-backend/api/playwright.py": 876,
     "autobot-backend/api/redis_mcp/tools.py": 658,
@@ -234,12 +234,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/api/roles.py": 712,
     "autobot-backend/llc/api/sprints.py": 1207,
     "autobot-backend/llc/api/work_items.py": 1251,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
-    "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 954,  # #19240, #20533 (terminal-status raises moved out)
+    "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 770,  # #21433: adapter dispatch moved out
     "autobot-backend/llc/services/template.py": 636,
     "autobot-backend/llc/services/work_item_service.py": 961,  # #18978: -19; #20102, #20930: code moved out
     "autobot-backend/llc/tests/conftest.py": 832,
     "autobot-backend/llc/tests/test_autobot_agent_adapter.py": 663,
-    "autobot-backend/llc/tests/test_heartbeat_scheduler.py": 1007,
+    "autobot-backend/llc/tests/test_heartbeat_scheduler.py": 1006,
     "autobot-backend/llc/tests/test_review_gate.py": 631,
     "autobot-backend/llc/tests/test_role_assignments.py": 705,
     "autobot-backend/llc/tests/test_work_items_idor.py": 602,
