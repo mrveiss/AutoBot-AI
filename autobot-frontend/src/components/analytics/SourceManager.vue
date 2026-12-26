@@ -72,7 +72,7 @@
             <div class="source-info" @click="$emit('select-source', source)" role="button" tabindex="0"
               @keydown.enter="$emit('select-source', source)">
               <div class="source-icon">
-                <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+                <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
               </div>
               <div class="source-details">
                 <div class="source-name">
@@ -125,7 +125,7 @@
                 @click="syncSource(source)"
                 :title="source.status === 'syncing' ? $t('analytics.sources.syncing') : $t('analytics.sources.syncNow')"
               >
-                <i :class="syncingId === source.id ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+                <Icon :name="syncingId === source.id ? 'spinner' : 'sync-alt'" :spin="syncingId === source.id" />
               </button>
               <button
                 class="btn-action btn-action--edit"
@@ -147,7 +147,7 @@
                 @click="deleteSource(source)"
                 :title="$t('analytics.sources.deleteTitle')"
               >
-                <i :class="deletingId === source.id ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+                <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
               </button>
             </div>
           </div>
@@ -451,7 +451,7 @@ defineExpose({ loadSources })
   gap: var(--spacing-2-5);
 }
 
-.panel-title i {
+.panel-title .icon {
   color: var(--color-info);
 }
 
@@ -508,19 +508,17 @@ defineExpose({ loadSources })
   flex: 1;
 }
 
-.panel-loading i,
-.panel-error i,
-.panel-empty > i {
-  font-size: 2.5rem;
+.panel-loading .icon,
+.panel-error .icon,
+.panel-empty > .icon {
+  width: 2.5rem;
+  height: 2.5rem;
   margin-bottom: var(--spacing-2);
+  color: var(--text-muted);
 }
 
 .panel-error {
   color: var(--color-error);
-}
-
-.panel-empty > i {
-  color: var(--text-muted);
 }
 
 .panel-empty p {

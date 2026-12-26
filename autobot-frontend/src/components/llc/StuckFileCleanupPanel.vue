@@ -10,11 +10,11 @@
     </BaseAlert>
     <section v-if="pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
-      <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
+      <p class="text-sm text-autobot-text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
       <ul>
         <li v-for="item in pending" :key="item.id" class="flex items-center gap-3 py-1">
           <span class="font-mono">{{ item.title }}</span>
-          <span class="flex-1 text-secondary">{{ item.description }}</span>
+          <span class="flex-1 text-autobot-text-secondary">{{ item.description }}</span>
           <BaseButton size="sm" :disabled="deciding.has(item.id)" @click="decide(item.id, 'approve')">
             {{ $t('llc.approvals.removals.approve') }}
           </BaseButton>
@@ -28,11 +28,11 @@
       <p class="font-semibold">
         {{ $t('llc.approvals.stuckCleanup.title', { count: status.stuck_cleanup_files, size: formatBytes(status.stuck_cleanup_bytes) }) }}
       </p>
-      <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.stuckCleanup.hint') }}</p>
+      <p class="text-sm text-autobot-text-secondary mb-2">{{ $t('llc.approvals.stuckCleanup.hint') }}</p>
       <ul>
         <li v-for="file in status.stuck_cleanup" :key="file.file_id" class="flex items-center gap-3 py-1">
           <span class="font-mono">{{ file.file_id }}</span>
-          <span class="flex-1 text-secondary">{{ file.last_reason }} ({{ file.failed_attempts }})</span>
+          <span class="flex-1 text-autobot-text-secondary">{{ file.last_reason }} ({{ file.failed_attempts }})</span>
           <BaseButton size="sm" :disabled="resetting.has(file.file_id)" @click="reset(file.file_id)">
             {{ $t('llc.approvals.stuckCleanup.reset') }}
           </BaseButton>

@@ -23,7 +23,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
       />
       <span class="voice-name">{{ $t('voice.micProcessing.label') }}</span>
     </label>
-    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
+    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-autobot-text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
@@ -147,7 +147,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           </div>
         </div>
         <fieldset class="form-group border-0 p-0" :aria-describedby="consentHintId">
-          <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-secondary">{{ $t('voice.consent.title') }}</legend>
+          <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-autobot-text-secondary">{{ $t('voice.consent.title') }}</legend>
           <label>
             <input v-model="consentSelf" type="checkbox" class="mr-[var(--spacing-xs)]" />
             {{ $t('voice.consent.self') }}
@@ -156,7 +156,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
             <label :for="speakerInputId">{{ $t('voice.consent.speakerLabel') }}</label>
             <input :id="speakerInputId" v-model="consentSpeaker" type="text" class="form-input" />
           </template>
-          <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-tertiary">{{ $t('voice.consent.hint') }}</p>
+          <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-autobot-text-tertiary">{{ $t('voice.consent.hint') }}</p>
         </fieldset>
         <div class="dialog-actions">
           <button class="cancel-btn" @click="closeDialog">{{ $t('common.cancel') }}</button>

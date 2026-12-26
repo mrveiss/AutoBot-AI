@@ -14,13 +14,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i
-          :class="
-            securityLoading || performanceLoading || redisLoading
-              ? 'fas fa-spinner fa-spin'
-              : 'sync-alt'
-          "
-        ></i>
+        <Icon :name="securityLoading || performanceLoading || redisLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading || performanceLoading || redisLoading" />
       </button>
     </h3>
 
@@ -36,7 +30,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshSecurity')"
           >
-            <i :class="securityLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="securityLoading ? 'spinner' : 'sync-alt'" :spin="securityLoading" />
           </button>
         </div>
         <div v-if="securityLoading" class="score-loading">
@@ -69,15 +63,7 @@
             @click="toggleSecurityDetails"
             :disabled="securityFindingsLoading"
           >
-            <i
-              :class="
-                securityFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showSecurityDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="securityFindingsLoading ? 'spinner' : showSecurityDetails ? 'chevron-up' : 'chevron-down'" :spin="securityFindingsLoading" />
             {{
               showSecurityDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -101,7 +87,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshPerformance')"
           >
-            <i :class="performanceLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="performanceLoading ? 'spinner' : 'sync-alt'" :spin="performanceLoading" />
           </button>
         </div>
         <div v-if="performanceLoading" class="score-loading">
@@ -131,15 +117,7 @@
             @click="togglePerformanceDetails"
             :disabled="performanceFindingsLoading"
           >
-            <i
-              :class="
-                performanceFindingsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showPerformanceDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="performanceFindingsLoading ? 'spinner' : showPerformanceDetails ? 'chevron-up' : 'chevron-down'" :spin="performanceFindingsLoading" />
             {{
               showPerformanceDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -163,7 +141,7 @@
             class="card-refresh-btn"
             :title="$t('analytics.codebase.intelligence.refreshRedis')"
           >
-            <i :class="redisLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="redisLoading ? 'spinner' : 'sync-alt'" :spin="redisLoading" />
           </button>
         </div>
         <div v-if="redisLoading" class="score-loading">
@@ -193,15 +171,7 @@
             @click="toggleRedisDetails"
             :disabled="redisOptimizationsLoading"
           >
-            <i
-              :class="
-                redisOptimizationsLoading
-                  ? 'fas fa-spinner fa-spin'
-                  : showRedisDetails
-                  ? 'chevron-up'
-                  : 'chevron-down'
-              "
-            ></i>
+            <Icon :name="redisOptimizationsLoading ? 'spinner' : showRedisDetails ? 'chevron-up' : 'chevron-down'" :spin="redisOptimizationsLoading" />
             {{
               showRedisDetails
                 ? $t('analytics.codebase.intelligence.hideDetails')
@@ -330,15 +300,7 @@
             </div>
           </div>
           <div v-if="qualityScore.trend" class="quality-trend" :class="'trend-' + qualityScore.trend">
-            <i
-              :class="
-                qualityScore.trend === 'improving'
-                  ? 'arrow-up'
-                  : qualityScore.trend === 'declining'
-                  ? 'arrow-down'
-                  : 'minus'
-              "
-            ></i>
+            <Icon :name="qualityScore.trend === 'improving' ? 'arrow-up' : qualityScore.trend === 'declining' ? 'arrow-down' : 'minus'" />
             {{ qualityScore.trend }}
           </div>
         </div>
@@ -596,7 +558,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.code-intelligence-scores-section h3 > .icon, .code-intelligence-scores-section h3 i {
+.code-intelligence-scores-section h3 > .icon {
   color: var(--chart-blue);
 }
 
@@ -653,11 +615,11 @@ function getHealthGrade(score: number): string {
   cursor: not-allowed;
 }
 
-.score-card.security-card .score-header > .icon, .score-card.security-card .score-header i { color: var(--color-error); }
-.score-card.performance-card .score-header > .icon, .score-card.performance-card .score-header i { color: var(--color-warning); }
-.score-card.redis-card .score-header > .icon, .score-card.redis-card .score-header i { color: var(--chart-green); }
-.score-card.health-card .score-header > .icon, .score-card.health-card .score-header i { color: var(--color-error-light); }
-.score-card.quality-card .score-header > .icon, .score-card.quality-card .score-header i { color: var(--chart-indigo); }
+.score-card.security-card .score-header > .icon { color: var(--color-error); }
+.score-card.performance-card .score-header > .icon { color: var(--color-warning); }
+.score-card.redis-card .score-header > .icon { color: var(--chart-green); }
+.score-card.health-card .score-header > .icon { color: var(--color-error-light); }
+.score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
 
 .score-card .score-loading {
   display: flex;
@@ -926,7 +888,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.analysis-history-section :deep(h4 i) { color: var(--chart-blue); }
+.analysis-history-section :deep(h4 .icon) { color: var(--chart-blue); }
 
 .analysis-history-section :deep(.history-list) {
   display: flex;

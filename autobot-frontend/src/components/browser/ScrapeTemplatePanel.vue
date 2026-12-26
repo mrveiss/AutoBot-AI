@@ -112,7 +112,7 @@
               v-model="runDialog.url"
               @keyup.enter="runTemplate"
               type="url"
-              class="flex-1 px-3 py-2 text-sm bg-autobot-bg-secondary border border-autobot-border rounded-lg outline-hidden focus:border-color-primary"
+              class="flex-1 px-3 py-2 text-sm bg-autobot-bg-secondary border border-autobot-border rounded-lg outline-hidden focus:border-autobot-primary"
               :placeholder="runDialog.template?.url_pattern || 'https://...'"
             />
             <button
