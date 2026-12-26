@@ -9493,7 +9493,8 @@
       "unscheduled": "unscheduled",
       "scopedTo": "Scoped to {name}",
       "showAll": "Show whole company",
-      "loadFailed": "Could not load the timeline"
+      "loadFailed": "Could not load the timeline",
+      "scopeLoadFailed": "Could not apply the board filter, so this shows the whole project"
     },
     "backlog": {
       "title": "Backlog",

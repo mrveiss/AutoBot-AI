@@ -29,7 +29,7 @@
         <h2 class="roles-title">{{ t('llcRoles.title') }}</h2>
         <p class="roles-subtitle">{{ t('llcRoles.subtitle') }}</p>
       </div>
-      <BaseButton v-if="!companyId || isLoading || errorMessage || roles.length" variant="primary" :disabled="!companyId" @click="openCreateModal">
+      <BaseButton v-if="!companyId || loadState !== 'ready' || roles.length" variant="primary" :disabled="!companyId" @click="openCreateModal">
         {{ t('llcRoles.addRole') }}
       </BaseButton>
     </header>
@@ -37,11 +37,13 @@
     <p v-if="!companyId" class="roles-state">{{ t('llcRoles.noCompany') }}</p>
 
     <template v-else>
-      <BaseAlert variant="error" v-if="errorMessage" :message="errorMessage" class="roles-error" dismissible :dismiss-label="t('common.dismiss')" />
+      <BaseAlert variant="error" v-if="errorMessage" :message="errorMessage" class="roles-error" :dismissible="loadState !== 'failed' || roles.length > 0" :dismiss-label="t('common.dismiss')">
+        <template v-if="loadState === 'failed'" #actions><BaseButton variant="secondary" size="sm" data-testid="roles-retry" @click="loadRoles()">{{ t('common.retry') }}</BaseButton></template>
+      </BaseAlert>
 
-      <p v-if="isLoading" class="roles-state">{{ t('llcRoles.loading') }}</p>
+      <p v-if="loadState === 'loading'" class="roles-state">{{ t('llcRoles.loading') }}</p>
 
-      <template v-else-if="roles.length === 0"><ListEmptyState v-if="!errorMessage" icon="users" :title="t('llcRoles.empty')" :action-label="t('llcRoles.addRole')" data-testid="roles-empty" @action="openCreateModal" /></template>
+      <template v-else-if="roles.length === 0"><ListEmptyState v-if="loadState === 'ready'" icon="users" :title="t('llcRoles.empty')" :action-label="t('llcRoles.addRole')" data-testid="roles-empty" @action="openCreateModal" /></template>
 
       <div v-else class="roles-layout">
         <BaseCard class="roles-list-card">
@@ -54,9 +56,7 @@
                 @click="selectRole(role.id)"
               >
                 <span class="roles-list-name">{{ role.name }}</span>
-                <BaseBadge size="sm" v-if="role.is_system" variant="neutral">
-                  {{ t('llcRoles.systemRole') }}
-                </BaseBadge>
+                <BaseBadge size="sm" v-if="role.is_system" variant="neutral">{{ t('llcRoles.systemRole') }}</BaseBadge>
               </button>
             </li>
           </ul>
@@ -451,7 +451,7 @@ function seedStepDrafts(costs: StepCost[]): void {
 
 const selectedRoleId = ref<string | null>(null)
 const includePastHolders = ref(false)
-const isLoading = ref(false)
+const loadState = ref<'loading' | 'ready' | 'failed'>('ready')
 const isDetailLoading = ref(false)
 const errorMessage = ref('')
 
@@ -511,7 +511,7 @@ function describeError(error: unknown, fallbackKey: string): string {
 
 async function loadRoles(): Promise<void> {
   if (!companyId.value) return
-  isLoading.value = true
+  loadState.value = 'loading'
   errorMessage.value = ''
   try {
     const loaded = await api.get<RoleRow[]>(`/api/llc/roles/${companyId.value}`)
@@ -520,11 +520,11 @@ async function loadRoles(): Promise<void> {
     if (roles.value.length > 0 && !selectedRoleId.value) {
       await selectRole(roles.value[0].id)
     }
+    loadState.value = 'ready'
   } catch (error) {
     logger.error('Failed to load roles', error)
     errorMessage.value = describeError(error, 'llcRoles.errorLoad')
-  } finally {
-    isLoading.value = false
+    loadState.value = 'failed'
   }
 }
 

@@ -3842,7 +3842,8 @@
     "gantt": {
       "scopedTo": "Zawężono do {name}",
       "showAll": "Pokaż całą firmę",
-      "loadFailed": "Nie udało się wczytać osi czasu"
+      "loadFailed": "Nie udało się wczytać osi czasu",
+      "scopeLoadFailed": "Nie udało się zastosować filtra tablicy, dlatego widoczny jest cały projekt"
     },
     "backlog": {
       "allProjects": "Wszystkie projekty",

@@ -20,11 +20,11 @@
     <div class="summary-cards">
       <div class="summary-card">
         <div class="card-label">{{ $t('llc.cost.totalThisMonth') }}</div>
-        <div class="card-value">${{ totalThisMonth.toFixed(4) }}</div>
+        <div class="card-value">{{ eventMoney(totalThisMonth) }}</div>
       </div>
       <div class="summary-card">
         <div class="card-label">{{ $t('llc.cost.byCompany') }}</div>
-        <div class="card-value">${{ totalByCompany.toFixed(4) }}</div>
+        <div class="card-value">{{ eventMoney(totalByCompany) }}</div>
         <div class="card-sub">{{ companyId }}</div>
       </div>
       <div v-if="totalTokensThisMonth > 0" class="summary-card">
@@ -392,6 +392,11 @@ const totalThisMonth = computed(() => {
 })
 
 const totalByCompany = computed(() => costEvents.value.reduce((s, ev) => s + costOf(ev), 0))
+
+/** A total of the cost events. Without any loaded it is unknown, not zero (#12707). */
+function eventMoney(total: number): string {
+  return failed.events && !costEvents.value.length ? '—' : `$${total.toFixed(4)}`
+}
 
 const agentTotals = computed(() => {
   const map: Record<string, number> = {}

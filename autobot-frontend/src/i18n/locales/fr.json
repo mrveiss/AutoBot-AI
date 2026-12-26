@@ -4354,7 +4354,8 @@
       "unscheduled": "non planifié",
       "scopedTo": "Limité à {name}",
       "showAll": "Afficher toute l'entreprise",
-      "loadFailed": "Impossible de charger la chronologie"
+      "loadFailed": "Impossible de charger la chronologie",
+      "scopeLoadFailed": "Impossible d'appliquer le filtre du tableau, le projet entier est donc affiché"
     },
     "backlog": {
       "itemCount": "{count} éléments",

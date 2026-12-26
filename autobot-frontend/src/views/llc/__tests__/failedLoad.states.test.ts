@@ -13,13 +13,15 @@ import type { Component } from 'vue'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
+const post = vi.fn()
+const route = { params: { companyId: 'c1' }, query: {} as Record<string, string> }
 
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { companyId: 'c1' }, query: {} }),
+  useRoute: () => route,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 vi.mock('@/plugins/api', () => ({
-  useApiClient: () => ({ get, post: vi.fn(), patch: vi.fn(), delete: vi.fn() }),
+  useApiClient: () => ({ get, post, patch: vi.fn(), delete: vi.fn() }),
 }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({
@@ -51,25 +53,47 @@ describe('a failed load is not an empty list (#12707)', () => {
   beforeEach(() => {
     get.mockReset()
     get.mockRejectedValue(new Error('HTTP 503'))
+    post.mockReset()
+    route.query = {}
   })
 
   it('members: shows the error and keeps the add button in the header', async () => {
     const wrapper = await show(MembersView)
     expect(wrapper.text()).toContain(en.llcMembers.loadError)
-    expect(wrapper.find(byId('members-empty')).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(en.llcMembers.empty)
     expect(wrapper.find('.members-header button').exists()).toBe(true)
   })
 
   it('roles: shows the error and keeps the add button in the header', async () => {
     const wrapper = await show(RolesView)
     expect(wrapper.find('.roles-error').exists()).toBe(true)
-    expect(wrapper.find(byId('roles-empty')).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(en.llcRoles.empty)
     expect(wrapper.find('.roles-header button').exists()).toBe(true)
+
+    get.mockResolvedValue([])
+    await wrapper.find(byId('roles-retry')).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.roles-error').exists()).toBe(false)
+    expect(wrapper.find(byId('roles-empty')).text()).toContain(en.llcRoles.empty)
+  })
+
+  it('roles: a failed create keeps the empty state, because the list itself did load', async () => {
+    get.mockResolvedValue([])
+    post.mockRejectedValue(new Error('HTTP 403'))
+    const wrapper = await show(RolesView)
+    const view = wrapper.vm as unknown as { newRoleName: string; createRole: () => Promise<void> }
+    view.newRoleName = 'Head of Sales'
+    await view.createRole()
+    await flushPromises()
+    expect(wrapper.find('.roles-error').text()).toContain('HTTP 403')
+    expect(wrapper.find(byId('roles-empty')).exists()).toBe(true)
+    expect(wrapper.find('.roles-header button').exists()).toBe(false)
   })
 
   it('costs: says the totals are incomplete and does not claim there is no spend', async () => {
     const wrapper = await show(CostDashboard)
     expect(wrapper.find(byId('cost-load-error')).text()).toContain(en.llc.cost.loadFailed)
+    expect(wrapper.find('.summary-cards').text()).not.toContain('$0.0000')
     expect(wrapper.find(byId('cost-events-empty')).exists()).toBe(false)
     expect(wrapper.find(byId('cost-no-dated-events')).exists()).toBe(false)
 
@@ -96,6 +120,37 @@ describe('a failed load is not an empty list (#12707)', () => {
     await flushPromises()
     expect(wrapper.find(byId('gantt-load-error')).exists()).toBe(false)
     expect(wrapper.find(byId('gantt-empty')).text()).toContain(en.llc.gantt.noItems)
+  })
+
+  it('timeline: showing the whole company clears the error of the board view', async () => {
+    route.query = { board: 'b1' }
+    let timelineFails = true
+    get.mockImplementation((url: string) => {
+      if (url.endsWith('/boards/b1')) return Promise.resolve({ project_id: 'p1', name: 'Sprint 3' })
+      if (url.endsWith('/boards/b1/items')) return Promise.resolve({ columns: [] })
+      if (url.endsWith('/projects')) return Promise.resolve([{ id: 'p1', name: 'Project 1' }])
+      return timelineFails ? Promise.reject(new Error('HTTP 503')) : Promise.resolve({ items: [], edges: [] })
+    })
+    const wrapper = await show(GanttTimelineView)
+    expect(wrapper.find(byId('gantt-load-error')).text()).toContain(en.llc.gantt.loadFailed)
+
+    timelineFails = false
+    await wrapper.find('.gantt-scope-clear').trigger('click')
+    await flushPromises()
+    expect(wrapper.find(byId('gantt-load-error')).exists()).toBe(false)
+    expect(wrapper.find(byId('gantt-empty')).exists()).toBe(true)
+  })
+
+  it('timeline: a failed board filter says that the whole project is shown', async () => {
+    route.query = { board: 'b1' }
+    get.mockImplementation((url: string) => {
+      if (url.includes('/boards/')) return Promise.reject(new Error('HTTP 404'))
+      if (url.endsWith('/projects')) return Promise.resolve([{ id: 'p1', name: 'Project 1' }])
+      return Promise.resolve({ items: [], edges: [] })
+    })
+    const wrapper = await show(GanttTimelineView)
+    expect(wrapper.find(byId('gantt-load-error')).text()).toContain(en.llc.gantt.scopeLoadFailed)
+    expect(wrapper.find(byId('gantt-empty')).exists()).toBe(true)
   })
 
   it('timeline: a company with no projects stops loading and says so', async () => {

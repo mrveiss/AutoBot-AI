@@ -4865,7 +4865,8 @@
       "unscheduled": "ungeplant",
       "scopedTo": "Eingegrenzt auf {name}",
       "showAll": "Gesamtes Unternehmen anzeigen",
-      "loadFailed": "Die Zeitleiste konnte nicht geladen werden"
+      "loadFailed": "Die Zeitleiste konnte nicht geladen werden",
+      "scopeLoadFailed": "Der Board-Filter konnte nicht angewendet werden, daher wird das ganze Projekt angezeigt"
     },
     "backlog": {
       "itemCount": "{count} Elemente",

@@ -1156,7 +1156,8 @@
     "gantt": {
       "scopedTo": "מוגבל אל {name}",
       "showAll": "הצג את כל החברה",
-      "loadFailed": "לא ניתן לטעון את ציר הזמן"
+      "loadFailed": "לא ניתן לטעון את ציר הזמן",
+      "scopeLoadFailed": "לא ניתן להחיל את מסנן הלוח, ולכן מוצג הפרויקט כולו"
     },
     "backlog": {
       "allProjects": "כל הפרויקטים",

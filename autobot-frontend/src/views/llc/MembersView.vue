@@ -34,7 +34,7 @@
     <p v-if="!companyId" class="members-state">{{ t('llcMembers.noCompany') }}</p>
 
     <template v-else>
-      <BaseAlert variant="error" v-if="errorMessage" :message="errorMessage" class="members-error" dismissible :dismiss-label="t('common.dismiss')">
+      <BaseAlert variant="error" v-if="errorMessage" :message="errorMessage" class="members-error" :dismissible="members.length > 0" :dismiss-label="t('common.dismiss')">
         <template v-if="!standingKnown" #actions>
           <BaseButton variant="secondary" size="sm" data-testid="members-retry" @click="fetchMembers()">{{ t('common.retry') }}</BaseButton>
         </template>

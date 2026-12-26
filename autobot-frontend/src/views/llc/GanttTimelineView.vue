@@ -9,7 +9,7 @@
 -->
 <template>
   <div class="gantt-view">
-    <BaseAlert v-if="loadError" variant="error" :message="$t('llc.gantt.loadFailed')" data-testid="gantt-load-error">
+    <BaseAlert v-if="loadError" variant="error" :message="loadError === 'scope' ? $t('llc.gantt.scopeLoadFailed') : $t('llc.gantt.loadFailed')" data-testid="gantt-load-error">
       <template #actions><BaseButton variant="secondary" size="sm" :disabled="loading" @click="loadAll">{{ $t('llc.board.retry') }}</BaseButton></template>
     </BaseAlert>
     <header class="gantt-toolbar">
@@ -22,7 +22,7 @@
       <div class="gantt-controls">
         <label v-if="!scopeLabel" class="gantt-field">
           <span class="gantt-field-label">{{ $t('llc.gantt.project') }}</span>
-          <select v-model="selectedProjectId" class="gantt-select" @change="loadError = false; loadTimeline()">
+          <select v-model="selectedProjectId" class="gantt-select" @change="loadError = ''; loadTimeline()">
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
         </label>
@@ -40,7 +40,7 @@
     </header>
 
     <div v-if="loading" class="gantt-state">{{ $t('llc.gantt.loading') }}</div>
-    <template v-else-if="!projects.length || !items.length"><ListEmptyState v-if="!loadError" icon="stream" :title="projects.length ? $t('llc.gantt.noItems') : $t('llc.gantt.noProjects')" data-testid="gantt-empty" /></template>
+    <template v-else-if="!projects.length || !items.length"><ListEmptyState v-if="loadError !== 'timeline'" icon="stream" :title="projects.length ? $t('llc.gantt.noItems') : $t('llc.gantt.noProjects')" data-testid="gantt-empty" /></template>
 
     <div v-else ref="scrollEl" class="gantt-scroll" @scroll.passive="syncViewport">
       <svg
@@ -555,7 +555,7 @@ async function exportPng() {
 }
 
 // #14064: a load failure must be visible, not just logged.
-const loadError = ref(false)
+const loadError = ref<'' | 'timeline' | 'scope'>('')
 
 // --- data loading ---------------------------------------------------------
 async function loadProjects() {
@@ -568,7 +568,7 @@ async function loadProjects() {
     // #14064: logged only, so a failed project load rendered as an empty
     // roadmap — the same shape as a company with no projects.
     logger.error('Failed to load projects', err)
-    loadError.value = true
+    loadError.value = 'timeline'
   }
 }
 
@@ -576,11 +576,9 @@ async function loadProjects() {
 // belong to that sprint board, and pre-select the board's project so the
 // filtered timeline targets the right project.
 async function loadBoardScope() {
-  if (!scopeBoardId.value) {
-    scopedItemIds.value = null
-    scopeLabel.value = ''
-    return
-  }
+  scopedItemIds.value = null
+  scopeLabel.value = ''
+  if (!scopeBoardId.value) return
   try {
     const [board, boardItems] = await Promise.all([
       api.get<{ project_id: string | null; name: string }>(`/api/llc/boards/${scopeBoardId.value}`),
@@ -597,14 +595,13 @@ async function loadBoardScope() {
     // #14064: silently dropping the scope showed the whole company roadmap as
     // if no board filter had been asked for.
     logger.error('Failed to load board scope', err)
-    loadError.value = true
-    scopedItemIds.value = null
-    scopeLabel.value = ''
+    loadError.value = 'scope'
   }
 }
 
 // Drop the board/sprint filter and return to the company-wide roadmap.
 async function clearScope() {
+  loadError.value = ''
   scopedItemIds.value = null
   scopeLabel.value = ''
   await router.replace({ name: 'llc-timeline', params: { companyId: companyId.value } })
@@ -630,7 +627,7 @@ async function loadTimeline() {
     }
   } catch (err) {
     logger.error('Failed to load timeline', err)
-    loadError.value = true
+    loadError.value = 'timeline'
     items.value = []
     edges.value = []
   } finally {
@@ -639,7 +636,7 @@ async function loadTimeline() {
 }
 
 async function loadAll() {
-  loadError.value = false
+  loadError.value = ''
   loading.value = true
   await loadBoardScope()
   await loadProjects()

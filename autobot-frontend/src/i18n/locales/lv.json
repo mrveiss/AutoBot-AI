@@ -3834,7 +3834,8 @@
     "gantt": {
       "scopedTo": "Ierobežots uz {name}",
       "showAll": "Rādīt visu uzņēmumu",
-      "loadFailed": "Neizdevās ielādēt laika joslu"
+      "loadFailed": "Neizdevās ielādēt laika joslu",
+      "scopeLoadFailed": "Neizdevās lietot tāfeles filtru, tāpēc redzams viss projekts"
     },
     "backlog": {
       "allProjects": "Visi projekti",

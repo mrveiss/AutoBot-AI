@@ -4032,7 +4032,8 @@
       "unscheduled": "não agendado",
       "scopedTo": "Limitado a {name}",
       "showAll": "Mostrar toda a empresa",
-      "loadFailed": "Não foi possível carregar a linha do tempo"
+      "loadFailed": "Não foi possível carregar a linha do tempo",
+      "scopeLoadFailed": "Não foi possível aplicar o filtro do quadro, por isso é mostrado o projeto inteiro"
     },
     "backlog": {
       "itemCount": "{count} itens",
