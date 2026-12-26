@@ -108,8 +108,8 @@
         service_ports:
           'autobot-frontend':
             - { name: 'Vue Frontend', port: frontend_port }
-            - { name: 'Nginx HTTP', port: nginx_port }
-            - { name: 'Nginx HTTPS', port: nginx_ssl_port }
+            - { name: 'Nginx HTTP', port: nginx_http_port }
+            - { name: 'Nginx HTTPS', port: frontend_tls_port }
           'autobot-database':
             - { name: 'Redis', port: redis_port }
             - { name: 'RedisInsight', port: redis_insight_port }
@@ -221,9 +221,9 @@
                 - target: 5173
                   published: {{ frontend_port }}
                 - target: 80
-                  published: {{ nginx_port }}
+                  published: {{ nginx_http_port }}
                 - target: 443
-                  published: {{ nginx_ssl_port }}
+                  published: {{ frontend_tls_port }}
               volumes:
                 - frontend_dist:/app/dist
                 - frontend_logs:/var/log/nginx

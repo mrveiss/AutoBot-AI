@@ -201,6 +201,7 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/embedding_model_preserved_15502_test.py": ("autobot-slm-backend/ansible",),
+    "repo_tests/empty_icon_bare_name_23714_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/endpoint_getsource_assertion_ratchet_test.py": ("autobot-backend", "autobot-slm-backend"),
     "repo_tests/env_aliases_are_registered_17419_test.py": ("autobot_shared",),
     "repo_tests/env_file_family_18555_test.py": (".env", "autobot-frontend/", "autobot-slm-backend/", "docker/"),
@@ -400,16 +401,5 @@ REACH_ROOTS = {
         "autobot-backend",
         "autobot-slm-backend",
         "autobot_shared",
-    ),
-    "repo_tests/model_tier_single_definition_15502_test.py": (
-        "autobot-backend",
-        "autobot-frontend/src",
-        "autobot-slm-backend",
-        "autobot_shared",
-    ),
-    "repo_tests/monitoring_versions_one_home_19329_test.py": (
-        "autobot-infrastructure",
-        "autobot-slm-backend/ansible",
-        "docker-compose.yml",
     ),
 }

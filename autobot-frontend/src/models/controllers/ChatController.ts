@@ -11,6 +11,7 @@ import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showAttachmentNotice } from '@/utils/attachmentNotice'
+import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
 import { adoptCreatedSession } from './createdSession'
@@ -652,25 +653,24 @@ export class ChatController {
       // #21022: a poll never replaces a question the person has not answered yet
       const messages = session ? keepUnansweredQuestions(session.messages, loaded) : loaded
       if (session) {
-        // Issue #1371: Never replace local messages with empty/fewer backend
-        // messages. The poller can get [] on transient API errors or stale
-        // data before the backend has persisted the streaming response.
-        if (messages.length === 0 && session.messages.length > 0) {
+        // Issue #1371: Never replace local messages with empty/fewer backend messages: the poller can get []
+        // on transient API errors or before the backend has persisted the streaming response.
+        const held = withoutContextSummary(session.messages) // #23911: the page's own summary is not history
+        if (messages.length === 0 && held.length > 0) {
           logger.debug('Skipping update - backend returned empty but local has messages')
-        } else if (messages.length < session.messages.length) {
+        } else if (messages.length < held.length) {
           logger.debug(
-            `Skipping update - backend has fewer messages (${messages.length}) than local (${session.messages.length})`
+            `Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`
           )
         } else {
           // Only update if message count or last message content changed
-          const lastExisting = session.messages[session.messages.length - 1]
+          const lastExisting = held[held.length - 1]
           const lastNew = messages[messages.length - 1]
-          const hasChanges = session.messages.length !== messages.length ||
-            lastExisting?.content !== lastNew?.content
+          const hasChanges = held.length !== messages.length || lastExisting?.content !== lastNew?.content
 
           if (hasChanges) {
-            logger.debug(`Updating messages (${session.messages.length} -> ${messages.length})`)
-            session.messages = messages as typeof session.messages
+            logger.debug(`Updating messages (${held.length} -> ${messages.length})`)
+            session.messages = keepContextSummary(session.messages, messages) as typeof session.messages
           } else {
             logger.debug(`No message changes, skipping update`)
           }

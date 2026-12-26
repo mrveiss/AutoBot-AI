@@ -43,7 +43,7 @@
 
 - name: Verify Redis health (for database group)
   ansible.builtin.command:
-    cmd: redis-cli ping
+    cmd: redis-cli -p {{ redis_port }} ping
   register: redis_health
   until: redis_health.stdout == "PONG"
   retries: "{{ health_check_retries }}"

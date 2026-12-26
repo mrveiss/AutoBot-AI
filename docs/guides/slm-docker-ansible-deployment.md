@@ -1125,7 +1125,7 @@ async def migrate_role_to_node(
     which builds and runs:
         ansible-playbook -i inventory/slm-nodes.yml <ansible_playbook>
             --limit <target_node_id>
-            -e deploy_role=<role_name>
+            -e role_name=<role_name> -e target_host=<target_node_id>
 
     Args:
         token: JWT access token.

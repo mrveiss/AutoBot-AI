@@ -89,6 +89,7 @@ The installer automatically configures Claude Desktop. Manual configuration:
 ### Environment Variables
 - `REDIS_HOST`: Redis server host (empty by default; set it to your Redis node)
 - `AUTOBOT_REDIS_PORT`: Redis server port (default: 6379), the same name the platform's `PortConfig` reads. The bare `REDIS_PORT` is still read as a fallback for one release (#19489); every port in `src/constants/network.ts` follows the same `AUTOBOT_*`-first rule.
+- The `*.cjs` scripts, run by hand, need `AUTOBOT_REDIS_HOST` and `AUTOBOT_REDIS_PORT`. `validate-fixes.cjs` also needs `AUTOBOT_BACKEND_HOST` and `AUTOBOT_BACKEND_TLS_PORT`, and accepts a backend certificate from the CA in `AUTOBOT_TLS_CA_PATH`. In a shell, `shared/scripts/lib/ssot-config.sh` sets the four addresses, from `.env` or the defaults.
 - `NODE_ENV`: Environment mode (development/production)
 
 ## 🛠️ Usage

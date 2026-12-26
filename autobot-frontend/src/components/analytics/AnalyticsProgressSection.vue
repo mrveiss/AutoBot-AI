@@ -18,7 +18,7 @@
   >
     <div class="progress-header">
       <div class="progress-title">
-        <i :class="analyzing || analyzingCodeSmells ? 'fas fa-spinner fa-spin' : stateIcon(progressState)"></i>
+        <Icon :name="analyzing || analyzingCodeSmells ? 'spinner' : stateIcon(progressState)" :spin="analyzing || analyzingCodeSmells" />
         {{ analyzing ? $t('analytics.codebase.progress.indexingInProgress') : analyzingCodeSmells ? codeSmellsProgressTitle : idleHeading }}
       </div>
       <div v-if="currentJobId && analyzing" class="job-id">{{ $t('analytics.codebase.progress.job') }}: {{ currentJobId.substring(0, 8) }}...</div>
@@ -94,7 +94,7 @@
   <div v-if="scanRunner.running.value || scanRunner.results.value.length > 0" class="scan-runner-progress">
     <div class="scan-runner-header">
       <span class="scan-runner-title">
-        <i :class="scanRunner.running.value ? 'fas fa-spinner fa-spin' : 'check-circle'"></i>
+        <Icon :name="scanRunner.running.value ? 'spinner' : 'check-circle'" :spin="scanRunner.running.value" />
         {{ $t('analytics.codebase.scanRunner.title') }}
       </span>
       <span class="scan-runner-count">
@@ -111,13 +111,7 @@
         class="scan-runner-item"
         :class="'scan-' + result.status"
       >
-        <i :class="{
-          'fas fa-spinner fa-spin': result.status === 'running',
-          'check': result.status === 'completed',
-          'times': result.status === 'failed',
-          'forward': result.status === 'skipped',
-          'clock': result.status === 'pending',
-        }"></i>
+        <Icon :name="SCAN_ICONS[result.status]" :spin="result.status === 'running'" />
         <span class="scan-label">{{ result.label }}</span>
         <span v-if="result.durationMs != null" class="scan-duration">{{ result.durationMs }}ms</span>
         <span v-if="result.error" class="scan-error">{{ result.error }}</span>
@@ -145,7 +139,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import RunStateNotice from './RunStateNotice.vue'
 import type { AnalyticsProgressState } from '@/composables/analytics/useAnalyticsProgressState'
-import type { ScanRunnerReturn } from '@/composables/useAnalyticsScanRunner'
+import type { ScanRunnerReturn, ScanStatus } from '@/composables/useAnalyticsScanRunner'
 
 interface JobPhase {
   id: string
@@ -190,7 +184,7 @@ defineEmits<{
   stop: []
 }>()
 
-const STATE_ICONS: Partial<Record<AnalyticsProgressState, string>> = {
+const STATE_ICONS: Partial<Record<AnalyticsProgressState, IconName>> = {
   panelsLoaded: 'check-circle',
   indexingCompleted: 'check-circle',
   scansCompleted: 'check-circle',
@@ -202,10 +196,18 @@ const STATE_ICONS: Partial<Record<AnalyticsProgressState, string>> = {
   exportFailed: 'times-circle',
 }
 
+const SCAN_ICONS: Record<ScanStatus, IconName> = {
+  running: 'spinner',
+  completed: 'check',
+  failed: 'times',
+  skipped: 'forward',
+  pending: 'clock',
+}
+
 const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial', 'panelsFailed']
 
 /** The icon comes from the state enum, never from substrings of the translated text (#23115). */
-function stateIcon(state: AnalyticsProgressState): string {
+function stateIcon(state: AnalyticsProgressState): IconName {
   return STATE_ICONS[state] ?? 'info-circle'
 }
 
@@ -354,8 +356,9 @@ function getPhaseIcon(status: string): IconName {
   border: 1px solid var(--border-default);
 }
 
-.phase-item i {
-  font-size: 0.9em;
+.phase-item .icon {
+  width: 0.9em;
+  height: 0.9em;
 }
 
 /* Batch Progress */
@@ -418,10 +421,10 @@ function getPhaseIcon(status: string): IconName {
   font-size: 0.85em;
 }
 
-.live-stats .stat-item i {
+.live-stats .stat-item .icon {
   color: var(--chart-blue);
   width: 16px;
-  text-align: center;
+  height: 16px;
 }
 
 /* Scan Runner Progress (#1418) */
