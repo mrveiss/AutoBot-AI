@@ -146,7 +146,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   outline-offset: 1px;
 }
 [data-slot="checkbox-input"][aria-invalid="true"] {
-  border-color: var(--aui-color-error);
+  border-color: var(--aui-color-error-border);
   border-width: 2px;
 }
 

@@ -37,6 +37,7 @@
   --wax-200: #d2c1a6;
   --wax-300: #b8a586;
   --wax-400: #8f8068;
+  --wax-450: #75664f;
   --wax-500: #6c5f4d;
   --wax-600: #4f4639;
   --wax-700: #372f26;
@@ -104,8 +105,8 @@
 
   --text-primary: #241c14;
   --text-secondary: var(--wax-500);
-  --text-tertiary: var(--wax-400);
-  --text-muted: var(--wax-400);
+  --text-tertiary: var(--wax-450);
+  --text-muted: var(--wax-450);
   --text-inverse: var(--wax-0);
   --text-link: var(--orange-700);
   --text-link-hover: var(--orange-800);
@@ -252,8 +253,8 @@
 
   --text-primary: var(--plum-cream);
   --text-secondary: #b3a596;
-  --text-tertiary: #82737a;
-  --text-muted: #82737a;
+  --text-tertiary: #a08f97;
+  --text-muted: #a08f97;
   --text-inverse: var(--plum-950);
   --text-link: var(--orange-300);
   --text-link-hover: var(--orange-200);

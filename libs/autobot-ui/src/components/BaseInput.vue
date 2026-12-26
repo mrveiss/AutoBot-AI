@@ -162,8 +162,8 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 }
 
 [data-slot="input-asterisk"] {
-  margin-left: var(--aui-space-1);
-  color: var(--aui-color-error);
+  margin-inline-start: var(--aui-space-1);
+  color: var(--aui-color-error-text);
 }
 
 [data-slot="input-control"] {
@@ -193,7 +193,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 
 .aui-input__control--error,
 .aui-input__control--error:focus-within {
-  border-color: var(--aui-color-error);
+  border-color: var(--aui-color-error-border);
 }
 
 .aui-input__control--disabled {
@@ -259,7 +259,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   color: var(--aui-color-text-muted);
 }
 [data-slot="input-error"] {
-  color: var(--aui-color-error);
-  font-weight: var(--aui-font-weight-medium);
+  color: var(--aui-color-error-text);
+  font-weight: var(--aui-font-weight-semibold);
 }
 </style>

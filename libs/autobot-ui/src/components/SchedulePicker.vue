@@ -283,7 +283,7 @@ const fmtRun = createDateFormatter({
 }
 .aui-sched__error {
   margin: 0;
-  color: var(--aui-color-error);
+  color: var(--aui-color-error-text);
 }
 .aui-sched__summary {
   margin: 0;
@@ -294,7 +294,7 @@ const fmtRun = createDateFormatter({
 }
 .aui-sched__list {
   margin: 0;
-  padding-left: var(--aui-space-5);
+  padding-inline-start: var(--aui-space-5);
   font-family: var(--aui-font-mono);
 }
 .aui-seg {

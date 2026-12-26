@@ -53,12 +53,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
 </template>
 
 <style scoped>
-.aui-columns { margin-left: auto; position: relative; }
+.aui-columns { margin-inline-start: auto; position: relative; }
 .aui-columns__toggle { cursor: pointer; }
 
 .aui-columns__list {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   z-index: var(--aui-z-raised);
   margin: var(--aui-space-1) 0 0;
   padding: var(--aui-space-2) var(--aui-space-3);

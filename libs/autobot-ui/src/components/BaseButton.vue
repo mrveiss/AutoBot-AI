@@ -217,8 +217,7 @@ function blockInertClick(event: MouseEvent): void {
 .aui-btn--link {
   background-color: transparent;
   color: var(--aui-color-primary);
-  padding-left: 0;
-  padding-right: 0;
+  padding-inline: 0;
   text-decoration: none;
 }
 .aui-btn--link:hover:not(:disabled):not([aria-disabled='true']) {
