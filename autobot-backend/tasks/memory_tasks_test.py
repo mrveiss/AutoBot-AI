@@ -33,7 +33,6 @@ import pytest
 def _no_tombstone_lookup(monkeypatch):
     """#23894: the writers ask Redis whether the chat was deleted; no test here is about that."""
     monkeypatch.setattr("chat_history.conversation_tombstone.chat_was_deleted", AsyncMock(return_value=False))
-    monkeypatch.setattr("tasks.memory_tasks._stale_for_gone_chat", AsyncMock(return_value=False))
 
 
 # ---------------------------------------------------------------------------

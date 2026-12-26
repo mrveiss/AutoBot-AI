@@ -344,14 +344,13 @@ async def test_a_write_that_races_the_delete_takes_its_row_back(world, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_a_task_older_than_the_tombstone_writes_only_for_a_stored_chat(world, monkeypatch):
-    monkeypatch.setattr("chat_history.ChatHistoryManager", lambda: world.manager)
-    await world.manager.save_session(OTHER, messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+async def test_an_old_queued_turn_without_a_tombstone_is_written(world):
+    """A missing chat file says nothing: a worker may be looking at another directory."""
+    assert world.chats.is_dir() and not (world.chats / f"{SID}_chat.json").exists()
 
-    await _async_write_verbatim(SID, 0, "user", "very late", OLD, "alice")
-    await _async_write_verbatim(OTHER, 0, "user", "delayed", OLD, "alice")
+    assert await _async_write_verbatim(SID, 0, "user", "queued long ago", OLD, "alice")
 
-    assert _sessions_left(world)[0] == [OTHER]
+    assert _sessions_left(world)[0] == [SID]
 
 
 @pytest.mark.asyncio

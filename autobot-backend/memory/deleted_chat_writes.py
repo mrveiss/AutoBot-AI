@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A memory write that raced its chat's delete takes itself back (#23894)."""
+"""A memory write that raced its chat's delete takes itself back (#23894).
+
+Accepted gap: a write queued for longer than the delete tombstone lives is still saved.
+"""
 
 from __future__ import annotations
 

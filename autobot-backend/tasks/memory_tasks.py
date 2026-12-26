@@ -23,8 +23,6 @@ Design decisions:
   initialised).
 """
 
-import os
-
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import run_in_worker_loop
@@ -36,25 +34,6 @@ logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 # Async helpers (called via asyncio.run from sync Celery task bodies)
 # ---------------------------------------------------------------------------
-
-
-async def _stale_for_gone_chat(session_id: str, queued_at) -> bool:
-    """A task queued longer ago than the delete tombstone lives, for a chat that is not stored (#23894)."""
-    from datetime import datetime, timezone
-
-    from chat_history import ChatHistoryManager
-    from chat_history.conversation_tombstone import TOMBSTONE_TTL
-    from chat_history.session_file import chat_is_stored
-
-    if (datetime.now(tz=timezone.utc) - queued_at).total_seconds() <= TOMBSTONE_TTL:
-        return False
-    try:
-        manager = ChatHistoryManager()
-        # No chats directory here means this worker cannot tell, not that the chat is gone.
-        return os.path.isdir(manager.chats_directory()) and not await chat_is_stored(manager, session_id)
-    except Exception as exc:  # noqa: BLE001 - unknown is not gone
-        logger.warning("Could not tell whether session %s still exists (%s)", session_id, type(exc).__name__)
-        return False
 
 
 async def _async_write_verbatim(
@@ -74,7 +53,7 @@ async def _async_write_verbatim(
 
     ts = datetime.fromisoformat(timestamp_iso).replace(tzinfo=timezone.utc)
     # #23894: a late turn of a deleted chat saves nothing
-    if await chat_was_deleted(session_id) or await _stale_for_gone_chat(session_id, ts):
+    if await chat_was_deleted(session_id):
         return ""
     store = await get_verbatim_store()
     chunk_id = await store.append(
