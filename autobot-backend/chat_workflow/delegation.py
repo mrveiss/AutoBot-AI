@@ -161,13 +161,19 @@ async def _run_claude_code_subagent(
     return result.stdout or result.stderr or ""
 
 
-def _subagent_endpoint(model: str) -> str:
-    """The ``/api/generate`` URL a subagent posts to: the one the chat turn resolves for *model* (#18357)."""
+async def _subagent_target(default_model: str) -> Dict[str, str]:
+    """The model a subagent runs on and the ``/api/generate`` URL it posts to, as the chat turn resolves them.
+
+    Raises ``SwitchRefused`` while the provider switch points away from Ollama (#23730).
+    """
     from autobot_shared.ollama_urls import ollama_generate_url
     from chat_workflow.outbound_url import _normalize_outbound_url
     from dependencies import provide_config_manager
+    from services.llm_default_route import ollama_turn_model
 
-    return _normalize_outbound_url(ollama_generate_url(provide_config_manager().get_ollama_endpoint_for_model(model)))
+    model = await ollama_turn_model(default_model, named=False)
+    base = provide_config_manager().get_ollama_endpoint_for_model(model)  # #18357
+    return {"selected_model": model, "ollama_endpoint": _normalize_outbound_url(ollama_generate_url(base))}
 
 
 async def _run_internal_subagent(
@@ -189,8 +195,7 @@ async def _run_internal_subagent(
     session_id = f"delegate-{agent_type}-d{depth}"
     agent_ctx, work_item_id, approval_categories = build_governed_identity({"agent_id": agent_type}, session_id)
     ctx = LLMIterationContext(
-        ollama_endpoint=_subagent_endpoint(config.llm.default_model),
-        selected_model=config.llm.default_model,
+        **await _subagent_target(config.llm.default_model),
         session_id=session_id,
         terminal_session_id=session_id,
         used_knowledge=False,

@@ -279,6 +279,11 @@ def refused_turn(refusal: SwitchRefused, stream_callback: Any) -> dict:
     return {"error": str(refusal), "workflow_messages": [message]}
 
 
+def llm_failure_text(exc: BaseException) -> str:
+    """What a failed model call of a turn tells the user: a refusal's own reason, else the generic line."""
+    return str(exc) if isinstance(exc, SwitchRefused) else "LLM error: Request failed"
+
+
 def user_error_text(error: str) -> str:
     """The switch's own failure as written, else the generic retry message."""
     if error.startswith("The language model provider"):

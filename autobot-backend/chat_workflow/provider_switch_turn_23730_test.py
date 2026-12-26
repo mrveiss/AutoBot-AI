@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from chat_workflow import graph
+import chat_workflow
+from chat_workflow import delegation, graph, llm_handler, turn_control
 from chat_workflow.llm_handler import LLMHandlerMixin
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_default_route, llm_provider_switch
@@ -134,3 +135,87 @@ def test_the_summarize_route_is_tied_to_ollama(monkeypatch):
     asyncio.run(chat.summarize_conversation(body, MagicMock(), current_user={}))
 
     assert [gateway._provider_name for gateway in seen] == [llm_default_route.OLLAMA_ONLY]
+
+
+def _refusal(monkeypatch) -> None:
+    _switched(monkeypatch, "openai")
+
+
+def test_a_resumed_or_continued_turn_posts_nothing(monkeypatch):
+    _refusal(monkeypatch)
+    http = SimpleNamespace(post=AsyncMock())
+
+    async def post() -> None:
+        async with turn_control.capped_llm_post(http, "http://llm/api/generate", {"model": "m"}):
+            pass
+
+    with pytest.raises(SwitchRefused):
+        asyncio.run(post())
+
+    http.post.assert_not_awaited()
+
+
+def test_a_refused_model_call_is_the_turn_s_error(monkeypatch):
+    refusal = SwitchRefused("The language model provider was switched to openai.")
+    monkeypatch.setattr(graph, "_run_llm_iteration_plan", AsyncMock(side_effect=refusal))
+    monkeypatch.setattr(graph, "_emit_planned_agent_error_hooks", AsyncMock())
+    streamed: list = []
+    state = {"session_id": "s"}
+
+    result = asyncio.run(
+        graph._generate_response_planned(state, MagicMock(), MagicMock(), 1, [], streamed.append, "step", 0.0)
+    )
+
+    assert result["error"] == str(refusal)
+    assert streamed == [{"type": "error", "content": str(refusal)}]
+
+
+def _interpreter(monkeypatch) -> tuple[LLMHandlerMixin, SimpleNamespace]:
+    """A handler with a real interpretation path up to the model call, and the HTTP client it would post with."""
+    http = SimpleNamespace(post=AsyncMock(), post_json=AsyncMock())
+    monkeypatch.setattr(llm_handler, "get_http_client", lambda: http)
+    monkeypatch.setattr(llm_handler, "provide_config_manager", lambda: SimpleNamespace(get_selected_model=lambda: "m"))
+    handler = LLMHandlerMixin()
+    handler._build_interpretation_prompt = MagicMock(return_value="p")
+    handler._get_interpretation_llm_options = MagicMock(return_value={})
+    handler._save_to_chat_history = AsyncMock(return_value=True)
+    return handler, http
+
+
+def test_a_terminal_interpretation_tells_the_user_why_and_posts_nothing(monkeypatch):
+    _refusal(monkeypatch)
+    handler, http = _interpreter(monkeypatch)
+
+    shown = asyncio.run(handler.interpret_terminal_command("ls", "out", "", 0, "s"))
+
+    assert "switched to openai" in shown
+    handler._save_to_chat_history.assert_awaited_once_with("s", shown)
+    http.post.assert_not_awaited()
+    http.post_json.assert_not_awaited()
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_a_tool_result_interpretation_posts_nothing(monkeypatch, streaming):
+    _refusal(monkeypatch)
+    handler, http = _interpreter(monkeypatch)
+
+    async def run() -> list:
+        stream = handler._interpret_command_results("ls", "out", "", 0, "http://llm", "m", streaming=streaming)
+        return [chunk async for chunk in stream]
+
+    assert asyncio.run(run()) == []
+    handler._build_interpretation_prompt.assert_not_called()
+    http.post.assert_not_awaited()
+    http.post_json.assert_not_awaited()
+
+
+def test_a_subagent_is_refused_before_its_loop_starts(monkeypatch):
+    _refusal(monkeypatch)
+    loop = MagicMock()
+    manager = SimpleNamespace(_execute_llm_continuation_loop=loop)
+    monkeypatch.setattr(chat_workflow, "get_chat_workflow_manager", lambda: manager, raising=False)
+
+    with pytest.raises(SwitchRefused, match="switched to openai"):
+        asyncio.run(delegation._run_internal_subagent("task", "research_agent", 0))
+
+    loop.assert_not_called()

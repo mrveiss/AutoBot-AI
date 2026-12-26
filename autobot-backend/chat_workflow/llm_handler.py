@@ -32,7 +32,7 @@ from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
-from services.llm_default_route import ollama_turn_model
+from services.llm_default_route import SwitchRefused, ollama_turn_model
 
 from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
@@ -933,6 +933,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Yields:
             WorkflowMessage chunks
         """
+        await ollama_turn_model(selected_model, named=True)  # nothing is posted under a switch elsewhere (#23730)
         interpretation_prompt = self._build_interpretation_prompt(command, stdout, stderr, return_code)
         llm_options = self._get_interpretation_llm_options(selected_model)
 
@@ -1074,13 +1075,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         session_id: str = "",
     ) -> str:
         """Get LLM interpretation for command results (non-streaming)."""
-        selected_model = provide_config_manager().get_selected_model()
+        selected_model = await ollama_turn_model(provide_config_manager().get_selected_model(), named=False)
         # Issue #1214: Try SLM discovery first, then config-based routing
         slm_base = await self._discover_ollama_from_slm()
-        if slm_base:
-            ollama_endpoint = slm_base
-        else:
-            ollama_endpoint = provide_config_manager().get_ollama_url_for_model(selected_model)
+        ollama_endpoint = slm_base or provide_config_manager().get_ollama_url_for_model(selected_model)
 
         logger.info(f"[interpret_terminal_command] Starting interpretation " f"for command: {command[:50]}...")
 
@@ -1123,9 +1121,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
             return interpretation
 
+        except SwitchRefused as exc:
+            if session_id:  # the chat history is how an interpretation reaches the user
+                await self._save_to_chat_history(session_id, str(exc))
+            return str(exc)
         except Exception as e:
-            logger.error(
-                f"[interpret_terminal_command] Error interpreting command: {e}",
-                exc_info=True,
-            )
+            logger.error("[interpret_terminal_command] Error interpreting command: %s", e, exc_info=True)
             return "Unable to interpret command results. Please check logs for details."

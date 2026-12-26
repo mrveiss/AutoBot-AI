@@ -65,7 +65,7 @@ from chat_workflow.tool_call_loop import (
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
-from services.llm_default_route import SwitchRefused, refused_turn
+from services.llm_default_route import SwitchRefused, llm_failure_text, refused_turn
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -485,13 +485,13 @@ async def _generate_response_planned(
         messages, llm_response, tool_calls, _should_stop = await _run_llm_iteration_plan(
             manager, ctx, iteration, messages, stream_cb
         )
-    except aiohttp.ClientError as exc:
+    except (aiohttp.ClientError, SwitchRefused) as exc:
         logger.error("LLM call failed (plan-only): %s", exc)
-        error_msg = {"type": "error", "content": "LLM error: Request failed"}
+        error_msg = {"type": "error", "content": llm_failure_text(exc)}
         messages.append(error_msg)
         if stream_cb:
             stream_cb(error_msg)
-        emit_step_complete(step_name, cot_start, output_summary="LLM error: Request failed", session_id=session_id)
+        emit_step_complete(step_name, cot_start, output_summary=error_msg["content"], session_id=session_id)
         await _emit_planned_agent_error_hooks(session_id, iteration, exc)
         return {"error": str(exc), "workflow_messages": messages}
 
