@@ -138,7 +138,7 @@ async def _store_and_verify_fact(kb_v2, content: str, metadata: dict) -> int:
         logger.info(f"✓ Fact ID: {fact_id}")
 
         logger.info("\n5. Verifying stored fact...")
-        stored_fact = await kb_v2.get_fact(fact_id)
+        stored_fact = await asyncio.to_thread(kb_v2.get_fact, fact_id)
 
         if stored_fact:
             logger.info("✓ Fact retrieved successfully")
@@ -166,9 +166,10 @@ async def test_single_man_page(command="ls", section="1"):
 
     try:
         # Initialize Knowledge Base V2
-        from knowledge_factory import get_knowledge_base_async
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
         logger.info("\n1. Initializing Knowledge Base V2...")
+        skip_legacy_adoption_in_this_process()
         kb_v2 = await get_knowledge_base_async()
         if kb_v2 is None:
             logger.error("✗ Knowledge Base V2 initialization failed")

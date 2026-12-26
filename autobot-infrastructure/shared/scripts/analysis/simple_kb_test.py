@@ -27,8 +27,9 @@ logger = logging.getLogger(__name__)
 async def test_autobot_kb():
     """Test the actual AutoBot knowledge base"""
     try:
-        from knowledge_factory import get_knowledge_base_async
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
+        skip_legacy_adoption_in_this_process()
         kb = await get_knowledge_base_async()
         if kb is None:
             raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
