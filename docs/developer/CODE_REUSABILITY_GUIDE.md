@@ -384,6 +384,10 @@ These components already exist and should be used:
   with no visible `label` must pass `aria-label` or `aria-labelledby`. Label, helper and
   clear-button text come from the app (no i18n in the kit). Styled by the `--aui-input-*`
   tokens, mapped in `libs/autobot-ui/src/tokens/adapter.css`.
+- `BaseTextarea` - multi-line text (#22022): `modelValue`, `rows`, `size`; every other attr lands on
+  the native `<textarea>`. Label, hint and error come from `BaseFormField`.
+- `BaseCheckbox` - checkbox (#22022): `modelValue`, `indeterminate`, `disabled`; the default slot is
+  the label. With no slot, name it with `aria-label` or put it inside `BaseFormField`.
 
 #### Progress
 - `ProgressBar.vue` - Progress bar component

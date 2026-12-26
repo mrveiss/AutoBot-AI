@@ -163,7 +163,7 @@ onMounted(() => {
     <!-- Loading State -->
     <div v-if="isLoading" class="flex items-center justify-center py-12">
       <div class="text-center">
-        <div class="animate-spin rounded-sm h-10 w-10 border-b-2 border-primary-600 mx-auto"></div>
+        <div class="animate-spin rounded-sm h-10 w-10 border-b-2 border-autobot-primary mx-auto"></div>
         <p class="text-secondary mt-4">{{ t('agent.settings.loading') }}</p>
       </div>
     </div>
@@ -215,7 +215,7 @@ onMounted(() => {
               class="w-full rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
               @input="markChanged"
             />
-            <p class="text-xs text-tertiary mt-1">{{ t('agent.settings.concurrency.maxAgentsHint') }}</p>
+            <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.concurrency.maxAgentsHint') }}</p>
           </div>
         </div>
 
@@ -241,9 +241,9 @@ onMounted(() => {
                 class="flex-1 rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                 @input="markChanged"
               />
-              <span class="text-xs text-tertiary shrink-0">{{ t('agent.settings.timeouts.seconds') }}</span>
+              <span class="text-xs text-autobot-text-tertiary shrink-0">{{ t('agent.settings.timeouts.seconds') }}</span>
             </div>
-            <p class="text-xs text-tertiary mt-1">{{ t('agent.settings.timeouts.agentTimeoutHint') }}</p>
+            <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.timeouts.agentTimeoutHint') }}</p>
           </div>
         </div>
 
@@ -258,7 +258,7 @@ onMounted(() => {
           <div class="flex items-center justify-between">
             <div>
               <p class="text-sm text-primary">{{ t('agent.settings.memory.enableLabel') }}</p>
-              <p class="text-xs text-tertiary mt-0.5">{{ t('agent.settings.memory.enableHint') }}</p>
+              <p class="text-xs text-autobot-text-tertiary mt-0.5">{{ t('agent.settings.memory.enableHint') }}</p>
             </div>
             <BaseSwitch v-model="settings.memory.enabled" :label="t('agent.settings.memory.enableLabel')" @change="markChanged" />
           </div>
@@ -285,7 +285,7 @@ onMounted(() => {
                 {{ level.label }}
               </option>
             </select>
-            <p class="text-xs text-tertiary mt-1">{{ t('agent.settings.logging.levelHint') }}</p>
+            <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.logging.levelHint') }}</p>
           </div>
         </div>
 
@@ -310,7 +310,7 @@ onMounted(() => {
                 class="w-full rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                 @input="markChanged"
               />
-              <p class="text-xs text-tertiary mt-1">{{ t('agent.settings.retry.attemptsHint') }}</p>
+              <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.retry.attemptsHint') }}</p>
             </div>
             <div>
               <label class="block text-xs font-medium text-secondary mb-1">
@@ -326,9 +326,9 @@ onMounted(() => {
                   class="flex-1 rounded border border-default bg-card px-3 py-2 text-sm text-primary focus:border-autobot-info focus:ring-1 focus:ring-autobot-info"
                   @input="markChanged"
                 />
-                <span class="text-xs text-tertiary shrink-0">ms</span>
+                <span class="text-xs text-autobot-text-tertiary shrink-0">ms</span>
               </div>
-              <p class="text-xs text-tertiary mt-1">{{ t('agent.settings.retry.delayHint') }}</p>
+              <p class="text-xs text-autobot-text-tertiary mt-1">{{ t('agent.settings.retry.delayHint') }}</p>
             </div>
           </div>
         </div>
@@ -345,14 +345,14 @@ onMounted(() => {
             <div class="flex items-center justify-between">
               <div>
                 <p class="text-sm text-primary">{{ t('agent.settings.execution.parallelLabel') }}</p>
-                <p class="text-xs text-tertiary mt-0.5">{{ t('agent.settings.execution.parallelHint') }}</p>
+                <p class="text-xs text-autobot-text-tertiary mt-0.5">{{ t('agent.settings.execution.parallelHint') }}</p>
               </div>
               <BaseSwitch v-model="settings.execution.parallelExecution" :label="t('agent.settings.execution.parallelLabel')" @change="markChanged" />
             </div>
             <div class="flex items-center justify-between">
               <div>
                 <p class="text-sm text-primary">{{ t('agent.settings.execution.priorityLabel') }}</p>
-                <p class="text-xs text-tertiary mt-0.5">{{ t('agent.settings.execution.priorityHint') }}</p>
+                <p class="text-xs text-autobot-text-tertiary mt-0.5">{{ t('agent.settings.execution.priorityHint') }}</p>
               </div>
               <BaseSwitch v-model="settings.execution.priorityQueue" :label="t('agent.settings.execution.priorityLabel')" @change="markChanged" />
             </div>

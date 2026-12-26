@@ -39,7 +39,7 @@ service_definitions:
   database:
     service_name: "redis-stack-server"
     health_endpoint: null  # Uses redis-cli ping instead
-    health_port: 6379
+    health_port: "{{ redis_port }}"
     has_python_venv: false
 
   browser:

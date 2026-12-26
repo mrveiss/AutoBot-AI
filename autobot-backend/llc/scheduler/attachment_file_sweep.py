@@ -73,6 +73,11 @@ def _log_outbox(outbox: dict, staging: dict) -> None:
     # Every number is reported, zeros included: a sweep that found nothing and one that did
     # not run must not look the same in the logs.
     logger.info("#19756: attachment file sweep outbox %s; staging %s", outbox, staging)
+    if outbox["held_back"]:
+        logger.warning(
+            "#20226: %d attachment file removal(s) wait for the attachment volume, which is not mounted here",
+            outbox["held_back"],
+        )
     if outbox["other_root"]:
         logger.warning(
             "#19756: %d attachment file removal(s) belong to another node's storage and were not drained here",
