@@ -16,14 +16,15 @@ RECORD_WRITER_LUA = """
 local raw = redis.call('JSON.GET', KEYS[1])
 if not raw then return 0 end
 local meta = cjson.decode(raw).metadata
-if type(meta) ~= 'table' then
+if redis.call('JSON.TYPE', KEYS[1], '$.metadata')[1] ~= 'object' then
     redis.call('JSON.SET', KEYS[1], '$.metadata', '{"shared_writers": true}')
     return 1
 end
 if type(meta.deleting) == 'string' then return 0 end
 local chat, writers = ARGV[1], meta.writer_chats
 if writers == cjson.null then writers = nil end
-local listed = type(writers) == 'table' and (writers[1] ~= nil or next(writers) == nil)
+-- asked of the store: a decoded {} and [] are the same empty table
+local listed = redis.call('JSON.TYPE', KEYS[1], '$.metadata.writer_chats')[1] == 'array'
 if chat ~= '' and listed then
     for _, writer in ipairs(writers) do
         if writer == chat then return 1 end
@@ -35,8 +36,9 @@ end
 return 1
 """
 
-#: KEYS[1] entity document, KEYS[2] its name index; ARGV[1] the deleted chat, ARGV[2] the entity id,
-#: ARGV[3] types whose ``session_id`` alone proves one writer, ARGV[4] types never removed (JSON lists).
+#: KEYS[1] entity document, KEYS[2] its name index, KEYS[3] the chat's set of kept entity ids;
+#: ARGV[1] the deleted chat, ARGV[2] the entity id, ARGV[3] types whose ``session_id`` alone proves one
+#: writer, ARGV[4] types never removed (JSON lists), ARGV[5] seconds the kept set lives.
 #: Returns 'remove' once the entity is claimed for deletion (no write is accepted on it from then on,
 #: and a retry gets 'remove' again), 'kept' when it stays without the reference, else 'none'.
 RELEASE_ENTITY_LUA = """
@@ -49,7 +51,7 @@ if meta.deleting == chat then return 'remove' end
 if type(meta.deleting) == 'string' then return 'none' end
 local writers = meta.writer_chats
 if writers == cjson.null then writers = nil end
-local listed = type(writers) == 'table' and (writers[1] ~= nil or next(writers) == nil)
+local listed = redis.call('JSON.TYPE', KEYS[1], '$.metadata.writer_chats')[1] == 'array'
 local named, only = false, false
 if listed then
     only = #writers > 0
@@ -81,6 +83,9 @@ end
 if meta.session_id == chat then
     redis.call('JSON.SET', KEYS[1], '$.metadata.session_id', cjson.encode(successor))
 end
+-- remembered in the same step: a repeated delete no longer finds this entity by the chat
+redis.call('SADD', KEYS[3], ARGV[2])
+redis.call('EXPIRE', KEYS[3], ARGV[5])
 return 'kept'
 """
 

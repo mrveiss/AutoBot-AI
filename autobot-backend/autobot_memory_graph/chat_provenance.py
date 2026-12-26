@@ -21,8 +21,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Iterable
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 
 from . import entity_upsert
 from .chat_scripts import DROP_RELATIONS_LUA, RECORD_WRITER_LUA, RELEASE_ENTITY_LUA
@@ -42,6 +44,16 @@ _CHAT_OWN_TYPES = frozenset(
 _NEVER_REMOVED_TYPES = frozenset({"user", "secret", "secret_usage"})
 #: Keys asked for per SCAN step, and documents fetched per pipeline.
 _SCAN_BATCH = 500
+#: Other chats' stranded claims finished per delete.
+_STRANDED_LIMIT = 20
+#: Seconds a chat's set of kept entity ids lives if the delete never gets to remove it
+#: (``AUTOBOT_CHAT_KEPT_FACTS_TTL``); it must outlast the time a user takes to repeat a failed delete.
+KEPT_FACTS_TTL: int = env_int_clamped("AUTOBOT_CHAT_KEPT_FACTS_TTL", TTL_24_HOURS, min_v=60, max_v=TTL_7_DAYS)
+
+
+def kept_key(chat_id: str) -> str:
+    """Redis key of the entity ids a deleted chat wrote that stay."""
+    return f"memory:chat_kept:{chat_id}"
 
 
 def chat_metadata(chat_id: str) -> Dict[str, Any]:
@@ -73,15 +85,25 @@ class ChatProvenanceMixin:
 
         Returns ``(entities removed, ids of the entities it wrote that stay)``: shared, not provably its
         own, or owned by an identity not in *owner_ids*. Safe to repeat: a claimed entity's document goes
-        last, so a failed run finds it again. Errors raise.
+        last, so a failed run finds it again, and the kept ids are remembered until :meth:`discard_kept`.
+        Also finishes claims an earlier delete left behind. Errors raise.
         """
         self.ensure_initialized()
         owners = {str(owner) for owner in owner_ids if owner}
-        removed, kept = 0, set()
+        removed, kept, stranded = 0, set(), 0
         if not chat_id:
             return removed, kept
         async for _key, entity in self._documents(f"{entity_upsert.ENTITY_KEY_PREFIX}*"):
-            if not _refers_to(entity.get("metadata") or {}, chat_id):
+            metadata = entity.get("metadata") or {}
+            if entity_upsert.is_claimed(entity):  # its removal was decided when it was claimed
+                if metadata["deleting"] == chat_id:
+                    await self._finish_claim(entity)
+                    removed += 1
+                elif stranded < _STRANDED_LIMIT:
+                    stranded += 1
+                    await self._finish_stranded(entity)
+                continue
+            if not _refers_to(metadata, chat_id):
                 continue
             outcome = await self._release(entity, chat_id) if entity.get(OWNER_USER_FIELD) in owners else "kept"
             if outcome == "remove":
@@ -92,19 +114,52 @@ class ChatProvenanceMixin:
         await self._drop_chat_relations(chat_id)
         await self._drop_chat_links(chat_id, owners)
         self.search_cache.clear()
-        return removed, kept
+        return removed, kept | await self._remembered_kept(chat_id)
+
+    async def take_back_entity(
+        self: AutoBotMemoryGraphCore, entity: Dict[str, Any], chat_id: str, owner_ids: Iterable[str]
+    ) -> None:
+        """Remove an entity written for an already deleted chat, claiming it first.
+
+        If the removal then fails, the claim is finished by a later chat delete.
+        """
+        if await self._release(entity, chat_id) == "remove":
+            await self.remove_owned_entity(entity, owner_ids)
+
+    async def discard_kept(self: AutoBotMemoryGraphCore, chat_id: str) -> None:
+        """Forget the kept ids of a chat that is gone and whose delete has been answered."""
+        await self.redis_client.delete(kept_key(chat_id))
+
+    async def _remembered_kept(self: AutoBotMemoryGraphCore, chat_id: str) -> set[str]:
+        """The ids this chat gave up in any attempt, of entities that still exist."""
+        members = await self.redis_client.smembers(kept_key(chat_id))
+        keys = [f"{entity_upsert.ENTITY_KEY_PREFIX}{decode_redis_value(member)}" for member in members]
+        return {document["id"] for _key, document in await self._fetch(keys)}
+
+    async def _finish_claim(self: AutoBotMemoryGraphCore, entity: Dict[str, Any]) -> None:
+        """Remove an entity already claimed for deletion; repeating it beside a running delete is harmless."""
+        await self.remove_owned_entity(entity, [entity.get(OWNER_USER_FIELD)])
+
+    async def _finish_stranded(self: AutoBotMemoryGraphCore, entity: Dict[str, Any]) -> None:
+        """Another delete's claim: a failure is logged, and does not fail this chat's delete."""
+        try:
+            await self._finish_claim(entity)
+        except Exception as exc:
+            logger.error("Could not finish removing claimed entity %s (%s)", entity.get("id"), type(exc).__name__)
 
     async def _release(self: AutoBotMemoryGraphCore, entity: Dict[str, Any], chat_id: str) -> str:
         """Decide and act on one entity in one step: 'remove' (claimed for deletion), 'kept' or 'none'."""
         outcome = await self.redis_client.eval(
             RELEASE_ENTITY_LUA,
-            2,
+            3,
             f"{entity_upsert.ENTITY_KEY_PREFIX}{entity['id']}",
             entity_upsert.name_index_key(entity["name"]),
+            kept_key(chat_id),
             chat_id,
             entity["id"],
             json.dumps(sorted(_CHAT_OWN_TYPES)),
             json.dumps(sorted(_NEVER_REMOVED_TYPES)),
+            KEPT_FACTS_TTL,
         )
         return decode_redis_value(outcome)
 

@@ -98,10 +98,11 @@ async def purge_chat_memory(session_id: str, owners: _ChatOwners | None = None) 
         try:
             removed, kept = await (await _chat_graph()).forget_chat(session_id, await owners())
             owners.kept |= kept
-            result["graph_facts_deleted"], result["graph_facts_kept"] = removed, len(owners.kept)
+            result["graph_facts_deleted"] = removed
         except Exception as exc:
             logger.error("Could not delete the graph facts of session %s (%s)", session_id, type(exc).__name__)
             result["graph_facts_error"] = "the memory graph facts could not be deleted"
+        result["graph_facts_kept"] = len(owners.kept)  # also what an earlier pass found
     return result
 
 
@@ -164,12 +165,27 @@ async def purge_memory_after_delete(session_id: str, before: dict | None) -> dic
             logger.error("Deleted session %s may have rows left in the %s store", session_id, store)
     for key in ("verbatim_turns_deleted", "past_questions_deleted", "graph_facts_deleted"):
         after[key] = after.get(key, 0) + before.get(key, 0)
+    await _discard_kept_ids(session_id, before.get("owners"), after)
     return after
 
 
+async def _discard_kept_ids(session_id: str, owners: _ChatOwners | None, result: dict) -> None:
+    """Drop the graph's memory of what was kept, once the chat is gone and the count is in the answer."""
+    if owners is None or result.get("graph_facts_error") or not result.get("graph_facts_kept"):
+        return
+    try:
+        if not await _chat_is_stored(owners._manager, session_id):
+            await (await _chat_graph()).discard_kept(session_id)
+    except Exception as exc:  # it expires by itself
+        logger.warning("Could not drop the kept-facts record of session %s (%s)", session_id, type(exc).__name__)
+
+
 def kept_facts_notice(result: dict | None) -> str | None:
-    """What to tell the user when entities this chat wrote to stay in the memory graph; None when none do."""
+    """What to tell the user when facts of a deleted chat stay, or may stay, in the memory graph."""
     kept = (result or {}).get("graph_facts_kept")
+    if (result or {}).get("graph_facts_error"):  # after the chat is gone nothing retries this
+        note = "The chat was deleted, but memory graph facts may remain: the graph could not be fully cleared."
+        return f"{note} Entries known to be kept: {kept}." if kept else note
     if not kept:
         return None
     return (

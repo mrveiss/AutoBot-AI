@@ -66,7 +66,11 @@ async def _store_single_activity(
     )
     # #23904: an activity that arrives after its chat was deleted takes itself back.
     if await chat_was_deleted(session_id):  # a failure raises: the activity is reported as not stored
-        await memory_graph.remove_owned_entity(entity, [user_id])
+        try:
+            await memory_graph.take_back_entity(entity, session_id, [user_id])
+        except Exception:
+            logger.error("Activity entity %s of a deleted chat could not be taken back", entity.get("id"))
+            raise
     return entity
 
 

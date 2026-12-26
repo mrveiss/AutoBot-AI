@@ -203,7 +203,7 @@ async def test_an_extraction_that_raced_the_delete_takes_its_facts_back(world, g
 @pytest.mark.asyncio
 async def test_a_late_activity_takes_itself_back(world, graph, monkeypatch):
     world.tombstones.add(conversation_tombstone.tombstone_key(SID))
-    entity = await _made(graph, "Activity", metadata={"session_id": SID})
+    entity = await _made(graph, "Activity", kind="CONVERSATION", metadata={"session_id": SID})
     monkeypatch.setattr(graph, "create_activity_entity", AsyncMock(return_value=entity))
     activity = ActivityCreate(activity_id="a", type="terminal", user_id="x", content="ls", timestamp="t")
 

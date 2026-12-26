@@ -47,8 +47,10 @@ class _Json:
 
 
 class _Pipeline:
+    """Batched reads, or the writes of one MULTI: every queued write is checked before any is applied."""
+
     def __init__(self, redis: "FakeGraphRedis") -> None:
-        self._redis, self._keys = redis, []
+        self._redis, self._keys, self._writes = redis, [], []
 
     def json(self):
         return self
@@ -56,13 +58,27 @@ class _Pipeline:
     def get(self, key):
         self._keys.append(key)
 
+    def zrem(self, key, *members):
+        self._writes.append(("zrem", key, members))
+
+    def srem(self, key, *members):
+        self._writes.append(("srem", key, members))
+
+    def delete(self, key):
+        self._writes.append(("delete", key, ()))
+
     async def execute(self):
+        for command, key, _members in self._writes:
+            self._redis.check(command, key)
+        for command, key, members in self._writes:
+            await getattr(self._redis, command)(key, *members)
         return [await self._redis.json().get(key) for key in self._keys]
 
 
 class FakeGraphRedis:
     def __init__(self) -> None:
         self.docs, self.strings, self.sets, self.hashes, self.sorted_sets = {}, {}, {}, {}, {}
+        self.ttls = {}
         self.failing = None  # (command, key) -> bool
         self.before, self.after = {}, {}  # script -> coroutine function, run once
 
@@ -101,7 +117,8 @@ class FakeGraphRedis:
     def _claim_and_write(self, index_key, doc_key, new_id, document, prefix):
         existing = self.strings.get(index_key)
         if existing and f"{prefix}{existing}" in self.docs:
-            return existing
+            if not entity_upsert.is_claimed(self.docs[f"{prefix}{existing}"]):
+                return existing
         self.strings[index_key], self.docs[doc_key] = new_id, json.loads(document)
         return new_id
 
@@ -122,7 +139,7 @@ class FakeGraphRedis:
             meta["shared_writers"] = True
         return 1
 
-    def _release_entity(self, key, name_key, chat, entity_id, own, never):
+    def _release_entity(self, key, name_key, kept_key, chat, entity_id, own, never, ttl):
         meta = self.docs.get(key, {}).get("metadata")
         if not isinstance(meta, dict):
             return "none"
@@ -144,6 +161,8 @@ class FakeGraphRedis:
             meta["writer_chats"] = [writer for writer in writers if writer != chat]
         if meta.get("session_id") == chat:
             meta["session_id"] = meta["writer_chats"][0] if listed and meta["writer_chats"] else None
+        self.sets.setdefault(kept_key, set()).add(entity_id)
+        self.ttls[kept_key] = int(ttl)
         return "kept"
 
     def _drop_relations(self, key, matchers):
@@ -202,5 +221,6 @@ class FakeGraphRedis:
         self.sorted_sets.setdefault(key, {}).update(mapping)
 
     async def zrem(self, key, *members):
+        self.check("zrem", key)
         for member in members:
             self.sorted_sets.get(key, {}).pop(member, None)

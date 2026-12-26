@@ -223,16 +223,18 @@ class PropertyGraph:
         return _deserialize_props(raw)
 
     async def _unlink_edge(self, edge_id: str, relation: str, node_id: str) -> None:
-        """Remove one edge of *node_id* from both ends; its hash goes last, so a retry still finds the far end."""
+        """Remove one edge of *node_id*, both ends and its hash, in one MULTI: all of it or none."""
         raw = await self._redis.hgetall(_edge_key(edge_id))
         edge = _deserialize_props(raw) if raw else {}
         from_id, to_id = edge.get("from") or node_id, edge.get("to") or node_id
         member = f"{relation}\x00{edge_id}"
-        await self._redis.zrem(_adj_out_key(from_id, relation), edge_id)
-        await self._redis.srem(_adj_out_all_key(from_id), member)
-        await self._redis.zrem(_adj_in_key(to_id, relation), edge_id)
-        await self._redis.srem(_adj_in_all_key(to_id), member)
-        await self._redis.delete(_edge_key(edge_id))
+        pipe = self._redis.pipeline(transaction=True)
+        pipe.zrem(_adj_out_key(from_id, relation), edge_id)
+        pipe.srem(_adj_out_all_key(from_id), member)
+        pipe.zrem(_adj_in_key(to_id, relation), edge_id)
+        pipe.srem(_adj_in_all_key(to_id), member)
+        pipe.delete(_edge_key(edge_id))
+        await pipe.execute()
 
     async def delete_node(self, node_id: str) -> bool:
         """

@@ -10,8 +10,8 @@ themselves, on the server the #18417 script tests use (same endpoint, same skip)
 
 import pytest
 
-from autobot_memory_graph import AutoBotMemoryGraph
-from autobot_memory_graph.chat_provenance import chat_metadata
+from autobot_memory_graph import AutoBotMemoryGraph, entity_upsert
+from autobot_memory_graph.chat_provenance import KEPT_FACTS_TTL, chat_metadata, kept_key
 from autobot_memory_graph.owner_scope import OwnerScope
 from tests.memory_graph import test_get_or_create_entity_real_redis_18417 as real_redis
 
@@ -101,4 +101,63 @@ async def test_forgetting_a_chat_removes_its_entity_and_name_claim(server):
     assert (removed, kept) == (1, set())
     assert not await client.exists(f"memory:entity:{mine['id']}")
     assert [key async for key in client.scan_iter(match="memory:entity_name:*")] == []
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_what_is_kept_is_remembered_with_an_expiry(server):
+    client = real_redis._client(server)
+    graph = _graph(client)
+    entity = await _made(graph, "Shared", chat_metadata("chat-a"))
+    await graph.record_chat_writer(entity, "chat-b")
+
+    assert await graph.forget_chat("chat-a", ["user-a"]) == (0, {entity["id"]})
+    assert await graph.forget_chat("chat-a", ["user-a"]) == (0, {entity["id"]}), "a repeat counts it too"
+    assert 0 < await client.ttl(kept_key("chat-a")) <= KEPT_FACTS_TTL
+
+    await graph.discard_kept("chat-a")
+    assert not await client.exists(kept_key("chat-a"))
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_writers_that_are_an_object_are_not_a_list(server):
+    client = real_redis._client(server)
+    graph = _graph(client)
+    entity = await _made(graph, "Odd", {"session_id": "chat-a", "writer_chats": {}})
+
+    await graph.record_chat_writer(entity, "chat-b")
+
+    assert (await _meta(client, entity))["shared_writers"] is True
+    assert await graph._release(entity, "chat-a") == "kept"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_entity_no_longer_owns_its_name(server):
+    client = real_redis._client(server)
+    graph = _graph(client)
+    old = await _made(graph, "Mine", chat_metadata("chat-a"))
+    assert await graph._release(old, "chat-a") == "remove"
+    await client.set(entity_upsert.name_index_key("Mine"), old["id"])  # as a racing adoption would leave it
+
+    new = await _made(graph, "Mine", chat_metadata("chat-b"))
+
+    assert new["id"] != old["id"]
+    assert await client.get(entity_upsert.name_index_key("Mine")) == new["id"]
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_an_edge_is_unlinked_from_both_ends_in_one_transaction(server):
+    client = real_redis._client(server)
+    graph = _graph(client)
+    await graph.graph.add_edge("a", "b", "RELATED_TO", {"session_id": "chat-a"})
+    (member,) = await client.smembers("pg:adj:out:a")
+    relation, edge_id = member.split("\x00", 1)
+
+    await graph.graph._unlink_edge(edge_id, relation, "a")
+
+    assert [key async for key in client.scan_iter(match="pg:adj:*")] == []
+    assert not await client.exists(f"pg:edge:{edge_id}")
     await client.aclose()

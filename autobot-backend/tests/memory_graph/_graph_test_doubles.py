@@ -110,6 +110,11 @@ class FakeRedis:
             stop += 1
         return [m.encode("utf-8") if isinstance(m, str) else m for m in sorted_members[start:stop]]
 
+    # ---- transaction ----
+
+    def pipeline(self, transaction: bool = True) -> "_Queued":
+        return _Queued(self)
+
     # ---- generic ----
 
     async def exists(self, key: str) -> int:
@@ -123,6 +128,19 @@ class FakeRedis:
                     del store[key]
                     removed += 1
         return removed
+
+
+class _Queued:
+    """Commands queued for one MULTI, run in order by ``execute``."""
+
+    def __init__(self, redis: FakeRedis) -> None:
+        self._redis, self._queued = redis, []
+
+    def __getattr__(self, name: str):
+        return lambda *args: self._queued.append((name, args))
+
+    async def execute(self) -> list:
+        return [await getattr(self._redis, name)(*args) for name, args in self._queued]
 
 
 def make_graph() -> PropertyGraph:
