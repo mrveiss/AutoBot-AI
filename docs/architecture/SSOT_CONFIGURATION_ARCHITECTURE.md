@@ -447,7 +447,7 @@ class AutoBotConfig(BaseSettings):
     timeout: TimeoutConfig = Field(default_factory=TimeoutConfig)
     feature: FeatureConfig = Field(default_factory=FeatureConfig)
 
-    deployment_mode: str = Field(alias="AUTOBOT_DEPLOYMENT_MODE", default="distributed")
+    deployment_mode: str = Field(alias="AUTOBOT_DEPLOYMENT_MODE", default="")  # "" = detect
     environment: str = Field(alias="AUTOBOT_ENVIRONMENT", default="development")
     debug: bool = Field(alias="AUTOBOT_DEBUG", default=False)
 
