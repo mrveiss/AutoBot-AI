@@ -32,6 +32,7 @@ from api.chat_knowledge_delete import delete_chat_knowledge_context
 from api.chat_knowledge_manager import MANAGER_STATE_KEY
 from api.user_management.dependencies import get_current_user
 from auth_middleware import check_admin_permission
+from security.session_posture import session_not_found
 
 API_PREFIX = "/api/chat-knowledge"
 CHAT_ID = "chat-16490"
@@ -73,7 +74,7 @@ class _StubChatHistoryManager:
 
 
 class TestDeleteContextOwnership:
-    """AC: owner/admin deletes with dependents gone; non-owner 403; unknown 404."""
+    """AC: owner/admin deletes with dependents gone; non-owner 404 (#17722); unknown 404."""
 
     def test_owner_deletes_and_every_dependent_record_is_gone(self, tmp_path):
         owned_file = tmp_path / f"{CHAT_ID}_notes.txt"
@@ -87,7 +88,7 @@ class TestDeleteContextOwnership:
         client = TestClient(_app(manager))
         ownership = AsyncMock(return_value={"authorized": True, "reason": "owner_match"})
 
-        with patch("api.chat.validate_chat_ownership", new=ownership):
+        with patch("api.chat_knowledge_access.validate_strict_hidden", new=ownership):
             response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
 
         assert response.status_code == 200, response.text
@@ -101,31 +102,37 @@ class TestDeleteContextOwnership:
         assert not owned_file.exists(), "the file this manager itself wrote must be removed too"
         assert ownership.await_args.args[0] == CHAT_ID, "ownership must be checked against the path's chat_id"
 
-    def test_a_non_owner_gets_403_and_nothing_is_deleted(self):
+    def test_a_non_owner_gets_404_and_nothing_is_deleted(self):
         manager = _manager(chat_contexts={CHAT_ID: object()})
         client = TestClient(_app(manager))
 
-        async def _refused(*_args, **_kwargs):
-            raise HTTPException(status_code=403, detail="not your context")
+        refused = AsyncMock(side_effect=session_not_found())
 
-        with patch("api.chat.validate_chat_ownership", new=_refused):
+        with (
+            patch("api.chat_knowledge_access.validate_strict_hidden", new=refused),
+            patch("api.chat_knowledge_access._share_grant", new=AsyncMock(return_value=None)),
+        ):
             response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
 
-        assert response.status_code == 403
+        assert response.status_code == 404
         assert CHAT_ID in manager.chat_contexts, "a refused caller must not have deleted anything"
 
     def test_an_unknown_chat_id_is_a_404(self):
         client = TestClient(_app(_manager()))
+        owner = AsyncMock(return_value={"authorized": True, "reason": "owner_match"})
 
-        response = client.delete(f"{API_PREFIX}/context/does-not-exist")
+        with patch("api.chat_knowledge_access.validate_strict_hidden", new=owner):
+            response = client.delete(f"{API_PREFIX}/context/does-not-exist")
 
         assert response.status_code == 404
 
     def test_no_manager_ever_built_is_also_a_404(self):
         """peek_chat_knowledge_manager returning None must not construct one."""
         client = TestClient(_app(manager=None))
+        owner = AsyncMock(return_value={"authorized": True, "reason": "owner_match"})
 
-        response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
+        with patch("api.chat_knowledge_access.validate_strict_hidden", new=owner):
+            response = client.delete(f"{API_PREFIX}/context/{CHAT_ID}")
 
         assert response.status_code == 404
 

@@ -448,9 +448,9 @@ class ChatKnowledgeManager:
         return compiled_knowledge
 
     async def search_chat_knowledge(
-        self, query: str, chat_id: str | None = None, include_temporary: bool = True, user_id: str | None = None
+        self, query: str, chat_id=None, include_temporary: bool = True, user_id=None, readable_chat_ids=()
     ) -> List[Metadata]:
-        """Search knowledge across chats or within specific chat"""
+        """Search knowledge; with no *chat_id*, temporary items come from *readable_chat_ids* only (#19581)."""
         results = []
 
         # Search in permanent knowledge base
@@ -476,7 +476,8 @@ class ChatKnowledgeManager:
 
         # Search in temporary knowledge if requested
         if include_temporary:
-            contexts_to_search = [self.chat_contexts[chat_id]] if chat_id else self.chat_contexts.values()
+            wanted = [chat_id] if chat_id else readable_chat_ids
+            contexts_to_search = [self.chat_contexts[c] for c in wanted if c in self.chat_contexts]
 
             for context in contexts_to_search:
                 for item in context.temporary_knowledge:

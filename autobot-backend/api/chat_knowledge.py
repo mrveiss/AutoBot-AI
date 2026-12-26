@@ -7,9 +7,8 @@
 Chat Knowledge API — session-scoped knowledge lifecycle management.
 
 Authentication and authorization (#16375, #17722):
-    Gated with ``get_current_user`` -- authentication only. **No route here
-    checks that the caller OWNS the id it is handed**, so an authenticated user
-    can still address another user's chat. #17722 is that half.
+    Gated with ``get_current_user``; every chat id a request names is checked
+    for ownership by ``api/chat_knowledge_access.py``.
 
 Responsibility (issue #3336):
     This module owns all knowledge operations that are **scoped to a chat
@@ -47,6 +46,7 @@ from datetime import datetime, timezone
 import aiofiles
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
+from api.chat_knowledge_access import chats_of_caller, own_chat_file, require_chat_ids_access
 from api.chat_knowledge_manager import get_chat_knowledge_manager_instance
 from api.chat_knowledge_prompt import TranscriptRefused
 from api.schemas_common import DataResponse
@@ -80,25 +80,20 @@ from knowledge.search_filters import scoped_reader
 from security.session_company import require_session_company
 from security.upload_filename_policy import require_safe_upload
 
-# Import existing components
-
 logger = get_logger(__name__)
 
-# #16375: all eleven routes were reachable anonymously, including the upload
-# that writes bytes to disk below. Gated at the ROUTER so a route added later
-# inherits it. `get_current_user` not `check_admin_permission` -- these are
-# users operating on their own conversations, and an admin gate would lock them
-# out. Authentication only; see the docstring and #17722.
-router = APIRouter(tags=["chat_knowledge"], dependencies=[Depends(get_current_user), Depends(require_session_company)])
+# #16375, #17722: gated at the ROUTER so a route added later inherits it. `get_current_user`, not an admin gate:
+# these are users operating on their own conversations.
+router = APIRouter(
+    tags=["chat_knowledge"],
+    dependencies=[Depends(get_current_user), Depends(require_session_company), Depends(require_chat_ids_access)],
+)
 
 # #16490: DELETE /context/{chat_id} and the /context-orphans cleanup routes live in a sibling module (this file is
 # at scripts/check_python_file_size.py's MAX_LINES, like chat_knowledge_manager.py/chat_knowledge_prompt.py, #15160).
 from api.chat_knowledge_delete import router as _delete_router
 
 router.include_router(_delete_router)
-
-
-# API Endpoints
 
 
 @router.post("/context/create", response_model=DataResponse[ChatKnowledgeContextData])
@@ -146,9 +141,10 @@ async def associate_file_with_chat(request_data: AssociateFileRequest, request: 
     """Associate a file with a chat session"""
     try:
         manager = await get_chat_knowledge_manager_instance(request)
+        files = manager.file_associations
         association = await manager.associate_file(
             chat_id=request_data.chat_id,
-            file_path=request_data.file_path,
+            file_path=own_chat_file(manager.storage_dir, files, request_data.chat_id, request_data.file_path),
             association_type=request_data.association_type,
             metadata=request_data.metadata,
         )
@@ -164,6 +160,8 @@ async def associate_file_with_chat(request_data: AssociateFileRequest, request: 
             },
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to associate file: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -345,10 +343,12 @@ async def search_chat_knowledge(
     """Search knowledge across chats or within specific chat"""
     try:
         manager = await get_chat_knowledge_manager_instance(request)
+        readable = [] if request_data.chat_id else await chats_of_caller(manager.chat_contexts, request)
         results = await manager.search_chat_knowledge(
             query=request_data.query,
             chat_id=request_data.chat_id,
             include_temporary=request_data.include_temporary,
+            readable_chat_ids=readable,  # #19581
             user_id=scoped_reader(current_user),  # #16665
         )
 
