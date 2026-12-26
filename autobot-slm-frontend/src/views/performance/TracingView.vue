@@ -13,7 +13,10 @@
 
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, usePagination, BasePagination, formatDuration } from '@autobot/ui'
+import {
+  BaseAlert, BaseBadge, BasePagination, BaseTable, formatDuration, usePagination,
+  type BaseTableColumn, type SemanticVariant, type TableRow,
+} from '@autobot/ui'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import type {
@@ -111,8 +114,11 @@ async function toggleExpand(trace: TraceItem): Promise<void> {
     return
   }
   expandedTraceId.value = trace.trace_id
+  expandedDetail.value = null
   detailLoading.value = true
-  expandedDetail.value = await fetchTraceDetail(trace.trace_id)
+  const detail = await fetchTraceDetail(trace.trace_id)
+  if (expandedTraceId.value !== trace.trace_id) return // another trace was opened meanwhile
+  expandedDetail.value = detail
   detailLoading.value = false
 }
 
@@ -177,14 +183,14 @@ function spanWidthPercent(span: TraceSpan, totalMs: number): number {
 }
 
 /**
- * Get status badge classes for a status string.
+ * Badge colour for a trace or span status.
  */
-function statusBadgeClass(status: string): string {
+function statusVariant(status: string): SemanticVariant {
   switch (status) {
-    case 'ok': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'timeout': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'ok': return 'success'
+    case 'error': return 'error'
+    case 'timeout': return 'warning'
+    default: return 'neutral'
   }
 }
 
@@ -200,9 +206,19 @@ function spanBarColor(status: string): string {
   }
 }
 
-/**
- * Format duration for display.
- */
+// BaseTable rows are plain records; the API interface carries no index signature.
+const rows = computed<TableRow[]>(() => traces.value.map((trace) => ({ ...trace })))
+const asTrace = (row: TableRow): TraceItem => row as unknown as TraceItem
+const expandedKeys = computed(() => (expandedTraceId.value ? [expandedTraceId.value] : []))
+
+const columns = computed<BaseTableColumn[]>(() => [
+  { key: 'name', label: t('performance.tracingView.name') },
+  { key: 'duration_ms', label: t('performance.tracingView.duration'), numeric: true, formatter: (value) => formatDuration(Number(value), { style: 'msSeconds2dp' }) },
+  { key: 'span_count', label: t('performance.tracingView.spans'), numeric: true },
+  { key: 'status', label: t('performance.tracingView.status1') },
+  { key: 'source_node_id', label: t('performance.tracingView.node1'), formatter: (value) => (value ? String(value) : '-') },
+  { key: 'created_at', label: t('performance.tracingView.time1'), formatter: (value) => formatFleetDateTime(String(value)) },
+])
 
 // Watch for filter changes that require immediate reload
 watch([timeRange, statusFilter], () => {
@@ -278,135 +294,61 @@ onMounted(() => {
       <span class="text-sm text-autobot-text-tertiary">{{ $t('performance.tracingView.value0TracePlural', { value0: traceTotal.toLocaleString(), plural: traceTotal !== 1 ? 's' : '' }) }}</span>
     </div>
 
-    <!-- Traces Table -->
-    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border mb-4">
-      <div v-if="traces.length === 0 && !loading" class="p-8 text-center text-autobot-text-tertiary">
-        {{ $t('performance.tracingView.noTracesFoundFor') }}
-      </div>
-      <div v-else class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-autobot-border">
-          <thead class="bg-autobot-bg-secondary">
-            <tr>
-              <th class="w-8 px-2 py-2"></th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.name') }}
-              </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.duration') }}
-              </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.spans') }}
-              </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.status1') }}
-              </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.node1') }}
-              </th>
-              <th class="px-4 py-2 text-left text-xs font-medium text-autobot-text-tertiary uppercase">
-                {{ $t('performance.tracingView.time1') }}
-              </th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-autobot-border">
-            <template v-for="trace in traces" :key="trace.trace_id">
-              <!-- Trace Row -->
-              <tr
-                class="hover:bg-autobot-bg-hover cursor-pointer"
-                @click="toggleExpand(trace)"
-              >
-                <td class="px-2 py-2 text-center text-autobot-text-tertiary">
-                  <svg
-                    :class="[
-                      'w-4 h-4 transition-transform',
-                      expandedTraceId === trace.trace_id ? 'rotate-90' : ''
-                    ]"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M9 5l7 7-7 7"
-                    />
-                  </svg>
-                </td>
-                <td class="px-4 py-2 text-sm text-autobot-text-primary font-medium max-w-xs truncate">
-                  {{ trace.name }}
-                </td>
-                <td class="px-4 py-2 text-sm font-mono">
-                  {{ formatDuration(trace.duration_ms, { style: 'msSeconds2dp' }) }}
-                </td>
-                <td class="px-4 py-2 text-sm text-autobot-text-secondary">{{ trace.span_count }}</td>
-                <td class="px-4 py-2">
-                  <span
-                    :class="[
-                      'px-2 py-0.5 text-xs font-medium rounded-full',
-                      statusBadgeClass(trace.status)
-                    ]"
-                  >
-                    {{ trace.status }}
-                  </span>
-                </td>
-                <td class="px-4 py-2 text-sm text-autobot-text-tertiary">
-                  {{ trace.source_node_id ?? '-' }}
-                </td>
-                <td class="px-4 py-2 text-sm text-autobot-text-tertiary whitespace-nowrap">
-                  {{ formatFleetDateTime(trace.created_at) }}
-                </td>
-              </tr>
-
-              <!-- Expanded Span Waterfall -->
-              <tr v-if="expandedTraceId === trace.trace_id">
-                <td colspan="7" class="px-4 py-4 bg-autobot-bg-secondary">
-                  <div v-if="detailLoading" class="text-center text-autobot-text-tertiary py-4">
-                    {{ $t('performance.tracingView.loadingSpanDetails') }}
-                  </div>
-                  <div v-else-if="expandedDetail" class="space-y-1">
-                    <div class="text-xs font-medium text-autobot-text-tertiary mb-2">{{ $t('performance.tracingView.spanWaterfallCountSpanPlural', { count: expandedDetail.spans.length, plural: expandedDetail.spans.length !== 1 ? 's' : '' }) }}</div>
-                    <div
-                      v-for="span in buildSpanTree(expandedDetail.spans)"
-                      :key="span.span_id"
-                      class="flex items-center gap-2"
-                      :style="{ paddingLeft: `${span.depth * 20}px` }"
-                    >
-                      <span class="text-xs text-autobot-text-tertiary w-32 truncate shrink-0">
-                        {{ span.service_name }}
-                      </span>
-                      <span class="text-xs text-autobot-text-secondary w-40 truncate shrink-0">
-                        {{ span.name }}
-                      </span>
-                      <div class="flex-1 h-5 bg-autobot-bg-active rounded-sm relative">
-                        <div
-                          :class="['h-full rounded-sm', spanBarColor(span.status)]"
-                          :style="{ width: `${spanWidthPercent(span, expandedDetail!.duration_ms)}%` }"
-                        ></div>
-                      </div>
-                      <span class="text-xs font-mono text-autobot-text-secondary w-16 text-right shrink-0">
-                        {{ formatDuration(span.duration_ms, { style: 'msSeconds2dp' }) }}
-                      </span>
-                      <span
-                        :class="[
-                          'px-1.5 py-0.5 text-xs font-medium rounded-sm',
-                          statusBadgeClass(span.status)
-                        ]"
-                      >
-                        {{ span.status }}
-                      </span>
-                    </div>
-                  </div>
-                  <div v-else class="text-center text-autobot-text-tertiary py-4">
-                    {{ $t('performance.tracingView.failedToLoadSpan') }}
-                  </div>
-                </td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <!-- Traces Table: traces that did not load (see the error above) are not an empty list -->
+    <BaseTable
+      v-if="traces.length > 0 || !error"
+      class="mb-4"
+      :columns="columns"
+      :rows="rows"
+      row-key="trace_id"
+      size="compact"
+      :aria-label="$t('performance.tracingView.tableAria')"
+      :loading="loading && traces.length === 0"
+      :loading-label="$t('performance.tracingView.loadingTraces')"
+      :empty-title="$t('performance.tracingView.noTracesFoundFor')"
+      :expanded-keys="expandedKeys"
+      :detail-label="(row) => $t('performance.tracingView.showSpansOf', { name: asTrace(row).name, time: formatFleetDateTime(asTrace(row).created_at) })"
+      data-testid="traces"
+      @toggle-detail="(_key, row) => toggleExpand(asTrace(row))"
+    >
+      <template #cell-name="{ row }"><span class="block max-w-xs truncate font-medium" :title="asTrace(row).name">{{ asTrace(row).name }}</span></template>
+      <template #cell-status="{ row }"><BaseBadge size="sm" :variant="statusVariant(asTrace(row).status)">{{ asTrace(row).status }}</BaseBadge></template>
+      <!-- Expanded Span Waterfall -->
+      <template #detail>
+        <div v-if="detailLoading" class="text-center text-autobot-text-tertiary py-4">
+          {{ $t('performance.tracingView.loadingSpanDetails') }}
+        </div>
+        <div v-else-if="expandedDetail" class="space-y-1">
+          <div class="text-xs font-medium text-autobot-text-tertiary mb-2">{{ $t('performance.tracingView.spanWaterfallCountSpanPlural', { count: expandedDetail.spans.length, plural: expandedDetail.spans.length !== 1 ? 's' : '' }) }}</div>
+          <div
+            v-for="span in buildSpanTree(expandedDetail.spans)"
+            :key="span.span_id"
+            class="flex items-center gap-2"
+            :style="{ paddingLeft: `${span.depth * 20}px` }"
+          >
+            <span class="text-xs text-autobot-text-tertiary w-32 truncate shrink-0">
+              {{ span.service_name }}
+            </span>
+            <span class="text-xs text-autobot-text-secondary w-40 truncate shrink-0">
+              {{ span.name }}
+            </span>
+            <div class="flex-1 h-5 bg-autobot-bg-active rounded-sm relative">
+              <div
+                :class="['h-full rounded-sm', spanBarColor(span.status)]"
+                :style="{ width: `${spanWidthPercent(span, expandedDetail!.duration_ms)}%` }"
+              ></div>
+            </div>
+            <span class="text-xs font-mono text-autobot-text-secondary w-16 text-right shrink-0">
+              {{ formatDuration(span.duration_ms, { style: 'msSeconds2dp' }) }}
+            </span>
+            <BaseBadge size="sm" :rounded="false" :variant="statusVariant(span.status)">{{ span.status }}</BaseBadge>
+          </div>
+        </div>
+        <div v-else class="text-center text-autobot-text-tertiary py-4">
+          {{ $t('performance.tracingView.failedToLoadSpan') }}
+        </div>
+      </template>
+    </BaseTable>
 
     <!-- Pagination -->
     <BasePagination

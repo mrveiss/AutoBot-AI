@@ -23,6 +23,8 @@ Design decisions:
   initialised).
 """
 
+import asyncio
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import run_in_worker_loop
@@ -61,11 +63,16 @@ async def _async_write_verbatim(
     )
 
 
-async def _async_extract_facts(session_id: str, conversation_text: str, user_id: str | None) -> int:
-    """Run KnowledgeExtractionAgent on the turn text."""
+def _build_extraction_agent():
+    """Import and construct off the loop: building the LLM service reads the config registry (#18998)."""
     from agents.knowledge_extraction_agent import KnowledgeExtractionAgent
 
-    agent = KnowledgeExtractionAgent()
+    return KnowledgeExtractionAgent()
+
+
+async def _async_extract_facts(session_id: str, conversation_text: str, user_id: str | None) -> int:
+    """Run KnowledgeExtractionAgent on the turn text."""
+    agent = await asyncio.to_thread(_build_extraction_agent)
     messages = [{"role": "conversation", "content": conversation_text}]
     result = await agent.extract_facts_from_messages(
         messages=messages,

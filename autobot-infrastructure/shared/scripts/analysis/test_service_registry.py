@@ -70,7 +70,7 @@ async def test_service_registry():
                 "✅" if health.status.value == "healthy" else "⚠️" if health.status.value == "unknown" else "❌"
             )
             logger.info(f"{status_emoji} {service:15} → {health.status.value}")
-            if hasattr(health, "response_time") and health.response_time > 0:
+            if health.response_time:
                 logger.info(f"   └── Response time: {health.response_time:.3f}s")
     except Exception as e:
         logger.error(f"❌ Health checks failed: {e}")

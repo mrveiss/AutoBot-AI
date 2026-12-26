@@ -119,6 +119,7 @@ async def test_extract_endpoint_answers_502_and_ingests_nothing_for_an_escalated
         patch("web_fetch.WebFetcher.fetch", new=AsyncMock(return_value=_flagged_page())),
         patch("llm_shared.structured_ops.extract", new_callable=AsyncMock) as model,
         patch("api.knowledge_extract.ingest_markdown", new_callable=AsyncMock) as ingest,
+        patch("api.knowledge_extract.check_knowledge_write_permission", new_callable=AsyncMock),
         pytest.raises(HTTPException) as raised,
     ):
         await extract_url_endpoint(request)

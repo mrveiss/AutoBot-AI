@@ -104,7 +104,7 @@ async def test_deduplication_falls_back_to_the_durable_row():
 
     with (
         patch("knowledge.fact_projection.asyncio.to_thread", side_effect=_passthrough),
-        patch("knowledge.fact_store.fact_id_for_content_hash", new=AsyncMock(return_value="fact-existing")),
+        patch("knowledge.fact_store.facts_for_content_hash", new=AsyncMock(return_value=[("fact-existing", {})])),
     ):
         found = await kb._find_existing_fact("some content", {})
 
