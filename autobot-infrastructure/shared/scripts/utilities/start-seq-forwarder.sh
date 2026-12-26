@@ -8,13 +8,6 @@ cd "$SCRIPT_DIR"
 
 echo "🚀 Starting Seq Log Forwarder..."
 
-# Check if Seq is running
-if ! curl -s http://localhost:5341/api > /dev/null; then
-    echo "❌ Error: Seq is not running at http://localhost:5341"
-    echo "   Please start Seq first with: docker-compose up -d seq"
-    exit 1
-fi
-
 # (#15127) This used to `pip install aiohttp` into whichever interpreter
 # happened to be first on PATH -- a log-forwarding helper must not mutate the
 # environment it is run in. Fail closed and say what is missing instead.
@@ -37,7 +30,12 @@ fi
 
 echo "✅ Starting log forwarder..."
 echo "   Forwarder: ${FORWARDER}"
-echo "   To Seq at: http://localhost:5341"
 echo ""
 
-python3 "${FORWARDER}" --tail-and-forward
+# The forwarder takes Seq's address from AUTOBOT_LOG_VIEWER_URL, first the environment's and then .env's (#23856).
+# It names the address, and stops when nothing answers there.
+if ! python3 "${FORWARDER}" --tail-and-forward; then
+    echo "❌ Error: the log forwarder stopped, see the message above" >&2
+    echo "   If Seq is not running, start it with: docker-compose up -d seq" >&2
+    exit 1
+fi
