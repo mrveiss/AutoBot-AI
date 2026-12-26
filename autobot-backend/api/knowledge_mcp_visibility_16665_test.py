@@ -91,7 +91,7 @@ async def test_read_resource_withholds_another_users_private_fact():
         await read({})
 
 
-ADMIN = {"user_id": "root", "role": "admin"}
+ADMIN = {"user_id": "root", "role": "admin", "auth_method": "jwt"}
 USERS = [ALICE, BOB, ADMIN]
 
 

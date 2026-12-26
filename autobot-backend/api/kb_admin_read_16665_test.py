@@ -17,7 +17,7 @@ from knowledge.schemas.mcp import KnowledgeSearchRequest
 from knowledge.search_filters import filter_for_caller, filter_for_user_id
 from testkit.read_path_fakes_16665 import PRIVATE_A, PRIVATE_B, SHARED, FakeKB, text_of
 
-ADMIN = {"user_id": "root", "role": "admin"}
+ADMIN = {"user_id": "root", "role": "admin", "auth_method": "jwt"}
 BOB = {"user_id": "bob", "role": "user"}
 
 

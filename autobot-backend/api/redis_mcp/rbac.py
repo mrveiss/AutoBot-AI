@@ -147,6 +147,21 @@ def is_restricted_database(name: str | None) -> bool:
     return number is not None and number in {_database_number(n) for n in RESTRICTED_DATABASES}
 
 
+def model_call_refusal(current_user: dict, args: dict) -> str | None:
+    """Why a run JWT (the model calling for a chat user) may not make this call, else None (#18122).
+
+    A raw read of the knowledge database returns facts past per-fact visibility, whatever the user's role.
+    The database is compared by number, so an alias or an env override is caught, and a call that names none
+    is judged by the handlers' default (``main``; ``memory`` is the same number).
+    """
+    if current_user.get("auth_method") != "run_jwt":
+        return None
+    name = args.get("database", "main")
+    if not isinstance(name, str) or _database_number(name) != _database_number("knowledge"):
+        return None  # an unknown or non-text name is refused by the handler's own client lookup
+    return "The knowledge database is not open to raw Redis tools from chat; use the knowledge tools to read it"
+
+
 def read_keys(args: dict) -> list[str]:
     """Every key, key glob or index prefix (string or list) a call names; an empty value is still named."""
     named: list[str] = []

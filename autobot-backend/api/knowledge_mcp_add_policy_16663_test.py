@@ -26,7 +26,8 @@ async def _add(metadata: dict, role: str):
     kb.add_document = AsyncMock(return_value={"status": "success", "fact_id": "doc-1"})
     request = SimpleNamespace(content="c", metadata=metadata, source="mcp")
     with patch.object(mod, "get_knowledge_base_async", AsyncMock(return_value=kb)):
-        response = await mod.mcp_add_to_knowledge_base(request, current_user={"user_id": "u1", "role": role})
+        caller = {"user_id": "u1", "role": role, "auth_method": "jwt"}
+        response = await mod.mcp_add_to_knowledge_base(request, current_user=caller)
     return response, kb
 
 

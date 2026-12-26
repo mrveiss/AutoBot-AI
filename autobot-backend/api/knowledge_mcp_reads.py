@@ -4,8 +4,8 @@
 # Author: mrveiss
 """Who the knowledge MCP routes read and write for, and when an empty search is a failed one (#16665).
 
-A run JWT is the model calling on a chat user's behalf, not that person at an explicit read API, so it
-never gets the admin read-all or an admin's say over a fact's owner and reach.
+Only a person who signed in directly, by a verified method, keeps the admin read-all and an admin's say over
+a fact's owner and reach. Anything else, a run JWT above all (the model calling for a chat user), does not.
 """
 
 import asyncio
@@ -13,11 +13,12 @@ from typing import Any, Dict, List
 
 from autobot_shared.auth.permissions import Role
 from knowledge.quarantine import servable_unquarantined
+from knowledge.root_read import VERIFIED_AUTH_METHODS
 from knowledge.search_filters import filter_for_caller, filter_for_user_id, scoped_reader
 
 
 def _is_model_call(current_user: Dict[str, Any]) -> bool:
-    return current_user.get("auth_method") == "run_jwt"
+    return current_user.get("auth_method") not in VERIFIED_AUTH_METHODS  # missing or unknown: the narrow side
 
 
 async def visible_to_caller(results: List[Dict], kb, current_user) -> List[Dict]:

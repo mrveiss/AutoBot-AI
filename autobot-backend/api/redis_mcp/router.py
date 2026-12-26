@@ -46,6 +46,7 @@ from api.redis_mcp.rbac import (
     get_tool_access,
     is_agent_index,
     is_restricted_database,
+    model_call_refusal,
     read_keys,
     requires_grant,
     validate_key_namespace,
@@ -190,6 +191,9 @@ async def call_redis_mcp_tool(
             status_code=400,
             detail=f"Invalid database '{db}'. Valid: {sorted(_VALID_DATABASES)}",
         )
+
+    if refusal := model_call_refusal(current_user, args):  # #18122
+        raise HTTPException(status_code=403, detail=refusal)
 
     # Raw reads: confine non-admins, audit admin reads of user-content databases (#21605)
     await _enforce_read_scope(tool_name, args, current_user, is_admin, access)

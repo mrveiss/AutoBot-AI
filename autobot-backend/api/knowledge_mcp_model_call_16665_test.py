@@ -70,6 +70,25 @@ async def test_the_same_admin_signed_in_directly_sees_it_and_is_audited(audit, r
     audit.assert_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", [None, "development", "device_jwt", "something-new"])
+async def test_an_admin_without_a_verified_sign_in_is_treated_as_a_model_call(audit, method) -> None:
+    caller = {"user_id": "alice", "role": "admin", **({"auth_method": method} if method else {})}
+
+    response = await _call(READS["search"], caller, FakeKB())
+
+    assert PRIVATE_B not in text_of(response)
+    audit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["session", "jwt_websocket"])
+async def test_the_other_verified_sign_ins_keep_the_admin_read(audit, method) -> None:
+    response = await _call(READS["search"], {**ADMIN, "auth_method": method}, FakeKB())
+
+    assert PRIVATE_B in text_of(response)
+
+
 async def _add(metadata: dict, user: dict):
     """The metadata the knowledge base would store, seen under the write scope the route opens."""
     stored: list = []
