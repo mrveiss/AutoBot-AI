@@ -22,6 +22,8 @@ source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.
 }
 INVENTORY_FILE="$SCRIPT_DIR/inventory/production.yml"
 PLAYBOOK_FILE="$SCRIPT_DIR/playbooks/deploy-hybrid-docker.yml"
+# RedisInsight has no shared setting; the playbook takes its port from the inventory, so this does too (#23823).
+REDIS_INSIGHT_PORT="$(sed -n 's/^ *redis_insight_port: *\([0-9]*\).*/\1/p' "$INVENTORY_FILE" 2>/dev/null || true)"
 LOG_DIR="/tmp/autobot-deployment"
 LOG_FILE="$LOG_DIR/hybrid-deployment-$(date +%Y%m%d-%H%M%S).log"
 
@@ -44,25 +46,25 @@ show_deployment_plan() {
     log "INFO" "🚀 AutoBot Hybrid Deployment Plan:"
     log "INFO" ""
     log "INFO" "VM1 (${AUTOBOT_FRONTEND_HOST}) - autobot-frontend:"
-    log "INFO" "  • Vue.js Frontend (port 5173)"
-    log "INFO" "  • Nginx reverse proxy (port 80/443)"
+    log "INFO" "  • Vue.js Frontend (port ${AUTOBOT_FRONTEND_PORT})"
+    log "INFO" "  • Nginx reverse proxy (port ${AUTOBOT_FRONTEND_HTTP_PORT}/${AUTOBOT_FRONTEND_TLS_PORT})"
     log "INFO" ""
     log "INFO" "VM2 (${AUTOBOT_NPU_WORKER_HOST}) - Backend (STAYS ON HOST):"
     log "INFO" "  • FastAPI backend running locally"
     log "INFO" "  • Will connect to services on VMs"
     log "INFO" ""
     log "INFO" "VM3 (${AUTOBOT_REDIS_HOST}) - autobot-database:"
-    log "INFO" "  • Redis Stack (port 6379)"
-    log "INFO" "  • RedisInsight (port 8002)"
+    log "INFO" "  • Redis Stack (port ${AUTOBOT_REDIS_PORT})"
+    log "INFO" "  • RedisInsight (port ${REDIS_INSIGHT_PORT})"
     log "INFO" ""
     log "INFO" "VM4 (${AUTOBOT_AI_STACK_HOST}) - autobot-aiml:"
     log "INFO" "  • AI Stack (port ${AUTOBOT_AI_STACK_PORT})"
-    log "INFO" "  • NPU Worker (port 8081)"
-    log "INFO" "  • Ollama LLM server (port 11434)"
+    log "INFO" "  • NPU Worker (port ${AUTOBOT_NPU_WORKER_PORT})"
+    log "INFO" "  • Ollama LLM server (port ${AUTOBOT_OLLAMA_PORT})"
     log "INFO" ""
     log "INFO" "VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}) - autobot-browser:"
-    log "INFO" "  • Playwright browser service (port ${AUTOBOT_BROWSER_SERVICE_PORT:-9001})"
-    log "INFO" "  • VNC server for desktop access (port 5900)"
+    log "INFO" "  • Playwright browser service (port ${AUTOBOT_BROWSER_SERVICE_PORT})"
+    log "INFO" "  • VNC server for desktop access (port ${AUTOBOT_VNC_SERVER_PORT})"
     log "INFO" ""
 }
 
@@ -70,8 +72,22 @@ show_deployment_plan() {
 deploy_to_vms() {
     log "INFO" "🔄 Deploying Docker containers to VMs..."
 
+    # The playbook publishes, opens and checks these ports; without them it uses the inventory's (#23823).
+    local ports=(
+        -e "backend_port=${AUTOBOT_BACKEND_PORT}"
+        -e "frontend_port=${AUTOBOT_FRONTEND_PORT}"
+        -e "nginx_port=${AUTOBOT_FRONTEND_HTTP_PORT}"
+        -e "nginx_ssl_port=${AUTOBOT_FRONTEND_TLS_PORT}"
+        -e "redis_port=${AUTOBOT_REDIS_PORT}"
+        -e "ai_stack_port=${AUTOBOT_AI_STACK_PORT}"
+        -e "npu_worker_port=${AUTOBOT_NPU_WORKER_PORT}"
+        -e "ollama_port=${AUTOBOT_OLLAMA_PORT}"
+        -e "playwright_port=${AUTOBOT_BROWSER_SERVICE_PORT}"
+        -e "vnc_rfb_port=${AUTOBOT_VNC_SERVER_PORT}"
+    )
+
     # Run the hybrid deployment playbook
-    if ansible-playbook -i "$INVENTORY_FILE" "$PLAYBOOK_FILE" --ask-pass -v; then
+    if ansible-playbook -i "$INVENTORY_FILE" "$PLAYBOOK_FILE" "${ports[@]}" --ask-pass -v; then
         success "Deployment to VMs completed successfully"
     else
         error_exit "Deployment to VMs failed"
@@ -102,11 +118,11 @@ update_backend_config() {
 
 # Backend Configuration (stays on host)
 AUTOBOT_BACKEND_HOST=127.0.0.1
-AUTOBOT_BACKEND_PORT=8001
+AUTOBOT_BACKEND_PORT=${AUTOBOT_BACKEND_PORT}
 
 # VM Service Endpoints
 AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
-AUTOBOT_REDIS_PORT=6379
+AUTOBOT_REDIS_PORT=${AUTOBOT_REDIS_PORT}
 AUTOBOT_REDIS_PASSWORD=${redis_password}
 AUTOBOT_REDIS_USERNAME=${redis_username}
 
@@ -114,16 +130,16 @@ AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_AI_STACK_PORT=${AUTOBOT_AI_STACK_PORT}
 
 AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_AI_STACK_HOST}
-AUTOBOT_NPU_WORKER_PORT=8081
+AUTOBOT_NPU_WORKER_PORT=${AUTOBOT_NPU_WORKER_PORT}
 
 AUTOBOT_OLLAMA_HOST=${AUTOBOT_AI_STACK_HOST}
-AUTOBOT_OLLAMA_PORT=11434
+AUTOBOT_OLLAMA_PORT=${AUTOBOT_OLLAMA_PORT}
 
 AUTOBOT_BROWSER_SERVICE_HOST=${AUTOBOT_BROWSER_SERVICE_HOST}
-AUTOBOT_BROWSER_SERVICE_PORT=${AUTOBOT_BROWSER_SERVICE_PORT:-9001}
+AUTOBOT_BROWSER_SERVICE_PORT=${AUTOBOT_BROWSER_SERVICE_PORT}
 
 AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST}
-AUTOBOT_FRONTEND_PORT=5173
+AUTOBOT_FRONTEND_PORT=${AUTOBOT_FRONTEND_PORT}
 AUTOBOT_FRONTEND_SERVED_BY=vite
 
 # No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts above (#19316)
@@ -169,13 +185,13 @@ validate_deployment() {
 
     # Test VM services
     local services=(
-        "${AUTOBOT_FRONTEND_HOST}:5173|Frontend"
-        "${AUTOBOT_REDIS_HOST}:6379|Redis"
-        "${AUTOBOT_REDIS_HOST}:8002|RedisInsight"
+        "${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT}|Frontend"
+        "${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}|Redis"
+        "${AUTOBOT_REDIS_HOST}:${REDIS_INSIGHT_PORT}|RedisInsight"
         "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}|AI Stack"
-        "${AUTOBOT_AI_STACK_HOST}:8081|NPU Worker"
-        "${AUTOBOT_AI_STACK_HOST}:11434|Ollama"
-        "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}|Browser Service"
+        "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_NPU_WORKER_PORT}|NPU Worker"
+        "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_OLLAMA_PORT}|Ollama"
+        "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}|Browser Service"
     )
 
     local failed_services=()
@@ -204,7 +220,7 @@ validate_deployment() {
 import redis
 import os
 try:
-    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=6379, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
+    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=${AUTOBOT_REDIS_PORT}, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
     r.ping()
     print('✅ Backend can connect to VM Redis')
 except Exception as e:
@@ -229,19 +245,19 @@ show_summary() {
     log "INFO" "🎉 AutoBot Hybrid Deployment Complete!"
     log "INFO" ""
     log "INFO" "Service Endpoints:"
-    log "INFO" "  Frontend (VM):    http://${AUTOBOT_FRONTEND_HOST}:5173"
-    log "INFO" "  Backend (Host):   http://localhost:8001"
-    log "INFO" "  Redis (VM):       redis://${AUTOBOT_REDIS_HOST}:6379"
-    log "INFO" "  RedisInsight:     http://${AUTOBOT_REDIS_HOST}:8002"
+    log "INFO" "  Frontend (VM):    http://${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT}"
+    log "INFO" "  Backend (Host):   http://localhost:${AUTOBOT_BACKEND_PORT}"
+    log "INFO" "  Redis (VM):       redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
+    log "INFO" "  RedisInsight:     http://${AUTOBOT_REDIS_HOST}:${REDIS_INSIGHT_PORT}"
     log "INFO" "  AI Stack (VM):    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
-    log "INFO" "  NPU Worker (VM):  http://${AUTOBOT_AI_STACK_HOST}:8081"
-    log "INFO" "  Ollama (VM):      http://${AUTOBOT_AI_STACK_HOST}:11434"
-    log "INFO" "  Browser (VM):     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
+    log "INFO" "  NPU Worker (VM):  http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_NPU_WORKER_PORT}"
+    log "INFO" "  Ollama (VM):      http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_OLLAMA_PORT}"
+    log "INFO" "  Browser (VM):     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
     log "INFO" ""
     log "INFO" "Next Steps:"
     log "INFO" "  1. Update backend environment: export AUTOBOT_ENV_FILE=${PROJECT_ROOT}/.env.hybrid"
     log "INFO" "  2. Restart backend: python backend/main.py"
-    log "INFO" "  3. Access frontend: http://${AUTOBOT_FRONTEND_HOST}:5173"
+    log "INFO" "  3. Access frontend: http://${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT}"
     log "INFO" ""
     log "INFO" "Log file: $LOG_FILE"
 }

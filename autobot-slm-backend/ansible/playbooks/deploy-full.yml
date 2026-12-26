@@ -182,10 +182,36 @@
   gather_facts: true
   vars:
     deployment_phase: "browser"
-    phase_description: "Playwright, VNC server, desktop environment"
+    phase_description: "Playwright and its browser"
   roles:
     - role: browser
       tags: ['browser']
+
+# Phase 6b: VNC Desktop -- the same steps as provision-fleet-roles.yml (#23836)
+- name: "Phase 6b: VNC Desktop"
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    deployment_phase: "vnc"
+    phase_description: "VNC server and noVNC, on the nodes with the vnc role"
+  tasks:
+    - name: Deploy the VNC desktop
+      ansible.builtin.include_role:
+        name: vnc
+        apply:
+          tags: ['vnc']
+      when: role_vnc_active | default(false) | bool
+      tags: ['vnc']
+
+    - name: Open the VNC ports
+      ansible.builtin.include_role:
+        name: vnc
+        tasks_from: firewall
+        apply:
+          tags: ['vnc']
+      when: role_vnc_active | default(false) | bool
+      tags: ['vnc']
 
 # Phase 7: Data Migration
 - name: "Phase 7: Data Migration"
@@ -293,7 +319,6 @@
         enabled: true
         daemon_reload: true
       loop:
-        - "autobot-vnc-server"
         - "autobot-playwright"
       when: inventory_hostname in groups['browser']
       become: true
@@ -324,7 +349,13 @@
     _ai_stack_port: "{{ ai_stack_port }}"
     _npu_worker_port: "{{ npu_worker_port }}"
     _browser_port: "{{ browser_port }}"
-    _vnc_port: "{{ hostvars['autobot-browser']['vnc_port'] }}"
+    # The health check above records the port on the node that runs the desktop; no node, or no check, has none (#23827).
+    _vnc_access: >-
+      {%- set _checked = [] -%}
+      {%- for _node in groups['all'] | default([]) if hostvars[_node]['vnc_verified_rfb_port'] is defined -%}
+      {%- set _ = _checked.append('vnc://' ~ (hostvars[_node]['ansible_host'] | default(_node)) ~ ':' ~ hostvars[_node]['vnc_verified_rfb_port']) -%}
+      {%- endfor -%}
+      {{ _checked | join(', ') or 'not checked in this run' }}
 
   tasks:
     - name: Calculate deployment duration
@@ -349,7 +380,7 @@
           - "   AI Stack:     http://{{ _aiml_ip }}:{{ _ai_stack_port }}"
           - "   NPU Worker:   http://{{ _npu_ip }}:{{ _npu_worker_port }}"
           - "   Browser API:  http://{{ _browser_ip }}:{{ _browser_port }}"
-          - "   VNC Access:   vnc://{{ _browser_ip }}:{{ _vnc_port }}"
+          - "   VNC Access:   {{ _vnc_access }}"
           - ""
           - "🖥️  SSH Access:"
           - "   Frontend:     ssh autobot@{{ _frontend_ip }}"
@@ -386,7 +417,7 @@
           - AI Stack: http://{{ _aiml_ip }}:{{ _ai_stack_port }}
           - NPU Worker: http://{{ _npu_ip }}:{{ _npu_worker_port }}
           - Browser: http://{{ _browser_ip }}:{{ _browser_port }}
-          - VNC: vnc://{{ _browser_ip }}:{{ _vnc_port }}
+          - VNC: {{ _vnc_access }}
 
           Migration: Docker Containers → VMs
           Infrastructure: Production-ready with monitoring and backups

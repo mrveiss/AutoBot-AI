@@ -51,8 +51,8 @@ firewall_service_ports:
   playwright: 3001
 
   # VNC/Desktop streaming
-  vnc: 5900
-  novnc: 6080
+  vnc: "{{ vnc_rfb_base_port }}"
+  novnc: "{{ novnc_port }}"
 
   # Monitoring
   prometheus: 9090

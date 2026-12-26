@@ -63,10 +63,10 @@ echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
     -SecurityTypes VncAuth,TLSVnc \
-    -rfbport 5901 \
+    -rfbport ${AUTOBOT_VNC_SERVER_PORT} \
     -geometry 1920x1080 \
     -depth 24"
-echo "  VNC server started on :1 (port 5901, password-protected)"
+echo "  VNC server started on :1 (port ${AUTOBOT_VNC_SERVER_PORT}, password-protected)"
 
 # Step 5: Start websockify for noVNC access
 # #13076: web root is /opt/novnc, matching autobot-slm-backend/ansible/roles/
@@ -82,11 +82,11 @@ run_on_browser_vm "nohup /usr/bin/websockify \
     --cert=${TLS_REMOTE_CERT_DIR}/server-cert.pem \
     --key=${TLS_REMOTE_CERT_DIR}/server-key.pem \
     --ssl-only \
-    localhost:6080 \
-    localhost:5901 \
+    localhost:${AUTOBOT_VNC_PORT} \
+    localhost:${AUTOBOT_VNC_SERVER_PORT} \
     > /tmp/websockify.log 2>&1 &"
 sleep 2
-echo "  websockify started on port 6080"
+echo "  websockify started on port ${AUTOBOT_VNC_PORT}"
 
 # Step 6: Configure Playwright for headed mode
 echo "[6/7] Configuring Playwright for headed mode..."
@@ -122,8 +122,8 @@ echo "  Browser VM VNC Setup Complete!"
 echo "========================================="
 echo ""
 echo "VNC Access (password-protected):"
-echo "  - VNC Server: $BROWSER_VM_IP:5901"
-echo "  - noVNC Web:  http://$BROWSER_VM_IP:6080/vnc.html"
+echo "  - VNC Server: $BROWSER_VM_IP:${AUTOBOT_VNC_SERVER_PORT}"
+echo "  - noVNC Web:  http://$BROWSER_VM_IP:${AUTOBOT_VNC_PORT}/vnc.html"
 echo ""
 echo "Playwright:"
 echo "  - API Server: http://$BROWSER_VM_IP:${AUTOBOT_BROWSER_SERVICE_PORT}"

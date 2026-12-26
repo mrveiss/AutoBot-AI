@@ -519,6 +519,11 @@ chromadb_service_owner: "{{ 'redis' if (role_redis_active | default(false) | boo
 # NOVNC_PATH_DEFAULT (autobot_shared/ssot_role_mirrors.py) is pinned to it by test.
 novnc_path: /opt/novnc
 
+# #23827: the ONE home of the two VNC ports for the roles: distributed_setup, common, browser and vnc read them here.
+# novnc_port is AUTOBOT_VNC_PORT; vnc_rfb_base_port is AUTOBOT_VNC_BASE_PORT, and display N listens on it plus N.
+novnc_port: 6080
+vnc_rfb_base_port: 5900
+
 # #22146: the ONE home of the directory systemd loads admin-installed units from; the vnc role's
 # websockify unit is written here. Override per host/group to relocate it.
 systemd_unit_dir: /etc/systemd/system

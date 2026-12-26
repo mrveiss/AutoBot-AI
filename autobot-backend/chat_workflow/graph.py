@@ -39,8 +39,8 @@ from chat_workflow.graph_hooks import (
     _emit_planned_agent_complete_hook,
     _emit_planned_agent_error_hooks,
 )
-from chat_workflow.graph_parse_feedback import INITIAL_PARSE_STATE, apply_parse_feedback
-from chat_workflow.graph_planner import NO_PLAN, advance_after_tools, create_plan, with_plan_step
+from chat_workflow.graph_parse_feedback import apply_parse_feedback
+from chat_workflow.graph_planner import advance_after_tools, create_plan, with_plan_step
 from chat_workflow.graph_routes import route_after_judge  # noqa: F401  (re-exported: graph.route_after_judge)
 from chat_workflow.graph_tool_dispatch import (
     dispatch_approved_calls,
@@ -51,6 +51,7 @@ from chat_workflow.graph_tool_dispatch import (
 )
 from chat_workflow.invalid_call_abort import abort_invalid_tools, should_abort
 from chat_workflow.manual_lookup import with_command_manuals
+from chat_workflow.models import filter_internal_prompts
 from chat_workflow.reflection_gate import (
     evaluate_with_one_retry,
     reflection_update,
@@ -65,6 +66,8 @@ from chat_workflow.tool_call_loop import (
     _append_loop_abort_message,
     planned_loop_update,
 )
+from chat_workflow.turn_identity import turn_kb_principal
+from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
 
 try:
@@ -206,26 +209,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             "terminal_session_id": terminal_session_id,
             "user_wants_exit": user_wants_exit,
             "turn_id": str(uuid.uuid4()),  # #21904: scopes the stored reply ids to this turn; survives a resume
-            "iteration_count": 0,
-            "all_llm_responses": [],
-            "execution_history": [],
-            "workflow_messages": [],
-            "tool_calls": [],
-            "should_continue": False,
-            # RLM state (#1373)
-            **INITIAL_PARSE_STATE,
-            "reflection_count": 0,
-            "reflection_history": [],
-            "rlm_refinement_hint": "",
-            # Tool-call loop detection (#3254)
-            "tool_call_fingerprints": [],
-            "tool_loop_count": 0,
-            "tool_loop_warning": "",
-            # #18430: a yes never outlives its turn (the checkpointer would otherwise carry it forward).
-            "approval_decision": None,
-            "pending_approval": None,
-            "verifier_verdicts": {},  # #21843: a reading never outlives its turn
-            **NO_PLAN,  # #21023: a plan never outlives its turn
+            **fresh_turn_state(),  # #23891: the checkpoint would otherwise carry the last turn's values
         }
     except Exception as exc:
         logger.error("initialize_session failed: %s", exc, exc_info=True)
@@ -289,11 +273,8 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
         [],  # workflow_messages managed by graph state
     )
 
-    # #11612: persist lightweight_mode_used into state["context"] so
-    # _build_llm_iteration_context (used by generate_response) re-merges it
-    # into ctx.context. Without this, the ctx built above — which DOES carry
-    # the flag via _create_llm_iteration_context — is discarded, and the
-    # response-metadata cost badge sees it only on the non-graph path.
+    # #11612: kept in state["context"] so generate_response's ctx (_build_llm_iteration_context) re-merges it;
+    # the ctx built above is discarded, and the response-metadata cost badge would see it only off the graph.
     updated_context["lightweight_mode_used"] = llm_params.get("lightweight_mode_used", False)
 
     return {
@@ -306,9 +287,8 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
         "used_knowledge": ctx.used_knowledge,
         "rag_citations": [c for c in (ctx.rag_citations or [])],
         "context": updated_context,
-        # Reset per-turn loop detection state (#3583). LangGraph persists
-        # ChatState in Redis across turns; without this reset, loop counts
-        # accumulate across different user turns and trigger false aborts.
+        # #3583: LangGraph persists ChatState across turns; without this reset loop counts accumulate and
+        # trigger false aborts.
         "tool_loop_count": 0,
         "tool_call_fingerprints": [],
         "tool_loop_warning": "",
@@ -895,7 +875,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
             rag_service=rag_service,
             context=None,
             config=agentic_cfg,
-            principal=(await manager.get_or_create_session(state["session_id"])).kb_principal(),  # #16664
+            principal=turn_kb_principal(state.get("context")),  # #16664, #23822
         )
 
         context_str = await emit_after_rag_results(context_str, user_query, state.get("session_id"))
@@ -991,8 +971,7 @@ def _build_workflow_messages_from_state(state: ChatState) -> List[Any]:
 async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict:
     """Persist conversation to Redis and file storage."""
     if state.get("error"):
-        # Bug fix: persist the assistant-side error turn instead of dropping it,
-        # so the session is never left with only the user's message.
+        # Persist the assistant-side error turn: a session is never left with only the user's message.
         await _persist_error_turn(config["configurable"]["manager"], state)
         return {}
 
@@ -1000,12 +979,11 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
 
     manager = config["configurable"]["manager"]
     session_id = state.get("session_id", "")
-    all_llm_responses = state.get("all_llm_responses", [])
+    all_llm_responses = [filter_internal_prompts(r) for r in state.get("all_llm_responses", [])]  # #23893
     # Review B3: ``all_llm_responses`` carries "" for an iteration with no prose; drop the blanks here or a stray
     # "\n\n" reaches conversation_history (the NEXT turn's LLM context), the transcript and the response hooks.
     combined_response = "\n\n".join(r for r in all_llm_responses if r)
 
-    # Emit LOOP_COMPLETE hook to notify extensions
     await _emit_loop_complete(state.get("iteration_count", 0), combined_response, session_id)
 
     proof = None

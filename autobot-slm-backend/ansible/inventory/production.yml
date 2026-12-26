@@ -46,7 +46,8 @@ all:
     redis_port: 6379
     ai_stack_host: "{{ hostvars['autobot-aiml']['ansible_host'] }}"
     browser_host: "{{ hostvars['autobot-browser']['ansible_host'] }}"
-    browser_port: 9001  # #19324: the browser role binds 9001 (roles/browser/vars); 3000 is Grafana
+    # The one place to change the browser service's port: the role, the backend and the health check read it.
+    browser_port: 9001  # #19324: 3000 is Grafana
 
   children:
     slm:
@@ -110,7 +111,6 @@ all:
         backend_nginx_port: 8443     # nginx external TLS port (LAN-facing)
         backend_protocol: "http"     # uvicorn no longer terminates TLS
         terminal_port: 7681
-        vnc_port: 5900
         python_version: "3.14"
         fastapi_workers: 4
         log_level: "INFO"
@@ -170,8 +170,7 @@ all:
             - model-storage
             - backup-service
       vars:
-        # Database-specific configuration
-        redis_port: 6379
+        # Database-specific configuration (redis_port: `all` above, where the clients read it too)
         redis_insight_port: 8002
         redis_memory_limit: "6gb"
         redis_persistence: true
@@ -224,7 +223,7 @@ all:
             - browser-automation
       vars:
         # Browser-specific configuration
-        playwright_port: 9001  # #19324: roles/browser/vars/main.yml overrides this anyway
+        playwright_port: "{{ browser_port }}"
         browser_timeout: 30
         headless_mode: true
 
