@@ -21,7 +21,9 @@ async function pageWith(provider: Record<string, unknown>): Promise<string> {
 }
 
 describe('LLMSettings API key status', () => {
-  beforeEach(() => llm.getConfig.mockReset())
+  beforeEach(() => {
+    llm.getConfig.mockReset()
+  })
 
   it('says a stored key is stored', async () => {
     expect(await pageWith({ api_key_set: true })).toMatch(/API key:\s*Stored/)

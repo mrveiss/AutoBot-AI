@@ -15,6 +15,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -58,7 +59,6 @@ class _Outbound:
 @pytest.fixture()
 def outbound(client_for, monkeypatch):  # noqa: F811
     monkeypatch.setattr(_Outbound, "sent", [])
-    monkeypatch.setattr(httpx, "AsyncClient", _Outbound)
     route_config = sys.modules["_llm_config_under_test_17826"]._ssot_config
     monkeypatch.setattr(route_config, "timeout", SimpleNamespace(http=1), raising=False)
     return _Outbound.sent
@@ -69,7 +69,9 @@ def _db(**entry) -> _Db:
 
 
 def _test(client, **request) -> dict:
-    answer = client.post(f"{_PATH}/test", json=request)
+    # Patched here, not in the fixture: conftest.py puts its network guard on ``httpx`` after the fixtures ran.
+    with patch.object(httpx, "AsyncClient", _Outbound):
+        answer = client.post(f"{_PATH}/test", json=request)
     assert answer.status_code == 200, answer.text
     assert _STORED_VALUE not in answer.text
     return answer.json()
