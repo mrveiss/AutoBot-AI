@@ -178,7 +178,7 @@ vi.mock('@/composables/useVoiceConversation', () => ({
     currentLanguage: { value: 'en' },
     bubbles: { value: [] },
     isActive: { value: false },
-    errorMessage: { value: null },
+    errorMessage: { value: null }, transcriptionNotices: { value: [] },
     wsConnected: { value: false },
     audioLevel: { value: 0 },
     silenceThreshold: { value: 0.01 },
