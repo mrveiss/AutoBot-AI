@@ -2280,7 +2280,7 @@ class AutoBotConfig(RedactedSettings):
 
     @model_validator(mode="after")
     def _resolve_ollama_host(self) -> "AutoBotConfig":
-        """``vm.ollama``, ``port.ollama`` and ``llm.ollama_endpoint`` take the one winning address (#18357)."""
+        """``llm.ollama_endpoint`` takes the URL to dial; ``vm.ollama`` and ``port.ollama`` the node (#18357)."""
         apply_ollama_address(self)
         return self
 

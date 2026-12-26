@@ -258,7 +258,6 @@ _REBUILDS = {
     "autobot-backend/agents/overseer/overseer_agent.py": (1, _LOCKED),
     "autobot-backend/config/model_config.py": (2, _LOCKED),
     "autobot-backend/config/service_config.py": (1, _LOCKED),
-    "autobot-backend/api/monitoring.py": (1, "the fallback for when the SSOT object itself cannot be read"),
     "autobot-backend/services/npu_client.py": (1, "a caller's own host or port overrides the SSOT URL"),
 }
 

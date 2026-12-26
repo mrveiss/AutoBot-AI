@@ -46,8 +46,8 @@ def _config(monkeypatch: pytest.MonkeyPatch, **env: str) -> AutoBotConfig:
         ("ollama.example.test", "ollama.example.test", "http://ollama.example.test:11434"),
         ("ollama.example.test:21434", "ollama.example.test", "http://ollama.example.test:21434"),
         ("http://ollama.example.test:21434/", "ollama.example.test", "http://ollama.example.test:21434"),
-        ("https://ollama.example.test", "ollama.example.test", "https://ollama.example.test:443"),
-        ("https://ollama.example.test:8443/llm", "ollama.example.test", "https://ollama.example.test:8443/llm"),
+        ("https://ollama.example.test", "127.0.0.1", "https://ollama.example.test:443"),  # a gateway is not a node
+        ("https://ollama.example.test:8443/llm", "127.0.0.1", "https://ollama.example.test:8443/llm"),
     ],
 )
 def test_a_legacy_only_installation_keeps_its_host(monkeypatch, legacy, host, url):
@@ -117,24 +117,81 @@ def test_a_configured_endpoint_still_wins(monkeypatch):
     assert config.ollama_url == "http://endpoint.example.test:11434"
 
 
-_EVERY_INPUT = [
-    {},
-    {"AUTOBOT_OLLAMA_ENDPOINT": "https://node.example.test/gateway/"},
-    {"AUTOBOT_OLLAMA_URL": "node.example.test:21434"},
-    {"AUTOBOT_OLLAMA_HOST": "node.example.test", "AUTOBOT_OLLAMA_PORT": "21434"},
-    {"OLLAMA_HOST": "https://node.example.test"},
-    {"OLLAMA_HOST": "0.0.0.0:21434"},
+#: inputs -> (URL dialed, node host, node port)
+_CONTRACT = [
+    ({}, "http://127.0.0.1:11434", "127.0.0.1", 11434),
+    ({"AUTOBOT_OLLAMA_URL": "node.example.test"}, "http://node.example.test:11434", "node.example.test", 11434),
+    (
+        {"AUTOBOT_OLLAMA_URL": "node.example.test", "AUTOBOT_OLLAMA_PORT": "21434"},
+        "http://node.example.test:21434",
+        "node.example.test",
+        21434,
+    ),
+    ({"AUTOBOT_OLLAMA_URL": "http://node.example.test"}, "http://node.example.test:80", "127.0.0.1", 11434),
+    ({"AUTOBOT_OLLAMA_URL": "node.example.test:21434"}, "http://node.example.test:21434", "127.0.0.1", 11434),
+    (
+        {"AUTOBOT_OLLAMA_ENDPOINT": "https://gw.example.test/llm"},
+        "https://gw.example.test:443/llm",
+        "127.0.0.1",
+        11434,
+    ),
+    (
+        {"AUTOBOT_OLLAMA_ENDPOINT": "https://gw.example.test/llm", "AUTOBOT_OLLAMA_HOST": "node.example.test"},
+        "https://gw.example.test:443/llm",
+        "node.example.test",
+        11434,
+    ),
+    ({"OLLAMA_HOST": "node.example.test:21434"}, "http://node.example.test:21434", "node.example.test", 21434),
+    ({"OLLAMA_HOST": "https://gw.example.test:8443/llm"}, "https://gw.example.test:8443/llm", "127.0.0.1", 11434),
+    ({"OLLAMA_HOST": "0.0.0.0:21434"}, "http://127.0.0.1:21434", "127.0.0.1", 21434),
 ]
 
 
-@pytest.mark.parametrize("env", _EVERY_INPUT, ids=lambda env: "+".join(env) or "nothing")
-def test_every_reader_of_the_address_agrees_with_the_url(monkeypatch, env):
+@pytest.mark.parametrize(("env", "url", "host", "port"), _CONTRACT, ids=[str(i) for i in range(len(_CONTRACT))])
+def test_the_url_is_the_winner_and_vm_and_port_are_the_node(monkeypatch, env, url, host, port):
     config = _config(monkeypatch, **env)
-    url = urlsplit(config.ollama_url)
 
-    assert (url.hostname, url.port) == (config.vm.ollama, config.port.ollama)
-    assert config.llm.get_ollama_endpoint_for_model("any:model") == config.ollama_url
-    assert config.llm.get_endpoint_for_provider("ollama") == config.ollama_url
+    assert (config.ollama_url, config.vm.ollama, config.port.ollama) == (url, host, port)
+    assert config.llm.get_ollama_endpoint_for_model("any:model") == url
+    assert config.llm.get_endpoint_for_provider("ollama") == url
+
+
+@pytest.mark.parametrize("variable", ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "OLLAMA_HOST"])
+def test_credentials_are_dropped_from_the_url_and_reported_without_them(monkeypatch, caplog, variable):
+    reset_log_once(resolver_logger)
+    value = "http://someone:" + "not-a-real-value" + "@node.example.test:21434"
+    with caplog.at_level(logging.WARNING, logger=resolver_logger.name):
+        config = _config(monkeypatch, **{variable: value})
+
+    assert config.ollama_url == "http://node.example.test:21434"
+    messages = [r.getMessage() for r in caplog.records if r.name == resolver_logger.name]
+    assert len(messages) == 1 and variable in messages[0] and "not supported" in messages[0]
+    assert "not-a-real-value" not in messages[0] and "someone" not in messages[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "host"),
+    [
+        ("::1", "[::1]"),
+        ("http://box.example.test", "box.example.test"),
+        ("box.example.test:21434", "box.example.test"),
+    ],
+)
+def test_the_autobot_host_is_read_through_the_same_parser(monkeypatch, value, host):
+    config = _config(monkeypatch, AUTOBOT_OLLAMA_HOST=value)
+
+    assert (config.vm.ollama, config.ollama_url) == (host, f"http://{host}:11434")
+
+
+def test_an_unusable_autobot_host_is_ignored_and_logged_once(monkeypatch, caplog):
+    reset_log_once(resolver_logger)
+    with caplog.at_level(logging.WARNING, logger=resolver_logger.name):
+        for _ in range(2):
+            config = _config(monkeypatch, AUTOBOT_OLLAMA_HOST="ftp://box.example.test", OLLAMA_HOST="old.example.test")
+
+    assert config.ollama_url == "http://old.example.test:11434"
+    messages = [r.getMessage() for r in caplog.records if r.name == resolver_logger.name]
+    assert len(messages) == 1 and "AUTOBOT_OLLAMA_HOST" in messages[0]
 
 
 def test_an_explicit_gpu_endpoint_still_wins_for_its_model(monkeypatch):
@@ -147,18 +204,18 @@ def test_an_explicit_gpu_endpoint_still_wins_for_its_model(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("legacy", "autobot_port", "port"),
+    ("legacy", "autobot_port", "dialed", "node_port"),
     [
-        ("node.example.test:21434", "11434", 21434),  # the shipped default does not replace a written port
-        ("https://node.example.test", "11434", 443),  # nor the port the scheme implies
-        ("node.example.test:21434", "31434", 31434),
-        ("node.example.test", "11434", 11434),
+        ("node.example.test:21434", "11434", 21434, 21434),  # the shipped default does not replace a written port
+        ("https://node.example.test", "11434", 443, 11434),  # the scheme's port is dialed, but is not a node's
+        ("node.example.test:21434", "31434", 31434, 31434),
+        ("node.example.test", "11434", 11434, 11434),
     ],
 )
-def test_the_legacy_port_wins_over_a_default_autobot_port_only(monkeypatch, legacy, autobot_port, port):
+def test_the_legacy_port_wins_over_a_default_autobot_port_only(monkeypatch, legacy, autobot_port, dialed, node_port):
     config = _config(monkeypatch, OLLAMA_HOST=legacy, AUTOBOT_OLLAMA_PORT=autobot_port)
 
-    assert config.port.ollama == port
+    assert (urlsplit(config.ollama_url).port, config.port.ollama) == (dialed, node_port)
 
 
 @pytest.mark.parametrize("variable", ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL"])
@@ -173,6 +230,8 @@ def test_the_legacy_port_wins_over_a_default_autobot_port_only(monkeypatch, lega
         ("ftp://node.example.test", "http://host.example.test:11434"),
         ("http://node.example.test:not-a-port", "http://host.example.test:11434"),
         ("http://localhost:11434/api/generate", "http://host.example.test:11434"),  # a shipped default
+        ("http://[::1]:11434", "http://host.example.test:11434"),
+        ("http://node.example.test", "http://node.example.test:80"),
     ],
 )
 def test_the_url_and_the_endpoint_are_normalised_the_same_way(monkeypatch, variable, value, url):

@@ -41,10 +41,17 @@ AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_EN
 `AUTOBOT_OLLAMA_HOST` with `AUTOBOT_OLLAMA_PORT`, then `OLLAMA_HOST` as a legacy input, then loopback.
 
 - An endpoint or URL may omit the scheme; only `http` and `https` are accepted; a trailing `/` or `/api` is removed.
-- **A loopback endpoint or URL on the default port counts as unset**, because the shipped env files and installers
-  write it. So it never beats a configured host.
+  Without a port, a URL uses its scheme's default (80, 443) and a bare host uses `AUTOBOT_OLLAMA_PORT`.
+- **These count as unset:** `http://127.0.0.1:11434`, `http://localhost:11434` and `http://[::1]:11434` (also with
+  a trailing `/` or `/api`), because the shipped env files and installers write them. They never beat a configured
+  host.
 - A port written in `OLLAMA_HOST` wins over a default `AUTOBOT_OLLAMA_PORT`; any other port there wins over it.
-- A bind-all value such as `0.0.0.0` is never dialed.
+- A bind-all value such as `0.0.0.0` is never dialed. Credentials in an address are not supported and are dropped.
+- `AUTOBOT_OLLAMA_HOST` is a host: a scheme, port or path written in it is not used.
+
+The URL is what AutoBot dials. A few readers use the host and `AUTOBOT_OLLAMA_PORT` instead (the node): an endpoint
+or URL sets that host only when it is plain `http`, has no path and uses the node's port, and never sets the port.
+For a gateway, also set `AUTOBOT_OLLAMA_HOST` if the node is not on this machine.
 
 `repo_tests/env_file_family_18555_test.py` enforces both rules over every tracked env file. It fails when
 a host key breaks the format, when two files disagree on a key's format, when a second Docker env file
