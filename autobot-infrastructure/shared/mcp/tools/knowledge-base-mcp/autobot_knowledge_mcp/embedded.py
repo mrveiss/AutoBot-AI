@@ -317,14 +317,15 @@ class EmbeddedKnowledgeClient:
         self, kb: "KnowledgeBase", content: str, source: str, metadata: Optional[dict[str, Any]]
     ) -> str:
         """Write one document as this client's principal; return its fact id, raise when it was not stored."""
+        from api.knowledge_mcp_add import add_answer
         from knowledge.write_scope import add_document_as
 
         # The caller's metadata is theirs: the principal's ownership, never the payload's (#20183).
         result = await add_document_as(kb, self._user, content=content, metadata=metadata or {}, source=source)
-        # ``duplicate`` is a stored fact (kb_ingest_result contract); ``partial`` is incomplete, so a failure.
-        if result.get("status") not in ("success", "duplicate"):
-            raise RuntimeError(result.get("message") or "Knowledge base write failed: %s" % result.get("status"))
-        return result.get("fact_id", "")
+        answer = add_answer(result)  # the one mapping the MCP add route answers with (#18122)
+        if not answer["success"]:
+            raise RuntimeError(answer["error"])
+        return answer["document_id"]
 
     async def add(
         self,

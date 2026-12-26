@@ -375,11 +375,12 @@ def _embedded_module():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status,ok", [("success", True), ("duplicate", True), ("partial", False)])
-async def test_the_embedded_client_counts_a_duplicate_as_stored_and_a_partial_as_failed(status, ok):
-    """#20183: ``duplicate`` is in the KB already; ``partial`` is an incomplete ingest."""
+@pytest.mark.parametrize("status,ok", [("success", True), ("duplicate", False), ("partial", True)])
+async def test_the_embedded_client_answers_as_the_mcp_add_route_does(status, ok):
+    """#18122: one mapping -- ``partial`` kept chunks and is stored; ``duplicate`` stored nothing new."""
     kb = AsyncMock()
-    kb.add_document = AsyncMock(return_value={"status": status, "fact_id": "f1", "message": "m"})
+    result = {"status": status, "fact_id": "f1", "message": "m", "chunks_stored": 1, "chunks_total": 2}
+    kb.add_document = AsyncMock(return_value=result)
     user = {"user_id": "user-1", "org_id": "org-1", "role": "user"}
     added = await _embedded_module().EmbeddedKnowledgeClient(knowledge_base=kb, user=user).add("text")
     assert added.success is ok

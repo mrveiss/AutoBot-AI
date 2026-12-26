@@ -27,7 +27,7 @@ async def test_a_read_only_operation_works_with_the_database_unavailable(operati
     handler = AsyncMock(return_value={"success": True, "operation": operation})
     with (
         patch.object(knowledge_mcp, "get_async_session_factory", side_effect=_unavailable) as factory,
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=MagicMock()),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=MagicMock()),
         patch.object(knowledge_mcp, "get_vectors_redis_client", return_value=MagicMock()),
         patch.dict(knowledge_mcp._VECTOR_OPERATIONS, {operation: handler}),
     ):

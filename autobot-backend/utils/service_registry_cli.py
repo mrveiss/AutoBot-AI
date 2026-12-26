@@ -71,15 +71,18 @@ async def cmd_health(args):
         for service, health in health_results.items():
             if health.status == RegistryServiceStatus.HEALTHY:
                 print_status("success", f"{service:15} → {health.status.value}")
-                if hasattr(health, "response_time") and health.response_time > 0:
+                if health.response_time:
                     print(
                         f"{'':18}Response time: {health.response_time:.3f}s"
                     )  # noqa: print  # canonical: ignore py-print-smoke
                 healthy_count += 1
             elif health.status == RegistryServiceStatus.CIRCUIT_OPEN:
                 print_status("error", f"{service:15} → Circuit breaker OPEN")
+            elif health.status == RegistryServiceStatus.UNKNOWN:
+                print_status("info", f"{service:15} → not checked: {health.error}")
+                total_count -= 1
             else:
-                print_status("error", f"{service:15} → {health.status.value}")
+                print_status("error", f"{service:15} → {health.status.value}: {health.error}")
 
         print_header("Health Summary")
         print_status("info", f"Services healthy: {healthy_count}/{total_count}")
@@ -155,12 +158,12 @@ async def cmd_test_service(args):
 
         if health.status == RegistryServiceStatus.HEALTHY:
             print_status("success", "Service is healthy")
-            if hasattr(health, "response_time") and health.response_time > 0:
+            if health.response_time:
                 print(
                     f"   Response time: {health.response_time:.3f}s"
                 )  # noqa: print  # canonical: ignore py-print-smoke
         else:
-            print_status("error", f"Service is {health.status.value}")
+            print_status("error", f"Service is {health.status.value}: {health.error}")
 
         return 0 if health.status == RegistryServiceStatus.HEALTHY else 1
 
@@ -188,7 +191,7 @@ async def _test_services(registry, services: list) -> dict:
             health = await registry.check_service_health(service)
             results[service] = {
                 "status": health.status.value,
-                "response_time": getattr(health, "response_time", 0),
+                "response_time": health.response_time,
                 "url": get_service_url(service),
             }
         except Exception:
@@ -218,7 +221,7 @@ def _display_test_results(results: dict) -> tuple:
     for service, result in results.items():
         if result["status"] == "healthy":
             print_status("success", f"{service:15} → {result['url']}")
-            if result.get("response_time", 0) > 0:
+            if result.get("response_time"):
                 print(
                     f"{'':18}Response: {result['response_time']:.3f}s"
                 )  # noqa: print  # canonical: ignore py-print-smoke

@@ -49023,8 +49023,6 @@ export interface components {
             topic?: string | null;
             /** Keywords */
             keywords?: string[] | null;
-            /** User Id */
-            user_id?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -12,12 +12,42 @@
   vars:
     deploy_timestamp: "{{ ansible_facts['date_time'].iso8601 }}"
     deploy_role: "{{ role_name | default('common') }}"
+    # Every name a task below handles (#23940). test_deploy_role_names_23940.py holds the two equal.
+    deploy_role_names:
+      - ai-stack
+      - autobot-llm-cpu
+      - autobot-llm-gpu
+      - autobot_shared
+      - backend
+      - browser
+      - celery
+      - common
+      - frontend
+      - llm
+      - monitoring
+      - npu-worker
+      - postgresql
+      - redis
+      - scheduler
+      - slm-database
+      - slm-manager
+      - tts-worker
+      - vnc
 
   pre_tasks:
     - name: "Validate role_name parameter"
       fail:
         msg: "role_name parameter is required. Use: -e 'role_name=<role>'"
       when: role_name is not defined
+      tags: ['always']
+
+    # Without this every task is skipped and the summary still says "Deployed successfully" (#23940).
+    - name: "Refuse a role name no task handles"
+      ansible.builtin.fail:
+        msg: >-
+          No task in deploy_role.yml handles the role name '{{ deploy_role }}', so nothing would be deployed.
+          Known names: {{ deploy_role_names | join(', ') }}
+      when: deploy_role not in deploy_role_names
       tags: ['always']
 
     - name: "Display deployment information"

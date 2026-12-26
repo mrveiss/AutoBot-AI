@@ -79,8 +79,8 @@ class ServiceMonitor:
                 health_record = {
                     "timestamp": timestamp.isoformat(),
                     "status": health.status.value,
-                    "response_time": getattr(health, "response_time", 0),
-                    "error_message": getattr(health, "error", None),
+                    "response_time": health.response_time,
+                    "error_message": health.error,
                 }
 
                 # Keep last 100 records per service
@@ -104,7 +104,7 @@ class ServiceMonitor:
                     service: {
                         "status": health.status.value,
                         "url": self.service_registry.get_service_url(service),
-                        "response_time": getattr(health, "response_time", 0),
+                        "response_time": health.response_time,
                         "last_check": timestamp.isoformat(),
                     }
                     for service, health in health_results.items()
@@ -174,14 +174,13 @@ class ServiceMonitor:
             healthy_checks = sum(1 for r in recent_checks if r["status"] == "healthy")
             total_checks = len(recent_checks)
 
-            avg_response_time = (
-                sum(r.get("response_time", 0) for r in recent_checks) / total_checks if total_checks > 0 else 0
-            )
+            # A check without an answer has no time; it is not an answer in 0 s (#23691).
+            answered = [r["response_time"] for r in recent_checks if r["response_time"] is not None]
 
             report["services"][service] = {
                 "current_status": history[-1]["status"] if history else "unknown",
                 "availability_percentage": (healthy_checks / total_checks * 100) if total_checks > 0 else 0,
-                "average_response_time": round(avg_response_time, 3),
+                "average_response_time": round(sum(answered) / len(answered), 3) if answered else None,
                 "total_checks": len(history),
                 "last_check": history[-1]["timestamp"] if history else None,
                 "url": self.service_registry.get_service_url(service),
@@ -223,8 +222,8 @@ class CLIMonitor:
                 "circuit_open": "⚡",
             }.get(service_data["status"], "❓")
 
-            response_time = service_data.get("response_time", 0)
-            response_str = f"{response_time:.3f}s" if response_time > 0 else "N/A"
+            response_time = service_data.get("response_time")
+            response_str = f"{response_time:.3f}s" if response_time else "N/A"
 
             logger.info(
                 "%-20s %s %-10s %-35s %-10s",
