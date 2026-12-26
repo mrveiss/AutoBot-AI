@@ -27,12 +27,12 @@ logger = logging.getLogger(__name__)
 async def test_autobot_identity():
     """Test that AutoBot identity is properly indexed"""
     try:
-        from config import config_manager
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async, skip_legacy_adoption_in_this_process
 
-        # Initialize knowledge base
-        kb = KnowledgeBase(config_manager=config_manager)
-        await kb.ainit()
+        skip_legacy_adoption_in_this_process()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Test searches for AutoBot identity
         queries = [

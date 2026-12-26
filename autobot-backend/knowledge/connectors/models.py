@@ -127,6 +127,7 @@ class SyncResult:
     updated: int = 0
     deleted: int = 0
     errors: List[str] = field(default_factory=list)
+    duplicates: int = 0  # #18122: pages a crawl found already stored; not counted in ``added``
     # Issue #8146: True when sync resumed from a Redis checkpoint instead of
     # starting from scratch (crash-recovery path).
     resumed_from_checkpoint: bool = False

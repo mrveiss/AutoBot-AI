@@ -23,14 +23,14 @@ from llc.adapters.base import AdapterRunStatus
 from llc.adapters.subprocess_support import IDENTITY_MISMATCH_REASON
 from llc.exceptions import AdapterRunFailed, BudgetExhausted
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import (
+from llc.scheduler.adapter_dispatch import (
     _dispatch_autobot_agent,
     _dispatch_registry_adapter,
     _ingest_adapter_usage,
 )
 from testkit.fake_async_session import FakeAsyncSession
 
-_HBS = "llc.scheduler.heartbeat_scheduler"
+_DISPATCH = "llc.scheduler.adapter_dispatch"
 # A stable dotted path, as `test_adapter_budget_company_scope.py` takes from `_FAKE_AGENT_PATH`:
 # `__name__` differs under `--import-mode=importlib`, and the adapter imports the class by this path.
 _THIS_MODULE = "llc.tests.test_native_agent_cost_charged_20883"
@@ -139,7 +139,7 @@ async def test_hard_stop_still_stops_the_run() -> None:
 @pytest.mark.asyncio
 async def test_scheduler_construction_site_passes_a_budget_session_factory() -> None:
     """The guard AC3 asks for: the adapter is never built without a factory in production wiring."""
-    with patch(f"{_HBS}.AutoBotAgentAdapter", wraps=AutoBotAgentAdapter) as built:
+    with patch(f"{_DISPATCH}.AutoBotAgentAdapter", wraps=AutoBotAgentAdapter) as built:
         with (
             patch("llc.scheduler.usage_billing.get_async_session_factory", return_value=_sessions()[0]),
             patch("llc.services.accessors.get_budget_service", return_value=MagicMock(ingest_cost_event=AsyncMock())),
@@ -166,9 +166,9 @@ async def test_a_registry_run_lost_charge_is_logged_the_same_way(caplog: Any) ->
     factory = MagicMock(return_value=FakeAsyncSession())
     service = MagicMock(ingest_cost_event=AsyncMock(side_effect=RuntimeError("db down")))
     with (
-        patch(f"{_HBS}.get_async_session_factory", return_value=factory),
-        patch(f"{_HBS}.get_budget_service", return_value=service),
-        caplog.at_level(logging.ERROR, logger=_HBS),
+        patch(f"{_DISPATCH}.get_async_session_factory", return_value=factory),
+        patch(f"{_DISPATCH}.get_budget_service", return_value=service),
+        caplog.at_level(logging.ERROR, logger=_DISPATCH),
     ):
         await _ingest_adapter_usage(dict(_AGENT, model="test-model"), result)
 
@@ -183,10 +183,10 @@ async def test_an_identity_mismatch_run_is_failed_and_its_usage_is_never_ingeste
     assert mismatch.tokens_in is None and mismatch.tokens_out is None
     adapter = MagicMock(invoke=AsyncMock(return_value="1/s"))
     with (
-        patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(None, None))),
-        patch(f"{_HBS}._revoke_run_key", new=AsyncMock()),
-        patch(f"{_HBS}._await_adapter_completion", new=AsyncMock(return_value=mismatch)),
-        patch(f"{_HBS}.ingest_run_cost", new=AsyncMock()) as ingest,
+        patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(None, None))),
+        patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()),
+        patch(f"{_DISPATCH}._await_adapter_completion", new=AsyncMock(return_value=mismatch)),
+        patch(f"{_DISPATCH}.ingest_run_cost", new=AsyncMock()) as ingest,
         pytest.raises(AdapterRunFailed) as failure,
     ):
         await _dispatch_registry_adapter(adapter, dict(_AGENT, adapter_type="claude_code"), {})

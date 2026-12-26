@@ -66,9 +66,14 @@ def ingested_document_class(metadata: Dict[str, Any]) -> Optional[str]:
     return _SOURCE_CLASSES.get(source) if isinstance(source, str) else None
 
 
+def is_unowned(metadata: Dict[str, Any]) -> bool:
+    """Nobody owns it or scopes it to an organisation, group, share or board."""
+    return not any(metadata.get(key) for key in _OWNED_OR_SCOPED)
+
+
 def _unclaimed(metadata: Dict[str, Any]) -> bool:
     """No visibility yet, and nobody owns it or scopes it to an organisation, group, share or board."""
-    return not metadata.get("visibility") and not any(metadata.get(key) for key in _OWNED_OR_SCOPED)
+    return not metadata.get("visibility") and is_unowned(metadata)
 
 
 def system_backfill_class(metadata: Dict[str, Any]) -> Optional[str]:

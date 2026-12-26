@@ -18,7 +18,7 @@
           {{ t('llcBrowser.portfolios.count', { count: portfolios.length }) }}
         </span>
       </div>
-      <BaseButton variant="primary" :disabled="!companyId" @click="openCreate">
+      <BaseButton v-if="loading || loadError || portfolios.length" variant="primary" :disabled="!companyId" @click="openCreate">
         {{ t('llcBrowser.portfolios.create') }}
       </BaseButton>
     </header>
@@ -32,9 +32,7 @@
       </BaseButton>
     </template>
 
-    <div v-else-if="!portfolios.length" class="browser-state">
-      {{ t('llcBrowser.portfolios.empty') }}
-    </div>
+    <ListEmptyState v-else-if="!portfolios.length" icon="briefcase" :title="t('llcBrowser.portfolios.empty')" :action-label="t('llcBrowser.portfolios.create')" :action-disabled="!companyId" data-testid="portfolios-empty" @action="openCreate" />
 
     <div v-else class="card-grid">
       <button
@@ -109,6 +107,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 
 interface PortfolioResponse {
   id: string
