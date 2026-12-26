@@ -10,6 +10,8 @@ import BasePopover from '../BasePopover.vue'
 import BaseTooltip from '../BaseTooltip.vue'
 import drawerSource from '../BaseDrawer.vue?raw'
 import switchSource from '../BaseSwitch.vue?raw'
+import tableSource from '../BaseTable.vue?raw'
+import treeItemSource from '../BaseTreeItem.vue?raw'
 import { installRekaDomStubs, press } from './rekaTestEnv'
 
 const SOURCES = import.meta.glob<string>('../*.vue', { query: '?raw', import: 'default', eager: true })
@@ -20,7 +22,7 @@ const FIXED_SIDE =
 
 /** What may name a side, with the reason. */
 const ALLOWED: Record<string, { count: number; why: string }> = {
-  'BaseTable.vue': { count: 2, why: 'the sort arrow is a symmetrical triangle made of borders' },
+  'BaseTable.vue': { count: 3, why: 'the sort arrow is a triangle made of borders; digits line up on the right' },
   'BaseTooltip.vue': { count: 4, why: 'centred, or placed on the side the caller names' },
   'ToastContainer.vue': { count: 3, why: 'toasts keep one corner of the screen in every language' },
 }
@@ -55,6 +57,12 @@ describe('what moves sideways moves the other way in RTL', () => {
 
   it('the drawer slides out to the left', () => {
     expect(rtlRule(drawerSource, '.aui-drawer-leave-to .aui-drawer')).toContain('translateX(-100%)')
+  })
+
+  it('a closed tree branch and a closed table group point to the left', () => {
+    const closed = '.aui-tree__chevron:not(.aui-tree__chevron--leaf):not(.aui-tree__chevron--open)::before'
+    expect(rtlRule(treeItemSource, closed)).toContain('rotate(225deg)')
+    expect(rtlRule(tableSource, '.aui-table__arrow--closed')).toContain('rotate(90deg)')
   })
 })
 
@@ -96,7 +104,7 @@ describe('the floating primitives under a right-to-left document', () => {
     expect(document.activeElement).toBe(trigger())
   })
 
-  it('BaseTooltip opens on focus, reads right to left, and closes on Escape', async () => {
+  it('BaseTooltip opens on focus, keeps the direction of the page, and closes on Escape', async () => {
     wrapper = mount(BaseTooltip, {
       props: { text: 'Hint' },
       slots: {
@@ -108,7 +116,8 @@ describe('the floating primitives under a right-to-left document', () => {
     const bubble = wrapper.get('[role="tooltip"]')
     await wrapper.get('button').trigger('focusin')
     expect(bubble.classes()).toContain('aui-tooltip__bubble--open')
-    expect(bubble.element.closest('[dir]')?.getAttribute('dir')).toBe('rtl')
+    // nothing between the bubble and <html> sets a direction of its own
+    expect(bubble.element.closest('[dir]')).toBe(document.documentElement)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await wrapper.vm.$nextTick()

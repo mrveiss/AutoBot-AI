@@ -5,7 +5,7 @@
 // the tokens they consume; every one must resolve in every theme of both apps, and what is written in
 // one colour on another must be readable there.
 import { describe, it, expect } from 'vitest'
-import { tokenResolver, type App, type RootAttributes } from './tokenResolve'
+import { slmMainCss, tokenResolver, type App, type RootAttributes } from './tokenResolve'
 
 const SOURCES = import.meta.glob<string>('../*.vue', { query: '?raw', import: 'default', eager: true })
 
@@ -105,5 +105,31 @@ describe('the kit under the tokens of both apps (#14778, #14779)', () => {
 describe('error words use the readable error colour, not the status fill', () => {
   it.each(Object.entries(SOURCES))('%s', (_file, source) => {
     expect(source).not.toMatch(/[\s;{]color:\s*var\(--aui-color-error\)/)
+  })
+})
+
+describe('ember colours a table itself', () => {
+  it.each(['light', 'dark'])('%s', (theme) => {
+    const builtIn = tokenResolver('main', { 'data-theme': theme })
+    const ember = tokenResolver('main', { 'data-theme': theme, 'data-theme-variant': 'ember' })
+    const names = ['head-bg', 'head-fg', 'head-border', 'border', 'row-hover', 'row-selected', 'zebra-bg']
+    for (const name of names) expect(ember(`--aui-table-${name}`), name).not.toBe(builtIn(`--aui-table-${name}`))
+    expect(ember('--aui-table-row-hover')).not.toBe(ember('--aui-color-surface'))
+  })
+})
+
+describe('the admin console leaves the kit its own colours', () => {
+  /** Selectors of a themed rule that end in a bare element the kit also renders. */
+  const BARE = /^:root\[data-theme='\w+'\] (?:table )?(?:thead|th|td|input|textarea|select)(?=\s*[,{])/gm
+  const paintsKitParts = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '').match(BARE) ?? []
+
+  it('a planted rule is found, and one that leaves the kit out is not', () => {
+    expect(paintsKitParts(":root[data-theme='dark'] table th,\n:root[data-theme='dark'] input {")).toHaveLength(2)
+    expect(paintsKitParts(":root[data-theme='dark'] input:not([data-slot]) {")).toEqual([])
+    expect(paintsKitParts(":root[data-theme='dark'] table:not([data-slot]) thead {")).toEqual([])
+  })
+
+  it('no themed rule paints a table, a field or a list of the kit', () => {
+    expect(paintsKitParts(slmMainCss())).toEqual([])
   })
 })

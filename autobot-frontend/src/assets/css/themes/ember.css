@@ -103,6 +103,18 @@
   --bg-active: var(--wax-100);
   --bg-overlay: rgba(36, 28, 20, 0.7);
 
+  /* The Refined names, which the shared components, cards, tables and fields read. Without them those
+     keep the built-in theme's surfaces and greys (#14778). */
+  --bg: var(--bg-primary);
+  --surface: var(--bg-surface);
+  --surface2: var(--bg-tertiary);
+  --border: var(--border-default);
+  --line: var(--border-subtle);
+  --text: var(--text-primary);
+  --text2: var(--text-secondary);
+  --muted: var(--text-muted);
+  --input-bg: var(--bg-input);
+
   --text-primary: #241c14;
   --text-secondary: var(--wax-500);
   --text-tertiary: var(--wax-450);
@@ -250,6 +262,17 @@
   --bg-hover: var(--plum-850);
   --bg-active: var(--plum-800);
   --bg-overlay: rgba(0, 0, 0, 0.7);
+
+  /* The Refined names, as in the light block above. */
+  --bg: var(--bg-primary);
+  --surface: var(--bg-surface);
+  --surface2: var(--bg-tertiary);
+  --border: var(--border-default);
+  --line: var(--border-subtle);
+  --text: var(--text-primary);
+  --text2: var(--text-secondary);
+  --muted: var(--text-muted);
+  --input-bg: var(--bg-input);
 
   --text-primary: var(--plum-cream);
   --text-secondary: #b3a596;

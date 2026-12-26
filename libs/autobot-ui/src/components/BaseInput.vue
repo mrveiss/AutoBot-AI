@@ -206,9 +206,14 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   flex: 1;
   min-width: 0;
   width: 100%;
+  /* An app's form reset (the Tailwind forms plugin, base.css) pads every input and draws its focus ring as a
+     shadow. The frame around this field has the padding and the ring, in both apps (#14778). */
+  padding: 0;
   background: transparent;
   border: none;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   color: var(--aui-color-text);
   font-family: inherit;
   font-size: var(--aui-text-sm);

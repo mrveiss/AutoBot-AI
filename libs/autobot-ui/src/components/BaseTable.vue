@@ -516,6 +516,8 @@ tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--
 .aui-table__cell--left { text-align: start; }
 .aui-table__cell--center { text-align: center; }
 .aui-table__cell--right { text-align: end; }
+/* Digits line up on the right in every language. */
+.aui-table__cell--numeric.aui-table__cell--right { text-align: right; }
 
 .aui-table__cell--numeric,
 .aui-table__cell--mono { font-family: var(--aui-font-mono); }
@@ -589,6 +591,7 @@ tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--
 .aui-table__arrow--on { opacity: 1; }
 .aui-table__arrow--asc { transform: rotate(180deg); }
 .aui-table__arrow--closed { transform: rotate(-90deg); }
+[dir='rtl'] .aui-table__arrow--closed { transform: rotate(90deg); }
 
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="table-arrow"] { transition: transform var(--aui-transition-fast); }

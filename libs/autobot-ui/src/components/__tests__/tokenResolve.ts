@@ -22,9 +22,12 @@ const MAIN_THEMES = ['dark', 'light', 'contrast', 'contrast-dark', 'mono', 'refi
 
 /** Each app's token stylesheets, in the order the app loads them. */
 const STYLESHEETS: Record<App, string[]> = {
-  main: [...KIT, `${mainCss}/design-tokens.css`, ...MAIN_THEMES.map((name) => `${mainCss}/themes/${name}.css`)],
+  main: [`${mainCss}/design-tokens.css`, ...MAIN_THEMES.map((name) => `${mainCss}/themes/${name}.css`), ...KIT],
   slm: [`${slmCss}/slm-scheme.css`, `${slmCss}/main.css`, ...KIT],
 }
+
+/** The admin console's own stylesheet, with its rules for plain elements. */
+export const slmMainCss = () => readFileSync(`${slmCss}/main.css`, 'utf-8')
 
 interface Rule {
   selectors: string[]
@@ -66,7 +69,7 @@ function specificity(selector: string, attributes: RootAttributes): number | nul
   const compact = selector.replace(/\s+/g, ' ').trim()
   const free = [...compact.matchAll(/:where\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1])
   const counted = compact.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '')
-  if (!/^(?::root|html)?(?:\[[^\]]+\]|:not\([^)]*\))*$/.test(counted) || counted === '') return null
+  if (!/^(?::root|html|\[[^\]]+\]|:not\([^)]*\))+$/.test(counted)) return null
   const parts = (text: string) => ({
     refused: [...text.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) => m[1].split(',').map((part) => part.trim())),
     required: text.replace(/:not\([^)]*\)/g, '').match(/\[[^\]]+\]/g) ?? [],
@@ -75,7 +78,7 @@ function specificity(selector: string, attributes: RootAttributes): number | nul
     if (refused.some((part) => holds(part, attributes)) || !required.every((part) => holds(part, attributes))) return null
   }
   const own = parts(counted)
-  return own.required.length + own.refused.length + (counted.startsWith(':root') ? 1 : 0)
+  return own.required.length + own.refused.length + (counted.includes(':root') ? 1 : 0)
 }
 
 /** Every custom property <html> ends up with: the most specific rule wins, and the later one of two equals. */
