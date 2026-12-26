@@ -9,8 +9,9 @@
  * toasts through the notification bus. Replaces the unused parallel-transport
  * `useLLCNotifications` composable.
  *
- * Identical type+agent events inside `LLC_NOTICE_DEDUPE_MS`
- * collapse into one toast so a burst cannot stack sticky toasts.
+ * Events with the same type, agent and reason inside `LLC_NOTICE_DEDUPE_MS`
+ * collapse into one toast so a burst cannot stack sticky toasts. The window
+ * starts anew when the company changes (#21338).
  *
  * The router publishes to every member of the company; #20885 will filter by
  * recipient, after which this composable needs no change.
@@ -25,7 +26,7 @@ import type { LiveEvent } from '@/services/LiveEventService'
 
 const logger = createLogger('useLlcCompanyNotices')
 
-/** Dedupe window (ms) for identical type+agent notices; env VITE_LLC_NOTICE_DEDUPE_MS, default 30 s. */
+/** Dedupe window (ms) for notices with the same type, agent and reason; env VITE_LLC_NOTICE_DEDUPE_MS, default 30 s. */
 export const LLC_NOTICE_DEDUPE_MS = getEnvPositiveInt(
   import.meta.env,
   'VITE_LLC_NOTICE_DEDUPE_MS',
@@ -107,11 +108,11 @@ export function resolveNotice(ev: Pick<LiveEvent, 'event_type' | 'payload'>): No
   return prefixed ? prefixed[1] : GENERIC_NOTICE
 }
 
-/** Per-composable window: true when this type+agent already toasted recently. */
+/** Per-subscription window: true when this type, agent and reason already toasted recently. */
 export function createNoticeDeduper(windowMs: number, now: () => number = Date.now) {
   const last = new Map<string, number>()
-  return (type: string, agent: string): boolean => {
-    const key = `${type}|${agent}`
+  return (type: string, agent: string, reason: string): boolean => {
+    const key = JSON.stringify([type, agent, reason])
     const t = now()
     const prev = last.get(key)
     if (prev !== undefined && t - prev < windowMs) return true
@@ -124,7 +125,7 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
   const { t } = useI18n()
   const live = useEventBus()
   const bus = useNotificationBus()
-  const isDuplicate = createNoticeDeduper(LLC_NOTICE_DEDUPE_MS)
+  let isDuplicate = createNoticeDeduper(LLC_NOTICE_DEDUPE_MS)
   const notify: Record<NoticeLevel, (message: string) => void> = {
     info: bus.notifyInfo,
     warning: bus.notifyWarning,
@@ -135,8 +136,9 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
     const notice = resolveNotice(ev)
     if (!notice) return
     const type = String(ev.event_type)
-    const agent = String(noticeFields(ev).agent_id ?? '')
-    if (isDuplicate(type, agent)) return
+    const fields = noticeFields(ev)
+    const agent = String(fields.agent_id ?? '')
+    if (isDuplicate(type, agent, String(fields.reason ?? ''))) return
     logger.debug('company notice', type)
     const key = !agent && AGENT_NOTICE_KEYS.has(notice.key) ? `${notice.key}NoAgent` : notice.key
     notify[notice.level](t(key, { agent }))
@@ -152,6 +154,7 @@ export function useLlcCompanyNotices(companyId: Ref<string | null | undefined>):
     companyId,
     (id) => {
       stop()
+      isDuplicate = createNoticeDeduper(LLC_NOTICE_DEDUPE_MS)
       unsubscribe = id ? live.subscribe(`company:${id}`, onEvent) : null
     },
     { immediate: true },
