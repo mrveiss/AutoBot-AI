@@ -150,6 +150,7 @@
         v-if="showCommandDialog"
         :show="showCommandDialog"
         :command="pendingCommand.command"
+        :calls="pendingCommand.calls"
         :purpose="pendingCommand.purpose"
         :risk-level="pendingCommand.riskLevel"
         :chat-id="store.currentSessionId"
@@ -330,7 +331,7 @@ interface ContextWindowEventPayload {
 interface DetectedToolCall {
   command: string
   purpose: string
-  terminal_session_id?: string | null
+  terminal_session_id?: string | null; calls?: unknown
 }
 
 // i18n
@@ -552,11 +553,8 @@ const showChatSettings = ref(false)
 // Dialog data
 const currentChatContext = ref<KnowledgeChatContext | null>(null)
 const pendingCommand = ref({
-  command: '',
-  purpose: '',
-  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
-  originalMessage: '',
-  terminalSessionId: null as string | null
+  command: '', calls: [] as Array<Record<string, unknown>>, purpose: '',
+  riskLevel: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH', originalMessage: '', terminalSessionId: null as string | null
 })
 const currentWorkflowId = ref<string | null>(null)
 
@@ -799,8 +797,8 @@ const handleToolCallDetected = async (toolCall: DetectedToolCall) => {
   // Set pending command data
   pendingCommand.value = {
     command: toolCall.command,
-    purpose: toolCall.purpose,
-    riskLevel: riskLevel,
+    calls: Array.isArray(toolCall.calls) ? (toolCall.calls as Array<Record<string, unknown>>) : [],
+    purpose: toolCall.purpose, riskLevel: riskLevel,
     originalMessage: JSON.stringify(toolCall),
     terminalSessionId: toolCall.terminal_session_id || null
   }

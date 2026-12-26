@@ -28,6 +28,12 @@
         <span class="detail-label">{{ $t('chat.approval.command') }}:</span>
         <code class="detail-value">{{ meta.command }}</code>
       </div>
+      <div v-if="callLines.length > 0" class="approval-detail-item">
+        <span class="detail-label">{{ $t('chat.approval.calls') }} ({{ callLines.length }}):</span>
+        <ul class="detail-value m-0 ps-4" data-testid="approval-calls">
+          <li v-for="(line, idx) in callLines" :key="idx"><code class="[overflow-wrap:anywhere] whitespace-pre-wrap">{{ line }}</code></li>
+        </ul>
+      </div>
       <div class="approval-detail-item">
         <span class="detail-label">{{ $t('chat.approval.riskLevel') }}:</span>
         <BaseBadge class="detail-value" :variant="riskBadgeVariant(meta.risk_level)" size="sm">
@@ -176,6 +182,8 @@ interface ApprovalMeta {
   reasons?: string[]
   is_interactive?: boolean
   interactive_reasons?: string[]
+  /** Every call the graph approval covers (backend `approval_card`, #23376). */
+  calls?: Array<{ tool?: string; params?: Record<string, unknown> }>
 }
 
 const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: string }> = {
@@ -187,6 +195,15 @@ const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: s
 const meta = computed(() => (props.message.metadata ?? {}) as ApprovalMeta)
 const confirmed = computed(() => CONFIRMED[meta.value.approval_status ?? ''])
 const statusClass = computed(() => (meta.value.approval_status ?? '').replace('_', '-'))
+/** One `tool {params}` line per call, so the human sees every call they approve (#23376). */
+const callLines = computed(() =>
+  (Array.isArray(meta.value.calls) ? meta.value.calls : [])
+    .map((call) => {
+      const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
+      const tool = (call.tool ?? '').trim() || t('chat.approval.unnamedTool')
+      return `${tool}${params}`
+    }),
+)
 const sessionId = computed(() => meta.value.terminal_session_id as string)
 const locked = computed(() => processingApproval.value || showCommentInput.value)
 const decisionWord = computed(() => (pendingApprovalDecision.value ? t('chat.approval.approval') : t('chat.approval.denial')))

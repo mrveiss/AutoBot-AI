@@ -309,6 +309,7 @@
       "riskLevel": "Poziom ryzyka",
       "purpose": "Zamiar",
       "reasons": "Powody",
+      "calls": "Wywołania",
       "interactiveCommand": "Interaktywne polecenie",
       "interactiveInfo": "To polecenie może wymagać wprowadzenia danych przez użytkownika podczas wykonywania. Będzie działać w interaktywnej sesji terminalowej.",
       "inputRequired": "Dane wejściowe wymagane dla",
