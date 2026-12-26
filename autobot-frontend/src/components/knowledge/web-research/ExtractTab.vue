@@ -4,20 +4,15 @@
 <!-- ExtractTab — "Get Data" tab: LLM-powered schema-driven data extraction (MVA-344) -->
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWebResearch } from '@/composables/knowledge/useWebResearch'
 import type { ExtractResponse } from '@/composables/knowledge/useWebResearch'
-import { usePermissions } from '@/composables/usePermissions'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ExtractTab')
 const { t } = useI18n()
 const { extractData } = useWebResearch()
-const { holdsPermission } = usePermissions()
-
-// Anyone signed in may read a page; storing it needs the permission the route asks for (#18122).
-const canStore = computed(() => holdsPermission('knowledge.write'))
 
 // #11665: parent blocks submits when the researcher is unavailable/disabled.
 const props = defineProps<{ disabled?: boolean }>()
@@ -61,7 +56,7 @@ async function submit() {
       url: url.value.trim(),
       schema,
       render: render.value,
-      ingest: canStore.value && ingest.value,
+      ingest: ingest.value,
     })
   } catch (err: unknown) {
     logger.error('Get Data failed', err)
@@ -119,7 +114,7 @@ function reset() {
           </select>
         </div>
 
-        <div v-if="canStore" class="wr-field wr-field--checkbox">
+        <div class="wr-field wr-field--checkbox">
           <label class="wr-checkbox-label">
             <input v-model="ingest" type="checkbox" :disabled="isLoading" />
             {{ t('knowledge.webResearch.ingestLabel') }}
