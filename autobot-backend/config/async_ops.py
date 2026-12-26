@@ -26,7 +26,7 @@ from config.loader import (
     deep_merge,
     require_loadable,
 )
-from config.settings_merge import apply_changes, leaf_paths
+from config.settings_merge import apply_changes, leaf_paths, replace_chosen
 from config.sync_ops import reload_if_repaired
 
 logger = logging.getLogger(__name__)
@@ -167,7 +167,13 @@ class AsyncOperationsMixin:
 
     @with_retry(RetryPolicy(max_attempts=3, base_delay=1.0, max_delay=5.0, strategy=RetryStrategy.EXPONENTIAL_BACKOFF))
     async def _write_file_async(
-        self, file_path: Path, data: Dict[str, Any], view: Dict[str, Any] | None, chosen: set, missed: frozenset
+        self,
+        file_path: Path,
+        data: Dict[str, Any],
+        view: Dict[str, Any] | None,
+        chosen: set,
+        missed: frozenset,
+        replaced: tuple,
     ) -> Dict[str, Any]:
         """Write config file asynchronously with retry: temp file + atomic replace under the sidecar lock (#18482)
 
@@ -175,7 +181,7 @@ class AsyncOperationsMixin:
         """
         try:
             # Issue #358 - blocking file work off the event loop
-            return await asyncio.to_thread(self._replace_file_locked, file_path, data, view, chosen, missed)
+            return await asyncio.to_thread(self._replace_file_locked, file_path, data, view, chosen, missed, replaced)
         except ConfigFileUnloadableError:
             raise  # already logged, and not a serialization failure
         except OSError as e:
@@ -187,19 +193,31 @@ class AsyncOperationsMixin:
 
     @staticmethod
     def _replace_file_locked(
-        file_path: Path, data: Dict[str, Any], view: Dict[str, Any] | None, chosen: set, missed: frozenset
+        file_path: Path,
+        data: Dict[str, Any],
+        view: Dict[str, Any] | None,
+        chosen: set,
+        missed: frozenset,
+        replaced: tuple,
     ) -> Dict[str, Any]:
         """Replace ``file_path`` so a reader in another process never sees a truncated file.
 
         With a *view*, only what *data* changes against it (and the *chosen* paths) goes into what the file holds
-        (#23716); without one, *data* is the whole file.
+        (#23716); without one, *data* is the whole file. *replaced* is a path set by name, whose value takes the
+        place of what was there.
         """
         with exclusive_file_lock(file_path):
             held = require_loadable(file_path)  # memory must not replace a broken file (#23738)
             if str(file_path) in missed:  # nor what was built without it a repaired one
                 raise ConfigFileUnloadableError(file_path, REPAIRED_SINCE_LOAD)
+            before = copy.deepcopy(held)
             if view is not None:
                 apply_changes(held, view, deep_merge(view, data), chosen)
+            if replaced:
+                replace_chosen(
+                    held if view is not None else data, before, data, before if view is None else view, replaced
+                )
+            if view is not None:
                 data = held
             if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
                 write_atomically(file_path, yaml.dump(data, default_flow_style=False))
@@ -237,11 +255,14 @@ class AsyncOperationsMixin:
 
             return file_data or {}
 
-    async def save_config_async(self, config_type: str, data: Dict[str, Any], *, chosen: set = frozenset()) -> None:
+    async def save_config_async(
+        self, config_type: str, data: Dict[str, Any], *, chosen: set = frozenset(), replaced: tuple = ()
+    ) -> None:
         """Save configuration asynchronously with Redis caching.
 
         For ``main`` and ``settings`` only what *data* changes against the loaded configuration, and the *chosen*
-        paths, is stored; a key *data* leaves out stays. Other config types are replaced whole.
+        paths, is stored; a key *data* leaves out stays, except under the *replaced* path. Other config types are
+        replaced whole.
         """
         async with await self._get_async_lock():
             # Filter out prompts
@@ -265,7 +286,7 @@ class AsyncOperationsMixin:
                 with self._get_sync_lock():
                     view = copy.deepcopy(self._config)
             try:
-                written = await self._write_file_async(file_path, filtered_data, view, chosen, missed)
+                written = await self._write_file_async(file_path, filtered_data, view, chosen, missed, replaced)
             except ConfigFileUnloadableError:
                 if str(file_path) in getattr(self, "_missed_files", ()):
                     self._sync_cache_timestamp = None  # the next read loads the file again
@@ -315,7 +336,7 @@ class AsyncOperationsMixin:
 
         current[keys[-1]] = value
         chosen = leaf_paths({keys[-1]: value}, tuple(keys[:-1]))  # stored even if it equals a default
-        await self.save_config_async(config_type, config, chosen=chosen)
+        await self.save_config_async(config_type, config, chosen=chosen, replaced=tuple(keys))
 
     async def close(self) -> None:
         """Clean up async resources"""
