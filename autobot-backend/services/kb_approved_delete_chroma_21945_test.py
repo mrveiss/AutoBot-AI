@@ -6,12 +6,12 @@ The approval, proposal and audit fakes are the ones of ``kb_collection_delete_ac
 per-fact delete and the Chroma lease wrapper are the real ones. No real Redis or Chroma is touched.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from autobot_shared.coordination.collection_lease import CollectionLeaseUnavailable
-from knowledge.fact_delete import FactDeleteMixin
+from knowledge.fact_delete import FactDeleteMixin, delete_fact_vector
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_action_21383_test as base
 from utils.leased_chroma import LeasedChromaCollection
@@ -64,6 +64,9 @@ class _DeleteHost(FactDeleteMixin):
 
     def ensure_initialized(self):
         return None
+
+    def redis(self):
+        return AsyncMock()  # handed on after the row delete (#21984); unused, since these facts have no category
 
     async def _read_fact_for_write(self, fact_id):
         return ({"content": "c"}, {}) if fact_id in self.rows else None
@@ -125,3 +128,18 @@ async def test_a_refused_delete_lease_deletes_nothing_and_is_audited_as_failed(w
 
     assert raw.deleted == [] and host.rows == {"f1"}
     assert world.audit.await_args.kwargs["result"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("no_id", [None, "", "None"])
+async def test_a_missing_fact_id_never_reaches_the_store(no_id):
+    raw = _Raw()
+    store = MagicMock(_collection=raw)
+
+    with pytest.raises(ValueError, match="nothing deleted"):
+        await delete_fact_vector(store, no_id)
+    assert raw.deleted == [] and not store.delete.called
+
+    await delete_fact_vector(store, "f1")
+    assert raw.deleted == [{"ids": ["f1"]}]
+    store.delete.assert_called_once_with("f1")

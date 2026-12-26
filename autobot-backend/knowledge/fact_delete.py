@@ -40,13 +40,19 @@ _CLEANUP_FAILED_AFTER_ROW = (
     "the fact is gone and nothing needs re-vectorizing"
 )
 
+#: What LlamaIndex stores as ``document_id`` for a row written without one; never the id of a fact.
+_NO_FACT_IDS = (None, "", "None")
+
 
 async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
     """Delete every vector of one fact; raises on failure (#21945).
 
     The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
     ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
+    Those id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
     """
+    if fact_id in _NO_FACT_IDS:
+        raise ValueError("no fact id given; nothing deleted")
     collection = getattr(vector_store, "_collection", None)
     if collection is not None:
         await asyncio.to_thread(collection.delete, ids=[fact_id])
