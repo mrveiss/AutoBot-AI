@@ -1,0 +1,59 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The one mapping between an MCP registry tool name and its bridge route (#22474).
+
+A tool's route is ``<bridge>/mcp/<tool name>`` unless :data:`TOOL_ROUTE_NAMES` says otherwise, and takes POST
+unless the tool is in :data:`GET_TOOLS`. ``mcp_tool_routes_22474_test`` fails for a registered tool with no
+such route, over every bridge.
+"""
+
+from __future__ import annotations
+
+#: Tools whose route is not named after them.
+TOOL_ROUTE_NAMES: dict[str, str] = {
+    "database_query": "query",
+    "database_execute": "execute",
+    "database_list_tables": "list_tables",
+    "database_describe_schema": "describe_schema",
+    "database_list_databases": "list_databases",
+    "database_statistics": "statistics",
+    "git_status": "status",
+    "git_branch": "branch",
+    "git_log": "log",
+    "git_show": "show",
+    "git_diff": "diff",
+    "git_blame": "blame",
+    "http_get": "get",
+    "http_head": "head",
+    "http_post": "post",
+    "http_put": "put",
+    "http_patch": "patch",
+    "http_delete": "delete",
+    "browser_state": "state",
+}
+
+#: Tools served by a GET route; they take no arguments.
+GET_TOOLS = frozenset({"database_list_databases", "list_allowed_directories"})
+
+#: Bridges whose tool routes require an administrator. A call to one is checked against the role the account
+#: holds now, and recorded.
+ADMIN_GATED_BRIDGES = frozenset(
+    {
+        "browser_mcp",
+        "database_mcp",
+        "filesystem_mcp",
+        "git_mcp",
+        "http_client_mcp",
+        "prometheus_mcp",
+        "sequential_thinking_mcp",
+        "structured_thinking_mcp",
+        "vnc_mcp",
+    }
+)
+
+
+def tool_endpoint(listing_endpoint: str, tool_name: str) -> str:
+    """The route of *tool_name* on the bridge whose tool listing is *listing_endpoint*."""
+    return f"{listing_endpoint.replace('/tools', '')}/{TOOL_ROUTE_NAMES.get(tool_name, tool_name)}"

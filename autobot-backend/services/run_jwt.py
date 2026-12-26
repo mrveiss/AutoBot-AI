@@ -140,6 +140,7 @@ def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
     if claims.get(_USER_CLAIM):
         role = str(claims.get(_USER_ROLE_CLAIM) or "user")
         principal.update({"user_id": str(claims[_USER_CLAIM]), "role": role, "user_bound": True})
+        principal["chat_session_id"] = claims.get("chat_session_id")  # #22474: for the audit record
     return principal
 
 
@@ -219,6 +220,7 @@ def mint_run_jwt(
     scope: List[str],
     user_id: str | None = None,
     user_role: str | None = None,
+    chat_session_id: str | None = None,
 ) -> str:
     """Mint a short-lived run-scoped JWT.
 
@@ -231,6 +233,7 @@ def mint_run_jwt(
         user_id: The VERIFIED chat user an in-process MCP bridge call acts for (#23347). Only the dispatcher sets
             it, from the server-verified context, never from tool arguments; ``run_jwt_principal`` reads it back.
         user_role: That user's role, carried with ``user_id`` so the bridge authorises as the user would be.
+        chat_session_id: The chat the call is made in, signed with ``user_id`` so the bridge can record it.
 
     Returns:
         Signed JWT string.
@@ -256,6 +259,7 @@ def mint_run_jwt(
     }
     if user_id:
         payload.update({_USER_CLAIM: str(user_id), _USER_ROLE_CLAIM: str(user_role or "")})
+        payload.update({"chat_session_id": chat_session_id} if chat_session_id else {})
     token = encode_jwt(payload, secret=_secret(), expires_delta=timedelta(seconds=ttl))
 
     audit_record(

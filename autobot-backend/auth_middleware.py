@@ -892,7 +892,10 @@ async def check_admin_permission(request: Request) -> bool:
     if await admit_opted_in_service(request) is not None:  # #16333: the key only where a route names it
         return True
 
-    user_data = await resolve_human_user(request)  # #12924, #16411: a pre-password-change JWT is 401
+    from services.mcp_admin_access import admit_admin_run  # noqa: PLC0415  (imports this module's peers)
+
+    # #12924, #16411: a pre-password-change JWT is 401. #22474: or the administrator a chat run acts for, now.
+    user_data = await resolve_human_user(request) or await admit_admin_run(request)
     if not user_data:
         warn_if_key_without_session(request)
         raise_auth_error("AUTH_0002")

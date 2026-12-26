@@ -109,6 +109,13 @@ async def _enforce_mcp_tool(request: Request, tool: str, resolve_caller) -> None
     await _permission_gate.enforce(request, await resolve_caller(request), (permission,))
 
 
+async def _mcp_caller(request: Request) -> dict | None:
+    """A signed-in person, or the administrator whose chat run this is (#22474)."""
+    from services.mcp_admin_access import admit_admin_run  # noqa: PLC0415  (imports auth modules)
+
+    return await _request_caller(request) or await admit_admin_run(request)
+
+
 async def check_mcp_tool_permission(request: Request) -> None:
     """Router dependency for a bridge's ``/mcp/<tool>`` routes: the caller holds the tool's permission (#19087).
 
@@ -117,7 +124,7 @@ async def check_mcp_tool_permission(request: Request) -> None:
     ``/mcp/tools`` listing) pass; the router's own gate still applies to them.
     """
     if tool := _routed_mcp_tool(request, frozenset({"tools"})):
-        await _enforce_mcp_tool(request, tool, _request_caller)
+        await _enforce_mcp_tool(request, tool, _mcp_caller)
 
 
 async def check_dispatched_tool_permission(request: Request) -> None:

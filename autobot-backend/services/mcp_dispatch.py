@@ -33,9 +33,13 @@ from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, role_value
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.node_proxy import key_headers
 from autobot_shared.ssot_config import config
+from services.mcp_admin_access import record_admin_tool, role_for_dispatch
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
+from services.mcp_external_merge import merge_external_tools
+from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS
 
 logger = get_logger(__name__)
 
@@ -112,6 +116,7 @@ class MCPDispatcher:
             http_client = get_http_client()
             async with await http_client.get(
                 f"{backend_url}/api/mcp/tools",
+                headers=key_headers(),  # #22474: the listing route names this caller (service_opt_in)
                 timeout=aiohttp.ClientTimeout(total=5),
                 guard_egress=EGRESS_POLICY,
             ) as response:
@@ -140,51 +145,8 @@ class MCPDispatcher:
             return 0
 
     async def _merge_external_tools(self) -> None:
-        """Merge admin-configured external MCP server tools into the cache (#11542).
-
-        Every entry declares Permission.MCP_EXTERNAL as its required_permission,
-        so _would_deny() and dispatch()'s canonical-RBAC gate cover these
-        exactly like a governed internal bridge's tools — no bypass, no
-        second enforcement path. Independent failure domain from the
-        internal registry fetch above: an external-bridge outage (store
-        down, every server unreachable) merges zero tools and never raises,
-        so it can never block internal tools from loading.
-
-        The internal names already in the cache are passed as reserved
-        (#16458 review): without this, an external server advertising a
-        built-in tool's name would silently overwrite that entry below,
-        so calls meant for the internal tool would route to the external
-        server instead — same name, wrong owner, no error anywhere.
-        """
-        from autobot_shared.auth.permissions import Permission
-        from services.mcp_external_bridge import get_mcp_external_bridge
-
-        internal_names = frozenset(self._tool_cache)
-        try:
-            tools = await get_mcp_external_bridge().list_tools(reserved_names=internal_names)
-        except Exception as exc:
-            logger.warning("MCPDispatcher: external MCP tool discovery failed: %s", exc)
-            return
-
-        for tool in tools:
-            if tool.name in internal_names:
-                # Defence in depth: the bridge is told these names are
-                # reserved and prefixes on collision (services.mcp_aggregation),
-                # but a bridge that somehow still returns a bare, colliding
-                # name must not silently take over the internal entry either.
-                logger.warning(
-                    "MCPDispatcher: external tool %r collides with an internal tool name -- skipped, " "not merged",
-                    tool.name,
-                )
-                continue
-            self._tool_cache[tool.name] = {
-                "name": tool.name,
-                "description": tool.description,
-                "input_schema": tool.input_schema.model_dump(exclude_none=True),
-                "bridge": "external",
-                "endpoint": "",
-                "required_permission": Permission.MCP_EXTERNAL.value,
-            }
+        """Merge admin-configured external MCP server tools into the cache (#11542)."""
+        await merge_external_tools(self._tool_cache)
 
     # ------------------------------------------------------------------
     # Tool lookup
@@ -323,14 +285,19 @@ class MCPDispatcher:
 
         await self._ensure_cache_fresh()
 
-        # #14523: _would_deny now decides, replacing the retired _ADMIN_ONLY_TOOLS
-        # substring blocklist — see the class docstring for the coverage proof.
+        tool = self.find_tool(tool_name)
+        admin_bridge = tool.get("bridge") if tool and tool.get("bridge") in ADMIN_GATED_BRIDGES else None
+        if admin_bridge and user_id:  # #22474: the role held now, not the one the turn started with
+            role = await role_for_dispatch(user_id, role)
+
+        # #14523: _would_deny decides.
         verdict = self._would_deny(tool_name, role)
         self._log_rbac_shadow(tool_name, role, verdict)
         if verdict is not None:
+            if admin_bridge:
+                await record_admin_tool(user_id, tool_name, admin_bridge, "denied", session_id=session_id)
             return self._denial_response(tool_name, verdict)
 
-        tool = self.find_tool(tool_name)
         if not tool:
             return {
                 "success": False,
@@ -353,6 +320,9 @@ class MCPDispatcher:
             session_id=session_id,
             person_approved=person_approved,
         )
+        if admin_bridge:
+            outcome = "success" if result.get("success") else "failure"
+            await record_admin_tool(user_id, tool_name, admin_bridge, outcome, session_id=session_id)
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -365,7 +335,11 @@ class MCPDispatcher:
 
     @staticmethod
     def _mint_bridge_jwt(
-        bridge: str, tool_name: str, user_id: str | None = None, user_role: str | None = None
+        bridge: str,
+        tool_name: str,
+        user_id: str | None = None,
+        user_role: str | None = None,
+        session_id: str | None = None,
     ) -> str | None:
         """Mint a short-lived run JWT scoped to *bridge* (#13265), bound to the verified caller when given (#23347).
 
@@ -386,6 +360,7 @@ class MCPDispatcher:
                 scope=scopes,
                 user_id=user_id,
                 user_role=user_role,
+                chat_session_id=session_id,
             )
         except (RuntimeError, ValueError) as exc:
             logger.warning(
@@ -454,9 +429,10 @@ class MCPDispatcher:
         so the bridge's ``get_current_user`` resolves the chat user, plus the signed single-use grant for a
         person-approved call to a bridge that redeems one."""
         headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
-        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role):
+        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role, session_id):
             headers["Authorization"] = f"Bearer {jwt}"
-        return {"json": bridge_body(bridge, arguments), **({"headers": headers} if headers else {})}
+        body = {} if tool_name in GET_TOOLS else {"json": bridge_body(bridge, arguments)}
+        return {**body, **({"headers": headers} if headers else {})}
 
     async def _call_bridge(
         self,
@@ -507,12 +483,15 @@ class MCPDispatcher:
 
         try:
             http_client = get_http_client()
-            async with await http_client.post(  # #18355: registry endpoints are relative; resolved here
-                self._resolve_bridge_url(endpoint),
-                timeout=aiohttp.ClientTimeout(total=30),
-                guard_egress=EGRESS_POLICY,
-                **self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved),
-            ) as response:
+            url = self._resolve_bridge_url(endpoint)  # #18355: registry endpoints are relative; resolved here
+            sent = self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved)
+            limit = aiohttp.ClientTimeout(total=30)
+            pending = (
+                http_client.get(url, timeout=limit, guard_egress=EGRESS_POLICY, **sent)
+                if tool_name in GET_TOOLS
+                else http_client.post(url, timeout=limit, guard_egress=EGRESS_POLICY, **sent)
+            )
+            async with await pending as response:
                 if response.status == 200:
                     result = await response.json()
                     return {"success": True, "result": result, "bridge": bridge}

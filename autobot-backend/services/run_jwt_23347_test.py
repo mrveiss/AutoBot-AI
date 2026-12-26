@@ -17,6 +17,7 @@ from starlette.requests import Request
 from api.prometheus_mcp import PROMETHEUS_MCP_TOOL_DEFINITIONS
 from api.redis_mcp.tools import get_all_tools
 from autobot_shared.auth.jwt_core import JWTDecodeError
+from services.mcp_tool_routes import GET_TOOLS
 from services.run_jwt import (
     RUN_JWT_BRIDGE_ROUTES,
     mint_run_jwt,
@@ -90,6 +91,13 @@ def test_a_route_that_is_not_on_the_list_is_refused(path):
 _BACKEND = Path(__file__).resolve().parents[1]
 
 
+def _methods(call: ast.Call) -> tuple[str, ...]:
+    """POST, and GET for the few tools served by one (#22474)."""
+    first = call.args[0] if call.args else None
+    is_get_tool = isinstance(first, ast.Constant) and str(first.value).rsplit("/", 1)[-1] in GET_TOOLS
+    return ("post", "get") if is_get_tool else ("post",)
+
+
 def _mounted_post_routes() -> list[str]:
     """The POST paths of the routers ``_get_mcp_routers`` mounts, read from source (no app is built)."""
     core = ast.parse((_BACKEND / "initialization/router_registry/core_routers.py").read_text(encoding="utf-8"))
@@ -100,7 +108,7 @@ def _mounted_post_routes() -> list[str]:
         source = _BACKEND / modules[entry.elts[0].id].replace(".", "/")
         source = source / "router.py" if source.is_dir() else source.with_suffix(".py")
         for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "post" and node.args:
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in _methods(node) and node.args:
                 if isinstance(node.args[0], ast.Constant):
                     routes.append(f"/api{entry.elts[1].value}{node.args[0].value}")
     return routes
@@ -167,7 +175,7 @@ def _middleware_sharing_the_secret(real):
 
 @pytest.mark.asyncio
 async def test_a_user_bound_run_jwt_claiming_admin_is_refused_by_the_admin_gate(monkeypatch):
-    """check_admin_permission resolves humans only: a run JWT (admin role claim) is 401, even on a shared key."""
+    """Off the listed bridge routes check_admin_permission resolves humans only: a run JWT is 401 (#22474)."""
     monkeypatch.setenv("RUN_JWT_SECRET", SECRET)
     with patch("services.run_jwt._ttl", return_value=300):
         token = mint_run_jwt("r1", "t1", "agent-1", "tenant-1", ["task:read"], user_id="u1", user_role="admin")
