@@ -552,20 +552,19 @@ report_local_checkout() {
 }
 
 code_deployment() {
-    phase "Code Deployment"
-    report_local_checkout
+    phase "Code Deployment"; report_local_checkout
+    local tree_lock="${CODE_SOURCE%/*}/.${CODE_SOURCE##*/}.lock"
 
     if [[ -d "${CODE_SOURCE}/.git" ]]; then
         info "Updating existing repository..."
+        # #14570: a playbook of a running SLM holds this lock (services/code_tree_lock.py) while it reads the checkout.
+        exec 8>>"${tree_lock}" && flock --exclusive --wait 900 8 || fatal "A playbook run is still using ${CODE_SOURCE}. Try again when it has ended."
 
         # Remove stale git lock files left by prior crashed processes (exit 128 guard)
         local _lock _lf
         for _lock in index config HEAD; do
             _lf="${CODE_SOURCE}/.git/${_lock}.lock"
-            if [[ -f "${_lf}" ]]; then
-                warn "Removing stale git lock: ${_lf}"
-                rm -f "${_lf}"
-            fi
+            [[ ! -f "${_lf}" ]] || { warn "Removing stale git lock: ${_lf}"; rm -f "${_lf}"; }
         done
 
         run_ok "Fetching latest code" \
@@ -604,6 +603,7 @@ code_deployment() {
         fatal "Required service directories missing from code source: ${missing_dirs[*]}. Cannot proceed with deployment."
     fi
 
+    rm -f "${tree_lock%.lock}.sync.json"; exec 8>&-  # the code is current; the playbooks take the lock themselves
     success "All required service directories distributed successfully"
     success "Codebase ready at ${CODE_SOURCE}"
 }

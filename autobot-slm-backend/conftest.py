@@ -125,6 +125,7 @@ for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
 _REAL_SERVICE_MODULES = (
+    "code_tree_lock",  # #14570: ansible_utils and playbook_executor import it, so it loads first
     # #22211: code_sync's update paths run through it; a MagicMock here cannot be awaited.
     "pending_role_resume",
     "pending_role_provisioning",

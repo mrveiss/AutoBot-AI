@@ -10,6 +10,7 @@ Certificates are stored encrypted and served to Ansible for deployment.
 """
 
 import logging
+from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -31,6 +32,7 @@ from models.schemas import (
 )
 from services.ansible_utils import _extract_failure_summary
 from services.auth import get_current_user
+from services.code_tree_lock import TREE_BUSY_EXIT, TREE_BUSY_TEXT, reader_argv
 from services.database import get_db
 from services.tls_credentials import get_tls_credential_service
 
@@ -726,8 +728,7 @@ def _get_tls_ansible_paths() -> dict:
 
 
 async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, stdout_limit: int = 2000) -> dict:
-    """
-    Execute an ansible playbook asynchronously and return the result.
+    """Execute an ansible playbook asynchronously and return the result.
 
     Helper for enable_tls_on_services (Issue #665).
 
@@ -742,8 +743,9 @@ async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, 
     """
     import asyncio
 
+    argv = reader_argv(Path(cwd), cmd)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True
+        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, start_new_session=True
     )
     stdout, stderr = await communicate_or_kill(proc, timeout=timeout, process_group=True)
 
@@ -751,13 +753,12 @@ async def _run_ansible_playbook_async(cmd: List[str], cwd: str, timeout: float, 
         "success": proc.returncode == 0,
         "returncode": proc.returncode,
         "stdout": stdout.decode("utf-8", errors="replace")[-stdout_limit:],
-        "stderr": stderr.decode("utf-8", errors="replace")[-1000:],
+        "stderr": TREE_BUSY_TEXT if proc.returncode == TREE_BUSY_EXIT else stderr.decode("utf-8", "replace")[-1000:],
     }
 
 
 def _build_enable_tls_response(success: bool, returncode: int, services: List[str], results: dict) -> dict:
-    """
-    Build the final response dict for TLS enablement.
+    """Build the final response dict for TLS enablement.
 
     Helper for enable_tls_on_services (Issue #665).
 
@@ -792,8 +793,7 @@ def _build_enable_tls_response(success: bool, returncode: int, services: List[st
 async def _deploy_certificates_if_needed(
     ansible_path: str, paths: dict, services: List[str], deploy_certs_first: bool
 ) -> dict | None:
-    """
-    Deploy TLS certificates to target nodes if requested.
+    """Deploy TLS certificates to target nodes if requested.
 
     Helper for enable_tls_on_services (Issue #665).
 

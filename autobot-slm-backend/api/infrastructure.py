@@ -25,6 +25,7 @@ from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config
 from services.ansible_utils import _extract_failure_summary, ansible_config_env, ansible_run_failure
 from services.auth import get_current_user
+from services.code_tree_lock import TREE_BUSY_EXIT, CodeTreeBusy, playbook_vars, reader_argv, sync_failure_result
 from services.pending_role_provisioning import provision_before_raw_update
 from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
 from services.rollback_target import FLEET_UPDATE_PLAYBOOK
@@ -448,18 +449,12 @@ async def list_playbooks(
 
 
 @router.get("/playbooks/{playbook_id}", response_model=PlaybookInfo)
-async def get_playbook(
-    playbook_id: str,
-    _: Annotated[dict, Depends(get_current_user)],
-) -> PlaybookInfo:
+async def get_playbook(playbook_id: str, _: Annotated[dict, Depends(get_current_user)]) -> PlaybookInfo:
     """Get details of a specific playbook."""
     for playbook in AVAILABLE_PLAYBOOKS:
         if playbook.id == playbook_id:
             return playbook
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Playbook '{playbook_id}' not found",
-    )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Playbook '{playbook_id}' not found")
 
 
 @router.post("/execute", response_model=ExecutionResponse)
@@ -504,32 +499,20 @@ async def execute_playbook(
 
 
 @router.get("/executions/{execution_id}", response_model=ExecutionResponse)
-async def get_execution(
-    execution_id: str,
-    _: Annotated[dict, Depends(get_current_user)],
-) -> ExecutionResponse:
+async def get_execution(execution_id: str, _: Annotated[dict, Depends(get_current_user)]) -> ExecutionResponse:
     """Get the status and output of a playbook execution."""
     execution = _executions.get(execution_id)
     if not execution:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Execution not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     return ExecutionResponse(execution=execution)
 
 
 @router.post("/executions/{execution_id}/cancel")
-async def cancel_execution(
-    execution_id: str,
-    _: Annotated[dict, Depends(get_current_user)],
-) -> ExecutionResponse:
+async def cancel_execution(execution_id: str, _: Annotated[dict, Depends(get_current_user)]) -> ExecutionResponse:
     """Cancel a running playbook execution."""
     execution = _executions.get(execution_id)
     if not execution:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Execution not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
 
     if execution.status not in [PlaybookStatus.PENDING, PlaybookStatus.RUNNING]:
         raise HTTPException(
@@ -658,36 +641,19 @@ async def _run_playbook(
         # Caller-supplied variables take precedence over stored secrets (resolved above, before the inventory).
         merged_variables = {**deploy_secrets, **(variables or {})}
 
-        cmd = build_playbook_command(playbook_path, inventory_path, playbook, limit_hosts, merged_variables)
-
-        execution.output.append(f"[INFO] Running: {' '.join(cmd)}")
-
-        # cwd matters even with ANSIBLE_CONFIG named explicitly: `roles_path`
-        # in that file is the RELATIVE value `roles`, so it resolves against
-        # the process working directory. The canonical executor runs from the
-        # ansible dir for exactly this reason (#14351).
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env=_get_ansible_environment(),
-            cwd=str(_ansible_dir()),
-            limit=PIPE_LINE_LIMIT,  # 64 KiB default truncates `fatal:` (#17317)
+        returncode = await _run_on_code_tree(
+            execution, playbook, (playbook_path, inventory_path), limit_hosts, merged_variables
         )
 
-        await _stream_process_output(process, execution)
-
-        await process.wait()
-
         text = "\n".join(execution.output)
-        failure = ansible_run_failure(text, None, process.returncode)
+        failure = ansible_run_failure(text, None, returncode)
         if not failure:
             execution.status = PlaybookStatus.COMPLETED
             execution.output.append("[SUCCESS] Playbook completed successfully")
         else:
             execution.status = PlaybookStatus.FAILED
             execution.error = _extract_failure_summary(text) or f"Playbook failed: {failure[-300:]}"
-            execution.output.append(f"[FAILED] Exit code: {process.returncode}")
+            execution.output.append(f"[FAILED] Exit code: {returncode}")
 
     except Exception:
         execution.status = PlaybookStatus.FAILED
@@ -697,3 +663,36 @@ async def _run_playbook(
 
     finally:
         execution.completed_at = datetime.now(timezone.utc)
+
+
+async def _run_on_code_tree(
+    execution: PlaybookExecution, playbook: PlaybookInfo, paths: tuple[str, str], limit_hosts, variables: dict
+) -> int | None:
+    """Run the playbook at ``paths`` (playbook, inventory) on the checkout, synced and held for it (#14570)."""
+    from services.playbook_executor import get_playbook_executor
+
+    name, fleet_update = playbook.playbook_file, Path(playbook.playbook_file).name == FLEET_UPDATE_PLAYBOOK
+    try:
+        async with get_playbook_executor().code_tree(name) as use:
+            if refusal := sync_failure_result(name, fleet_update and use.locked, use.failure):
+                execution.output.append(refusal["output"])
+                return refusal["returncode"]
+            if notice := use.notice():
+                execution.output.append(str(notice))
+            variables = {**variables, **playbook_vars(use)}
+            cmd = build_playbook_command(*paths, playbook, limit_hosts, variables)
+            execution.output.append(f"[INFO] Running: {' '.join(cmd)}")
+            # cwd matters even with ANSIBLE_CONFIG: `roles_path` in that file is relative, so it resolves here (#14351).
+            process = await asyncio.create_subprocess_exec(
+                *reader_argv(_ansible_dir(), cmd),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                env=_get_ansible_environment(),
+                cwd=str(_ansible_dir()),
+                limit=PIPE_LINE_LIMIT,  # 64 KiB default truncates `fatal:` (#17317)
+            )
+            await _stream_process_output(process, execution)
+            return await process.wait()
+    except CodeTreeBusy as exc:
+        execution.output.append(f"[ERROR] {exc}")
+        return TREE_BUSY_EXIT

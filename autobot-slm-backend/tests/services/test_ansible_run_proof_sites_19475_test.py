@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from services.code_tree_lock import tree_for_run
+
 _BACKEND = Path(__file__).resolve().parents[2]
 _HOST = "192.0.2.10"
 _NO_HOSTS = "[WARNING]: No inventory was parsed, only implicit localhost is available\nskipping: no hosts matched\nPLAY RECAP ****\n"
@@ -162,6 +164,13 @@ def _infra_run(load, monkeypatch, tmp_path, output: str):
         types.SimpleNamespace(
             resolve_deploy_secrets=_async_value({}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
         ),
+    )
+
+    # Without this the real executor would sync the code checkout of the machine that runs the test (#14570).
+    held = tree_for_run(tmp_path, "p.yml", _async_value(None))
+    executor = SimpleNamespace(code_tree=lambda _name: held)
+    monkeypatch.setitem(
+        sys.modules, "services.playbook_executor", SimpleNamespace(get_playbook_executor=lambda: executor)
     )
 
     class _Proc:

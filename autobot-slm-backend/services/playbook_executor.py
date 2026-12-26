@@ -27,6 +27,15 @@ from autobot_shared.subprocess_reap import kill_and_reap
 from services.ansible_secrets import DeploySecretUnavailable, refusal_result, resolve_deploy_secrets
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import ansible_config_env, ansible_exit_code, with_limit_proof
+from services.code_tree_lock import (
+    CodeTreeBusy,
+    TreeUse,
+    playbook_vars,
+    reader_argv,
+    sync_failure_result,
+    tree_for_run,
+    with_code_used,
+)
 from services.git_failure import GIT_FAILURE_DETAIL_CHARS, failure_detail, is_transient, redacted
 from services.inventory_builder import (
     build_registry_inventory,
@@ -39,6 +48,7 @@ from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
 from services.process_group import KILL_GRACE_S
 from services.provision_progress import TaskProgressTracker
 from services.role_settings import merge_run_vars
+from services.rollback_target import FLEET_UPDATE_PLAYBOOK, ROLLBACK_PLAYBOOK, current_rollback_ref
 from services.sync_restart import reject_negated_tags
 from services.unit_names import validate_unit_extra_vars
 
@@ -592,8 +602,10 @@ class PlaybookExecutor:
         proc = await start_git("-C", str(code_source_dir), *args, start_new_session=True)
         try:
             _, stderr = await asyncio.wait_for(proc.communicate(), timeout=GIT_COMMAND_TIMEOUT_S)
-        except asyncio.TimeoutError:
-            await self._kill_process_group(proc)
+        except (asyncio.TimeoutError, asyncio.CancelledError) as stopped:
+            await self._kill_process_group(proc)  # before the checkout's lock is given back (#14570)
+            if isinstance(stopped, asyncio.CancelledError):
+                raise
             return f"git {args[0]} timed out after {GIT_COMMAND_TIMEOUT_S}s"
         if proc.returncode == 0:
             return None
@@ -637,14 +649,17 @@ class PlaybookExecutor:
             failure = await self._run_git(code_source_dir, "fetch", "--prune", "origin")
         return failure
 
-    async def _update_code_source(self) -> str | None:
+    async def _update_code_source(self, commit: str | None = None) -> str | None:
         """
         Pull latest code into code_source before running a playbook (#2896).
 
         Derives code_source root from self.ansible_dir (two levels up).
         Skips silently when the path does not exist or has no .git dir — safe
         in local dev environments (treated as success: there is nothing to
-        sync, not a failure to sync it).
+        sync, not a failure to sync it). Runs under the checkout's exclusive lock (``code_tree``, #14570).
+
+        Args:
+            commit: Check out this commit (a rollback, #20214) instead of the head of the branch.
 
         Returns:
             None if code_source is confirmed at `origin/<branch>` (or there
@@ -667,22 +682,31 @@ class PlaybookExecutor:
             if checkout_failure:
                 logger.warning("_update_code_source: %s; continuing", checkout_failure)
 
+            # -B, not a reset: after a rollback HEAD is detached, and the playbook archives the branch itself.
+            target = ("--detach", commit) if commit else ("-B", branch, f"origin/{branch}")
             failure = await self._fetch_code_source(code_source_dir) or await self._run_git(
-                code_source_dir, "reset", "--hard", f"origin/{branch}"
+                code_source_dir, "checkout", "--force", *target
             )
             if failure:
                 logger.warning("_update_code_source: %s; continuing", failure)
                 return failure
 
-            # Best-effort only: a failure here means the commit hash was not
-            # LOGGED, not that the reset above did not happen -- does not
-            # affect the result.
+            # Best-effort: a failure here means only that the commit was not LOGGED; the result stays.
             await self._log_updated_head_commit(code_source_dir, branch)
             return checkout_failure
         except Exception as exc:
             failure = f"unexpected error: {redacted(str(exc))[:GIT_FAILURE_DETAIL_CHARS]}"
             logger.warning("_update_code_source: %s; continuing", failure)
             return failure
+
+    def code_tree(self, playbook_name: str, must_sync: bool = False, timed: bool = False):
+        """The checkout, synced (to its commit, for a rollback) and held for a run; see ``tree_for_run`` (#14570)."""
+        self._refresh_ansible_dir()  # #17150: the infrastructure page comes here without execute_playbook
+        name = Path(playbook_name).name
+        commit = current_rollback_ref() if name == ROLLBACK_PLAYBOOK else None
+        sync = (lambda: self._update_code_source(commit)) if commit else self._update_code_source
+        must = must_sync or commit is not None
+        return tree_for_run(self.ansible_dir, name, sync, must_sync=must, commit=commit, timed=timed)
 
     def _build_ansible_env(self) -> Dict[str, str]:
         """Build the ansible-playbook subprocess environment (#1088); helper for execute_playbook."""
@@ -1106,44 +1130,7 @@ class PlaybookExecutor:
         """
         link_group_vars(inventory_path, self.ansible_dir)
 
-    @staticmethod
-    def _code_source_sync_failure_result(
-        playbook_name: str, detach: bool, sync_failure: str | None
-    ) -> Dict[str, any] | None:
-        """A failed code_source sync's consequence for THIS run. Helper for execute_playbook.
-
-        Returns a ready-to-return failure dict for the DETACHED (self-update)
-        path -- refusing to deploy a possibly-stale revision fleet-wide is a
-        real abort, not a warning (#14524 round 3: the self-update path
-        exists to deploy the LATEST revision; running it anyway on a sync
-        failure would be a SILENT STALE DEPLOY, reporting `success: True`
-        while every node gets whatever code_source already held, invisible
-        until symptoms show up elsewhere). Returns None otherwise -- the
-        ordinary per-role/per-node path (`detach=False`) keeps its original
-        best-effort "never blocks provisioning" behaviour, only logged.
-        """
-        if sync_failure is None:
-            return None
-        if detach:
-            logger.error(
-                "execute_playbook: code_source sync failed before a DETACHED (self-update) "
-                "run of %s -- refusing to deploy a possibly-stale revision fleet-wide (#14524): %s",
-                playbook_name,
-                sync_failure,
-            )
-            return {
-                "success": False,
-                "output": f"code_source sync failed before self-update of {playbook_name}: {sync_failure}",
-                "returncode": -1,
-                "timed_out": False,
-            }
-        logger.warning(
-            "execute_playbook: code_source sync failed for %s -- continuing with "
-            "whatever code_source currently holds (#14524): %s",
-            playbook_name,
-            sync_failure,
-        )
-        return None
+    _code_source_sync_failure_result = staticmethod(sync_failure_result)
 
     async def _select_inventory(self, inventory_path: Path | None, stage_dir: str | None) -> tuple[Path, Path | None]:
         """Pick the inventory for a run: ``(effective, dynamic)`` where ``dynamic`` is the temp file to remove.
@@ -1217,18 +1204,30 @@ class PlaybookExecutor:
         validate_unit_extra_vars(extra_vars)  # #19005: ValueError before anything is spawned
         # #17150: re-detect before syncing, as _update_code_source derives its sync target from self.ansible_dir.
         self._refresh_ansible_dir()
-        refusal = refusal_without_code_source(self, FALLBACK_ANSIBLE_DIR, playbook_name) or (
-            self._code_source_sync_failure_result(playbook_name, detach, await self._update_code_source())
-        )
-        if refusal is not None:
+        if (refusal := refusal_without_code_source(self, FALLBACK_ANSIBLE_DIR, playbook_name)) is not None:
             return refusal
+        run = (limit, tags, extra_vars, check_mode, progress_callback, inventory_path, detach, timeout_s, must_run)
+        try:
+            async with self.code_tree(playbook_name, must_sync=detach, timed=timeout_s is not None) as use:
+                # The fleet update deploys what it finds, so it needs a synced checkout attached or not.
+                strict = detach or (use.locked and Path(playbook_name).name == FLEET_UPDATE_PLAYBOOK)
+                if refusal := self._code_source_sync_failure_result(playbook_name, strict, use.failure):
+                    return refusal
+                return with_code_used(await self._run_on_tree(use, playbook_name, *run, skip_tags), use)
+        except CodeTreeBusy as exc:
+            logger.error("%s was not started: %s (#14570)", playbook_name, exc)
+            return exc.result(playbook_name)
 
+    async def _run_on_tree(self, use: TreeUse, playbook_name: str, *run) -> Dict[str, any]:
+        """Run the playbook on the checkout that *use* describes; *run* is execute_playbook's further arguments."""
+        limit, tags, extra_vars, check_mode, progress_callback, inventory_path, detach, timeout_s, must_run, skip = run
         playbook_path = self.ansible_dir / playbook_name
         if not playbook_path.exists():
             raise FileNotFoundError(f"Playbook not found: {playbook_path}")
         try:
             secrets = await resolve_deploy_secrets(self.ansible_dir, playbook_name)
             merged, unsafe = await merge_run_vars(secrets, extra_vars, self.ansible_dir, playbook_name)  # #23461
+            merged.update(playbook_vars(use))
         except DeploySecretUnavailable as exc:  # #22630: a refused read fails only a consumer, before any staging
             return refusal_result(exc)
         # #12803: a detached payload cannot see this PrivateTmp /tmp: stage where both share (None => default).
@@ -1236,9 +1235,10 @@ class PlaybookExecutor:
         effective_inventory, dynamic_inv_path = await self._select_inventory(inventory_path, stage_dir)
         extra_vars_file = self._stage_extra_vars(merged, stage_dir, unsafe)
         cmd = self._build_ansible_command(
-            playbook_path, limit, tags, extra_vars_file, check_mode, effective_inventory, skip_tags
+            playbook_path, limit, tags, extra_vars_file, check_mode, effective_inventory, skip
         )
         logger.info(f"Executing Ansible playbook: {' '.join(cmd[:5])}...")
+        cmd = reader_argv(self.ansible_dir, cmd) if use.locked else cmd
 
         try:
             env = self._build_ansible_env()

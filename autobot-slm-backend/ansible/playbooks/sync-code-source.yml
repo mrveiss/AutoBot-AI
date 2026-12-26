@@ -32,6 +32,21 @@
     _code_source_dest: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"
     _code_source_owner: "{{ code_source_owner | default('root') }}"
     _code_source_group: "{{ code_source_group | default('root') }}"
+    # #14570: the lock of services/code_tree_lock.py, beside the checkout, so no run uses it meanwhile.
+    _code_source_lock: "{{ _code_source_dest | dirname }}/.{{ _code_source_dest | basename }}.lock"
+    _code_source_rsync_opts:
+      - "--chmod=o-w"  # #19503
+      - "--exclude=.git"
+      - "--exclude=*.pyc"
+      - "--exclude=__pycache__"
+      - "--exclude=node_modules"
+      - "--exclude=dist"
+      - "--exclude=.worktrees"
+      - "--delete"
+    # rsync ignores `rsync_path`, and with it the lock, when both sides are this machine.
+    _code_source_is_here: >-
+      {{ ansible_connection | default('') == 'local'
+         or ansible_host | default(inventory_hostname) in ['localhost', '127.0.0.1', '::1'] }}
 
   tasks:
     - name: "code_source sync | Skip when controller_repo_root not set"
@@ -47,16 +62,18 @@
       ansible.posix.synchronize:
         src: "{{ controller_repo_root }}/"
         dest: "{{ _code_source_dest }}/"
-        rsync_opts:
-          - "--chmod=o-w"  # #19503
-          - "--exclude=.git"
-          - "--exclude=*.pyc"
-          - "--exclude=__pycache__"
-          - "--exclude=node_modules"
-          - "--exclude=dist"
-          - "--exclude=.worktrees"
-          - "--delete"
-      when: controller_repo_root is defined
+        rsync_path: "sudo flock --exclusive --wait 900 {{ _code_source_lock }} rsync"
+        rsync_opts: "{{ _code_source_rsync_opts }}"
+      when: controller_repo_root is defined and not _code_source_is_here
+      tags: ['code-source', 'sync']
+
+    - name: "code_source sync | Copy {{ controller_repo_root }} → {{ _code_source_dest }} on this machine"
+      ansible.builtin.command:
+        argv: >-
+          {{ ['flock', '--exclusive', '--wait', '900', _code_source_lock, 'rsync', '--archive']
+             + _code_source_rsync_opts + [controller_repo_root ~ '/', _code_source_dest ~ '/'] }}
+      changed_when: true
+      when: controller_repo_root is defined and _code_source_is_here
       tags: ['code-source', 'sync']
 
     - name: "code_source sync | Fix ownership on {{ _code_source_dest }}"
