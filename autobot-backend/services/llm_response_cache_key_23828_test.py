@@ -33,6 +33,9 @@ class _Provider:
         self.rate_limited: set = set()
         self.fallback_used = False
 
+    def answers_with(self, request: LLMRequest) -> tuple:
+        return (request.model_name or "default", "")
+
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
         self.calls += 1
         if request.model_name in self.rate_limited:

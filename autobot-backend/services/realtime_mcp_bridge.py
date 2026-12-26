@@ -239,7 +239,7 @@ class RealtimeMCPBridge:
         server_uris: list[str] | None = None,
     ) -> None:
         self._is_admin = is_admin
-        self._bundle = getattr(config, "voice_toolset_bundle", "voice_safe")
+        self._bundle = config.voice_toolset_bundle
         disabled_raw = getattr(config, "voice_disabled_tools", "")
         self._disabled = [t.strip() for t in disabled_raw.split(",") if t.strip()]
 
