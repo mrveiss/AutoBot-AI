@@ -1329,7 +1329,13 @@
       "type": "Type",
       "unresolved": "Unresolved",
       "resolvedByAt": "By {by} at {at}",
-      "paginationAria": "Error list pages"
+      "paginationAria": "Error list pages",
+      "status": "Status",
+      "severity": "Severity",
+      "time": "Time",
+      "loadFailed": "The errors could not be loaded",
+      "refreshFailed": "The errors could not be loaded again, so what you see may be out of date",
+      "loading": "Loading..."
     },
     "fleetMetricsCard": {
       "acrossValue0Nodes": "Across {value0} nodes",
@@ -2172,7 +2178,10 @@
         "6h": "6h",
         "24h": "24h",
         "7d": "7d"
-      }
+      },
+      "tableAria": "Traces",
+      "loadingTraces": "Loading traces...",
+      "showSpansOf": "Spans of {name}, {time}"
     }
   },
   "performanceView": {
@@ -2618,7 +2627,10 @@
     "disableCertificateFor": "Disable certificate for {hostname}",
     "enableCertificateFor": "Enable certificate for {hostname}",
     "disablePolicy": "Disable policy: {name}",
-    "enablePolicy": "Enable policy: {name}"
+    "enablePolicy": "Enable policy: {name}",
+    "expired": "Expired",
+    "daysShort": "{days}d",
+    "fleetCertsLoadFailed": "Could not load the certificates of the fleet"
   },
   "secretsHomeLink": {
     "checking": "Checking...",
