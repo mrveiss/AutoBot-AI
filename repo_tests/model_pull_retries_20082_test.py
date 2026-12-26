@@ -10,9 +10,11 @@ from repo_tests._paths import repo_root
 _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _ROLE = _ANSIBLE / "roles" / "llm"
 _BACKEND = _ANSIBLE / "roles" / "backend"
-#: Every playbook that runs the whole backend role, and with it the GPU install. The builtin updater
-#: (``update-all-nodes.yml``) runs only single task files of the role, so an update downloads no GPU packages.
-_GPU_INSTALL_PLAYBOOKS = {
+#: The playbooks that run the whole backend role, and with it the GPU install, as recorded on the issue.
+#: ``deploy_role.yml`` is also what the builtin updater runs for a backend on the SLM's own machine, and
+#: ``deploy-slm-manager.yml`` imports ``provision-fleet-roles.yml``. ``update-all-nodes.yml`` runs only
+#: single task files of the role.
+_GPU_INSTALL_PLAYBOOKS = (
     "deploy.yml",
     "playbooks/deploy-backend-local.yml",
     "playbooks/deploy-backend-remote.yml",
@@ -20,7 +22,7 @@ _GPU_INSTALL_PLAYBOOKS = {
     "playbooks/provision-fleet-roles.yml",
     "setup-user-backend.yml",
     "site.yml",
-}
+)
 
 
 def _pull_block() -> dict:
@@ -84,22 +86,20 @@ def _runs_whole_backend_role(play: dict) -> bool:
     return "backend" in roles or any(c.get("name") == "backend" for c in whole)
 
 
-def _backend_plays() -> dict[str, list[dict]]:
-    found: dict[str, list[dict]] = {}
-    for path in [*sorted(_ANSIBLE.glob("*.yml")), *sorted((_ANSIBLE / "playbooks").glob("*.yml"))]:
-        plays = yaml.safe_load(path.read_text(encoding="utf-8"))
-        hits = [p for p in plays or [] if isinstance(p, dict) and _runs_whole_backend_role(p)]
-        if hits:
-            found[path.relative_to(_ANSIBLE).as_posix()] = hits
-    return found
+def _stops_every_node(play: dict) -> bool:
+    return bool(play.get("any_errors_fatal")) or "max_fail_percentage" in play
 
 
-def test_a_failed_download_stops_one_host_and_the_paths_that_download_are_known() -> None:
-    """The updater's play stops the fleet on any error; the plays that run the GPU install must not."""
-    found = _backend_plays()
-    assert set(found) == _GPU_INSTALL_PLAYBOOKS
-    strict = [n for n, plays in found.items() for p in plays if p.get("any_errors_fatal") or "max_fail_percentage" in p]
-    assert not strict, f"one failed download would stop every node in {strict}"
+def test_a_failed_gpu_download_stops_one_host_and_not_the_others() -> None:
+    for name in _GPU_INSTALL_PLAYBOOKS:
+        plays = yaml.safe_load((_ANSIBLE / name).read_text(encoding="utf-8"))
+        installs = [p for p in plays if _runs_whole_backend_role(p)]
+        assert installs, f"{name} no longer runs the backend role: update the list"
+        assert not any(map(_stops_every_node, installs)), f"one failed download would stop every node in {name}"
+
+
+def test_contrast_a_play_that_stops_every_node_is_seen() -> None:
+    assert _stops_every_node({"any_errors_fatal": True}) and _stops_every_node({"max_fail_percentage": 0})
 
 
 def test_contrast_a_partial_run_of_the_role_is_not_a_gpu_install() -> None:

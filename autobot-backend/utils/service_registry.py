@@ -81,7 +81,6 @@ class ServiceRegistry:
     1. Local development (localhost)
     2. Docker Compose (container names)
     3. Distributed deployment (external hosts)
-    4. Cloud deployment (managed services)
     """
 
     # Issue #380: Cache service configs to avoid repeated dict creation/config lookups
