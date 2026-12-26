@@ -145,6 +145,7 @@ fi
 # Check ports
 log_info "Checking required ports..."
 
+# 3001 is the logging stack's own Grafana (config/logging/loki/docker-compose-loki.yml); the monitoring one is on 3000.
 required_ports=(3100 3001 514)
 for port in "${required_ports[@]}"; do
     if netstat -tuln 2>/dev/null | grep -q ":$port "; then
@@ -194,7 +195,7 @@ fi
 
 echo -e "${CYAN}Web Interfaces (after deployment):${NC}"
 echo "  Loki API:        http://${AUTOBOT_BACKEND_HOST}:3100"
-echo "  Grafana Logs:    http://${AUTOBOT_BACKEND_HOST}:3001 (admin/autobot123)"
+echo "  Grafana Logs:    http://${AUTOBOT_BACKEND_HOST}:3001 (user admin, password GRAFANA_ADMIN_PASSWORD from docker/.env.secrets)"
 echo ""
 
 echo -e "${GREEN}✅ System is ready for enhanced centralized logging deployment!${NC}"

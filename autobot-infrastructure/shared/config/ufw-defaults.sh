@@ -149,8 +149,8 @@ apply_rules() {
     ufw allow 9090/tcp comment 'Prometheus'
 
     # Monitoring - Grafana
-    log_info "  → Allowing Grafana (port 3001)"
-    ufw allow 3001/tcp comment 'Grafana'
+    log_info "  → Allowing Grafana (port ${AUTOBOT_GRAFANA_PORT})"
+    ufw allow "${AUTOBOT_GRAFANA_PORT}/tcp" comment 'Grafana'
 
     # Monitoring - Node Exporter
     log_info "  → Allowing Node Exporter (port 9100)"

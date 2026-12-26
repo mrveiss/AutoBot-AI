@@ -640,7 +640,6 @@
 1|ssot|autobot-infrastructure/shared/config/deployment.yml|:9090
 1|other|autobot-infrastructure/shared/config/deployment/distributed.yml|30
 2|other|autobot-infrastructure/shared/config/deployment/distributed.yml|60
-1|other|autobot-infrastructure/shared/config/deployment/distributed.yml|http://monitoring.autobot.prod:3001
 1|other|autobot-infrastructure/shared/config/deployment/distributed.yml|http://monitoring.autobot.prod:9090
 1|other|autobot-infrastructure/shared/config/distributed.yaml|30
 1|other|autobot-infrastructure/shared/config/logging/loki/grafana-datasources.yml|http://loki:3100

@@ -146,7 +146,6 @@ monitoring:
 
   # Integration settings
   prometheus_url: "http://localhost:9090"
-  grafana_url: "http://localhost:3001"
   alert_webhook_url: ""         # Slack/Teams webhook for alerts
 
 # Database migration settings
