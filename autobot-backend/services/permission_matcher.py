@@ -56,7 +56,7 @@ from typing import Dict, List, Tuple
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
-from security.command_forms import ParsedLine, parse_line
+from security.command_forms import ParsedLine, parse_shell_line
 from security.command_segments import command_segments
 from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
 from security.rule_patterns import pattern_names_a_command, removes_paths, unreadable_target
@@ -119,7 +119,7 @@ class _Line:
     def read(cls, tool: str, command: str) -> "_Line":
         texts = [command, *command_segments(command)]
         forms = list(dict.fromkeys([*texts, *(" ".join(text.split()) for text in texts)]))
-        parsed = parse_line(command) if tool.lower() == "bash" else ParsedLine()
+        parsed = parse_shell_line(command) if tool.lower() == "bash" else ParsedLine()
         if unreadable_target(parsed):
             parsed.readable = False
         return cls(forms, parsed)

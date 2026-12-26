@@ -54,7 +54,7 @@ class ParsedLine:
     nul: bool = False  # the line holds a NUL byte: it asks, and no path is looked up with it
 
 
-def parse_line(line: str, depth: int = 0, parsed: ParsedLine | None = None) -> ParsedLine:
+def parse_shell_line(line: str, depth: int = 0, parsed: ParsedLine | None = None) -> ParsedLine:
     """The commands *line* runs, including substitutions, ``sh -c``, ``eval`` and ``find -exec``."""
     parsed = ParsedLine() if parsed is None else parsed
     if "\0" in line:
@@ -65,7 +65,7 @@ def parse_line(line: str, depth: int = 0, parsed: ParsedLine | None = None) -> P
         return parsed
     line, inner = split
     for text in inner:
-        parse_line(text, depth + 1, parsed)
+        parse_shell_line(text, depth + 1, parsed)
     for segment, _operator in split_command_line(line):
         if segment == UNTERMINATED_HEREDOC:
             parsed.readable = False
@@ -164,14 +164,14 @@ def _read_nested(found: ParsedCommand, words: List[str], depth: int, parsed: Par
         if parts and parts[0] is None:
             parsed.readable = False
         elif parts:
-            parse_line(parts[0], depth + 1, parsed)
+            parse_shell_line(parts[0], depth + 1, parsed)
     elif found.name == "find" and depth <= _MAX_NESTING:
         for operand in find_exec_operands(words):
             _read_command(operand, (), depth + 1, parsed)
     else:
         text = _command_string(found, parsed)
         if text:
-            parse_line(text, depth + 1, parsed)
+            parse_shell_line(text, depth + 1, parsed)
 
 
 def _command_string(found: ParsedCommand, parsed: ParsedLine) -> str:
