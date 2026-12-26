@@ -78,6 +78,14 @@ class LogFloodSuppressionFilter(logging.Filter):
         if isinstance(record.msg, str):
             record.msg = f"{record.msg} [log-flood guard: {suppressed} identical records suppressed]"
 
+    def reset(self) -> None:
+        """Forget every count, as in a process that has logged nothing yet; the suppressed totals go with them.
+
+        For the test suite (#23907): the root ``conftest.py`` calls it before every test.
+        """
+        with self._lock:
+            self._state.clear()
+
     def filter(self, record: logging.LogRecord) -> bool:
         if record.levelno >= logging.CRITICAL or record.levelno < logging.WARNING:
             return True

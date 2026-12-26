@@ -104,21 +104,21 @@ check_prerequisites() {
     print_status "INFO" "Checking AutoBot services..."
 
     # Check backend
-    if curl -s http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}/api/health >/dev/null 2>&1; then
+    if curl -s http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health >/dev/null 2>&1; then
         print_status "SUCCESS" "Backend API accessible"
     else
         print_status "WARNING" "Backend API not accessible - some tests may fail"
     fi
 
     # Check Redis
-    if redis-cli -h ${AUTOBOT_REDIS_HOST} -p ${AUTOBOT_REDIS_PORT:-6379} ping >/dev/null 2>&1; then
+    if redis-cli -h ${AUTOBOT_REDIS_HOST} -p ${AUTOBOT_REDIS_PORT} ping >/dev/null 2>&1; then
         print_status "SUCCESS" "Redis accessible"
     else
         print_status "WARNING" "Redis not accessible - database tests may fail"
     fi
 
     # Check VNC
-    if curl -s http://localhost:6080/vnc.html >/dev/null 2>&1; then
+    if curl -s http://localhost:${AUTOBOT_VNC_PORT}/vnc.html >/dev/null 2>&1; then
         print_status "SUCCESS" "VNC desktop accessible"
     else
         print_status "WARNING" "VNC desktop not accessible - desktop tests may fail"

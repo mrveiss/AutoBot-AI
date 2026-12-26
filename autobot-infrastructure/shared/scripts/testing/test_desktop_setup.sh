@@ -3,6 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Quick test script for desktop access setup
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    exit 1
+}
+
 echo "🧪 Testing desktop access setup requirements..."
 
 echo -n "VNC Server: "
@@ -60,8 +67,8 @@ echo "🚀 Ready to test! Try running:"
 echo "   ./run_agent_unified.sh --dev --desktop"
 echo
 echo "This will:"
-echo "   1. Start AutoBot frontend on http://localhost:5173"
+echo "   1. Start AutoBot frontend on http://localhost:${AUTOBOT_FRONTEND_PORT}"
 echo "   2. Start VNC server with XFCE4 desktop"
-echo "   3. Start noVNC web client on http://localhost:6080"
+echo "   3. Start noVNC web client on http://localhost:${AUTOBOT_VNC_PORT}"
 echo "   4. Auto-open both in browser tabs"
 echo "   5. Use password 'autobot' for VNC connection"
