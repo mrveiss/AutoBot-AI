@@ -178,3 +178,47 @@ def test_a_fact_records_the_self_model_command_entity_it_describes():
     metadata = kb.store_fact.await_args.kwargs["metadata"]
     assert metadata["self_model_node_id"] == "node-redis"
     assert metadata["self_model_entity_key"] == entity_key("command", "ls", entity_key("node", "node-redis"))
+
+
+def test_the_scan_endpoint_uses_this_path():
+    """/scan_man_pages lists, limits and indexes through the ingestion path; it keeps no writer of its own."""
+    from api import knowledge_population as pop
+
+    commands = [("cp", "1"), ("ls", "1"), ("mv", "1")]
+    with (
+        patch.object(pop, "get_all_available_commands", AsyncMock(return_value=commands)) as listing,
+        patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(2, 0))) as batches,
+    ):
+        result = asyncio.run(pop._scan_and_store_man_pages(object(), 2, ["1"], _ctx("host-a")))
+    listing.assert_awaited_once_with(["1"])
+    assert batches.await_args.args[1] == [("cp", "1"), ("ls", "1")]
+    assert (result["items_added"], result["total_scanned"], result["machine_id"]) == (2, 2, "host-a")
+    assert not hasattr(pop, "_store_single_man_page")
+
+
+def test_the_changes_endpoint_uses_this_path():
+    from api import knowledge_population as pop
+
+    scan = {"changes": {"added": [{"command": "ls"}], "updated": [{"command": "cp"}], "removed": [{"command": "rm"}]}}
+    with (
+        patch("services.fast_document_scanner.FastDocumentScanner.scan_for_changes", return_value=scan),
+        patch("autobot_shared.redis_client.get_redis_client", MagicMock()),
+        patch("utils.system_context.get_system_context", return_value=_ctx("host-a")),
+        patch.object(pop, "get_or_create_knowledge_base", AsyncMock(return_value=object())),
+        patch.object(pop, "index_commands_in_batches", AsyncMock(return_value=ingest.BatchOutcome(1, 0))) as batches,
+    ):
+        result = asyncio.run(pop.scan_man_pages_changes(request={}, req=MagicMock(), background_tasks=MagicMock()))
+    assert batches.await_args.args[1] == [("ls", None), ("cp", None)]
+    assert (result["items_stored"], result["parsed_count"], result["machine_id"]) == (1, 2, "host-a")
+
+
+def test_a_page_the_knowledge_base_already_holds_is_not_a_storage_failure():
+    kb = MagicMock()
+    kb.store_fact = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
+    with (
+        patch.object(ingest, "_get_man_content", AsyncMock(return_value="NAME ls")),
+        patch.object(ingest, "_get_man_page_description", AsyncMock(return_value="list")),
+        patch.object(ingest, "host_node_id", AsyncMock(return_value=None)),
+    ):
+        outcome = asyncio.run(ingest.index_commands_in_batches(kb, [("ls", "1")], _ctx("host-a")))
+    assert outcome == ingest.BatchOutcome(0, 0)

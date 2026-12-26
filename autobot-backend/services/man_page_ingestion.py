@@ -13,7 +13,8 @@ describes (``services/man_page_self_model.py``), so the model's view of that com
 stale) can mark the fact stale (#22299).
 
 Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh), and the
-``/populate_man_pages`` endpoint, which passes its curated command list.
+``/populate_man_pages`` (curated list), ``/scan_man_pages`` (:func:`get_all_available_commands`) and
+``/scan_man_pages_changes`` (:func:`changed_commands`) endpoints.
 """
 
 import asyncio
@@ -30,6 +31,10 @@ logger = get_logger(__name__)
 
 #: Commands indexed per progress report; man page extraction is subprocess-bound, not memory-bound.
 MAN_PAGE_BATCH_SIZE = 50
+
+#: Sections a full index takes by default: user commands, config files, admin commands.
+INDEXED_SECTIONS = ("1", "5", "8")
+_SECTION_NAMES = {"1": "User Commands", "5": "Configuration Files", "8": "System Administration"}
 
 #: Seconds each ``man`` subprocess may run: the full listing, one description, one page.
 MAN_LIST_TIMEOUT_SECONDS = 30
@@ -80,8 +85,15 @@ async def resolve_man_section(command: str) -> Optional[str]:
     return directory[3:] or None if directory.startswith("man") else None
 
 
-async def get_all_available_commands():
-    """Get ALL commands with man pages on this system"""
+def changed_commands(scan_result: dict) -> list:
+    """``(command, None)`` for every added or updated page of a ``scan_for_changes`` result."""
+    changes = scan_result.get("changes", {})
+    entries = [*changes.get("added", []), *changes.get("updated", [])]
+    return [(entry["command"], None) for entry in entries if entry.get("command")]
+
+
+async def get_all_available_commands(sections=INDEXED_SECTIONS):
+    """Every ``(command, section)`` with a man page on this system; ``sections=None`` means all sections."""
     logger.info("Scanning for all available commands with man pages...")
 
     try:
@@ -121,8 +133,7 @@ async def get_all_available_commands():
             command_name = parts[0].strip()
             section_part = parts[1].split(")")[0]
 
-            # Only index sections 1, 5, 8 (user commands, config files, admin commands)
-            if section_part in ["1", "5", "8"]:
+            if sections is None or section_part in sections:
                 commands.append((command_name, section_part))
 
         # Remove duplicates
@@ -268,9 +279,7 @@ def _format_man_content(command: str, section: str, description: str, man_conten
     Returns:
         Formatted content string
     """
-    section_name = (
-        "User Commands" if section == "1" else "Configuration Files" if section == "5" else "System Administration"
-    )
+    section_name = _SECTION_NAMES.get(section, "Other")
 
     return f"""# {command}({section}) - {description}
 
@@ -289,7 +298,7 @@ def _format_man_content(command: str, section: str, description: str, man_conten
 async def _store_page(
     kb_v2, command: str, section: str, system_ctx: dict, node_id: Optional[str] = None
 ) -> Optional[bool]:
-    """Store one page. None: no manual to store; True: stored; False: storage failed."""
+    """Store one page. None: nothing to store (no manual, or already held); True: stored; False: storage failed."""
     man_content = await _get_man_content(command, section)
     if not man_content:
         return None
@@ -302,6 +311,8 @@ async def _store_page(
     except Exception as e:
         logger.warning("Storage failed for %s(%s): %s", command, section, e)
         return False
+    if result.get("status") == "duplicate":
+        return None
     return result.get("status") == "success"
 
 
