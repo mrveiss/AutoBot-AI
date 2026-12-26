@@ -13,6 +13,19 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
+        name="TRANSCRIBER_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the backend opens the transcriber store at startup. Off: the store is not opened, moved or "
+            "proposed for relocation. Read in one place, transcriber/store_startup.py."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_DB_PATH",
         type=str,
         default="",
@@ -282,8 +295,8 @@ register_env_var(
         type=str,
         default="",
         description=(
-            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
-            "live-speech model. Live speech is not affected (#23664)."
+            "Speech model for recorded files (transcriber runs, knowledge audio, long uploads), one of "
+            "ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the live-speech model. Live speech is not affected (#23664)."
         ),
         component="voice",
     )
@@ -393,5 +406,19 @@ register_env_var(
         description="Longest a request waits to learn whether a recording has a picture (#23668).",
         component="transcriber",
         range=(0.1, 120.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_KB_CLAIM_SECONDS",
+        type=float,
+        default=300.0,
+        description=(
+            "Seconds after which a claim to add a recording to the knowledge base counts as left by a dead "
+            "process and may be taken over. A running add refreshes its claim every third of this (#23731)."
+        ),
+        component="voice",
+        range=(30.0, 86400.0),
     )
 )

@@ -144,6 +144,9 @@ def _resolve_defaults(raw: dict) -> dict:
     """
     jinja2 = pytest.importorskip("jinja2")
     env = jinja2.Environment()  # nosec B701  # compiling repo-owned defaults, never user input
+    # A default naming an inventory variable renders to that variable's own text, which may read the environment
+    # through ansible's `lookup` (`redis_port`, #23838). Plain jinja2 has none: answer as if it were unset.
+    env.globals["lookup"] = lambda _plugin, _name: ""
     globals_ = _global_context()
     context = {k: v for k, v in raw.items() if isinstance(v, (str, int, float, bool))}
     for _ in range(6):

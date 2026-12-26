@@ -33,6 +33,7 @@ import { isChunkLoadError } from '@/utils/chunkLoadError'
 import { createLogger } from '@/utils/debugUtils'
 import { setDocumentTitle } from '@/utils/documentTitle'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { transcriberRoute } from './transcriberRoutes'
 import { getBackendUrl } from '@/config/ssot-config'
 import { llcCompanyParamGuard } from './llcGuards'
 import { approvalsRoutes, llcCompanyChildren } from './llcRoutes'
@@ -160,38 +161,7 @@ export const routes: RouteRecordRaw[] = [
         name: 'knowledge-default',
         redirect: '/knowledge/browser'
       },
-      {
-        // TASK 1b (#9044): Transcriber migrated under Knowledge sidebar.
-        // Legacy /transcriber/* redirects here (see below). Child route names
-        // are preserved so name-based navigation keeps working.
-        path: 'transcriber',
-        name: 'knowledge-transcriber',
-        component: () => import('@/views/transcriber/TranscriberLayout.vue'),
-        meta: {
-          title: 'Transcriber',
-          parent: 'knowledge'
-        },
-        children: [
-          {
-            path: '',
-            name: 'transcriber-projects',
-            component: () => import('@/views/transcriber/ProjectsView.vue'),
-            meta: { title: 'Projects', parent: 'knowledge' }
-          },
-          {
-            path: 'projects/:projectId',
-            name: 'transcriber-project-detail',
-            component: () => import('@/views/transcriber/ProjectDetailView.vue'),
-            meta: { title: 'Project', parent: 'knowledge' }
-          },
-          {
-            path: 'projects/:projectId/recordings/:recordingId',
-            name: 'transcriber-transcript',
-            component: () => import('@/views/transcriber/TranscriptView.vue'),
-            meta: { title: 'Transcript', parent: 'knowledge' }
-          }
-        ]
-      },
+      transcriberRoute,
       {
         path: 'browser',
         name: 'knowledge-browser',

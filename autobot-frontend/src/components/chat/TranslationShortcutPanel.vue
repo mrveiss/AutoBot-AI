@@ -37,7 +37,7 @@
       </div>
 
       <!-- Text Input -->
-      <div class="text-row">
+      <div>
         <label for="translate-text" class="sr-only">
           {{ $t('chat.translate.textToTranslate') }}
         </label>

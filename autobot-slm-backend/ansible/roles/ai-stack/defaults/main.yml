@@ -76,7 +76,7 @@ ai_postgres_password_required: "{{ ai_stack_assigned }}"
 
 # Redis connection (resolved from inventory)
 ai_redis_host: "{{ redis_host | default(ansible_host) }}"
-ai_redis_port: "{{ redis_port | default(6379) }}"
+ai_redis_port: "{{ redis_port }}"
 ai_redis_password: "{{ vault_redis_password | default('') }}"
 # #16627: ACL user sent with ai_redis_password; adopted as `default` together with
 # the SLM-generated password (tasks/main.yml)
