@@ -50,6 +50,7 @@ from repo_tests.router_auth_enumerator import (
     auth_vocabulary,
 )
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 _BACKEND = "autobot-backend/"
@@ -187,7 +188,7 @@ def _sources(root: Path) -> dict[str, str]:
     return {
         rel: (root / rel).read_text(encoding="utf-8")
         for rel in _python_files(root)
-        if rel.startswith(_BACKEND) and "/tests/" not in rel and not rel.endswith("_test.py")
+        if rel.startswith(_BACKEND) and "/tests/" not in rel and not is_test_filename(rel)
     }
 
 

@@ -14,11 +14,12 @@ the worker's modules in place again: run it inside :meth:`WorkerApp.active`.
 import importlib
 import sys
 from contextlib import contextmanager
-from pathlib import Path
 from types import ModuleType
 from typing import Iterator
 
-APP_DIR = Path(__file__).resolve().parents[2] / "autobot-npu-worker" / "resources" / "windows-npu-worker" / "app"
+from autobot_shared.paths import project_root
+
+APP_DIR = project_root() / "autobot-npu-worker" / "resources" / "windows-npu-worker" / "app"
 _WORKER_MODULE_NAMES = frozenset(path.stem for path in APP_DIR.glob("*.py"))
 
 
