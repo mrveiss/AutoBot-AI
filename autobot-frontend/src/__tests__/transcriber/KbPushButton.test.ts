@@ -124,6 +124,18 @@ describe('KbPushButton strings and failure reporting (#17535)', () => {
     expect(wrapper.text()).not.toContain(KB.confirm)
   })
 
+  it('pushes to no collection unless one is typed (#23731)', async () => {
+    kbPush.mockResolvedValue({ status: 'ok' })
+    const wrapper = await mountButton(false)
+    await byText(wrapper, KB.push)!.trigger('click')
+    expect(wrapper.find('input').element.value).toBe('')
+
+    await byText(wrapper, KB.confirm)!.trigger('click')
+    await flushPromises()
+
+    expect(kbPush).toHaveBeenCalledWith(7, '')
+  })
+
   it('reports a failed push instead of leaving the form unchanged', async () => {
     kbPush.mockRejectedValue(new Error('boom'))
     const wrapper = await mountButton(false)
