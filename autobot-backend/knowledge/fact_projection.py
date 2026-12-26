@@ -161,19 +161,17 @@ class FactProjectionMixin:
     async def _answers_write(self, fact_id: str, existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
         """Whether the stored fact may answer the write of *new* as a duplicate (#18122).
 
-        A write for a person (their write scope, else the owner the metadata names): only a fact that person
-        may read, with no admin bypass. A system write: only a shared fact -- or, when the new fact would not
-        be shared either, one nobody owns or scopes.
+        A write in a person's write scope: only a fact that person may read, with no admin bypass. Any other
+        write is a system write, whatever owner its metadata names (that can be request text): only a shared
+        fact -- or, when the new fact would not be shared either, one nobody owns or scopes.
         """
         # Lazy: search_filters pulls the web stack in.
         from knowledge.search_filters import filter_for_user_id, filter_non_private_results, is_non_private
 
         caller = current_caller_write()
-        user_id = caller.user_id if caller else new.get("owner_id") or new.get("user_id")
         hit = [{"id": fact_id, "metadata": existing}]
-        if user_id:
-            org_id = caller.org_id if caller else new.get("organization_id")
-            return bool(await filter_for_user_id(hit, self, user_id, org_id))
+        if caller and caller.user_id:
+            return bool(await filter_for_user_id(hit, self, caller.user_id, caller.org_id))
         return bool(filter_non_private_results(hit)) or (is_unowned(existing) and not is_non_private(new))
 
     async def _near_duplicate_answers(self, hit: Dict[str, Any], new: Dict[str, Any]) -> bool:

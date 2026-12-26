@@ -69,6 +69,16 @@ async def test_a_system_write_is_not_answered_by_a_private_fact(kb) -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_owner_named_in_unscoped_metadata_does_not_make_the_write_theirs(kb) -> None:
+    """#18122: that field can be request text, so it must not reveal the named person's private fact."""
+    alice = await _store(kb, "alice")
+
+    claimed = await _store(kb, None, {"owner_id": "alice"})
+
+    assert claimed["status"] == "success" and claimed["fact_id"] != alice["fact_id"]
+
+
+@pytest.mark.asyncio
 async def test_a_shared_fact_answers_everyone(kb) -> None:
     synced = await _store(kb, None, SHARED)
 
