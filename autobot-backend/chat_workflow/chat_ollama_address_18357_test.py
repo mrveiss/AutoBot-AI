@@ -25,9 +25,11 @@ def _ssot(monkeypatch):
 
 
 def _manager(endpoint: object) -> SimpleNamespace:
+    ollama = {"endpoint": endpoint}
+    loaded = {"backend.llm": {"ollama": ollama}, "backend.llm.ollama": ollama}
     return SimpleNamespace(
         get_nested=lambda path, default=None: endpoint,
-        get_nested_loaded=lambda path, default=None: {"endpoint": endpoint},
+        get_nested_loaded=lambda path, default=None: loaded.get(path, default),
     )
 
 
