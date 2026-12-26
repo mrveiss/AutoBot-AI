@@ -21,7 +21,7 @@ from api.user_management.dependencies import get_db_session
 from autobot_shared.api_routing.router_routes import effective_routes
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 
-_ID = uuid.uuid4()
+_ID = uuid.UUID(int=23909)  # fixed: it is in the test ids, which every test worker must agree on
 _LIST = "/config-revisions/system/settings"
 _ROUTES = (("GET", _LIST), ("GET", f"{_LIST}/{_ID}"), ("POST", f"{_LIST}/{_ID}/rollback"))
 _PLANTED = "-".join(["pw", "23909"])  # built at runtime, so no scanner reads it as a credential

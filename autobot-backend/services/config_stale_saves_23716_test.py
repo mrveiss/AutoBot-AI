@@ -191,6 +191,8 @@ def test_a_mask_with_changed_surroundings_is_refused_by_the_key_name(manager, tm
     held = _file(_OLD)
     held["backend"]["llm"]["cloud"]["endpoint"] = f"https://user:{password}@api.example.test/v1"
     _write(tmp_path, held)
+    manager.reload()
+    ConfigService.clear_cache()
     shown = redact_nested(ConfigService.get_full_config())
     cloud = shown["backend"]["llm"]["unified"]["cloud"]
     cloud["endpoint"] = cloud["endpoint"].replace("api.example.test", "other.example.test")

@@ -36,6 +36,10 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
+#: A value no default holds: an empty ``hardware`` changes nothing, so nothing would be stored (#23716).
+_SYNCED = {"hardware": {"sync_probe": 1}}
+
+
 class TestSyncRecordsItsAuthor:
     @pytest.fixture(autouse=True)
     def _settings_in_tmp(self, tmp_path, monkeypatch):
@@ -54,12 +58,12 @@ class TestSyncRecordsItsAuthor:
         ):
             response = _client().post(
                 "/api/settings/sync",
-                json={"settings": {"hardware": {}}},
+                json={"settings": _SYNCED},
                 headers={"X-Internal-API-Key": "k"} if internal_key else {},
             )
         assert response.status_code == 200, response.text
         # Fails when the endpoint writes anywhere else, so a stale redirect cannot go unnoticed.
-        assert json.loads(self.settings_file.read_text(encoding="utf-8")) == {"hardware": {}}
+        assert json.loads(self.settings_file.read_text(encoding="utf-8")) == _SYNCED
         return revisions.return_value.create_revision.await_args.kwargs["created_by"]
 
     def test_an_admin_session_is_recorded_by_username(self):
