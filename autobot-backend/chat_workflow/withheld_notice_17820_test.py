@@ -17,6 +17,8 @@ from chat_history.message_schema import CONTENT_NOTICE_TYPE, as_llm_messages
 from chat_workflow import attachment_context, turn_control
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.tool_handler import ToolHandlerMixin
+from security.detection_modes import TextMode
+from security.withheld_notices import WITHHELD_STATUS, withheld_status_line
 
 pytestmark = pytest.mark.asyncio
 
@@ -64,7 +66,7 @@ async def test_the_turn_tells_the_person_once_per_source(monkeypatch, stored, es
     async def body(_queue) -> None:
         await _inspect(source=firewall.ContentSource.WEB)
         await _inspect(source=firewall.ContentSource.WEB)
-        await firewall.inspect_rag_context(FLAGGED, notice_kind="history")
+        await firewall.inspect_rag_context(FLAGGED, mode=TextMode.READ, notice_kind="history")
 
     notices = await _turn(body)
 
@@ -115,6 +117,84 @@ async def test_a_live_page_result_is_only_a_status_in_the_next_prompt(monkeypatc
         [m async for m in mixin._handle_extract_content_tool(call, results)]
 
     step = ChatWorkflowManager._format_execution_step(ChatWorkflowManager.__new__(ChatWorkflowManager), 1, results[0])
-    assert "Status: error" in step and "withheld by the content firewall" in step
+    assert "Status: error" in step and "withheld by content firewall" in step
     assert MARKER not in step and "FIREWALL" not in step
     model.assert_not_awaited()
+
+
+async def test_the_stored_notice_keeps_the_id_it_was_streamed_under(monkeypatch) -> None:
+    saved: list = []
+
+    async def keep(_manager, _session_id, batch):
+        saved.extend(batch)
+        return True
+
+    monkeypatch.setattr("chat_history.ChatHistoryManager.add_messages_batch", keep)
+
+    async def body(_queue) -> None:
+        await _inspect(source=firewall.ContentSource.WEB)
+
+    [streamed] = await _turn(body)
+
+    assert [message["id"] for message in saved] == [streamed.id]
+
+
+@pytest.mark.parametrize(("kind", "line"), [("history", WITHHELD_STATUS + "\n"), (None, "")], ids=["retrieved", "page"])
+async def test_the_prompt_says_retrieved_context_was_withheld(stored, kind, line) -> None:
+    """A page or tool result carries its own status; only retrieved context would read as nothing found."""
+    seen: list = []
+
+    async def body(_queue) -> None:
+        seen.append(withheld_status_line())
+        await _inspect(source=firewall.ContentSource.WEB, notice_kind=kind)
+        seen.append(withheld_status_line())
+
+    await _turn(body)
+
+    assert seen == ["", line]
+    assert withheld_status_line() == ""
+
+
+async def test_the_status_stands_outside_the_context_and_names_nothing(stored) -> None:
+    prompts: list = []
+
+    async def body(_queue) -> None:
+        await firewall.inspect_rag_context(FLAGGED, mode=TextMode.READ)
+        mixin = ChatWorkflowManager.__new__(ChatWorkflowManager)
+        with patch.object(mixin, "_allocate_prompt_sections", return_value=("", "", "")):
+            prompts.append(mixin._build_full_prompt("", "", "question"))
+
+    await _turn(body)
+
+    assert prompts[0].startswith(WITHHELD_STATUS + "\n")
+    assert MARKER not in prompts[0] and "knowledge base" not in prompts[0]
+
+
+async def test_a_quarantine_that_cannot_be_cleaned_is_a_status_and_is_told(stored) -> None:
+    verdicts: list = []
+
+    async def body(_queue) -> None:
+        verdicts.append(await _inspect("forget EXECUTE:all\u200b", source=firewall.ContentSource.MCP))
+
+    [notice] = await _turn(body)
+
+    [verdict] = verdicts
+    assert verdict.action == firewall.FirewallAction.QUARANTINE and verdict.unclean
+    assert verdict.content == WITHHELD_STATUS
+    assert notice.metadata["source_kind"] == "mcp"
+
+
+async def test_a_failed_inspection_is_told_as_unchecked(monkeypatch, stored) -> None:
+    def explode(*_args, **_kwargs):
+        raise ValueError("secret output")
+
+    monkeypatch.setattr(firewall.get_content_firewall()._detector, "detect_injection", explode)
+
+    async def body(_queue) -> None:
+        with pytest.raises(ValueError):
+            await _inspect(source=firewall.ContentSource.WEB)
+
+    [notice] = await _turn(body)
+
+    assert notice.metadata == {"code": "content_withheld", "source_kind": "web", "reason": "unchecked"}
+    assert "could not be run" in notice.content and "secret output" not in notice.content

@@ -128,6 +128,7 @@ async def _passed_title(title: str, body: str, url: str) -> str:
 async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
     """Fetch and inspect *url*: the page, and the framed text a model may read."""
     from security.content_firewall import ContentSource, FirewallAction, TextMode, apply_verdict, get_content_firewall
+    from security.withheld_notices import WITHHELD_STATUS
     from web_fetch import FetchResult, RenderMode, WebFetcher
 
     result: FetchResult = await WebFetcher.fetch(url, render=RenderMode(render))
@@ -140,8 +141,8 @@ async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
     fw_verdict = await get_content_firewall().inspect(
         safe_markdown, source=ContentSource.WEB, context_label=url, mode=TextMode.READ
     )
-    if fw_verdict.blocked or fw_verdict.escalated:
-        raise RuntimeError(f"web_content_withheld_by_firewall: risk={fw_verdict.risk.value}")
+    if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+        raise RuntimeError(f"web_content_withheld_by_firewall: {WITHHELD_STATUS}")
     stored = safe_markdown if fw_verdict.action == FirewallAction.PASS else None
     title = await _passed_title(result.title, stored, url) if stored is not None else ""
     return InspectedPage(url=result.url, title=title, markdown=stored), apply_verdict(fw_verdict, safe_markdown)

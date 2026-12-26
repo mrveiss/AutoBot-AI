@@ -11,6 +11,7 @@ from typing import Any, Optional, Tuple
 from autobot_shared.logging_manager import get_logger
 from security.content_firewall import ContentSource, apply_verdict, get_content_firewall, result_text
 from security.detection_modes import TextMode
+from security.withheld_notices import UNCHECKED, WITHHELD_STATUS, note_withheld
 from tools.parallel.types import ParallelToolCall
 
 logger = get_logger(__name__)
@@ -32,9 +33,10 @@ async def screen_output(call: ParallelToolCall, result: Any, task_id: Optional[s
         )
         if not (verdict.blocked or verdict.escalated):
             return apply_verdict(verdict, result), None
-        reason = f"Tool output withheld by content firewall (risk={verdict.risk.value})"
+        reason = WITHHELD_STATUS
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the output
         logger.warning("content firewall inspection of %s output failed: %s", call.tool_name, type(exc).__name__)
-        reason = "Tool output withheld by content firewall: inspection failed"
+        note_withheld(ContentSource.STDOUT.value, UNCHECKED)
+        reason = f"{WITHHELD_STATUS} (inspection failed)"
     call.output_withheld = True
     return None, reason

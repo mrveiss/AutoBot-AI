@@ -468,7 +468,11 @@ async def persist_notices(session_id: str, notices: list) -> None:
 
     try:
         chat_mgr = ChatHistoryManager()
-        batch = [chat_mgr._build_message_dict("system", n.content, n.type, n.metadata, None) for n in notices]
+        batch = [
+            # message_id: the one it was streamed under, so a reload does not show the notice twice (#17820)
+            chat_mgr._build_message_dict("system", n.content, n.type, n.metadata, None, message_id=n.id)
+            for n in notices
+        ]
         stored = await chat_mgr.add_messages_batch(session_id, batch)
     except SessionLeaseError:
         raise  # #20862: a turn that lost its session lease must stop, not carry on unrecorded

@@ -232,7 +232,7 @@ async def test_dispatch_extract_content_firewall_blocked() -> None:
     assert not [m for m in messages if getattr(m, "type", "") == "command_output"]
     assert [r["status"] for r in execution_results] == ["error"]
     assert "output" not in execution_results[0]
-    assert "withheld by the content firewall" in execution_results[0]["error"]
+    assert "withheld by content firewall" in execution_results[0]["error"]
 
 
 @pytest.mark.asyncio

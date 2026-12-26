@@ -279,7 +279,7 @@ async def test_an_mcp_withholding_inside_a_tool_runs_it_exactly_once(monkeypatch
     call = ParallelToolCall(tool_name="read", arguments={})
     results = await ParallelToolExecutor(tool_dispatcher=dispatch).execute_batch([call])
     assert runs == ["read"]
-    assert results[call.call_id]["error"] == "Tool output withheld by content firewall"
+    assert results[call.call_id]["error"] == firewall._WITHHELD_QUARANTINE
 
 
 @pytest.mark.asyncio

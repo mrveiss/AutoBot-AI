@@ -148,4 +148,4 @@ async def test_an_escalated_optimized_context_is_empty():
         _build_context_header=lambda *_args: "",
     )
     context = await AdvancedRAGOptimizer._render_context(stub, "query", [], 2000)
-    assert context == ""
+    assert context == "Content was withheld by content firewall and is not available to you."

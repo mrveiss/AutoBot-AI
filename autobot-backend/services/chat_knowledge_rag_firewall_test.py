@@ -134,7 +134,7 @@ async def test_conversation_aware_retrieve_quarantine_scrubs_citation_content(
     assert context == "[SANITIZED] the flagged text was stripped [/SANITIZED]"
     assert citations != []  # QUARANTINE keeps citations, unlike BLOCK/ESCALATE
     for citation in citations:
-        assert citation["content"] == "[FIREWALL: content withheld — moderate injection risk]"
+        assert citation["content"] == "Content was withheld by content firewall and is not available to you."
         assert "Redis" not in citation["content"]  # the original raw content is gone
 
 
@@ -204,7 +204,7 @@ async def test_smart_retrieve_knowledge_quarantine_scrubs_citation_content(
     assert context == "[SANITIZED] the flagged text was stripped [/SANITIZED]"
     assert citations != []  # QUARANTINE keeps citations, unlike BLOCK/ESCALATE
     for citation in citations:
-        assert citation["content"] == "[FIREWALL: content withheld — moderate injection risk]"
+        assert citation["content"] == "Content was withheld by content firewall and is not available to you."
         assert "Redis" not in citation["content"]
 
 
@@ -239,7 +239,7 @@ async def test_retrieve_combined_knowledge_quarantine_scrubs_citation_content(
     assert rag_citations != []
     assert doc_results == []  # doc search disabled -- nothing to scrub on that side
     for citation in rag_citations:
-        assert citation["content"] == "[FIREWALL: content withheld — moderate injection risk]"
+        assert citation["content"] == "Content was withheld by content firewall and is not available to you."
         assert "Redis" not in citation["content"]
 
 

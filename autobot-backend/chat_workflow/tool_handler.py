@@ -2723,8 +2723,8 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         fw_verdict = await get_content_firewall().inspect(
             markdown, source=ContentSource.WEB, context_label=url or "live_page", mode=TextMode.READ
         )
-        if fw_verdict.blocked or fw_verdict.escalated:
-            raise ContentWithheld("Content was withheld by the content firewall; there is no result.")
+        if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+            raise ContentWithheld()
 
         answer_schema = {
             "type": "object",

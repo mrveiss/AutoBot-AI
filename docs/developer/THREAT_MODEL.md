@@ -142,13 +142,18 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 **Boundary:** MCP results, tool output, web pages and RAG documents vs. the model, gated by
 [`content_firewall.py`](../../autobot-backend/security/content_firewall.py).
 **Invariant (#23706):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked
-and escalated are withheld (the verdict carries no content or placeholder, and a chat turn tells the person, #17820);
-quarantined is cleaned, rated again, and withheld if still flagged.
+and escalated are withheld (the verdict carries no content or placeholder);
+quarantined is cleaned, rated again, and withheld if still flagged (`verdict.unclean`, content is `WITHHELD_STATUS`).
+A failed inspection withholds too. In a chat turn the person is told, and the model gets the fixed status when
+retrieved context was held back; outside a turn neither happens (#17820).
 **Modes (#23751):** the caller says whether a model only reads the text (`TextMode.READ`) or it may run (default,
-strict). Read mode drops single shell characters and adds the patterns in `security/detection_modes.py`.
+strict). Read mode drops single shell characters (`security/detection_modes.py`) and adds the checks in
+`security/read_mode_checks.py`. The one neutralizer (`autobot_shared/prompt_rules.py`) also defuses
+`<TOOL_CALL` / `[TOOL_CALL`, so a missed one cannot be copied into a live call from framed text.
 Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
 **Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
-base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
+base64 is not read. Read mode passes `name | sh` when nothing marks `name` as a command. Text is not capped before
+detection (web fetch alone is, `WEB_FETCH_MAX_BYTES`), and some older patterns are quadratic on long lines. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
 
 ## Cross-cutting
 
