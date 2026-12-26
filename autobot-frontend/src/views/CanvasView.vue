@@ -4,7 +4,7 @@
   <suspense>
     <canvas-root canvas-id="default" @focus-chat="onFocusChat" />
     <template #fallback>
-      <div class="flex items-center justify-center h-full text-text-secondary text-sm">
+      <div class="flex items-center justify-center h-full text-autobot-text-secondary text-sm">
         Loading canvas…
       </div>
     </template>

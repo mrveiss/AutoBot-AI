@@ -16,7 +16,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <div class="section-export-buttons" v-if="analysis">
         <button
@@ -470,7 +470,7 @@ function formatFactorName(factor: string): string {
   font-weight: 600;
 }
 
-.ownership-section h3 i {
+.ownership-section h3 .icon {
   color: var(--chart-purple-light);
 }
 
@@ -616,7 +616,7 @@ function formatFactorName(factor: string): string {
   gap: var(--spacing-2);
 }
 
-.top-contributors-preview h4 i {
+.top-contributors-preview h4 .icon {
   color: var(--color-warning-light);
 }
 
@@ -766,7 +766,7 @@ function formatFactorName(factor: string): string {
   font-size: 0.85em;
 }
 
-.expert-stats .stat i {
+.expert-stats .stat .icon {
   color: var(--text-tertiary);
 }
 
@@ -844,7 +844,7 @@ function formatFactorName(factor: string): string {
   gap: var(--spacing-2);
 }
 
-.ownership-files h4 i {
+.ownership-files h4 .icon {
   color: var(--color-info);
 }
 
@@ -1003,7 +1003,7 @@ function formatFactorName(factor: string): string {
   gap: var(--spacing-1-5);
 }
 
-.gap-area i {
+.gap-area .icon {
   color: var(--text-tertiary);
 }
 
@@ -1025,7 +1025,7 @@ function formatFactorName(factor: string): string {
   border-radius: var(--radius-md);
 }
 
-.gap-recommendation i {
+.gap-recommendation .icon {
   color: var(--color-warning-light);
   margin-top: var(--spacing-0-5);
 }

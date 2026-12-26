@@ -30,6 +30,7 @@
   ansible.builtin.debug:
     msg: |
       DRY RUN - Would update the following packages on {{ inventory_hostname }}:
+      - every package in the venv that constraints/shared.txt names, within that file's versions
       {% for pkg, version in python_security_updates.items() %}
       - {{ pkg }}>={{ version }}
       {% endfor %}

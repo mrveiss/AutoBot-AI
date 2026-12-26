@@ -10,7 +10,9 @@ real-time metrics of this very process (services/compose_fleet.py) -- while a
 genuinely stale + unreachable remote node is still correctly demoted.
 """
 
+import asyncio
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -155,3 +157,30 @@ class TestCheckNodeHealthManagerExclusion:
         service._ping_host.assert_awaited_once_with(node.ip_address)
         service._handle_offline_node.assert_awaited_once()
         service._handle_degraded_node.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_many_unreachable_nodes_are_pinged_side_by_side_up_to_the_limit(self):
+        """The check must not take one ping's wait per node (#23943)."""
+        limit = self._mod.ping_all.__globals__["PING_CONCURRENCY"]
+        nodes = [_fake_node(f"n{i}", "online", ip=f"node-{i}") for i in range(limit * 2)]
+        service, mock_db_service = self._make_service(nodes, is_manager_side_effect=lambda _nid: False)
+        wait_s, running, peak = 0.05, 0, 0
+
+        async def _slow_ping(address):
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(wait_s)
+            running -= 1
+            return address == "node-3"
+
+        service._ping_host = _slow_ping
+        started = time.monotonic()
+        with patch.object(sys.modules["services.database"], "db_service", mock_db_service):
+            await service._check_node_health()
+
+        assert time.monotonic() - started < wait_s * len(nodes) / 2, "the pings ran one after the other"
+        assert peak == limit
+        degraded = [call.args[1].node_id for call in service._handle_degraded_node.await_args_list]
+        assert degraded == ["n3"], "an answer was matched to the wrong node"
+        assert service._handle_offline_node.await_count == len(nodes) - 1

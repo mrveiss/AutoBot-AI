@@ -415,7 +415,7 @@ async def test_llm_connection(
     """Test LLM provider connection (admin only)."""
     provider = request.provider.lower()
     if provider == "ollama":
-        endpoint = request.endpoint or _ssot_config.llm.ollama_endpoint
+        endpoint = request.endpoint or _ssot_config.ollama_url
         return await _test_ollama(endpoint)
 
     if not request.endpoint:

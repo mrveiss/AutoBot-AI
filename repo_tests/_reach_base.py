@@ -128,7 +128,7 @@ PINNED_BY_DESIGN: dict[str, str] = {
         "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 4160 measured 2026-12-24"
     ),
     "import-cycle-edges": (
-        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 32072 measured 2026-12-24"
+        "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 33316 measured 2026-12-26"
     ),
     "env-fallback-read-sites-18094": (
         "shared constant: tools/lint/check_env_forks.py enforces FORK_READ_FLOOR in the pre-commit hook, so an "

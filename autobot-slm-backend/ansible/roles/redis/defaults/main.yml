@@ -5,7 +5,7 @@
 ---
 # Redis configuration defaults
 network_subnet: "{{ (lookup('env', 'NETWORK_SUBNET') | trim) or (lookup('pipe', 'grep -oP \"NETWORK_SUBNET=\\K.*\" /etc/autobot/slm-secrets.env 2>/dev/null || true') | trim) or undef(hint='network_subnet is unset: set NETWORK_SUBNET in the environment or in /etc/autobot/slm-secrets.env. It is a firewall source, so it never falls back to an open range (#17642)') }}"
-redis_port: 6379
+# redis_port: inventory/group_vars/all.yml (#23838)
 redis_bind: "0.0.0.0"
 # The server's requirepass: from the vault, or empty. group_vars or an inventory may set it (#17854).
 redis_password: "{{ vault_redis_password | default('') }}"
@@ -15,6 +15,10 @@ redis_username: ""
 # send. It follows redis_password -- the server's requirepass -- unless the server
 # has none, when tasks/main.yml adopts the SLM-generated one with user `default`.
 redis_client_password: "{{ redis_password }}"
+# maxmemory, and the base of the systemd memory caps (vars/main.yml). An inventory may set these three (#23833).
+redis_memory_limit: "6gb"
+redis_persistence: true
+redis_insight_port: 8002
 redis_maxmemory: "2gb"
 redis_maxmemory_policy: "allkeys-lru"
 redis_data_dir: "/var/lib/redis"

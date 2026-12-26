@@ -10,8 +10,11 @@
 # infrastructure. It updates one host group at a time in dependency order,
 # with automatic health checks and rollback capability.
 #
+# Not offered by deploy.sh any more (#23870): the role names virtual environments and units that some nodes do not
+# have, and a failed run can leave the backend stopped. Use the SLM updater (Maintenance > Updates > Code Sync).
+#
 # Usage:
-#   # Dry run - preview changes
+#   # Dry run - says what a run upgrades, does not list single packages
 #   ansible-playbook playbooks/patch-dependencies.yml --check -e dry_run=true
 #
 #   # Update all hosts with rolling updates

@@ -256,3 +256,17 @@ async def test_another_companys_file_in_the_shared_root_is_never_opened(
 
     assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) is None
     assert str(theirs) not in opened, "the other company's file was opened before being refused"
+
+
+@pytest.mark.asyncio
+async def test_control_a_boundary_at_the_shared_root_reads_the_other_companys_file(
+    llc_root: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mutation #17416 asks for: with the company directory widened to the shared root, the file is read.
+
+    So the refusal above comes from the company boundary, not from another check on the way.
+    """
+    theirs = _plant(llc_root / str(uuid.uuid4()) / "item" / "secret.txt", "other company\n")
+    monkeypatch.setattr("llc.storage_root.confined_company_dir", lambda root, _company_id: root.resolve())
+
+    assert await ArtifactIngestor()._resolve_text(_Product(str(theirs))) == "other company\n"

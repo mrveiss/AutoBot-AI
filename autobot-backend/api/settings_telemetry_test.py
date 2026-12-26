@@ -340,11 +340,8 @@ class TestDismissTelemetryPrompt:
 
         assert resp.status_code == 200
         save_mock.assert_called_once()
-        saved = save_mock.call_args.args[0]["telemetry"]
-        # Original enable flags preserved; only the prompt flag flipped true.
-        assert saved["enabled"] is True
-        assert saved["anonymous_usage_stats"] is True
-        assert saved["first_run_prompt_shown"] is True
+        # The patch alone is saved (#23716), so the enable flags stay as the file holds them.
+        assert save_mock.call_args.args[0] == {"telemetry": {"first_run_prompt_shown": True}}
 
 
 class TestGetTelemetry:

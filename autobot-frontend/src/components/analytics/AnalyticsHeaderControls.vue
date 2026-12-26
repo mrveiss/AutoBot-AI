@@ -14,7 +14,7 @@
         </router-link>
 
         <BaseButton variant="success" @click="emit('index-codebase')" :disabled="analyzing">
-          <i :class="analyzing ? 'fas fa-spinner fa-spin' : 'database'"></i>
+          <Icon :name="analyzing ? 'spinner' : 'database'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.indexing') : $t('analytics.codebase.buttons.indexCodebase') }}
         </BaseButton>
         <BaseButton
@@ -27,7 +27,7 @@
           {{ $t('analytics.codebase.actions.stop') }}
         </BaseButton>
         <BaseButton @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">
-          <i :class="analyzing ? 'fas fa-spinner fa-spin' : 'chart-bar'"></i>
+          <Icon :name="analyzing ? 'spinner' : 'chart-bar'" :spin="analyzing" />
           {{ analyzing ? $t('analytics.codebase.buttons.analyzing') : $t('analytics.codebase.buttons.analyzeAll') }}
         </BaseButton>
 
@@ -42,23 +42,23 @@
           <button @click="emit('test-all-endpoints')" class="btn-debug btn-debug-cyan">{{ $t('analytics.codebase.buttons.testAllApis') }}</button>
           <!-- Issue #527: API Endpoint Checker -->
           <button @click="emit('api-coverage')" :disabled="loadingApiEndpoints" class="btn-debug btn-debug-indigo">
-            <i :class="loadingApiEndpoints ? 'fas fa-spinner fa-spin' : 'plug'"></i>
+            <Icon :name="loadingApiEndpoints ? 'spinner' : 'plug'" :spin="loadingApiEndpoints" />
             {{ loadingApiEndpoints ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.buttons.apiCoverage') }}
           </button>
           <!-- Code Intelligence / Anti-Pattern Detection -->
           <button @click="emit('code-smells')" :disabled="analyzingCodeSmells" class="btn-debug btn-debug-pink">
-            <i :class="analyzingCodeSmells ? 'fas fa-spinner fa-spin' : 'bug'"></i>
+            <Icon :name="analyzingCodeSmells ? 'spinner' : 'bug'" :spin="analyzingCodeSmells" />
             {{ analyzingCodeSmells ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.buttons.codeSmells') }}
           </button>
           <button @click="emit('health-score')" :disabled="analyzingCodeSmells" class="btn-debug btn-debug-violet">
             <Icon name="heartbeat" /> {{ $t('analytics.codebase.buttons.healthScore') }}
           </button>
           <button @click="emit('export-report')" :disabled="exportingReport" class="btn-debug btn-debug-secondary">
-            <i :class="exportingReport ? 'fas fa-spinner fa-spin' : 'file-export'"></i>
+            <Icon :name="exportingReport ? 'spinner' : 'file-export'" :spin="exportingReport" />
             {{ exportingReport ? $t('analytics.codebase.buttons.exporting') : $t('analytics.codebase.buttons.exportReport') }}
           </button>
           <button @click="emit('clear-cache')" :disabled="clearingCache" class="btn-debug btn-debug-brown">
-            <i :class="clearingCache ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+            <Icon :name="clearingCache ? 'spinner' : 'trash-alt'" :spin="clearingCache" />
             {{ clearingCache ? $t('analytics.codebase.buttons.clearing') : $t('analytics.codebase.buttons.clearCache') }}
           </button>
         </div>

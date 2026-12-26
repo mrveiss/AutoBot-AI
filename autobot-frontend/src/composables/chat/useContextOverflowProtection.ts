@@ -6,11 +6,32 @@
 import { watch, ref, computed } from 'vue'
 import type { Ref, ComputedRef } from 'vue'
 import type { ChatMessage } from '@/types/api'
+import type { components } from '@/types/generated/api'
 import { useContextWindow, type ContextWindowState } from './useContextWindow'
 import { createLogger } from '@/utils/debugUtils'
 import { useApiClient } from '@/plugins/api'
+import { isContextSummary } from '@/utils/contextSummary'
 
 const logger = createLogger('useContextOverflowProtection')
+
+type SummarizeRequest = components['schemas']['ConversationSummarizeRequest']
+/** The route's envelope; its `data` is an untyped dict in the schema, so each field is checked (#23911). */
+type SummarizeReply = components['schemas']['DataResponse_Dict_str__Any__']
+
+/**
+ * The `onSummarize` of the chat page (#23911): adds the summary to the chat it was made for, open or not,
+ * and removes nothing. The list is what a session save sends and an export downloads.
+ */
+export function addContextSummary(store: { sessions: Array<{ id: string; messages: ChatMessage[] }> }) {
+  return (summary: ChatMessage, sessionId: string): void => {
+    const session = store.sessions.find(s => s.id === sessionId)
+    const covered = summary.metadata?.summarized_message_ids
+    // A chat cleared while the request ran holds none of the summarised messages: its summary is not wanted
+    if (!session || !Array.isArray(covered)) return
+    if (!session.messages.some(m => covered.includes(m.message_id))) return
+    session.messages = [summary, ...session.messages]
+  }
+}
 
 export interface ContextOverflowProtectionOptions {
   sessionId: Ref<string | null> | ComputedRef<string | null>
@@ -20,7 +41,8 @@ export interface ContextOverflowProtectionOptions {
   warningThreshold?: number // Default: 80%
   summarizationThreshold?: number // Default: 85%
   targetSummaryLength?: number // Default: 500 tokens
-  onSummarize?: (summary: ChatMessage) => void
+  /** `sessionId` is the chat the summary was made for, which may no longer be the open one. */
+  onSummarize?: (summary: ChatMessage, sessionId: string) => void
 }
 
 export interface ContextOverflowProtectionState {
@@ -35,8 +57,8 @@ export interface ContextOverflowProtectionState {
  * Context overflow protection composable (GH#9043)
  *
  * Automatically summarizes early conversation history when approaching
- * the model's context window limit, enabling a rolling window approach
- * without losing essential context.
+ * the model's context window limit. The history itself is kept: the model's
+ * context is built by the backend from the stored messages (#23911).
  *
  * @example
  * ```ts
@@ -45,10 +67,7 @@ export interface ContextOverflowProtectionState {
  *     sessionId: computed(() => currentSession.value?.id ?? null),
  *     messages: computed(() => currentSession.value?.messages ?? []),
  *     modelName: computed(() => settings.value.model),
- *     onSummarize: (summary) => {
- *       // Replace old messages with summary
- *       currentSession.value.messages = [summary, ...recentMessages]
- *     }
+ *     onSummarize: addContextSummary(useChatStore()),
  *   })
  * ```
  */
@@ -96,6 +115,9 @@ export function useContextOverflowProtection(
       return
     }
 
+    // #23911: the summarised messages stay, so usage does not drop; one summary per loaded chat
+    if (messages.some(isContextSummary)) return
+
     isSummarizing.value = true
 
     try {
@@ -113,7 +135,7 @@ export function useContextOverflowProtection(
 
       // Get the oldest messages (excluding system messages)
       const oldestMessages = messages
-        .filter(msg => msg.role !== 'system')
+        .filter(msg => msg.sender !== 'system')
         .slice(0, messagesToSummarizeCount)
 
       if (oldestMessages.length === 0) {
@@ -121,6 +143,8 @@ export function useContextOverflowProtection(
         return
       }
 
+      // Only `message_id` names the stored message: a streamed reply carries it and a loaded
+      // history gets it from the stored id. A local `id` matches nothing on the server.
       const messageIds = oldestMessages
         .map(msg => msg.message_id)
         .filter((id): id is string => !!id)
@@ -138,47 +162,49 @@ export function useContextOverflowProtection(
       )
 
       // Call backend summarization endpoint
-      const response = await api.post<{
-        summary: string
-        original_message_count: number
-        summary_token_count: number
-        timestamp: string
-      }>('/api/chat/summarize', {
+      const request: SummarizeRequest = {
         session_id: sessionId,
         message_ids: messageIds,
         target_length: targetSummaryLength,
-      })
+      }
+      const reply = await api.post<SummarizeReply>('/api/chat/summarize', request)
+      const data = reply?.data
+      const summary = typeof data?.summary === 'string' ? data.summary.trim() : ''
+      if (!summary) {
+        logger.error('Summarize reply has no summary; the chat is left as it is')
+        return
+      }
+      const originalCount = typeof data?.original_message_count === 'number' ? data.original_message_count : 0
+      const tokenCount = typeof data?.summary_token_count === 'number' ? data.summary_token_count : undefined
 
-      // Create summary message
-      const summaryMessageId = `summary_${Date.now()}`
+      // Create summary message: ChatMessageContent titles it, so the content is the summary alone
       const summaryMessage: ChatMessage = {
-        id: summaryMessageId,
+        id: `summary_${Date.now()}`,
         sender: 'system',
         role: 'system',
-        content: `[Context Summary] The following summarizes the conversation from ${oldestMessages[0].timestamp || 'earlier'}:\n\n${response.summary}`,
-        message_id: summaryMessageId,
-        timestamp: response.timestamp,
+        content: summary,
+        timestamp: typeof data?.timestamp === 'string' ? data.timestamp : new Date(),
         metadata: {
           is_summary: true,
-          original_message_count: response.original_message_count,
-          summary_token_count: response.summary_token_count,
+          original_message_count: originalCount,
+          summary_token_count: tokenCount,
           summarized_message_ids: messageIds,
         },
       }
 
       // Update state
       lastSummarizedAt.value = new Date()
-      summarizedMessageCount.value += response.original_message_count
+      summarizedMessageCount.value += originalCount
 
       logger.info(
         'Summary complete: %d messages → %d tokens',
-        response.original_message_count,
-        response.summary_token_count || 0
+        originalCount,
+        tokenCount ?? 0
       )
 
-      // Notify caller to replace messages
+      // Hand the summary to the caller, for the chat it was made from
       if (options.onSummarize) {
-        options.onSummarize(summaryMessage)
+        options.onSummarize(summaryMessage, sessionId)
       }
 
     } catch (error) {

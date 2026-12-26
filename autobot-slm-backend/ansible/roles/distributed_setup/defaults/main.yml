@@ -47,7 +47,7 @@ health_check_endpoints:
     expected_status: 200
   - name: "Redis"
     host: "{{ hostvars[groups['redis'][0]]['ansible_host'] }}"
-    port: 6379
+    port: "{{ redis_port }}"
     check_type: tcp
 
 # Backup configuration
@@ -67,7 +67,7 @@ backup_destinations:
 # role's default when distributed_setup runs after backend in the same play.
 backend_nginx_port: 8443
 frontend_tls_port: 443
-redis_port: 6379
+# redis_port: not defined here -- inventory/group_vars/all.yml is the one authority (#23838)
 npu_worker_port: 8081
 # ai_stack_port: not defined here -- inventory/group_vars/all.yml is the one authority (#17856)
 browser_service_port: 9001  # #19324: rendered to AUTOBOT_BROWSER_SERVICE_PORT; 3000 is Grafana

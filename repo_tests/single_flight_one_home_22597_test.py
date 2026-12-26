@@ -25,8 +25,9 @@ reply that one caller waits for); a bare or ``wait`` form in a function other th
 list or a set; a per-key ``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own
 code).
 
-``_DEFERRED`` lists copies not migrated yet, exact in both directions, so its rows are also the live positive
-control. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the next reader does not
+``_DEFERRED`` lists copies not migrated yet, exact in both directions; it is empty now. The detector is proven by
+the planted copies of ``test_the_detector_flags_each_planted_copy``, one per shape above, each of which it must
+report, and by the clean sources it must not. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the next reader does not
 re-open them; a row whose file or name is gone fails.
 """
 
@@ -60,12 +61,7 @@ _ANCHORS = frozenset(
 )
 
 #: Copies still to migrate: (file, function) -> what blocks it. This table only shrinks.
-_DEFERRED = {
-    (
-        "autobot-backend/media/audio/chunked_transcription.py",
-        "_load_model",
-    ): "#22597: file owned by the voice work (M7)",
-}
+_DEFERRED: dict[tuple[str, str], str] = {}
 
 #: Looks like single flight, judged a different thing: (file, name defined there) -> why.
 _JUDGED_DIFFERENT = {

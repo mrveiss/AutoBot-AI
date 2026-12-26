@@ -157,7 +157,7 @@ onMounted(async () => {
           ]"
         >
           {{ $t('agent.registry.backendAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total }})</span>
         </button>
         <button
           @click="activeTab = 'specialized'"
@@ -169,7 +169,7 @@ onMounted(async () => {
           ]"
         >
           {{ $t('agent.registry.specializedAgents') }}
-          <span v-if="summary" class="ml-1 text-xs text-tertiary">({{ summary.total_specialized }})</span>
+          <span v-if="summary" class="ml-1 text-xs text-autobot-text-tertiary">({{ summary.total_specialized }})</span>
         </button>
         <button
           v-if="isAdmin"
@@ -191,7 +191,7 @@ onMounted(async () => {
       <!-- Loading State -->
       <div v-if="isLoading && backendAgents.length === 0 && activeTab !== 'settings'" class="flex items-center justify-center py-12">
         <div class="text-center">
-          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
+          <div class="animate-spin rounded-sm h-12 w-12 border-b-2 border-autobot-primary mx-auto"></div>
           <p class="text-secondary mt-4">{{ $t('agent.registry.loading') }}</p>
         </div>
       </div>
@@ -225,7 +225,7 @@ onMounted(async () => {
             </div>
             <div class="mt-3 space-y-1.5">
               <div class="flex items-center gap-2">
-                <label class="text-xs text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
+                <label class="text-xs text-autobot-text-tertiary shrink-0">{{ $t('agent.registry.modelLabel', 'Model') }}</label>
                 <select
                   v-if="availableModelNames.length > 0"
                   :value="agent.model"
@@ -245,11 +245,11 @@ onMounted(async () => {
                 >
                   {{ agent.model || $t('agent.registry.noModel') }}
                 </span>
-                <span v-if="isLoadingModels" class="text-xs text-tertiary animate-pulse">...</span>
+                <span v-if="isLoadingModels" class="text-xs text-autobot-text-tertiary animate-pulse">...</span>
               </div>
               <div class="flex items-center gap-2">
-                <span class="text-xs text-tertiary">P{{ agent.priority }}</span>
-                <span class="text-xs text-tertiary">{{ agent.config_source }}</span>
+                <span class="text-xs text-autobot-text-tertiary">P{{ agent.priority }}</span>
+                <span class="text-xs text-autobot-text-tertiary">{{ agent.config_source }}</span>
                 <span v-if="modelsHaveErrors" class="text-xs text-autobot-warning" :title="$t('agent.registry.providerErrors', { providers: providersErrored.join(', ') })">
                   {{ $t('agent.registry.someProvidersUnavailable', 'Some providers unavailable') }}
                 </span>
@@ -264,7 +264,7 @@ onMounted(async () => {
                 >
                   {{ task }}
                 </span>
-                <span v-if="agent.tasks.length > 3" class="text-[10px] text-tertiary">
+                <span v-if="agent.tasks.length > 3" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tasks.length - 3 }) }}
                 </span>
               </div>
@@ -349,12 +349,12 @@ onMounted(async () => {
                 >
                   {{ tool }}
                 </span>
-                <span v-if="agent.tools.length > 4" class="text-[10px] text-tertiary">
+                <span v-if="agent.tools.length > 4" class="text-[10px] text-autobot-text-tertiary">
                   {{ $t('agent.registry.moreCount', { count: agent.tools.length - 4 }) }}
                 </span>
               </div>
             </div>
-            <div class="mt-2 text-[10px] text-tertiary">
+            <div class="mt-2 text-[10px] text-autobot-text-tertiary">
               {{ agent.source_file }}
             </div>
           </div>
@@ -391,7 +391,7 @@ onMounted(async () => {
         </span>
       </template>
       <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
-        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
+        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-autobot-primary"></div>
       </div>
       <div v-else-if="selectedAgent" class="space-y-4">
         <!-- Metadata -->
@@ -408,7 +408,7 @@ onMounted(async () => {
             {{ tool }}
           </span>
         </div>
-        <p class="text-xs text-tertiary">{{ selectedAgent.source_file }}</p>
+        <p class="text-xs text-autobot-text-tertiary">{{ selectedAgent.source_file }}</p>
         <!-- System Prompt -->
         <div class="mt-4">
           <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>

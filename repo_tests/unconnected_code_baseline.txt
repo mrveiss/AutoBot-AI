@@ -1010,8 +1010,6 @@ route:autobot-backend/api/knowledge_audit.py:GET /permission-changes	#20975
 route:autobot-backend/api/knowledge_audit.py:GET /user-activity	#20975
 route:autobot-backend/api/knowledge_audit.py:POST /compliance-report	#20975
 route:autobot-backend/api/knowledge_claude_memory.py:POST /import_claude_memory	#20975
-route:autobot-backend/api/knowledge_collections.py:GET /collections	#20975
-route:autobot-backend/api/knowledge_collections.py:POST /collections	#20975
 route:autobot-backend/api/knowledge_crawl.py:POST /crawl	#20975
 route:autobot-backend/api/knowledge_debug.py:GET /debug_redis	#20975
 route:autobot-backend/api/knowledge_debug.py:GET /fresh_stats	#20975
@@ -1365,9 +1363,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
-frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629
-frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue	#21629
-frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue	#21629
 frontend:autobot-frontend/src/components/visualizations/index.ts	#21629
 frontend:autobot-frontend/src/composables/useAgentEvents.ts	#21629
 frontend:autobot-frontend/src/composables/useAnalyticsFetch.ts	#21629

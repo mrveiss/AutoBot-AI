@@ -22,8 +22,8 @@ from models.database import SlmAgent
 
 logger = logging.getLogger(__name__)
 
-# Default Ollama endpoint used for all seeded agents — resolved from SSOT (AUTOBOT_OLLAMA_ENDPOINT)
-_DEFAULT_OLLAMA_ENDPOINT = _ssot_config.llm.ollama_endpoint
+# Default Ollama endpoint used for all seeded agents — the SSOT Ollama URL (#18357)
+_DEFAULT_OLLAMA_ENDPOINT = _ssot_config.ollama_url
 
 # All 29 AutoBot agents — mirrors DEFAULT_AGENT_CONFIGS exactly.
 # model/provider/endpoint can be overridden via /agent-config in the SLM UI.

@@ -91,3 +91,16 @@ def test_a_tampered_model_is_refused_every_time_without_reading_it_again(larger,
             with pytest.raises(ModelIntegrityError):
                 recorded_model.recorded_pipeline(MagicMock())
     assert load.call_count == 1
+
+
+@pytest.mark.parametrize("live", ["live-pipe", None])
+def test_a_stalled_recorded_model_gives_way_to_the_loaded_live_one(larger, monkeypatch, live):
+    monkeypatch.setattr(recorded_model.model_load, "stalled", lambda ids: larger in ids)
+    monkeypatch.setattr(recorded_model, "loaded_whisper_pipeline", lambda: live)
+    with recorded_model.tracking_models():
+        fallback = recorded_model.stalled_fallback()
+        if live is None:
+            assert fallback is None
+            return
+        pipe, choice = recorded_model.recorded_pipeline(MagicMock(side_effect=AssertionError("loaded")))
+    assert pipe == live and (choice.model_id, choice.note) == (SPEECH_TO_TEXT_MODEL, "load_failed")

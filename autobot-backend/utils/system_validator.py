@@ -8,6 +8,7 @@ Validates all optimization components and their integration for production readi
 """
 
 import asyncio
+import socket
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -21,6 +22,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_ollama_host import dial_address
 from config.manager import get_config_manager
 from constants.network_constants import NetworkConstants
 from constants.threshold_constants import CategoryDefaults
@@ -805,8 +807,6 @@ class SystemValidator:
 
     def _validate_network_connectivity(self, component: str) -> None:
         """Validate network connectivity (Issue #333 - extracted helper)."""
-        import socket
-
         try:
             socket.create_connection((NetworkConstants.PUBLIC_DNS_IP, 53), timeout=3)
             self._add_result(
@@ -827,12 +827,10 @@ class SystemValidator:
 
     def _validate_service_ports(self, component: str) -> None:
         """Validate service ports availability (Issue #333 - extracted helper)."""
-        import socket
-
         critical_ports = [
             (ssot_config.vm.main, ssot_config.port.backend, "Backend"),
             (ssot_config.vm.redis, ssot_config.port.redis, "Redis"),
-            (ssot_config.vm.ollama, ssot_config.port.ollama, "Ollama"),
+            (*dial_address(ssot_config.ollama_url), "Ollama"),
         ]
 
         for host, port, service_name in critical_ports:

@@ -39,16 +39,16 @@ describe('AnalyticsProgressSection progress state (#23115)', () => {
 
   it('a failed load shows the failure style whatever the text says (killed-run case)', () => {
     const wrapper = render('Analysis finished', 'panelsFailed')
-    expect(wrapper.find('.progress-title i').classes()).toContain('times-circle')
+    expect(wrapper.find('.progress-title icon-stub').attributes('name')).toBe('times-circle')
   })
 
   it('the style follows the state, not substrings of the translated text', () => {
-    expect(render('x completed y', 'idle').find('.progress-title i').classes()).toContain('info-circle')
-    expect(render('x failed y', 'panelsLoaded').find('.progress-title i').classes()).toContain('check-circle')
+    expect(render('x completed y', 'idle').find('.progress-title icon-stub').attributes('name')).toBe('info-circle')
+    expect(render('x failed y', 'panelsLoaded').find('.progress-title icon-stub').attributes('name')).toBe('check-circle')
   })
 
   const iconOf = (state: AnalyticsProgressState, text = 'any text') =>
-    render(text, state).find('.progress-title i').classes()
+    render(text, state).find('.progress-title icon-stub').attributes('name')
 
   it.each([
     ['indexingCompleted', 'check-circle'],
@@ -58,7 +58,7 @@ describe('AnalyticsProgressSection progress state (#23115)', () => {
     ['scansPartial', 'times-circle'],
     ['exportFailed', 'times-circle'],
   ] as const)('the %s state shows %s', (state, icon) => {
-    expect(iconOf(state)).toContain(icon)
+    expect(iconOf(state)).toBe(icon)
   })
 
   it('an indexing outcome keeps the indexing heading, not the panels heading', () => {
@@ -66,8 +66,8 @@ describe('AnalyticsProgressSection progress state (#23115)', () => {
   })
 
   it('changing the English text does not change an indexing outcome icon', () => {
-    expect(iconOf('indexingCompleted', 'Done and dusted')).toContain('check-circle')
-    expect(iconOf('indexingFailed', 'Indexing completed!')).toContain('times-circle')
-    expect(iconOf('idle', 'Indexing completed!')).toContain('info-circle')
+    expect(iconOf('indexingCompleted', 'Done and dusted')).toBe('check-circle')
+    expect(iconOf('indexingFailed', 'Indexing completed!')).toBe('times-circle')
+    expect(iconOf('idle', 'Indexing completed!')).toBe('info-circle')
   })
 })

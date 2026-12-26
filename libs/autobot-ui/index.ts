@@ -29,6 +29,10 @@ export type { ButtonVariant, ButtonSize } from './src/components/BaseButton.vue'
 
 export { default as BaseInput } from './src/components/BaseInput.vue'
 export type { InputSize, InputType } from './src/components/BaseInput.vue'
+// The multi-line input and the checkbox (#22022); label and error text come from BaseFormField.
+export { default as BaseTextarea } from './src/components/BaseTextarea.vue'
+export type { TextareaSize } from './src/components/BaseTextarea.vue'
+export { default as BaseCheckbox } from './src/components/BaseCheckbox.vue'
 
 // The toggle chip (#21995): aria-pressed, controlled, no text.
 export { default as BaseChip } from './src/components/BaseChip.vue'

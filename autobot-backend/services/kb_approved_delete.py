@@ -24,7 +24,7 @@ shape. ``run_audited_delete`` takes the action and a ``details`` shaper instead.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -35,6 +35,7 @@ from services.approval_execution import ActionRefused
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult
+from utils.leased_chroma import approved_delete_leases
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -132,15 +133,19 @@ async def run_audited_delete(
     completion: Callable[[Any], dict],
     details: Callable[[dict], dict] = lambda fields: fields,
     cancelled: Callable[[BaseException], dict] | None = None,
+    collections: Sequence[str] = (),
 ) -> Any:
     """Intent entry, then the delete, then the outcome entry; returns what *delete* returned.
 
     *details* turns one row's fields into its full details (the decision fields the action adds to every row).
     *cancelled*, when given, makes a cancelled delete leave a ``failed`` outcome linked to the attempt (#22410).
+    *collections* are the Chroma collections the delete touches: their delete lease is held around it, and a
+    refused lease or a failed vector delete is audited as a failure, never as success (#21945).
     """
     attempt = await _open_attempt(approval, action, details({**intent, "phase": "intent"}))
     try:
-        done = await delete()
+        with approved_delete_leases(collections):
+            done = await delete()
     except Exception as exc:
         await record_control_outcome(attempt, FAILED, type(exc).__name__, details({**failure(exc), "phase": "failure"}))
         raise

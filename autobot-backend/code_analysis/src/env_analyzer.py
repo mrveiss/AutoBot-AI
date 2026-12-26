@@ -1312,9 +1312,7 @@ class EnvironmentAnalyzer:
     ) -> list[HardcodedValue]:
         """Use LLM to filter false positives. Issue #633."""
 
-        ollama_host = config.vm.ollama
-        ollama_port = config.port.ollama
-        ollama_url = ollama_generate_url(f"http://{ollama_host}:{ollama_port}")
+        ollama_url = ollama_generate_url(config.ollama_url)
 
         candidates = self._select_llm_candidates(hardcoded_values, priority_filter)
         if not candidates:
@@ -1323,7 +1321,7 @@ class EnvironmentAnalyzer:
 
         logger.info(f"LLM filtering {len(candidates)} candidates " f"with {model} (batch_size={batch_size})")
 
-        if not await self._check_ollama_health(ollama_host, ollama_port):
+        if not await self._check_ollama_health(config.ollama_url):
             return candidates
 
         filtered = await self._process_llm_batches(candidates, ollama_url, model, batch_size)
@@ -1343,7 +1341,7 @@ class EnvironmentAnalyzer:
             return [v for v in hardcoded_values if v.severity == priority_filter]
         return hardcoded_values
 
-    async def _check_ollama_health(self, host: str, port: str) -> bool:
+    async def _check_ollama_health(self, base_url: str) -> bool:
         """Check if Ollama service is available.
 
         Helper for llm_filter_hardcoded (#633).
@@ -1360,7 +1358,7 @@ class EnvironmentAnalyzer:
         try:
             async with get_http_client().tracked_request(
                 "GET",
-                ollama_tags_url(f"http://{host}:{port}"),
+                ollama_tags_url(base_url),
                 timeout=aiohttp.ClientTimeout(total=5),
                 suppress_error_log=True,
             ) as resp:

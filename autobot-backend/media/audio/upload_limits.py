@@ -52,3 +52,13 @@ async def read_capped_audio(upload: UploadFile, *, name_from_mime: str | None = 
             raise HTTPException(status_code=413, detail=f"Audio upload exceeds the {cap}-byte limit")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def read_audio_upload(upload: UploadFile) -> bytes:
+    """:func:`read_capped_audio` for a route that takes only audio: also a 400 for another type or no bytes."""
+    if not upload.content_type or not upload.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="File must be an audio file")
+    data = await read_capped_audio(upload)
+    if len(data) == 0:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    return data

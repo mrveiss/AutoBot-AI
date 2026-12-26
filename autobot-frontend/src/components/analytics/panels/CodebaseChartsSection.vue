@@ -64,7 +64,7 @@
             :disabled="unifiedReportLoading"
             :title="$t('analytics.codebase.problems.loadReport')"
           >
-            <i :class="unifiedReportLoading ? 'fas fa-spinner fa-spin' : 'layer-group'"></i>
+            <Icon :name="unifiedReportLoading ? 'spinner' : 'layer-group'" :spin="unifiedReportLoading" />
           </button>
           <button
             @click="emit('load-chart-data')"
@@ -72,7 +72,7 @@
             :disabled="chartDataLoading"
             :title="$t('analytics.codebase.actions.refreshCharts')"
           >
-            <i :class="chartDataLoading ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="chartDataLoading ? 'spinner' : 'sync-alt'" :spin="chartDataLoading" />
           </button>
         </div>
       </div>
@@ -345,7 +345,7 @@ function getCategoryIcon(categoryId: string): IconName {
   gap: var(--spacing-2);
 }
 
-.stats-section h3 i {
+.stats-section h3 .icon {
   color: var(--chart-green);
 }
 
@@ -427,7 +427,7 @@ function getCategoryIcon(categoryId: string): IconName {
   gap: var(--spacing-2);
 }
 
-.charts-section .section-header h3 i {
+.charts-section .section-header h3 .icon {
   color: var(--chart-blue);
 }
 
@@ -476,8 +476,9 @@ function getCategoryIcon(categoryId: string): IconName {
   color: var(--text-on-primary);
 }
 
-.category-tab i {
-  font-size: var(--text-sm);
+.category-tab .icon {
+  width: var(--text-sm);
+  height: var(--text-sm);
 }
 
 .tab-count {

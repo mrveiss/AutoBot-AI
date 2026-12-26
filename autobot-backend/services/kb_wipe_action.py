@@ -342,6 +342,7 @@ async def execute_kb_wipe_action(approval: "Approval", session: "AsyncSession") 
         what="the wipe",
         intent=decision_details(approval, self_approval, scope=scope),
         delete=lambda: _wipe(approval, scope, self_approval, record),
+        collections=scope["collections"],
         failure=failed,
         cancelled=lambda exc: _cancelled_details(approval, record, self_approval, exc),
         completion=lambda _: _outcome_details(approval, self_approval, record),

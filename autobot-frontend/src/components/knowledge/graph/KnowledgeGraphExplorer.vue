@@ -25,7 +25,7 @@
           :disabled="loading || !searchQuery.trim()"
           @click="handleSearch"
         >
-          <i :class="loading ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="loading ? 'spinner' : 'search'" :spin="loading" />
         </button>
       </div>
 
@@ -203,7 +203,7 @@ function handleViewTimeline(entityName: string): void {
   margin: var(--spacing-0);
 }
 
-.explorer-header h4 i {
+.explorer-header h4 .icon {
   color: var(--color-primary);
 }
 
@@ -324,9 +324,10 @@ function handleViewTimeline(entityName: string): void {
   gap: var(--spacing-md);
 }
 
-.loading-state i,
-.empty-state i {
-  font-size: var(--text-2xl);
+.loading-state .icon,
+.empty-state .icon {
+  width: var(--text-2xl);
+  height: var(--text-2xl);
 }
 
 /* Entity Grid */
@@ -398,7 +399,7 @@ function handleViewTimeline(entityName: string): void {
   color: var(--text-tertiary);
 }
 
-.entity-meta i {
+.entity-meta .icon {
   margin-right: var(--spacing-1);
 }
 

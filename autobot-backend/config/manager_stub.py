@@ -155,7 +155,7 @@ async def _load_config_async(config_type="main", use_cache=True):
     return {}
 
 
-async def _save_config_async(config_type, data):
+async def _save_config_async(config_type, data, *, chosen=frozenset(), replaced=()):
     raise _not_ready(f"save the {config_type!r} config")
 
 

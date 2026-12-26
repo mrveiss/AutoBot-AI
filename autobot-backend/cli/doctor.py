@@ -110,6 +110,12 @@ def _bootstrap_chromadb_collections(missing: set[str]) -> None:
         client.get_or_create_collection(name)
 
 
+#: What ``autobot_shared.ssot_ollama_host`` reads the Ollama address from.
+_OLLAMA_ADDRESS_VARIABLES = frozenset(
+    {"AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST"}
+)
+
+
 def check_env_file(env_path: str | None = None) -> DoctorCheckResult:
     """Validate required environment variables are present.
 
@@ -128,7 +134,7 @@ def check_env_file(env_path: str | None = None) -> DoctorCheckResult:
         env_path = str(project_root() / "autobot-backend" / ".env")
 
     required_vars = [
-        "OLLAMA_HOST",
+        "AUTOBOT_OLLAMA_HOST",
         "REDIS_URL",
         "CHROMADB_HOST",
     ]
@@ -145,6 +151,8 @@ def check_env_file(env_path: str | None = None) -> DoctorCheckResult:
         defined = {
             line.split("=")[0].strip() for line in content.splitlines() if "=" in line and not line.startswith("#")
         }
+        if defined & _OLLAMA_ADDRESS_VARIABLES:  # any one of them gives the address (#18357)
+            defined.add("AUTOBOT_OLLAMA_HOST")
         missing = [v for v in required_vars if v not in defined]
         if missing:
             return DoctorCheckResult(

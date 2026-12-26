@@ -37,7 +37,7 @@
       </template>
       <template #body="{ item }">
         <p class="m-0 mb-2 text-sm">{{ getActionText(item.mode) }}</p>
-        <div class="flex gap-5 text-xs text-tertiary">
+        <div class="flex gap-5 text-xs text-autobot-text-tertiary">
           <span class="flex items-center gap-1">
             <Icon name="user" />
             {{ item.changed_by || t('featureFlags.changeHistory.system') }}

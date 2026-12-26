@@ -34,6 +34,7 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
 
 from ..base_provider import BaseProvider
+from ..provider_egress import assert_provider_call_allowed
 from .anthropic_format import split_system_and_chat
 from .bedrock_credentials import (
     build_boto3_client,
@@ -563,6 +564,7 @@ class BedrockProvider(BaseProvider):
         """
         credentials: tuple[str | None, str | None, str | None] = (None, None, None)
         try:
+            await assert_provider_call_allowed(self)
             credentials = self._resolve_credentials()
             client = build_boto3_client("bedrock", credentials)
             ids = await asyncio.to_thread(discover_model_ids, client)

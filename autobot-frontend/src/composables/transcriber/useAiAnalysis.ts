@@ -20,6 +20,13 @@ export interface AskOptions {
   language?: string
 }
 
+/** The stable code of a refusal, under either of the two names the backend uses. */
+function refusalCode(body: unknown): string | null {
+  const { error_code: errorCode, code } = (body ?? {}) as { error_code?: unknown; code?: unknown }
+  const found = errorCode ?? code
+  return typeof found === 'string' ? found : null
+}
+
 /**
  * Composable for AI analysis SSE streaming
  * Handles fetch-based SSE stream parsing for transcriber AI analysis.
@@ -35,8 +42,8 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
   const activeAction = ref<AiAnalysisAction | ''>('')
   const progress = ref<{ done: number; total: number } | null>(null)
   const missing = ref<[number, number][]>([])
-  /** Why the last request failed; `reason` is the server's own words when it sent some. */
-  const failure = ref<{ reason: string | null } | null>(null)
+  /** Why the last request failed: the refusal code the server sent, else null. Its text is only logged. */
+  const failure = ref<{ code: string | null } | null>(null)
   let controller: AbortController | null = null
 
   /** Show a stored result of *action* without generating it again. */
@@ -84,10 +91,14 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
         throw new Error('No response body reader available')
       }
 
+      let ended = false // by the end marker or an error event; without either the answer is only a part
       await readSseLines(reader, (line) => {
         const data = sseData(line)?.trim()
         if (data === undefined) return
-        if (data === '[DONE]') return false
+        if (data === '[DONE]') {
+          ended = true
+          return false
+        }
         try {
           const parsed = JSON.parse(data)
           if (parsed.progress) progress.value = parsed.progress
@@ -96,17 +107,20 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
             content.value += parsed.content
           }
           if (parsed.error) {
-            failure.value = { reason: String(parsed.error) }
+            logger.error('AI analysis reported an error', parsed.error)
+            failure.value = { code: refusalCode(parsed) }
+            ended = true
             return false
           }
         } catch {
           // Ignore malformed JSON in SSE stream
         }
       })
+      if (!ended) failure.value = { code: null }
     } catch (err) {
       if ((err as { name?: string } | null)?.name === 'AbortError') return
       logger.error('AI ask failed', err)
-      failure.value = { reason: isHttpError(err) ? err.detail : null }
+      failure.value = { code: isHttpError(err) ? refusalCode(err.details?.detail) : null }
     } finally {
       streaming.value = false
     }

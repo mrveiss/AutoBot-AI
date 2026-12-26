@@ -1,6 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import CommitSelect from '@/components/transcriber/CommitSelect.vue'
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
@@ -32,18 +33,19 @@ const hint = (blocked?: boolean) => (blocked ? t('transcriber.correct.saveFirst'
     >
       <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.display_name }}</option>
     </CommitSelect>
-    <button type="button" class="btn btn-sm segment-split" :disabled="hasDraft" :title="hint(hasDraft)" @click="emit('split')">
+    <BaseButton variant="outline" size="sm" class="segment-split" :disabled="hasDraft" :title="hint(hasDraft)" @click="emit('split')">
       {{ t(splitting ? 'transcriber.correct.splitHere' : 'transcriber.correct.split') }}
-    </button>
-    <button
+    </BaseButton>
+    <BaseButton
       v-if="canJoin"
-      type="button"
-      class="btn btn-sm segment-join"
+      variant="outline"
+      size="sm"
+      class="segment-join"
       :disabled="hasDraft"
       :title="hint(hasDraft)"
       @click="emit('join')"
     >
       {{ t('transcriber.correct.join') }}
-    </button>
+    </BaseButton>
   </div>
 </template>
