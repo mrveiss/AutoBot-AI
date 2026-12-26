@@ -837,6 +837,7 @@ async def mcp_crawl_site(
 
     try:
         from chat_workflow.tool_handler import _format_crawl_results
+        from knowledge.connectors.claim import ingest_report, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
 
@@ -844,6 +845,7 @@ async def mcp_crawl_site(
             connector_id="mcp_crawl", connector_type="web_crawler", name="mcp_crawl", config={"urls": seed_urls}
         )
         connector = WebCrawlerConnector(cfg)
+        tally = new_tally("mcp_crawl")
         with caller_write_scope_for(writer_for(current_user)):  # #18122: ingested pages are the caller's own
             results = await connector.crawl(
                 seed_urls=seed_urls,
@@ -852,8 +854,10 @@ async def mcp_crawl_site(
                 respect_robots=respect_robots,
                 ingest=ingest,
                 same_origin=same_origin,
+                sync_result=tally,
             )
-        return {"success": True, "page_count": len(results), "markdown": _format_crawl_results(seed_urls, results)}
+        body = {"success": True, "page_count": len(results), "markdown": _format_crawl_results(seed_urls, results)}
+        return body | ingest_report(tally) if ingest else body
     except Exception as exc:
         logger.error("mcp_crawl_site failed: %s", exc)
         return {"success": False, "error": "Internal server error"}

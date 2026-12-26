@@ -17,6 +17,7 @@ from knowledge.connectors.models import ConnectorConfig
 from knowledge.connectors.web_crawler import WebCrawlerConnector, _fetch_result_to_content, _url_to_source_id
 from knowledge.write_scope import guard_caller_metadata
 from services.run_jwt import run_jwt_principal
+from tests.helpers._storing_kb import StoringFakeKB
 from web_fetch.types import FetchResult
 
 URL = "https://example.test/page"
@@ -36,14 +37,19 @@ def _kb(stored: list) -> SimpleNamespace:
     return SimpleNamespace(store_fact=store_fact)
 
 
-async def _crawl(user: dict) -> tuple:
-    stored: list = []
+async def _crawl_into(kb, user: dict) -> dict:
+    """The route's answer to *user* crawling ``URL`` with ingest into *kb*."""
     request = {"seed_urls": [URL], "ingest": True, "respect_robots": False}
     with (
-        patch("knowledge.get_knowledge_base", AsyncMock(return_value=_kb(stored))),
+        patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)),
         patch.object(WebCrawlerConnector, "_crawl_seed", AsyncMock(return_value=[PAGE])),
     ):
-        assert (await knowledge_mcp.mcp_crawl_site(request, current_user=user))["success"] is True
+        return await knowledge_mcp.mcp_crawl_site(request, current_user=user)
+
+
+async def _crawl(user: dict) -> tuple:
+    stored: list = []
+    assert (await _crawl_into(_kb(stored), user))["success"] is True
     [written] = stored
     return written
 
@@ -58,8 +64,23 @@ async def test_a_crawled_page_is_the_callers_and_private(user: dict) -> None:
 
 
 @pytest.mark.asyncio
-async def test_two_callers_crawling_one_page_get_two_facts() -> None:
-    assert (await _crawl(ADMIN))[0] != (await _crawl(BOB))[0]
+async def test_a_second_callers_crawl_of_a_page_is_stored_and_a_repeat_is_counted_as_already_there() -> None:
+    """Through the real ``store_fact`` and its duplicate check (#18122)."""
+    with StoringFakeKB().rows_patched() as kb:
+        answers = [await _crawl_into(kb, user) for user in (ADMIN, BOB, BOB)]
+
+    assert [(a["stored"], a["duplicate"], a["failed"]) for a in answers] == [(1, 0, 0), (1, 0, 0), (0, 1, 0)]
+    assert sorted(row["metadata"]["owner_id"] for row in kb.rows.values()) == ["alice", "bob"]
+    assert {row["metadata"]["source_type"] for row in kb.rows.values()} == {"connector"}
+
+
+@pytest.mark.asyncio
+async def test_a_crawl_that_stored_nothing_does_not_report_success() -> None:
+    kb = SimpleNamespace(store_fact=AsyncMock(return_value={"status": "error", "message": "no"}))
+
+    answer = await _crawl_into(kb, BOB)
+
+    assert (answer["success"], answer["stored"], answer["failed"]) == (False, 0, 1)
 
 
 @pytest.mark.asyncio

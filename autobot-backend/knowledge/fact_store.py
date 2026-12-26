@@ -161,20 +161,20 @@ async def existing_fact_ids(fact_ids: Sequence[str]) -> set[str]:
         return set(found.scalars().all())
 
 
-async def fact_id_for_content_hash(digest: str) -> str | None:
-    """The recorded fact carrying *digest*, for deduplication on create."""
+async def fact_ids_for_content_hash(digest: str) -> list[str]:
+    """Every recorded fact carrying *digest*: each owner of one text has their own (#18122)."""
     factory = get_async_session_factory()
     async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest).limit(1))
-        return found.scalar_one_or_none()
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.content_hash == digest))
+        return list(found.scalars().all())
 
 
-async def fact_id_for_unique_key(unique_key: str) -> str | None:
-    """The recorded fact carrying *unique_key*, for idempotent ingest."""
+async def fact_ids_for_unique_key(unique_key: str) -> list[str]:
+    """Every recorded fact carrying *unique_key*, for idempotent ingest."""
     factory = get_async_session_factory()
     async with factory() as session:
-        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key).limit(1))
-        return found.scalar_one_or_none()
+        found = await session.execute(select(KnowledgeFact.id).where(KnowledgeFact.unique_key == unique_key))
+        return list(found.scalars().all())
 
 
 def backfill_candidates() -> tuple:

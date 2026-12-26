@@ -1,0 +1,76 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A fake KnowledgeBase whose real ``store_fact`` runs, for tests of what it stores and answers (#18122)."""
+
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, patch
+
+from knowledge import fact_store
+from knowledge.ownership import KnowledgeOwnership
+from tests.helpers.fake_kb import FactsFakeKB
+
+
+class _DictRedis:
+    """The few sync Redis commands ``store_fact`` and its dedup lookups use, over dicts."""
+
+    def __init__(self):
+        self.strings: dict = {}
+        self.hashes: dict = {}
+
+    def get(self, key):
+        return self.strings.get(key)
+
+    def set(self, key, value):
+        self.strings[key] = value
+
+    def hset(self, key, mapping):
+        self.hashes.setdefault(key, {}).update(mapping)
+
+    def hgetall(self, key):
+        return dict(self.hashes.get(key, {}))
+
+    def sadd(self, key, *values):
+        pass
+
+
+class StoringFakeKB(FactsFakeKB):
+    """``FactsFakeKB`` whose real ``store_fact`` runs, dedup included, over in-memory rows and Redis (#18122).
+
+    Patch ``knowledge.fact_store``'s row functions with :meth:`rows_patched`, and nothing inside ``store_fact``'s
+    duplicate check. No embedding is made; pass *vector_store* to exercise the near-duplicate path.
+    """
+
+    def __init__(self, vector_store=None):
+        super().__init__(vector_store=vector_store)
+        self.redis_client = _DictRedis()
+        self.ownership_manager = KnowledgeOwnership(self.redis_client)
+        self.rows: dict = {}
+
+    async def _vectorize_fact_in_chromadb(self, *_args, **_kwargs):
+        pass
+
+    @contextmanager
+    def rows_patched(self):
+        async def persist(fact_id, content, metadata, *, hash_content=None):
+            digest = fact_store.content_hash(hash_content if hash_content is not None else content)
+            self.rows[fact_id] = {"content": content, "metadata": dict(metadata), "content_hash": digest}
+
+        async def load(fact_id):
+            return self.rows.get(fact_id)
+
+        async def by_hash(digest):
+            return [fact_id for fact_id, row in self.rows.items() if row["content_hash"] == digest]
+
+        async def by_unique_key(key):
+            return [fact_id for fact_id, row in self.rows.items() if row["metadata"].get("unique_key") == key]
+
+        with (
+            patch.object(fact_store, "persist_fact", persist),
+            patch.object(fact_store, "load_fact", load),
+            patch.object(fact_store, "fact_ids_for_content_hash", by_hash),
+            patch.object(fact_store, "fact_ids_for_unique_key", by_unique_key),
+            patch("knowledge.facts.index_ownership", AsyncMock()),
+        ):
+            yield self

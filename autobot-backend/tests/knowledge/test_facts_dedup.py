@@ -228,7 +228,7 @@ class TestStoreFact:
             # Redis reports no hash, so the dedup lookup falls through to the
             # durable index; without this the result would depend on whatever
             # rows the developer's database happens to hold.
-            patch("knowledge.fact_store.fact_id_for_content_hash", new=AsyncMock(return_value=None)),
+            patch("knowledge.fact_store.fact_ids_for_content_hash", new=AsyncMock(return_value=[])),
         ):
             result = await kb.store_fact("Completely different content", metadata={"category": "test"})
 
@@ -332,7 +332,7 @@ class TestStoreFact:
             # Redis reports no hash, so the dedup lookup falls through to the
             # durable index; without this the result would depend on whatever
             # rows the developer's database happens to hold.
-            patch("knowledge.fact_store.fact_id_for_content_hash", new=AsyncMock(return_value=None)),
+            patch("knowledge.fact_store.fact_ids_for_content_hash", new=AsyncMock(return_value=[])),
         ):
             result = await kb.store_fact("Brand new fact", metadata={})
 
