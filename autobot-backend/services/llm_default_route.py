@@ -9,6 +9,8 @@ provider credentials. Every other request goes to the switched provider or fails
 provider only through a fallback chain an operator configured for the switched one, and never when the
 setting cannot be read.
 
+A call tied to one provider (``TiedProvider``) is held to it while the switch is set or cannot be read.
+
 The main turn of the chat workflow does not follow the switch yet: it posts straight to its Ollama endpoint.
 """
 
@@ -43,6 +45,24 @@ def _not_a_fallback(switched: str, wanted: str) -> str:
     )
 
 
+def _tied_unavailable(tied: str) -> str:
+    return (
+        f"The language model provider is switched, or the setting cannot be read, and this task runs on a model "
+        f"only {tied} serves, which could not answer. Nothing was sent to another provider."
+    )
+
+
+class TiedProvider(str):
+    """A provider name that is also a limit: the call's model exists only there.
+
+    The registry may answer a named provider with another one. While a switch is set, or cannot be read, a tied
+    call is held to its provider or fails; with no switch it behaves as any named provider does.
+    """
+
+
+OLLAMA_ONLY = TiedProvider("ollama")
+
+
 @dataclass(frozen=True)
 class DefaultRoute:
     """The provider and model one request starts with, and what it may fall back to."""
@@ -52,6 +72,7 @@ class DefaultRoute:
     switched: str | None = None  # set when the switch applies
     allowed: frozenset[str] = frozenset()  # the switched provider and its configured fallbacks
     failure: str | None = None  # why this request cannot be served
+    held_message: str | None = None  # set for a tied call that is being held: what to say when it cannot be
 
     async def resolve(self, registry: Any, provider_name: str | None, conversation_id: str | None) -> tuple:
         """``resolve_attempt_provider`` for one attempt, held to what this route allows."""
@@ -61,10 +82,10 @@ class DefaultRoute:
             return await resolve_attempt_provider(registry, provider_name, conversation_id)
         wanted = provider_name or self.provider_name
         if wanted not in self.allowed:
-            return None, _not_a_fallback(self.switched, str(wanted))
+            return None, self.held_message or _not_a_fallback(self.switched, str(wanted))
         provider, failure = await resolve_attempt_provider(registry, wanted, None)
         if provider is None or provider.provider_name != wanted:
-            return None, failure or switched_unavailable(self.switched)
+            return None, failure or self.held_message or switched_unavailable(self.switched)
         return provider, None
 
     def view(self, registry: Any) -> Any:
@@ -159,6 +180,17 @@ async def _switched_route(registry: Any, fallbacks: Any, switch: ProviderSwitch,
     return DefaultRoute(switch.provider, model, switch.provider, allowed, switched_unavailable(switch.provider))
 
 
+async def _held_route(store: SwitchStore, unswitched: DefaultRoute) -> DefaultRoute:
+    """A tied call: as it was with no switch, else held to its provider. An unreadable setting counts as set."""
+    try:
+        if await store.load() is None:
+            return unswitched
+    except SwitchStoreUnavailable:
+        logger.warning("The provider switch cannot be read; holding a tied call to %s", unswitched.provider_name)
+    tied = str(unswitched.provider_name)
+    return DefaultRoute(tied, unswitched.model_name, tied, frozenset([tied]), held_message=_tied_unavailable(tied))
+
+
 async def default_route(
     store: SwitchStore,
     registry: Any,
@@ -171,6 +203,8 @@ async def default_route(
 ) -> DefaultRoute:
     """The route of one request. *model_name* is what the caller named; *routed_model* what was picked for it."""
     unswitched = DefaultRoute(provider_name, model_name or routed_model)
+    if isinstance(provider_name, TiedProvider):
+        return await _held_route(store, unswitched)
     if provider_name or _chosen_elsewhere(registry, conversation_id):
         return unswitched
     try:
@@ -194,6 +228,7 @@ async def route_request(registry: Any, llm_request: Any, *, named_model: str | N
         get_fallback_chain_manager(),
         provider_name=None,
         model_name=named_model,
+        conversation_id=(llm_request.metadata or {}).get("conversation_id"),
         routed_model=llm_request.model_name,
     )
     if route.switched is not None:
@@ -214,10 +249,10 @@ async def switch_allows(provider_name: str) -> bool:
 
 
 class PinnedProviderChat:
-    """``LLMService.chat`` for a model that belongs to one provider: it names that provider."""
+    """``LLMService.chat`` for a model that belongs to one provider: it ties the call to it."""
 
     def __init__(self, provider_name: str) -> None:
-        self._provider_name = provider_name
+        self._provider_name = TiedProvider(provider_name)
 
     async def chat(self, **kwargs: Any) -> Any:
         from services.llm_service import get_llm_service  # llm_service imports this module

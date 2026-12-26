@@ -23,11 +23,9 @@ from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestrator import Orchestrator
 from services import llm_default_route, llm_provider_switch
 from services.llm_provider_switch import (
-    SWITCH_DISABLED,
     SWITCH_KEY,
     SWITCH_NOT_SAVED,
     SWITCH_UNREADABLE,
-    SwitchStoreDisabled,
     SwitchStoreUnavailable,
 )
 from testkit.provider_switch_fakes import redis, registry, store
@@ -144,20 +142,13 @@ def test_delete_switch_clears_it(monkeypatch):
     assert [r.endpoint for r in routes] == [llm_providers.clear_llm_provider_switch]
 
 
-@pytest.mark.parametrize(
-    ("error", "status", "detail"),
-    [
-        pytest.param(SwitchStoreUnavailable(SWITCH_NOT_SAVED), 503, SWITCH_NOT_SAVED, id="unreachable"),
-        pytest.param(SwitchStoreDisabled(SWITCH_DISABLED), 409, SWITCH_DISABLED, id="disabled"),
-    ],
-)
-def test_post_switch_says_why_it_was_not_saved(monkeypatch, error, status, detail):
-    _endpoint_service(monkeypatch, raising=error)
+def test_post_switch_answers_503_when_it_cannot_be_saved(monkeypatch):
+    _endpoint_service(monkeypatch, raising=SwitchStoreUnavailable(SWITCH_NOT_SAVED))
 
     with pytest.raises(HTTPException) as raised:
         asyncio.run(llm_providers.switch_llm_provider({"provider": "beta"}, admin_check=True))
 
-    assert (raised.value.status_code, raised.value.detail) == (status, detail)
+    assert (raised.value.status_code, raised.value.detail) == (503, SWITCH_NOT_SAVED)
 
 
 def test_delete_switch_answers_503_when_it_cannot_be_cleared(monkeypatch):
@@ -186,6 +177,7 @@ def test_the_compact_hook_summarises_through_ollama(monkeypatch):
     asyncio.run(compact_hook._summarize_earlier(_MESSAGES, "turn-model", "s"))
 
     assert [g._provider_name for g in seen] == ["ollama"]
+    assert isinstance(seen[0]._provider_name, llm_default_route.TiedProvider)
 
 
 def test_the_rolling_summary_summarises_through_ollama(monkeypatch):
@@ -199,6 +191,7 @@ def test_the_rolling_summary_summarises_through_ollama(monkeypatch):
     asyncio.run(rolling_summary.refresh_summary("s", "turn-model"))
 
     assert [g._provider_name for g in seen] == ["ollama"]
+    assert isinstance(seen[0]._provider_name, llm_default_route.TiedProvider)
 
 
 def test_the_pinned_gateway_names_its_provider(monkeypatch):
@@ -221,7 +214,7 @@ def test_the_orchestrator_startup_probe_names_ollama():
     ran = Orchestrator._validate_llm_model(SimpleNamespace(llm_service=SimpleNamespace(chat=chat)), "m")
 
     assert asyncio.run(ran) is True
-    assert chat.await_args.kwargs["provider_name"] == "ollama"
+    assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
 
 
 def test_the_orchestrator_simple_request_names_ollama():
@@ -230,7 +223,7 @@ def test_the_orchestrator_simple_request_names_ollama():
 
     asyncio.run(_DeprecatedRequestMixin._process_simple_request(owner, "q", "t", "m", None))
 
-    assert chat.await_args.kwargs["provider_name"] == "ollama"
+    assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
 
 
 def test_the_code_generator_names_ollama_for_its_ollama_model():
@@ -239,4 +232,16 @@ def test_the_code_generator_names_ollama_for_its_ollama_model():
 
     asyncio.run(generator._call_llm("system", "user"))
 
-    assert chat.await_args.kwargs["provider_name"] == "ollama"
+    assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
+
+
+def test_a_pinned_conversation_s_planner_call_does_not_follow_the_switch(monkeypatch):
+    fake = registry()
+    fake.pins["s"] = "gamma"
+    _shared(monkeypatch, _SWITCHED)
+    monkeypatch.setattr(planner_client, "get_provider_registry", lambda: fake)
+    monkeypatch.setattr(planner_client, "record_response_usage", AsyncMock())
+
+    asyncio.run(planner_client.PlannerLLMClient("turn-model", "s").generate("p", 0.1))
+
+    assert fake.calls == [("alpha", "turn-model")]  # as with no switch

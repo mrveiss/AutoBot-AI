@@ -5,6 +5,7 @@
 """#19733: the failsafe has a real fallback, on models every install pulls."""
 
 import asyncio
+import importlib
 import re
 import time
 from pathlib import Path
@@ -14,10 +15,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import yaml
 
-from agents.failsafe_models import failsafe_primary_model, failsafe_secondary_model
+from agents.failsafe_models import failsafe_primary_model, failsafe_provider, failsafe_secondary_model
 from agents.llm_failsafe_agent import LLMFailsafeAgent, LLMTier
 from autobot_shared.agent_model_tiers import AGENT_TIERS, TIER_MODELS
 from autobot_shared.ssot_config import AgentConfigurationError
+from services.llm_default_route import TiedProvider
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -110,3 +112,41 @@ def test_the_fallback_really_asks_a_different_model() -> None:
     assert (result.tier, result.model) == (LLMTier.SECONDARY, "second")
     assert [c.kwargs["model_name"] for c in service.chat.await_args_list] == ["first", "second"]
     assert {c.kwargs["provider_name"] for c in service.chat.await_args_list} == {"ollama"}  # #23730
+
+
+@pytest.mark.parametrize(
+    ("model", "asked"),
+    [
+        pytest.param(TIER_MODELS[AGENT_TIERS["llm_failsafe"]], "ollama", id="tier-tag"),
+        pytest.param("llama3.2:1b", "ollama", id="deployed-tag"),
+        pytest.param("phi3", "ollama", id="bare-local-name"),
+        pytest.param("gpt-4o-mini", "openai", id="hosted-model"),
+        pytest.param("ft:gpt-4o-mini:org::id", "openai", id="hosted-fine-tune"),
+        pytest.param("anthropic.claude-3-haiku-20240307-v1:0", "openai", id="hosted-version-suffix"),
+    ],
+)
+def test_an_ollama_model_is_not_sent_to_a_cloud_default(model, asked) -> None:
+    provider = failsafe_provider(model, "openai")
+
+    assert provider == asked
+    assert isinstance(provider, TiedProvider) is (asked == "ollama")
+
+
+@pytest.mark.asyncio
+async def test_both_tiers_ask_ollama_on_a_cloud_default() -> None:
+    service = SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(error=None, content="")))
+    agent = LLMFailsafeAgent.__new__(LLMFailsafeAgent)
+    agent.logger, agent.llm_provider = MagicMock(), "openai"
+    agent.primary_models, agent.secondary_models = ["llama3.2:1b"], ["phi3:mini"]
+    agent.tier_stats = {tier: {"requests": 0} for tier in LLMTier}
+    agent.timeouts = {tier: 5 for tier in LLMTier}
+    agent._create_structured_messages = lambda *_a: []
+    agent._simplify_prompt = lambda prompt: prompt
+    agent._update_tier_stats = agent._mark_tier_unhealthy = MagicMock()
+    agent._try_basic_response = AsyncMock(return_value=None)
+
+    llm_module = importlib.import_module("services.llm_service")
+    with patch.object(llm_module, "get_llm_service", lambda: service, create=True):
+        await agent._try_primary_llm("q", None, time.time())
+
+    assert [c.kwargs["provider_name"] for c in service.chat.await_args_list] == ["ollama", "ollama"]

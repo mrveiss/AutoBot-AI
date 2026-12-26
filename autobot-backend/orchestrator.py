@@ -88,6 +88,7 @@ from orchestration.performance_tracker import PerformanceTracker
 from orchestration.primitives.retry import (  # noqa: F401 — re-exported
     retry_with_backoff,
 )
+from services.llm_default_route import OLLAMA_ONLY
 from services.llm_service import get_llm_service
 
 # Shared agent selection utilities (Issue #292)
@@ -392,7 +393,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 [{"role": "user", "content": "Test connection"}],
                 model_name=model_name,
                 max_tokens=LLMDefaults.MINIMAL_MAX_TOKENS,
-                provider_name="ollama",  # the one health-checked before this; a switch must not stop startup (#23730)
+                provider_name=OLLAMA_ONLY,  # health-checked just before; a switch must not stop startup (#23730)
             )
             return not response.error and bool(response.content)
         except Exception as e:

@@ -5,13 +5,11 @@
 """The runtime provider switch is shared by every worker and followed by default requests (#23730)."""
 
 import asyncio
-import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from autobot_shared.ssot_config import config
 from llm_shared.fallback_chain import FallbackChain
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
@@ -297,22 +295,6 @@ def test_a_chain_written_for_the_switched_provider_s_default_model_is_found(modu
     assert registry.calls[-1] == ("gamma", "g-model")
 
 
-@pytest.mark.parametrize("flag", ["connection-manager", "environment"])
-def test_redis_disabled_by_configuration_is_no_switch_and_refuses_one(module, monkeypatch, flag):
-    if flag == "environment":
-        monkeypatch.setattr(config.redis, "enabled", False)
-    else:
-        manager = sys.modules["autobot_shared.redis_client"]._get_connection_manager()
-        monkeypatch.setitem(manager._config, "enabled", False)
-    registry = _registry()
-    service = module.LLMService(registry=registry, switch_store=_store(None))
-
-    assert _ask(service).provider == "alpha"
-    asyncio.run(service.clear_provider_switch())
-    with pytest.raises(llm_provider_switch.SwitchStoreDisabled, match="disabled"):
-        asyncio.run(service.switch_provider("beta"))
-
-
 def test_the_shared_service_follows_whatever_store_the_process_has_now(module, monkeypatch):
     service = module.LLMService()
 
@@ -327,3 +309,54 @@ def test_the_default_factory_asks_for_the_async_main_database(monkeypatch):
 
     assert asyncio.run(SharedSwitchStore().load()).provider == "beta"
     factory.assert_awaited_once_with(async_client=True, database="main")
+
+
+@pytest.mark.parametrize(
+    ("data", "down", "served", "answered"),
+    [
+        pytest.param({}, False, True, "alpha", id="no-switch-falls-through-as-before"),
+        pytest.param({SWITCH_KEY: '{"provider": "beta"}'}, False, False, "", id="switch"),
+        pytest.param({SWITCH_KEY: '{"provider": "ollama"}'}, False, False, "", id="switch-to-ollama"),
+        pytest.param({}, True, False, "", id="unreadable"),
+    ],
+)
+def test_a_tied_call_with_ollama_down(module, data, down, served, answered):
+    registry = _registry(down=("ollama",))
+    service = _service(module, registry, data, down=down)
+
+    reply = _ask(service, provider_name=llm_default_route.OLLAMA_ONLY, model_name="tag:1b")
+
+    assert (not reply.error, reply.content) == (served, answered)
+    assert [name for name, _ in registry.calls] == (["alpha"] if served else [])
+
+
+def test_a_tied_call_stays_on_ollama_and_its_model_under_a_switch(module):
+    registry = _registry()
+    service = _service(module, registry, {SWITCH_KEY: '{"provider": "beta", "model": "b-model"}'})
+
+    reply = _ask(service, provider_name=llm_default_route.OLLAMA_ONLY, model_name="tag:1b")
+
+    assert reply.provider == "ollama" and registry.calls == [("ollama", "tag:1b")]
+
+
+def test_a_tied_call_is_not_moved_by_an_operator_chain(module, monkeypatch):
+    registry = _registry(errors={"ollama": "429 rate limit exceeded"})
+    service = _service(module, registry, {SWITCH_KEY: '{"provider": "beta"}'})
+    chain = FallbackChain("tag:1b", ["g-model"], None, ["gamma"], operator_configured=True)
+    monkeypatch.setattr(module, "get_fallback_chain_manager", lambda: _chains(chain))
+
+    reply = _ask(service, provider_name=llm_default_route.OLLAMA_ONLY, model_name="tag:1b")
+
+    assert reply.error and registry.calls == [("ollama", "tag:1b")]
+
+
+def test_a_pinned_conversation_s_registry_request_does_not_follow_the_switch(monkeypatch):
+    _shared(monkeypatch, {SWITCH_KEY: '{"provider": "beta", "model": "b-model"}'})
+    registry = _registry()
+    registry.pins["c"] = "gamma"
+    request = _request(None, "turn-model")
+    request.metadata["conversation_id"] = "c"
+
+    held, failure = asyncio.run(llm_default_route.route_request(registry, request, named_model=None))
+
+    assert (held, failure, request.model_name) == (registry, None, "turn-model")

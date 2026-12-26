@@ -19,6 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_types import TaskComplexity
 from constants.threshold_constants import LLMDefaults
 from llm_shared.response_failure import response_failed
+from services.llm_default_route import OLLAMA_ONLY
 from task_execution_tracker import Priority, TaskType, get_task_tracker
 
 logger = get_logger(__name__)
@@ -145,7 +146,7 @@ class _DeprecatedRequestMixin:
         response = await self.llm_service.chat(
             [{"role": "user", "content": user_message}],
             model_name=model,
-            provider_name="ollama",  # our configured Ollama models (#23730)
+            provider_name=OLLAMA_ONLY,  # our configured Ollama models (#23730)
             max_tokens=LLMDefaults.ENRICHED_MAX_TOKENS,
             context=context,
         )
