@@ -501,7 +501,7 @@ async def _cleanup_orphan_documents_async(dry_run: bool) -> dict:
     """Async core for cleanup_orphan_documents Celery task."""
     from services.knowledge.doc_indexer import get_doc_indexer_service
 
-    service = get_doc_indexer_service()
+    service = await asyncio.to_thread(get_doc_indexer_service)  # #18998: it reads config
     if not getattr(service, "_initialized", False):
         await service.initialize()
 
