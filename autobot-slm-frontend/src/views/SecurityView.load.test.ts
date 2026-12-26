@@ -18,6 +18,9 @@ const api = {
   getAuditLogs: vi.fn(),
   getTlsEndpoints: vi.fn(),
   getFleetCerts: vi.fn(),
+  getSecurityEvents: vi.fn(),
+  getThreatSummary: vi.fn(),
+  getSecurityPolicies: vi.fn(),
 }
 
 vi.mock('vue-router', () => ({
@@ -34,6 +37,8 @@ const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', mes
 // The views share the reactive route, so one that stays mounted would load its tab in a later test too.
 enableAutoUnmount(afterEach)
 
+const summary = (total: number) => ({ total_threats: total, critical: 0, high: 0, medium: 0, low: 0, resolved: 0 })
+
 async function open(tab: string) {
   route.params.tab = tab
   const wrapper = mount(SecurityView, { global: { plugins: [i18n] } })
@@ -49,6 +54,9 @@ describe('SecurityView loads the tab the route names (#14778)', () => {
     api.getAuditLogs.mockReset().mockResolvedValue({ logs: [], total: 0 })
     api.getTlsEndpoints.mockReset().mockResolvedValue({ endpoints: [], total: 0, expiring_soon: 0 })
     api.getFleetCerts.mockReset().mockResolvedValue([])
+    api.getSecurityEvents.mockReset().mockResolvedValue({ events: [], total: 0 })
+    api.getThreatSummary.mockReset().mockResolvedValue(summary(0))
+    api.getSecurityPolicies.mockReset().mockResolvedValue({ policies: [], total: 0 })
   })
 
   it('loads both certificate lists when the page is opened on that tab', async () => {
@@ -78,6 +86,30 @@ describe('SecurityView loads the tab the route names (#14778)', () => {
     expect(wrapper.text()).toContain(S.fleetCertsLoadFailed)
     expect(wrapper.text()).not.toContain(S.noTLSCertificatesFoundClickUpload)
     expect(wrapper.text()).not.toContain(S.noCertRecordsYetRun)
+  })
+
+  it('does not call events or policies that failed to load an empty list', async () => {
+    api.getSecurityEvents.mockRejectedValue(new Error('HTTP 503'))
+    api.getSecurityPolicies.mockRejectedValue(new Error('HTTP 503'))
+    const wrapper = await open('threats')
+    expect(wrapper.text()).toContain(S.failedToLoadSecurityEvents)
+    expect(wrapper.text()).not.toContain(S.noSecurityEventsFound)
+    route.params.tab = 'policies'
+    await flushPromises()
+    expect(wrapper.text()).toContain(S.failedToLoadSecurityPolicies)
+    expect(wrapper.text()).not.toContain(S.noSecurityPoliciesConfiguredCreateYour)
+  })
+
+  it('keeps the newest threat summary when an older one arrives last', async () => {
+    let answerOlder!: (value: unknown) => void
+    api.getThreatSummary.mockReturnValueOnce(new Promise((resolve) => { answerOlder = resolve })).mockResolvedValue(summary(41))
+    const wrapper = await open('threats')
+    await wrapper.findAll('[role="tab"]').find((b) => b.text() === S.threatDetection)!.trigger('click')
+    await flushPromises()
+    answerOlder(summary(97))
+    await flushPromises()
+    expect(wrapper.text()).toContain('41')
+    expect(wrapper.text()).not.toContain('97')
   })
 
   it('ignores a fleet request that fails after a newer one succeeded', async () => {

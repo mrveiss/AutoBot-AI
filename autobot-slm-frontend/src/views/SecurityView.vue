@@ -18,7 +18,7 @@ import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useLatestLoad } from '@/composables/useLatestLoad'
-import { BaseModal, usePagination, BasePagination, useToast, createLogger } from '@autobot/ui'
+import { BaseModal, usePagination, BasePagination, useToast, createLogger, useLatestRequest } from '@autobot/ui'
 import type { TLSEndpointResponse, FleetCert } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
 import AuditLogTable from './security/AuditLogTable.vue'
@@ -227,9 +227,12 @@ function onEventSeverityChange() {
   fetchSecurityEvents()
 }
 
+const summaryRequests = useLatestRequest()
 async function fetchThreatSummary() {
+  const token = summaryRequests.begin()
   try {
     const response = await slmApi.getThreatSummary(24)
+    if (!summaryRequests.isCurrent(token)) return
     threatSummary.value = response
     logger.info('Threat summary loaded')
   } catch (err) {
@@ -742,8 +745,8 @@ const scoreColor = computed(() => {
         </select>
       </div>
 
-      <!-- Events List -->
-      <div class="card">
+      <!-- Events List: events that did not load (see the error above) are not "no events" -->
+      <div v-if="securityEvents.length > 0 || !error" class="card">
         <div v-if="securityEvents.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noSecurityEventsFound') }}</div>
         <div v-else class="divide-y divide-autobot-border">
           <div
@@ -821,8 +824,8 @@ const scoreColor = computed(() => {
 
     <!-- Security Policies -->
     <div v-else-if="activeTab === 'policies'" role="tabpanel" :aria-label="$t('securityView.securityPolicies')">
-      <!-- Policies List -->
-      <div class="card">
+      <!-- Policies List: policies that did not load (see the error above) are not "no policies" -->
+      <div v-if="policies.length > 0 || !error" class="card">
         <div v-if="policies.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noSecurityPoliciesConfiguredCreateYour') }}</div>
         <div v-else class="divide-y divide-autobot-border">
           <div

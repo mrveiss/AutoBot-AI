@@ -42,6 +42,20 @@ describe('usePerformanceMonitoring trace errors (#14778)', () => {
     expect(error.value).toBe('HTTP 503')
   })
 
+  it('keeps the newest list when an older request answers last', async () => {
+    const reply = (total: number) => ({ ok: true, status: 200, json: async () => ({ traces: [], total }) })
+    let answerOlder!: (value: unknown) => void
+    rawRequest.mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => { answerOlder = resolve }))
+      .mockResolvedValue(reply(7))
+    const { fetchTraces, traceTotal } = setup()
+    const older = fetchTraces({ hours: 1 })
+    await fetchTraces({ hours: 24 })
+    answerOlder(reply(99))
+    await older
+    expect(traceTotal.value).toBe(7)
+  })
+
   it('ignores a list request that fails after a newer one succeeded', async () => {
     let failOlder!: (err: Error) => void
     rawRequest.mockReset()
