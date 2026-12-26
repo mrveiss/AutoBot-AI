@@ -10,9 +10,13 @@
 #   node_cert.sh request  on the node: a signing request made with the node's own key
 #   node_cert.sh sign     on the SLM: the certificate for that request
 #   node_cert.sh install  on the node: check it, copy the old one aside, put it in place, reload nginx
+#   node_cert.sh record   on the SLM: keep a copy of the certificate a node uses, for the next step
+#   node_cert.sh waiting  on the SLM: "ready", or "waiting for <names>" without one that verifies
+#   node_cert.sh trust    on the node: put the CA certificate where its services look for it
 #
 # Environment: NODE_CERT_DIR (node), NODE_CERT_SAN (the names it must carry), NODE_CERT_CA (the CA
-# certificate, PEM), NODE_CERT_CN (request, sign), NODE_CERT_CSR and NODE_CERT_CA_DIR (sign), NODE_CERT_NEW (install, PEM).
+# certificate, PEM), NODE_CERT_CN (request, sign), NODE_CERT_CSR and NODE_CERT_CA_DIR (sign), NODE_CERT_NEW (install, record: PEM;
+# empty in record for a node without a certificate), NODE_CERT_ROWS (record, waiting: inventory names).
 #
 # The answer, and "failed: <why>" on an error, are lines on stdout: Ansible runs a script on a terminal,
 # where stderr is mixed into stdout and lines end in CRLF.
@@ -66,11 +70,15 @@ is_own_self_signed() {  # $1 certificate
         verifies_with "$1" "$1"
 }
 
+trusts_another_ca() {
+    [[ -f "${NODE_CERT_DIR}/ca-cert.pem" ]] &&
+        [[ "$(openssl x509 -in "${NODE_CERT_DIR}/ca-cert.pem" -noout -pubkey)" != \
+            "$(openssl x509 -noout -pubkey <<<"$NODE_CERT_CA")" ]]
+}
+
 state() {
     node_files || { echo "skip no certificate and key on this node"; return; }
-    if [[ -f "${NODE_CERT_DIR}/ca-cert.pem" ]] &&
-        [[ "$(openssl x509 -in "${NODE_CERT_DIR}/ca-cert.pem" -noout -pubkey)" != \
-            "$(openssl x509 -noout -pubkey <<<"$NODE_CERT_CA")" ]]; then
+    if trusts_another_ca; then
         echo "skip this node trusts another CA"
     elif from_ca "$CERT"; then
         if ! openssl x509 -in "$CERT" -noout -checkend "$RENEW_BEFORE" >/dev/null; then
@@ -114,12 +122,12 @@ reload_nginx() {
 }
 
 # One copy per certificate: an update that fails every time does not leave one each time.
-keep_a_copy() {
-    for backup in "$CERT".[0-9]*; do
-        if cmp -s "$backup" "$CERT"; then return; fi
+keep_a_copy() {  # $1 certificate
+    for backup in "$1".[0-9]*; do
+        if cmp -s "$backup" "$1"; then return; fi
     done
-    backup="$(mktemp "${CERT}.$(date -u +%Y%m%dT%H%M%SZ).XXXX")"
-    cp -p "$CERT" "$backup"
+    backup="$(mktemp "$1.$(date -u +%Y%m%dT%H%M%SZ).XXXX")"
+    cp -p "$1" "$backup"
 }
 
 install_new() {
@@ -135,7 +143,7 @@ install_new() {
     [[ -z "$(missing_name "$new")" ]] || die "the new certificate does not carry $(missing_name "$new")"
     chown --reference="$CERT" "$new"
     chmod --reference="$CERT" "$new"
-    keep_a_copy
+    keep_a_copy "$CERT"
     mv -f "$new" "$CERT"
     if ! reload_nginx; then
         cp -p "$backup" "$new"
@@ -146,10 +154,70 @@ install_new() {
     echo "replaced; the old certificate is kept as ${backup##*/}"
 }
 
+# Prints the entries of NODE_CERT_ROWS, one per line: a node's name, URL-encoded because it becomes a file
+# name, and for `waiting` "=" and the address other nodes reach it by.
+rows() {
+    local entry='[A-Za-z0-9._~%-]+(=[A-Za-z0-9._:-]+)?'
+    [[ "$NODE_CERT_ROWS" =~ ^${entry}(,${entry})*$ ]] || die "unusable node names"
+    printf '%s\n' ${NODE_CERT_ROWS//,/ }
+}
+
+record() {
+    local names name
+    names="$(rows)" || die "${names#failed: }"
+    mkdir -p "${NODE_CERT_CA_DIR}/nodes"
+    for name in $names; do
+        printf '%s\n' "${NODE_CERT_NEW:-none}" >"${NODE_CERT_CA_DIR}/nodes/${name}.pem"
+    done
+}
+
+# A node whose services have the CA refuses every other node without a certificate from it. So the CA goes
+# to none of them while one is missing, an offline or a new node included.
+not_ready() {  # $1 record  $2 address or nothing; prints why the others would refuse the node
+    [[ -f "$1" ]] || { echo "not updated yet"; return; }
+    [[ "$(cat "$1")" != none ]] || return 0
+    from_ca "$1" || { echo "its certificate is not from the fleet CA"; return; }
+    openssl x509 -in "$1" -noout -checkend 0 >/dev/null || { echo "its certificate has expired"; return; }
+    [[ -z "$2" ]] || [[ -z "$(NODE_CERT_SAN="$(san_entry "$2")" missing_name "$1")" ]] ||
+        echo "its certificate does not carry $2"
+}
+
+san_entry() {  # $1 address or host name
+    if [[ "$1" == *:* || "$1" =~ ^[0-9.]+$ ]]; then echo "IP:$1"; else echo "DNS:$1"; fi
+}
+
+waiting() {
+    local entries entry why missing=""
+    entries="$(rows)" || die "${entries#failed: }"
+    NODE_CERT_CA="$(cat "${NODE_CERT_CA_DIR}/ca-cert.pem")"
+    for entry in $entries; do
+        why="$(not_ready "${NODE_CERT_CA_DIR}/nodes/${entry%%=*}.pem" "$([[ "$entry" != *=* ]] || echo "${entry#*=}")")"
+        [[ -z "$why" ]] || missing+="${missing:+, }${entry%%=*} (${why})"
+    done
+    if [[ -n "$missing" ]]; then echo "waiting for ${missing}"; else echo "ready"; fi
+}
+
+trust() {
+    local ca="${NODE_CERT_DIR}/ca-cert.pem" new
+    if trusts_another_ca; then echo "skip this node trusts another CA"; return; fi
+    if node_files && ! from_ca "$CERT"; then echo "skip this node's own certificate is not from the fleet CA"; return; fi
+    if [[ -f "$ca" && "$(cat "$ca")" == "$(printf '%s' "$NODE_CERT_CA")" ]]; then echo "trusted already"; return; fi
+    mkdir -p "$NODE_CERT_DIR"
+    [[ ! -f "$ca" ]] || keep_a_copy "$ca"
+    new="$(mktemp "${ca}.new.XXXXXX")"
+    printf '%s\n' "$(printf '%s' "$NODE_CERT_CA")" >"$new"
+    chmod 644 "$new"
+    mv -f "$new" "$ca"
+    echo "trusted now"
+}
+
 case "${1:-}" in
     state) state ;;
     request) request ;;
     sign) sign ;;
     install) install_new ;;
-    *) die "usage: node_cert.sh state|request|sign|install" ;;
+    record) record ;;
+    waiting) waiting ;;
+    trust) trust ;;
+    *) die "usage: node_cert.sh state|request|sign|install|record|waiting|trust" ;;
 esac

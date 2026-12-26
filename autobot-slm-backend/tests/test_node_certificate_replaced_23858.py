@@ -199,8 +199,11 @@ def test_two_rows_on_one_machine_share_one_certificate() -> None:
 def test_the_update_does_it_and_cannot_fail_on_it() -> None:
     play = _certificate_play()
     assert set(play["hosts"].split(":")) == {"slm_server", "infrastructure", "database"}
-    others = [p for p in _ANSIBLE.rglob("*.yml") if "/replace_node_cert.yml" in p.read_text(encoding="utf-8")]
-    assert [p.name for p in others] == ["update-all-nodes.yml"], "only the builtin update replaces a certificate"
+    others = {p.name for p in _ANSIBLE.rglob("*.yml") if "/replace_node_cert.yml" in p.read_text(encoding="utf-8")}
+    assert others == {"update-all-nodes.yml", "provision-fleet-roles.yml"}
+    provision = yaml.safe_load((_ANSIBLE / "playbooks/provision-fleet-roles.yml").read_text(encoding="utf-8"))
+    (sign,) = [task for play in provision for task in play.get("tasks") or [] if "/replace_node_cert.yml" in str(task)]
+    assert sign["when"] == "autobot_node_cert_created | default(false) | bool", "only the update replaces an old one"
     (step,) = yaml.safe_load((_ANSIBLE / "_shared/tasks/replace_node_cert.yml").read_text(encoding="utf-8"))
     assert "when" not in step, "a condition here would also decide the steps that run once for all nodes"
     assert "NOT REPLACED, the old certificate stays in use" in str(step["rescue"])

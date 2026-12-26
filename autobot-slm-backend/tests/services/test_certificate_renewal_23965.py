@@ -6,9 +6,13 @@
 
 import ast
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from services.certificate_renewal import CertificateNotRenewable, renewed_certificate
 
@@ -58,6 +62,19 @@ def test_one_that_an_authority_signed_is_refused_with_the_reason(tmp_path) -> No
     _openssl(*issue, "-out", signed)
     with pytest.raises(CertificateNotRenewable, match="does not hold its key.*current one stays in use"):
         renewed_certificate(signed.read_text(encoding="utf-8"))
+
+
+def test_one_from_the_old_renewal_is_renewed(tmp_path) -> None:
+    """It names an authority that never existed and is signed with its own key."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(timezone.utc)
+    subject, issuer = (x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, cn)]) for cn in ("node1", "SLM-CA"))
+    builder = x509.CertificateBuilder(issuer, subject, key.public_key(), x509.random_serial_number())
+    broken = builder.not_valid_before(now).not_valid_after(now + timedelta(days=9)).sign(key, hashes.SHA256())
+    old = tmp_path / "cert.pem"
+    old.write_bytes(broken.public_bytes(serialization.Encoding.PEM))
+    cert, _ = _renewed(tmp_path, old)
+    _openssl("verify", "-verify_hostname", "node1", "-CAfile", cert, cert)
 
 
 def test_one_that_names_no_host_is_refused(tmp_path) -> None:

@@ -116,9 +116,6 @@ def test_every_command_that_creates_a_node_certificate_gives_it_the_names() -> N
     assert "subjectAltName = {{ autobot_node_cert_san }}" in playbook.read_text(encoding="utf-8")
 
 
-#: Template -> lines that switch certificate verification off. #23858 removes the last one, together with the
-#: step that puts the fleet CA on every node; without that CA Prometheus could not check the backend at all.
-_UNVERIFIED = {"prometheus.yml.j2": 1}
 _OFF = re.compile(
     r"(?i)^[^#]*(?:insecure_?skip_?verify|tls_?skip_?verify(?:_insecure)?)\W*[:=]\s*[\"']?(?:true|yes|on|1)\b"
 )
@@ -132,7 +129,7 @@ def test_no_monitoring_template_switches_verification_off() -> None:
     templates = sorted((_ANSIBLE / "roles/monitoring/templates").glob("*.j2"))
     assert {"prometheus.yml.j2", "alertmanager.yml.j2", "grafana-datasource.yml.j2"} <= {t.name for t in templates}
     found = {t.name: _unverified(t.read_text(encoding="utf-8")) for t in templates}
-    assert {name: count for name, count in found.items() if count} == _UNVERIFIED
+    assert {name: count for name, count in found.items() if count} == {}
 
 
 @pytest.mark.parametrize(

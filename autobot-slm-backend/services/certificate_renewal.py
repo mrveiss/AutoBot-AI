@@ -13,7 +13,7 @@ import ipaddress
 from datetime import datetime, timedelta, timezone
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -25,6 +25,27 @@ class CertificateNotRenewable(ValueError):
 
 
 def _is_self_signed(certificate: x509.Certificate) -> bool:
+    """Signed with its own key, whatever issuer it names.
+
+    Renewing used to give a certificate the issuer "SLM-CA" and sign it with the certificate's own key.
+    No such authority exists, so those are renewed here like any other self-signed one.
+    """
+    key = certificate.public_key()
+    if not isinstance(key, rsa.RSAPublicKey):
+        return _names_itself_as_issuer(certificate)
+    try:
+        key.verify(
+            certificate.signature,
+            certificate.tbs_certificate_bytes,
+            certificate.signature_algorithm_parameters,
+            certificate.signature_hash_algorithm,
+        )
+    except (TypeError, UnsupportedAlgorithm, InvalidSignature):
+        return False
+    return True
+
+
+def _names_itself_as_issuer(certificate: x509.Certificate) -> bool:
     try:
         certificate.verify_directly_issued_by(certificate)
     except (ValueError, TypeError, InvalidSignature):

@@ -860,6 +860,30 @@
       tags: ['browser', 'provision']
 
 # -------------------------------------------------------------------
+# Phase 6.4: Certificates from the fleet CA (#23858)
+# -------------------------------------------------------------------
+- name: "Provision Phase 6.4: Sign new certificates with the fleet CA"
+  hosts: all
+  gather_facts: false
+  vars:
+    # The name the update knows this node by; a run for one node calls it provision_target.
+    node_cert_names_rows: ["{{ slm_node_id | default(inventory_hostname) }}"]
+    node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+
+  tasks:
+    # #23858: only one that this run made. One that was there before is replaced by the update alone.
+    - name: "Certificate | Give the node one from the fleet CA"
+      ansible.builtin.include_tasks: ../_shared/tasks/replace_node_cert.yml
+      when: autobot_node_cert_created | default(false) | bool
+
+    # The inventory of a run for one node does not list the others, so the CA itself waits for the update.
+    - name: "Certificate | Record it on the SLM manager"
+      ansible.builtin.include_tasks: ../_shared/tasks/place_fleet_ca.yml
+      vars:
+        fleet_ca_rows: []
+      when: autobot_node_cert_created | default(false) | bool
+
+# -------------------------------------------------------------------
 # Phase 6.5: Mark each provisioned node as synced (#7103)
 # -------------------------------------------------------------------
 # Without this, wizard-provisioned nodes stay code_status=unknown forever
