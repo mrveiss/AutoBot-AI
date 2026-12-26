@@ -2,7 +2,7 @@
   "common": {
     "submit": "Złóż",
     "cancel": "Anulować",
-    "save": "Ratować",
+    "save": "Zapisz",
     "delete": "Usuwać",
     "edit": "Redagować",
     "close": "Zamknąć",
@@ -4327,7 +4327,18 @@
       "nameLabel": "Nazwa tablicy",
       "actionsFor": "Więcej działań: {name}",
       "typeKanbanHint": "Kanban: ciągły przepływ z limitami WIP, bez sprintów",
-      "typeSprintHint": "Sprint: tablica o stałym czasie dla elementów przyjętych do jednego sprintu"
+      "typeSprintHint": "Sprint: tablica o stałym czasie dla elementów przyjętych do jednego sprintu",
+      "loading": "Wczytywanie tablic…",
+      "created": "Utworzono {date}",
+      "newKanban": "Nowa tablica Kanban",
+      "createTitle": "Utwórz tablicę Kanban",
+      "project": "Projekt",
+      "selectProject": "Wybierz projekt…",
+      "loadingProjects": "Wczytywanie projektów…",
+      "noProjects": "Nie ma jeszcze projektów — najpierw utwórz projekt.",
+      "creating": "Tworzenie…",
+      "create": "Utwórz tablicę",
+      "title": "Tablice"
     },
     "approvals": {
       "noPending": "Brak oczekujących zatwierdzeń",

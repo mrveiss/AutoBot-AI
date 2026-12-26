@@ -10,15 +10,16 @@
     :close-label="t('ui.modal.closeDialog')"
     :title="t('llc.boards.rename')"
     size="sm"
+    :locked="saving"
     @close="emit('close')"
   >
     <form class="flex flex-col gap-4" @submit.prevent="submit">
-      <BaseInput v-model="name" :label="t('llc.boards.nameLabel')" required data-testid="board-name" />
+      <BaseInput v-model="name" :label="t('llc.boards.nameLabel')" required data-autofocus data-testid="board-name" />
       <BaseAlert v-if="error" variant="error" :message="error" data-testid="board-rename-failed" />
     </form>
 
     <template #actions>
-      <BaseButton variant="secondary" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
+      <BaseButton variant="secondary" :disabled="saving" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
       <BaseButton variant="primary" :disabled="!canSave" data-testid="board-rename-save" @click="submit">{{ t('common.save') }}</BaseButton>
     </template>
   </BaseModal>

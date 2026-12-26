@@ -4328,7 +4328,18 @@
       "actionsFor": "Citas darbības: {name}",
       "typeSprint": "sprints",
       "typeKanbanHint": "Kanban: nepārtraukta plūsma ar WIP ierobežojumiem, bez sprintiem",
-      "typeSprintHint": "Sprints: laikā ierobežota tāfele viena sprinta apņemtajiem vienumiem"
+      "typeSprintHint": "Sprints: laikā ierobežota tāfele viena sprinta apņemtajiem vienumiem",
+      "loading": "Ielādē tāfeles…",
+      "created": "Izveidota {date}",
+      "newKanban": "Jauna Kanban tāfele",
+      "createTitle": "Izveidot Kanban tāfeli",
+      "project": "Projekts",
+      "selectProject": "Izvēlieties projektu…",
+      "loadingProjects": "Ielādē projektus…",
+      "noProjects": "Vēl nav neviena projekta — vispirms izveidojiet projektu.",
+      "creating": "Izveido…",
+      "create": "Izveidot tāfeli",
+      "title": "Tāfeles"
     },
     "approvals": {
       "noPending": "Neviens apstiprinājums negaida",

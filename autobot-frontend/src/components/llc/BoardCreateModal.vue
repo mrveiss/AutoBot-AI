@@ -12,6 +12,7 @@
     :close-label="t('ui.modal.closeDialog')"
     :title="kind === 'sprint' ? t('llc.boards.createSprintTitle') : t('llc.boards.createTitle')"
     size="sm"
+    :locked="creating"
     @close="emit('close')"
   >
     <form class="flex flex-col gap-4" @submit.prevent="submit">
@@ -46,7 +47,7 @@
     </form>
 
     <template #actions>
-      <BaseButton variant="secondary" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
+      <BaseButton variant="secondary" :disabled="creating" @click="emit('close')">{{ t('common.cancel') }}</BaseButton>
       <BaseButton variant="primary" :disabled="creating || !targetId" data-testid="board-create" @click="submit">
         {{ creating ? t('llc.boards.creating') : t('llc.boards.create') }}
       </BaseButton>
@@ -88,6 +89,12 @@ const creating = ref(false)
 const createError = ref('')
 
 const targetId = computed(() => (props.kind === 'sprint' ? sprintId.value : projectId.value))
+const nameOf = (list: OptionList<Option>, id: string): string => list.items.find((o) => o.id === id)?.name ?? ''
+/** Without a name the server calls every board of a kind the same, and the list cannot tell them apart. */
+const boardName = computed(() => {
+  const project = nameOf(projects, projectId.value)
+  return props.kind === 'sprint' ? `${nameOf(sprints, sprintId.value)} · ${project}` : `${project} Kanban`
+})
 const failedList = computed(() => {
   if (projects.state === 'failed') return { messageKey: 'llc.boards.projectsFailed', retry: loadProjects }
   if (sprints.state === 'failed') return { messageKey: 'llc.boards.sprintsFailed', retry: loadSprints }
@@ -128,6 +135,8 @@ watch(projectId, () => {
   sprintId.value = ''
   if (props.kind === 'sprint') void loadSprints()
 })
+// A refusal is about the choice it answered, so it leaves with that choice.
+watch(targetId, () => { createError.value = '' })
 
 async function submit(): Promise<void> {
   if (!targetId.value || creating.value) return
@@ -135,7 +144,7 @@ async function submit(): Promise<void> {
   createError.value = ''
   try {
     const create = props.kind === 'sprint' ? createSprintBoard : createKanbanBoard
-    emit('created', await create(props.companyId, targetId.value))
+    emit('created', await create(props.companyId, targetId.value, boardName.value))
   } catch (err) {
     logger.error('Failed to create the board', err)
     createError.value = httpErrorText(err, t('llc.boards.createFailed'))

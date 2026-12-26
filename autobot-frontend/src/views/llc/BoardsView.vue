@@ -8,12 +8,14 @@
 -->
 <template>
   <div class="flex flex-col gap-5 p-6">
-    <PageHeader class="boards-header" :title="$t('llc.boards.title')" :subtitle="subtitle">
+    <PageHeader class="boards-header" size="xl" :title="$t('llc.boards.title')" :subtitle="subtitle">
       <template #actions>
         <BaseButton variant="secondary" :title="$t('llc.boards.typeSprintHint')" data-testid="new-sprint-board" @click="creating = 'sprint'">
+          <Icon name="plus" size="sm" />
           {{ $t('llc.boards.newSprint') }}
         </BaseButton>
         <BaseButton v-if="isLoading || error || boards.length" variant="primary" @click="creating = 'kanban'">
+          <Icon name="plus" size="sm" />
           {{ $t('llc.boards.newKanban') }}
         </BaseButton>
       </template>
@@ -35,11 +37,10 @@
       @action="creating = 'kanban'"
     />
     <nav v-else class="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3" :aria-label="$t('llc.boards.title')">
-      <BoardTile v-for="b in boards" :key="b.id" :board="b" :company-id="companyId" @rename="renaming = b" />
+      <BoardTile v-for="b in boards" :key="b.id" :board="b" :company-id="companyId" @renamed="onRenamed" />
     </nav>
 
     <BoardCreateModal v-if="creating" :kind="creating" :company-id="companyId" @close="creating = null" @created="openCreated" />
-    <BoardRenameModal v-if="renaming" :board="renaming" @close="renaming = null" @renamed="onRenamed" />
   </div>
 </template>
 
@@ -49,9 +50,9 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { BaseAlert, BaseButton, PageHeader } from '@autobot/ui'
 import BoardCreateModal from '@/components/llc/BoardCreateModal.vue'
-import BoardRenameModal from '@/components/llc/BoardRenameModal.vue'
 import BoardTile from '@/components/llc/BoardTile.vue'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
+import Icon from '@/components/ui/Icon.vue'
 import { useKanbanBoardsApi, type BoardSummary } from '@/composables/llc/useKanbanBoardsApi'
 
 const { t } = useI18n()
@@ -61,7 +62,6 @@ const { boards, isLoading, error, listBoards } = useKanbanBoardsApi()
 
 const companyId = computed(() => route.params.companyId as string)
 const creating = ref<BoardSummary['type'] | null>(null)
-const renaming = ref<BoardSummary | null>(null)
 
 const subtitle = computed(() => {
   const count = boards.value.length
@@ -79,7 +79,6 @@ function openCreated(board: BoardSummary): void {
 
 function onRenamed(updated: BoardSummary): void {
   boards.value = boards.value.map((b) => (b.id === updated.id ? { ...b, name: updated.name, updated_at: updated.updated_at } : b))
-  renaming.value = null
 }
 
 onMounted(listBoards)

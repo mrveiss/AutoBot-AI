@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import userEvent from '@testing-library/user-event'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
@@ -21,7 +22,6 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
 
-import { BaseDropdownMenu } from '@autobot/ui'
 import BoardsView from '../BoardsView.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -46,7 +46,11 @@ async function show(): Promise<void> {
 }
 
 async function openRename(): Promise<void> {
-  wrapper.findAllComponents(BaseDropdownMenu)[0].vm.$emit('select', 'rename')
+  const user = userEvent.setup()
+  await user.click(wrapper.find('[data-testid="board-actions"]').element)
+  await flushPromises()
+  const item = page().findAll('[role="menuitem"]').find((i) => i.text() === text.rename)
+  await user.click(item!.element)
   await flushPromises()
 }
 
@@ -114,6 +118,15 @@ describe('renaming a board', () => {
     expect(byId('board-rename-save').attributes('disabled')).toBeUndefined()
   })
 
+  it('gives focus back to the menu button when the dialog is cancelled', async () => {
+    await show()
+    await openRename()
+    await page().findAll('button').find((b) => b.text() === en.common.cancel)!.trigger('click')
+    await flushPromises()
+    expect(byId('board-name').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.find('[data-testid="board-actions"]').element)
+  })
+
   it('keeps the dialog and the typed name when the server refuses', async () => {
     put.mockRejectedValue(new Error('refused'))
     await show()
@@ -148,7 +161,7 @@ describe('making a sprint board', () => {
     await byId('board-sprint').setValue('s1')
     await byId('board-create').trigger('click')
     await flushPromises()
-    expect(post).toHaveBeenCalledWith('/api/llc/boards/sprint', { company_id: 'coA', sprint_id: 's1', name: null })
+    expect(post).toHaveBeenCalledWith('/api/llc/boards/sprint', { company_id: 'coA', sprint_id: 's1', name: 'Sprint 14 · Fleet' })
     expect(push).toHaveBeenCalledWith({ name: 'llc-sprint-board', params: { companyId: 'coA', boardId: 'b9' } })
   })
 
@@ -180,7 +193,22 @@ describe('making a sprint board', () => {
     expect(sprintNames()).toEqual(['Sprint 14'])
   })
 
-  it('shows a refused create in the dialog and opens nothing', async () => {
+  it('cannot be closed while the board is being made, so the answer is not lost', async () => {
+    let answer!: (made: unknown) => void
+    post.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    await openSprint()
+    await byId('board-project').setValue('p1')
+    await flushPromises()
+    await byId('board-sprint').setValue('s1')
+    await byId('board-create').trigger('click')
+    const cancel = page().findAll('button').find((b) => b.text() === en.common.cancel)
+    expect(cancel?.attributes('disabled')).toBeDefined()
+    answer(board('b9', 'sprint', 'Sprint 14 · Fleet'))
+    await flushPromises()
+    expect(push).toHaveBeenCalledOnce()
+  })
+
+  it('shows a refused create in the dialog and opens nothing, until another choice is made', async () => {
     post.mockRejectedValue(new Error('refused'))
     await openSprint()
     await byId('board-project').setValue('p1')
@@ -190,5 +218,22 @@ describe('making a sprint board', () => {
     await flushPromises()
     expect(byId('board-create-failed').text()).toContain('refused')
     expect(push).not.toHaveBeenCalled()
+    await byId('board-project').setValue('p2')
+    await flushPromises()
+    expect(byId('board-create-failed').exists()).toBe(false)
+  })
+})
+
+describe('making a Kanban board', () => {
+  it('names the board after its project', async () => {
+    post.mockResolvedValue(board('b8', 'kanban', 'Voice Kanban'))
+    await show()
+    await wrapper.findAll('button').find((b) => b.text() === text.newKanban)!.trigger('click')
+    await flushPromises()
+    await byId('board-project').setValue('p2')
+    await byId('board-create').trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/api/llc/boards/kanban', { company_id: 'coA', project_id: 'p2', name: 'Voice Kanban' })
+    expect(push).toHaveBeenCalledWith({ name: 'llc-kanban-board', params: { companyId: 'coA', boardId: 'b8' } })
   })
 })
