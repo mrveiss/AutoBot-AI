@@ -58,7 +58,7 @@
           <div class="flex items-center gap-1 shrink-0">
             <button
               @click="openRunDialog(template)"
-              class="action-btn text-autobot-primary"
+              class="action-btn text-autobot-primary!"
               :title="$t('browser.scrapeTemplates.run')"
               :aria-label="$t('browser.scrapeTemplates.run')"
             >
@@ -75,7 +75,7 @@
             </button>
             <button
               @click="confirmDelete(template)"
-              class="action-btn text-red-500"
+              class="action-btn text-autobot-error!"
               :title="$t('browser.scrapeTemplates.delete')"
               :aria-label="$t('browser.scrapeTemplates.delete')"
             >

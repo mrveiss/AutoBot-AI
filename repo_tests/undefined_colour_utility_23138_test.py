@@ -38,8 +38,12 @@ _STYLE = re.compile(r"<style([^>]*)>(.*?)</style>", re.S)
 _CSS_CLASS = re.compile(r"\.(-?[A-Za-z_][\w-]*)")
 _UTILITY = re.compile(r"@utility\s+([\w-]+)")
 _THEME = re.compile(r"@theme[^{]*\{(.*?)\n\}", re.S)
-_THEME_NAME = re.compile(r"--(background-color|border-color|text-color|color|text)-([\w-]+)\s*:")
+_THEME_NAME = re.compile(
+    r"--(background-color|border-color|divide-color|text-color|text-decoration-color|ring-offset-color|ring-color"
+    r"|outline-color|accent-color|caret-color|placeholder-color|fill|stroke|color|text)-([\w-]+)\s*:"
+)
 #: The ``@theme`` namespaces a prefix reads besides ``--color-*``, as Tailwind 4 resolves them.
+#: ``border`` serves every side (``border-b-...``).
 _NAMESPACES = {
     "bg": ("background-color",),
     "from": ("background-color",),
@@ -47,7 +51,16 @@ _NAMESPACES = {
     "to": ("background-color",),
     "text": ("text-color", "text"),
     "border": ("border-color",),
-    "divide": ("border-color",),
+    "divide": ("divide-color", "border-color"),
+    "ring": ("ring-color",),
+    "ring-offset": ("ring-offset-color",),
+    "outline": ("outline-color",),
+    "fill": ("fill",),
+    "stroke": ("stroke",),
+    "accent": ("accent-color",),
+    "caret": ("caret-color",),
+    "placeholder": ("placeholder-color",),
+    "decoration": ("text-decoration-color",),
 }
 
 _CLASS = re.compile(r"""(:|v-bind:)?(?<![\w])[\w-]*class="([^"]*)\"""")
@@ -110,7 +123,8 @@ def is_undefined(token: str, defined: set[str]) -> bool:
     prefix, value = match.groups()
     if _WIDTH_OR_TAILWIND_COLOUR.match(value):
         return False
-    if any(f"{space}:{value}" in defined for space in ("color", *_NAMESPACES.get(prefix.split("-")[0], ()))):
+    family = "border" if prefix.startswith("border-") else prefix
+    if any(f"{space}:{value}" in defined for space in ("color", *_NAMESPACES[family])):
         return False
     other = _NOT_A_COLOUR.get(prefix)
     return other is None or re.fullmatch(other, value) is None
@@ -137,6 +151,8 @@ _CSS = """
   --background-color-card: var(--card-bg);
   --text-color-muted: var(--text-muted);
   --border-color-default: var(--border-default);
+  --ring-offset-color-page: var(--bg-primary);
+  --text-decoration-color-link: var(--color-info);
 }
 @utility btn-primary { color: red; }
 .text-code { font-family: monospace; }
@@ -151,6 +167,7 @@ _CSS = """
         ("<div :class=\"on ? 'bg-panel/50' : 'bg-white'\" />", ["bg-panel/50"]),
         ('<div class="bg-card/50 from-card hover:text-muted border-default border-b-default divide-default" />', []),
         ('<div class="text-card bg-default ring-muted" />', ["bg-default", "ring-muted", "text-card"]),
+        ('<div class="ring-offset-page decoration-link ring-page text-link!" />', ["ring-page", "text-link!"]),
         ("<div :class=\"{ 'hover:text-primary': on }\" />", ["hover:text-primary"]),
         ('<div class="focus:border-color-primary bg-commented" />', ["bg-commented", "focus:border-color-primary"]),
         ('<div class="border-b-missing" />', ["border-b-missing"]),
