@@ -267,6 +267,11 @@ async def can_read_fact(
     )
 
 
+async def can_read_fact_as_person(ownership_manager, fact_id: str, metadata: Dict, current_user) -> bool:
+    """:func:`can_read_fact` with no admin bypass, for a caller that is no explicit read API (#16654)."""
+    return await can_read_fact(ownership_manager, fact_id, metadata, current_user, is_admin=False)
+
+
 def fact_not_found() -> HTTPException:
     """The one answer for a fact that is missing or that the caller may not read (#18220).
 

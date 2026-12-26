@@ -7,7 +7,7 @@ Transcriber builtin extension.
 
 Mounts all transcriber routes under /api/transcriber and manages
 DB lifecycle (connect on app startup, close on shutdown).
-Enabled via TRANSCRIBER_ENABLED=true in environment.
+The routes are always mounted; ``transcriber/store_startup.py`` reads the on/off setting.
 
 The module-level ``router`` attribute is consumed by feature_routers.py
 (the shared router loader fetches ``module.router`` via ``getattr``).
@@ -15,16 +15,12 @@ The module-level ``router`` attribute is consumed by feature_routers.py
 factory-function style and for unit-test assertions.
 """
 
-import os
-
 from fastapi import APIRouter
 
 from autobot_shared.logging_manager import get_logger
 from middleware.base import Extension
 
 logger = get_logger(__name__)
-
-_ENABLED = os.getenv("TRANSCRIBER_ENABLED", "true").lower() == "true"
 
 
 def get_transcriber_router() -> APIRouter:

@@ -2571,9 +2571,11 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
     async def _exec_crawl_site(self, params: dict) -> str:
         """BFS crawl seed URLs and return a markdown index. Issue #7509."""
+        from knowledge.connectors.claim import ingest_note, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
         from knowledge.query_sanitizer import sanitize_and_wrap_web_content
+        from knowledge.write_scope import agent_write_scope
 
         seed_urls: list = params.get("seed_urls", [])
         max_depth: int = int(params.get("max_depth", 1))
@@ -2589,20 +2591,17 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             config={"urls": seed_urls, "max_depth": max_depth, "max_pages": max_pages},
         )
         connector = WebCrawlerConnector(cfg)
-        results = await connector.crawl(
-            seed_urls=seed_urls,
-            max_depth=max_depth,
-            max_pages=max_pages,
-            respect_robots=respect_robots,
-            ingest=ingest,
-            same_origin=same_origin,
-        )
+        tally = new_tally("agent_crawl")
+        with agent_write_scope():  # #18122: ingested pages are the turn's user's own, never an admin's
+            results = await connector.crawl(
+                seed_urls, max_depth, max_pages, respect_robots, ingest, same_origin, sync_result=tally
+            )
         # #12757: crawled page text is untrusted third-party content.
         # #12758: preview by default — expand one page via scrape_url.
         return sanitize_and_wrap_web_content(
             _format_crawl_results(seed_urls, results, preview=bool(params.get("preview", True))),
             ", ".join(seed_urls),
-        )
+        ) + ingest_note(tally, ingest)
 
     async def _exec_map_site(self, params: dict) -> str:
         """Discover URLs for a domain via sitemap or BFS. Issue #7509."""

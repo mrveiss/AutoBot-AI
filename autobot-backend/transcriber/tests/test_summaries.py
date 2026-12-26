@@ -263,8 +263,9 @@ def test_a_moved_boundary_makes_a_summary_outdated():
 
 
 def test_a_language_is_named_only_when_all_speakers_share_it():
-    spoken = [{"speaker_language": code} for code in ("lv", "lv", None)]
+    spoken = [{"speaker_language": code} for code in ("lv", "lv")]
     assert main_language(spoken) == "lv"
+    assert main_language([*spoken, {"speaker_language": None}]) is None  # that one may say the most
     assert main_language([*spoken, {"speaker_language": "ru"}]) is None
 
 
@@ -294,3 +295,13 @@ async def test_a_correction_between_the_two_reads_does_not_mark_a_fresh_analysis
     monkeypatch.setattr(database, "shown_segments", then_corrected)
     assert [row["outdated"] for row in await ai.ai_results(rid, _as("u1"), db)] == [False]
     assert [row["outdated"] for row in await ai.ai_results(rid, _as("u1"), db)] == [False]  # and after it
+
+
+@pytest.mark.parametrize("asked, answered_in", [(None, "lv"), ("de", "de")])
+def test_the_websocket_analysis_answers_in_the_meetings_language_or_the_asked_one(asked, answered_in):
+    transcript = Transcript([{"start": 0.0, "end": 1.0, "speaker_name": "A", "text": "x", "speaker_language": "lv"}])
+    request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE, language=asked)
+
+    system = transcripts._analysis_messages(transcript, request)[0]["content"]
+
+    assert f"ISO 639 code '{answered_in}'" in system

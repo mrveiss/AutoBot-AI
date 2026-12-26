@@ -70,6 +70,8 @@ async def stop_state_services(app: FastAPI, report: "_ShutdownReport") -> None:
     await report.run("Transcriber store open task cancel", opening)
     recording = _cancelled(lambda: [getattr(app.state, "transcriber_recopy_task", None)])
     await report.run("Transcriber store copy record task cancel", recording)
+    removing = _cancelled(lambda: [getattr(app.state, "transcriber_removal_task", None)])
+    await report.run("Transcriber file removal task cancel", removing)
     # GH#9044: Close transcriber DB connection
     transcriber_db = getattr(app.state, "transcriber_db", None)
     if transcriber_db is not None and await report.run("Transcriber DB close", transcriber_db.close()):

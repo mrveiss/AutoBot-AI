@@ -204,7 +204,7 @@ onUnmounted(() => {
           @click="analyzeImage"
           :disabled="!selectedFile || processing"
         >
-          <i :class="processing ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="processing ? 'spinner' : 'search'" :spin="processing" />
           {{ processing ? $t('chat.vision.analyzing') : $t('chat.vision.analyzeImage') }}
         </BaseButton>
 
@@ -353,12 +353,12 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
-.drop-placeholder i {
-  font-size: var(--text-4xl);
-  color: var(--text-muted);
+.drop-placeholder .icon {
+  width: var(--text-4xl);
+  height: var(--text-4xl);
 }
 
 .drop-placeholder p {

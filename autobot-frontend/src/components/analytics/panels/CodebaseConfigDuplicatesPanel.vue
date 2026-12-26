@@ -16,7 +16,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <div class="section-export-buttons">
         <button
@@ -166,7 +166,7 @@ function truncateValue(value: string, maxLength = 50): string {
   font-weight: 600;
 }
 
-.config-duplicates-section h3 i {
+.config-duplicates-section h3 .icon {
   color: var(--color-warning);
 }
 
@@ -198,7 +198,7 @@ function truncateValue(value: string, maxLength = 50): string {
   color: var(--color-success-light);
 }
 
-.config-duplicates-section .success-state i {
+.config-duplicates-section .success-state .icon {
   color: var(--chart-green);
 }
 
@@ -253,7 +253,7 @@ function truncateValue(value: string, maxLength = 50): string {
   gap: var(--spacing-2-5);
 }
 
-.config-duplicates-section .recommendation-box i {
+.config-duplicates-section .recommendation-box .icon {
   color: var(--color-warning-light);
 }
 

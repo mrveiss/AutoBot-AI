@@ -45,9 +45,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 HOME = "autobot_shared/redis_utils.py"
 
 #: Copies in files an open PR holds: path -> (copies, why). Convert and delete the entry once the PR lands.
-PENDING_COPIES = {
-    "autobot-backend/services/npu_worker_manager.py": (1, "held by open PR #23819"),
-}
+PENDING_COPIES: dict[str, tuple[int, str]] = {}
 
 _NOT_A_REPLY = re.compile(r"#\s*not-a-redis-reply:\s*\S")
 _TESTED_TYPES = {"bytes", "bytearray", "str"}

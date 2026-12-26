@@ -218,7 +218,7 @@ onMounted(async () => {
     <div class="wizard-header">
       <div class="wizard-brand">
         <Icon name="robot" class="text-autobot-accent" />
-        <span class="ml-2 text-lg font-semibold text-autobot-text">AutoBot Setup</span>
+        <span class="ml-2 text-lg font-semibold text-autobot-text-primary">AutoBot Setup</span>
       </div>
       <nav class="wizard-steps" aria-label="Setup progress">
         <template v-for="(s, idx) in STEPS" :key="s.n">
@@ -240,7 +240,7 @@ onMounted(async () => {
     <!-- Success state -->
     <div v-if="step === 4" class="wizard-card success-card">
       <Icon name="check-circle" class="text-green-400 text-5xl mb-4" />
-      <h2 class="text-xl font-semibold text-autobot-text mb-2">You're all set!</h2>
+      <h2 class="text-xl font-semibold text-autobot-text-primary mb-2">You're all set!</h2>
       <p class="text-autobot-text-muted mb-6">
         Your preset has been applied. Head to Chat to start using AutoBot.
       </p>
@@ -382,7 +382,7 @@ onMounted(async () => {
              ---------------------------------------------------------------- -->
         <div v-if="step === 3" class="step-content">
           <div v-if="selectedPresetData" class="review-box">
-            <h3 class="font-semibold text-autobot-text mb-1">{{ selectedPresetData.title }}</h3>
+            <h3 class="font-semibold text-autobot-text-primary mb-1">{{ selectedPresetData.title }}</h3>
             <p class="text-autobot-text-muted text-sm mb-4">{{ selectedPresetData.description }}</p>
 
             <div class="review-row">

@@ -22,7 +22,7 @@ _TEMPLATE = _ROLE / "templates" / "redis-stack-override.conf.j2"
 _SYSTEMD_SIZE = re.compile(r"^[0-9]+[KMGT]?$")
 
 
-def _render(memory_limit: str) -> dict[str, str]:
+def _render(memory_limit: str, **known) -> dict[str, str]:
     role_vars = yaml.safe_load((_ROLE / "vars" / "main.yml").read_text(encoding="utf-8"))
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True, keep_trailing_newline=True)
     text = env.from_string(_TEMPLATE.read_text(encoding="utf-8")).render(
@@ -30,7 +30,8 @@ def _render(memory_limit: str) -> dict[str, str]:
             **role_vars,
             "redis_memory_limit": memory_limit,
             "redis_config_file": "/etc/redis-stack.conf",
-            "redis_port": 1,  # an inventory may set it, so it is in the role's defaults (#17854); no matter here
+            "redis_port": 1,  # inventory/group_vars/all.yml, outside the role (#23838); no matter here
+            **known,
         }
     )
     return dict(line.split("=", 1) for line in text.splitlines() if line.startswith("Memory"))
@@ -38,7 +39,7 @@ def _render(memory_limit: str) -> dict[str, str]:
 
 def test_the_shipped_limit_renders_with_headroom() -> None:
     directives = _render(
-        yaml.safe_load((_ROLE / "vars" / "main.yml").read_text(encoding="utf-8"))["redis_memory_limit"]
+        yaml.safe_load((_ROLE / "defaults" / "main.yml").read_text(encoding="utf-8"))["redis_memory_limit"]
     )
     assert directives == {"MemoryHigh": "9216M", "MemoryMax": "12288M"}
 
@@ -57,6 +58,37 @@ def test_every_redis_unit_becomes_a_size_systemd_accepts(limit: str, high: str, 
     directives = _render(limit)
     assert directives == {"MemoryHigh": high, "MemoryMax": max_}
     assert all(_SYSTEMD_SIZE.match(v) for v in directives.values()), directives
+
+
+@pytest.mark.parametrize(
+    ("installed", "high"),
+    [(["16gb"], "24576M"), (["2gb", "16gb"], "24576M"), ([], "9216M")],
+    ids=["larger-than-the-setting", "last-line-counts", "none-found"],
+)
+def test_the_caps_follow_the_limit_redis_runs_with(installed: list[str], high: str) -> None:
+    """#23833: an update may not know the limit the node was provisioned with."""
+    assert _render("6gb", _redis_installed_maxmemory={"stdout_lines": installed})["MemoryHigh"] == high
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("maxmemory 16gb", "16gb"),
+        ("  maxmemory 6442450944 ", "6442450944"),
+        ("maxmemory 0", None),
+        ("# maxmemory 2gb", None),
+        ("maxmemory-policy allkeys-lru", None),
+    ],
+)
+def test_the_update_reads_that_limit_before_it_renders_the_caps(line: str, found: str | None) -> None:
+    tasks = yaml.safe_load((_ROLE / "tasks" / "code_only.yml").read_text(encoding="utf-8"))
+    names = [task.get("register") or task.get("ansible.builtin.import_tasks") for task in tasks]
+    assert names.index("_redis_installed_maxmemory") < names.index("systemd_override.yml")
+    argv = tasks[names.index("_redis_installed_maxmemory")]["ansible.builtin.command"]["argv"]
+    assert argv[-1] == "{{ redis_config_file }}"
+    # Python has no \K; a group around what follows it finds the same text.
+    match = re.search(argv[2].replace(r"\K", "(?P<limit>").replace("(?=", ")(?="), line, re.IGNORECASE)
+    assert (match and match["limit"]) == found
 
 
 def test_the_deprecated_cgroup_v1_spelling_is_gone() -> None:

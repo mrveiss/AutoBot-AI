@@ -85,11 +85,34 @@
             state: present
             update_cache: true
 
+    # #17444 review: this play copied the config and then restarted the service
+    # without ever installing a start-command override, so the packaged wrapper
+    # started with no config argument and the rendered file was ignored -- the
+    # exact defect #17434 fixes for the role, one play over. It worked only by
+    # coincidence, because `redis_config_file` defaults to the path the packaged
+    # unit reads anyway; setting that variable -- which #17434 makes meaningful
+    # -- would have broken it silently.
+    #
+    # The role installs it, so the values are the role's defaults with the inventory over them; include_vars of its
+    # vars file put the role over the inventory (#23833). `public` keeps those values for the tasks below.
+    # Its handler restarts Redis once more at the end of the play when the drop-in changed.
+    # A second inline drop-in here would be a fork of a fork; roles/redis is the
+    # one definition and #17441 tracks collapsing this play into it entirely.
+    # The manual log directory this replaces was also wrong twice over: it named
+    # /var/log/redis, which nothing sweeps, and chowned it to redis:redis while
+    # the unit runs as autobot. `LogsDirectory=` in the drop-in creates it with
+    # the unit's own ownership.
+    - name: Install the systemd drop-in of the redis role
+      ansible.builtin.include_role:
+        name: redis
+        tasks_from: systemd_override
+        public: true
+
     - name: Configure Redis Stack
       copy:
         content: |
           # Redis Stack Configuration
-          port 6379
+          port {{ redis_port }}
           bind 0.0.0.0
           {# #16627: with AUTOBOT_REDIS_USERNAME set -- the SLM's own environment since
              P1b -- the env password is a CLIENT credential for a nopass server, and
@@ -98,14 +121,19 @@
           {% if autobot_redis_password | default('') or (lookup('env', 'AUTOBOT_REDIS_PASSWORD') and not lookup('env', 'AUTOBOT_REDIS_USERNAME')) %}requirepass {{ autobot_redis_password | default('') or lookup('env', 'AUTOBOT_REDIS_PASSWORD') }}{% endif %}
 
           # Persistence
+          {% if redis_persistence %}
           appendonly yes
           appendfsync everysec
           save 900 1
           save 300 10
           save 60 10000
+          {% else %}
+          appendonly no
+          save ""
+          {% endif %}
 
           # Memory settings
-          maxmemory 6gb
+          maxmemory {{ redis_memory_limit }}
           maxmemory-policy allkeys-lru
 
           # No `loadmodule` here: the packaged wrapper appends `--loadmodule`
@@ -128,36 +156,6 @@
         # roles/redis/templates/redis-stack.conf.j2 has never listed a module.
         dest: "{{ redis_config_file | default('/etc/redis-stack.conf') }}"
         backup: true
-
-    # #17444 review: this play copied the config and then restarted the service
-    # without ever installing a start-command override, so the packaged wrapper
-    # started with no config argument and the rendered file was ignored -- the
-    # exact defect #17434 fixes for the role, one play over. It worked only by
-    # coincidence, because `redis_config_file` defaults to the path the packaged
-    # unit reads anyway; setting that variable -- which #17434 makes meaningful
-    # -- would have broken it silently.
-    #
-    # The role's template and the role's values are referenced, never copied.
-    # A second inline drop-in here would be a fork of a fork; roles/redis is the
-    # one definition and #17441 tracks collapsing this play into it entirely.
-    # The manual log directory this replaces was also wrong twice over: it named
-    # /var/log/redis, which nothing sweeps, and chowned it to redis:redis while
-    # the unit runs as autobot. `LogsDirectory=` in the drop-in creates it with
-    # the unit's own ownership.
-    - name: Load the redis role's declared values so the drop-in renders identically
-      ansible.builtin.include_vars: ../roles/redis/vars/main.yml
-
-    - name: Create the systemd override directory
-      ansible.builtin.file:
-        path: "{{ redis_systemd_override_dir }}"
-        state: directory
-        mode: '0755'
-
-    - name: Install the same systemd drop-in the redis role installs
-      ansible.builtin.template:
-        src: ../roles/redis/templates/redis-stack-override.conf.j2
-        dest: "{{ redis_systemd_override_dir }}/override.conf"
-        mode: '0644'
 
     - name: Configure Redis Stack systemd service
       systemd:
@@ -189,13 +187,14 @@
               Type=simple
               User=autobot-service
               WorkingDirectory={{ autobot.base_dir }}
-              ExecStart=/usr/local/bin/redisinsight --port 8002 --host 0.0.0.0
+              ExecStart=/usr/local/bin/redisinsight --port {{ redis_insight_port }} --host 0.0.0.0
               Restart=always
               RestartSec=3
 
               [Install]
               WantedBy=multi-user.target
             dest: /etc/systemd/system/redisinsight.service
+          register: _redisinsight_unit
 
         - name: Start RedisInsight
           systemd:
@@ -203,7 +202,17 @@
             enabled: true
             state: started
             daemon_reload: true
+
+        - name: Restart RedisInsight when its unit changed
+          include_tasks: ../_shared/tasks/restart_unit.yml
+          vars:
+            restart_unit_name: redisinsight
+          when: _redisinsight_unit is changed
       ignore_errors: true
+
+    - name: Keep the RedisInsight port for the final validation
+      set_fact:
+        _redis_insight_port: "{{ redis_insight_port }}"
 
     - name: Configure firewall for Redis
       ufw:
@@ -211,12 +220,12 @@
         port: "{{ item }}"
         proto: tcp
       loop:
-        - '6379'  # Redis
-        - '8002'  # RedisInsight
+        - "{{ redis_port }}"
+        - "{{ redis_insight_port }}"
 
     - name: Test Redis connectivity
       # #16678: the username always travels with the password -- a nopass server refuses AUTH <pw> alone
-      shell: redis-cli --user {{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') | quote }} ping
+      shell: redis-cli -p {{ redis_port }} --user {{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') | quote }} ping
       # #19846: REDISCLI_AUTH, not -a: the password stays out of the task log and of ps
       vars:
         _redis_password: "{{ autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) }}"
@@ -950,7 +959,7 @@
           'autobot-frontend':
             - { url: 'http://localhost', name: 'Frontend' }
           'autobot-database':
-            - { url: 'http://localhost:8002', name: 'RedisInsight' }
+            - { url: "http://localhost:{{ hostvars[groups['database'][0]]['_redis_insight_port'] | default('') }}", name: 'RedisInsight' }
           'autobot-aiml':
             - { url: 'http://localhost:8080/health', name: 'AI Stack', expected_status: [200, 404] }
             - { url: 'http://localhost:8081/health', name: 'NPU Worker', expected_status: [200, 404] }

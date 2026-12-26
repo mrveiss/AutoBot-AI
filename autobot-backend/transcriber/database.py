@@ -6,6 +6,7 @@
 
 import asyncio
 import os
+import time
 
 import aiosqlite
 
@@ -24,7 +25,7 @@ logger = get_logger(__name__)
 _WRITABLE_RECORDING_FIELDS = frozenset(
     {"separation_status", "separation_reason", "expected_speakers", "failed_turns", "noise_turns"}
     | {"speech_model", "speech_model_revision", "speech_model_note"}
-    | {"run_requested_at", "has_video"}
+    | {"run_requested_at", "has_video", "handover", "filepath", "filename", "failure_stage", "failure_reason"}
 )
 
 
@@ -40,6 +41,15 @@ async def _shown_transcript(conn: aiosqlite.Connection, recording_id: int) -> tu
         await shown_speakers(conn, recording_id, None, 0),
         await shown_segments(conn, recording_id, None, 0),
         await shown_notes(conn, recording_id, None, 0),
+    )
+
+
+async def _note_files(conn: aiosqlite.Connection, files: list[tuple[int, str]]) -> None:
+    """List *files*, given as (recording id, path), as still to remove."""
+    now = time.time()
+    await conn.executemany(
+        "INSERT OR REPLACE INTO files_to_remove (recording_id, path, noted_at) VALUES (?, ?, ?)",
+        [(recording_id, path, now) for recording_id, path in files],
     )
 
 
@@ -121,6 +131,19 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         await self._db().commit()
         return cur.lastrowid
 
+    async def project_named(self, name: str, *, user_id: str) -> int:
+        """The user's project called *name*, made if there is none; looked up and made under one write lock."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM projects WHERE user_id=? AND name=? ORDER BY id LIMIT 1", (user_id, name)
+            )
+            if found := await cur.fetchone():
+                return found["id"]
+            cur = await conn.execute(
+                "INSERT INTO projects (name, description, user_id) VALUES (?,?,?)", (name, "", user_id)
+            )
+        return cur.lastrowid
+
     async def get_project(self, project_id: int) -> dict | None:
         cur = await self._db().execute("SELECT * FROM projects WHERE id=?", (project_id,))
         row = await cur.fetchone()
@@ -152,22 +175,37 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if cur.rowcount == 0:
             raise KeyError(f"no project with id={project_id}")
 
-    async def delete_project(self, project_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM projects WHERE id=?", (project_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no project with id={project_id}")
+    async def delete_project(self, project_id: int) -> list[tuple[int, str]]:
+        """Delete the project and its recordings; returns (id, file) of each, noted as still to remove."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT id, filepath FROM recordings WHERE project_id=?", (project_id,))
+            files = [(row["id"], row["filepath"]) for row in await cur.fetchall()]
+            await _note_files(conn, files)
+            cur = await conn.execute("DELETE FROM projects WHERE id=?", (project_id,))
+            if cur.rowcount == 0:
+                raise KeyError(f"no project with id={project_id}")
+        return files
 
     # ── Recordings ────────────────────────────────────────────────────────────
 
-    async def create_recording(self, project_id: int, filename: str, filepath: str, user_id: str) -> int:
+    async def create_recording(
+        self,
+        project_id: int,
+        filename: str,
+        filepath: str,
+        user_id: str,
+        *,
+        handover: str | None = None,
+        requested_language: str | None = None,
+    ) -> int:
         if not os.path.isabs(filepath):
             raise ValueError(f"filepath must be absolute, got: {filepath!r}")
-        cur = await self._db().execute(
-            "INSERT INTO recordings (project_id, filename, filepath, user_id) VALUES (?,?,?,?)",
-            (project_id, filename, filepath, user_id),
-        )
-        await self._db().commit()
+        async with self._write() as conn:  # its own, so a failed commit takes no other caller's write with it
+            cur = await conn.execute(
+                "INSERT INTO recordings (project_id, filename, filepath, user_id, handover, requested_language) "
+                "VALUES (?,?,?,?,?,?)",
+                (project_id, filename, filepath, user_id, handover, requested_language),
+            )
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:
@@ -240,13 +278,86 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if cur.rowcount == 0:
             raise KeyError(f"no recording with id={recording_id}")
 
-    async def delete_recording(self, recording_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM recordings WHERE id=?", (recording_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no recording with id={recording_id}")
+    async def delete_recording(self, recording_id: int) -> str:
+        """Delete the recording; returns the file it named at that moment, noted as still to remove."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT filepath FROM recordings WHERE id=?", (recording_id,))
+            row = await cur.fetchone()
+            if row is None:
+                raise KeyError(f"no recording with id={recording_id}")
+            await _note_files(conn, [(recording_id, row["filepath"])])
+            await conn.execute("DELETE FROM recordings WHERE id=?", (recording_id,))
+        return row["filepath"]
+
+    # ── Files to remove ───────────────────────────────────────────────────────
+
+    async def note_arriving_file(self, recording_id: int, path: str) -> None:
+        """List a file that is about to be moved into the store, so that a killed run leaves it listed."""
+        async with self._write() as conn:
+            await _note_files(conn, [(recording_id, path)])
+            await conn.execute("UPDATE files_to_remove SET arriving=1 WHERE path=?", (path,))
+
+    async def file_is_arriving(self, path: str) -> bool:
+        cur = await self._db().execute("SELECT 1 FROM files_to_remove WHERE path=? AND arriving=1", (path,))
+        return await cur.fetchone() is not None
+
+    async def put_back_file(self, path: str) -> None:
+        """Move a listed file behind the ones not tried since."""
+        async with self._write() as conn:
+            await conn.execute("UPDATE files_to_remove SET noted_at=? WHERE path=?", (time.time(), path))
+
+    async def forget_removed_file(self, path: str) -> None:
+        async with self._write() as conn:
+            await conn.execute("DELETE FROM files_to_remove WHERE path=?", (path,))
+
+    async def files_to_remove(self) -> list[tuple[int, str]]:
+        """(recording id, file) of deleted recordings' files still there or not yet tried, oldest try first."""
+        cur = await self._db().execute("SELECT recording_id, path FROM files_to_remove ORDER BY noted_at, path")
+        return [(row["recording_id"], row["path"]) for row in await cur.fetchall()]
+
+    async def names_file(self, path: str) -> bool:
+        """True when a recording names a file of this name. Names are random, so this errs towards keeping."""
+        tail = "/" + os.path.basename(path)
+        cur = await self._db().execute("SELECT 1 FROM recordings WHERE substr(filepath, ?) = ?", (-len(tail), tail))
+        return await cur.fetchone() is not None
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
+
+    async def claim_kb_add(self, recording_id: int, owner: str, now: float, *, stale_before: float) -> bool:
+        """True when *owner* alone may add the recording: it is free, already *owner*'s, or older than
+        *stale_before*."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=?, kb_claimed_by=? "
+                "WHERE id=? AND (kb_claimed_at IS NULL OR kb_claimed_at<? OR kb_claimed_by=?)",
+                (now, owner, recording_id, stale_before, owner),
+            )
+        return cur.rowcount == 1
+
+    async def refresh_kb_add(self, recording_id: int, owner: str, now: float) -> None:
+        """Say that *owner* is still adding the recording."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=? WHERE id=? AND kb_claimed_by=?", (now, recording_id, owner)
+            )
+
+    async def release_kb_add(self, recording_id: int, owner: str) -> None:
+        """Give *owner*'s claim back; another's is left alone."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=NULL, kb_claimed_by=NULL WHERE id=? AND kb_claimed_by=?",
+                (recording_id, owner),
+            )
+
+    async def fail_held_kb_add(self, recording_id: int, owner: str, stage: str, reason: str) -> None:
+        """Keep a failure for *owner*, who found the add held by another; nothing once that one has stored it."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET failure_stage=?, failure_reason=? "
+                "WHERE id=? AND kb_claimed_by IS NOT NULL AND kb_claimed_by<>? "
+                "AND NOT EXISTS (SELECT 1 FROM kb_pushes p WHERE p.recording_id=recordings.id)",
+                (stage, reason, recording_id, owner),
+            )
 
     async def create_kb_push(self, recording_id: int, kb_collection_id: str, pushed_by: str) -> int:
         cur = await self._db().execute(

@@ -23,6 +23,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
+from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
@@ -166,24 +167,21 @@ async def _bounded_piece(
         raise
 
 
-_loading: asyncio.Task | None = None
-
-
 async def _load_model() -> Any | None:
-    """The pinned pipeline, or None when it cannot load within the configured limit.
+    """The pinned pipeline for a recorded file, or None when it cannot load or its load stopped moving (#23783).
 
-    Loading (a first download included) holds the pipeline's load lock, never the inference lock. A stalled load
-    is shared by later callers instead of each one parking another thread on it.
+    The recorded-file model when one is set and fits (#23664), else the live-speech one.
+    Loading (a first download included) holds the pipeline's load lock, never the inference lock.
     """
-    global _loading  # noqa: PLW0603
-    if _loading is None or _loading.done() or _loading.get_loop() is not asyncio.get_running_loop():
-        _loading = asyncio.ensure_future(asyncio.to_thread(pipeline.get_whisper_pipeline))
-        _loading.add_done_callback(lambda done: done.cancelled() or done.exception())
     try:
-        return await asyncio.wait_for(asyncio.shield(_loading), float(env("AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS")))
-    except asyncio.TimeoutError:
-        logger.warning("The speech model did not load in time")
+        pipe, choice = await load_model_for_recording()
+    except pipeline.SpeechModelStalledError:
         return None
+    if choice.note:
+        logger.warning(
+            "Recording transcribed with %s instead of the configured model: %s", choice.model_id, choice.note
+        )
+    return pipe
 
 
 async def transcribe_in_pieces(

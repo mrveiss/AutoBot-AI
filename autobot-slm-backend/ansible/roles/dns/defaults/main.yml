@@ -58,7 +58,7 @@ dns_test_endpoints:
     port: 443
     description: "SLM Server"
   - hostname: "{{ groups['redis'][0] if 'redis' in groups else 'localhost' }}"
-    port: 6379
+    port: "{{ redis_port }}"
     description: "Redis"
 
 # Logging

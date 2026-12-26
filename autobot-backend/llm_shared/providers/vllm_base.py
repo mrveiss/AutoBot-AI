@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse, vllm_top_p
 from llm_shared.structured_output import StructuredOutputMode, guided_json_schema
 from llm_shared.types import ProviderType
+from services.vault_bound_key import SCOPED_CREDENTIALS_KEY
 
 from ..base_provider import BaseProvider
 from .vllm import VLLMProvider
@@ -43,6 +44,7 @@ class VLLMBaseProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
+        self._refuse_a_run_built_provider()
         if not self.settings or "model" not in self.settings:
             raise ValueError('VLLMBaseProvider requires "model" in settings')
 
@@ -65,6 +67,11 @@ class VLLMBaseProvider(BaseProvider):
             except Exception as exc:
                 logger.error("Failed to initialize vLLM provider: %s", exc)
                 raise
+
+    def _refuse_a_run_built_provider(self) -> None:
+        """The engine runs inside the server, so what it loads is the operator's choice, not a run's (#23885)."""
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
+            raise ValueError("vLLM cannot be used with a run's own settings: the operator configures its engine")
 
     async def _chat_completion_impl(self, request: LLMRequest) -> LLMResponse:
         """Execute a chat completion request via vLLM."""

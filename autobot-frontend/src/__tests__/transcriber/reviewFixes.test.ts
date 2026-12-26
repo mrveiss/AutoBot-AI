@@ -46,11 +46,11 @@ describe('running a corrected recording again', () => {
       global: { plugins: [i18n], stubs: modal },
     })
 
-    await wrapper.find('button.btn-primary').trigger('click')
+    await wrapper.find('button.rerun-run').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain(en.transcriber.rerun.confirmCorrections)
 
-    await wrapper.find('button.btn-primary').trigger('click')
+    await wrapper.find('button.rerun-run').trigger('click')
     await flushPromises()
     expect(api.rerunRecording).toHaveBeenLastCalledWith(1, expect.objectContaining({ confirm: true }))
   })
@@ -62,7 +62,7 @@ describe('running a corrected recording again', () => {
       global: { plugins: [i18n], stubs: modal },
     })
 
-    await wrapper.find('button.btn-primary').trigger('click')
+    await wrapper.find('button.rerun-run').trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain(en.transcriber.rerun.busy)

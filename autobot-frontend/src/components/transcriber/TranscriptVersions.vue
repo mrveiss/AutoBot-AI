@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { BaseButton } from '@autobot/ui'
 import { useTranscriberApi, type TranscriptVersion } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -64,9 +65,9 @@ onMounted(load)
         <span>{{ t('transcriber.versions.item', { version: versions.length - index }) }}</span>
         <span v-if="item.engine_used">{{ item.engine_used }}</span>
         <span v-if="item.is_current">{{ t('transcriber.versions.current') }}</span>
-        <button v-else type="button" class="btn btn-sm restore-version" @click="restore(item.version)">
+        <BaseButton v-else variant="outline" size="sm" class="restore-version" @click="restore(item.version)">
           {{ t('transcriber.versions.restore') }}
-        </button>
+        </BaseButton>
       </li>
     </ul>
   </details>

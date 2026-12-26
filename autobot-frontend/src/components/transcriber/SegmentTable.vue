@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { isHttpError } from '@autobot/ui'
+import { BaseButton, isHttpError } from '@autobot/ui'
 import { computed, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentRow from '@/components/transcriber/SegmentRow.vue'
@@ -25,6 +25,8 @@ const emit = defineEmits<{
   (e: 'split', segmentId: number, position: number, text: string): void
   (e: 'join', firstId: number, secondId: number): void
   (e: 'saved'): void
+  /** A speaker was renamed in a row. */
+  (e: 'renamed'): void
   /** The server did not take a text because the transcript is no longer the one shown. */
   (e: 'outdated'): void
 }>()
@@ -103,7 +105,7 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
       <ul>
         <li v-for="draft in orphans" :key="draft.id">
           <q>{{ draft.text }}</q>
-          <button type="button" class="btn btn-sm" @click="edit.discard(draft.id)">{{ t('transcriber.unsaved.discard') }}</button>
+          <BaseButton variant="outline" size="sm" class="draft-discard" @click="edit.discard(draft.id)">{{ t('transcriber.unsaved.discard') }}</BaseButton>
         </li>
       </ul>
     </div>
@@ -120,6 +122,7 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
       @reassign="onReassign"
       @split="onSplit"
       @join="onJoin"
+      @renamed="emit('renamed')"
     />
   </div>
 </template>

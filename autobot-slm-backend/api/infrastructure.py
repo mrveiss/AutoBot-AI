@@ -23,7 +23,7 @@ from api.infrastructure_command import build_playbook_command
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config
-from services.ansible_utils import _extract_failure_summary, ansible_run_failure
+from services.ansible_utils import _extract_failure_summary, ansible_config_env, ansible_run_failure
 from services.auth import get_current_user
 from services.pending_role_provisioning import provision_before_raw_update
 from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
@@ -116,7 +116,6 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         target_hosts=["slm", "redis"],
         variables={
             "postgresql_version": "16",
-            "db_pool_size": 20,
         },
         estimated_duration="10-15 minutes",
         requires_confirmation=True,
@@ -131,10 +130,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         # real Redis Stack provisioning playbook (same file the setup-redis-stack entry uses).
         playbook_file="setup-redis-stack.yml",
         target_hosts=["redis"],
-        variables={
-            "redis_port": 6379,
-            "redis_maxmemory": "4gb",
-        },
+        variables={},  # #23883: the limit is redis_memory_limit; a default here would override the inventory's
         estimated_duration="5-10 minutes",
         requires_confirmation=True,
     ),
@@ -171,17 +167,13 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
     PlaybookInfo(
         id="tls-certificates",
         name="TLS Certificate Setup",
-        description="Generate and deploy TLS certificates for secure "
-        "communication between fleet nodes using internal CA.",
+        description="Turn on TLS for the fleet's services with the certificates already distributed to the nodes.",
         category=PlaybookCategory.SECURITY,
         # #12095: deploy-tls.yml never existed; enable-tls.yml is the canonical
         # fleet TLS enablement playbook. (Mapping pending owner confirmation.)
         playbook_file="enable-tls.yml",
         target_hosts=["all"],
-        variables={
-            "cert_validity_days": 365,
-            "key_size": 4096,
-        },
+        variables={},
         estimated_duration="5-10 minutes",
         requires_confirmation=True,
     ),
@@ -255,7 +247,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.NETWORKING,
         playbook_file="setup-npu-worker.yml",
         target_hosts=["npu_worker"],
-        variables={"npu_worker_port": 8081},
+        variables={"npu_worker_port": config.port.npu},
         estimated_duration="6 minutes",
         requires_confirmation=True,
     ),
@@ -267,7 +259,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.NETWORKING,
         playbook_file="setup-user-backend.yml",
         target_hosts=["main"],
-        variables={"backend_port": 8001},
+        variables={"backend_port": config.port.backend},
         estimated_duration="8 minutes",
         requires_confirmation=True,
     ),
@@ -303,7 +295,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.DATABASE,
         playbook_file="setup-redis-stack.yml",
         target_hosts=["redis"],
-        variables={"redis_maxmemory": "4gb"},
+        variables={},  # #23883: as in "redis-stack" above
         estimated_duration="3 minutes",
         requires_confirmation=True,
     ),
@@ -386,10 +378,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.MONITORING,
         playbook_file="check-system-updates.yml",
         target_hosts=["all"],
-        variables={
-            "check_security_only": False,
-            "output_format": "json",
-        },
+        variables={},
         estimated_duration="1-2 minutes",
         requires_confirmation=False,
     ),
@@ -580,7 +569,7 @@ def _get_ansible_environment():
     env = os.environ.copy()
     env.update(
         {
-            "ANSIBLE_CONFIG": str(_ansible_dir() / "ansible.cfg"),
+            **ansible_config_env(_ansible_dir()),
             "ANSIBLE_HOME": f"{FLEET_INSTALL_ROOT}/.ansible",
             "ANSIBLE_LOCAL_TEMP": f"{FLEET_INSTALL_ROOT}/.ansible/tmp",
         }

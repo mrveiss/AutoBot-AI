@@ -73,7 +73,7 @@ class BackgroundLLMSync:
         known_services = [
             (
                 "ollama",
-                f"http://{NetworkConstants.AI_STACK_VM_IP}:{NetworkConstants.OLLAMA_PORT}",
+                config.ollama_url,
             ),
             (
                 "openai",

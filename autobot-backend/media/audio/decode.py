@@ -26,7 +26,6 @@ import contextlib
 import io
 import math
 import os
-import tempfile
 import wave
 from typing import AsyncIterator
 
@@ -38,6 +37,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
@@ -63,6 +63,9 @@ _RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 #: Opus' lowest rate: a container is only taken for a short clip when it would be one even at this rate. Decoding a
 #: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
 _LOWEST_OPUS_BITS_PER_SECOND = 6000
+
+#: Above the top rate of the usual lossy codecs: a file over the clip limit even at this rate is not a clip.
+_HIGHEST_USUAL_BITS_PER_SECOND = 320_000
 
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
@@ -109,6 +112,11 @@ def may_exceed_clip_limit(data: bytes) -> bool:
     return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
 
+def too_large_for_a_clip(data: bytes) -> bool:
+    """True when *data* holds more than the clip limit even at a high bitrate; for audio of unknown length."""
+    return len(data) * 8 / _HIGHEST_USUAL_BITS_PER_SECOND > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
+
+
 @contextlib.asynccontextmanager
 async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> AsyncIterator[np.ndarray | str]:
     """*data* (any supported container) as samples for a short clip, else as the path of a WAV on disk.
@@ -122,7 +130,7 @@ async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> Asyn
     if stated is not None and stated <= limit:
         yield await asyncio.to_thread(decode_audio_bytes, data, target_rate)
         return
-    with tempfile.TemporaryDirectory(prefix="decoded_") as work_dir:
+    with decode_work_dir() as work_dir:
         wav_path = await _decode_to_wav(data, work_dir, target_rate)
         with wave.open(wav_path, "rb") as wav:
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))

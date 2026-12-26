@@ -20,8 +20,7 @@ collection-named receiver also counts, when the receiver is the KB's own collect
 modules whose collections hold KB facts, summaries, cached RAG results or vector chunks. That is
 how the raw explorer and the summary routes bypassed fact visibility (#16666, #16694).
 
-**What counts as filtering.** The enclosing function (anywhere in its body) calls one of
-:data:`FILTER_HELPERS`.
+**What counts as filtering.** The enclosing function (anywhere in its body) calls one of :data:`FILTER_HELPERS`.
 
 **Scope.** Git-tracked production Python under :data:`SCAN_ROOTS`; tests and scripts are
 excluded.
@@ -109,6 +108,7 @@ FILTER_HELPERS = frozenset(
         "build_chromadb_permission_filter",
         "check_access",
         "can_read_fact",
+        "can_read_fact_as_person",  # can_read_fact without the admin bypass: a strict subset of it (#16654)
         "can_write_fact",  # owner-or-admin: a strict subset of who can_read_fact allows (#18184)
         "filter_accessible_facts",
         "get_all_accessible_facts",
@@ -119,8 +119,8 @@ FILTER_HELPERS = frozenset(
         # #16665: the API-caller and identified-user adapters over filter_for_principal.
         "filter_for_caller",
         "filter_for_user_id",
-        # #19280: api/knowledge_search.py's permission filter plus the shared stale filter, in that order
-        # (filter_search_results_by_permission, then drop_stale) -- the same filter, not a second one.
+        "visible_to_caller",  # api/knowledge_mcp_reads.py: one of the two above, by how the caller signed in
+        # #19280: api/knowledge_search.py: filter_search_results_by_permission, then drop_stale -- no second filter.
         "_readable_fresh",
     }
 )
