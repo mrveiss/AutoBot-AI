@@ -26,7 +26,7 @@ from llc.exceptions import BudgetExhausted
 from llc.models.budget import LLCAgentBudget
 from llc.models.company_os_cost import CompanyOsCostEvent
 from llc.models.enums import BudgetMode
-from llc.scheduler.heartbeat_scheduler import _dispatch_autobot_agent
+from llc.scheduler.adapter_dispatch import _dispatch_autobot_agent
 from llc.tests import _e2e_harness as harness
 
 _AGENT_ID = "native-agent"

@@ -29,7 +29,7 @@ defineExpose({ seekTo, reload })
   <!-- Native controls: keyboard operable and labelled by the browser. -->
   <video
     ref="video"
-    class="video-player max-h-[60vh] w-full bg-[var(--bg-card)]"
+    class="video-player max-h-[35vh] w-full bg-[var(--bg-card)] md:max-h-[50vh]"
     controls
     preload="metadata"
     playsinline

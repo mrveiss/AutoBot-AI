@@ -91,14 +91,16 @@ def fingerprint(segments: list[dict]) -> str:
 
 
 def main_language(segments: list[dict]) -> str | None:
-    """The one language code every speaker is recorded with; None when they differ or none is recorded.
+    """The one language code every speaker is recorded with; None when they differ or one is not recorded.
 
     A speaker's code says which language they spoke most, not which one a segment is in, so times under
     different codes cannot be added up: the model is then asked for the language most of the transcript is in.
     """
     codes = {seg.get("speaker_language") or "" for seg in segments}
-    codes = {code for code in codes if _LANGUAGE_CODE.fullmatch(code)}
-    return codes.pop() if len(codes) == 1 else None
+    if len(codes) != 1:  # a speaker without a code may be the one who says most
+        return None
+    code = codes.pop()
+    return code if _LANGUAGE_CODE.fullmatch(code) else None
 
 
 logger = get_logger(__name__)

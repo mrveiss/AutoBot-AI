@@ -11,6 +11,8 @@ Type=oneshot
 User=autobot
 Group=autobot
 WorkingDirectory={{ autobot_ansible_dir }}
+# group_vars/all.yml reads the Redis port from the environment of the run (#23838)
+Environment=AUTOBOT_REDIS_PORT={{ service_auth_redis_port }}
 ExecStart=/usr/bin/ansible-playbook \
   -i inventory/production.yml \
   -i inventory/slm-nodes.yml \

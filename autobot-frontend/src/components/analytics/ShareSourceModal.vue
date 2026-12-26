@@ -15,7 +15,7 @@
 
             <!-- Source info -->
             <div v-if="source" class="source-info-bar">
-              <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+              <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
               <div>
                 <div class="source-name">{{ source.name }}</div>
                 <div class="source-detail">{{ source.repo ?? source.clone_path }}</div>
@@ -91,7 +91,7 @@
         :disabled="submitting || !source"
         type="button"
       >
-        <i :class="submitting ? 'fas fa-spinner fa-spin' : 'save'"></i>
+        <Icon :name="submitting ? 'spinner' : 'save'" :spin="submitting" />
         {{ submitting ? $t('analytics.sources.form.saving') : $t('analytics.sources.share.updateAccess') }}
       </BaseButton>
     </template>
@@ -234,7 +234,7 @@ watch(() => props.source, (source) => {
   gap: var(--spacing-2);
 }
 
-.modal-title-inner i {
+.modal-title-inner .icon {
   color: var(--color-success);
 }
 
@@ -249,8 +249,9 @@ watch(() => props.source, (source) => {
   border: 1px solid var(--border-subtle);
 }
 
-.source-info-bar i {
-  font-size: var(--text-xl);
+.source-info-bar .icon {
+  width: var(--text-xl);
+  height: var(--text-xl);
   color: var(--color-info);
   flex-shrink: 0;
 }

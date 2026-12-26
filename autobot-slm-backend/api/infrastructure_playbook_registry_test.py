@@ -128,7 +128,10 @@ def test_the_ansible_config_named_is_the_repo_one():
     for node in ast.walk(func):
         if isinstance(node, ast.Dict):
             for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant) and key.value == "ANSIBLE_CONFIG":
+                named = isinstance(key, ast.Constant) and key.value == "ANSIBLE_CONFIG"
+                # ``**ansible_config_env(<dir>)`` sets it too (#23838); services/ansible_utils owns that name
+                spread = key is None and getattr(getattr(value, "func", None), "id", None) == "ansible_config_env"
+                if named or spread:
                     env_value = value
     assert env_value is not None, "ANSIBLE_CONFIG is no longer set in the environment dict"
     assert any(

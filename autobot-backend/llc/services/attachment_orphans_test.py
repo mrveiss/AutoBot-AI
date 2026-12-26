@@ -150,7 +150,7 @@ async def test_the_sweep_commits_before_it_publishes_the_proposal():
     from llc.scheduler import attachment_file_sweep as sweep
 
     service = AsyncMock()
-    service.drain_removals.return_value = {"removed": 0, "stuck": 0, "other_root": 0}
+    service.drain_removals.return_value = {"removed": 0, "held_back": 0, "stuck": 0, "other_root": 0}
     service.sweep_staging.return_value = {}
     approval = SimpleNamespace(id=uuid.uuid4())
     session = FakeAsyncSession()

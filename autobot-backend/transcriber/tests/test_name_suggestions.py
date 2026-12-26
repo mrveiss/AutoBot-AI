@@ -54,3 +54,21 @@ def test_a_speaker_the_user_named_is_left_alone():
 def test_matching_rules_are_data_per_language():
     assert rules_for("lv")["endings"] and rules_for("ru")["endings"]
     assert rules_for("xx") == rules_for(None)
+
+
+def test_a_person_already_linked_to_another_speaker_is_not_offered_again():
+    linked = [{**SPEAKERS[0], "display_name": "Zanda Kalniņa", "project_speaker_id": 1}, *SPEAKERS[1:]]
+    segments = _talk((0, "Lūdzu, Oskaram Liepam"), (2, "Paldies"), (0, "Zandai Kalniņai"), (1, "Labi"))
+
+    found = suggest(segments, PEOPLE, linked, "lv")
+
+    assert [(f["speaker_id"], f["name"]) for f in found] == [(2, "Oskars Liepa")]
+
+
+def test_the_turn_shown_is_the_one_that_says_the_name():
+    segments = _talk((0, "Vārds Zandai Kalniņai"), (0, "lūdzu"), (1, "Paldies"))
+
+    (found,) = suggest(segments, PEOPLE, SPEAKERS, "lv")
+
+    (turn,) = found["turns"]
+    assert (turn["segment_id"], turn["text"], turn["next_segment_id"]) == (0, "Vārds Zandai Kalniņai", 2)

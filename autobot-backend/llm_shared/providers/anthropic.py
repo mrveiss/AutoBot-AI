@@ -42,11 +42,11 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
 
+from autobot_shared.env_utils import env_raw
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_claude_models import CLAUDE_MODEL_IDS, requires_adaptive_thinking
 
@@ -99,6 +99,7 @@ from constants.model_constants import (
     ANTHROPIC_CLAUDE_SONNET4_6,
 )
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
+from llm_shared.run_scoped_client import without_server_extras
 from llm_shared.structured_output import StructuredOutputMode, apply_anthropic_output_config
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
@@ -282,7 +283,7 @@ class AnthropicProvider(BaseProvider):
         ``None`` means the SDK's own (public) endpoint. The same value is handed to the client and read by
         the AUTOBOT_DISABLE_EXTERNAL_APIS gate, so the gate judges the destination the client really uses (#19822).
         """
-        return self._get_setting("base_url") or os.environ.get("ANTHROPIC_BASE_URL") or None
+        return self._get_setting("base_url") or env_raw("ANTHROPIC_BASE_URL")
 
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""
@@ -311,7 +312,7 @@ class AnthropicProvider(BaseProvider):
         http_client = self._headroom_http_client(getattr(anthropic, "DefaultAsyncHttpxClient", None))
         if http_client is not None:
             kwargs["http_client"] = http_client  # #15026: harvest rate-limit headers
-        return anthropic.AsyncAnthropic(**kwargs)
+        return without_server_extras(anthropic.AsyncAnthropic(**kwargs), self.settings)
 
     async def _request_client(self):
         """The client for this call: a signed-in bearer token when there is one, else the API key (#19241).

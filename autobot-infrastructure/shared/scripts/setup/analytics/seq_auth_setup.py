@@ -16,8 +16,17 @@ import logging
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
+
+# Runs from any directory with no PYTHONPATH: the scripts directory holds the bootstrap that puts the
+# repository root on the path for `autobot_shared` (#22566).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import repo_root_bootstrap  # noqa: E402,F401
+
+from autobot_shared.slm_credential_actions import is_loopback_host  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url, log_viewer_url_for_credentials  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +38,13 @@ def create_seq_api_key(
 ):
     """Create API key for Seq access."""
 
+    try:
+        seq_url = log_viewer_url_for_credentials(seq_url)
+    except ValueError as e:
+        logger.error("%s", e)
+        return None
+
     # Get configuration from environment variables or prompt
-    seq_url = seq_url or os.getenv("AUTOBOT_LOG_VIEWER_URL", "http://localhost:5341")
     username = username or os.getenv("SEQ_USERNAME", "admin")
     password = password or os.getenv("SEQ_PASSWORD")
 
@@ -52,7 +66,7 @@ def create_seq_api_key(
         # CodeQL: false positive — password must be sent to Seq login API
         login_data = {"Username": username, "Password": password}  # noqa: S106
 
-        response = session.post(f"{seq_url}/api/users/login", json=login_data)
+        response = session.post(f"{seq_url}/api/users/login", json=login_data, allow_redirects=False)
         if response.status_code == 200:
             logger.info("Logged into Seq successfully")
 
@@ -147,11 +161,22 @@ def _run_seqcli_password_reset(seq_container: str, new_password: str) -> bool:
     return False
 
 
+def _can_reset_password(seq_url: str) -> bool:
+    """Whether ``seq_url`` is on this machine: the reset runs in a local container and reaches no other Seq."""
+    if is_loopback_host(urlsplit(seq_url).hostname or ""):
+        return True
+    logger.error("The password of %s cannot be reset from here: run the reset on the machine Seq runs on,", seq_url)
+    logger.error("   with --reset-password and a loopback address as --seq-url")
+    return False
+
+
 def reset_seq_admin_password(seq_url=None, new_password=None):
     """Reset Seq admin password using Docker container access (#1792)."""
     import subprocess
 
-    seq_url = seq_url or os.getenv("AUTOBOT_LOG_VIEWER_URL", "http://localhost:5341")
+    seq_url = seq_url or log_viewer_url()
+    if not _can_reset_password(seq_url):
+        return False
     logger.info("Attempting to reset Seq admin password...")
 
     try:
@@ -181,7 +206,7 @@ def reset_seq_admin_password(seq_url=None, new_password=None):
 def setup_basic_seq_queries(seq_url=None, api_key=None):
     """Setup basic queries using direct SQL approach."""
 
-    seq_url = seq_url or os.getenv("AUTOBOT_LOG_VIEWER_URL", "http://localhost:5341")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("Setting up basic AutoBot queries in Seq...")
 
@@ -225,9 +250,10 @@ def setup_basic_seq_queries(seq_url=None, api_key=None):
         logger.info("   Query: %s", query["query"])
 
     # Save queries to file for manual import
-    queries_file = Path(__file__).parent.parent / "config" / "seq-basic-queries.json"
+    queries_file = Path(__file__).resolve().parents[3] / "config" / "seq-basic-queries.json"
     with open(queries_file, "w", encoding="utf-8") as f:
         json.dump(basic_queries, f, indent=2)
+        f.write("\n")
 
     logger.info("Queries saved to: %s", queries_file)
     logger.info("You can manually create these queries in Seq at: %s", seq_url)
@@ -236,7 +262,7 @@ def setup_basic_seq_queries(seq_url=None, api_key=None):
 def verify_seq_logs(seq_url=None):
     """Verify that logs are being received in Seq."""
 
-    seq_url = seq_url or os.getenv("AUTOBOT_LOG_VIEWER_URL", "http://localhost:5341")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("Verifying AutoBot logs in Seq...")
 
@@ -277,27 +303,29 @@ def verify_seq_logs(seq_url=None):
         return False
 
 
-def main():
+def main(seq_url=None, username=None):
     """Entry point for Seq authentication and API key configuration."""
-    seq_url = os.getenv("AUTOBOT_LOG_VIEWER_URL", "http://localhost:5341")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("AutoBot Seq Analytics Configuration")
     logger.info("   Seq URL: %s", seq_url)
 
     # Try to create API key
-    api_key = create_seq_api_key(seq_url)
+    api_key = create_seq_api_key(seq_url, username)
 
     # If authentication failed, offer to reset password
     if not api_key:
         logger.error("Authentication failed!")
         logger.info("This often happens after Docker container restart.")
 
-        reset_choice = input("\nWould you like to reset the Seq admin password? (y/N): ").strip().lower()
+        reset_choice = ""
+        if _can_reset_password(seq_url):
+            reset_choice = input("\nWould you like to reset the Seq admin password? (y/N): ").strip().lower()
 
         if reset_choice in ["y", "yes"]:
             if reset_seq_admin_password(seq_url):
                 logger.info("Retrying authentication with new password...")
-                api_key = create_seq_api_key(seq_url)
+                api_key = create_seq_api_key(seq_url, username)
             else:
                 logger.error("Password reset failed")
         else:
@@ -337,7 +365,7 @@ Examples:
   python scripts/seq_auth_setup.py --reset-password   # Reset admin password
 
 Environment Variables:
-  AUTOBOT_LOG_VIEWER_URL  # Seq URL (default: http://localhost:5341)
+  AUTOBOT_LOG_VIEWER_URL  # Seq URL, when --seq-url is not given
   SEQ_USERNAME            # Username (default: admin)
   SEQ_PASSWORD            # Password (will prompt if not set)
         """,
@@ -363,4 +391,4 @@ Environment Variables:
             sys.exit(1)
     else:
         # Run full setup
-        main()
+        main(args.seq_url, args.username)

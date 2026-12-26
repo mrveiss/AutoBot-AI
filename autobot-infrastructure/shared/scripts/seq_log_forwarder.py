@@ -27,20 +27,20 @@ logger = logging.getLogger(__name__)
 
 import aiohttp
 
-
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url, log_viewer_url_for_credentials  # noqa: E402
 
 
 class SeqLogForwarder:
     """Forwards logs to Seq centralized logging system."""
 
-    def __init__(self, seq_url: str = "http://localhost:5341", api_key: str = None):
+    def __init__(self, seq_url: str | None = None, api_key: str = None):
         """Initialize log forwarder with Seq server URL and optional API key."""
-        self.seq_url = seq_url.rstrip("/")
+        self.seq_url = log_viewer_url_for_credentials(seq_url) if api_key else (seq_url or log_viewer_url()).rstrip("/")
         self.api_key = api_key
         self.logs_dir = Path(__file__).parent.parent / "logs"
 
@@ -75,6 +75,7 @@ class SeqLogForwarder:
                     f"{self.seq_url}/api/events/raw",
                     data=json.dumps(log_entry) + "\n",
                     headers=headers,
+                    allow_redirects=False,  # another host would get the key
                 ) as response:
                     if response.status == 201:
                         return True
@@ -299,7 +300,7 @@ async def main() -> int:
     )
     parser.add_argument("--send-test-logs", action="store_true", help="Send test logs to Seq")
     parser.add_argument("--check-connection", action="store_true", help="Check Seq connection")
-    parser.add_argument("--seq-url", default="http://localhost:5341", help="Seq server URL")
+    parser.add_argument("--seq-url", help="Seq server URL (default: $AUTOBOT_LOG_VIEWER_URL)")
     parser.add_argument("--api-key", help="Seq API key")
 
     args = parser.parse_args()
@@ -308,7 +309,10 @@ async def main() -> int:
         parser.print_help()
         return 1
 
-    forwarder = SeqLogForwarder(args.seq_url, args.api_key)
+    try:
+        forwarder = SeqLogForwarder(args.seq_url, args.api_key)
+    except ValueError as e:
+        parser.error(str(e))
 
     try:
         if args.check_connection:
@@ -318,9 +322,7 @@ async def main() -> int:
             connection_ok = await forwarder.check_seq_connection()
             if connection_ok:
                 await forwarder.send_test_logs()
-                logger.info(f"\n🌐 Check Seq at: {args.seq_url}")
-                logger.info("   Username: admin")
-                logger.info("   Password: autobot123")
+                logger.info(f"\n🌐 Check Seq at: {forwarder.seq_url}")
 
         if args.tail_and_forward:
             connection_ok = await forwarder.check_seq_connection()
@@ -341,4 +343,5 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     sys.exit(asyncio.run(main()))

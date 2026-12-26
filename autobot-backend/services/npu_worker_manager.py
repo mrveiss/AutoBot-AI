@@ -21,6 +21,7 @@ import yaml
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -828,8 +829,7 @@ class NPUWorkerManager(AsyncInitializable):
                 return 0.0
             p95_values = []
             for key in keys:
-                key_str = key.decode() if isinstance(key, bytes) else key
-                model_id = key_str[len(prefix) :]
+                model_id = decode_redis_value(key)[len(prefix) :]
                 p95 = await self._get_pulse_p95_latency(worker_id, model_id)
                 if p95 is not None:
                     p95_values.append(p95)

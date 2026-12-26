@@ -21,9 +21,9 @@ reasoning-effort mapping (#9017), and prompt-cache payload normalisation (#7368)
 
 from __future__ import annotations
 
-import os
 from typing import Any, Dict
 
+from autobot_shared.env_utils import env_raw
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from constants.model_constants import (  # used in _OPENAI_MODELS list
@@ -96,7 +96,7 @@ class OpenAIProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
         """Optional base URL override (Azure/OpenAI-compatible gateways)."""
         # The SDK reads OPENAI_BASE_URL when it is handed none; resolving it here tells the egress gate and the
         # response cache the endpoint really used (#23834).
-        return self._get_setting("base_url") or config.openai_api_base_url or os.environ.get("OPENAI_BASE_URL") or None
+        return self._get_setting("base_url") or config.openai_api_base_url or env_raw("OPENAI_BASE_URL")
 
     def _accepts_temperature(self, model: str) -> bool:
         """o-series reasoning models reject ``temperature`` (#22428)."""

@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
+from media.audio import model_load
 from media.audio.decode import NotPcmWavError, decode_audio_bytes
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -64,10 +65,23 @@ class TranscriptionEngineHung(RuntimeError):
         super().__init__("The local speech engine is not responding; a restart may be needed.")
 
 
-def whisper_engine_hung() -> bool:
-    """True while a call holds the engine past its budget. Its thread cannot be stopped; true until it returns."""
+class SpeechModelStalledError(TranscriptionEngineHung):
+    """The model load made no progress for the configured time (#23783)."""
+
+    def __init__(self) -> None:
+        RuntimeError.__init__(
+            self, "Loading the speech model stopped making progress. Check the network and run it again."
+        )
+
+
+def _inference_overdue() -> bool:
     deadline = _holder_deadline
     return deadline is not None and time.monotonic() >= deadline
+
+
+def whisper_engine_hung() -> bool:
+    """True while a call holds the engine past its budget, or a model load is stalled. True until it returns."""
+    return model_load.load_left_behind() or _inference_overdue()
 
 
 def inference_budget_seconds(audio_seconds: float | None) -> float:
@@ -85,7 +99,7 @@ def _inference(audio_seconds: float | None = None) -> Iterator[None]:
     """Hold the engine for one call. Waits as long as the holder is within its budget, however long the audio."""
     global _holder_deadline  # noqa: PLW0603
     while not _whisper_inference_lock.acquire(timeout=_POLL_SECONDS):
-        if whisper_engine_hung():
+        if _inference_overdue():  # a stalled load of some model does not hold the engine
             raise TranscriptionEngineHung()
     try:
         _holder_deadline = time.monotonic() + inference_budget_seconds(audio_seconds)
@@ -95,22 +109,29 @@ def _inference(audio_seconds: float | None = None) -> Iterator[None]:
         _whisper_inference_lock.release()
 
 
-async def _ended(work: asyncio.Future) -> None:
-    """Return when *work* is done; raise when the engine it needs is hung, whichever call holds it."""
+async def _ended(work: asyncio.Future, needed: set) -> None:
+    """Return when *work* is done; raise when the engine or a model in *needed* is hung, whichever call holds it."""
     while True:
         done, _ = await asyncio.wait([work], timeout=_POLL_SECONDS)
         if done:
             return
-        if whisper_engine_hung():
+        await model_load.check_load_progress()
+        if model_load.stalled(needed):
+            raise SpeechModelStalledError()
+        if _inference_overdue():
             logger.error("A speech inference ran past its budget; the engine is unusable until it returns")
             raise TranscriptionEngineHung()
 
 
-def _in_thread(func: Callable[..., Any], *args: Any) -> asyncio.Future:
-    """*func* in a worker thread, as a task whose late failure is not reported as never retrieved."""
-    work = asyncio.ensure_future(asyncio.to_thread(func, *args))
+def _in_thread(func: Callable[..., Any], *args: Any) -> tuple[asyncio.Future, set]:
+    """*func* in a worker thread, with the set of models it comes to wait for.
+
+    The task's late failure is not reported as never retrieved.
+    """
+    with model_load.watching(set()) as needed:  # the task copies this context
+        work = asyncio.ensure_future(asyncio.to_thread(func, *args))
     work.add_done_callback(lambda task: task.cancelled() or task.exception())
-    return work
+    return work, needed
 
 
 async def run_inference(func: Callable[..., Any], *args: Any) -> Any:
@@ -118,8 +139,8 @@ async def run_inference(func: Callable[..., Any], *args: Any) -> Any:
 
     The thread cannot be stopped; it is left behind and :class:`TranscriptionEngineHung` is raised.
     """
-    work = _in_thread(func, *args)
-    await _ended(work)
+    work, needed = _in_thread(func, *args)
+    await _ended(work, needed)
     return work.result()
 
 
@@ -228,6 +249,11 @@ def whisper_loadable() -> bool:
     return True
 
 
+def loaded_whisper_pipeline() -> Any | None:
+    """The live-speech pipeline when it is already loaded; never starts or waits for a load."""
+    return _whisper_pipeline
+
+
 def get_whisper_pipeline() -> Any | None:
     """Lazy-load the Whisper pipeline; None if unavailable (thread-safe). BLOCKING on first use.
 
@@ -243,11 +269,13 @@ def get_whisper_pipeline() -> Any | None:
         return None
     if _whisper_pipeline is not None:
         return _whisper_pipeline
+    model_load.needs(WHISPER_MODEL)
     with _whisper_pipeline_lock:
         if _whisper_integrity_error is not None:
             raise _whisper_integrity_error
         if _whisper_pipeline is None and time.monotonic() >= _whisper_retry_at:
-            _attempt_load()
+            with model_load.loading(WHISPER_MODEL):
+                _attempt_load()
     return _whisper_pipeline
 
 
@@ -533,12 +561,12 @@ async def transcribe_file(path: str, *, language: str = "", timeout: float | Non
     budget is not waited for: :class:`TranscriptionEngineHung` is raised. A first model load has no budget, so a
     caller that arrives during one waits for it past *timeout*.
     """
-    work = _in_thread(_transcribe_file_blocking, path, language)
+    work, needed = _in_thread(_transcribe_file_blocking, path, language)
     try:
         return await asyncio.wait_for(asyncio.shield(work), timeout)
     except asyncio.TimeoutError:
         logger.warning("Transcription exceeded %ss; waiting for its thread to end before giving up", timeout)
-        await _ended(work)
+        await _ended(work, needed)
         if work.exception() is not None:
             logger.warning("The timed-out transcription then failed: %s", work.exception())
         raise

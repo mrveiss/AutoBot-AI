@@ -342,37 +342,11 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             runtime_credentials: Settings dict with API keys, base URLs, etc.
 
         Returns:
-            Ephemeral provider instance, or None if the provider type is unknown.
+            Ephemeral provider instance, or None if the type is unknown or the settings cannot build one.
         """
-        from llm_shared.providers.anthropic import AnthropicProvider
-        from llm_shared.providers.bedrock import BedrockProvider
-        from llm_shared.providers.custom_openai import CustomOpenAIProvider
-        from llm_shared.providers.groq import GroqProvider
-        from llm_shared.providers.huggingface import HuggingFaceProvider
-        from llm_shared.providers.mistral import MistralProvider
-        from llm_shared.providers.nous_portal import NousPortalProvider
-        from llm_shared.providers.ollama_provider import OllamaProvider
-        from llm_shared.providers.openai import OpenAIProvider
-        from llm_shared.providers.openrouter import OpenRouterProvider
-        from llm_shared.providers.vertexai import VertexAIProvider
-        from llm_shared.providers.vllm_base import VLLMBaseProvider
+        from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-        provider_map = {
-            "anthropic": AnthropicProvider,
-            "openai": OpenAIProvider,
-            "ollama": OllamaProvider,
-            "groq": GroqProvider,
-            "mistral": MistralProvider,
-            "huggingface": HuggingFaceProvider,
-            "custom_openai": CustomOpenAIProvider,
-            "openrouter": OpenRouterProvider,
-            "nous_portal": NousPortalProvider,
-            "vllm": VLLMBaseProvider,
-            "vertexai": VertexAIProvider,
-            "bedrock": BedrockProvider,
-        }
-
-        provider_class = provider_map.get(provider_name)
+        provider_class = ephemeral_provider_classes().get(provider_name)
         if provider_class is None:
             logger.warning("Unknown provider for ephemeral instantiation: %s", provider_name)
             return None
@@ -390,7 +364,10 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             return None
 
     async def get_provider(self, name: str) -> BaseProvider | None:
-        """Return the named provider if registered and available, else None."""
+        """Return the named provider if registered and available, else None.
+
+        A run's own settings for *name* give a provider built from them, or None when they cannot build one.
+        """
         # Check for runtime credential override (GH#9037)
         run_ctx = get_run_credentials()
         if run_ctx:
@@ -404,7 +381,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
                         name,
                     )
                     return ephemeral
-                # Fall through to registered provider if ephemeral creation fails
+                return None  # never the operator's provider for a run that brought its own (#22652)
 
         provider = self._providers.get(name)
         if provider is None:
@@ -437,6 +414,34 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             logger.warning("degradation: all %d candidates degraded — proceeding anyway", len(selectable))
         return selectable, degraded, all_degraded
 
+    async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
+        """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
+        return build_candidate_selection(
+            explicit=provider_name,
+            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
+            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
+            chain=self._fallback_chain,
+            registered=self._providers,
+        )
+
+    async def operator_candidates(
+        self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
+    ) -> List[BaseProvider]:
+        """The operator's providers :meth:`get_provider_for_request` could give for the same arguments (#23874).
+
+        Without those that need re-auth, and those a run brought its own settings for: neither is ever given.
+        """
+        selection = await self._candidate_selection(provider_name, conversation_id, None)
+        run_ctx = get_run_credentials()
+        degradation = get_degradation_store()
+        return [
+            self._providers[name]
+            for name in only_allowed(selection.candidates)
+            if name in self._providers
+            and not (run_ctx and run_ctx.get_credentials(name))
+            and not await degradation.needs_reauth(name, model_name)
+        ]
+
     async def get_provider_for_request(
         self,
         provider_name: str | None = None,
@@ -466,14 +471,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         retrying it is a guaranteed failed round-trip; callers can tell it apart from
         the capacity-style ``None``.
         """
-        # Build candidate list in priority order (rules in autobot_shared/llm_provider_candidates.py).
-        selection = build_candidate_selection(
-            explicit=provider_name,
-            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
-            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
-            chain=self._fallback_chain,
-            registered=self._providers,
-        )
+        selection = await self._candidate_selection(provider_name, conversation_id, org_id)
         candidates: List[str] = only_allowed(selection.candidates)  # private content: see allowed_providers
         if held_out := describe_exclusions(selection):
             logger.debug("%s", held_out)

@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { httpErrorFrom, saveBlob } from '@autobot/ui'
+import { BaseButton, httpErrorFrom, saveBlob } from '@autobot/ui'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SUPPORTED_LOCALES } from '@/i18n'
@@ -113,12 +113,12 @@ onUnmounted(abort)
   <div v-if="open" class="ai-panel flex flex-col gap-2">
     <div class="flex justify-between">
       <span>{{ t('transcriber.ai.title') }}</span>
-      <button type="button" class="btn-icon" :aria-label="t('transcriber.ai.close')" @click="emit('close')">✕</button>
+      <BaseButton variant="ghost" size="sm" class="ai-close" :aria-label="t('transcriber.ai.close')" @click="emit('close')">✕</BaseButton>
     </div>
     <div class="flex flex-wrap gap-2">
-      <button v-for="a in ACTIONS" :key="a.key" type="button" class="btn btn-sm" :disabled="streaming" @click="handleAsk(a.key)">
+      <BaseButton v-for="a in ACTIONS" :key="a.key" variant="outline" size="sm" :disabled="streaming" @click="handleAsk(a.key)">
         {{ t(a.label) }}
-      </button>
+      </BaseButton>
       <select v-model="language" :aria-label="t('transcriber.ai.language')">
         <option value="">{{ t('transcriber.ai.meetingLanguage') }}</option>
         <option v-for="item in languages" :key="item.code" :value="item.code">{{ item.name }}</option>
@@ -132,32 +132,44 @@ onUnmounted(abort)
         :aria-label="t('transcriber.ai.question')"
         @keydown.enter="askQuestion"
       />
-      <button type="button" class="btn btn-sm" :disabled="streaming || !customQuestion.trim()" @click="askQuestion">
+      <BaseButton variant="outline" size="sm" :disabled="streaming || !customQuestion.trim()" @click="askQuestion">
         {{ t('transcriber.ai.ask') }}
-      </button>
+      </BaseButton>
     </div>
     <div v-if="storedActions.length" class="ai-saved flex flex-wrap gap-2">
       <span>{{ t('transcriber.ai.saved') }}</span>
-      <button v-for="a in storedActions" :key="a.key" type="button" class="btn btn-sm" :disabled="streaming" @click="show(a.key)">
+      <BaseButton v-for="a in storedActions" :key="a.key" variant="outline" size="sm" :disabled="streaming" @click="show(a.key)">
         {{ t(a.label) }}
-      </button>
+      </BaseButton>
     </div>
     <p v-if="failure" class="ai-warning text-autobot-error" role="alert">
-      {{ failure.reason ? t('transcriber.ai.failedWithReason', { reason: failure.reason }) : t('transcriber.ai.failed') }}
+      {{ t(failure.code === 'chat_budget_exhausted' ? 'transcriber.ai.budgetReached' : content ? 'transcriber.ai.cutOff' : 'transcriber.ai.failed') }}
     </p>
     <p v-if="exportFailed" class="ai-warning text-autobot-error" role="alert">{{ t('transcriber.ai.exportFailed') }}</p>
     <p v-if="streaming && progress" role="status">{{ t('transcriber.ai.progress', { done: Math.min(progress.done + 1, progress.total), total: progress.total }) }}</p>
     <p v-if="gaps.length" class="ai-warning text-autobot-error" role="alert">{{ t('transcriber.ai.missing', { ranges: gapText }) }}</p>
     <p v-if="saved?.outdated && !streaming" class="ai-warning text-autobot-error" role="status">{{ t('transcriber.ai.outdated') }}</p>
     <span v-if="streaming" class="ai-streaming-cursor">▌</span>
-    <pre v-if="shown" class="ai-result whitespace-pre-wrap"><template v-for="(piece, i) in pieces" :key="i"><button
-      v-if="piece.start !== undefined" type="button" class="btn-link"
-      @click="emit('seek', piece.start)">{{ piece.value }}</button><template v-else>{{ piece.value }}</template></template></pre>
+    <pre v-if="shown" class="ai-result whitespace-pre-wrap"><template v-for="(piece, i) in pieces" :key="i"><BaseButton
+      v-if="piece.start !== undefined" variant="link" size="sm" class="ai-seek"
+      @click="emit('seek', piece.start)">{{ piece.value }}</BaseButton><template v-else>{{ piece.value }}</template></template></pre>
     <span v-else-if="!streaming" class="ai-empty">{{ t('transcriber.ai.empty') }}</span>
     <div v-if="canExport" class="flex flex-wrap gap-2">
-      <button type="button" class="btn btn-sm" @click="exportSaved('docx', false)">{{ t('transcriber.ai.exportDocx') }}</button>
-      <button type="button" class="btn btn-sm" @click="exportSaved('pdf', false)">{{ t('transcriber.ai.exportPdf') }}</button>
-      <button type="button" class="btn btn-sm" @click="exportSaved('docx', true)">{{ t('transcriber.ai.exportWithTranscript') }}</button>
+      <BaseButton variant="outline" size="sm" @click="exportSaved('docx', false)">{{ t('transcriber.ai.exportDocx') }}</BaseButton>
+      <BaseButton variant="outline" size="sm" @click="exportSaved('pdf', false)">{{ t('transcriber.ai.exportPdf') }}</BaseButton>
+      <BaseButton variant="outline" size="sm" @click="exportSaved('docx', true)">{{ t('transcriber.ai.exportWithTranscript') }}</BaseButton>
     </div>
   </div>
 </template>
+
+<style scoped>
+/* A time in the analysis is a word of its line: no button box, font or line height of its own. */
+.ai-result :deep(.ai-seek) {
+  display: inline;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+</style>

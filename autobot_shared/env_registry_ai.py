@@ -433,7 +433,8 @@ register_env_var(
         default=600.0,
         description=(
             "Longest audio, in seconds, taken whole into memory. It refuses nothing: a longer recording stays on "
-            "disk and is transcribed piece by piece, without a voice command or an audio embedding "
+            "disk and is transcribed piece by piece, without a voice command or an audio embedding, and an audio "
+            "upload longer than this is handed to the transcriber's background run, answered with 202 "
             "(media/audio/decode.py, chunked_transcription.py, #23731)."
         ),
         component="voice",

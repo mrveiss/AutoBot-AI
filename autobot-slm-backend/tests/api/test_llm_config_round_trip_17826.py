@@ -574,3 +574,23 @@ def test_a_rename_with_the_key_re_entered_replaces_the_old_key(client_for, slm):
     assert put.status_code == 200, put.text
     assert slm.names() == sorted([_REF_NAME, "llm:provider:renamed:api_key"])
     assert sorted(db.stored()) == ["openai", "renamed"]
+
+
+def test_the_connection_test_dials_the_ssot_ollama_url_by_default(client_for, slm, monkeypatch):
+    """#18357: with no endpoint in the request, ``POST /test`` uses ``config.ollama_url``."""
+    client = client_for(_saved())
+    llm_config = sys.modules["_llm_config_under_test_17826"]
+    ssot = sys.modules["autobot_shared.ssot_config"].config
+    monkeypatch.setattr(ssot, "ollama_url", "http://ollama.example.test:21434", raising=False)
+    dialed = []
+
+    async def probe(endpoint):
+        dialed.append(endpoint)
+        return {"success": True, "message": "ok", "provider": "ollama"}
+
+    monkeypatch.setattr(llm_config, "_test_ollama", probe)
+
+    response = client.post(f"{_PATH}/test", json={"provider": "ollama"})
+
+    assert response.status_code == 200, response.text
+    assert dialed == ["http://ollama.example.test:21434"]

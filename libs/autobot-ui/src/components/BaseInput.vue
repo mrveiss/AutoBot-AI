@@ -20,7 +20,8 @@
       the native <input>, so a field with no visible label can still be named.
 -->
 <script setup lang="ts">
-import { computed, ref, useAttrs, useId, warn, watchEffect } from 'vue'
+import { computed, ref, useId, warn, watchEffect } from 'vue'
+import { useSplitAttrs } from '../composables/useSplitAttrs'
 
 defineOptions({ inheritAttrs: false })
 
@@ -63,11 +64,7 @@ const emit = defineEmits<{
   clear: []
 }>()
 
-const attrs = useAttrs()
-const WRAPPER_ATTR = /^(class|style|data-.+)$/
-// Plain functions, not computed: attrs is not reactive, the render re-reads it on every update.
-const pickAttrs = (onWrapper: boolean) =>
-  Object.fromEntries(Object.entries(attrs).filter(([key]) => WRAPPER_ATTR.test(key) === onWrapper))
+const { attrs, wrapperAttrs, controlAttrs } = useSplitAttrs()
 
 const uid = useId()
 const inputId = computed(() => props.id || `${uid}-input`)
@@ -75,7 +72,7 @@ const helperId = `${uid}-helper`
 const errorId = `${uid}-error`
 const inputRef = ref<HTMLInputElement>()
 
-// Plain functions for the same reason as pickAttrs: both read the caller's attrs.
+// Plain functions for the same reason as useSplitAttrs: both read the caller's attrs.
 const describedBy = () => {
   const own = props.error ? errorId : props.helperText ? helperId : undefined
   return [attrs['aria-describedby'], own].filter(Boolean).join(' ') || undefined
@@ -105,7 +102,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
 </script>
 
 <template>
-  <div data-slot="input" class="aui-input" :class="`aui-input--${size}`" v-bind="pickAttrs(true)">
+  <div data-slot="input" class="aui-input" :class="`aui-input--${size}`" v-bind="wrapperAttrs()">
     <label v-if="label" :for="inputId" data-slot="input-label" class="aui-input__label">
       {{ label }}<span v-if="required" data-slot="input-asterisk" class="aui-input__asterisk" aria-hidden="true">*</span>
     </label>
@@ -116,7 +113,7 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
     >
       <span v-if="$slots.prefix" data-slot="input-affix" class="aui-input__affix"><slot name="prefix" /></span>
       <input
-        v-bind="pickAttrs(false)"
+        v-bind="controlAttrs()"
         :id="inputId"
         ref="inputRef"
         data-slot="input-field" class="aui-input__field"

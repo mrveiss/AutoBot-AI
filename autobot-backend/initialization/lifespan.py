@@ -545,19 +545,15 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     """Initialize the transcriber SQLite database (GH#9044, #10128).
 
     Non-critical: a failure logs a warning but does not block startup.
-    Skipped entirely when TRANSCRIBER_ENABLED != true.
+    Skipped entirely when the transcriber is switched off (``store_startup``).
     Sets ``app.state.transcriber_db``, ``app.state.transcriber_upload_dir``,
     and ``app.state.transcriber_export_dir`` for use by the dependency
     injection layer (``transcriber.deps.get_transcriber_db_from_request``).
     """
-    import os
-
-    enabled = os.getenv("TRANSCRIBER_ENABLED", "true").lower() == "true"
-    if not enabled:
-        logger.info("Transcriber DB init skipped (TRANSCRIBER_ENABLED != true)")
-        return
+    from media.audio.work_dir import prepare_media_processing
     from transcriber.store_startup import init_transcriber_store
 
+    await asyncio.to_thread(prepare_media_processing)  # leftover decode files, renamed settings
     await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
 
 
@@ -678,11 +674,11 @@ async def _init_knowledge_base(app: FastAPI):
     """
     logger.info("✅ [ 70%] Knowledge Base: Initializing knowledge base...")
     try:
-        # #18122: the factory publishes both stores; a None write here clobbered a live one.
         knowledge_base = await get_or_create_knowledge_base(app)
-        await update_app_state("knowledge_base", knowledge_base)
-        logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
-        start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
+        if knowledge_base is not None:  # #18147: None (init failed or cooling down) must not hide a live one
+            await update_app_state("knowledge_base", knowledge_base)
+            logger.info("✅ [ 70%] Knowledge Base: Knowledge base ready")
+            start_system_knowledge_import(app)  # #19347: once per startup, after the KB is ready
 
         # Issue #2309: Wire KB into the already-initialized chat workflow manager.
         # Phase 1 initializes the manager before the KB is ready, leaving

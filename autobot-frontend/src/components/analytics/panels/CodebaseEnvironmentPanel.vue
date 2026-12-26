@@ -16,7 +16,7 @@
         class="refresh-btn"
         style="margin-left: 10px;"
       >
-        <i :class="loading ? 'fas fa-spinner fa-spin' : 'fas fa-sync-alt'"></i>
+        <Icon :name="loading ? 'spinner' : 'sync-alt'" :spin="loading" />
       </button>
       <div class="section-export-buttons" v-if="analysis">
         <button
@@ -302,7 +302,7 @@ function formatFactorName(factor: string): string {
   font-weight: 600;
 }
 
-.environment-analysis-section h3 i {
+.environment-analysis-section h3 .icon {
   color: var(--chart-green);
 }
 
@@ -334,7 +334,7 @@ function formatFactorName(factor: string): string {
   color: var(--color-success-light);
 }
 
-.environment-analysis-section .success-state i {
+.environment-analysis-section .success-state .icon {
   color: var(--chart-green);
 }
 
@@ -527,7 +527,7 @@ function formatFactorName(factor: string): string {
   font-size: 0.85em;
 }
 
-.environment-analysis-section .hv-suggestion i {
+.environment-analysis-section .hv-suggestion .icon {
   color: var(--color-warning-light);
 }
 

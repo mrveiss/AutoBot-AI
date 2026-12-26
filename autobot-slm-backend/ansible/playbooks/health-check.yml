@@ -7,6 +7,8 @@
 # Supports both inventory files:
 #   inventory.yml:       frontend, backend, npu, redis, ai, browser, slm
 #   inventory/hosts.yml: frontend, backend, npu_workers, database, ai_stack
+# inventory.yml has no group_vars beside it, so with it pass the ports that live there:
+#   -e redis_port=<port> -e ai_stack_port=<port>
 
 - name: "AutoBot Health Check and Validation"
   hosts: all
@@ -222,14 +224,14 @@
       tags: [database, services]
 
     - name: Test Redis connectivity (Database)
-      command: redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} ping
+      command: redis-cli -h 127.0.0.1 -p {{ redis_port }} ping
       register: redis_ping_test
       changed_when: false
       when: is_database | bool
       tags: [database, services]
 
     - name: Check Redis memory usage (Database)
-      command: redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} info memory
+      command: redis-cli -h 127.0.0.1 -p {{ redis_port }} info memory
       register: redis_memory_info
       changed_when: false
       when: is_database | bool
@@ -238,7 +240,7 @@
     - name: Check Redis database sizes (Database)
       shell: |
         for db in {0..9} 15; do
-          size=$(redis-cli -h 127.0.0.1 -p {{ redis_port | default(6379) }} -n $db dbsize)
+          size=$(redis-cli -h 127.0.0.1 -p {{ redis_port }} -n $db dbsize)
           echo "DB $db: $size keys"
         done
       register: redis_db_sizes
@@ -764,7 +766,7 @@
           - "Service Endpoints:"
           - "  Frontend: http://{{ hostvars[_frontend_host[0]]['ansible_host'] | default('127.0.0.1') if _frontend_host | length > 0 else '(none)' }}"
           - "  Backend: https://{{ hostvars[_backend_host[0]]['ansible_host'] | default('127.0.0.1') if _backend_host | length > 0 else '(none)' }}:{{ (hostvars[_backend_host[0]]['backend_nginx_port'] | default(8443)) if _backend_host | length > 0 else 8443 }}/api"
-          - "  Database: redis://{{ hostvars[_database_host[0]]['ansible_host'] | default('127.0.0.1') if _database_host | length > 0 else '(none)' }}:{{ redis_port | default(6379) }}"
+          - "  Database: redis://{{ hostvars[_database_host[0]]['ansible_host'] | default('127.0.0.1') if _database_host | length > 0 else '(none)' }}:{{ redis_port }}"
           - "  AI Stack: http://{{ hostvars[_ai_host[0]]['ansible_host'] | default('127.0.0.1') if _ai_host | length > 0 else '(none)' }}:{{ ai_stack_port }}"
           - "  NPU Worker: http://{{ hostvars[_npu_host[0]]['ansible_host'] | default('127.0.0.1') if _npu_host | length > 0 else '(none)' }}:{{ npu_port | default(8081) }}"
           - "  Browser: http://{{ hostvars[_browser_host[0]]['ansible_host'] | default('127.0.0.1') if _browser_host | length > 0 else '(none)' }}:{{ browser_port | default(9001) }}"

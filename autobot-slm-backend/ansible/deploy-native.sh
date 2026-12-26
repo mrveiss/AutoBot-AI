@@ -130,7 +130,7 @@ AUTOBOT_BACKEND_PORT=8001
 
 # VM Service Endpoints - NATIVE DEPLOYMENT
 AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
-AUTOBOT_REDIS_PORT=6379
+AUTOBOT_REDIS_PORT=${AUTOBOT_REDIS_PORT}
 AUTOBOT_REDIS_PASSWORD=${redis_password}
 AUTOBOT_REDIS_USERNAME=${redis_username}
 
@@ -169,7 +169,7 @@ validate_deployment() {
     # Test VM services
     local services=(
         "${AUTOBOT_FRONTEND_HOST}:80|Frontend"
-        "${AUTOBOT_REDIS_HOST}:6379|Redis Stack"
+        "${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}|Redis Stack"
         "${AUTOBOT_REDIS_HOST}:8002|RedisInsight"
         "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}|AI Stack"
         "${AUTOBOT_AI_STACK_HOST}:8081|NPU Worker"
@@ -203,7 +203,7 @@ validate_deployment() {
 import redis
 import os
 try:
-    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=6379, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
+    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=${AUTOBOT_REDIS_PORT}, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
     r.ping()
     print('✅ Backend can connect to VM Redis')
 except Exception as e:
@@ -234,7 +234,7 @@ show_summary() {
     log "INFO" "  Frontend:     http://${AUTOBOT_FRONTEND_HOST} (PRIMARY APP ACCESS)"
     log "INFO" "  Backend:      http://${AUTOBOT_BACKEND_HOST}:8001 (WSL)"
     log "INFO" "  NPU Worker:   http://${AUTOBOT_NPU_WORKER_HOST}:8081"
-    log "INFO" "  Redis:        redis://${AUTOBOT_REDIS_HOST}:6379"
+    log "INFO" "  Redis:        redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
     log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
     log "INFO" "  AI Stack:     http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     log "INFO" "  Ollama:       http://${AUTOBOT_AI_STACK_HOST}:11434"

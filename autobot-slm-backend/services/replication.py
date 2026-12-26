@@ -508,7 +508,7 @@ class ReplicationService:
       vars:
         redis_replication_mode: replica
         redis_master_host: "{master_ip}"
-        redis_master_port: 6379
+        redis_master_port: {ssot_config.port.redis}
         redis_master_auth: "{auth}"
         redis_password: "{auth}"
 """

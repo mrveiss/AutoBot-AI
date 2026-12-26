@@ -2,50 +2,161 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-import { ref, onUnmounted } from 'vue'
-import { getBackendUrl } from '@/config/ssot-config'
+/**
+ * The progress stream of a recording's run. Read with `apiClient.callRaw`, because an EventSource cannot send the
+ * login. The server reports each status change and writes a comment line while nothing changes.
+ *
+ * `live` is true only while events are arriving: whenever it is false the caller polls instead, so a refused,
+ * buffered or dropped stream never leaves a page waiting.
+ */
+import { getEnvPositiveInt } from '@autobot/ui'
+import { onUnmounted, ref } from 'vue'
+import apiClient from '@/utils/ApiClient'
+import { createLogger } from '@/utils/debugUtils'
+import { readSseLines, sseData } from '@/utils/sseReader'
 
-export type ProgressStatus = 'idle' | 'running' | 'complete' | 'error'
+const logger = createLogger('useSseProgress')
 
-export function useSseProgress(recordingId: number) {
-  const percent = ref(0)
+const RETRY_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_PROGRESS_RETRY_MS', 2000)
+const MAX_RETRY_MS = 30000
+/**
+ * Silence after which a stream counts as stalled. The server writes at least a keepalive on every poll
+ * (`AUTOBOT_TRANSCRIBER_PROGRESS_POLL_S`, 1 s by default), so this is several missed ones; keep it above that.
+ */
+const STALL_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_PROGRESS_STALL_MS', 5000)
+
+interface ProgressEvent {
+  percent?: number
+  step?: string
+  error?: boolean
+}
+
+export function useSseProgress(recordingId: number, onChange: () => void) {
   const step = ref('')
-  const status = ref<ProgressStatus>('idle')
-  let source: EventSource | null = null
+  const live = ref(false)
+  let controller: AbortController | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let delay = RETRY_MS
+  let watchdog: ReturnType<typeof setTimeout> | null = null
 
-  function connect() {
-    const url = `${getBackendUrl()}/api/transcriber/recordings/${recordingId}/progress`
-    source = new EventSource(url)
-    status.value = 'running'
-
-    source.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-        percent.value = data.percent ?? percent.value
-        step.value = data.step ?? step.value
-        if (data.percent === 100) {
-          status.value = 'complete'
-          source?.close()
-        }
-        if (data.error) {
-          status.value = 'error'
-          source?.close()
-        }
-      } catch {
-        // non-JSON heartbeat — ignore
-      }
-    }
-    source.onerror = () => {
-      status.value = 'error'
-      source?.close()
-    }
+  function stopWatching() {
+    if (watchdog !== null) clearTimeout(watchdog)
+    watchdog = null
   }
 
   function disconnect() {
-    source?.close()
-    source = null
+    stopWatching()
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    controller?.abort()
+    controller = null
+    live.value = false
+  }
+
+  /** False once the run has ended or cannot be followed: nothing more will come. */
+  function take(line: string): boolean {
+    const data = sseData(line)
+    if (data === null) return true
+    let event: ProgressEvent
+    try {
+      event = JSON.parse(data)
+    } catch {
+      return true // not a progress event
+    }
+    delay = RETRY_MS
+    live.value = true
+    step.value = event.step ?? step.value
+    onChange()
+    return !(event.error || event.percent === 100)
+  }
+
+  function retry() {
+    timer = setTimeout(open, delay)
+    delay = Math.min(delay * 2, MAX_RETRY_MS)
+  }
+
+  /** (Re)start the wait for the next line: a stream that stalls without closing is given up and opened again. */
+  function watchFor(own: AbortController) {
+    stopWatching()
+    watchdog = setTimeout(() => {
+      if (own !== controller) return
+      logger.warn('The progress stream went quiet')
+      controller = null
+      own.abort()
+      live.value = false
+      retry()
+    }, STALL_MS)
+  }
+
+  /**
+   * Read the body to its end. The client lets go of the signal once the headers are in, so aborting it closes
+   * the connection only through the reader. A cancelled read ends like a finished one: the signal tells them apart.
+   */
+  async function consume(own: AbortController, body: ReadableStream<Uint8Array>): Promise<boolean> {
+    const { signal } = own
+    const reader = body.getReader()
+    const cancel = () => {
+      reader.cancel().catch((err) => logger.debug('The progress stream was already closed', err))
+    }
+    if (signal.aborted) {
+      cancel()
+      return false
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    let ended = false
+    try {
+      await readSseLines(reader, (line) => {
+        if (own !== controller) return false // given up meanwhile
+        watchFor(own)
+        ended = !take(line)
+        return !ended
+      })
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+    return ended
+  }
+
+  /** True when the stream is over for good, false when it is worth opening again. */
+  async function read(own: AbortController): Promise<boolean> {
+    const resp = await apiClient.callRaw('get', '/api/transcriber/recordings/{recording_id}/progress', {
+      path: { recording_id: recordingId },
+      headers: { Accept: 'text/event-stream' },
+      signal: own.signal,
+      keepSessionOn401: true, // a background stream never signs the reader out
+    })
+    if (!resp.ok || !resp.body) {
+      logger.warn('The progress stream was refused', resp.status)
+      return resp.status >= 400 && resp.status < 500
+    }
+    return consume(own, resp.body)
+  }
+
+  async function run(own: AbortController): Promise<void> {
+    let over = false
+    watchFor(own)
+    try {
+      over = await read(own)
+    } catch (err) {
+      if (!own.signal.aborted) logger.warn('The progress stream broke off', err)
+    }
+    if (own !== controller) return // closed, or replaced, meanwhile
+    stopWatching()
+    live.value = false
+    if (!over) retry()
+  }
+
+  function open() {
+    controller = new AbortController()
+    void run(controller)
+  }
+
+  function connect() {
+    disconnect()
+    delay = RETRY_MS
+    open()
   }
 
   onUnmounted(disconnect)
-  return { percent, step, status, connect, disconnect }
+  return { step, live, connect, disconnect }
 }

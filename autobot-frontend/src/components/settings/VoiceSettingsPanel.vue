@@ -156,7 +156,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
             <label :for="speakerInputId">{{ $t('voice.consent.speakerLabel') }}</label>
             <input :id="speakerInputId" v-model="consentSpeaker" type="text" class="form-input" />
           </template>
-          <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-tertiary">{{ $t('voice.consent.hint') }}</p>
+          <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-autobot-text-tertiary">{{ $t('voice.consent.hint') }}</p>
         </fieldset>
         <div class="dialog-actions">
           <button class="cancel-btn" @click="closeDialog">{{ $t('common.cancel') }}</button>
