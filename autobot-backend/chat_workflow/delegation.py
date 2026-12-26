@@ -306,3 +306,42 @@ async def run_delegated_subtask(
         "[GH#11266] delegation done: child=%s depth=%d elapsed=%.2fs", agent_type, depth, time.monotonic() - started
     )
     return result
+
+
+async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execution_results: list):
+    """One permitted ``delegate`` tool call: run the subtask, record its result and yield what the user sees.
+
+    A switch refusal is not a failed delegation: it is raised, so the turn says and stores it once (#23730).
+    """
+    from async_chat_workflow import WorkflowMessage
+    from services.llm_default_route import SwitchRefused
+
+    agent_type = params.get("agent_type", "research_agent")
+    engine = params.get("engine", "claude_code")
+    depth = int(((getattr(ctx, "context", None) or {}) if ctx else {}).get("delegation_depth", 0))
+    record = {"tool": "delegate", "task": task}
+    try:
+        result = await run_delegated_subtask(
+            task,
+            agent_type=agent_type,
+            depth=depth,
+            engine=engine,
+            auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
+            parent=ctx,  # #16950: the child inherits the parent's authority
+        )
+    except SwitchRefused:
+        raise
+    except Exception as exc:
+        logger.warning("[GH#11207] Delegation failed: %s", exc)
+        execution_results.append({**record, "status": "error", "error": str(exc)})
+        metadata = {"message_type": "delegate_tool", "error": True}
+        yield WorkflowMessage(type="error", content=f"Delegation failed: {exc}", metadata=metadata)
+        return
+    execution_results.append(
+        {**record, "agent_type": agent_type, "engine": engine, "status": "completed", "result": result}
+    )
+    yield WorkflowMessage(
+        type="delegation",
+        content=f"Subagent ({agent_type}) completed: {result[:200]}",
+        metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
+    )

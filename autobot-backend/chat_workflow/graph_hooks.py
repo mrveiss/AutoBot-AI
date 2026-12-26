@@ -6,9 +6,13 @@
 
 ``graph.py`` is over the file-size ceiling and may not grow; these three were self-contained, so they live
 here and ``graph`` imports them by name (a test that patches ``graph._emit_*`` still intercepts the call).
+``fail_model_pass`` is the one way a graph node ends a turn whose model call failed (#23730).
 """
 
+from typing import Any, Dict, List, Tuple
+
 from autobot_shared.logging_manager import get_logger
+from services.llm_default_route import llm_failure_text
 
 logger = get_logger(__name__)
 
@@ -56,3 +60,18 @@ async def _emit_agent_execute_hook(session_id, iteration) -> None:
         )
     except Exception as _hook_exc:  # noqa: BLE001
         logger.warning("Plugin hook ON_AGENT_EXECUTE failed (non-fatal): %s", _hook_exc)
+
+
+async def fail_model_pass(
+    exc: Exception, messages: List[Dict[str, Any]], stream_cb, step: Tuple[str, float], session_id, iteration: int
+) -> Dict[str, Any]:
+    """The state of a pass whose model call failed: the error is shown, and ``persist_conversation`` stores it."""
+    from chat_workflow.cot_events import emit_step_complete
+
+    error_msg = {"type": "error", "content": llm_failure_text(exc)}
+    messages.append(error_msg)
+    if stream_cb:
+        stream_cb(error_msg)
+    emit_step_complete(step[0], step[1], output_summary=error_msg["content"], session_id=session_id)
+    await _emit_planned_agent_error_hooks(session_id, iteration, exc)
+    return {"error": str(exc), "workflow_messages": messages}

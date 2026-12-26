@@ -15,8 +15,9 @@ import pytest
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
+import chat_workflow
 from async_chat_workflow import WorkflowMessage
-from chat_workflow import graph, plan_runner, turn_control
+from chat_workflow import delegation, final_pass, graph, plan_runner, turn_control
 from chat_workflow.manager import ChatWorkflowManager
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_provider_switch
@@ -196,3 +197,84 @@ async def test_a_run_with_its_own_keys_still_posts(monkeypatch):
         set_run_credentials(None)
 
     client.post.assert_awaited_once()
+
+
+async def test_a_refused_final_pass_is_the_turn_s_error_after_what_it_had(monkeypatch, http):
+    manager = _manager()
+    manager._run_llm_iteration_plan_only = _answering(http)
+    _switched(monkeypatch, "openai")
+    earlier = {"type": "tool_result", "content": "earlier output", "metadata": {}}
+    state = {
+        "session_id": "s",
+        "terminal_session_id": "term",
+        "user_message": "q",
+        "llm_params": {"selected_model": "m", "ollama_endpoint": "e", "system_prompt": "", "initial_prompt": "hi"},
+        "workflow_messages": [earlier],
+        "iteration_count": 3,
+    }
+    streamed: list = []
+    config = {"configurable": {"manager": manager, "stream_callback": streamed.append}}
+
+    result = await final_pass.run_final_pass(state, config)
+
+    refusal = {"type": "error", "content": result["error"]}
+    assert "switched to openai" in result["error"]
+    assert result["workflow_messages"] == [earlier, refusal]
+    assert streamed == [refusal]
+    http.post.assert_not_awaited()
+
+
+async def test_a_delegate_refused_after_a_resume_is_said_and_stored_once(monkeypatch, http):
+    manager = _manager()
+    delegate = {"name": "delegate", "params": {"task": "t", "agent_type": "research_agent", "engine": "internal"}}
+
+    async def plan_pass(http_client, prompt, iteration, ctx):
+        await _post(http)
+        yield ("", [dict(delegate)], False)
+
+    async def tool_calls(calls, session_id, terminal_session_id, endpoint, model, ctx=None):
+        async for message in manager._handle_delegate_tool(calls[0], [], ctx):
+            yield message
+
+    manager._run_llm_iteration_plan_only = plan_pass
+    manager._process_tool_calls = tool_calls
+    monkeypatch.setattr(graph, "_tool_call_needs_approval", AsyncMock(return_value=True))
+    monkeypatch.setattr(delegation, "DELEGATION_ENABLED", True)
+    monkeypatch.setattr(chat_workflow, "get_chat_workflow_manager", lambda: manager, raising=False)
+
+    _switched(monkeypatch, None)
+    _ = [message async for message in manager.process_message_stream("s", "q")]
+    http.post.reset_mock()
+    _switched(monkeypatch, "openai")
+    compiled = await graph.get_compiled_graph(manager)
+    turn = turn_control.stream_graph_turn(manager, compiled, "s", Command(resume={"approved": True}))
+    resumed = [message async for message in turn]
+
+    (shown,) = _errors(resumed)
+    assert shown.startswith("The language model provider was switched to openai")
+    assert _stored_errors(manager) == [[shown]]
+    http.post.assert_not_awaited()
+
+
+async def test_the_older_path_keeps_the_turn_s_tool_output_before_a_later_refusal(monkeypatch):
+    manager = _manager()
+    _switched(monkeypatch, None)
+    manager._create_llm_iteration_context = lambda params, sid, tsid, message, collected, context: SimpleNamespace(
+        workflow_messages=collected
+    )
+
+    async def one_tool_pass_then_refused(http_client, ctx):
+        output = WorkflowMessage(type="tool_result", content="tool output", metadata={})
+        ctx.workflow_messages.append(WorkflowMessage(type="response", content="", metadata={}))  # a stream marker
+        ctx.workflow_messages.append(output)
+        yield output
+        raise SwitchRefused("The language model provider was switched to openai.")
+
+    manager._run_llm_iterations = one_tool_pass_then_refused
+    monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: None)
+
+    messages = [message async for message in turn_control.stream_legacy_turn(manager, "s", "q", {})]
+
+    (shown,) = _errors(messages)
+    (stored,) = manager._persist_workflow_messages.await_args_list
+    assert [message.content for message in stored.args[1]] == ["tool output", shown]

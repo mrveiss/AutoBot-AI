@@ -22,6 +22,7 @@ from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.stream_identity import is_stream_marker
 from chat_workflow.tool_call_args import lacks_answer
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
+from services.llm_default_route import SwitchRefused
 
 logger = get_logger(__name__)
 
@@ -61,10 +62,13 @@ def _with_fallback(
 
 
 async def _run_held(state, config, iteration: int):
-    """Run the pass with its stream held back; returns ``(messages_before, messages, llm_response, step)``."""
+    """Run the pass with its stream held back; returns ``(messages_before, messages, llm_response, step)``.
+
+    A switch refusal returns the node's state instead: the turn's error, with its reason (#23730).
+    """
     from chat_workflow import graph
     from chat_workflow.cot_events import emit_step_start
-    from chat_workflow.graph_hooks import _emit_agent_execute_hook
+    from chat_workflow.graph_hooks import _emit_agent_execute_hook, fail_model_pass
 
     manager = config["configurable"]["manager"]
     session_id = state.get("session_id")
@@ -86,6 +90,9 @@ async def _run_held(state, config, iteration: int):
 
         await _emit_planned_agent_error_hooks(session_id, iteration, exc)
         llm_response = None
+    except SwitchRefused as exc:
+        stream_cb = config["configurable"].get("stream_callback")
+        return await fail_model_pass(exc, messages, stream_cb, (step, start), session_id, iteration)
     return before, messages, llm_response, (step, start)
 
 
@@ -96,7 +103,10 @@ async def run_final_pass(state, config) -> dict:
 
     stream_cb = config["configurable"].get("stream_callback")
     iteration = state.get("iteration_count", 0) + 1
-    before, messages, llm_response, (step, started) = await _run_held(state, config, iteration)
+    held = await _run_held(state, config, iteration)
+    if isinstance(held, dict):
+        return held
+    before, messages, llm_response, (step, started) = held
     kept, reply = settle_final_reply(messages[before:], llm_response)
     kept, reply = _with_fallback(kept, reply, llm_response, iteration)
     messages = [*messages[:before], *kept]

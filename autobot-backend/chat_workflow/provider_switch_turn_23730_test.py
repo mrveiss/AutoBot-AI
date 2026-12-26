@@ -158,7 +158,6 @@ def test_a_resumed_or_continued_turn_posts_nothing(monkeypatch):
 def test_a_refused_model_call_is_the_turn_s_error(monkeypatch):
     refusal = SwitchRefused("The language model provider was switched to openai.")
     monkeypatch.setattr(graph, "_run_llm_iteration_plan", AsyncMock(side_effect=refusal))
-    monkeypatch.setattr(graph, "_emit_planned_agent_error_hooks", AsyncMock())
     streamed: list = []
     state = {"session_id": "s"}
 

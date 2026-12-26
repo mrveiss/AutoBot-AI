@@ -37,7 +37,7 @@ from chat_workflow.checkpointer_connection import describe_connection, describe_
 from chat_workflow.graph_hooks import (
     _emit_agent_execute_hook,
     _emit_planned_agent_complete_hook,
-    _emit_planned_agent_error_hooks,
+    fail_model_pass,
 )
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.graph_planner import advance_after_tools, create_plan, with_plan_step
@@ -65,7 +65,7 @@ from chat_workflow.tool_call_loop import (
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
-from services.llm_default_route import SwitchRefused, llm_failure_text, refused_turn
+from services.llm_default_route import SwitchRefused, refused_turn
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -487,13 +487,7 @@ async def _generate_response_planned(
         )
     except (aiohttp.ClientError, SwitchRefused) as exc:
         logger.error("LLM call failed (plan-only): %s", exc)
-        error_msg = {"type": "error", "content": llm_failure_text(exc)}
-        messages.append(error_msg)
-        if stream_cb:
-            stream_cb(error_msg)
-        emit_step_complete(step_name, cot_start, output_summary=error_msg["content"], session_id=session_id)
-        await _emit_planned_agent_error_hooks(session_id, iteration, exc)
-        return {"error": str(exc), "workflow_messages": messages}
+        return await fail_model_pass(exc, messages, stream_cb, (step_name, cot_start), session_id, iteration)
 
     await _emit_planned_agent_complete_hook(session_id, iteration, llm_response or "")
 
@@ -720,6 +714,22 @@ async def request_approval(state: ChatState, config: RunnableConfig) -> dict:
     }
 
 
+async def _nothing_approved(manager, state: ChatState, refusals: list, messages: list, started: float) -> dict:
+    """``execute_tools`` when the person refused every call: the refusals are the results, and the turn goes on."""
+    from chat_workflow.cot_events import emit_step_complete
+
+    session_id = state.get("session_id")
+    emit_step_complete("execute_tools", started, output_summary="approval denied", session_id=session_id)
+    return {
+        "should_continue": True,
+        "execution_history": [*state.get("execution_history", []), *refusals],
+        "workflow_messages": messages,
+        "tool_calls": [],
+        "approval_decision": None,
+        **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
+    }
+
+
 async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     """Execute approved tool calls.
 
@@ -755,17 +765,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         send_denied_message(decision, iteration, messages, stream_cb)
         tool_calls, refusals = split_refused(tool_calls, decision)
         if not tool_calls:
-            emit_step_complete(
-                "execute_tools", _cot_exec_start, output_summary="approval denied", session_id=session_id
-            )
-            return {
-                "should_continue": True,
-                "execution_history": [*state.get("execution_history", []), *refusals],
-                "workflow_messages": messages,
-                "tool_calls": [],
-                "approval_decision": None,
-                **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
-            }
+            return await _nothing_approved(manager, state, refusals, messages, _cot_exec_start)
 
     loop_state = planned_loop_update(state, tool_calls)  # #3254: before execution
     tool_loop_count = loop_state["tool_loop_count"]
@@ -773,9 +773,14 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     await emit_tool_call_hook(state.get("session_id"), tool_calls)
 
     exec_ctx = _build_llm_iteration_context(state)
-    exec_history, break_loop = await dispatch_approved_calls(
-        manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb
-    )
+    try:
+        exec_history, break_loop = await dispatch_approved_calls(
+            manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb
+        )
+    except SwitchRefused as exc:  # a delegate was refused: the turn ends here, so the reason is said once (#23730)
+        return await fail_model_pass(
+            exc, messages, stream_cb, ("execute_tools", _cot_exec_start), session_id, iteration
+        )
 
     # Issue #3254: tell the user why the assistant stopped.
     if tool_loop_count >= _LOOP_ABORT_THRESHOLD and stall_mode(state) == "stop":  # "ask" says it at ask_human (#21022)
