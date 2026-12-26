@@ -177,6 +177,9 @@ class _KB(SearchMixin):
     def ensure_initialized(self) -> None:
         """No-op: irrelevant to this path."""
 
+    def redis_ready(self) -> bool:
+        return False
+
     async def _execute_search_pipeline(self, *_args, **_kwargs):
         raise TransientEmbeddingError("down")
 

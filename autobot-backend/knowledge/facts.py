@@ -975,6 +975,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         collection: str | None = None,
         include_quarantined: bool = False,
         audit_actor: str | None = None,
+        raise_on_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve facts from Redis with optional pagination and filtering.
@@ -1005,6 +1006,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             raise  # fail closed: an unaudited privileged read is refused, not turned into []
         except Exception as e:
             logger.error("Error retrieving all facts: %s", e)
+            if raise_on_error:  # #22373: for a caller that must tell a failed read from an empty one
+                raise
             return []
 
     def _decode_fact_data(self, fact_data: Dict) -> Dict[str, str]:

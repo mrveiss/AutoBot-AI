@@ -156,8 +156,11 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
 
         # #18820: the serving predicate's final check -- RAG caches and fallbacks bypass the store.
         degraded = was_degraded(results)  # #22373: keyword-only scores are not held to the semantic threshold
-        keyword_only = degraded and not any(getattr(r, "semantic_score", 0) for r in results)
-        filtered_results = self._filter_by_score(servable(results), 0.0 if keyword_only else score_threshold)
+        filtered_results = [
+            r
+            for r in servable(results)
+            if (degraded and not getattr(r, "semantic_score", 0)) or self._filter_by_score([r], score_threshold)
+        ]
         context_string = with_partial_note(self.format_knowledge_context(filtered_results), degraded)
         citations = settle(self.format_citations(filtered_results), degraded)
 

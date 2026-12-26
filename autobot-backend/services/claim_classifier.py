@@ -374,7 +374,7 @@ class ClaimClassifier:
             if hasattr(self.kb, "search_async"):
                 results = await self.kb.search_async(claim, limit=5)
             elif hasattr(self.kb, "search"):
-                results = self.kb.search(claim, limit=5)
+                results = await self.kb.search(claim, top_k=5)  # the list of hits; limit= answers a dict
             else:
                 logger.warning("Knowledge base has no search method")
                 return []
@@ -401,9 +401,9 @@ class ClaimClassifier:
         for result in results:
             try:
                 source = KBSource(
-                    source_id=result.get("id", "unknown"),
+                    source_id=result.get("id") or result.get("node_id") or "unknown",
                     source_type=result.get("type", "document"),
-                    text=result.get("text", ""),
+                    text=result.get("text") or result.get("content", ""),
                     confidence=float(result.get("score", 0.5)),
                     age_days=result.get("age_days", 0.0),
                     url=result.get("url"),

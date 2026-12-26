@@ -45,8 +45,8 @@ from knowledge.search_components.reranking import (
     shared_rerank_weights,
 )
 from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal
-from knowledge.serving import servable
 from rag_optimizer_context import OptimizedContextMixin
+from rag_optimizer_keyword_leg import KeywordLegMixin
 from utils.semantic_chunker_gpu import get_gpu_semantic_chunker
 
 logger = get_llm_logger("advanced_rag_optimizer")
@@ -124,7 +124,7 @@ class _MapElitesCell:
     score: float
 
 
-class AdvancedRAGOptimizer(OptimizedContextMixin):
+class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
     """
     Advanced RAG optimizer implementing state-of-the-art retrieval strategies.
 
@@ -268,7 +268,9 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         return f"{query}|{max_results}|{enable_reranking}|{min_score}"
 
     @staticmethod
-    def _apply_relevance_floor(results: List[RankedResult], min_score: float) -> List[RankedResult]:
+    def _apply_relevance_floor(
+        results: List[RankedResult], min_score: float, degraded: bool = False
+    ) -> List[RankedResult]:
         """Drop results scoring below min_score (#10703).
 
         Uses rerank_score when present, else hybrid_score. min_score <= 0 returns
@@ -276,7 +278,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         """
         if min_score <= 0.0:
             return results
-        return [r for r in results if ranking_score(r) >= min_score]
+        # #22373: a degraded search's keyword-only scores are not on the scale the floor is set for
+        return [r for r in results if (degraded and not r.semantic_score) or ranking_score(r) >= min_score]
 
     def _get_cached_result(self, key: str) -> Tuple[List[RankedResult], RAGMetrics] | None:
         """Return cached result if present and within TTL, else None. Issue #1548."""
@@ -500,15 +503,6 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         if self._bm25_hybrid_enabled:
             return self._keyword_search_bm25(query, all_facts)
         return self._keyword_search_substring(query, all_facts)
-
-    async def _keyword_leg(self, query: str) -> Tuple[List[Dict], List[RankedResult]]:
-        """The facts that may be served now, and their keyword hits; a failure is a failed leg (#22373)."""
-        try:
-            facts = servable(await self.kb.get_all_facts())  # rejected, expired and not-yet-valid never rank
-            return facts, self._perform_keyword_search(query, facts)
-        except Exception as e:
-            logger.error("Keyword search failed: %s", e)
-            raise SearchFailedError("keyword search failed") from e
 
     def _combine_hybrid_results(
         self, semantic_results: List[RankedResult], keyword_results: List[RankedResult]
@@ -805,9 +799,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             # #10703 / #10600: relevance floor — drop sub-threshold results. A min_score
             # left at 0.0 means the configured default (self._default_min_score, 0.0).
             effective_min_score = min_score if min_score > 0.0 else self._default_min_score
-            if metrics.degraded and not any(r.semantic_score for r in optimized_results):
-                effective_min_score = 0.0  # keyword scores only: not on the scale the floor is set for (#22373)
-            optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score)
+            optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score, metrics.degraded)
 
             metrics.final_results_count = len(optimized_results)
             metrics.total_time = time.time() - start_time
@@ -881,10 +873,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
             logger.debug("After expanded-query merge: %d total candidates", len(hybrid_results))
 
-        if semantic_down:  # keyword hits alone: "a" or "is" must not make every fact a match (#22373)
-            from services.context_sufficiency import shares_keyword  # noqa: PLC0415
-
-            hybrid_results = [r for r in hybrid_results if r.semantic_score or shares_keyword(query, r.content)]
+        if semantic_down:  # "a" or "is" must not make every fact a match (#22373)
+            hybrid_results = self._keyword_only_hits(query, all_facts, hybrid_results)
 
         metrics.retrieval_time = time.time() - retrieval_start
         metrics.documents_considered = len(hybrid_results)

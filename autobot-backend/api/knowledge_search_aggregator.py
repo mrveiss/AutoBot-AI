@@ -252,13 +252,7 @@ async def _search_facts(
     user_group_ids: List[str],
     is_admin: bool,
 ) -> None:
-    """
-    Search facts via KnowledgeBase.
-
-    Issue #620: Extracted from multi-source search.
-
-    #16665: results are filtered to what *user_id* may see before storing.
-    """
+    """Search facts via KnowledgeBase (#620); only what *user_id* may see is stored (#16665)."""
     try:
         # Issue #13009: exclude quarantined research facts (#12622).
         fact_results = as_search_response(await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER))
@@ -371,8 +365,11 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
             _search_documentation(body.query, body.doc_results, body.min_score, result)
 
         # Calculate totals
-        found = result["facts"] + result["related_facts"] + result["documentation"]
-        result["total_results"] = len(settle(found, "sources_failed" in result))  # #22373
+        keys = ("facts", "related_facts", "documentation")
+        found = [hit for key in keys for hit in result[key]]
+        marked = iter(settle(found, "sources_failed" in result))  # #22373
+        result.update({key: [next(marked) for _ in result[key]] for key in keys})
+        result["total_results"] = len(found)
 
         return result
 
@@ -529,7 +526,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
             logger.warning("Doc context failed: %s", e)
 
     context_string = "".join(context_parts)
-    settle(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
+    citations = settle(citations, partial.failure)  # #22373: a failed search with nothing else is a 503
     context_string = with_partial_note(context_string, partial.degraded)
 
     return {
