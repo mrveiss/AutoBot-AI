@@ -31,11 +31,13 @@ update at the play's gate, naming the account. A row a crash left at ``installin
 once it is older than the cooldown.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, update
 
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from models.database import Node, NodeCredential, NodeRole
@@ -304,8 +306,9 @@ async def provision_before_raw_update(
     restart_args = _raw_restart_args(variables)
     lines = []
     for node_id in targets:
-        message = await provision_pending_roles(node_id, **restart_args)
-        if message:
+        # Shielded: cancelling the run must not cut this node's installation short; no further node starts (#23955).
+        node_run = fire_and_forget(provision_pending_roles(node_id, **restart_args), name=f"roles-{node_id}")
+        if message := await asyncio.shield(node_run):
             lines.append(f"[INFO] {node_id}: {message}")
     return lines
 

@@ -11,6 +11,7 @@ from pathlib import Path
 import yaml
 
 from services.certificate_deployment import deploy_certificate
+from services.code_tree_lock import TREE_BUSY_EXIT
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _ANSIBLE = _BACKEND / "ansible"
@@ -60,6 +61,11 @@ def test_the_run_is_for_the_node_id() -> None:
 def test_a_run_that_was_stopped_says_so() -> None:
     answer, _ = _deploy({"success": False, "output": "", "timed_out": True})
     assert "was stopped" in answer["message"]
+
+
+def test_a_run_that_waited_for_an_update_says_so() -> None:
+    answer, _ = _deploy({"success": False, "output": "", "returncode": TREE_BUSY_EXIT})
+    assert answer == {"success": False, "message": "Not deployed: an update is using the code; try again later"}
 
 
 def test_the_answer_gives_the_reason_and_nothing_else_from_the_run() -> None:

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from autobot_shared.env_utils import env_float
+from services.code_tree_lock import TREE_BUSY_EXIT
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,8 @@ async def deploy_certificate(
     said = _REASON.search(result.get("output") or "")
     if result.get("timed_out"):
         reason = f"the deployment took longer than {DEPLOY_TIMEOUT_S:g} seconds and was stopped"
+    elif result.get("returncode") == TREE_BUSY_EXIT:
+        reason = "an update is using the code; try again later"
     else:
         reason = said.group(1).strip() if said else "the deployment run failed before it reached the certificate"
     logger.error("Certificate not deployed to %s: %s", node_id, reason)
