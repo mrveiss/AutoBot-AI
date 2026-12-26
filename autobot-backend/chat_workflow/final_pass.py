@@ -22,7 +22,7 @@ from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.stream_identity import is_stream_marker
 from chat_workflow.tool_call_args import lacks_answer
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
-from services.llm_default_route import SwitchRefused
+from services.llm_default_route import ProviderTurnRefused
 
 logger = get_logger(__name__)
 
@@ -90,7 +90,7 @@ async def _run_held(state, config, iteration: int):
 
         await _emit_planned_agent_error_hooks(session_id, iteration, exc)
         llm_response = None
-    except SwitchRefused as exc:
+    except ProviderTurnRefused as exc:
         stream_cb = config["configurable"].get("stream_callback")
         return await fail_model_pass(exc, messages, stream_cb, (step, start), session_id, iteration)
     return before, messages, llm_response, (step, start)

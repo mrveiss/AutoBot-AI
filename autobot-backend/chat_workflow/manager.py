@@ -62,6 +62,7 @@ from chat_workflow.tool_call_loop import framed_tool_output
 from constants.api_constants import PATH_OLLAMA_GENERATE
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
+from services.llm_default_route import ProviderTurnRefused
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
 
@@ -88,14 +89,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
-from .turn_control import (
-    LlmCallTimeout,
-    SwitchRefused,
-    capped_llm_post,
-    stored_refusal,
-    stream_graph_turn,
-    stream_legacy_turn,
-)
+from .turn_control import LlmCallTimeout, capped_llm_post, stored_refusal, stream_graph_turn, stream_legacy_turn
 from .turn_identity import start_pre_compact_hook, start_stop_hook
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
@@ -2865,7 +2859,7 @@ before summarizing.
             async for item in self._run_llm_iterations(http_client, ctx):
                 yield item
 
-        except (LlmCallTimeout, SwitchRefused):
+        except (LlmCallTimeout, ProviderTurnRefused):
             raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
 
         except Exception as error:
@@ -3624,7 +3618,7 @@ before summarizing.
 
         except LlmCallTimeout:
             raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
-        except SwitchRefused as e:
+        except ProviderTurnRefused as e:
             yield await stored_refusal(self, session_id, e, workflow_messages)
         except Exception as e:
             yield self._create_processing_error_message(session_id, e, workflow_messages)

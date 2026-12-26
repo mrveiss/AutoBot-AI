@@ -21,7 +21,7 @@ from chat_workflow import delegation, final_pass, graph, plan_runner, turn_contr
 from chat_workflow.manager import ChatWorkflowManager
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_provider_switch
-from services.llm_default_route import SwitchRefused, ollama_turn_model
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 from services.llm_provider_switch import SWITCH_KEY
 from testkit.provider_switch_fakes import redis, store
 
@@ -176,13 +176,13 @@ async def test_a_refusal_mid_loop_is_not_reworded(monkeypatch):
     manager = _manager()
 
     async def refuse(http_client, ctx):
-        raise SwitchRefused("The language model provider was switched to openai.")
+        raise ProviderTurnRefused("The language model provider was switched to openai.")
         yield  # pragma: no cover - makes this an async generator like the real one
 
     manager._run_llm_iterations = refuse
     monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: None)
 
-    with pytest.raises(SwitchRefused):
+    with pytest.raises(ProviderTurnRefused):
         _ = [item async for item in manager._execute_llm_continuation_loop(SimpleNamespace(workflow_messages=[]))]
 
 
@@ -268,7 +268,7 @@ async def test_the_older_path_keeps_the_turn_s_tool_output_before_a_later_refusa
         ctx.workflow_messages.append(WorkflowMessage(type="response", content="", metadata={}))  # a stream marker
         ctx.workflow_messages.append(output)
         yield output
-        raise SwitchRefused("The language model provider was switched to openai.")
+        raise ProviderTurnRefused("The language model provider was switched to openai.")
 
     manager._run_llm_iterations = one_tool_pass_then_refused
     monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: None)

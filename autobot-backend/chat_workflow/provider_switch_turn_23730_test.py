@@ -15,7 +15,7 @@ from chat_workflow import delegation, graph, llm_handler, turn_control
 from chat_workflow.llm_handler import LLMHandlerMixin
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from services import llm_default_route, llm_provider_switch
-from services.llm_default_route import SwitchRefused, ollama_turn_model, user_error_text
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model, user_error_text
 from services.llm_provider_switch import SWITCH_KEY, SWITCH_UNREADABLE
 from testkit.provider_switch_fakes import redis, store
 from testkit.stored_chat_fakes import history_over, request_for, stored_message
@@ -50,7 +50,7 @@ def test_the_turn_s_model(monkeypatch, provider, switch_model, named, sent):
 def test_a_switch_elsewhere_refuses_the_turn(monkeypatch):
     _switched(monkeypatch, "openai")
 
-    with pytest.raises(SwitchRefused, match="switched to openai") as raised:
+    with pytest.raises(ProviderTurnRefused, match="switched to openai") as raised:
         _turn(named=True)
 
     assert user_error_text(str(raised.value)) == str(raised.value)
@@ -59,7 +59,7 @@ def test_a_switch_elsewhere_refuses_the_turn(monkeypatch):
 def test_an_unreadable_setting_refuses_the_turn(monkeypatch):
     _switched(monkeypatch, None, down=True)
 
-    with pytest.raises(SwitchRefused) as raised:
+    with pytest.raises(ProviderTurnRefused) as raised:
         _turn()
 
     assert str(raised.value) == SWITCH_UNREADABLE
@@ -84,12 +84,12 @@ def test_the_handler_selects_no_model_under_a_switch_elsewhere(monkeypatch):
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler._get_selected_model = MagicMock(return_value="turn-model")
 
-    with pytest.raises(SwitchRefused):
+    with pytest.raises(ProviderTurnRefused):
         asyncio.run(handler._select_turn_model(SimpleNamespace(metadata={})))
 
 
 def test_the_graph_turns_a_refusal_into_the_turn_s_error():
-    refusal = SwitchRefused("The language model provider was switched to openai.")
+    refusal = ProviderTurnRefused("The language model provider was switched to openai.")
     manager = SimpleNamespace(
         get_or_create_session=AsyncMock(), _prepare_llm_workflow_params=AsyncMock(side_effect=refusal)
     )
@@ -149,14 +149,14 @@ def test_a_resumed_or_continued_turn_posts_nothing(monkeypatch):
         async with turn_control.capped_llm_post(http, "http://llm/api/generate", {"model": "m"}):
             pass
 
-    with pytest.raises(SwitchRefused):
+    with pytest.raises(ProviderTurnRefused):
         asyncio.run(post())
 
     http.post.assert_not_awaited()
 
 
 def test_a_refused_model_call_is_the_turn_s_error(monkeypatch):
-    refusal = SwitchRefused("The language model provider was switched to openai.")
+    refusal = ProviderTurnRefused("The language model provider was switched to openai.")
     monkeypatch.setattr(graph, "_run_llm_iteration_plan", AsyncMock(side_effect=refusal))
     streamed: list = []
     state = {"session_id": "s"}
@@ -214,7 +214,7 @@ def test_a_subagent_is_refused_before_its_loop_starts(monkeypatch):
     manager = SimpleNamespace(_execute_llm_continuation_loop=loop)
     monkeypatch.setattr(chat_workflow, "get_chat_workflow_manager", lambda: manager, raising=False)
 
-    with pytest.raises(SwitchRefused, match="switched to openai"):
+    with pytest.raises(ProviderTurnRefused, match="switched to openai"):
         asyncio.run(delegation._run_internal_subagent("task", "research_agent", 0))
 
     loop.assert_not_called()

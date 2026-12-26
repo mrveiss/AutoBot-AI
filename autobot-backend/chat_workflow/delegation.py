@@ -164,7 +164,7 @@ async def _run_claude_code_subagent(
 async def _subagent_target(manager: Any, default_model: str) -> Dict[str, str]:
     """The model a subagent runs on and the ``/api/generate`` URL it posts to, as the chat turn resolves them.
 
-    Raises ``SwitchRefused`` while the provider switch points away from Ollama (#23730).
+    Raises ``ProviderTurnRefused`` while the provider switch points away from Ollama (#23730).
     """
     from services.llm_default_route import ollama_turn_model
 
@@ -314,7 +314,7 @@ async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execu
     A switch refusal is not a failed delegation: it is raised, so the turn says and stores it once (#23730).
     """
     from async_chat_workflow import WorkflowMessage
-    from services.llm_default_route import SwitchRefused
+    from services.llm_default_route import ProviderTurnRefused
 
     agent_type = params.get("agent_type", "research_agent")
     engine = params.get("engine", "claude_code")
@@ -329,7 +329,7 @@ async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execu
             auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
             parent=ctx,  # #16950: the child inherits the parent's authority
         )
-    except SwitchRefused:
+    except ProviderTurnRefused:
         raise
     except Exception as exc:
         logger.warning("[GH#11207] Delegation failed: %s", exc)

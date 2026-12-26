@@ -258,7 +258,7 @@ async def switch_allows(provider_name: str) -> bool:
     return switch is None or switch.provider == provider_name
 
 
-class SwitchRefused(RuntimeError):
+class ProviderTurnRefused(RuntimeError):
     """This turn cannot be served under the current switch; the message is safe to show."""
 
 
@@ -272,18 +272,18 @@ async def ollama_turn_model(chosen: str, *, named: bool) -> str:
     try:
         switch = await shared_switch_store().load()
     except SwitchStoreUnavailable as exc:
-        raise SwitchRefused(str(exc)) from exc
+        raise ProviderTurnRefused(str(exc)) from exc
     if switch is None:
         return chosen
     if switch.provider != OLLAMA_ONLY:
-        raise SwitchRefused(
+        raise ProviderTurnRefused(
             f"The language model provider was switched to {switch.provider}, which chat cannot use yet. "
             "Nothing was sent to another provider; clear the switch to continue."
         )
     return chosen if named or not switch.model else switch.model
 
 
-def refused_turn(refusal: SwitchRefused, stream_callback: Any) -> dict:
+def refused_turn(refusal: ProviderTurnRefused, stream_callback: Any) -> dict:
     """The graph state of a refused turn: its reason is the turn's error message."""
     message = {"type": "error", "content": str(refusal)}
     if stream_callback:
@@ -293,7 +293,7 @@ def refused_turn(refusal: SwitchRefused, stream_callback: Any) -> dict:
 
 def llm_failure_text(exc: BaseException) -> str:
     """What a failed model call of a turn tells the user: a refusal's own reason, else the generic line."""
-    return str(exc) if isinstance(exc, SwitchRefused) else "LLM error: Request failed"
+    return str(exc) if isinstance(exc, ProviderTurnRefused) else "LLM error: Request failed"
 
 
 def user_error_text(error: str) -> str:

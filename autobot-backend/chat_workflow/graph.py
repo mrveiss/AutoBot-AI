@@ -65,7 +65,7 @@ from chat_workflow.tool_call_loop import (
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
-from services.llm_default_route import SwitchRefused, refused_turn
+from services.llm_default_route import ProviderTurnRefused, refused_turn
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -262,7 +262,7 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
     updated_context = dict(state.get("context", {}) or {})  # #20195: the seam stamps INTO this; the node returns it
     try:
         llm_params = await manager._prepare_llm_workflow_params(session, state["user_message"], updated_context)
-    except SwitchRefused as exc:
+    except ProviderTurnRefused as exc:
         return refused_turn(exc, config["configurable"].get("stream_callback"))
     await deliver_notices(state["session_id"], llm_params, config["configurable"].get("stream_callback"))  # #21006
     ctx = manager._create_llm_iteration_context(
@@ -485,7 +485,7 @@ async def _generate_response_planned(
         messages, llm_response, tool_calls, _should_stop = await _run_llm_iteration_plan(
             manager, ctx, iteration, messages, stream_cb
         )
-    except (aiohttp.ClientError, SwitchRefused) as exc:
+    except (aiohttp.ClientError, ProviderTurnRefused) as exc:
         logger.error("LLM call failed (plan-only): %s", exc)
         return await fail_model_pass(exc, messages, stream_cb, (step_name, cot_start), session_id, iteration)
 
@@ -777,7 +777,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         exec_history, break_loop = await dispatch_approved_calls(
             manager, exec_ctx, state, tool_calls, iteration, messages, stream_cb
         )
-    except SwitchRefused as exc:  # a delegate was refused: the turn ends here, so the reason is said once (#23730)
+    except ProviderTurnRefused as exc:  # a refused delegate ends the turn, so the reason is said once (#23730)
         return await fail_model_pass(
             exc, messages, stream_cb, ("execute_tools", _cot_exec_start), session_id, iteration
         )

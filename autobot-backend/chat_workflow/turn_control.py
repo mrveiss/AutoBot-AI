@@ -38,7 +38,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
-from services.llm_default_route import SwitchRefused, ollama_turn_model
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
 
@@ -361,7 +361,7 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     return stream_turn(session_id, body, unfinished)
 
 
-async def stored_refusal(manager, session_id: str, refusal: SwitchRefused, collected: list) -> WorkflowMessage:
+async def stored_refusal(manager, session_id: str, refusal: ProviderTurnRefused, collected: list) -> WorkflowMessage:
     """The older path's refusal as the turn's error message, stored after what the turn had *collected* (#23730)."""
     message = WorkflowMessage(type="error", content=str(refusal), metadata={"error": True})
     kept = [item for item in collected if item.content]  # not the empty stream markers

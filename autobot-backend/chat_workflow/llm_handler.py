@@ -32,7 +32,7 @@ from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
-from services.llm_default_route import SwitchRefused, ollama_turn_model
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
@@ -1121,7 +1121,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
             return interpretation
 
-        except SwitchRefused as exc:
+        except ProviderTurnRefused as exc:
             if session_id:  # the chat history is how an interpretation reaches the user
                 await self._save_to_chat_history(session_id, str(exc))
             return str(exc)
