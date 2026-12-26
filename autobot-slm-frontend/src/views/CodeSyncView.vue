@@ -1857,7 +1857,7 @@ onUnmounted(() => {
               >
                 <span
                   :class="[
-                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out',
+                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-autobot-bg-secondary shadow-sm ring-0 transition duration-200 ease-in-out',
                     schedule.enabled ? 'translate-x-5' : 'translate-x-0',
                   ]"
                 />

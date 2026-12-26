@@ -409,7 +409,7 @@ function categoryIcon(category: string): string {
           >
             <span
               :class="[
-                'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                 skill.enabled ? 'translate-x-6' : 'translate-x-1'
               ]"
             />
@@ -571,7 +571,7 @@ function categoryIcon(category: string): string {
               >
                 <span
                   :class="[
-                    'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                    'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                     configEditing[key] ? 'translate-x-6' : 'translate-x-1'
                   ]"
                 />

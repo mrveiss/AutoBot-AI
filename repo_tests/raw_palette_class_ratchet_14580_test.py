@@ -135,46 +135,49 @@ class TestTheControlPlaneIsAtZero:
 
 
 class TestTheControlPlaneHasNoWhiteSurface:
-    """#22340: `bg-white` stays white in the dark theme; only a round knob on a coloured fill may."""
+    """#22340: white stays white in the dark theme, so a panel, a field or a switch thumb never names it."""
 
     def _found(self, tmp_path: Path, name: str, body: str) -> list[str]:
-        d = tmp_path / "autobot-slm-frontend" / "src"
-        d.mkdir(parents=True)
-        (d / name).write_text(body, encoding="utf-8")
+        path = tmp_path / "autobot-slm-frontend" / name
+        (tmp_path / "autobot-slm-frontend" / "src").mkdir(parents=True)
+        path.write_text(body, encoding="utf-8")
         return white_surfaces(tmp_path)
 
     @pytest.mark.parametrize(
         "name,body",
         [
-            ("A.vue", '<template><div class="bg-white rounded-lg p-6"/></template>'),
-            ("A.vue", '<template><div class="p-6 hover:bg-white/10"/></template>'),
-            ("A.vue", "<template><div :class=\"['p-6', on ? 'dark:bg-white/[0.08]' : '']\"/></template>"),
-            ("A.vue", '<template><img class="bg-white rounded-full"/></template>'),
-            ("A.vue", '<template><p class="h-4 w-4 rounded-full"/><p class="bg-white"/></template>'),
-            ("A.vue", "<style>.x { @apply bg-white; }</style>"),
-            ("panel.ts", "export const c = 'bg-white p-6'"),
-            ("main.css", ":root[data-theme='dark'] .bg-white { color: red; }"),
+            ("src/A.vue", '<template><div class="bg-white rounded-lg p-6"/></template>'),
+            ("src/A.vue", '<template><div class="p-6 hover:bg-white/10"/></template>'),
+            ("src/A.vue", "<template><div :class=\"['p-6', on ? 'dark:bg-white/[0.08]' : '']\"/></template>"),
+            ("src/A.vue", '<template><i class="h-4 w-4 rounded-full bg-white"/></template>'),
+            ("src/A.vue", "<style>.x { @apply bg-white; }</style>"),
+            ("src/A.vue", "<style>.x { background: white; }</style>"),
+            ("src/A.vue", "<style>.x { background-color:white }</style>"),
+            ("src/panel.ts", "export const c = 'bg-white p-6'"),
+            ("src/main.css", ":root[data-theme='dark'] .bg-white { color: red; }"),
+            ("index.html", '<body class="bg-white">'),
         ],
     )
     def test_a_planted_white_surface_is_found(self, tmp_path, name, body):
-        assert self._found(tmp_path, name, body) == [f"autobot-slm-frontend/src/{name}:1"]
+        assert self._found(tmp_path, name, body) == [f"autobot-slm-frontend/{name}:1"]
 
     @pytest.mark.parametrize(
-        "body",
+        "name,body",
         [
-            '<template><i class="w-2 h-2 bg-white rounded-full"/></template>',
-            "<template><i :class=\"['h-3.5 w-3.5 rounded-full bg-white transition-transform', x]\"/></template>",
-            '<template><i class="bg-autobot-bg-secondary text-white bg-white-ish"/></template>',
+            ("src/A.vue", '<template><i class="bg-autobot-bg-secondary text-white bg-white-ish"/></template>'),
+            ("src/A.vue", "<style>.x { color: white; background: var(--white-ish); }</style>"),
+            ("src/a.test.ts", "expect(classes).not.toContain('bg-white')"),
         ],
     )
-    def test_a_knob_and_a_longer_name_are_not(self, tmp_path, body):
-        assert self._found(tmp_path, "A.vue", body) == []
+    def test_white_text_a_longer_name_and_a_test_are_not(self, tmp_path, name, body):
+        assert self._found(tmp_path, name, body) == []
 
     def test_no_slm_source_has_a_white_surface(self):
+        assert (repo_root() / "autobot-slm-frontend" / "src").is_dir(), "the control plane has moved"
         found = white_surfaces(repo_root())
         assert not found, (
-            f"`bg-white` does not follow the theme: {found}. Use bg-autobot-bg-secondary for a panel, "
-            "bg-autobot-bg-input for a field, bg-autobot-bg-elevated for a dropdown or popover (#22340)."
+            f"white does not follow the theme: {found}. Use bg-autobot-bg-secondary for a panel or a switch "
+            "thumb, bg-autobot-bg-input for a field, bg-autobot-bg-elevated for a dropdown or popover (#22340)."
         )
 
 

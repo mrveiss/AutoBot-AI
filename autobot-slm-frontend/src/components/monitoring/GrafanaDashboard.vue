@@ -276,7 +276,7 @@ onUnmounted(() => {
 
 .select-sm {
   padding: 6px var(--spacing-3);
-  background: white;
+  background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-default);
   font-size: 13px;
@@ -292,7 +292,7 @@ onUnmounted(() => {
 .btn-icon {
   margin-left: auto;
   padding: 6px var(--spacing-3);
-  background: white;
+  background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: var(--radius-default);
   cursor: pointer;

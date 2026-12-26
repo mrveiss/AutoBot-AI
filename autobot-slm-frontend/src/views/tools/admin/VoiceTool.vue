@@ -422,7 +422,7 @@ onUnmounted(() => {
             >
               <span
                 :class="[
-                  'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                  'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                   settings.autoListen ? 'translate-x-6' : 'translate-x-1'
                 ]"
               />
