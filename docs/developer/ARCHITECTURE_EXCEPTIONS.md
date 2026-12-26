@@ -840,14 +840,14 @@ NPU worker, also listed there, has its own entry above.
 | `autobot-infrastructure/shared/scripts/security/mtls-migrate.py` | Probes the plain and the TLS port during the mTLS migration; the canonical client takes no port or certificate |
 | `autobot-infrastructure/shared/scripts/validate-native-deployment.py` | Validates a deployment from outside the app and must stay independent of the code under test; it connects to the host and port being checked, which the canonical client does not take |
 
-**Libraries that build their own client from a URL.** The lint does not see these (its docstring lists this
-boundary), and the URL or database number comes from the shared configuration:
+**Libraries that build their own client from a URL.** The lint does not see these. Its docstring names
+LangGraph's checkpointer and Celery broker URLs; the vector stores are the same case but are not named there.
 
 - LangGraph's `AsyncRedisSaver` takes a URL, not a client (`autobot-backend/chat_workflow/checkpointer_connection.py`,
   #18953).
 - Celery takes broker and result-backend URLs (`autobot-backend/celery_app.py`).
-- LlamaIndex's `RedisVectorStore` takes a URL, in the analysis scripts `redis_final_analysis.py` and
-  `redis_vector_analysis.py`.
+- The LlamaIndex and LangChain Redis vector stores are given a URL in the analysis scripts
+  `redis_final_analysis.py` and `test_redis_comparison.py`.
 
 **Sync cadence:** a change to how `autobot_shared/redis_client.py` authenticates or uses TLS must be checked
 against each client above.

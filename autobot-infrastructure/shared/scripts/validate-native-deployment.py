@@ -48,6 +48,12 @@ class ServiceCheck:
     timeout: int = 10
 
 
+def _redis_address() -> Tuple[str, int]:
+    """The configured Redis host and port; with no host configured, this script's example Redis node."""
+    host = config.vm.redis if "redis" in config.vm.model_fields_set else "10.0.0.4"
+    return host, config.port.redis
+
+
 def _build_service_definitions():
     """Build the list of services to validate (#1228)."""
     return [
@@ -56,7 +62,7 @@ def _build_service_definitions():
         ServiceCheck("WSL noVNC", "10.0.0.1", 6080, "http", "/"),
         ServiceCheck("Frontend", "10.0.0.2", 80, "http", "/"),
         ServiceCheck("NPU Worker", "10.0.0.3", 8081, "http", "/health", None, 15),
-        ServiceCheck("Redis Stack", "10.0.0.4", 6379, "redis", None, "PONG", 5),
+        ServiceCheck("Redis Stack", *_redis_address(), "redis", None, "PONG", 5),
         ServiceCheck("RedisInsight", "10.0.0.4", 8002, "http", "/"),
         ServiceCheck("AI Stack", "10.0.0.5", 8080, "http", "/health", None, 15),
         # Issue #1214: Ollama runs on .20 (autobot-llm-gpu), not .24
@@ -268,9 +274,10 @@ def _determine_overall_status(healthy: int, total: int) -> str:
 def _test_redis_connectivity() -> Dict:
     """Test Redis connection from backend perspective (#1228)."""
     try:
+        host, port = _redis_address()
         r = redis.Redis(
-            host="10.0.0.4",
-            port=6379,
+            host=host,
+            port=port,
             password=os.environ.get(
                 "REDIS_PASSWORD",
                 os.environ.get("AUTOBOT_REDIS_PASSWORD", ""),

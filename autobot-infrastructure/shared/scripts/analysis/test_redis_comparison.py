@@ -17,6 +17,7 @@ from pathlib import Path
 from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.paths import project_root
 from autobot_shared.redis_client import require_redis_client
+from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
 
 # The sibling helper module lives beside this script; put its directory on the path so the import
 # resolves when the file is imported (pytest, tooling) as well as when it is run.
@@ -77,7 +78,7 @@ async def test_llamaindex_redis():
         )
 
         # Initialize vector store
-        vector_store = RedisVectorStore(schema=schema, redis_url="redis://localhost:6379", redis_kwargs={"db": 2})
+        vector_store = RedisVectorStore(schema=schema, redis_url=resolve_redis_endpoint().url(), redis_kwargs={"db": 2})
 
         # Test embedding model
         embed_model = OllamaEmbedding(model_name="nomic-embed-text:latest", base_url=ServiceURLs.OLLAMA_LOCAL)
@@ -139,11 +140,11 @@ def _create_vector_store(modern_langchain: bool, embeddings):
         return LangChainRedisStore(
             index_name="autobot_langchain",
             embedding=embeddings,
-            redis_url="redis://localhost:6379/2",
+            redis_url=resolve_redis_endpoint().url(2),
         )
     else:
         return LangChainRedisStore(
-            redis_url="redis://localhost:6379",
+            redis_url=resolve_redis_endpoint().url(),
             index_name="autobot_langchain_legacy",
             embedding_function=embeddings.embed_query,
             content_key="text",
@@ -174,7 +175,7 @@ async def _test_existing_data_access(embeddings):
         existing_store = LangChainRedisStore(
             index_name="llama_index",
             embedding=embeddings,
-            redis_url="redis://localhost:6379/2",
+            redis_url=resolve_redis_endpoint().url(2),
         )
 
         existing_results = await asyncio.to_thread(existing_store.similarity_search, "deployment configuration", k=3)
