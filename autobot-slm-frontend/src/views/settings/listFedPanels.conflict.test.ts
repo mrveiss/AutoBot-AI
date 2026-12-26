@@ -45,17 +45,20 @@ describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
   let stored: string
   /** Whether the list holds the setting; it is stored either way, as if created right after the list was read. */
   let listed: boolean
+  let readable: boolean
   let writes: { url: string; method: string; ifMatch: string | undefined }[]
 
   beforeEach(() => {
     setActivePinia(createPinia())
     stored = 'v1'
     listed = true
+    readable = true
     writes = []
     vi.stubGlobal('fetch', vi.fn(async (input: unknown, init: RequestInit = {}) => {
       const url = String(input)
       const method = init.method ?? 'GET'
       if (method === 'GET') {
+        if (!readable) return json({ detail: 'down' }, 503)
         if (url.endsWith('/api/settings')) return json(listed ? [{ key, value: 'x', version: stored }] : [])
         return json({ timezone: 'UTC', ntp_servers: [] })
       }
@@ -97,6 +100,13 @@ describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
     await flushPromises()
     expect(writes.some((w) => w.ifMatch === '"v2"')).toBe(true)
     expect(wrapper.find(RELOAD).exists()).toBe(false)
+  })
+
+  it('has nothing to save when the stored values could not be read', async () => {
+    readable = false
+    const wrapper = await loaded()
+    expect((wrapper.vm as unknown as { loaded: boolean }).loaded).toBe(false)
+    expect(wrapper.findAll('button:disabled, select:disabled').length).toBeGreaterThan(0)
   })
 
   it('offers to reload when someone else created the missing setting meanwhile', async () => {

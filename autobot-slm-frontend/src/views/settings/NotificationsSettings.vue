@@ -17,6 +17,8 @@ import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from
 
 const { t } = useI18n()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
@@ -37,8 +39,8 @@ const notifications = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
-  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
@@ -47,6 +49,8 @@ async function fetchSettings(): Promise<void> {
     const data = await listSettings()
     notifications.value = { ...DEFAULTS }
     fillFromSettings(notifications.value, data)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.notificationsSettings.failedToLoadSettings')
   } finally {
@@ -187,7 +191,7 @@ onMounted(fetchSettings)
         <div class="mt-6 pt-6 border-t border-autobot-border flex justify-end">
           <button
             @click="saveSettings"
-            :disabled="saving"
+            :disabled="saving || !loaded"
             class="px-6 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
           >
             <svg v-if="saving" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">

@@ -40,6 +40,8 @@ const theme = useSlmTheme()
 const router = useRouter()
 const { t } = useI18n()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const syncing = ref(false)
 const error = ref<string | null>(null)
@@ -172,8 +174,8 @@ const allTimezones = computed<string[]>(() => {
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
-  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
@@ -182,14 +184,16 @@ async function fetchSettings(): Promise<void> {
     // have written back over the real stored settings.
     const [data, tc] = await Promise.all([listSettings(), getTimeConfig()])
 
+    if (!tc) throw new Error(t('settings.generalSettings.failedToLoadSettings'))
+
     settings.value = { ...DEFAULTS }
     fillFromSettings(settings.value, data)
 
-    if (tc) {
-      timeConfig.value = tc
-      settings.value.default_timezone = tc.timezone
-      loadedTimeConfig = JSON.stringify(tc)
-    }
+    timeConfig.value = tc
+    settings.value.default_timezone = tc.timezone
+    loadedTimeConfig = JSON.stringify(tc)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToLoadSettings')
   } finally {
@@ -219,9 +223,10 @@ async function saveAllSettings(): Promise<void> {
 
     // Save time config (timezone + NTP)
     timeConfig.value.timezone = settings.value.default_timezone
-    if (JSON.stringify(timeConfig.value) !== loadedTimeConfig) {
+    const editedTimeConfig = JSON.stringify(timeConfig.value)
+    if (editedTimeConfig !== loadedTimeConfig) {
       await putTimeConfig(timeConfig.value)
-      loadedTimeConfig = JSON.stringify(timeConfig.value)
+      loadedTimeConfig = editedTimeConfig
     }
 
     success.value = t('settings.generalSettings.settingsSaved')
@@ -393,7 +398,7 @@ onMounted(() => {
           <button
             @click="saveAllSettings"
             class="px-6 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors flex items-center gap-2 disabled:opacity-50"
-            :disabled="saving"
+            :disabled="saving || !loaded"
           >
             <svg v-if="saving" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />

@@ -100,4 +100,17 @@ describe('stored value parsing', () => {
     expect(parseAutoApprove(false)).toBe(false)
     expect(parseAutoApprove(null)).toBe(false)
   })
+
+  it('offers to reload when someone else created the setting meanwhile', async () => {
+    const wrapper = mount(ChatApprovalSettings, { global: { plugins: [i18n] } })
+    await flushPromises()
+    ;(global.fetch as FetchMock).mockResolvedValueOnce({ ok: false, status: 409, headers: new Headers() })
+    await wrapper.find('[data-test="save-relaxed"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="reload-policy"]').exists()).toBe(true)
+
+    await wrapper.find('[data-test="reload-policy"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="reload-policy"]').exists()).toBe(false)
+  })
 })

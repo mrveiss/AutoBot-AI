@@ -21,6 +21,8 @@ const { t } = useI18n()
 const { showToast } = useToast()
 
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
@@ -39,8 +41,8 @@ const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
-  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
@@ -49,6 +51,8 @@ async function fetchSettings(): Promise<void> {
     const data = await listSettings()
     settings.value = { ...DEFAULTS }
     fillFromSettings(settings.value, data)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToLoadSettings')
   } finally {
@@ -155,7 +159,7 @@ onMounted(fetchSettings)
             </div>
             <select
               v-model="settings.monitoring_location"
-              :disabled="saving"
+              :disabled="saving || !loaded"
               @change="saveSetting('monitoring_location', settings.monitoring_location)"
               class="w-64 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
@@ -187,7 +191,7 @@ onMounted(fetchSettings)
               </button>
               <button
                 @click="saveSetting('prometheus_url', settings.prometheus_url)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.monitoringSettings.save') }}
@@ -218,7 +222,7 @@ onMounted(fetchSettings)
               </button>
               <button
                 @click="saveSetting('grafana_url', settings.grafana_url)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.monitoringSettings.save') }}

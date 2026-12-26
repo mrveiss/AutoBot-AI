@@ -24,6 +24,8 @@ import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from
 const { t } = useI18n()
 const autobotApi = useAutobotApi()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
@@ -46,8 +48,8 @@ const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
-  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
@@ -61,6 +63,8 @@ async function fetchSettings(): Promise<void> {
     if (!settings.value.api_endpoint) {
       settings.value.api_endpoint = getSlmApiBase()
     }
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.backendSettings.failedToLoadSettings')
   } finally {
@@ -193,7 +197,7 @@ onMounted(() => {
               />
               <button
                 @click="saveSetting('heartbeat_timeout', settings.heartbeat_timeout)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.backendSettings.save') }}
@@ -210,7 +214,7 @@ onMounted(() => {
             <BaseSwitch
                 v-model="settings.auto_reconcile"
                 :label="$t('settings.backendSettings.autoReconciliation')"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 @change="(on) => saveSetting('auto_reconcile', on)"
               />
           </div>
@@ -223,7 +227,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.backup_retention"
-              :disabled="saving"
+              :disabled="saving || !loaded"
               @change="saveSetting('backup_retention', settings.backup_retention)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
@@ -243,7 +247,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.log_level"
-              :disabled="saving"
+              :disabled="saving || !loaded"
               @change="saveSetting('log_level', settings.log_level)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
