@@ -243,12 +243,26 @@ async def test_a_program_does_not_move_into_a_portfolio_of_another_company(facto
         assert (await session.execute(select(LLCProgram.portfolio_id))).scalars().all() == [None]
 
 
-async def test_disposing_of_a_project_takes_boards_out_of_its_sprints(factory) -> None:  # noqa: ANN001
+async def test_disposing_of_a_project_takes_boards_out_of_it_and_its_sprints(factory) -> None:  # noqa: ANN001
     project = LLCProject(id=uuid.uuid4(), company_id=COMPANY, name="P")
+    kept = LLCProject(id=uuid.uuid4(), company_id=COMPANY, name="Kept")
     sprint = LLCSprint(id=uuid.uuid4(), company_id=COMPANY, project_id=project.id, name="S", status="planning")
-    await _add(factory, project, sprint)
+    await _add(factory, project, kept, sprint)
     async with factory() as session:
-        await BoardService().get_or_create_sprint_board(session, str(COMPANY), str(sprint.id))
+        await BoardService().get_or_create_sprint_board(session, str(COMPANY), str(sprint.id), name="sprint")
+        own = await BoardService().get_or_create_kanban(session, str(COMPANY), str(project.id), name="project")
+        await BoardService().get_or_create_kanban(session, str(COMPANY), str(kept.id), name="kept")
+        session.add(
+            LLCWorkItem(
+                id=uuid.uuid4(),
+                company_id=COMPANY,
+                project_id=kept.id,
+                identifier="T-1",
+                title="kept",
+                type=WorkItemType.TASK,
+                status=WorkItemStatus.READY,
+            )
+        )
         await session.commit()
 
     with (
@@ -261,7 +275,14 @@ async def test_disposing_of_a_project_takes_boards_out_of_its_sprints(factory) -
             await session.commit()
 
     async with factory() as session:
-        assert (await session.execute(select(LLCBoard.sprint_id))).scalars().all() == [None]
+        boards = (await session.execute(select(LLCBoard.name, LLCBoard.project_id, LLCBoard.sprint_id))).all()
+        shown = await BoardService().get_board_items(session, str(own.id))
+    assert [column["items"] for column in shown["columns"]] == [[] for _ in shown["columns"]]  # not the whole company
+    assert {tuple(board) for board in boards} == {
+        ("sprint", None, None),
+        ("project", None, None),
+        ("kept", kept.id, None),
+    }
     assert await _count(factory, LLCSprint) == 0
 
 

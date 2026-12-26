@@ -45,22 +45,26 @@ _service = service_dep(BoardService)
 # ------------------------------------------------------------------
 
 
+#: A board name is never blank; a new board without one gets the default name of its type.
+BoardName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class KanbanBoardRequest(BaseModel):
     company_id: str
     project_id: str
-    name: Optional[str] = None
+    name: Optional[BoardName] = None
 
 
 class SprintBoardRequest(BaseModel):
     company_id: str
     sprint_id: str
-    name: Optional[str] = None
+    name: Optional[BoardName] = None
 
 
 class BoardUpdateRequest(BaseModel):
     """GH#12695: rename a board. Only the name is updatable — see BoardService.update_board."""
 
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    name: BoardName
 
 
 class MoveItemRequest(BaseModel):

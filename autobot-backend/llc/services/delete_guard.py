@@ -93,3 +93,16 @@ async def release_sprints(session: AsyncSession, sprint_ids: Sequence[uuid.UUID]
             .values(sprint_id=None)
             .execution_options(synchronize_session=False)
         )
+
+
+async def release_project_boards(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Clear the project from the boards that name it, before the project is deleted.
+
+    ``llc_boards.project_id`` has no foreign key either. The caller has locked the project (:func:`lock_row`).
+    """
+    await session.execute(
+        update(LLCBoard)
+        .where(LLCBoard.project_id == project_id)
+        .values(project_id=None)
+        .execution_options(synchronize_session=False)
+    )

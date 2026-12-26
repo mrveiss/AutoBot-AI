@@ -89,6 +89,16 @@ def test_a_board_is_not_renamed_to_nothing(name):
     session.commit.assert_not_awaited()
 
 
+@pytest.mark.parametrize("name", ["", "   "])
+@pytest.mark.parametrize(("kind", "of"), [("kanban", "project_id"), ("sprint", "sprint_id")])
+def test_a_board_is_not_created_with_a_blank_name(kind, of, name):
+    client, session = _client(_board())
+    body = {"company_id": str(_ORG), of: str(uuid.uuid4()), "name": name}
+
+    assert client.post(f"/api/llc/boards/{kind}", json=body).status_code == 422
+    session.commit.assert_not_awaited()
+
+
 def test_delete_a_board():
     board = _board()
     client, session = _client(board)

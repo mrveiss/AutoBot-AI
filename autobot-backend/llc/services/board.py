@@ -49,9 +49,9 @@ _DEFAULT_COLUMNS: List[Dict[str, Any]] = [
 def _board_scope(board: LLCBoard) -> List[Any]:
     """Which work items a board shows: its project's or its sprint's.
 
-    A sprint board whose sprint was deleted shows none (#12695); without a scope it would show the whole company's.
+    A board whose sprint or project was deleted shows none (#12695); without a scope it would show the whole company's.
     """
-    if board.type == BoardType.SPRINT and board.sprint_id is None:
+    if board.sprint_id is None and (board.type == BoardType.SPRINT or board.project_id is None):
         return [false()]
     scope: List[Any] = []
     if board.project_id is not None:
