@@ -6061,6 +6061,8 @@
         "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
         "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
+        "not_enough_memory": "Der Server hatte nicht genug freien Speicher, um die Sprecher einer so langen Aufnahme zu trennen. Der Text ist vollständig.",
+        "disk_full": "Der Server hatte nicht genug freien Speicherplatz, um die Sprecher zu trennen. Der Text ist vollständig.",
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
@@ -6264,7 +6266,6 @@
     "failure": {
       "stopped": "Der Lauf wurde ohne Ergebnis beendet. Starten Sie ihn erneut.",
       "diskFull": "Es ist nicht genug freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und starten Sie den Lauf erneut.",
-      "tooLong": "Die Aufnahme ist zu lang zum Dekodieren (höchstens etwa 37 Stunden). Teilen Sie sie in kürzere Teile und laden Sie diese hoch.",
       "decodingStalled": "Das Dekodieren der Datei kam nicht mehr voran. Prüfen Sie, ob sich die Datei abspielen lässt, und starten Sie den Lauf erneut.",
       "modelStalled": "Das Laden des Sprachmodells kam nicht mehr voran. Prüfen Sie das Netzwerk und starten Sie den Lauf erneut.",
       "engineHung": "Die Sprachengine reagiert nicht. Bitten Sie Ihre Administration, sie neu zu starten, und starten Sie den Lauf erneut.",

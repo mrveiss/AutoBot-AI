@@ -5,7 +5,7 @@
 """What stops media work that has no length limit (#23731), in words a user can be shown.
 
 A small file that unpacks into a huge one (#17778) is stopped by the disk: work stops while a configured reserve
-is still free. The one size the WAV format itself cannot hold is named here too.
+is still free.
 """
 
 from __future__ import annotations
@@ -27,18 +27,6 @@ class DiskReserveError(MediaLimitError):
 
     status_code = 507
     user_message = "Not enough free disk space for this recording. Free up disk space and try again."
-
-
-class AudioTooLongError(MediaLimitError):
-    """The decoded recording is larger than one WAV file can describe."""
-
-    user_message = (
-        "This recording is longer than can be decoded into one file (about 37 hours). "
-        "Split it into shorter parts and try again."
-    )
-
-    def __init__(self) -> None:
-        super().__init__(self.user_message)
 
 
 class DecodingStalledError(MediaLimitError):

@@ -323,3 +323,51 @@ def test_assemblyai_keeps_the_word_times_of_an_utterance_and_invents_none():
     segments = AssemblyAIProvider()._parse({"utterances": utterances}, "en")
 
     assert [s.words for s in segments] == [[{"word": "Hello", "start": 0.1, "end": 0.45}], None, None]
+
+
+# ── Service addresses (#23921) ────────────────────────────────────────────────
+
+_ADDRESSES = [
+    (DeepgramProvider, "DEEPGRAM_API_KEY", "AUTOBOT_DEEPGRAM_LISTEN_URL", "https://api.deepgram.com/v1/listen", ""),
+    (
+        AssemblyAIProvider,
+        "ASSEMBLYAI_API_KEY",
+        "AUTOBOT_ASSEMBLYAI_BASE_URL",
+        "https://api.assemblyai.com/v2",
+        "/upload",
+    ),
+]
+_ADDRESS_IDS = ["deepgram", "assemblyai"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider, key, setting, default, path", _ADDRESSES, ids=_ADDRESS_IDS)
+@pytest.mark.parametrize("configured", [None, "https://speech.example.com/v9"])
+async def test_the_service_address_is_the_setting(
+    provider, key, setting, default, path, configured, audio_file, speech_vault, monkeypatch
+):
+    from autobot_shared.http_client import get_http_client
+
+    monkeypatch.delenv(setting, raising=False)
+    if configured:
+        monkeypatch.setenv(setting, configured)
+    speech_vault(key, "k")
+    with patch.object(get_http_client(), "tracked_request", side_effect=RuntimeError("stop here")) as sent:
+        with pytest.raises(ProviderFailed):
+            await provider().transcribe(audio_file, "en")
+    assert sent.call_args.args == ("POST", (configured or default) + path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider, key, setting, default, path", _ADDRESSES, ids=_ADDRESS_IDS)
+async def test_a_private_service_address_is_refused_before_anything_is_sent(
+    provider, key, setting, default, path, audio_file, speech_vault, monkeypatch
+):
+    from autobot_shared.http_client import get_http_client
+
+    monkeypatch.setenv(setting, "http://127.0.0.1/v2")
+    speech_vault(key, "k")
+    with patch.object(get_http_client(), "get_session", AsyncMock()) as session:
+        with pytest.raises(ProviderFailed):
+            await provider().transcribe(audio_file, "en")
+    session.assert_not_called()

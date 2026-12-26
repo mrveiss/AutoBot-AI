@@ -11440,6 +11440,8 @@
         "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
         "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
+        "not_enough_memory": "The server did not have enough free memory to separate the speakers of a recording this long. The text is complete.",
+        "disk_full": "The server did not have enough free disk space to separate the speakers. The text is complete.",
         "error": "See the server logs for the cause."
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
@@ -11631,7 +11633,6 @@
     "failure": {
       "stopped": "The run stopped without a result. Run it again.",
       "diskFull": "There is not enough free disk space. Free up space, then run it again.",
-      "tooLong": "The recording is too long to decode (about 37 hours at most). Split it into shorter parts and upload them.",
       "decodingStalled": "Decoding the file stopped making progress. Check that the file plays, then run it again.",
       "modelStalled": "Loading the speech model stopped making progress. Check the network, then run it again.",
       "engineHung": "The speech engine is not responding. Ask an administrator to restart it, then run it again.",

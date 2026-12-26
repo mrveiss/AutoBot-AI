@@ -21,6 +21,15 @@ from testkit.fake_result import FakeResult
 from transcriber import store_relocation_proposal as proposal
 
 
+@pytest.fixture(autouse=True)
+def kept_records(tmp_path_factory, monkeypatch):
+    """Relocation records owed to an approval are kept in a directory of the test's own."""
+    folder = tmp_path_factory.mktemp("owed")
+    monkeypatch.setattr("services.transcriber_owed_records._owed_dir", lambda: folder)
+    proposal._recopy_records.clear()
+    return folder
+
+
 def test_importing_the_proposer_registers_the_handler():
     assert approval_execution.is_registered_action(action.ACTION)
     assert approval_execution.is_server_only_action(action.ACTION)
@@ -141,9 +150,9 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
     async def _named(_db, _approval_id):
         return types.SimpleNamespace(id="approval")
 
-    async def _record(_approval, _db, *, ok, body, have=frozenset()):
-        assert ok and body.startswith("Staged")
-        records.append(set(have))
+    async def _record(_approval, _db, record):
+        assert record.ok and record.body.startswith("Staged")
+        records.append(set(record.have))
         return True
 
     session = FakeAsyncSession(results=[FakeResult(comments)])
@@ -164,7 +173,7 @@ async def test_an_audit_row_is_found_by_the_approval_it_names(monkeypatch):
 
     entries = [_entry("7", "Staged 3 files"), _entry("9", "Copied the store again")]
     trail = types.SimpleNamespace(query=AsyncMock(return_value=entries))
-    monkeypatch.setattr(proposal, "get_audit_logger", AsyncMock(return_value=trail))
+    monkeypatch.setattr(action, "get_audit_logger", AsyncMock(return_value=trail))
     assert await proposal._success_audited(7) is True
     assert await proposal._success_audited(8) is False
     assert await proposal._success_audited(9) is False  # a later copy of the same approval, not the staging run
@@ -176,8 +185,8 @@ async def test_the_staging_row_is_found_past_the_first_page_of_the_trail(monkeyp
     staging = types.SimpleNamespace(details={"approval_id": "7", "outcome": "Staged 3 files"})
     pages = [[later, later], [later, staging], [later, later], [later]]
     trail = types.SimpleNamespace(query=AsyncMock(side_effect=pages))
-    monkeypatch.setattr(proposal, "get_audit_logger", AsyncMock(return_value=trail))
-    monkeypatch.setattr(proposal, "_AUDIT_PAGE", 2)
+    monkeypatch.setattr(action, "get_audit_logger", AsyncMock(return_value=trail))
+    monkeypatch.setattr(action, "_AUDIT_PAGE", 2)
     assert await proposal._success_audited(7) is True
     assert [call.kwargs["offset"] for call in trail.query.await_args_list] == [0, 2]
     assert await proposal._success_audited(7) is False  # the trail ends at a short page
@@ -195,9 +204,7 @@ async def test_a_recovered_record_that_cannot_be_written_is_tried_again(monkeypa
     monkeypatch.setattr(proposal, "_approval_of", _named)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=False))
     monkeypatch.setattr(action, "record_on_approval", AsyncMock(return_value=False))
-    monkeypatch.setattr(
-        action, "_record_later", lambda approval_id, **kwargs: later.append((approval_id, kwargs["ok"]))
-    )
+    monkeypatch.setattr(action, "_record_later", lambda record: later.append((record.approval_id, record.ok)))
     await proposal.recover_run_record()
     assert later == [("approval", True)]
 
@@ -305,8 +312,10 @@ async def test_a_copy_that_names_no_known_request_is_recorded_on_none(monkeypatc
 
     monkeypatch.setattr(action, "audit_log", _audit)
     await proposal.record_recopy(ok=False, body="Copying the store again failed", approval_id=approval_id)
-    outcome = {"approval_id": None, "outcome": "Copying the store again failed"}
-    assert entries == [(action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed", outcome)]
+    ((operation, result, details),) = entries
+    assert (operation, result) == (action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed")
+    assert details.pop("run_id")
+    assert details == {"approval_id": None, "outcome": "Copying the store again failed"}
     assert session.statements == [] and session.added == []
 
 

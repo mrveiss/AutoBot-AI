@@ -10,6 +10,12 @@ from __future__ import annotations
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
+#: Default addresses of the cloud speech services, keyed by the variable that overrides each (#23921).
+_SPEECH_SERVICE_DEFAULTS = {
+    "AUTOBOT_ASSEMBLYAI_BASE_URL": "https://api.assemblyai.com/v2",
+    "AUTOBOT_DEEPGRAM_LISTEN_URL": "https://api.deepgram.com/v1/listen",
+}
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_STT_SILENCE_RMS_THRESHOLD",
@@ -60,6 +66,32 @@ register_env_var(
         description=(
             "Fallback processing timeout in seconds for VoiceProcessor when the "
             "multimodal.voice config section omits it (#13207)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ASSEMBLYAI_BASE_URL",
+        type=str,
+        default=_SPEECH_SERVICE_DEFAULTS["AUTOBOT_ASSEMBLYAI_BASE_URL"],
+        description=(
+            "Base address of the AssemblyAI speech service, for example to use its EU region. "
+            "The egress guard admits public addresses only (voice_processing/providers/cloud, #23921)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DEEPGRAM_LISTEN_URL",
+        type=str,
+        default=_SPEECH_SERVICE_DEFAULTS["AUTOBOT_DEEPGRAM_LISTEN_URL"],
+        description=(
+            "Address of the Deepgram transcription endpoint, for example to use its EU region. "
+            "The egress guard admits public addresses only (voice_processing/providers/cloud, #23921)."
         ),
         component="voice",
     )

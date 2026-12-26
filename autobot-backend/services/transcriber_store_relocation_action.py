@@ -24,15 +24,28 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from models.approval import ApprovalComment
+from models.approval import Approval, ApprovalComment
 from services.approval_execution import register_post_approval_action
 from services.audit.taxonomy import AuditAction
-from services.audit_logger import audit_log
+from services.audit_logger import audit_log, get_audit_logger
+from services.transcriber_owed_records import (
+    CLAIMED,
+    GONE,
+    OwedRecord,
+    claimed_owed_record,
+    comment_id,
+    first_attempt,
+    forget_owed_record,
+    new_run_id,
+    save_owed_record,
+)
 from services.transcriber_store_transfer import StoreRelocationRefused, destination_is_unused, is_staged, stage_store
 from transcriber.upload_security import (
     LEGACY_TRANSCRIBER_DATA_SUBDIR,
@@ -43,8 +56,6 @@ from transcriber.upload_security import (
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
-
-    from models.approval import Approval
 
 logger = get_logger(__name__)
 
@@ -58,12 +69,12 @@ KIND_COPY, KIND_SPLIT, KIND_EMPTIED = "copy", "split", "emptied"
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "transcriber.store_relocation_proposal"
 
-#: What of a run's two records is already stored, while one is missing: (approval id, text) -> parts.
-_stored: dict[tuple[str, str], set[str]] = {}
 _retries: set[asyncio.Task] = set()
 #: The first and the longest pause between attempts to complete a run's record, in seconds.
 _RETRY_FIRST_SECONDS = 5.0
 _RETRY_MAX_SECONDS = 300.0
+#: How many audit rows one read of the trail asks for.
+_AUDIT_PAGE = 1000
 
 
 def pending_relocation() -> tuple[Path, Path] | None:
@@ -100,15 +111,23 @@ def _plan_for(approval: "Approval") -> tuple[Path, Path]:
     return plan
 
 
-async def record_without_approval(*, ok: bool, body: str) -> bool:
-    """The audit entry of a run whose approval cannot be found, its only record (#17038); True once it is stored."""
-    return await audit_log(
-        AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
-        result="success" if ok else "failed",
-        resource="transcriber_store",
-        details={"approval_id": None, "outcome": body},
-        durable=True,
-    )
+async def audit_holds(result: str, matches: Callable[[dict], bool]) -> bool:
+    """Whether the audit trail holds a relocation row whose details *matches*. Raises when it cannot be read."""
+    trail = await get_audit_logger()
+    offset = 0
+    while True:  # newest first: a row written meanwhile repeats one on the next page, and hides none
+        entries = await trail.query(
+            start_time=datetime.fromtimestamp(0, tz=timezone.utc),
+            limit=_AUDIT_PAGE,
+            offset=offset,
+            operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
+            result=result,
+        )
+        if any(matches(entry.details or {}) for entry in entries):
+            return True
+        if len(entries) < _AUDIT_PAGE:
+            return False
+        offset += len(entries)
 
 
 async def _make_usable_again(approval: "Approval", session: "AsyncSession") -> None:
@@ -120,9 +139,12 @@ async def _make_usable_again(approval: "Approval", session: "AsyncSession") -> N
         logger.exception("The session of a relocation approval could not be recovered")
 
 
-async def _comment_stored(approval: "Approval", session: "AsyncSession", approval_id, body: str) -> bool:
+async def _comment_stored(approval: "Approval", session: "AsyncSession", approval_id, record: OwedRecord) -> bool:
     try:
-        session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
+        comment = ApprovalComment(
+            id=comment_id(record), approval_id=approval_id, author="system", author_type="system", body=record.body
+        )
+        session.add(comment)
         await session.commit()
     except Exception:
         logger.exception("Could not write the relocation comment on approval %s", approval_id)
@@ -131,38 +153,59 @@ async def _comment_stored(approval: "Approval", session: "AsyncSession", approva
     return True
 
 
-async def record_on_approval(
-    approval: "Approval", session: "AsyncSession", *, ok: bool, body: str, have: frozenset[str] = frozenset()
-) -> bool:
-    """The comment on the approval and the audit entry: every run owes both (#23526).
+async def _stored_parts(session: "AsyncSession", approval, record: OwedRecord) -> set[str]:
+    """What of *record* the database and the audit trail already hold."""
+    found = set()
+    if approval is not None and await session.get(ApprovalComment, comment_id(record)) is not None:
+        found.add("comment")
+    result = "success" if record.ok else "failed"
+    if await audit_holds(result, lambda details: details.get("run_id") == record.run_id):
+        found.add("audit")
+    return found
 
-    True once both are stored. A later call for the same run writes only the one still missing; *have* names
-    the parts (``comment``, ``audit``) found already stored.
+
+async def record_on_approval(approval: "Approval | None", session: "AsyncSession", record: OwedRecord) -> bool:
+    """The one writer of a run's comment and audit entry (#23526); True once nothing of *record* is left to write.
+
+    It writes only under the record's claim, and after the first attempt only what is not already stored. Without
+    an *approval* the audit entry is the only record (#17038).
     """
-    approval_id, decided_by = approval.id, approval.decided_by_user  # a failed write leaves *approval* unreadable
-    key = (str(approval_id), body)
-    stored = _stored.setdefault(key, set())
-    stored.update(have)
-    if "comment" not in stored and await _comment_stored(approval, session, approval_id, body):
-        stored.add("comment")
-    if "audit" not in stored and await audit_log(
-        AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
-        result="success" if ok else "failed",
-        user_id=decided_by,
-        resource="transcriber_store",
-        details={"approval_id": str(approval_id), "outcome": body},
-        durable=True,
-    ):
-        stored.add("audit")
-    if len(stored) < 2:
-        return False
-    del _stored[key]
+    with claimed_owed_record(record) as claim:
+        if claim != CLAIMED:
+            return claim == GONE
+        # read now: a failed write leaves *approval* unreadable
+        approval_id, decided_by = (approval.id, approval.decided_by_user) if approval else (None, None)
+        have = set(record.have)
+        if not first_attempt(record) or record.rebuilt:
+            have |= await _stored_parts(session, approval, record)
+        if approval is not None and "comment" not in have:
+            if await _comment_stored(approval, session, approval_id, record):
+                have.add("comment")
+        if "audit" not in have and await audit_log(
+            AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
+            result="success" if record.ok else "failed",
+            user_id=decided_by,
+            resource="transcriber_store",
+            details={
+                "approval_id": str(approval_id) if approval else None,
+                "outcome": record.body,
+                "run_id": record.run_id,
+            },
+            durable=True,
+        ):
+            have.add("audit")
+        if "audit" not in have or (approval is not None and "comment" not in have):
+            return False
+        forget_owed_record(record)
     return True
 
 
-async def _record_until_stored(approval_id, *, ok: bool, body: str) -> None:
+async def _load_approval(session: "AsyncSession", approval_id: str | None):
+    return await session.get(Approval, uuid.UUID(approval_id)) if approval_id else None
+
+
+async def _record_until_stored(record: OwedRecord) -> None:
     """Try again, less and less often, for the part of a run's record that is missing."""
-    from models.approval import Approval
     from user_management.database import get_async_session_factory
 
     pause = _RETRY_FIRST_SECONDS
@@ -170,29 +213,47 @@ async def _record_until_stored(approval_id, *, ok: bool, body: str) -> None:
         await asyncio.sleep(pause)
         try:
             async with get_async_session_factory()() as session:
-                approval = await session.get(Approval, approval_id)
-                if approval is not None and await record_on_approval(approval, session, ok=ok, body=body):
+                if await record_on_approval(await _load_approval(session, record.approval_id), session, record):
                     return
         except Exception:
-            logger.exception("The relocation record of approval %s is still incomplete", approval_id)
+            logger.exception("The relocation record of approval %s is still incomplete", record.approval_id)
         pause = min(pause * 2, _RETRY_MAX_SECONDS)
 
 
-def _record_later(approval_id, *, ok: bool, body: str) -> None:
-    """Held in memory: a restart before it succeeds loses the retry, and the log says what is missing."""
-    logger.error("The record of approval %s is incomplete and will be tried again: %s", approval_id, body)
-    task = asyncio.create_task(_record_until_stored(approval_id, ok=ok, body=body), name="transcriber-run-record")
+def _record_later(record: OwedRecord) -> None:
+    """Tried again while this process runs; after a restart, from what is kept on disk."""
+    logger.error("The record of approval %s is incomplete and will be tried again: %s", record.approval_id, record.body)
+    task = asyncio.create_task(_record_until_stored(record), name="transcriber-run-record")
     _retries.add(task)
     task.add_done_callback(_retries.discard)
 
 
-async def record_run_or_retry(
-    approval: "Approval", session: "AsyncSession", *, ok: bool, body: str, have: frozenset[str] = frozenset()
-) -> None:
+async def complete_or_retry(approval: "Approval | None", session: "AsyncSession", record: OwedRecord) -> None:
     """:func:`record_on_approval`, with what could not be stored tried again while this process runs."""
-    approval_id = approval.id  # read before a failed write can expire it
-    if not await record_on_approval(approval, session, ok=ok, body=body, have=have):
-        _record_later(approval_id, ok=ok, body=body)
+    try:
+        done = await record_on_approval(approval, session, record)
+    except Exception as exc:
+        logger.warning("A relocation record was not completed: %s", type(exc).__name__)
+        done = False
+    if not done:
+        _record_later(record)
+
+
+async def record_run_or_retry(
+    approval: "Approval",
+    session: "AsyncSession",
+    *,
+    ok: bool,
+    body: str,
+    have: frozenset[str] = frozenset(),
+    run_id: str | None = None,
+) -> None:
+    """Keep what a run owes on disk, then write it. A *run_id* names a record rebuilt after a restart."""
+    record = OwedRecord(
+        run_id or new_run_id(), str(approval.id), ok, body, tuple(sorted(have)), rebuilt=run_id is not None
+    )
+    await asyncio.to_thread(save_owed_record, record)  # until both are stored, a restart has it
+    await complete_or_retry(approval, session, record)
 
 
 async def execute_transcriber_store_relocate(approval: "Approval", session: "AsyncSession") -> None:
@@ -226,6 +287,8 @@ __all__ = [
     "KIND_COPY",
     "KIND_SPLIT",
     "PROPOSED_BY",
+    "audit_holds",
+    "complete_or_retry",
     "execute_transcriber_store_relocate",
     "pending_relocation",
     "record_on_approval",

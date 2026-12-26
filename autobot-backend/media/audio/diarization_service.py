@@ -9,14 +9,28 @@
 """Pyannote service for speaker diarization (lazy-loaded, CPU-based)."""
 
 import asyncio
+import contextlib
+import errno
+import os
 import wave
-from typing import Any, List, Optional, Tuple
+from typing import Any, Iterator, List, Optional, Tuple
 
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared.torch_loader import lazy_torch, modules_available
-from media.audio.diarization_loader import REASON_ERROR, REASON_LIBRARY_MISSING, SeparationError, load_pipeline
+from media.audio.diarization_loader import (
+    REASON_DISK,
+    REASON_ERROR,
+    REASON_LIBRARY_MISSING,
+    REASON_MEMORY,
+    SeparationError,
+    load_pipeline,
+)
+from media.audio.disk_reserve import DiskReserveError, require_disk_reserve
+from media.audio.separation_memory import separation_memory_hook
+from media.audio.wav_reader import open_wav
+from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
@@ -116,11 +130,9 @@ class DiarizationService:
         Raises:
             SeparationError: If separation cannot run or fails
         """
-        pipeline = await asyncio.to_thread(self._load_pipeline)
-
-        logger.info("Running diarization on: %s", audio_path)
-
         try:
+            pipeline = await asyncio.to_thread(self._load_pipeline)
+            logger.info("Running diarization on: %s", audio_path)
             # Run diarization in thread to avoid blocking event loop
             diarization = await asyncio.to_thread(
                 self._run_diarization, pipeline, audio_path, min_speakers, max_speakers
@@ -139,6 +151,14 @@ class DiarizationService:
 
             return segments
 
+        except SeparationError:
+            raise
+        except DiskReserveError as exc:
+            logger.error("Diarization has no disk space: %s", exc)
+            raise SeparationError(REASON_DISK, "Not enough free disk space to separate the speakers") from exc
+        except MemoryError as exc:
+            logger.error("Diarization ran out of memory")
+            raise SeparationError(REASON_MEMORY, "Diarization ran out of memory") from exc
         except Exception as exc:
             logger.error("Diarization failed: %s", exc)
             raise SeparationError(REASON_ERROR, f"Diarization failed: {type(exc).__name__}") from exc
@@ -167,7 +187,8 @@ class DiarizationService:
         if max_speakers is not None:
             kwargs["max_speakers"] = max_speakers
 
-        return pipeline(_audio_input(audio_path), **kwargs)
+        with _audio_input(audio_path) as audio:
+            return pipeline(audio, hook=separation_memory_hook, **kwargs)
 
 
 def _annotation_of(output: Any) -> Any:
@@ -186,26 +207,50 @@ def _segments_of(annotation: Any) -> List["SpeakerSegment"]:
 _BLOCK_FRAMES = 65536
 
 
-def _audio_input(audio_path: str) -> Any:
-    """A 16-bit PCM WAV as an in-memory waveform, so decoding does not depend on torchcodec; else the path."""
-    try:
-        with wave.open(audio_path, "rb") as source:
-            if source.getsampwidth() != 2:
-                return audio_path
-            samples = _float_samples(source)
-            rate = source.getframerate()
-    except (wave.Error, EOFError, OSError):
-        return audio_path
-    return {"waveform": lazy_torch().from_numpy(samples), "sample_rate": rate}
+@contextlib.contextmanager
+def _audio_input(audio_path: str) -> Iterator[Any]:
+    """A 16-bit PCM WAV as a waveform, so decoding does not depend on torchcodec; else the path.
 
-
-def _float_samples(source: "wave.Wave_read") -> "np.ndarray":
-    """``(channels, frames)`` float32 samples, filled block by block: the only whole copy made.
-
-    pyannote takes the whole recording, so this array grows with its length (4 bytes a sample).
+    The samples are memory-mapped from a file in the media work directory, so they need not stay in memory. The file
+    is removed on exit.
     """
-    channels, total, filled = source.getnchannels(), source.getnframes(), 0
-    samples = np.empty((channels, total), dtype=np.float32)
+    try:
+        source = open_wav(audio_path)
+    except (wave.Error, EOFError, OSError):
+        yield audio_path
+        return
+    with source:
+        frame_bytes = max(1, source.getnchannels() * source.getsampwidth())
+        total = min(source.getnframes(), os.path.getsize(audio_path) // frame_bytes)  # a header may claim more
+        if source.getsampwidth() != 2 or total <= 0:
+            yield audio_path
+            return
+        with decode_work_dir() as work_dir:
+            samples = _float_samples(source, os.path.join(work_dir, "waveform.f32"), total)
+            yield {"waveform": lazy_torch().from_numpy(samples), "sample_rate": source.getframerate()}
+
+
+def _mapped_samples(path: str, channels: int, total: int) -> "np.ndarray":
+    """A writable ``(channels, total)`` float32 array backed by the file *path*, its disk space taken now."""
+    size = channels * total * np.dtype(np.float32).itemsize
+    require_disk_reserve(os.path.dirname(path), size)
+    with open(path, "wb") as handle:
+        try:
+            os.posix_fallocate(handle.fileno(), 0, size)  # a full disk fails here, not at a later write to the map
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+            raise DiskReserveError("Not enough free disk space for this recording") from exc
+    return np.asarray(np.memmap(path, dtype=np.float32, mode="r+", shape=(channels, total)))
+
+
+def _float_samples(source: "wave.Wave_read", path: str, total: int) -> "np.ndarray":
+    """``(channels, frames)`` float32 samples in the file *path*, filled block by block.
+
+    pyannote takes the whole recording, so the file grows with its length (4 bytes a sample).
+    """
+    channels, filled = source.getnchannels(), 0
+    samples = _mapped_samples(path, channels, total)
     while filled < total:
         block = np.frombuffer(source.readframes(min(_BLOCK_FRAMES, total - filled)), dtype="<i2")
         frames = block.size // channels

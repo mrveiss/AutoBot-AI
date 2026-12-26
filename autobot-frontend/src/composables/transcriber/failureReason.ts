@@ -9,7 +9,6 @@
 
 export const STAGE_KEYS: Readonly<Record<string, string>> = {
   DiskReserveError: 'transcriber.failure.diskFull',
-  AudioTooLongError: 'transcriber.failure.tooLong',
   DecodingStalledError: 'transcriber.failure.decodingStalled',
   FFmpegTimeoutError: 'transcriber.failure.decodingStalled',
   SpeechModelStalledError: 'transcriber.failure.modelStalled',

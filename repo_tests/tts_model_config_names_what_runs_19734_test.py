@@ -28,6 +28,16 @@ def test_the_default_is_the_engine_s_own_model() -> None:
     assert _default().startswith("kyutai/pocket-tts")
 
 
+@pytest.mark.parametrize(
+    "links", ["autobot-frontend/src/constants/keySourceLinks.ts", "autobot-slm-frontend/src/constants/modelLinks.ts"]
+)
+def test_the_licence_link_opens_the_model_that_runs(links: str) -> None:
+    """The setup wizard asked people to accept the licence of a model the worker never loads (#23921)."""
+    text = (repo_root() / links).read_text(encoding="utf-8")
+    linked = re.findall(r"https://huggingface\.co/([\w./-]+)", text)
+    assert [page for page in linked if page != "settings/tokens"] == [_default()]
+
+
 def test_the_worker_s_fallback_renders_from_the_one_setting() -> None:
     assert 'os.getenv("TTS_MODEL_ID", "{{ tts_model_id }}")' in _read("templates/tts-worker.py.j2")
 

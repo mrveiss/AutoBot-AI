@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
 from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
+from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
 
@@ -92,7 +93,7 @@ def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tupl
 def long_recording_spans(wav_path: str) -> list[tuple[float, float]] | None:
     """``(start, end)`` seconds of each piece of a mono 16-bit WAV too long to take whole; None otherwise. BLOCKING."""
     try:
-        with wave.open(wav_path, "rb") as wav:
+        with open_wav(wav_path) as wav:
             plain = wav.getnchannels() == 1 and wav.getsampwidth() == 2
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
     except (wave.Error, EOFError, OSError):

@@ -4880,6 +4880,8 @@
         "token_unreadable": "HF_TOKEN jest zapisany, ale nie można go odczytać. Sprawdź stronę sekretów.",
         "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
         "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
+        "not_enough_memory": "Serwer nie miał dość wolnej pamięci, aby rozdzielić mówców w tak długim nagraniu. Tekst jest kompletny.",
+        "disk_full": "Serwer nie miał dość wolnego miejsca na dysku, aby rozdzielić mówców. Tekst jest kompletny.",
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
       "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
@@ -5083,7 +5085,6 @@
     "failure": {
       "stopped": "Przetwarzanie zatrzymało się bez wyniku. Uruchom ponownie.",
       "diskFull": "Za mało wolnego miejsca na dysku. Zwolnij miejsce i uruchom ponownie.",
-      "tooLong": "Nagranie jest zbyt długie, aby je zdekodować (maksymalnie około 37 godzin). Podziel je na krótsze części i prześlij.",
       "decodingStalled": "Dekodowanie pliku przestało postępować. Sprawdź, czy plik się odtwarza, i uruchom ponownie.",
       "modelStalled": "Ładowanie modelu mowy przestało postępować. Sprawdź sieć i uruchom ponownie.",
       "engineHung": "Silnik mowy nie odpowiada. Poproś administratora o jego ponowne uruchomienie i uruchom ponownie.",
