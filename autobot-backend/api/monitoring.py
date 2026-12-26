@@ -66,6 +66,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_version_url
 from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_ollama_host import dial_address
 from autobot_shared.time_utils import to_rfc3339
 from config.registry import ConfigRegistry
 
@@ -493,8 +494,7 @@ def _build_service_list(results: list) -> list:
         ),
         _to_service_entry(
             "Ollama",
-            ConfigRegistry.get("vm.llm"),
-            int(ConfigRegistry.get("port.ollama")),
+            *dial_address(_ssot.ollama_url),
             ollama_s,
             ollama_m,
         ),

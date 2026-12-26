@@ -627,7 +627,7 @@ async def sync_config(
     merged_config = deep_merge(copy.deepcopy(before_config), request.settings)
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
-    await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, before_config)  # raw file only
+    await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, ConfigService)  # raw file only
 
     # Invalidate the ConfigService cache so the next read picks up the new file.
     ConfigService.clear_cache()

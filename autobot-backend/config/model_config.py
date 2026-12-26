@@ -12,7 +12,7 @@ from copy import deepcopy
 from typing import Any, Dict, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock
-from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
+from autobot_shared.ollama_urls import PATH_OLLAMA_GENERATE, ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConstants
 from autobot_shared.ssot_ollama_host import configured_ollama_url
@@ -151,30 +151,34 @@ class ModelConfigMixin:
         """``config.ollama_url``; when that is only the shipped default, the ``config.yaml`` infrastructure host."""
         if configured_ollama_url(config, config.ollama_url, "ollama_url"):
             return config.ollama_url
-        node = f"{self.get_host('ollama')}:{self.get_port('ollama')}"
-        return configured_ollama_url(config, node, "infrastructure.hosts.ollama") or config.ollama_url
+        host, port = self.get_host("ollama"), self.get_port("ollama")
+        return configured_ollama_url(config, host, "infrastructure.hosts.ollama", port) or config.ollama_url
 
     def _resolve_default_ollama_endpoint(self) -> str:
         """Get the default (CPU) Ollama endpoint URL."""
-        endpoint = self.get_nested("backend.llm.ollama.endpoint")
-        return configured_ollama_url(config, endpoint, "backend.llm.ollama.endpoint") or self._default_ollama_url()
+        return self._resolve_ollama_endpoint(self.get_nested("backend.llm", {}) or {})
 
     def _resolve_ollama_endpoint(self, backend_llm: Dict[str, Any]) -> str:
         """
-        Resolve Ollama endpoint from config or the SSOT.
+        The default Ollama endpoint: the one order both the model router and the settings view use (#18357).
+
+        A typed ``backend.llm.ollama.endpoint``, then a typed legacy ``local.providers`` one, then
+        ``_default_ollama_url``. The defaults write the legacy key as a ``/api/generate`` URL and ``config.yaml``
+        may hold a dump of them, so that shape does not count as typed there.
 
         Args:
             backend_llm: Backend LLM configuration dictionary.
 
         Returns:
             Ollama endpoint URL string.
-        Issue #620.
         """
-        # The old nested format first, then the flat format of config.yaml (#1193)
-        providers = backend_llm.get("local", {}).get("providers", {}).get("ollama", {})
+        flat = (backend_llm.get("ollama") or {}).get("endpoint")
+        legacy = backend_llm.get("local", {}).get("providers", {}).get("ollama", {}).get("endpoint")
+        if str(legacy).rstrip("/").endswith(PATH_OLLAMA_GENERATE):
+            legacy = None
         for name, value in (
-            ("backend.llm.local.providers.ollama.endpoint", providers.get("endpoint")),
-            ("backend.llm.ollama.endpoint", backend_llm.get("ollama", {}).get("endpoint")),
+            ("backend.llm.ollama.endpoint", flat),
+            ("backend.llm.local.providers.ollama.endpoint", legacy),
         ):
             url = configured_ollama_url(config, value, name)
             if url:
