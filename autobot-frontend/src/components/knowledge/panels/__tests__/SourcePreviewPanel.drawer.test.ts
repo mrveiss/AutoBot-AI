@@ -76,6 +76,21 @@ describe('SourcePreviewPanel on BaseDrawer', () => {
     w.unmount()
   })
 
+  it('in a right-to-left language the panel is on the left, so its width is the pointer position', async () => {
+    window.document.documentElement.dir = 'rtl'
+    try {
+      const w = render()
+      await w.find('.resize-handle').trigger('mousedown')
+      window.document.dispatchEvent(new MouseEvent('mousemove', { clientX: 620 }))
+      await flushPromises()
+      expect((w.find('.aui-drawer').element as HTMLElement).style.width).toBe('620px')
+      window.document.dispatchEvent(new MouseEvent('mouseup'))
+      w.unmount()
+    } finally {
+      window.document.documentElement.removeAttribute('dir')
+    }
+  })
+
   it('the Copied feedback timer is cleared on unmount, so it never fires afterwards', async () => {
     vi.useFakeTimers()
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
