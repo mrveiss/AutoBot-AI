@@ -210,7 +210,7 @@ function getBridgeIcon(bridge: Bridge): IconName {
   return icons[bridge]
 }
 
-function getMimeTypeIcon(mimeType?: string): IconName {
+function getMimeTypeIcon(mimeType: string | null | undefined): IconName {
   if (!mimeType) return 'file'
   if (mimeType.startsWith('text/')) return 'file-alt'
   if (mimeType.includes('json')) return 'brackets-curly'
