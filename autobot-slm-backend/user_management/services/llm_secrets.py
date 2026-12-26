@@ -235,6 +235,8 @@ async def delete_provider_api_key(
 # Every field that locates or holds a stored api_key. None of them is sent to a
 # client, and all of them are carried forward when a client sends no new key.
 _SECRET_REF_FIELDS = (_SENSITIVE_FIELD, _VAULT_ID_KEY, "api_key_ref")
+# What a client is told instead: whether a key is stored. Computed on every read, never persisted (#17858).
+_KEY_SET_FIELD = "api_key_set"
 
 # The display mask the settings API used to send (``sk-a...b3f2`` / ``****``).
 # A tab loaded before #17826 still holds these in its state, and saving it must
@@ -259,8 +261,14 @@ def public_provider_view(provider_dict: dict[str, Any]) -> dict[str, Any]:
 
     Omitted rather than masked: a value the client never receives cannot be
     written back, so a GET-then-PUT round-trip is a no-op for the stored key.
+    ``api_key_set`` says whether a key is stored (#17858).
     """
-    return {k: v for k, v in provider_dict.items() if k not in _SECRET_REF_FIELDS}
+    return {**_without_secrets(provider_dict), _KEY_SET_FIELD: has_stored_key(provider_dict)}
+
+
+def _without_secrets(provider_dict: dict[str, Any]) -> dict[str, Any]:
+    """The entry without its secret fields and without the computed ``api_key_set``."""
+    return {k: v for k, v in provider_dict.items() if k not in (*_SECRET_REF_FIELDS, _KEY_SET_FIELD)}
 
 
 async def merge_provider_secret(
@@ -278,7 +286,7 @@ async def merge_provider_secret(
     the earlier backend copy's id is kept so a later delete can remove that copy. Raises
     :class:`MaskedKeySubmitted` for a display mask. *db* is the request's session (see :func:`store_provider_api_key`).
     """
-    merged = public_provider_view(incoming)
+    merged = _without_secrets(incoming)
     prior = {k: v for k, v in (stored or {}).items() if k in _SECRET_REF_FIELDS}
     new_key = incoming.get(_SENSITIVE_FIELD) or ""
     if not new_key:

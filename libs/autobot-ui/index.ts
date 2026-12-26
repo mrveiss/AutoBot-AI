@@ -213,6 +213,8 @@ export { redactUrlForLogging, redactErrorForLogging } from './src/utils/redactUr
 // Managed polling with scoped disposal and a consecutive-error stop (#19482).
 export { usePollingJob } from './src/composables/usePollingJob'
 export type { UsePollingJobOptions, UsePollingJobReturn } from './src/composables/usePollingJob'
+// Latest-request ownership: only the newest request of a kind writes shared state (#21159, #14778).
+export { useLatestRequest } from './src/composables/useLatestRequest'
 // The one "updates have stopped" notice for a poller paused on errors (#19482).
 export { default as PollingPausedAlert } from './src/components/PollingPausedAlert.vue'
 
