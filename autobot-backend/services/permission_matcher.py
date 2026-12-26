@@ -10,11 +10,10 @@ Supports Allow/Ask/Deny rules with wildcard patterns.
 
 Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based)
 
-DENY and ASK rules are tried against the whole line and each command in it, with
-spacing collapsed. An ALLOW rule only covers a line holding a single command. This
-is pattern matching, not a shell: a wrapper (``sudo``, ``bash -c``), another
-spelling (``rm -fr``), quoting inside a word or a command substitution gets past a
-pattern. With no readable base ruleset every line is ASK (#17852).
+DENY and ASK rules are tried against the line and against each command it runs, as
+parsed (``security.command_forms``, ``security.rule_patterns``). A line that cannot
+be read is ASK. An ALLOW rule only covers a line holding a single command. With no
+readable base ruleset every line is ASK (#17852, #23920).
 
 ``AUTOBOT_PERMISSION_RULES_FILE`` adds rules to the base ruleset; it never replaces
 it, so it cannot take a base deny or ask away.
@@ -48,8 +47,10 @@ from typing import Dict, List, Tuple
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
+from security.command_forms import ParsedLine, parse_line
 from security.command_segments import command_segments
 from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
+from security.rule_patterns import pattern_names_a_command, removes_paths, unreadable_target
 
 logger = get_logger(__name__)
 
@@ -98,14 +99,35 @@ class PermissionRule:
         return fnmatch.fnmatch(command, self.pattern)
 
 
-def _forms(command: str) -> List[str]:
-    """The line and each command in it, as written and with spacing collapsed (#17852)."""
-    texts = [command, *command_segments(command)]
-    return list(dict.fromkeys([*texts, *(" ".join(text.split()) for text in texts)]))
+@dataclass
+class _Line:
+    """A command line as the deny and ask rules see it (#17852, #23920)."""
+
+    forms: List[str]
+    parsed: ParsedLine
+
+    @classmethod
+    def read(cls, tool: str, command: str) -> "_Line":
+        texts = [command, *command_segments(command)]
+        forms = list(dict.fromkeys([*texts, *(" ".join(text.split()) for text in texts)]))
+        parsed = parse_line(command) if tool.lower() == "bash" else ParsedLine()
+        if unreadable_target(parsed):
+            parsed.readable = False
+        return cls(forms, parsed)
+
+    def named_by(self, rule: PermissionRule, tool: str) -> bool:
+        if rule.tool.lower() != tool.lower():
+            return False
+        # An ``rm`` rule is about targets, which only the parsed command shows: its text alone
+        # would refuse ``rm -rf /tmp/build`` under the root rule.
+        as_text = not (removes_paths(rule.pattern) and self.parsed.readable)
+        if as_text and any(rule.matches(tool, form) for form in self.forms):
+            return True
+        return pattern_names_a_command(rule.pattern, self.parsed)
 
 
-def _first_match(rules: List[PermissionRule], tool: str, forms: List[str]) -> PermissionRule | None:
-    return next((rule for rule in rules if any(rule.matches(tool, form) for form in forms)), None)
+def _first_match(rules: List[PermissionRule], tool: str, line: _Line) -> PermissionRule | None:
+    return next((rule for rule in rules if line.named_by(rule, tool)), None)
 
 
 class PermissionMatcher:
@@ -212,16 +234,16 @@ class PermissionMatcher:
             if result == MatchResult.ALLOW:
                 logger.info(f"Auto-approved by rule: {rule.description}")
         """
-        forms = _forms(command)
+        line = _Line.read(tool, command)
 
         # Unknown base rules: no mode or allow rule may approve anything (#17852)
         if self.unavailable_reason is None:
-            mode_result = self._check_mode_override(tool, forms)
+            mode_result = self._check_mode_override(tool, line)
             if mode_result is not None:
                 return mode_result, None
 
         # Precedence: DENY > ASK > ALLOW > DEFAULT
-        if rule := _first_match(self.deny_rules, tool, forms):
+        if rule := _first_match(self.deny_rules, tool, line):
             logger.debug(f"DENY rule matched: {rule.pattern}")
             return MatchResult.DENY, rule
 
@@ -229,12 +251,17 @@ class PermissionMatcher:
             description = f"Permission rules unavailable: {self.unavailable_reason}"
             return MatchResult.ASK, PermissionRule(tool, "*", PermissionAction.ASK, description)
 
-        if rule := _first_match(self.ask_rules, tool, forms):
+        if not line.parsed.readable:
+            description = "The command cannot be read, so a person has to look at it"
+            return MatchResult.ASK, PermissionRule(tool, "*", PermissionAction.ASK, description)
+
+        if rule := _first_match(self.ask_rules, tool, line):
             logger.debug(f"ASK rule matched: {rule.pattern}")
             return MatchResult.ASK, rule
 
         # An allow rule names one command; it must not carry a second one through.
-        if len(command_segments(command)) <= 1 and (rule := _first_match(self.allow_rules, tool, [command])):
+        single = len(command_segments(command)) <= 1
+        if single and (rule := next((r for r in self.allow_rules if r.matches(tool, command)), None)):
             logger.debug(f"ALLOW rule matched: {rule.pattern}")
             return MatchResult.ALLOW, rule
 
@@ -242,13 +269,13 @@ class PermissionMatcher:
         logger.debug(f"No rule matched for {tool}: {command[:50]}...")
         return MatchResult.DEFAULT, None
 
-    def _check_mode_override(self, tool: str, forms: List[str]) -> MatchResult | None:
+    def _check_mode_override(self, tool: str, line: _Line) -> MatchResult | None:
         """
         Check if permission mode overrides normal rule matching.
 
         Args:
             tool: Tool name
-            forms: The command in every form a deny rule is tried against
+            line: The command as the deny rules see it
 
         Returns:
             MatchResult if mode override applies, None otherwise
@@ -272,7 +299,7 @@ class PermissionMatcher:
             # dontAsk: Auto-approve everything except DENY rules (ADMIN ONLY)
             if self.is_admin:
                 # Still check deny rules
-                if rule := _first_match(self.deny_rules, tool, forms):
+                if rule := _first_match(self.deny_rules, tool, line):
                     logger.debug(f"DONT_ASK mode: DENY rule still applies: {rule.pattern}")
                     return MatchResult.DENY
                 logger.debug("DONT_ASK mode: Auto-allowing (admin, no deny rule)")

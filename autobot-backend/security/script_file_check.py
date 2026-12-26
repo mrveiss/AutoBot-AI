@@ -224,7 +224,7 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def _raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
+def raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
     """``(value, per-character "was quoted or escaped")`` per shell word of the raw line, split as ``shlex`` does."""
     cur: List[tuple[str, bool]] = []
     quote, started, i = "", False, 0
@@ -261,7 +261,7 @@ def _quoted_redirect_words(command: str) -> FrozenSet[str]:
     ``">"out.txt`` it is a file name. Quoting is read from the raw words, not searched as a substring.
     """
     found = set()
-    for word, flags in _raw_words(command):
+    for word, flags in raw_words(command):
         match = _REDIRECT_RE.match(word)
         if match and any(flags[: match.end("op")]):
             found.add(word)

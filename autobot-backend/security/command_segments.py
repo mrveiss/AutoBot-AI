@@ -232,6 +232,74 @@ def unparsed_segment_reasons(segments: List[str]) -> List[str]:
     return ["Here-doc without a terminator line (#19462)"] if UNTERMINATED_HEREDOC in segments else []
 
 
+def without_comment(segment: str) -> str:
+    """``segment`` cut at its comment; a ``#`` inside quotes or a word is not one."""
+    i = 0
+    while i < len(segment):
+        skipped = _skip_literal(segment, i)
+        if skipped is None:
+            i += 1
+        elif segment[i] == "#":
+            return segment[:i]
+        else:
+            i = skipped
+    return segment
+
+
+#: What stands where a substitution was: a word whose value is not on the line.
+SUBSTITUTED = "$_"
+
+
+def split_substitutions(command: str) -> Optional[Tuple[str, List[str]]]:
+    """``command`` with each ``$(...)``, backtick and ``<(...)`` replaced by :data:`SUBSTITUTED`, and their texts.
+
+    None if one never closes. Single quotes keep their text as data; inside double quotes a
+    substitution still runs (#23920).
+    """
+    kept: List[str] = []
+    found: List[str] = []
+    in_double, i, done = False, 0, 0
+    while i < len(command):
+        ch = command[i]
+        opens = command.startswith("$(", i) and not command.startswith("$((", i)
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            i = _quoted_end(command, i, escapes=i > 0 and command[i - 1] == "$")
+            continue
+        if ch == '"':
+            in_double = not in_double
+        elif ch == "`" or opens or (not in_double and command.startswith(("<(", ">("), i)):
+            start = i + 1 if ch == "`" else i + 2
+            end = _closing(command, start, "`" if ch == "`" else ")")
+            if end < 0:
+                return None
+            found.append(command[start:end])
+            kept.append(command[done:i] + SUBSTITUTED)
+            i, done = end, end + 1
+        i += 1
+    return "".join(kept) + command[done:], found
+
+
+def _closing(command: str, i: int, closer: str) -> int:
+    """Index of the ``closer`` ending the substitution whose text starts at ``i``, or -1."""
+    depth = 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == closer and not depth:
+            return i
+        if closer == ")" and ch in "'\"":
+            i = _quoted_end(command, i)
+            continue
+        depth += {"(": 1, ")": -1}.get(ch, 0) if closer == ")" else 0
+        i += 1
+    return -1
+
+
 def single_command_pattern(command: str, subcommand_tools: AbstractSet[str]) -> str:
     """Pattern for one command: ``ls -la`` → ``ls *``, ``git status x`` → ``git status *``."""
     parts = command.split()

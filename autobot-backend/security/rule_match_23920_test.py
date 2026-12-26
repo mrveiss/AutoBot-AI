@@ -1,0 +1,148 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A denied command written another way gets the same verdict (#23920)."""
+
+from unittest.mock import patch
+
+import pytest
+
+from autobot_shared.paths import project_root
+from autobot_shared.ssot_config import PermissionMode, config
+from security.permission_ruleset import SOURCE_RULESET
+from services.permission_matcher import MatchResult, PermissionMatcher
+
+
+@pytest.fixture(scope="module")
+def base() -> PermissionMatcher:
+    return PermissionMatcher(rules_file=str(project_root() / SOURCE_RULESET), mode=PermissionMode.DEFAULT)
+
+
+def _verdict(matcher: PermissionMatcher, command: str) -> MatchResult:
+    return matcher.match("Bash", command)[0]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/sbin/reboot",
+        "sudo reboot",
+        "FOO=1 reboot",
+        "env A=1 nohup reboot",
+        "reboot now",
+        "reboot 2>&1",
+        "reboot>/dev/null",
+        "echo $(reboot)",
+        'echo "$(reboot)"',
+        "echo `reboot`",
+        "if true; then reboot; fi",
+        "for x in a; do reboot; done",
+        "case x in a) reboot;; esac",
+        "bash -c 'reboot'",
+        "eval reboot",
+        r"find . -exec reboot \;",
+        "r''eboot",
+        "mkfs.ext4 /dev/sdz1",
+        "rm -fr /",
+        "rm -r -f /",
+        "rm --recursive --force /",
+        "rm -rf '/'",
+        "rm / -Rf",
+        "sudo /bin/rm -rf /etc",
+        "rm -rf //usr/",
+        "rm -rf /tmp/../etc",
+        "rm -rf /tmp",
+        "rm -rf /tmp/*",
+        "rm -rf /tmp/x/../..",
+        "rm -rf /tmp/{a,../etc}",
+        "rm -rf build /etc",
+        'rm -rf "$HOME"',
+        "rm -rf ${HOME}/work",
+        "rm -rf ~/x",
+        "rm -rf ./.git",
+        "rm -rf ..",
+    ],
+)
+def test_another_spelling_is_still_denied(base: PermissionMatcher, command: str) -> None:
+    assert _verdict(base, command) == MatchResult.DENY
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push",
+        "git -C /srv/repo push",
+        "git --git-dir=.git -c a.b=1 push origin",
+        "curl",
+        "/usr/bin/curl",
+        "bash -c 'git push'",
+        "sed -e s/a/b/ -i f",
+    ],
+)
+def test_an_ask_rule_names_the_bare_and_the_prefixed_form(base: PermissionMatcher, command: str) -> None:
+    assert _verdict(base, command) == MatchResult.ASK
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo reboot",
+        "echo 'reboot now'",
+        "echo '$(reboot)'",
+        "ls # reboot",
+        "grep -r 'rm -rf /' docs",
+        "rm -rf /tmp/build",
+        "rm -fr /var/tmp/cache/x",
+        "rm -rf /tmp/build && ls",
+        "rm -rf ./dist",
+        "rm -rf dist node_modules",
+        "git status",
+        "X=$(grep reboot notes.txt)",
+        "echo $((1 + 2))",
+        "awk '{print $1}' f",
+        'echo "$(date)" done',
+    ],
+)
+def test_contrast_no_rule_names_it(base: PermissionMatcher, command: str) -> None:
+    assert _verdict(base, command) == MatchResult.DEFAULT
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 'open",
+        "echo $(ls",
+        "$CMD now",
+        "sudo --nobody-knows-this ls",
+        "rm -rf $TARGET",
+        "rm -rf $(pwd)/x",
+        "cat <<E\nbody",
+    ],
+)
+def test_a_command_that_cannot_be_read_asks(base: PermissionMatcher, command: str) -> None:
+    result, rule = base.match("Bash", command)
+
+    assert result in (MatchResult.ASK, MatchResult.DENY)
+    assert rule is not None
+
+
+def test_an_unreadable_line_keeps_a_deny(base: PermissionMatcher) -> None:
+    assert _verdict(base, "/sbin/reboot; rm -rf $TARGET") == MatchResult.DENY
+
+
+def test_the_session_workspaces_are_scratch_too(tmp_path, base: PermissionMatcher) -> None:
+    root = "/srv/autobot-workspaces"
+    with patch.object(config.path, "workspaces_dir", root):
+        assert _verdict(base, f"rm -rf {root}/company/session/dist") == MatchResult.DEFAULT
+        assert _verdict(base, f"rm -rf {root}") == MatchResult.DENY
+    assert _verdict(base, f"rm -rf {root}/company/session/dist") == MatchResult.DENY
+
+
+def test_a_link_out_of_the_temporary_folder_is_followed(tmp_path, base: PermissionMatcher) -> None:
+    link = tmp_path / "link"
+    link.symlink_to("/etc")
+    with patch("security.rule_patterns._TEMPORARY_ROOTS", (str(tmp_path),)):
+        assert _verdict(base, f"rm -rf {link}/ssl") == MatchResult.DENY
+        assert _verdict(base, f"rm -rf {link}/") == MatchResult.DENY
+        assert _verdict(base, f"rm -rf {link}") == MatchResult.DEFAULT

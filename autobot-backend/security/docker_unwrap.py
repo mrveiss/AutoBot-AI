@@ -259,6 +259,23 @@ def _scan(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[
     return find_binary(toks, names)
 
 
+def unwrapped_command(tokens: List[str]) -> Optional[List[str]]:
+    """The command behind the wrappers and assignments; None when a wrapper cannot be read (#23920).
+
+    A wrapper with only options (``sudo -i``) is itself the command.
+    """
+    toks = list(tokens)
+    for _ in range(_MAX_DEPTH):
+        toks = _skip_assignments(toks)
+        if not toks or os.path.basename(strip_docker_quoting(toks[0])) not in WRAPPERS:
+            return toks
+        rest, _from_split = _after_wrapper(toks)
+        if not rest:
+            return toks if all(t.startswith("-") for t in toks[1:]) else None
+        toks = rest
+    return None
+
+
 def docker_args(tokens: List[str]) -> Optional[List[str]]:
     """Normalised tokens starting at the docker binary, or None if not a docker command.
 
