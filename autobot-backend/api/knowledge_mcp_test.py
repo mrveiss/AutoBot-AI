@@ -61,9 +61,11 @@ async def test_a_route_answers_503_when_the_knowledge_base_cannot_be_initialised
 
 
 @pytest.mark.asyncio
-async def test_health_reports_unhealthy_when_the_knowledge_base_cannot_be_initialised():
-    with patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=None):
-        response = await knowledge_mcp.mcp_health()
+async def test_health_reports_unhealthy_without_starting_the_knowledge_base():
+    with patch.object(knowledge_mcp, "get_knowledge_base_async") as start:
+        with patch.object(knowledge_mcp, "peek_knowledge_base", return_value=None):
+            response = await knowledge_mcp.mcp_health()
+    start.assert_not_called()
     assert response == {"status": "unhealthy", "error": "Knowledge base not available"}
 
 

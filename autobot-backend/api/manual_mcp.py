@@ -26,6 +26,7 @@ from api.schemas_code import (
 )
 from api.schemas_workflows import ManPageLookupData, ManPageSearchData
 from auth_middleware import get_current_user
+from auth_rbac import check_dispatched_tool_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
@@ -43,7 +44,7 @@ MANIFEST = MCPBridgeManifest(
 )
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["manual_mcp", "mcp"])
+router = APIRouter(tags=["manual_mcp", "mcp"], dependencies=[Depends(check_dispatched_tool_permission)])
 
 # Cache TTL for man page results (seconds). Man pages are static; 24 h is safe.
 _MAN_PAGE_CACHE_TTL = 86_400

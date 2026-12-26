@@ -36,7 +36,7 @@ from typing import Callable, List
 
 from fastapi import Depends, Request
 
-from auth_middleware import check_admin_permission, resolve_human_user
+from auth_middleware import check_admin_permission, get_current_user, resolve_human_user
 from autobot_shared.auth.mcp_tool_permissions import required_permission
 from autobot_shared.auth.permission_gate import PermissionGate
 from autobot_shared.auth.permissions import (  # noqa: F401 — re-exported for callers
@@ -89,6 +89,26 @@ require_permission = _permission_gate.require_permission
 require_any_permission = _permission_gate.require_any_permission
 
 
+#: ``/mcp/<name>`` routes that list or describe and run no tool; each keeps its own sign-in rule.
+_MCP_NON_TOOL_ROUTES = frozenset({"health", "prompts", "resources", "schema", "tools"})
+
+
+def _routed_mcp_tool(request: Request, non_tools: frozenset[str]) -> str | None:
+    """The tool a ``/mcp/<tool>`` route runs, or None for any other route."""
+    parts = getattr(request.scope.get("route"), "path", "").rstrip("/").split("/")
+    if len(parts) < 2 or parts[-2] != "mcp" or parts[-1] in non_tools:
+        return None
+    return parts[-1]
+
+
+async def _enforce_mcp_tool(request: Request, tool: str, resolve_caller) -> None:
+    """403 for an undeclared tool; otherwise the caller *resolve_caller* finds must hold its permission."""
+    permission = required_permission(tool)
+    if permission is None:
+        raise_auth_error("AUTH_0003", f"MCP tool {tool} has no declared permission")
+    await _permission_gate.enforce(request, await resolve_caller(request), (permission,))
+
+
 async def check_mcp_tool_permission(request: Request) -> None:
     """Router dependency for a bridge's ``/mcp/<tool>`` routes: the caller holds the tool's permission (#19087).
 
@@ -96,14 +116,18 @@ async def check_mcp_tool_permission(request: Request) -> None:
     undeclared tool is refused, as the dispatcher refuses it (#14523). Routes outside ``/mcp/<tool>`` (and the
     ``/mcp/tools`` listing) pass; the router's own gate still applies to them.
     """
-    route_path = getattr(request.scope.get("route"), "path", "")
-    parts = route_path.rstrip("/").split("/")
-    if len(parts) < 2 or parts[-2] != "mcp" or parts[-1] == "tools":
-        return
-    permission = required_permission(parts[-1])
-    if permission is None:
-        raise_auth_error("AUTH_0003", f"MCP tool {parts[-1]} has no declared permission")
-    await _permission_gate.enforce(request, await _request_caller(request), (permission,))
+    if tool := _routed_mcp_tool(request, frozenset({"tools"})):
+        await _enforce_mcp_tool(request, tool, _request_caller)
+
+
+async def check_dispatched_tool_permission(request: Request) -> None:
+    """The same gate for a signed-in bridge the chat dispatcher calls over HTTP (#18122).
+
+    The caller is resolved as the routes themselves resolve it, so the dispatcher's user-bound run JWT counts;
+    the human-only resolver would 401 every chat tool call. The discovery and health routes are not tools.
+    """
+    if tool := _routed_mcp_tool(request, _MCP_NON_TOOL_ROUTES):
+        await _enforce_mcp_tool(request, tool, get_current_user)
 
 
 async def check_admin_mcp_tool_permission(request: Request, _admin: bool = Depends(check_admin_permission)) -> None:

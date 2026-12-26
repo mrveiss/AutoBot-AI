@@ -18,6 +18,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.knowledge_mcp_add import add_answer
 from api.knowledge_mcp_llm import _get_chat_ollama
 from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS
 from api.schemas_code import (
@@ -25,6 +26,7 @@ from api.schemas_code import (
     UnsubscribeResourceRequest,
 )
 from auth_middleware import get_current_user
+from auth_rbac import check_dispatched_tool_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
@@ -48,7 +50,7 @@ from knowledge.schemas.mcp import (
 )
 from knowledge.search_filters import caller_principal, filter_for_caller, filter_for_user_id, scoped_reader
 from knowledge.write_scope import add_document_as
-from knowledge_factory import get_knowledge_base_async
+from knowledge_factory import get_knowledge_base_async, peek_knowledge_base
 from services.kb_wipe_request import request_vector_flush
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import Metadata
@@ -63,7 +65,9 @@ MANIFEST = MCPBridgeManifest(
 )
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["knowledge_mcp", "mcp", "langchain"])
+router = APIRouter(  # #18122: each tool route needs the permission the tool declares
+    tags=["knowledge_mcp", "mcp", "langchain"], dependencies=[Depends(check_dispatched_tool_permission)]
+)
 
 _KB_UNAVAILABLE = "Knowledge base not available"
 
@@ -517,10 +521,10 @@ async def mcp_add_to_knowledge_base(
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
     kb = await _live_knowledge_base()
     try:
-        doc_id = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
+        result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
             kb, current_user, content=request.content, metadata=request.metadata, source=request.source
         )
-        return {"success": True, "document_id": doc_id, "message": "Document added successfully"}
+        return add_answer(result)
 
     except Exception as e:
         logger.error("Error adding to knowledge base: %s", e)
@@ -958,9 +962,9 @@ async def get_mcp_schema(
     error_code_prefix="KNOWLEDGE_MCP",
 )
 async def mcp_health():
-    """Check if MCP bridge is healthy"""
+    """Report the shared knowledge base without starting it: this route needs no sign-in (#18122)."""
     try:
-        kb = await get_knowledge_base_async()
+        kb = peek_knowledge_base()
         if kb is None:
             return {"status": "unhealthy", "error": _KB_UNAVAILABLE}
         return {
