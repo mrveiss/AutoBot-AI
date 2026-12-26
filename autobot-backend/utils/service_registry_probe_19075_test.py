@@ -5,6 +5,7 @@
 """Each service is checked in the protocol it speaks, at the address it is served on (#19075, #23691)."""
 
 import asyncio
+import json
 import logging
 import ssl
 from contextlib import asynccontextmanager
@@ -13,8 +14,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.service_registry_core import DeploymentMode
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.status_enums import HealthStatus
+from services import service_health_probe
 from utils import service_registry
 from utils.service_registry import ServiceConfig, ServiceRegistry
 
@@ -144,6 +147,19 @@ def test_an_opened_breaker_is_logged_once(caplog) -> None:
     assert lines.count("Health check failed for web: HTTP 503") == _THRESHOLD + 2
 
 
+def test_two_processes_store_one_failure_count() -> None:
+    """Each worker process has its own registry; the stored count goes on from the snapshot (#23691)."""
+    first, second, http = _registry(_web()), _registry(_web()), _Http(503)
+    stored: dict = {}
+    counts = []
+    for registry in (first, second, first):
+        record = json.loads(service_health_probe._record(_check(registry, "web", http=http), stored))
+        counts.append(record["failure_count"])
+        stored = record
+    assert counts == [1, 2, 3]
+    assert (first.health_status["web"].failure_count, second.health_status["web"].failure_count) == (2, 1)
+
+
 def _frontend(served_by: str, monkeypatch) -> ServiceRegistry:
     """The registry's own frontend entry, for an installation whose frontend is served by *served_by*."""
     served = ssot_config.model_copy(
@@ -172,6 +188,12 @@ def test_a_frontend_with_an_unknown_server_is_not_checked(monkeypatch) -> None:
     health = _check(_frontend("apache", monkeypatch), "frontend")
     assert (health.status, health.failure_count) == (HealthStatus.UNKNOWN, 0)
     assert "AUTOBOT_FRONTEND_SERVED_BY" in health.error
+
+
+def test_no_guessed_address_is_shown_for_a_frontend_with_an_unknown_server(monkeypatch) -> None:
+    registry = _frontend("apache", monkeypatch)
+    registry.deployment_mode, registry.domain = DeploymentMode.LOCAL, ""
+    assert registry.get_deployment_info()["services"]["frontend"]["url"] is None
 
 
 def test_a_service_named_only_in_a_config_file_can_be_checked(tmp_path) -> None:

@@ -267,6 +267,7 @@ class ServiceRegistry:
         """Scheme and port of the frontend from the served-URL resolver: its SSOT port is Vite's (#23691).
 
         Runs before the config file and the environment, so an address configured for the service still wins.
+        While what serves the frontend is unknown it has no address to check, configured or not.
         """
         service = self.services.get("frontend")
         if service is None:
@@ -458,7 +459,7 @@ class ServiceRegistry:
             "services_count": len(self.services),
             "services": {
                 name: {
-                    "url": self.get_service_url(name),
+                    "url": None if self.services[name].unknown_url else self.get_service_url(name),
                     "health": self.get_service_health(name).status.value,
                 }
                 for name in self.services

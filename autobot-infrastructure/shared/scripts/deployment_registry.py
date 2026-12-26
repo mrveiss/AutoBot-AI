@@ -137,7 +137,7 @@ class ServiceRegistry:
         return ServiceHealth(
             status=ServiceStatus.HEALTHY if ok else ServiceStatus.UNHEALTHY,
             last_check=time.time(),
-            response_time=time.time() - start,
+            response_time=time.time() - start if ok else None,
             error=None if ok else "no healthy answer",
         )
 
