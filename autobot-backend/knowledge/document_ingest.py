@@ -20,6 +20,7 @@ stored chunk instead of restarting.
 """
 
 import asyncio
+import json
 import time
 from typing import Any, Dict, List
 
@@ -93,9 +94,18 @@ async def _store_chunk(kb, text: str, metadata: Dict[str, Any], fact_id: str, in
     return await kb._add_document_internal(text, metadata, fact_id)
 
 
-def _outcome(status: OperationOutcome, doc_id: str, stored: int, total: int, first_id: str | None) -> Dict[str, Any]:
-    """Build the caller-facing result; ``status`` is the OperationOutcome value."""
+def _outcome(
+    status: OperationOutcome, doc_id: str, total: int, first_id: str | None, fact_ids: List[str], reused: list
+) -> Dict[str, Any]:
+    """Build the caller-facing result; ``status`` is the OperationOutcome value.
+
+    ``fact_ids`` names every stored chunk's fact: one found already stored keeps the id it had, not the one asked
+    for. ``duplicate_chunks`` is ``(chunk index, fact id)`` for those this call found so.
+    """
+    stored = len(fact_ids)
     return {
+        "fact_ids": fact_ids,
+        "duplicate_chunks": reused,
         "status": status.value,
         "fact_id": (first_id or doc_id) if stored else None,
         "document_id": doc_id,
@@ -116,13 +126,24 @@ async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str, b
         return {"status": "timeout", "message": "Document addition timed out"}
 
 
-async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[int, bool, str | None]:
-    """(chunks already stored, resuming?, chunk-0 fact id); drops orphans of a longer earlier version."""
+def _earlier_ids(record: Dict[str, str], stored: int) -> List[str] | None:
+    """The fact ids of the first *stored* chunks; None for a record from before they were kept."""
+    kept = json.loads(record.get("fact_ids") or "[]")
+    return kept[:stored] if len(kept) >= stored else None
+
+
+async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], int | None, str | None]:
+    """``(ids of the chunks to skip, chunk a prior attempt may have stopped on, chunk-0 fact id)``.
+
+    Drops the orphans of a longer earlier version. A record that did not keep the ids cannot name them, since a
+    chunk found already stored kept its own: then nothing is skipped and each chunk answers with its id again.
+    """
     record = await read_ingest_record(kb, doc_id)
     await _drop_orphans(kb, doc_id, total, record)
     if record.get("content_digest") != digest:
-        return 0, False, None
-    return int(record.get("chunks_stored", 0)), True, record.get("first_fact_id")
+        return [], None, None
+    stored = int(record.get("chunks_stored", 0))
+    return _earlier_ids(record, stored) or [], stored, record.get("first_fact_id")
 
 
 async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: str, budget: float) -> Dict[str, Any]:
@@ -132,17 +153,18 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
     if total == 1:
         return await _ingest_single(kb, content, metadata, doc_id, budget)
     digest = content_digest(content)
-    stored, resumed, first_id = await _plan(kb, doc_id, digest, total)
+    fact_ids, interrupted_at, first_id = await _plan(kb, doc_id, digest, total)
+    stored = len(fact_ids)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
-    status = OperationOutcome.SUCCESS
+    status, reused = OperationOutcome.SUCCESS, []
     for index in range(stored, total):
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise asyncio.TimeoutError
             chunk_meta = _chunk_metadata(metadata, doc_id, index, total, offsets[index])
-            interrupted = resumed and index == stored
+            interrupted = index == interrupted_at
             res = await asyncio.wait_for(
                 _store_chunk(kb, chunks[index], chunk_meta, chunk_fact_id(doc_id, index), interrupted),
                 timeout=remaining,
@@ -157,11 +179,15 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
             status = OperationOutcome.PARTIAL
             break
         first_id = first_id or res.get("fact_id")
+        fact_id = res.get("fact_id") or chunk_fact_id(doc_id, index)
+        fact_ids.append(fact_id)
+        if res.get("status") == "duplicate":
+            reused.append((index, fact_id))
         stored = index + 1
-        await _write_record(kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id))
-    await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id))
-    return _outcome(status, doc_id, stored, total, first_id)
+        await _write_record(kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id, fact_ids))
+    await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id, fact_ids))
+    return _outcome(status, doc_id, total, first_id, fact_ids, reused)
 
 
-def _extra(digest: str, first_id: str | None) -> Dict[str, Any]:
-    return {"content_digest": digest, "first_fact_id": first_id or ""}
+def _extra(digest: str, first_id: str | None, fact_ids: List[str]) -> Dict[str, Any]:
+    return {"content_digest": digest, "first_fact_id": first_id or "", "fact_ids": json.dumps(fact_ids)}

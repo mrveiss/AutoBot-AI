@@ -46,10 +46,11 @@ from transcriber.ai.context import (
     Transcript,
     analyse_parts,
     chosen_llm_provider,
+    main_language,
     split_into_parts,
     time_ranges,
 )
-from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt
+from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
 from transcriber.export.segments import build_segment_list, missing_transcript_detail
 
@@ -97,10 +98,14 @@ def _validate_analysis_request(request: TranscriptAnalyzeRequest) -> None:
 def _analysis_messages(transcript_content: str, request: TranscriptAnalyzeRequest) -> List[Dict[str, str]]:
     """System prompt, optional caller context, then the transcript -- each its own message.
 
+    The answer language is the asked one, else the meeting's main language, as ``transcriber/routes/ai.py`` (#23676).
+
     Security: context is passed as a separate system message boundary instead of
     being concatenated into the prompt.
     """
+    language = request.language or main_language(getattr(transcript_content, "segments", []))
     system_prompt = get_system_prompt(request.analysis_type.value, custom_question=request.custom_prompt)
+    system_prompt = f"{system_prompt}\n{language_instruction(language)}"
     messages = [{"role": CategoryDefaults.ROLE_SYSTEM, "content": system_prompt}]
     if request.context:
         messages.append({"role": CategoryDefaults.ROLE_SYSTEM, "content": f"Context: {request.context}"})

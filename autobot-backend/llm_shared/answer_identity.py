@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Dict
 
 from autobot_shared.endpoint_identity import endpoint_without_credentials
@@ -22,7 +23,7 @@ logger = get_logger(__name__)
 
 
 class AnswerIdentity:
-    """The model, the endpoint and the credential kind behind a provider's name."""
+    """The model, the endpoint and the credential's source behind a provider's name."""
 
     provider_name: str
     settings: Dict[str, Any]
@@ -50,14 +51,17 @@ class AnswerIdentity:
             return None
         return None if not model or endpoint is None else (model, endpoint)
 
-    async def uses_own_credential(self) -> bool:
-        """True when this call runs on one run's or one user's own credential.
+    async def credential_source(self) -> str | None:
+        """Whose credential this call runs on, so a reply is shared only among calls on the same one.
 
-        Such a reply is neither read from nor written to the shared cache: the credentials were given for one run
-        (the registry marks those providers ``scoped_credentials``), or the user has a provider sign-in of their own.
+        ``""`` is the configured API key, another value names the organisation's sign-in (never the credential or a
+        digest of it). None: neither read from nor written to the shared cache, because the credentials were given
+        for one run (``scoped_credentials``) or are the user's own sign-in.
         """
-        if self.settings.get("scoped_credentials"):
-            return True
-        from .provider_oauth_credentials import user_has_own_sign_in  # noqa: PLC0415  # lazy: DB stack
+        from services.vault_bound_key import SCOPED_CREDENTIALS_KEY  # noqa: PLC0415  # lazy: DB stack
 
-        return await user_has_own_sign_in(self.provider_name)
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
+            return None
+        from .provider_oauth_credentials import sign_in_source  # noqa: PLC0415  # lazy: DB stack
+
+        return await sign_in_source(self.provider_name, partial(provider_base_url, self))

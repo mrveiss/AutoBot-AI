@@ -38,6 +38,18 @@ async def ingest_in_kb(kb, content: str, metadata: dict) -> dict:
     return result
 
 
+def stored_fact_ids(result: dict) -> list[str]:
+    """The fact of every stored part of a document; one that was not split has one."""
+    return result.get("fact_ids") or ([result["fact_id"]] if result.get("fact_id") else [])
+
+
+def reused_parts(result: dict) -> list:
+    """``(chunk index, fact id)`` of the parts answered with a fact that was already there."""
+    if parts := result.get("duplicate_chunks"):
+        return list(parts)
+    return [(0, result["fact_id"])] if result.get("status") == "duplicate" else []
+
+
 def partial_note(result: dict) -> dict:
     """Response fields saying how much of a ``partial`` ingest was stored; empty for a complete one."""
     if result.get("status") != "partial":
