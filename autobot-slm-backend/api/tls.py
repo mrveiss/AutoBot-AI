@@ -922,4 +922,4 @@ async def _deploy_certificate_to_node(node, credential, db) -> dict:
         certs = None
     if not certs:
         return {"success": False, "message": "Failed to get certificate data"}
-    return await deploy_certificate(node.ansible_target, certs, get_playbook_executor().execute_playbook)  # #1814
+    return await deploy_certificate(node.node_id, certs, get_playbook_executor().execute_playbook)

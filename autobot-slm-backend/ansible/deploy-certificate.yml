@@ -7,7 +7,7 @@
 #
 # Run by services/certificate_deployment.py with cert_file and key_file, two files on the SLM manager.
 # _shared/files/node_cert.sh checks the pair, copies the old one aside and puts it back if nginx refuses
-# the new one. The run fails with "NOT DEPLOYED: <why>", which the TLS page shows.
+# the new one. The run fails with "NOT DEPLOYED: <why>", which the API returns.
 ---
 
 - name: Deploy TLS Certificate
@@ -19,12 +19,18 @@
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
 
   tasks:
-    - name: Read the fleet CA, when there is one
+    - name: Look for the fleet CA
+      ansible.builtin.stat:
+        path: /etc/autobot/ca/ca-cert.pem
+      register: _fleet_ca_file
+      delegate_to: "{{ slm_manager_inventory_host }}"
+
+    - name: Read it
       ansible.builtin.slurp:
         src: /etc/autobot/ca/ca-cert.pem
       register: _fleet_ca
       delegate_to: "{{ slm_manager_inventory_host }}"
-      failed_when: false  # a fleet without a CA: nodes do not check each other
+      when: _fleet_ca_file.stat.exists
 
     - name: Put the certificate in place
       block:
@@ -74,3 +80,4 @@
       vars:
         node_cert_names_rows: ["{{ inventory_hostname }}"]
         fleet_ca_rows: []
+      when: _fleet_ca_file.stat.exists

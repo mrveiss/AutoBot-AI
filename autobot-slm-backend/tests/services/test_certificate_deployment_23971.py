@@ -8,12 +8,12 @@ import asyncio
 import subprocess
 from pathlib import Path
 
-import pytest
 import yaml
 
 from services.certificate_deployment import deploy_certificate
 
-_ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
+_BACKEND = Path(__file__).resolve().parents[2]
+_ANSIBLE = _BACKEND / "ansible"
 _SCRIPT = _ANSIBLE / "_shared/files/node_cert.sh"
 #: The names TLSCredentialService.get_certificates returns.
 _STORED = {"ca_cert": "the ca", "server_cert": "the certificate", "server_key": "the key"}
@@ -26,7 +26,8 @@ def _contents(files: dict[str, str]) -> dict[str, str]:
 def _deploy(result: dict, certs: dict = _STORED) -> tuple[dict, dict]:
     seen: dict = {}
 
-    async def execute(playbook_name, limit, extra_vars):
+    async def execute(playbook_name, limit, extra_vars, timeout_s):
+        assert timeout_s > 0, "it runs inside a request"
         seen.update(playbook=playbook_name, limit=limit)
         seen.update(_contents(extra_vars))
         return result
@@ -43,6 +44,22 @@ def test_the_stored_certificate_and_key_go_to_the_playbook() -> None:
         "cert_file": "the certificate",
         "key_file": "the key",
     }
+
+
+def test_those_are_the_names_the_service_stores_them_under() -> None:
+    stored = (_BACKEND / "services/tls_credentials.py").read_text(encoding="utf-8")
+    assert all(f'"{name}": ' in stored for name in _STORED)
+
+
+def test_the_run_is_for_the_node_id() -> None:
+    """The inventory of a run lists the nodes by ID; another name matches no host."""
+    source = (_BACKEND / "api/tls.py").read_text(encoding="utf-8")
+    assert "deploy_certificate(node.node_id, certs, " in source
+
+
+def test_a_run_that_was_stopped_says_so() -> None:
+    answer, _ = _deploy({"success": False, "output": "", "timed_out": True})
+    assert "was stopped" in answer["message"]
 
 
 def test_the_answer_gives_the_reason_and_nothing_else_from_the_run() -> None:
@@ -130,18 +147,34 @@ def test_the_old_pair_comes_back_when_nginx_refuses_the_new_one(tmp_path) -> Non
     assert _in_use(node) == old
 
 
-@pytest.mark.parametrize("ca_is_on_the_node", [True, False])
-def test_one_that_the_other_nodes_would_refuse_is_not_deployed(tmp_path, ca_is_on_the_node) -> None:
+def test_one_that_the_other_nodes_would_refuse_is_not_deployed(tmp_path) -> None:
     authority = _pair(tmp_path / "ca")
     ca = (authority / "cert.pem").read_text(encoding="utf-8")
-    node = _node(tmp_path, authority)
-    if ca_is_on_the_node:
-        (node / "ca-cert.pem").write_text(ca, encoding="utf-8")
-    old = _in_use(node)
-    answer = _on_node(tmp_path, node, _pair(tmp_path / "new"), ca=ca)
-    assert answer.startswith("failed: it is not from the") and "An update gives this node one" in answer
-    assert _in_use(node) == old
+    node, empty = _node(tmp_path, authority), tmp_path / "empty"
+    old, new = _in_use(node), _pair(tmp_path / "new")
+    for folder in (node, empty):  # one with a certificate from the CA, and a node that has none yet
+        assert _on_node(tmp_path, folder, new, ca=ca).startswith("failed: it is not from the fleet CA")
+    assert _in_use(node) == old and not list(empty.iterdir())
     assert _on_node(tmp_path, node, _pair(tmp_path / "signed", signer=authority), ca=ca) == "deployed"
+
+
+def test_a_node_with_its_own_ca_gets_one_from_that_ca_only(tmp_path) -> None:
+    fleet, company = _pair(tmp_path / "fleet"), _pair(tmp_path / "company")
+    ca = (fleet / "cert.pem").read_text(encoding="utf-8")
+    node = _node(tmp_path, company)
+    (node / "ca-cert.pem").write_text((company / "cert.pem").read_text(encoding="utf-8"), encoding="utf-8")
+    refused = _on_node(tmp_path, node, _pair(tmp_path / "new", signer=fleet), ca=ca)
+    assert refused == "failed: it is not from the CA that this node trusts"
+    assert _on_node(tmp_path, node, _pair(tmp_path / "theirs", signer=company), ca=ca) == "deployed"
+
+
+def test_a_lone_old_key_is_kept_and_comes_back(tmp_path) -> None:
+    node, new = _node(tmp_path), _pair(tmp_path / "new")
+    (node / "server-cert.pem").unlink()
+    key = (node / "server-key.pem").read_text(encoding="utf-8")
+    assert "back in place" in _on_node(tmp_path, node, new, nginx=f"! test -e {node}/server-cert.pem")
+    assert (node / "server-key.pem").read_text(encoding="utf-8") == key
+    assert not (node / "server-cert.pem").exists()
 
 
 def test_a_key_that_does_not_fit_is_refused(tmp_path) -> None:

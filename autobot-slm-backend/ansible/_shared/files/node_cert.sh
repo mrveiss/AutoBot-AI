@@ -156,18 +156,21 @@ install_new() {
     echo "replaced; the old certificate is kept as ${backup##*/}"
 }
 
-# Where nodes check each other, the others would refuse this one with a certificate from elsewhere.
+# Where there is a fleet CA the nodes check each other, or will after their next update.
 verified_by_others() {  # $1 new certificate
-    local ca="${NODE_CERT_DIR}/ca-cert.pem" advice=""
-    if [[ -n "$NODE_CERT_CA" ]] && ! trusts_another_ca; then advice=" An update gives this node one that is."; fi
-    if [[ -f "$ca" ]]; then
-        verifies_with "$ca" "$1" || die "it is not from the CA that the nodes check certificates against.${advice}"
-    elif [[ -n "$NODE_CERT_CA" && -f "$CERT" ]] && from_ca "$CERT"; then
-        from_ca "$1" || die "it is not from the fleet CA, and the one in use is.${advice}"
-    else
-        return 0
+    local ca="${NODE_CERT_DIR}/ca-cert.pem" advice="" address
+    address="$(san_entry "$NODE_CERT_ADDRESS")"
+    if [[ -n "$NODE_CERT_CA" ]] && ! trusts_another_ca; then
+        if [[ ! -f "$CERT" ]] || from_ca "$CERT" || is_own_self_signed "$CERT"; then
+            advice=" An update gives this node one that is."
+        fi
+        from_ca "$1" || die "it is not from the fleet CA, so other nodes would refuse this one.${advice}"
+    elif [[ -f "$ca" ]]; then
+        verifies_with "$ca" "$1" || die "it is not from the CA that this node trusts"
+    elif [[ ! -f "$CERT" || -n "$(NODE_CERT_SAN="$address" missing_name "$CERT")" ]]; then
+        return 0  # nobody checks, and the one in use does not name the address either
     fi
-    [[ -z "$(NODE_CERT_SAN="$(san_entry "$NODE_CERT_ADDRESS")" missing_name "$1")" ]] ||
+    [[ -z "$(NODE_CERT_SAN="$address" missing_name "$1")" ]] ||
         die "it is not valid for the address other nodes use for this one"
 }
 
@@ -176,14 +179,30 @@ put_pair() {  # $1 certificate  $2 key
     mv -f "$1" "$CERT"
 }
 
+# Gives a new file the owner and mode of the one in use and keeps a copy of that; sets $backup, or empties it.
+ready_to_replace() {  # $1 in use  $2 new
+    backup=""
+    [[ -f "$1" ]] || return 0
+    chown --reference="$1" "$2"
+    chmod --reference="$1" "$2"
+    keep_a_copy "$1"
+}
+
+put_back() {  # $1 in use  $2 copy, or nothing when there was no file
+    if [[ -z "$2" ]]; then rm -f "$1"; return; fi
+    cp -p "$2" "$new/old"
+    mv -f "$new/old" "$1"
+}
+
 deploy() {
-    local cert="${NODE_CERT_NEW_DIR}/cert.pem" key="${NODE_CERT_NEW_DIR}/key.pem" old_cert="" old_key=""
+    local cert="${NODE_CERT_NEW_DIR}/cert.pem" key="${NODE_CERT_NEW_DIR}/key.pem" public old_cert old_key
     mkdir -p "$NODE_CERT_DIR"
     CERT="$(readlink -f "${NODE_CERT_DIR}/server-cert.pem")"
     KEY="$(readlink -f "${NODE_CERT_DIR}/server-key.pem")"
-    [[ "$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]] ||
+    public="$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" || die "the certificate cannot be read"
+    [[ "$public" == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]] ||
         die "the certificate and the key do not belong together"
-    openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || die "it has expired"
+    openssl x509 -in "$cert" -noout -checkend 0 >/dev/null || die "it has expired"
     verified_by_others "$cert"
     if systemctl is-active --quiet nginx 2>/dev/null; then
         nginx -t >&2 || die "nginx does not accept its configuration as it is now"
@@ -192,19 +211,14 @@ deploy() {
     trap 'rm -rf "$new"' EXIT  # its own temporary folder
     install -m 644 "$cert" "$new/cert"
     install -m 600 "$key" "$new/key"
-    if [[ -f "$CERT" && -f "$KEY" ]]; then
-        chown --reference="$CERT" "$new/cert" && chmod --reference="$CERT" "$new/cert"
-        chown --reference="$KEY" "$new/key" && chmod --reference="$KEY" "$new/key"
-        keep_a_copy "$KEY"; old_key="$backup"
-        keep_a_copy "$CERT"; old_cert="$backup"
-    fi
-    put_pair "$new/cert" "$new/key"
+    ready_to_replace "$KEY" "$new/key"; old_key="$backup"
+    ready_to_replace "$CERT" "$new/cert"; old_cert="$backup"
+    mv -f "$new/key" "$KEY"
+    mv -f "$new/cert" "$CERT"
     if ! reload_nginx; then
-        [[ -n "$old_cert" ]] || die "nginx did not take the new certificate, and there was no old one"
-        cp -p "$old_cert" "$new/cert"
-        cp -p "$old_key" "$new/key"
-        put_pair "$new/cert" "$new/key"
-        reload_nginx || die "nginx did not take the new certificate, nor the old one that is back in place"
+        put_back "$KEY" "$old_key"
+        put_back "$CERT" "$old_cert"
+        reload_nginx || die "nginx did not take the new certificate, nor what was there before"
         die "nginx did not take the new certificate; the old one is back in place"
     fi
     echo "deployed"
