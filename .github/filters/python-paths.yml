@@ -86,6 +86,8 @@ python:
   - 'autobot-backend/**/*.sh'
   - 'autobot-slm-backend/**/*.sh'
   - 'docker/**/*.sh'
+  # #17551: redis_open_without_password_17551_test.py reads every configuration file under docker/.
+  - 'docker/**/*.conf'
   - 'autobot-npu-worker/**/*.sh'
   - 'autobot-tts-worker/**/*.sh'
   - 'autobot_shared/**/*.sh'
