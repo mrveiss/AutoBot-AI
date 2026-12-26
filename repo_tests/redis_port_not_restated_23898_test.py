@@ -37,8 +37,8 @@ _PORT = re.compile(rf"(?<!\d){PortConfig.model_fields['redis'].default}(?!\d)")
 _ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 
 
-#: What ufw-defaults.sh opened before it read the settings.
-_OPEN_BY_DEFAULT = [22, 8443, 8001, 6379, 5432, 443, 80, 8080, 8081, 9001, 5900, 6080, 9090, 3001, 9100, 8000]
+#: What ufw-defaults.sh opened to everyone before it read the settings, without Grafana (#23899).
+_OPEN_BY_DEFAULT = [22, 8443, 8001, 6379, 5432, 443, 80, 8080, 8081, 9001, 5900, 6080, 9090, 9100, 8000]
 
 
 def _text(rel: str) -> str:
@@ -71,6 +71,24 @@ def test_the_firewall_opens_the_same_ports_when_nothing_is_configured() -> None:
     script = _text(f"{_INFRA}/shared/config/ufw-defaults.sh")
     opened = re.findall(r'^\s+ufw allow "?(?:\$\{(\w+)\}|(\d+))/tcp"? comment', script, re.MULTILINE)
     assert [int(number or defaults[name]) for name, number in opened] == _OPEN_BY_DEFAULT
+
+
+def test_the_firewall_opens_the_configured_grafana_port_to_the_slm_only() -> None:
+    """3001 is the logging stack's own Grafana, on loopback; the rule is for the monitoring one (#23899)."""
+    library = _text(f"{_INFRA}/shared/scripts/lib/ssot-config.sh")
+    assert f': "${{AUTOBOT_GRAFANA_PORT:={PortConfig.model_fields["grafana"].default}}}"' in library
+    exported = library.split("\nexport AUTOBOT_BACKEND_HOST", 1)[1].split("\n\n", 1)[0]
+    assert "AUTOBOT_GRAFANA_PORT" in exported.split()
+    script = _text(f"{_INFRA}/shared/config/ufw-defaults.sh")
+    (rule,) = [line.strip() for line in script.splitlines() if "ufw allow" in line and "comment 'Grafana'" in line]
+    assert rule.startswith('ufw allow from "${AUTOBOT_SLM_HOST}" to any port "${AUTOBOT_GRAFANA_PORT}" proto tcp')
+
+
+def test_the_logging_check_prints_no_password() -> None:
+    lines = _text(f"{_INFRA}/shared/scripts/logging/quick-deploy-verification.sh").splitlines()
+    (address,) = [line for line in lines if "Grafana Logs:" in line]
+    assert "password GRAFANA_ADMIN_PASSWORD from" in address
+    assert not re.search(r"\(\w+/\w+\)", address)
 
 
 def test_the_shell_library_gives_the_backends_https_port_its_one_default() -> None:
