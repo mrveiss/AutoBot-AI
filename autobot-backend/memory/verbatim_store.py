@@ -276,9 +276,11 @@ class VerbatimStore:
             terms = list(_extract_terms(text))[:_SYM_MAX_TERMS_PER_CHUNK]
             if not terms:
                 return
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = await get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                return
             pipe = redis.pipeline()
             for term in terms:
                 pipe.sadd(_SYM_TERM_KEY.format(term=term), chunk_id)
@@ -290,14 +292,30 @@ class VerbatimStore:
     async def _deindex_symbolic(self, chunk_ids: List[str]) -> None:
         """Remove chunk_ids from the inverted index (called on delete).
 
-        Raises on failure (#23894): the terms are words from the turns, so a delete
-        that could not remove them has not finished.
+        With the index on, raises when it could not clean up (#23894): the terms are
+        words from the turns, so that delete has not finished. With it off, an index
+        written while it was on is cleaned if Redis answers; the delete goes on if not.
         """
         if not chunk_ids:
             return
-        from autobot_shared.redis_client import get_redis_client
+        try:
+            await self._remove_index_terms(chunk_ids)
+        except Exception as exc:
+            if _SYMBOLIC_INDEX_ENABLED:
+                raise
+            logger.warning(
+                "Symbolic index is off and could not be checked for %d deleted chunk(s) (%s)",
+                len(chunk_ids),
+                type(exc).__name__,
+            )
 
-        redis = await get_redis_client(database="knowledge")
+    async def _remove_index_terms(self, chunk_ids: List[str]) -> None:
+        """Drop each chunk from its term sets, and drop its reverse set."""
+        from autobot_shared.redis_client import get_async_redis_client
+
+        redis = await get_async_redis_client(database="knowledge")
+        if redis is None:
+            raise RuntimeError("Redis unavailable; the symbolic index was not cleaned")
         for chunk_id in chunk_ids:
             chunk_key = _SYM_CHUNK_KEY.format(chunk_id=chunk_id)
             raw_terms = await redis.smembers(chunk_key)
@@ -334,9 +352,11 @@ class VerbatimStore:
         if not terms:
             return None
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = await get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                return None
             raw = await redis.sunion([_SYM_TERM_KEY.format(term=t) for t in terms])
         except Exception:
             logger.debug("VerbatimStore.search_symbolic union failed (non-fatal)", exc_info=True)
@@ -353,7 +373,8 @@ class VerbatimStore:
                 _SYM_MAX_CANDIDATES,
             )
             return None
-        return await self._rank_symbolic_candidates(candidate_ids, terms, user_id, session_filter, limit)
+        ranked = await self._rank_symbolic_candidates(candidate_ids, terms, user_id, session_filter, limit)
+        return ranked or None  # every candidate gone or out of scope: no match, so semantic search runs
 
     async def _rank_symbolic_candidates(
         self,
@@ -479,11 +500,17 @@ class VerbatimStore:
         chunks.sort(key=lambda c: c["score"], reverse=True)
         return chunks
 
-    async def delete_chunk(self, chunk_id: str) -> None:
-        """Delete one chunk and its index terms (#23894)."""
+    async def delete_chunk(self, chunk_id: str, *, index_first: bool = False) -> None:
+        """Delete one chunk and its index terms (#23894).
+
+        ``index_first`` is for a caller that can be retried: a failed clean-up then
+        leaves the chunk in place, so the retry still finds it.
+        """
         collection = await self._get_collection()
+        if index_first:
+            await self._deindex_symbolic([chunk_id])
         await collection.delete(ids=[chunk_id])
-        if _SYMBOLIC_INDEX_ENABLED:
+        if not index_first:
             await self._deindex_symbolic([chunk_id])
 
     async def delete_session(self, session_id: str) -> int:
@@ -508,8 +535,7 @@ class VerbatimStore:
 
         if count > 0:
             # Index first: once the chunks are gone a retry could not find their ids.
-            if _SYMBOLIC_INDEX_ENABLED:
-                await self._deindex_symbolic(existing_ids)
+            await self._deindex_symbolic(existing_ids)
             await collection.delete(where=where)
             logger.info(
                 "VerbatimStore.delete_session: removed %d chunks for session %s",
