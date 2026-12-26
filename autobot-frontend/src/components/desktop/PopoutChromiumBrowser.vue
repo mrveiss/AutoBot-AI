@@ -41,7 +41,7 @@
           <button
             @click="showTemplatePanel = !showTemplatePanel"
             class="browser-btn"
-            :class="{ 'text-color-primary': showTemplatePanel }"
+            :class="{ 'text-autobot-primary': showTemplatePanel }"
             :title="$t('desktop.popoutBrowser.templates')"
             :aria-label="$t('desktop.popoutBrowser.templates')"
           >
@@ -101,7 +101,7 @@
         @click="toggleRegionMarking"
         :disabled="isSnapshotLoading || !sessionId || sessionId === 'manual-browser'"
         class="nav-btn"
-        :class="{ 'text-color-primary': markRegionsMode }"
+        :class="{ 'text-autobot-primary': markRegionsMode }"
         :title="markRegionsMode ? $t('desktop.popoutBrowser.exitRegionMode') : $t('desktop.popoutBrowser.markRegions')"
         :aria-label="markRegionsMode ? $t('desktop.popoutBrowser.exitRegionMode') : $t('desktop.popoutBrowser.markRegions')"
       >
@@ -113,7 +113,7 @@
         @click="showAiGoalInput = !showAiGoalInput"
         :disabled="isAiProposing"
         class="nav-btn"
-        :class="{ 'text-color-primary': showAiGoalInput }"
+        :class="{ 'text-autobot-primary': showAiGoalInput }"
         title="AI Propose regions"
         aria-label="AI Propose regions"
       >

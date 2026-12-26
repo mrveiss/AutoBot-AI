@@ -457,32 +457,32 @@ class HardwarePerformanceMonitor:
             {
                 "name": "Backend API",
                 "host": ssot_config.vm.main,
-                "port": 8001,
+                "port": ssot_config.port.backend,
                 "path": PATH_API_HEALTH,
             },
             {
                 "name": "Frontend",
                 "host": ssot_config.vm.frontend,
-                "port": 5173,
+                "port": ssot_config.port.frontend,
                 "path": "/",
             },
-            {"name": "Redis", "host": ssot_config.vm.redis, "port": 6379, "path": None},
+            {"name": "Redis", "host": ssot_config.vm.redis, "port": ssot_config.port.redis, "path": None},
             {
                 "name": "AI Stack",
                 "host": ssot_config.vm.aistack,
-                "port": 8080,
+                "port": ssot_config.port.aistack,
                 "path": "/health",
             },
             {
                 "name": "NPU Worker",
                 "host": ssot_config.vm.npu,
-                "port": 8081,
+                "port": ssot_config.port.npu,
                 "path": "/health",
             },
             {
                 "name": "Browser Service",
                 "host": ssot_config.vm.browser,
-                "port": 3000,
+                "port": ssot_config.port.browser,
                 "path": "/health",
             },
         ]

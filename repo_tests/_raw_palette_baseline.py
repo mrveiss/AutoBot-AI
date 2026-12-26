@@ -162,7 +162,8 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-red-200": 2,
     "text-red-300": 3,
     "text-red-400": 13,  # #22179 chat stream restyled onto tokens (16 -> 15)
-    "text-red-500": 5,  # #18243: 7 -> 6; #18819: 9 -> 8, hand-rolled notices moved to the kit BaseAlert
+    # #23714: 5 -> 4, the scrape template delete button onto the error token
+    "text-red-500": 4,  # #18243: 7 -> 6; #18819: 9 -> 8, hand-rolled notices moved to the kit BaseAlert
     "text-red-600": 15,  # #18243: 19 -> 18, composer rewrite; #22179 chat stream restyled onto tokens (21 -> 19)
     "text-red-700": 5,  # #16253 SystemStatusNotification severities onto theme tokens (6 -> 5)
     "text-red-800": 3,  # #18243: 5 -> 4, composer rewrite

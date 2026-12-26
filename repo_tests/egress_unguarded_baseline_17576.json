@@ -36,7 +36,6 @@
   "autobot-backend/security/enterprise/domain_reputation.py": 1,
   "autobot-backend/security/enterprise/sso_integration.py": 2,
   "autobot-backend/services/notification_service.py": 2,
-  "autobot-backend/services/npu_client.py": 1,
   "autobot-backend/services/npu_pipeline/dispatcher.py": 2,
   "autobot-backend/services/npu_pipeline/npu_client.py": 2,
   "autobot-backend/services/telegram_bot_service.py": 8,

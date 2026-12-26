@@ -471,11 +471,12 @@ class AttachmentService:
             await session.rollback()
 
     async def drain_removals(self, session: AsyncSession) -> dict[str, int]:
-        """Drain this node's outbox; returns {removed, stuck, other_root}."""
+        """Drain this node's outbox; returns {removed, held_back, stuck, other_root}."""
         root = _resolve_storage_root()
         root_id = outbox.storage_root_id(root)
         removed = await outbox.drain_removals(session, root, root_id)
-        return {"removed": removed, **await outbox.outbox_counts(session, root_id)}
+        held_back = await outbox.held_back_count(session, root, root_id)
+        return {"removed": removed, "held_back": held_back, **await outbox.outbox_counts(session, root_id)}
 
     async def sweep_staging(self, session: AsyncSession) -> dict[str, int]:
         """Publish committed-but-unpublished uploads; quarantine (never delete) stale uncommitted ones."""

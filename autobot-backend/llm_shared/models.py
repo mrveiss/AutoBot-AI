@@ -45,10 +45,6 @@ class LLMSettings(LegacySamplingSettings):
     )
 
     # Ollama settings
-    ollama_host: str = Field(
-        default=NetworkConstants.MAIN_MACHINE_IP,
-        validation_alias="OLLAMA_HOST",
-    )
     ollama_port: int = Field(
         default=NetworkConstants.OLLAMA_PORT,
         validation_alias="OLLAMA_PORT",

@@ -35,7 +35,7 @@
         <!-- Card Header -->
         <div class="card-header">
           <div class="card-icon">
-            <i :class="source.source_type === 'github' ? 'github' : 'folder'"></i>
+            <Icon :name="source.source_type === 'github' ? 'code-branch' : 'folder'" />
           </div>
           <div class="card-badges">
             <span class="status-badge" :class="`status-badge--${source.status}`">
@@ -79,7 +79,7 @@
             :title="source.status === 'syncing' ? $t('analytics.sources.syncing') : $t('analytics.sources.syncNow')"
             @click="syncSource(source)"
           >
-            <i :class="syncingId === source.id ? 'fas fa-spinner fa-spin' : 'sync-alt'"></i>
+            <Icon :name="syncingId === source.id ? 'spinner' : 'sync-alt'" :spin="syncingId === source.id" />
           </button>
           <button
             class="btn-card-action btn-card-action--delete"
@@ -87,7 +87,7 @@
             :title="$t('analytics.sources.deleteTitle')"
             @click="deleteSource(source)"
           >
-            <i :class="deletingId === source.id ? 'fas fa-spinner fa-spin' : 'trash-alt'"></i>
+            <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
           </button>
         </div>
 
@@ -424,7 +424,7 @@ onMounted(() => {
   gap: var(--spacing-3);
 }
 
-.landing-title i {
+.landing-title .icon {
   color: var(--color-info);
 }
 
@@ -445,8 +445,10 @@ onMounted(() => {
   font-size: var(--text-sm);
 }
 
-.landing-loading i {
-  font-size: var(--text-2xl);
+.landing-loading .icon,
+.project-card--add .icon {
+  width: var(--text-2xl);
+  height: var(--text-2xl);
 }
 
 /* Projects Grid */
@@ -498,10 +500,6 @@ onMounted(() => {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   gap: var(--spacing-2);
-}
-
-.project-card--add i {
-  font-size: var(--text-2xl);
 }
 
 .project-card--add:hover {
@@ -657,9 +655,9 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.timestamp-row > i {
+.timestamp-row > .icon {
   width: 1rem;
-  text-align: center;
+  height: 1rem;
   color: var(--text-muted);
   flex-shrink: 0;
 }

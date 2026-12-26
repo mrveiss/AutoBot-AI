@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 import ProjectsView from '@/views/transcriber/ProjectsView.vue'
 
 // --- API mock ---------------------------------------------------------------
@@ -28,7 +30,8 @@ function project(id: number, name: string, description = '') {
 }
 
 function mountView() {
-  return mount(ProjectsView, { global: { plugins: [createPinia()] } })
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+  return mount(ProjectsView, { global: { plugins: [createPinia(), i18n] } })
 }
 
 describe('ProjectsView.vue', () => {
@@ -76,7 +79,7 @@ describe('ProjectsView.vue', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.find('.projects-header .btn-primary').trigger('click') // open form
+    await wrapper.find('.projects-new').trigger('click') // open form
     await wrapper.find('.project-form-field input').setValue('New one')
     await wrapper.find('.project-form').trigger('submit')
     await flushPromises()
@@ -92,7 +95,7 @@ describe('ProjectsView.vue', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await wrapper.find('.projects-header .btn-primary').trigger('click')
+    await wrapper.find('.projects-new').trigger('click')
     await wrapper.find('.project-form').trigger('submit')
     await flushPromises()
 

@@ -301,3 +301,14 @@ def test_an_already_loaded_psutil_stays_after_the_load(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "psutil", existing)
     load_business_intelligence_dashboard(stub_psutil=True)
     assert sys.modules["psutil"] is existing
+
+
+def test_a_load_that_fails_leaves_no_stub_behind(monkeypatch) -> None:
+    """Stubs left by one broken import would fail every later-collected file and hide the one at fault."""
+    loader = load_business_intelligence_dashboard.__globals__
+    touched = loader["_TOUCHED_KEYS"]
+    monkeypatch.delattr(loader["_NC"], "REDIS_PORT")  # the dashboard reads it while its class is built
+    before = {key: sys.modules.get(key) for key in touched}
+    with pytest.raises(AttributeError, match="REDIS_PORT"):
+        load_business_intelligence_dashboard()
+    assert {key: sys.modules.get(key) for key in touched} == before

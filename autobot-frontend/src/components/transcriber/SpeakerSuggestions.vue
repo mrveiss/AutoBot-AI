@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { BaseButton } from '@autobot/ui'
 import { useTranscriberApi, type Segment, type Speaker, type SpeakerSuggestion } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -69,17 +70,18 @@ onMounted(load)
         </p>
         <ul class="list-none p-0">
           <li v-for="turn in item.turns" :key="turn.segment_id">
-            <button type="button" class="btn-link" @click="emit('seek', turn.start_time)">{{ turn.text }}</button>
+            <BaseButton variant="link" size="sm" class="suggestion-turn" @click="emit('seek', turn.start_time)">{{ turn.text }}</BaseButton>
           </li>
         </ul>
-        <button
-          type="button"
-          class="btn btn-sm suggestion-confirm"
+        <BaseButton
+          variant="outline"
+          size="sm"
+          class="suggestion-confirm"
           :aria-label="`${t('transcriber.suggestions.confirm')}: ${item.name}`"
           @click="confirm(item)"
         >
           {{ t('transcriber.suggestions.confirm') }}
-        </button>
+        </BaseButton>
       </li>
     </ul>
   </section>

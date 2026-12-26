@@ -138,9 +138,11 @@ attribute, and the primitive's stylesheet targets it (`[data-slot="card-body"] {
 | Primitive | Parts |
 |---|---|
 | `BaseCard` | `card`, `card-header`, `card-heading`, `card-title`, `card-subtitle`, `card-actions`, `card-body`, `card-footer` |
-| `BaseTable` | `table`, `table-controls`, `table-tools`, `table-sr`, `table-scroll`, `table-grid`, `table-caption`, `table-head-cell`, `table-check`, `table-checkbox`, `table-sort`, `table-arrow`, `table-row`, `table-cell`, `table-state`, `table-footer` |
+| `BaseTable` | `table`, `table-controls`, `table-tools`, `table-sr`, `table-scroll`, `table-grid`, `table-caption`, `table-head-cell`, `table-check`, `table-checkbox`, `table-sort`, `table-arrow`, `table-row`, `table-toggle`, `table-detail`, `table-cell`, `table-state`, `table-footer` |
 | `PageHeader` | `page-header`, `page-header-breadcrumb`, `page-header-row`, `page-header-start`, `page-header-text`, `page-header-eyebrow`, `page-header-title`, `page-header-title-text`, `page-header-subtitle`, `page-header-actions`, `page-header-toolbar` |
 | `BaseInput` | `input`, `input-label`, `input-asterisk`, `input-control`, `input-affix`, `input-field`, `input-clear`, `input-error`, `input-helper` |
+| `BaseTextarea` | `textarea` |
+| `BaseCheckbox` | `checkbox`, `checkbox-box`, `checkbox-input`, `checkbox-mark`, `checkbox-label` |
 | `EmptyState` | `empty`, `empty-icon`, `empty-title`, `empty-description`, `empty-actions` |
 | `BaseButton` | `button`, `button-label`, `button-spinner` |
 | `BaseBadge` | `badge`, `badge-remove` |

@@ -8,12 +8,25 @@ import type { Ref } from 'vue'
 /** The smallest step of the reported playback position, in seconds: fine enough to follow single words. */
 const TIME_STEP_S = 0.1
 
+/** A canvas cannot resolve `var(--…)`: it is given the token's value as the container has it now. */
+function themeColors(element: HTMLElement): { waveColor?: string; progressColor?: string } {
+  const style = getComputedStyle(element)
+  const wave = style.getPropertyValue('--color-primary-light').trim()
+  const progress = style.getPropertyValue('--color-primary').trim()
+  return { ...(wave && { waveColor: wave }), ...(progress && { progressColor: progress }) }
+}
+
 /** `onError` hears a failure that `load` does not report: with precomputed peaks it may wait for ever. */
 export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => void) {
   const currentTime = ref(0)
   const duration = ref(0)
   const isPlaying = ref(false)
   let ws: import('wavesurfer.js').default | null = null
+  // A theme or accent change is an attribute on the document element.
+  const themeWatcher = new MutationObserver(() => {
+    if (ws && container.value) ws.setOptions(themeColors(container.value))
+  })
+  themeWatcher.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-accent', 'class'] })
 
   async function init(audioUrl: string, peaks?: number[]) {
     const WaveSurfer = (await import('wavesurfer.js')).default
@@ -21,8 +34,7 @@ export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => 
     ws?.destroy()
     const created = WaveSurfer.create({
       container: container.value,
-      waveColor: 'var(--color-primary-300, #93c5fd)',
-      progressColor: 'var(--color-primary-600, #2563eb)',
+      ...themeColors(container.value),
       height: 64,
       normalize: true,
       fetchParams: { credentials: 'include' }, // the playback ticket is a cookie (#23668)
@@ -59,7 +71,11 @@ export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => 
 
   function togglePlay() { ws?.playPause() }
 
-  onUnmounted(() => { ws?.destroy(); ws = null })
+  onUnmounted(() => {
+    themeWatcher.disconnect()
+    ws?.destroy()
+    ws = null
+  })
 
   return { currentTime, duration, isPlaying, init, seekTo, togglePlay }
 }

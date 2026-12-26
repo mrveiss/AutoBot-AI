@@ -456,7 +456,7 @@ async def test_provisioning_a_budget_writes_a_row_naming_the_user(session):  # n
     assert created and (log.entity_id, log.actor_type, str(log.actor_user_id)) == (row.id, "user", USER)
 
 
-async def test_a_budget_provisioned_by_the_hire_path_is_the_systems_act(session):  # noqa: ANN001
+async def test_a_budget_provisioned_with_no_actor_is_the_systems_act(session):  # noqa: ANN001
     await BudgetService().provision_budget(session, "agent-a", str(uuid.uuid4()))
     await session.commit()
     (log,) = [r for r in await _rows(session) if r.action == "budget.provisioned"]

@@ -27,6 +27,9 @@ UNSCOPED = frozenset(
         # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "decode-redis-value-one-home",
+        # #23851: every tracked script and source file, since a redis-cli command can be written in any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "redis-cli-names-its-port-23851",
         # #23400: every tracked non-test .py file, since a bare SQLite connect could be written in any
         # component; the population is the whole tree, so no prefix describes it.
         "sqlite-pragmas-one-home-23400",

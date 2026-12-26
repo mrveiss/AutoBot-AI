@@ -67,7 +67,11 @@ def _service(deployment):
 
 
 def _expected() -> dict:
-    return {"backend_port": config.port.backend, "backend_nginx_port": config.tls.backend_tls_port}
+    return {
+        "backend_port": config.port.backend,
+        "backend_nginx_port": config.tls.backend_tls_port,
+        "redis_port": config.port.redis,
+    }
 
 
 def test_shared_builder_names_the_host_and_both_ports() -> None:

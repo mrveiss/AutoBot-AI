@@ -84,7 +84,6 @@ autobot-backend/gui_controller.py	env-read-outside-ssot	1
 autobot-backend/initialization/agent_presence_sync.py	imports-module	1
 autobot-backend/initialization/background_workers.py	imports-module	1
 autobot-backend/initialization/code_graph_backfill.py	imports-module	4
-autobot-backend/initialization/lifespan.py	env-read-outside-ssot	1
 autobot-backend/initialization/lifespan.py	imports-module	10
 autobot-backend/initialization/lifespan_shutdown.py	imports-module	2
 autobot-backend/initialization/middleware.py	imports-module	1
@@ -120,7 +119,6 @@ autobot-backend/mcp_server/code_graph_tools.py	imports-module	2
 autobot-backend/media/document/ocr.py	env-read-outside-ssot	1
 autobot-backend/memory/verbatim_store.py	env-read-outside-ssot	1
 autobot-backend/middleware/builtin/telemetry_prompt_middleware.py	env-read-outside-ssot	2
-autobot-backend/middleware/builtin/transcriber_extension.py	env-read-outside-ssot	1
 autobot-backend/migrations/baseline.py	imports-module	1
 autobot-backend/migrations/db_url.py	env-read-outside-ssot	2
 autobot-backend/migrations/env.py	imports-module	1
@@ -216,7 +214,7 @@ autobot-backend/takeover_manager.py	env-read-outside-ssot	1
 autobot-backend/tasks/analytics_cache_population.py	imports-module	5
 autobot-backend/tasks/analytics_tasks.py	imports-module	8
 autobot-backend/tasks/snapshot_cleanup.py	env-read-outside-ssot	1
-autobot-backend/transcriber/upload_security.py	env-read-outside-ssot	3
+autobot-backend/transcriber/upload_security.py	env-read-outside-ssot	1
 autobot-backend/user_management/services/session_successor.py	imports-module	2
 autobot-backend/utils/bounded_subprocess.py	env-read-outside-ssot	2
 autobot-backend/utils/command_utils.py	env-read-outside-ssot	1

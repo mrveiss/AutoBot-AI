@@ -18,12 +18,12 @@
     backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
 
 - name: Trigger Redis BGSAVE
-  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p 6379 BGSAVE"
+  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p {{ redis_port }} BGSAVE"
   register: bgsave_result
   changed_when: "'Background saving started' in bgsave_result.stdout"
 
 - name: Wait for Redis BGSAVE to complete
-  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p 6379 LASTSAVE"
+  command: "redis-cli -h {{ hostvars[groups['redis'][0]]['ansible_host'] }} -p {{ redis_port }} LASTSAVE"
   register: lastsave
   until: lastsave.stdout | int > (backup_timestamp | int)
   retries: 30

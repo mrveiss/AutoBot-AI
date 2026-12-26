@@ -312,7 +312,7 @@ import MultiModelChat from './MultiModelChat.vue'
 import { useContextWindow } from '@/composables/chat/useContextWindow'
 import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
-import { useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
+import { addContextSummary, useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
 // Chat context passed to KnowledgePersistenceDialog (mirrors its chatContext prop).
 interface KnowledgeChatContext {
@@ -374,20 +374,8 @@ const { isProtectionActive: _isProtectionActive, isSummarizing } = useContextOve
   messages: computed(() => store.currentSession?.messages ?? []),
   modelName: computed(() => store.settings.model),
   enabled: computed(() => store.settings.persistHistory), // Only when history is persistent
-  onSummarize: (summaryMessage) => {
-    // Replace old messages with summary in the current session
-    if (store.currentSession) {
-      const summarizedIds = summaryMessage.metadata?.summarized_message_ids as string[] || []
-      // Keep messages that weren't summarized, plus the new summary
-      store.currentSession.messages = [
-        summaryMessage,
-        ...store.currentSession.messages.filter(
-          msg => !msg.message_id || !summarizedIds.includes(msg.message_id)
-        )
-      ]
-      logger.info('Replaced %d messages with summary', summarizedIds.length)
-    }
-  },
+  // #23911: added to the chat it was made for; no message is removed, so no later save can drop one
+  onSummarize: addContextSummary(store),
 })
 
 // Issue #4952: agent-loop tool approval via POST /api/agent-terminal/tools/approve/{id}

@@ -52,6 +52,7 @@ except ImportError:
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +178,9 @@ def _process_tail_log_line(line: str, source_name: str, file_path: str, send_cal
 class ComprehensiveLogAggregator:
     """Comprehensive log aggregation system for AutoBot."""
 
-    def __init__(self, seq_url: str = "http://localhost:5341"):
+    def __init__(self, seq_url: str | None = None):
         """Initialize log aggregator with Seq URL and Docker client."""
-        self.seq_url = seq_url.rstrip("/")
+        self.seq_url = (seq_url or log_viewer_url()).rstrip("/")
         self.docker_client = None
         self.log_processes = {}
         self.running = False
@@ -522,7 +523,7 @@ async def main():
     import argparse
 
     parser = argparse.ArgumentParser(description="AutoBot Comprehensive Log Aggregator")
-    parser.add_argument("--seq-url", default="http://localhost:5341", help="Seq server URL")
+    parser.add_argument("--seq-url", help="Seq server URL (default: $AUTOBOT_LOG_VIEWER_URL)")
     parser.add_argument("--start-all", action="store_true", help="Start monitoring all log sources")
     parser.add_argument("--test-logs", action="store_true", help="Send test logs to Seq")
     parser.add_argument("--list-containers", action="store_true", help="List Docker containers")

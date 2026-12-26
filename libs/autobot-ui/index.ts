@@ -29,6 +29,10 @@ export type { ButtonVariant, ButtonSize } from './src/components/BaseButton.vue'
 
 export { default as BaseInput } from './src/components/BaseInput.vue'
 export type { InputSize, InputType } from './src/components/BaseInput.vue'
+// The multi-line input and the checkbox (#22022); label and error text come from BaseFormField.
+export { default as BaseTextarea } from './src/components/BaseTextarea.vue'
+export type { TextareaSize } from './src/components/BaseTextarea.vue'
+export { default as BaseCheckbox } from './src/components/BaseCheckbox.vue'
 
 // The toggle chip (#21995): aria-pressed, controlled, no text.
 export { default as BaseChip } from './src/components/BaseChip.vue'
@@ -209,6 +213,8 @@ export { redactUrlForLogging, redactErrorForLogging } from './src/utils/redactUr
 // Managed polling with scoped disposal and a consecutive-error stop (#19482).
 export { usePollingJob } from './src/composables/usePollingJob'
 export type { UsePollingJobOptions, UsePollingJobReturn } from './src/composables/usePollingJob'
+// Latest-request ownership: only the newest request of a kind writes shared state (#21159, #14778).
+export { useLatestRequest } from './src/composables/useLatestRequest'
 // The one "updates have stopped" notice for a poller paused on errors (#19482).
 export { default as PollingPausedAlert } from './src/components/PollingPausedAlert.vue'
 
