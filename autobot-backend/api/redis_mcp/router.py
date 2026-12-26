@@ -192,7 +192,7 @@ async def call_redis_mcp_tool(
             detail=f"Invalid database '{db}'. Valid: {sorted(_VALID_DATABASES)}",
         )
 
-    if refusal := model_call_refusal(current_user, args):  # #18122
+    if refusal := model_call_refusal(current_user, tool_name, args):  # #18122
         raise HTTPException(status_code=403, detail=refusal)
 
     # Raw reads: confine non-admins, audit admin reads of user-content databases (#21605)

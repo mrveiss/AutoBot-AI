@@ -147,19 +147,25 @@ def is_restricted_database(name: str | None) -> bool:
     return number is not None and number in {_database_number(n) for n in RESTRICTED_DATABASES}
 
 
-def model_call_refusal(current_user: dict, args: dict) -> str | None:
+# Tools a run JWT never has, whatever database a call names.
+_NOT_FOR_MODELS = frozenset({"redis_slowlog"})
+
+
+def model_call_refusal(current_user: dict, tool_name: str, args: dict) -> str | None:
     """Why a run JWT (the model calling for a chat user) may not make this call, else None (#18122).
 
-    A raw read of the knowledge database returns facts past per-fact visibility, whatever the user's role.
-    The database is compared by number, so an alias or an env override is caught, and a call that names none
-    is judged by the handlers' default (``main``; ``memory`` is the same number).
+    A run has none of the admin's reach into :data:`RESTRICTED_DATABASES`, to read or to write. The database
+    is compared by number, so an alias or an env override is caught, and a call that names none is judged by
+    the handlers' default (``main``; ``memory`` is the same number).
     """
     if current_user.get("auth_method") != "run_jwt":
         return None
+    if tool_name in _NOT_FOR_MODELS:
+        return f"Tool '{tool_name}' is not available from chat"
     name = args.get("database", "main")
-    if not isinstance(name, str) or _database_number(name) != _database_number("knowledge"):
+    if not isinstance(name, str) or not is_restricted_database(name):
         return None  # an unknown or non-text name is refused by the handler's own client lookup
-    return "The knowledge database is not open to raw Redis tools from chat; use the knowledge tools to read it"
+    return "This database is not open to raw Redis tools from chat; use the application's own tools for that data"
 
 
 def read_keys(args: dict) -> list[str]:

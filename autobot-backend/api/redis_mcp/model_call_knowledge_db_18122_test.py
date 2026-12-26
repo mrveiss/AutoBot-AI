@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A run JWT cannot reach the knowledge database through raw Redis tools, whatever its user's role (#18122).
-
-A raw read there returns facts past per-fact visibility; the knowledge tools apply it.
-"""
+"""A run JWT has none of its user's admin reach through raw Redis tools (#18122)."""
 
 from __future__ import annotations
 
@@ -15,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from api.redis_mcp.rbac import model_call_refusal
+from api.redis_mcp.rbac import RESTRICTED_DATABASES, model_call_refusal
 from api.redis_mcp.router import RedisToolCallRequest, call_redis_mcp_tool, redis_mcp_tool_endpoint
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from services.run_jwt import run_jwt_principal
@@ -40,7 +37,7 @@ async def test_a_model_call_is_refused_the_knowledge_database(via: str) -> None:
             else:
                 await redis_mcp_tool_endpoint("redis_hgetall", request, MODEL)
 
-    assert refused.value.status_code == 403 and "knowledge tools" in refused.value.detail
+    assert refused.value.status_code == 403 and "from chat" in refused.value.detail
     handler.assert_not_awaited()
 
 
@@ -57,11 +54,33 @@ async def test_the_direct_admin_and_the_models_other_reads_still_run(user: dict,
     handler.assert_awaited_once_with(args)
 
 
+RESTRICTED_NUMBERS = {DATABASE_MAPPING[n] for n in RESTRICTED_DATABASES}
+
+
+@pytest.mark.parametrize("name", [n for n, number in DATABASE_MAPPING.items() if number in RESTRICTED_NUMBERS])
+def test_every_name_of_a_restricted_database_is_refused(name: str) -> None:
+    assert model_call_refusal(MODEL, "redis_get", {"database": name})
+    assert model_call_refusal(ADMIN, "redis_get", {"database": name}) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "name", [n for n, number in DATABASE_MAPPING.items() if number == DATABASE_MAPPING["knowledge"]]
+    ("tool", "args"),
+    [
+        ("redis_set", {"key": "k", "value": "v", "database": "sessions"}),
+        ("redis_hset", {"key": "k", "field": "f", "value": "v", "database": "agents"}),
+        ("redis_slowlog", {}),
+        ("redis_slowlog", {"database": "main"}),
+    ],
 )
-def test_every_name_of_the_knowledge_database_is_refused(name: str) -> None:
-    assert model_call_refusal(MODEL, {"database": name})
+async def test_a_model_call_neither_writes_there_nor_reads_the_slow_log(tool: str, args: dict) -> None:
+    handler = AsyncMock()
+    with patch.dict(router_module._TOOL_HANDLERS, {tool: handler}):
+        with pytest.raises(HTTPException) as refused:
+            await call_redis_mcp_tool(RedisToolCallRequest(tool_name=tool, arguments=args), MODEL)
+
+    assert refused.value.status_code == 403
+    handler.assert_not_awaited()
 
 
 @pytest.mark.parametrize("database", [DATABASE_MAPPING["knowledge"], str(DATABASE_MAPPING["knowledge"]), "", None])
@@ -69,13 +88,13 @@ def test_a_number_or_blank_is_not_a_way_in(database) -> None:
     """Neither is a database name: the client lookup the handlers use refuses it, so nothing is read."""
     from autobot_shared.redis_management.database_names import database_number
 
-    assert model_call_refusal(MODEL, {"database": database}) is None
+    assert model_call_refusal(MODEL, "redis_get", {"database": database}) is None
     with pytest.raises((KeyError, TypeError, AttributeError)):
         database_number(database)
 
 
-def test_a_call_naming_no_database_is_refused_when_the_default_is_the_knowledge_one() -> None:
-    """An override can put the knowledge database on the default number."""
+def test_a_call_naming_no_database_is_refused_when_the_default_is_a_restricted_one() -> None:
+    """An override can put a restricted database on the default number."""
     with patch.dict(DATABASE_MAPPING, {"knowledge": DATABASE_MAPPING["main"]}):
-        assert model_call_refusal(MODEL, {})
-    assert model_call_refusal(MODEL, {}) is None
+        assert model_call_refusal(MODEL, "redis_get", {})
+    assert model_call_refusal(MODEL, "redis_get", {}) is None
