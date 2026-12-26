@@ -31,6 +31,7 @@ from models.schemas import (
 )
 from services.ansible_utils import _extract_failure_summary
 from services.auth import get_current_user
+from services.certificate_renewal import CertificateNotRenewable
 from services.database import get_db
 from services.tls_credentials import get_tls_credential_service
 
@@ -351,6 +352,16 @@ async def list_expiring_certificates(
 # =============================================================================
 
 
+def _renewal_error(error: Exception, credential_id: str, action: str) -> HTTPException:
+    """What the caller is told: why it cannot be renewed (#23965), or that it failed."""
+    if isinstance(error, HTTPException):
+        return error
+    if isinstance(error, CertificateNotRenewable):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+    logger.error("Failed to %s TLS certificate %s: %s", action, credential_id, error)
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to {action} certificate")
+
+
 async def _fetch_credential_and_node_for_renew(service, db, credential_id: str):
     """Helper for renew_tls_certificate. Ref: #1088."""
     credential = await service.get_credential(db, credential_id)
@@ -426,11 +437,7 @@ async def renew_tls_certificate(
         }
 
     except Exception as e:
-        logger.error("Failed to renew TLS certificate %s: %s", credential_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to renew certificate",
-        )
+        raise _renewal_error(e, credential_id, "renew") from e
 
 
 async def _get_credential_and_node(service, db, credential_id: str):
@@ -543,23 +550,13 @@ async def rotate_tls_certificate(
         return _build_rotation_response(credential_id, new_credential, deployment_result, deactivate_old)
 
     except Exception as e:
-        logger.error("Failed to rotate TLS certificate %s: %s", credential_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to rotate certificate",
-        )
+        raise _renewal_error(e, credential_id, "rotate") from e
 
 
 async def _renew_single_certificate(db, service, cred, deploy: bool):
     """Process renewal of a single certificate with optional deployment.
 
     Helper for bulk_renew_expiring_certificates (Issue #665).
-
-    Args:
-        db: Database session.
-        service: TLS credential service instance.
-        cred: Credential object to renew.
-        deploy: Whether to deploy the renewed certificate.
 
     Returns:
         Dict with renewal result including success status and metadata.
@@ -593,12 +590,12 @@ async def _renew_single_certificate(db, service, cred, deploy: bool):
                 "error": "Renewal failed",
             }
 
-    except Exception:
+    except Exception as e:
         return {
             "old_credential_id": cred.credential_id,
             "node_id": cred.node_id,
             "success": False,
-            "error": "Internal server error",
+            "error": str(e) if isinstance(e, CertificateNotRenewable) else "Internal server error",
         }
 
 
