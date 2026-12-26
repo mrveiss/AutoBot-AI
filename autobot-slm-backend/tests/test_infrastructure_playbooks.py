@@ -14,6 +14,7 @@ the playbook-path join in ``api/infrastructure.py`` (then on ``PLAYBOOKS_DIR``, 
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -71,6 +72,57 @@ def test_no_entry_sets_the_redis_port():
     """An extra var beats the one home of the port, so a UI-run Redis deployment ignored the configured one (#23838)."""
     assert {p.id for p in _CATALOG} >= {"redis-stack", "setup-redis-stack"}
     assert [p.id for p in _CATALOG if "redis_port" in p.variables] == []
+
+
+#: How a playbook or a role's file names another file, and a role.
+_FILE_REFERENCE = re.compile(
+    r"(?:import_playbook|include_tasks|import_tasks|include_vars|src|template)\s*:\s*[\"']?([^\"'\s]+\.(?:ya?ml|j2))"
+)
+_ROLE_REFERENCE = re.compile(r"^\s*-?\s*(?:role:|name:)?\s*[\"']?([\w-]+)[\"']?\s*$", re.MULTILINE)
+
+
+def _files_of(playbook_file: str) -> dict[Path, str]:
+    """The playbook, the playbooks and task files it includes, and every file of the roles they name."""
+    found: dict[Path, str] = {}
+    pending = [(_ANSIBLE_DIR / playbook_file).resolve()]
+    while pending:
+        path = pending.pop()
+        if path in found or not path.is_file():
+            continue
+        text = found[path] = path.read_text(encoding="utf-8", errors="replace")
+        for name in _FILE_REFERENCE.findall(text):
+            pending += [(base / name).resolve() for base in (path.parent, _ANSIBLE_DIR, _ANSIBLE_DIR / "templates")]
+        if path.suffix in (".yml", ".yaml"):
+            roles = [_ANSIBLE_DIR / "roles" / name for name in set(_ROLE_REFERENCE.findall(text))]
+            pending += [file.resolve() for role in roles if role.is_dir() for file in role.rglob("*") if file.is_file()]
+    return found
+
+
+def _is_read(variable: str, texts) -> bool:
+    """Whether a line that is no comment mentions *variable* other than to set it."""
+    mention = re.compile(rf"\b{re.escape(variable)}\b(?!\s*:)|:.*\b{re.escape(variable)}\b")
+    lines = (line for text in texts for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return any(mention.search(line) for line in lines)
+
+
+@pytest.mark.parametrize("playbook", [p for p in _CATALOG if p.variables], ids=lambda p: p.id)
+def test_every_catalog_variable_is_read_by_its_playbook(playbook):
+    """The page shows these as the run's settings; one that nothing reads promises an effect it has not (#23883)."""
+    texts = _files_of(playbook.playbook_file).values()
+    assert [name for name in playbook.variables if not _is_read(name, texts)] == []
+
+
+def test_the_redis_memory_limit_has_one_name_and_no_catalog_default():
+    texts = _files_of("setup-redis-stack.yml").values()
+    assert _is_read("redis_memory_limit", texts) and _is_read("redis_maxmemory_policy", texts)
+    assert not _is_read("redis_maxmemory", texts)
+    # A value here is an extra var, which beats the inventory's own limit.
+    assert [p.id for p in _CATALOG if {"redis_memory_limit", "redis_maxmemory"} & set(p.variables)] == []
+
+
+def test_setting_a_variable_is_not_reading_it():
+    assert not _is_read("limit", ["limit: 4gb\n# {{ limit }}\n"])
+    assert _is_read("limit", ["maxmemory {{ limit }}\n"]) and _is_read("limit", ["when: limit == 1\n"])
 
 
 def test_setup_ai_stack_provisions_chromadb_on_the_ssot_port():

@@ -116,7 +116,6 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         target_hosts=["slm", "redis"],
         variables={
             "postgresql_version": "16",
-            "db_pool_size": 20,
         },
         estimated_duration="10-15 minutes",
         requires_confirmation=True,
@@ -131,9 +130,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         # real Redis Stack provisioning playbook (same file the setup-redis-stack entry uses).
         playbook_file="setup-redis-stack.yml",
         target_hosts=["redis"],
-        variables={
-            "redis_maxmemory": "4gb",
-        },
+        variables={},  # #23883: the limit is redis_memory_limit; a default here would override the inventory's
         estimated_duration="5-10 minutes",
         requires_confirmation=True,
     ),
@@ -170,17 +167,13 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
     PlaybookInfo(
         id="tls-certificates",
         name="TLS Certificate Setup",
-        description="Generate and deploy TLS certificates for secure "
-        "communication between fleet nodes using internal CA.",
+        description="Turn on TLS for the fleet's services with the certificates already distributed to the nodes.",
         category=PlaybookCategory.SECURITY,
         # #12095: deploy-tls.yml never existed; enable-tls.yml is the canonical
         # fleet TLS enablement playbook. (Mapping pending owner confirmation.)
         playbook_file="enable-tls.yml",
         target_hosts=["all"],
-        variables={
-            "cert_validity_days": 365,
-            "key_size": 4096,
-        },
+        variables={},
         estimated_duration="5-10 minutes",
         requires_confirmation=True,
     ),
@@ -302,7 +295,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.DATABASE,
         playbook_file="setup-redis-stack.yml",
         target_hosts=["redis"],
-        variables={"redis_maxmemory": "4gb"},
+        variables={},  # #23883: as in "redis-stack" above
         estimated_duration="3 minutes",
         requires_confirmation=True,
     ),
@@ -385,10 +378,7 @@ AVAILABLE_PLAYBOOKS: list[PlaybookInfo] = [
         category=PlaybookCategory.MONITORING,
         playbook_file="check-system-updates.yml",
         target_hosts=["all"],
-        variables={
-            "check_security_only": False,
-            "output_format": "json",
-        },
+        variables={},
         estimated_duration="1-2 minutes",
         requires_confirmation=False,
     ),
