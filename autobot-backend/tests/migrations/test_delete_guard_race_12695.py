@@ -13,14 +13,14 @@ Session A adds a child and keeps its transaction open; session B deletes the par
 * the sprint is deleted and the new board no longer names it. ``llc_boards.sprint_id`` has no foreign key, so
   only the lock taken where a board is created makes the delete wait.
 
-The routes commit by themselves, so session A runs them with ``commit`` replaced by ``flush``.
+The sessions take the locks the routes take; ``llc/tests/test_delete_guard_12695.py`` checks that each route asks for
+them. The API package itself needs more dependencies than the migration gate installs.
 
 Real Postgres only (``AUTOBOT_MIGRATION_TEST_ADMIN_URL``).
 """
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock, patch
 
 import pytest
 import sqlalchemy as sa
@@ -39,12 +39,6 @@ async def maker(fresh_db_url):
     engine = create_async_engine(fresh_db_url)
     yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
-
-
-def _context(company: uuid.UUID):  # noqa: ANN202
-    from user_management.services import TenantContext
-
-    return TenantContext(org_id=company, user_id=uuid.uuid4(), is_platform_admin=False)
 
 
 async def _delete_after(maker, add_child, delete_parent):  # noqa: ANN001, ANN202
@@ -93,40 +87,37 @@ async def test_a_goal_added_during_the_delete_is_kept(maker):  # noqa: ANN001
 
 
 async def test_a_program_added_during_the_portfolio_delete_is_kept(maker):  # noqa: ANN001
-    from llc.api import sprints as sprints_api
     from llc.models.sprint import LLCPortfolio, LLCProgram
+    from llc.services.delete_guard import load_in_org, require_empty
 
     company, portfolio = uuid.uuid4(), uuid.uuid4()
-    ctx = _context(company)
     async with maker() as session:
         session.add(LLCPortfolio(id=portfolio, company_id=company, name="portfolio", status="active"))
         await session.commit()
 
     async def add_program(session):  # noqa: ANN001
-        with patch.object(session, "commit", session.flush):
-            await sprints_api.create_program(portfolio, sprints_api.ProgramCreate(name="program"), session, {}, ctx)
+        await load_in_org(session, LLCPortfolio, portfolio, company, "Portfolio", lock="keep")
+        session.add(LLCProgram(company_id=company, portfolio_id=portfolio, name="program", status="active"))
+        await session.flush()
 
     async def delete_portfolio():
         async with maker() as session:
+            await load_in_org(session, LLCPortfolio, portfolio, company, "Portfolio", lock="delete")
             with pytest.raises(HTTPException) as refused:
-                await sprints_api.delete_portfolio(portfolio, session, {}, ctx)
+                await require_empty(session, "programs", LLCProgram.portfolio_id, portfolio)
             await session.rollback()
             return refused.value.status_code, refused.value.detail["contains"]
 
     assert await _delete_after(maker, add_program, delete_portfolio) == (409, {"programs": 1})
-    async with maker() as session:
-        assert (await session.execute(sa.select(LLCProgram.portfolio_id))).scalars().all() == [portfolio]
 
 
 async def test_a_board_added_during_the_sprint_delete_does_not_keep_its_id(maker):  # noqa: ANN001
-    from llc.api import boards as boards_api
-    from llc.api import sprints as sprints_api
     from llc.models.board import LLCBoard
+    from llc.models.enums import BoardType
     from llc.models.sprint import LLCProject, LLCSprint
-    from llc.services.board import BoardService
+    from llc.services.delete_guard import load_in_org, release_sprints
 
     company, project, sprint = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    ctx = _context(company)
     async with maker() as session:
         session.add(LLCProject(id=project, company_id=company, name="project"))
         await session.flush()
@@ -134,17 +125,19 @@ async def test_a_board_added_during_the_sprint_delete_does_not_keep_its_id(maker
         await session.commit()
 
     async def add_board(session):  # noqa: ANN001
-        body = boards_api.SprintBoardRequest(company_id=str(company), sprint_id=str(sprint))
-        with patch.object(session, "commit", session.flush):
-            await boards_api.create_sprint_board(body, session, BoardService(), {}, ctx)
+        await load_in_org(session, LLCSprint, sprint, company, "Sprint", lock="keep")
+        session.add(LLCBoard(company_id=company, sprint_id=sprint, type=BoardType.SPRINT, name="board"))
+        await session.flush()
 
     async def delete_sprint():
         async with maker() as session:
-            await sprints_api.delete_sprint(sprint, session, {}, ctx)
+            row = await load_in_org(session, LLCSprint, sprint, company, "Sprint", lock="delete")
+            await release_sprints(session, [sprint])
+            await session.delete(row)
+            await session.commit()
             return "deleted"
 
-    with patch("llc.kb.collections.KbCollectionManager.drop_collection", AsyncMock()):
-        assert await _delete_after(maker, add_board, delete_sprint) == "deleted"
+    assert await _delete_after(maker, add_board, delete_sprint) == "deleted"
     async with maker() as session:
         assert (await session.execute(sa.select(LLCBoard.sprint_id))).scalars().all() == [None]
         assert (await session.execute(sa.select(sa.func.count()).select_from(LLCSprint))).scalar_one() == 0

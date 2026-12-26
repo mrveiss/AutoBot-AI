@@ -31,9 +31,9 @@ from user_management.services import TenantContext
 from ..exceptions import WipLimitExceeded
 from ..models.sprint import LLCSprint
 from ..services.board import BoardService
+from ..services.delete_guard import load_in_org
 from ..services.work_item_service import InvalidTransition
 from ._common import event_actor, moving_as, refused_transition
-from .sprint_access import load_in_org
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/boards", tags=["llc-boards"])

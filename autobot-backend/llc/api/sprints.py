@@ -56,7 +56,7 @@ from ..models.sprint import LLCPortfolio, LLCProgram, LLCProject, LLCSprint
 from ..models.work_item import LLCWorkItem, LLCWorkItemRelation
 from ..services.agent_scorecard import AgentScorecardService
 from ..services.approval import ApprovalNotFoundError, ApprovalService, ApprovalStateError
-from ..services.delete_guard import release_sprints, require_empty
+from ..services.delete_guard import load_in_org, release_sprints, require_empty
 from ..services.disposal_policy import get_disposal_policy
 from ..services.project_disposal import commit_and_drain, dispose
 from ..services.sprint_autoclose import SprintAutoCloseService
@@ -64,7 +64,7 @@ from ..services.sprint_planning import SprintNotFound, SprintPlanningService
 from ..services.timeline import compute_critical_path, duration_days
 from ._common import actor_id
 from ._named_agent import require_member_targets
-from .sprint_access import load_in_org, require_sprint_in_org
+from .sprint_access import require_sprint_in_org
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["llc-sprints"])

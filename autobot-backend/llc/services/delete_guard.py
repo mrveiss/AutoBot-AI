@@ -5,9 +5,10 @@
 """What a delete in the company hierarchy must check, in the delete's own transaction (#12695).
 
 A portfolio, program or goal is deleted only when nothing is below it. The caller locks the row first
-(:func:`lock_row`) and counts after that. PostgreSQL's foreign-key check takes a share lock on the parent
-row, so a child that is being added either commits before the count and is seen, or waits for the delete
-and is then refused by the foreign key. It is never lost or left without a parent.
+(:func:`load_in_org` with ``lock="delete"``, or :func:`lock_row`) and counts after that. PostgreSQL's
+foreign-key check takes a share lock on the parent row, so a child that is being added either commits before
+the count and is seen, or waits for the delete and is then refused by the foreign key. It is never lost or
+left without a parent.
 
 A sprint may be deleted with items in it: :func:`release_sprints` takes them out of it.
 """
@@ -15,7 +16,7 @@ A sprint may be deleted with items in it: :func:`release_sprints` takes them out
 from __future__ import annotations
 
 import uuid
-from typing import Any, Sequence
+from typing import Any, Literal, Optional, Sequence
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
@@ -34,6 +35,31 @@ async def lock_row(session: AsyncSession, model: Any, row_id: uuid.UUID) -> Any:
     return (await session.execute(select(model).where(model.id == row_id).with_for_update())).scalar_one_or_none()
 
 
+async def load_in_org(
+    session: AsyncSession,
+    model: Any,
+    row_id: uuid.UUID,
+    org_id: object,
+    name: str,
+    *,
+    lock: Optional[Literal["keep", "delete"]] = None,
+) -> Any:
+    """The *model* row; 404 unless it belongs to the caller's org (IDOR guard, #10148).
+
+    *lock* holds until the transaction ends (#12695): with ``keep`` nobody can delete the row, so a child can be
+    added to it; with ``delete`` nobody can add a child either. A row of another org is never locked.
+    """
+    stmt = select(model).where(model.id == row_id, model.company_id == org_id)
+    if lock == "keep":
+        stmt = stmt.with_for_update(read=True, key_share=True)
+    elif lock == "delete":
+        stmt = stmt.with_for_update()
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None or str(row.company_id) != str(org_id):
+        raise HTTPException(status_code=404, detail=f"{name} not found")
+    return row
+
+
 def refuse_not_empty(children: str, count: int) -> None:
     """409 when *count* is not zero, saying what is still inside (``{"programs": 2}``) and how many."""
     if count:
@@ -48,7 +74,7 @@ def refuse_not_empty(children: str, count: int) -> None:
 
 
 async def require_empty(session: AsyncSession, children: str, parent_column: Any, parent_id: uuid.UUID) -> None:
-    """409 while a row still names *parent_id* in *parent_column*. Call it after :func:`lock_row`."""
+    """409 while a row still names *parent_id* in *parent_column*. Call it once the parent is locked."""
     counted = await session.execute(select(func.count()).where(parent_column == parent_id))
     refuse_not_empty(children, int(counted.scalar_one()))
 

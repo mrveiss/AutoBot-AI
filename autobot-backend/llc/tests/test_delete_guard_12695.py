@@ -247,3 +247,41 @@ async def test_disposing_of_a_project_takes_boards_out_of_its_sprints(factory) -
     async with factory() as session:
         assert (await session.execute(select(LLCBoard.sprint_id))).scalars().all() == [None]
     assert await _count(factory, LLCSprint) == 0
+
+
+_ID = uuid.uuid4()
+
+
+@pytest.mark.parametrize(
+    ("module", "call", "lock"),
+    [
+        (sprints_api, lambda s: sprints_api.delete_portfolio(_ID, s, {}, CTX), "delete"),
+        (sprints_api, lambda s: sprints_api.delete_program(_ID, s, {}, CTX), "delete"),
+        (sprints_api, lambda s: sprints_api.delete_sprint(_ID, s, {}, CTX), "delete"),
+        (
+            sprints_api,
+            lambda s: sprints_api.create_program(_ID, sprints_api.ProgramCreate(name="P"), s, {}, CTX),
+            "keep",
+        ),
+        (
+            sprints_api,
+            lambda s: sprints_api.create_project(_ID, sprints_api.ProjectCreate(name="P"), s, {}, CTX),
+            "keep",
+        ),
+        (
+            boards_api,
+            lambda s: boards_api.create_sprint_board(
+                boards_api.SprintBoardRequest(company_id=str(COMPANY), sprint_id=str(_ID)), s, BoardService(), {}, CTX
+            ),
+            "keep",
+        ),
+    ],
+    ids=["delete-portfolio", "delete-program", "delete-sprint", "create-program", "create-project", "create-board"],
+)
+async def test_each_route_locks_the_parent_row(module, call, lock) -> None:  # noqa: ANN001
+    """SQLite ignores row locks, so what is checked is that the route asks for the right one."""
+    load = AsyncMock(side_effect=HTTPException(status_code=404, detail="stop here"))
+    with patch.object(module, "load_in_org", load), pytest.raises(HTTPException):
+        await call(AsyncMock())
+    assert load.await_args.args[2] == _ID
+    assert load.await_args.kwargs == {"lock": lock}
