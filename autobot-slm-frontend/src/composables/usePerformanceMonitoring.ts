@@ -192,12 +192,12 @@ export function usePerformanceMonitoring(options: {
     }
   }
 
+  // Leaves the shared `error` alone: it is about the list, and the open row reports this failure.
   async function fetchTraceDetail(traceId: string): Promise<TraceDetail | null> {
     try {
       return await apiRequest<TraceDetail>(`/performance/traces/${traceId}`)
     } catch (err) {
       logger.error(`Failed to fetch trace ${traceId}:`, err)
-      error.value = err instanceof Error ? err.message : 'Failed to fetch trace detail'
       return null
     }
   }

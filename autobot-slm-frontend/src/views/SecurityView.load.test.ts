@@ -1,0 +1,91 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+// The route decides which tab of the security page is open, so opening it by a link or with Back
+// loads its data, and a list that did not load never reads as an empty one (#14778).
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
+import { createI18n } from 'vue-i18n'
+import en from '@/locales/en.json'
+
+const route = reactive({ params: { tab: 'overview' } })
+const api = {
+  getSecurityOverview: vi.fn(),
+  getAuditLogs: vi.fn(),
+  getTlsEndpoints: vi.fn(),
+  getFleetCerts: vi.fn(),
+}
+
+vi.mock('vue-router', () => ({
+  useRoute: () => route,
+  useRouter: () => ({ push: (to: { params: { tab: string } }) => { route.params.tab = to.params.tab } }),
+}))
+vi.mock('@/composables/useSlmApi', () => ({ useSlmApi: () => api }))
+
+import SecurityView from './SecurityView.vue'
+
+const S = en.securityView
+const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
+
+async function open(tab: string) {
+  route.params.tab = tab
+  const wrapper = mount(SecurityView, { global: { plugins: [i18n] } })
+  await flushPromises()
+  return wrapper
+}
+
+describe('SecurityView loads the tab the route names (#14778)', () => {
+  beforeEach(() => {
+    api.getSecurityOverview.mockReset().mockResolvedValue({
+      security_score: 100, active_threats: 0, failed_logins_24h: 0, policy_violations: 0, recent_events: [],
+    })
+    api.getAuditLogs.mockReset().mockResolvedValue({ logs: [], total: 0 })
+    api.getTlsEndpoints.mockReset().mockResolvedValue({ endpoints: [], total: 0, expiring_soon: 0 })
+    api.getFleetCerts.mockReset().mockResolvedValue([])
+  })
+
+  it('loads both certificate lists when the page is opened on that tab', async () => {
+    const wrapper = await open('certificates')
+    expect(api.getTlsEndpoints).toHaveBeenCalledTimes(1)
+    expect(api.getFleetCerts).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain(S.noTLSCertificatesFoundClickUpload)
+    expect(wrapper.text()).toContain(S.noCertRecordsYetRun)
+  })
+
+  it('loads a tab once when it is clicked, and again when it is clicked while open', async () => {
+    const wrapper = await open('overview')
+    const tab = wrapper.findAll('[role="tab"]').find((b) => b.text() === S.auditLogs)!
+    await tab.trigger('click')
+    await flushPromises()
+    expect(api.getAuditLogs).toHaveBeenCalledTimes(1)
+    await tab.trigger('click')
+    await flushPromises()
+    expect(api.getAuditLogs).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not call certificates that failed to load an empty list', async () => {
+    api.getTlsEndpoints.mockRejectedValue(new Error('HTTP 503'))
+    api.getFleetCerts.mockRejectedValue(new Error('HTTP 503'))
+    const wrapper = await open('certificates')
+    expect(wrapper.text()).toContain(S.failedToLoadTlsCertificates)
+    expect(wrapper.text()).toContain(S.fleetCertsLoadFailed)
+    expect(wrapper.text()).not.toContain(S.noTLSCertificatesFoundClickUpload)
+    expect(wrapper.text()).not.toContain(S.noCertRecordsYetRun)
+  })
+
+  it('drops the error of the audit log once a later request succeeds', async () => {
+    api.getAuditLogs.mockRejectedValueOnce(new Error('HTTP 503'))
+    const wrapper = await open('audit')
+    expect(wrapper.text()).toContain(S.failedToLoadAuditLogs)
+    expect(wrapper.text()).not.toContain(S.noAuditLogsFound)
+
+    await wrapper.find('#audit-category-filter').setValue('security')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(S.failedToLoadAuditLogs)
+    expect(wrapper.text()).toContain(S.noAuditLogsFound)
+  })
+})
