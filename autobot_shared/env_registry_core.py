@@ -26,6 +26,7 @@ class EnvVarSpec:
     range: tuple | None = None  # (min, max) for numeric vars
     deprecated_since: str | None = None
     replaces: list = field(default_factory=list)
+    choices: tuple[str, ...] | None = None  # the only valid values, when the set is closed
 
 
 REGISTRY: dict[str, EnvVarSpec] = {}
