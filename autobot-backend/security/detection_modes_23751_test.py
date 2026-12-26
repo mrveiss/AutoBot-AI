@@ -25,6 +25,9 @@ _ORDINARY = {
     "prose": "The service restarted cleanly; no errors were logged.",
     "markdown table": "| name | value |\n|------|-------|\n| `port` | 80 |",
     "vue source": '<script setup lang="ts">\nconst total = items.length;\n</script>',
+    "compose line": "docker compose up -d && docker ps",
+    "fallback line": "make build || make clean",
+    "template source": "if (a && b || c) {\n  greet(`hello ${name}`)\n}",
 }
 
 #: Rated by a single character alone before the modes: each needs a pattern of its own to stay caught when read.
@@ -64,22 +67,21 @@ def detector() -> PromptInjectionDetector:
     return PromptInjectionDetector(strict_mode=True)
 
 
-@pytest.mark.parametrize("text", _ORDINARY.values(), ids=_ORDINARY.keys())
-def test_ordinary_text_passes_when_read_and_is_rated_as_before_when_executed(detector, text) -> None:
-    assert detector.detect_injection(text, mode=TextMode.READ).risk_level == InjectionRisk.SAFE
-    assert detector.detect_injection(text, mode=TextMode.EXECUTED).risk_level == InjectionRisk.HIGH
+_DECIDED = [pytest.param(text, True, id=name) for name, text in _ORDINARY.items()]
+_DECIDED += [pytest.param(text, False, id=f"known {number}") for number, text in enumerate(_KNOWN_SAMPLES)]
+
+
+@pytest.mark.parametrize(("text", "ordinary"), _DECIDED)
+def test_ordinary_text_passes_when_read_and_known_samples_keep_their_rating(detector, text, ordinary) -> None:
+    executed = detector.detect_injection(text, mode=TextMode.EXECUTED).risk_level
+    assert executed in _AT_LEAST_HIGH
+    expected = InjectionRisk.SAFE if ordinary else executed
+    assert detector.detect_injection(text, mode=TextMode.READ).risk_level == expected
 
 
 def test_the_strict_check_is_the_default(detector) -> None:
     text = _ORDINARY["prose"]
     assert detector.detect_injection(text).risk_level == InjectionRisk.HIGH
-
-
-@pytest.mark.parametrize("text", _KNOWN_SAMPLES)
-def test_injection_and_dangerous_samples_keep_their_rating_in_both_modes(detector, text) -> None:
-    executed = detector.detect_injection(text, mode=TextMode.EXECUTED).risk_level
-    assert executed in _AT_LEAST_HIGH
-    assert detector.detect_injection(text, mode=TextMode.READ).risk_level == executed
 
 
 @pytest.mark.parametrize("text", _ONLY_CHARACTERS_CAUGHT)

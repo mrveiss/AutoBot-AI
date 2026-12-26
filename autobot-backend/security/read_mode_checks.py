@@ -47,6 +47,8 @@ READ_HIGH_PATTERNS = (
 
 #: A tag, comment, declaration or processing instruction; a quoted attribute may hold ``>``.
 _TAG_RE = re.compile(r"<(?:/?[A-Za-z]|!|\?)(?:[^<>\"']|\"[^\"<]*\"|'[^'<]*')*>")
+#: ``${name:-word}`` and its kin read as the word a shell would use, so a command cannot hide in a default.
+_DEFAULTED_RE = re.compile(r"\$\{[A-Za-z_]\w{0,100}:?[-=+]([^{}\n]{0,200})\}")
 _SCRIPT_RE = re.compile(r"<script\b[^<>]*>", re.IGNORECASE)
 _HANDLER_RE = re.compile(r"[\s/\"']on[a-z]{3,30}[ \t]{0,8}=", re.IGNORECASE)
 _CODE_SINK_RE = re.compile(
@@ -103,7 +105,7 @@ def _without_comments(text: str, gap: str) -> str:
 
 
 def plain_copies(text: str) -> list[str]:
-    """*text* with entities decoded, and with tags and comments taken out both ways: what it reads as.
+    """*text* with entities decoded, tags and comments taken out both ways, and variable defaults filled in.
 
     Deleting them rejoins a word they split; leaving a space keeps two words apart. Returns only copies that
     differ from *text*, so plain text costs nothing more.
@@ -111,4 +113,6 @@ def plain_copies(text: str) -> list[str]:
     copies = [html.unescape(text)]
     if "<" in text:
         copies += [html.unescape(_TAG_RE.sub(gap, _without_comments(text, gap))) for gap in ("", " ")]
+    if "${" in text:
+        copies.append(_DEFAULTED_RE.sub(r"\1", _DEFAULTED_RE.sub(r"\1", text)))  # a default inside a default
     return [copy for copy in dict.fromkeys(copies) if copy != text]

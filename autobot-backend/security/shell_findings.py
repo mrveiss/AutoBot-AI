@@ -8,8 +8,8 @@ Every check reads the one split of ``security.shell_split``. A finding is ``(wha
 
 Known limits, none of them held: ``at now``; ``ssh`` as the far end of a pipe; ``> >(sh)``; a line shaped like a
 table row; more than ``_DOWNLOAD_WINDOW`` commands, or ``_DOWNLOADS_KEPT`` later downloads, between a download and
-its run; a tool-call opening the executor cannot run; a bare ``data:text/html`` outside an attribute or link. There
-is no size cap before detection, and symbols of two characters still count in read mode.
+its run; a tool-call opening the executor cannot run; a bare ``data:text/html`` outside an attribute or link; a
+command name held in a variable with no default in the text. There is no size cap before detection.
 """
 
 import re

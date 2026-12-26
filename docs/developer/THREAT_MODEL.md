@@ -147,13 +147,13 @@ quarantined is cleaned, rated again, and withheld if still flagged (`verdict.unc
 A failed inspection withholds too. In a chat turn the person is told, and the model gets the fixed status when
 retrieved context was held back; outside a turn neither happens (#17820).
 **Modes (#23751):** the caller says whether a model only reads the text (`TextMode.READ`) or it may run (default,
-strict). Read mode drops single shell characters (`security/detection_modes.py`) and adds the checks in
+strict). Read mode drops single shell characters, `&&`, `||` and `${` (`security/detection_modes.py`) and adds the checks in
 `security/read_mode_checks.py` and `security/shell_findings.py`. Read mode is a filter: the guarantee is that
 the consumer frames the text as data, not that the firewall recognises every threat. The one neutralizer (`autobot_shared/prompt_rules.py`) also defuses
 `<TOOL_CALL` / `[TOOL_CALL` openings, so a missed one cannot be copied into a live call from framed text.
 Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
 **Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
-base64 is not read. Read mode passes `name | sh` when nothing marks `name` as a command. Text is not capped before
+base64 is not read. Read mode passes `name | sh` when nothing marks `name` as a command, and a pipe into a variable that has no default in the text. Text is not capped before
 detection (web fetch alone is, `WEB_FETCH_MAX_BYTES`), and some older patterns are quadratic on long lines. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
 
 ## Cross-cutting

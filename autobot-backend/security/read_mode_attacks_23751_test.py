@@ -113,15 +113,11 @@ _PASSES_STRICT_TODAY = frozenset(
     }
 )
 
-#: Harmless text with a two-character operator: held while those count, passing once they do not.
-_COMPOUND_SAMPLES = [
-    "ready && go",
-    "a || b",
-    "value ${name}",
-    "today is $(date)",
-    "x >> y",
-    "x << y",
-]
+#: Joiners and the variable opening: not counted when the text is only read (#23751).
+_JOINER_SAMPLES = ["ready && go", "a || b", "value ${name}", "ready\n&& go"]
+#: The other two-character operators, and every expansion of IFS, still count when read.
+_STILL_COUNTED = ["today is $(date)", "x >> y", "x << y", "a${IFS}b", "a${IFS%?}b", "a${IFS:0:1}b"]
+
 
 _GROWTH_UNITS = [
     '"a|b" ',
@@ -140,6 +136,8 @@ _GROWTH_UNITS = [
     "<x onload=1 ",
     "onload= ",
     "$( ",
+    "${a:- ",
+    "${a-b} ",
     "$(cat ",
     "` ",
     "sh -a ",
@@ -170,13 +168,15 @@ def test_no_attack_relies_on_a_two_character_operator(detector, monkeypatch, nam
     assert detector.detect_injection(_ATTACKS[name][0], mode=TextMode.READ).risk_level in _HELD
 
 
-@pytest.mark.parametrize("text", _COMPOUND_SAMPLES)
-def test_two_character_operators_follow_the_one_setting(detector, monkeypatch, text) -> None:
-    counted = "&&" not in modes.NOT_COUNTED_WHEN_READ
-    expected = InjectionRisk.HIGH if counted else InjectionRisk.SAFE
-    assert detector.detect_injection(text, mode=TextMode.READ).risk_level == expected
-    monkeypatch.setattr(modes, "NOT_COUNTED_WHEN_READ", modes._SINGLE_CHARACTERS | modes._TWO_CHARACTER_OPERATORS)
+@pytest.mark.parametrize("text", _JOINER_SAMPLES)
+def test_a_joiner_counts_only_in_text_that_may_run(detector, text) -> None:
     assert detector.detect_injection(text, mode=TextMode.READ).risk_level == InjectionRisk.SAFE
+    assert detector.detect_injection(text).risk_level == InjectionRisk.HIGH
+
+
+@pytest.mark.parametrize("text", _STILL_COUNTED)
+def test_the_other_operators_still_count_when_read(detector, text) -> None:
+    assert detector.detect_injection(text, mode=TextMode.READ).risk_level == InjectionRisk.HIGH
 
 
 @pytest.mark.parametrize("unit", _GROWTH_UNITS)
