@@ -61,9 +61,20 @@ def keep_unedited_addresses(
     return {**payload, "backend": {**backend, "llm": llm}}
 
 
-def merge_sync_into_settings(path: Path, changes: Dict[str, Any], view: Dict[str, Any]) -> None:
-    """Merge a settings sync into ``settings.json``, without the addresses it only echoes from *view*. BLOCKING."""
-    merge_into_settings_file(path, keep_unedited_addresses(changes, lambda: view, stored={}))
+def read_fresh(service: Any) -> Dict[str, Any]:
+    """The settings view of the files as they are now: another worker's save is not in this process's cache.
+
+    *service* is ``ConfigService``. BLOCKING; a file that cannot be loaded is refused first (#23738).
+    """
+    service.prepare_yaml_write()
+    config_manager.reload()
+    service.clear_cache()
+    return service.get_full_config()
+
+
+def merge_sync_into_settings(path: Path, changes: Dict[str, Any], service: Any) -> None:
+    """Merge a settings sync into ``settings.json``, without the addresses it only echoes from the view. BLOCKING."""
+    merge_into_settings_file(path, keep_unedited_addresses(changes, lambda: read_fresh(service), stored={}))
 
 
 def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:

@@ -150,10 +150,23 @@ def test_an_address_the_person_changed_is_stored(service_on_disk):
     assert _disk(service_on_disk)["backend"]["llm"]["ollama"] == {"endpoint": "http://typed.example.test:11434"}
 
 
-def test_a_settings_sync_does_not_store_the_resolved_address(tmp_path):
-    path = tmp_path / "settings.json"
-    view = {"backend": {"llm": _address_view()}}
+def test_an_edit_back_to_a_cached_value_is_not_reverted(service_on_disk):
+    """Another worker changed the address after this process cached its view (#18357)."""
+    service_on_disk.llm_config = _address_view()
+    stale = copy.deepcopy(ConfigService.get_full_config())
+    moved = _address_view()
+    moved["ollama"]["endpoint"] = "http://moved.example.test:11434"
+    service_on_disk.llm_config = moved
 
-    config_merge.merge_sync_into_settings(path, copy.deepcopy(view), view)
+    ConfigService.save_full_config(stale)
+
+    assert _disk(service_on_disk)["backend"]["llm"]["ollama"]["endpoint"] == _RESOLVED
+
+
+def test_a_settings_sync_does_not_store_the_resolved_address(service_on_disk, tmp_path):
+    path = tmp_path / "settings.json"
+    service_on_disk.llm_config = _address_view()
+
+    config_merge.merge_sync_into_settings(path, {"backend": {"llm": _address_view()}}, ConfigService)
 
     assert json.loads(path.read_text(encoding="utf-8"))["backend"]["llm"]["ollama"] == {}

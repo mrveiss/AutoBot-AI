@@ -216,12 +216,15 @@ def _named_address(name: str, value: str, node_port: int, default_port: int) -> 
     return url, parsed
 
 
-def configured_ollama_url(config: AutoBotConfig, value: object, name: str) -> str | None:
-    """The URL the setting *name* (a ``config.yaml`` key) dials; ``None`` when blank, unusable or a shipped default."""
+def configured_ollama_url(config: AutoBotConfig, value: object, name: str, port: int | None = None) -> str | None:
+    """The URL the setting *name* (a ``config.yaml`` key) dials; ``None`` when blank, unusable or a shipped default.
+
+    *port* is used by a value that is a bare host or scheme-less without one; it defaults to the node's port.
+    """
     if not isinstance(value, str):
         return None
     default_port = int(type(config.port).model_fields["ollama"].default)
-    named = _named_address(name, value, config.port.ollama, default_port)
+    named = _named_address(name, value, port or config.port.ollama, default_port)
     return named[0] if named else None
 
 

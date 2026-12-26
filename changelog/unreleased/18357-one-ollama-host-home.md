@@ -7,4 +7,6 @@ The Ollama address clients dial now has one home, `config.ollama_url`. An instal
 
 The overseer agent, the command explanation service, the config manager and the system validator use that address too, and saving the settings no longer stores it as if someone had typed it.
 
+Credentials embedded in a `config.yaml` Ollama endpoint (`user:password@host`) are no longer sent, so a server that needs them will refuse the request.
+
 Not changed here, so these do not follow a gateway URL: chat (`llm_handler.py` and the chat API) and the native deployment check.

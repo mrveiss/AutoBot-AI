@@ -35,19 +35,35 @@ def dialed(monkeypatch):
 
 
 class _Reader(ModelConfigMixin, ServiceConfigMixin):
-    """The two config mixins over a flat mapping standing in for ``config.yaml``."""
+    """The two config mixins over a ``backend.llm`` tree standing in for the merged configuration."""
 
-    def __init__(self, values=None, host="127.0.0.1"):
-        self.values, self.host = values or {}, host
+    def __init__(self, llm=None, host="127.0.0.1", port=11434):
+        self.tree, self.host, self.port = {"backend": {"llm": llm or {}}}, host, port
 
     def get_nested(self, path, default=None):
-        return self.values.get(path, default)
+        value = self.tree
+        for key in path.split("."):
+            if not isinstance(value, dict) or key not in value:
+                return default
+            value = value[key]
+        return value
 
     def get_host(self, service):
         return self.host
 
     def get_port(self, service):
-        return 11434
+        return self.port
+
+
+def _merged_llm(flat):
+    """``backend.llm`` as production has it: the real defaults, with *flat* from ``config.yaml`` on top."""
+    return {**get_default_config()["backend"]["llm"], "ollama": {"endpoint": flat}}
+
+
+def _both(llm):
+    """What the model router and the settings view each resolve for one merged ``backend.llm``."""
+    reader = _Reader(llm)
+    return reader.get_ollama_endpoint_for_model("small:model"), reader._resolve_ollama_endpoint(llm)
 
 
 @pytest.mark.parametrize(
@@ -68,19 +84,29 @@ def test_the_overseer_fallbacks_dial_the_ssot_url(monkeypatch, dialed, module, s
 @pytest.mark.parametrize("stored", ["", _SHIPPED, "http://localhost:11434/api/generate", "ftp://node.example.test"])
 def test_an_unset_config_yaml_endpoint_falls_back_to_the_ssot_url(dialed, stored):
     dialed(_GATEWAY)
-    reader = _Reader({"backend.llm.ollama.endpoint": stored})
 
-    assert reader.get_ollama_endpoint_for_model("small:model") == _GATEWAY
-    assert reader._resolve_ollama_endpoint({"ollama": {"endpoint": stored}}) == _GATEWAY
+    assert _both(_merged_llm(stored)) == (_GATEWAY, _GATEWAY)
 
 
 def test_a_config_yaml_endpoint_a_person_set_still_wins(dialed):
     dialed(_GATEWAY)
-    stored = "http://typed.example.test:11434"
-    reader = _Reader({"backend.llm.ollama.endpoint": stored})
+    typed = "http://typed.example.test:11434"
+    llm = _merged_llm(typed)
 
-    assert reader.get_ollama_endpoint_for_model("small:model") == stored
-    assert reader._resolve_ollama_endpoint({"ollama": {"endpoint": stored}}) == stored
+    assert llm["local"]["providers"]["ollama"]["endpoint"] == f"{_GATEWAY}/api/generate"  # the default is there
+    assert _both(llm) == (typed, typed)
+
+
+def test_a_dumped_default_is_not_typed_but_a_typed_legacy_endpoint_is(dialed):
+    dialed(_GATEWAY)
+    llm = _merged_llm(_SHIPPED)
+    providers = llm["local"]["providers"]["ollama"]
+
+    providers["endpoint"] = "http://old.example.test:11434/api/generate"
+    assert _both(llm) == (_GATEWAY, _GATEWAY)
+
+    providers["endpoint"] = "http://legacy.example.test:11434"
+    assert _both(llm) == (providers["endpoint"], providers["endpoint"])
 
 
 def test_the_infrastructure_host_applies_only_when_no_variable_names_an_address(dialed):
@@ -89,6 +115,12 @@ def test_the_infrastructure_host_applies_only_when_no_variable_names_an_address(
     assert reader._resolve_default_ollama_endpoint() == "http://infra.example.test:11434"
     dialed(_GATEWAY)
     assert reader._resolve_default_ollama_endpoint() == _GATEWAY
+
+
+def test_a_raw_ipv6_infrastructure_host_is_bracketed(dialed):
+    dialed(_SHIPPED)
+
+    assert _Reader(host="::1", port=21434)._resolve_default_ollama_endpoint() == "http://[::1]:21434"
 
 
 def test_the_default_structure_and_the_service_url_are_the_ssot_url(dialed):
