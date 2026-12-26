@@ -47,11 +47,16 @@ async def _async_write_verbatim(
     """Obtain VerbatimStore singleton and append one turn chunk."""
     from datetime import datetime, timezone
 
+    from chat_history.conversation_tombstone import chat_was_deleted
+    from memory.deleted_chat_writes import undone_if_chat_deleted
     from memory.verbatim_store import get_verbatim_store
 
     ts = datetime.fromisoformat(timestamp_iso).replace(tzinfo=timezone.utc)
+    # #23894: a late turn of a deleted chat saves nothing
+    if await chat_was_deleted(session_id):
+        return ""
     store = await get_verbatim_store()
-    return await store.append(
+    chunk_id = await store.append(
         session_id=session_id,
         turn=turn,
         role=role,
@@ -59,6 +64,9 @@ async def _async_write_verbatim(
         timestamp=ts,
         user_id=user_id,
     )
+    if await undone_if_chat_deleted(session_id, "verbatim turns", lambda: store.delete_chunk(chunk_id)):
+        return ""
+    return chunk_id
 
 
 async def _async_extract_facts(session_id: str, conversation_text: str, user_id: str | None) -> int:
@@ -172,11 +180,16 @@ async def _async_compact_snapshot(session_id: str, conversation_snapshot: str, u
     """Persist pre-compaction snapshot to verbatim store."""
     from datetime import datetime, timezone
 
+    from chat_history.conversation_tombstone import chat_was_deleted
+    from memory.deleted_chat_writes import undone_if_chat_deleted
     from memory.verbatim_store import get_verbatim_store
+
+    if await chat_was_deleted(session_id):  # #23894
+        return
 
     store = await get_verbatim_store()
     ts = datetime.now(tz=timezone.utc)
-    await store.append(
+    chunk_id = await store.append(
         session_id=session_id,
         turn=-1,  # -1 sentinel = pre-compaction snapshot
         role="assistant",
@@ -184,6 +197,7 @@ async def _async_compact_snapshot(session_id: str, conversation_snapshot: str, u
         timestamp=ts,
         user_id=user_id,
     )
+    await undone_if_chat_deleted(session_id, "verbatim turns", lambda: store.delete_chunk(chunk_id))
 
 
 # ---------------------------------------------------------------------------

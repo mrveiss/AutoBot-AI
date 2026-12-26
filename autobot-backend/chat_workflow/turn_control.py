@@ -38,6 +38,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
+from services.llm_default_route import SwitchRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
 
@@ -97,6 +98,7 @@ async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
     Owns the active-request slot ``post`` takes on success: released once when the scope exits, however it exits. A
     failed ``post`` already released its own slot before raising, so nothing is released on that path.
     """
+    await ollama_turn_model(str(payload.get("model") or ""), named=True)  # a resumed turn too (#23730)
     timeout = aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT)
     async with (
         llm_call_cap(),
@@ -357,6 +359,17 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
 
     return stream_turn(session_id, body, unfinished)
+
+
+async def stored_refusal(manager, session_id: str, refusal: SwitchRefused, collected: list) -> WorkflowMessage:
+    """The older path's refusal as the turn's error message, stored after what the turn had *collected* (#23730)."""
+    message = WorkflowMessage(type="error", content=str(refusal), metadata={"error": True})
+    kept = [item for item in collected if item.content]  # not the empty stream markers
+    try:
+        await manager._persist_workflow_messages(session_id, [*kept, message], [], selected_model="")
+    except Exception as exc:  # noqa: BLE001 - the user is still told
+        logger.error("Failed to persist a refused turn for session %s: %s", session_id, exc, exc_info=True)
+    return message
 
 
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:

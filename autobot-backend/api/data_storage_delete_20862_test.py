@@ -5,12 +5,13 @@
 """The admin delete-conversation route removes chat files through the locked delete (#20862)."""
 
 import threading
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis.aioredis
 import pytest
 
 from api import data_storage
+from api.schemas_chat_memory import MemoryCleanupResult
 from chat_history import session_lease as lease_mod
 from chat_history.file_io import FileIOMixin
 from chat_history.security import SecurityMixin
@@ -54,6 +55,8 @@ def route(tmp_path, monkeypatch):
     manager = _Manager(str(chats))
     monkeypatch.setattr(data_storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: manager)
+    nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
+    monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
     return chats, manager
 
 

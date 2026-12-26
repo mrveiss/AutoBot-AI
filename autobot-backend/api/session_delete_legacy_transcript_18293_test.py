@@ -31,6 +31,7 @@ import api.chat as chat_api
 import api.chat_sessions as chat_sessions
 import api.legacy_transcript_disposal as disposal
 from api.schemas_chat import SessionCreate
+from api.schemas_chat_memory import MemoryCleanupResult
 from autobot_shared.ssot_config import config
 from chat_history import ChatHistoryManager
 from chat_workflow.conversation import ConversationHandlerMixin
@@ -128,6 +129,8 @@ class _World:
             return f"approval-{len(self.proposals)}"
 
         monkeypatch.setattr(disposal, "propose_transcript_disposal", _propose)
+        nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
+        monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
 
     def request(self):
         return SimpleNamespace(

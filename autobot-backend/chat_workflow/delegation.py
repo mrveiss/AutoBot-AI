@@ -161,6 +161,18 @@ async def _run_claude_code_subagent(
     return result.stdout or result.stderr or ""
 
 
+async def _subagent_target(manager: Any, default_model: str) -> Dict[str, str]:
+    """The model a subagent runs on and the ``/api/generate`` URL it posts to, as the chat turn resolves them.
+
+    Raises ``SwitchRefused`` while the provider switch points away from Ollama (#23730).
+    """
+    from services.llm_default_route import ollama_turn_model
+
+    model = await ollama_turn_model(default_model, named=False)
+    endpoint = await manager._resolve_ollama_endpoint(model)  # SLM discovery first, as the turn (#18357)
+    return {"selected_model": model, "ollama_endpoint": endpoint}
+
+
 async def _run_internal_subagent(
     task: str, agent_type: str, depth: int, auth_role: str = DEFAULT_AUTH_ROLE, inherited: Inheritance = NO_INHERITANCE
 ) -> str:
@@ -179,9 +191,9 @@ async def _run_internal_subagent(
 
     session_id = f"delegate-{agent_type}-d{depth}"
     agent_ctx, work_item_id, approval_categories = build_governed_identity({"agent_id": agent_type}, session_id)
+    manager = get_chat_workflow_manager()
     ctx = LLMIterationContext(
-        ollama_endpoint=config.ollama_endpoint,
-        selected_model=config.llm.default_model,
+        **await _subagent_target(manager, config.llm.default_model),
         session_id=session_id,
         terminal_session_id=session_id,
         used_knowledge=False,
@@ -215,7 +227,7 @@ async def _run_internal_subagent(
     # state off the per-call ctx (sessions/history never touched). The lone shared
     # instance var it toggles, ``_current_lightweight_mode``, only tags stream-cost
     # metadata (best-effort; GH#11216 tracks moving it onto ctx for full isolation).
-    async for item in get_chat_workflow_manager()._execute_llm_continuation_loop(ctx):
+    async for item in manager._execute_llm_continuation_loop(ctx):
         # The loop streams WorkflowMessages, then yields a final
         # ``(all_llm_responses, execution_history, error)`` tuple.
         if isinstance(item, tuple) and len(item) == 3:
@@ -294,3 +306,42 @@ async def run_delegated_subtask(
         "[GH#11266] delegation done: child=%s depth=%d elapsed=%.2fs", agent_type, depth, time.monotonic() - started
     )
     return result
+
+
+async def run_delegation_call(task: str, params: Dict[str, Any], ctx: Any, execution_results: list):
+    """One permitted ``delegate`` tool call: run the subtask, record its result and yield what the user sees.
+
+    A switch refusal is not a failed delegation: it is raised, so the turn says and stores it once (#23730).
+    """
+    from async_chat_workflow import WorkflowMessage
+    from services.llm_default_route import SwitchRefused
+
+    agent_type = params.get("agent_type", "research_agent")
+    engine = params.get("engine", "claude_code")
+    depth = int(((getattr(ctx, "context", None) or {}) if ctx else {}).get("delegation_depth", 0))
+    record = {"tool": "delegate", "task": task}
+    try:
+        result = await run_delegated_subtask(
+            task,
+            agent_type=agent_type,
+            depth=depth,
+            engine=engine,
+            auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
+            parent=ctx,  # #16950: the child inherits the parent's authority
+        )
+    except SwitchRefused:
+        raise
+    except Exception as exc:
+        logger.warning("[GH#11207] Delegation failed: %s", exc)
+        execution_results.append({**record, "status": "error", "error": str(exc)})
+        metadata = {"message_type": "delegate_tool", "error": True}
+        yield WorkflowMessage(type="error", content=f"Delegation failed: {exc}", metadata=metadata)
+        return
+    execution_results.append(
+        {**record, "agent_type": agent_type, "engine": engine, "status": "completed", "result": result}
+    )
+    yield WorkflowMessage(
+        type="delegation",
+        content=f"Subagent ({agent_type}) completed: {result[:200]}",
+        metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
+    )

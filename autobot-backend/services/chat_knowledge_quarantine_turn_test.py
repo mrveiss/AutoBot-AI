@@ -100,7 +100,7 @@ async def _request_params(handler, session, budget=None):
 
     With *budget* the real allocator runs too, at that many prompt tokens.
     """
-    handler._select_turn_model = MagicMock(return_value="test-model")
+    handler._select_turn_model = AsyncMock(return_value="test-model")
     handler._resolve_ollama_endpoint = AsyncMock(return_value="http://test")
     handler._build_system_prompt = AsyncMock(return_value="SYSTEM")
     handler._build_conversation_context = MagicMock(return_value="")

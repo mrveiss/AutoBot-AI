@@ -288,26 +288,27 @@ class VerbatimStore:
             logger.debug("VerbatimStore._index_symbolic failed (non-fatal)", exc_info=True)
 
     async def _deindex_symbolic(self, chunk_ids: List[str]) -> None:
-        """Remove chunk_ids from the inverted index (called on delete). Best-effort."""
+        """Remove chunk_ids from the inverted index (called on delete).
+
+        Raises on failure (#23894): the terms are words from the turns, so a delete
+        that could not remove them has not finished.
+        """
         if not chunk_ids:
             return
-        try:
-            from autobot_shared.redis_client import get_redis_client
+        from autobot_shared.redis_client import get_redis_client
 
-            redis = await get_redis_client(database="knowledge")
-            for chunk_id in chunk_ids:
-                chunk_key = _SYM_CHUNK_KEY.format(chunk_id=chunk_id)
-                raw_terms = await redis.smembers(chunk_key)
-                terms = [decode_redis_value(t) for t in raw_terms]
-                if not terms:
-                    continue
-                pipe = redis.pipeline()
-                for term in terms:
-                    pipe.srem(_SYM_TERM_KEY.format(term=term), chunk_id)
-                pipe.delete(chunk_key)
-                await pipe.execute()
-        except Exception:
-            logger.debug("VerbatimStore._deindex_symbolic failed (non-fatal)", exc_info=True)
+        redis = await get_redis_client(database="knowledge")
+        for chunk_id in chunk_ids:
+            chunk_key = _SYM_CHUNK_KEY.format(chunk_id=chunk_id)
+            raw_terms = await redis.smembers(chunk_key)
+            terms = [decode_redis_value(t) for t in raw_terms]
+            if not terms:
+                continue
+            pipe = redis.pipeline()
+            for term in terms:
+                pipe.srem(_SYM_TERM_KEY.format(term=term), chunk_id)
+            pipe.delete(chunk_key)
+            await pipe.execute()
 
     async def search_symbolic(
         self,
@@ -478,6 +479,13 @@ class VerbatimStore:
         chunks.sort(key=lambda c: c["score"], reverse=True)
         return chunks
 
+    async def delete_chunk(self, chunk_id: str) -> None:
+        """Delete one chunk and its index terms (#23894)."""
+        collection = await self._get_collection()
+        await collection.delete(ids=[chunk_id])
+        if _SYMBOLIC_INDEX_ENABLED:
+            await self._deindex_symbolic([chunk_id])
+
     async def delete_session(self, session_id: str) -> int:
         """Delete all verbatim chunks for a session (opt-out / retention).
 
@@ -499,9 +507,10 @@ class VerbatimStore:
         count = len(existing_ids)
 
         if count > 0:
-            await collection.delete(where=where)
+            # Index first: once the chunks are gone a retry could not find their ids.
             if _SYMBOLIC_INDEX_ENABLED:
                 await self._deindex_symbolic(existing_ids)
+            await collection.delete(where=where)
             logger.info(
                 "VerbatimStore.delete_session: removed %d chunks for session %s",
                 count,

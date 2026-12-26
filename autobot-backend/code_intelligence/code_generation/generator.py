@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared.response_failure import response_failed
+from services.llm_default_route import OLLAMA_ONLY
 
 from .diff import DiffGenerator
 from .prompts import PromptTemplateManager
@@ -319,6 +320,7 @@ class LLMCodeGenerator:
             response = await self.llm_client.chat(
                 messages=messages,
                 model_name=self.model_name,
+                provider_name=OLLAMA_ONLY,  # the default model is an Ollama tag (#23730)
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
             )

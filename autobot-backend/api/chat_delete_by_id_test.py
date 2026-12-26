@@ -25,6 +25,9 @@ class _FakeHistory:
     def __init__(self, sessions):
         self.sessions = set(sessions)
 
+    def chats_directory(self):
+        return "no-chat-files-here"  # #23894: nothing stored, so no memory purge
+
     async def get_session_message_count(self, session_id):
         return 0
 
@@ -67,7 +70,8 @@ async def test_the_session_is_gone_afterwards():
     response = await _call(history, "c1")
     body = json.loads(response.body)
     assert response.status_code == 200
-    assert body["data"] == {"session_id": "c1", "deleted": True}
+    assert (body["data"]["session_id"], body["data"]["deleted"]) == ("c1", True)
+    assert body["data"]["memory_cleanup"]["verbatim_error"] is None
     assert history.sessions == {"c2"}
 
 

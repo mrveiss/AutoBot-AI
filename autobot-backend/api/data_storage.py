@@ -18,6 +18,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.chat_memory_cleanup import kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
     category_dir,
@@ -446,25 +447,31 @@ async def delete_conversation(
         chats_dir = Path(manager.chats_directory())  # the directory delete_session itself works on
         names = [f"{conversation_id}{suffix}" for suffix in _SESSION_FILE_SUFFIXES] + [f"chat_{conversation_id}.json"]
         present = [n for n in names if validate_relative_path(n, chats_dir).exists()]
-        try:
-            deleted = await manager.delete_session(conversation_id)
-            if not deleted and any(validate_relative_path(n, chats_dir).exists() for n in present):
-                errors.append("Error deleting chat file")  # the manager refused and a file is still there
-        except SessionLeaseError:
-            raise  # answered by the app-wide handler (initialization/session_lease_handlers.py)
-        except Exception:
-            logger.exception("Unexpected error deleting conversation files")
-            errors.append("Error deleting chat file")
-        files_deleted.extend(n for n in present if not validate_relative_path(n, chats_dir).exists())
+        async with memory_purged_for_delete(manager, conversation_id) as memory_before:  # #23894
+            try:
+                deleted = await manager.delete_session(conversation_id)
+                if not deleted and any(validate_relative_path(n, chats_dir).exists() for n in present):
+                    errors.append("Error deleting chat file")  # the manager refused and a file is still there
+            except SessionLeaseError:
+                raise  # answered by the app-wide handler (initialization/session_lease_handlers.py)
+            except Exception:
+                logger.exception("Unexpected error deleting conversation files")
+                errors.append("Error deleting chat file")
+            files_deleted.extend(n for n in present if not validate_relative_path(n, chats_dir).exists())
+        errors.extend(await kept_chat_errors(manager, conversation_id, memory_before))
 
         if not files_deleted and not errors:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
+
+        memory_cleanup = await purge_memory_after_delete(conversation_id, memory_before)
+        errors.extend(e for k, e in memory_cleanup.items() if k.endswith("_error") and e)
 
         return {
             "conversation_id": conversation_id,
             "files_deleted": files_deleted,
             "errors": errors,
             "success": len(errors) == 0,
+            "memory_cleanup": memory_cleanup,
         }
 
     except (HTTPException, SessionLeaseError):
