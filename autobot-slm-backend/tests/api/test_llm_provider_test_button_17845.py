@@ -92,6 +92,44 @@ def test_a_stored_key_is_never_sent_to_an_endpoint_the_request_chose(client_for,
     assert outbound == []
 
 
+def test_a_stored_key_that_cannot_be_read_is_a_failed_test_and_nothing_is_sent(
+    client_for, slm, outbound, monkeypatch  # noqa: F811
+):
+    def _undecryptable(_value):
+        raise ValueError("Decryption failed")
+
+    monkeypatch.setattr(sys.modules["services.encryption"], "decrypt_data", _undecryptable)
+    client = client_for(_db(api_key="stale-ciphertext"))  # pragma: allowlist secret
+    result = _test(client, provider="openai", endpoint=_SAVED_URL)
+    assert result["success"] is False and "could not be read" in result["message"]
+    assert outbound == []
+
+
+def test_a_vault_that_cannot_open_the_key_is_a_503_and_nothing_is_sent(
+    client_for, slm, outbound, monkeypatch  # noqa: F811
+):
+    _seed(slm, _REF_NAME)
+    monkeypatch.setattr(slm.module, "vault_readable", lambda: False)
+    client = client_for(_db(api_key_ref=_REF_NAME))
+    answer = client.post(f"{_PATH}/test", json={"provider": "openai", "endpoint": _SAVED_URL})
+    assert answer.status_code == 503, answer.text
+    assert outbound == []
+
+
+@pytest.mark.parametrize("typed", ["", "sk-typed-0002"], ids=["no key", "key entered again"])
+def test_a_new_endpoint_needs_the_key_entered_again(client_for, slm, typed):  # noqa: F811
+    _seed(slm, _REF_NAME)
+    db = _db(api_key_ref=_REF_NAME)
+    client = client_for(db)
+    body = client.get(_PATH).json()["config"]
+    body["providers"][0].update(endpoint=_OTHER_URL, api_key=typed)
+
+    put = client.put(_PATH, json=body)
+
+    assert put.status_code == (200 if typed else 409), put.text
+    assert db.stored()["openai"]["endpoint"] == (_OTHER_URL if typed else _SAVED_URL)
+
+
 @pytest.mark.parametrize("name", ["openai", "not-saved"])
 def test_a_key_in_the_request_goes_to_the_requests_endpoint(client_for, slm, outbound, name):  # noqa: F811
     _seed(slm, _REF_NAME)
