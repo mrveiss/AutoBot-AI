@@ -476,6 +476,7 @@
     # Short aliases for inventory-derived IPs (no hardcoded addresses)
     _frontend_ip: "{{ frontend_host }}"
     _redis_ip: "{{ redis_host }}"
+    _redis_port: "{{ redis_port }}"
     _aiml_ip: "{{ ai_stack_host }}"
     _ai_stack_port: "{{ ai_stack_port }}"
 

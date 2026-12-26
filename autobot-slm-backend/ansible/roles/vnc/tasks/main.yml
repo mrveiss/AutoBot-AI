@@ -224,11 +224,10 @@
   ansible.builtin.fail:
     msg: >-
       vnc_type={{ vnc_type }} is not "desktop" -- this role's secrets-vault registration
-      reaches the backend over plain HTTP (backend_port is loopback-only, no TLS listener),
-      which is only safe for the co-located desktop host. Wire real HTTPS with certificate
-      validation (the shared TLS keypair, #16020) before enabling this for a genuinely
-      remote host; sending the password in cleartext cross-host is not an acceptable
-      fallback.
+      is written for the desktop only. It calls the backend from the backend's own host, over
+      loopback (backend_port has no TLS listener). Any other type needs the same path, or real
+      HTTPS with certificate validation (#16020), before it is enabled; sending the password in
+      cleartext between hosts is not an acceptable fallback.
   when:
     - vnc_password_result.stdout | length > 0
     - vnc_type != 'desktop'

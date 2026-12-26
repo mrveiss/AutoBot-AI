@@ -27,6 +27,8 @@ from typing import Any, AsyncIterator, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
 from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, strip_bedrock_profile_prefix
+from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
@@ -200,9 +202,9 @@ class BedrockProvider(BaseProvider):
 
         return {
             "prompt": prompt,
-            "max_gen_len": request.max_tokens or 2048,
-            "temperature": request.temperature if request.temperature is not None else 0.7,
-            "top_p": 0.9,
+            "max_gen_len": request.max_tokens or ModelConfig.DEFAULT_MAX_TOKENS,
+            "temperature": request.temperature if request.temperature is not None else config.llm_temperature,
+            "top_p": config.llm_top_p,
         }
 
     def _build_mistral_request(self, request: LLMRequest) -> Dict[str, Any]:
@@ -221,9 +223,9 @@ class BedrockProvider(BaseProvider):
 
         return {
             "prompt": prompt,
-            "max_tokens": request.max_tokens or 2048,
-            "temperature": request.temperature if request.temperature is not None else 0.7,
-            "top_p": 0.9,
+            "max_tokens": request.max_tokens or ModelConfig.DEFAULT_MAX_TOKENS,
+            "temperature": request.temperature if request.temperature is not None else config.llm_temperature,
+            "top_p": config.llm_top_p,
         }
 
     def _build_titan_request(self, request: LLMRequest) -> Dict[str, Any]:
@@ -238,8 +240,8 @@ class BedrockProvider(BaseProvider):
             "inputText": prompt.strip(),
             "textGenerationConfig": {
                 "maxTokenCount": request.max_tokens or 4096,
-                "temperature": request.temperature if request.temperature is not None else 0.7,
-                "topP": 0.9,
+                "temperature": request.temperature if request.temperature is not None else config.llm_temperature,
+                "topP": config.llm_top_p,
             },
         }
 
@@ -260,7 +262,7 @@ class BedrockProvider(BaseProvider):
             "messages": chat_messages,
             "inferenceConfig": {
                 "max_new_tokens": request.max_tokens or 4096,
-                "temperature": request.temperature if request.temperature is not None else 0.7,
+                "temperature": request.temperature if request.temperature is not None else config.llm_temperature,
             },
         }
 

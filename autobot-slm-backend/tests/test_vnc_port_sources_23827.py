@@ -87,9 +87,38 @@ def test_no_playbook_names_the_vnc_service_itself() -> None:
     assert naming == ["deploy-native-services.yml"], "that one installs a unit of its own by this name"
     assert stated.search('      loop:\n        - "autobot-vnc-server"\n')
     assert stated.search("        name: vnc-server") and stated.search('-a "name=autobot-vnc-server state=started"')
-    installed = _load("roles/vnc/defaults/main.yml")["vnc_service_name"]
-    fallback = re.findall(r"vnc_service_name \| default\('([\w-]+)'\)", files[0].read_text(encoding="utf-8"))
-    assert fallback == [installed] * 2
+
+
+def test_deploy_sh_starts_and_stops_both_units_on_every_desktop() -> None:
+    script = (_ANSIBLE / "deploy.sh").read_text(encoding="utf-8")
+    assert re.findall(r'"vnc-service-control\.yml".*vnc_service_state=(\w+)', script) == ["started", "stopped"]
+    assert "ansible vnc_nodes" not in script, "a desktop declared with the role need not be in that group"
+    (play,) = _load("playbooks/vnc-service-control.yml")
+    assert play["hosts"] == "all"
+    assert [t["when"] for t in _vnc_includes(play)] == ["role_vnc_active | default(false) | bool"]
+    steps = [(t["ansible.builtin.systemd"]["name"], t.get("when")) for t in _load("roles/vnc/tasks/service_state.yml")]
+    websockify, on = "{{ websockify_service_name }}", "websockify_enabled | bool"
+    assert steps == [
+        (websockify, ["vnc_service_state == 'stopped'", on]),
+        ("{{ vnc_service_name }}", None),
+        (websockify, ["vnc_service_state == 'started'", on]),
+    ]
+
+
+def test_the_registration_names_the_port_the_desktop_listens_on() -> None:
+    """Left out, the SLM stores 5900 plus the display and ignores an inventory's own base port."""
+    (task,) = _load("roles/vnc/tasks/register-credentials.yml")
+    port = task["vars"]["node_credentials_body"]["vnc_port"]
+    assert _render(port, vnc_rfb_port="6001") == "6001"
+
+
+def test_a_bootstrap_without_an_inventory_loads_the_shared_ports_first() -> None:
+    (play,) = _load("playbooks/bootstrap-node.yml")
+    names = [task["name"] for task in play["tasks"]]
+    load = names.index("Load the shared settings when the inventory has none")
+    assert load < names.index("Allow the VNC ports on a vnc node")
+    assert play["tasks"][load]["when"] == "vnc_rfb_base_port is not defined"
+    assert play["tasks"][load]["ansible.builtin.include_vars"]["file"].endswith("/inventory/group_vars/all.yml")
 
 
 def test_the_browser_desktop_listens_on_the_port_its_firewall_rule_opens() -> None:
@@ -118,8 +147,41 @@ def test_no_role_states_a_vnc_port_of_its_own() -> None:
     assert stated.search("vnc: 5900  # x") and not stated.search("# display :1 is 5901")
 
 
+_NAMED = re.compile(r"(?<![\w.])vnc_port(?!\w)")
+_REGISTRATION = "roles/vnc/tasks/register-credentials.yml"
+# The SLM's API calls the field `vnc_port`, so the body the role sends has it once, with the role's own port as value.
+_API_FIELD = re.compile(
+    r'^( +node_credentials_body:\n(?: {6}.*\n)*?) {6}vnc_port: "\{\{ vnc_rfb_port \| int \}\}"$', re.MULTILINE
+)
+
+
+def _vnc_port_names(rel: str, text: str) -> list[str]:
+    return _NAMED.findall(_API_FIELD.sub(r"\1", text, count=1) if rel == _REGISTRATION else text)
+
+
 def test_one_name_no_longer_means_three_ports() -> None:
-    named = re.compile(r"(?<![\w.])vnc_port(?!\w)")
     files = [p for p in _ANSIBLE.rglob("*") if p.is_file() and p.suffix in {".yml", ".j2"}]
     assert len(files) > 100, "the scan does not reach the playbooks"
-    assert [str(p.relative_to(_ANSIBLE)) for p in files if named.search(p.read_text(encoding="utf-8"))] == []
+    texts = {p.relative_to(_ANSIBLE).as_posix(): p.read_text(encoding="utf-8") for p in files}
+    assert [rel for rel, text in texts.items() if _vnc_port_names(rel, text)] == []
+
+
+_FIELD = '      vnc_port: "{{ vnc_rfb_port | int }}"\n'
+_BODY = "  vars:\n    node_credentials_body:\n      port: 1\n"
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "refused"),
+    [
+        (_REGISTRATION, _BODY + _FIELD, 0),
+        ("roles/vnc/tasks/verify.yml", _BODY + _FIELD, 1),
+        (_REGISTRATION, _BODY + _FIELD + _FIELD, 1),
+        (_REGISTRATION, _BODY + _FIELD + '      port: "{{ vnc_port }}"\n', 1),
+        (_REGISTRATION, "  vars:\n" + _FIELD, 1),
+        (_REGISTRATION, _BODY + "    node_credentials_kind: VNC\n" + _FIELD, 1),
+        (_REGISTRATION, _BODY + '      vnc_port: "{{ websockify_port | int }}"\n', 1),
+        (_REGISTRATION, _BODY + '      vnc_port: "{{ vnc_rfb_port | default(vnc_port) }}"\n', 2),
+    ],
+)
+def test_only_the_field_of_the_api_body_may_have_that_name(rel: str, text: str, refused: int) -> None:
+    assert len(_vnc_port_names(rel, text)) == refused

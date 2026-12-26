@@ -307,7 +307,7 @@ start_services() {
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=started enabled=yes" --become
     sleep 5
 
-    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=started enabled=yes" --become
+    run_playbook "vnc-service-control.yml" "Starting the VNC desktop" "-e vnc_service_state=started"
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=started enabled=yes" --become
 
     success "All services started"
@@ -316,9 +316,9 @@ start_services() {
 stop_services() {
     log "INFO" "🛑 Stopping AutoBot services..."
 
-    # Stop services in reverse order
+    # Stop services in reverse order; run_playbook exits on failure, so it runs in a subshell and the rest still stop
     ansible browser -i "$INVENTORY_FILE" -m systemd -a "name=autobot-playwright state=stopped" --become || true
-    ansible vnc_nodes -i "$INVENTORY_FILE" -m systemd -a "name={{ vnc_service_name | default('vnc-server') }} state=stopped" --become || true
+    (run_playbook "vnc-service-control.yml" "Stopping the VNC desktop" "-e vnc_service_state=stopped") || warn "The VNC desktop was not stopped on every node"
 
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=autobot-frontend state=stopped" --become || true
     ansible frontend -i "$INVENTORY_FILE" -m systemd -a "name=nginx state=stopped" --become || true

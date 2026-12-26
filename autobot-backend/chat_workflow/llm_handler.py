@@ -49,6 +49,7 @@ from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
+from .turn_identity import turn_identity, turn_kb_principal
 
 logger = get_logger(__name__)
 
@@ -313,20 +314,17 @@ async def _emit_tool_error(tool_name: str, error: Exception, session_id: str, co
     await get_extension_manager().invoke_hook(HookPoint.TOOL_ERROR, ctx)
 
 
-async def _retrieve_trajectory_block(session: WorkflowSession, message: str, lightweight_mode: bool) -> str:
+async def _retrieve_trajectory_block(context: Optional[Dict[str, Any]], message: str, lightweight_mode: bool) -> str:
     """#11261: search-before -- similar high-reward past turns as an untrusted reference block.
 
-    User/tenant-scoped by the store; skipped in lightweight mode and fully non-fatal.
+    Scoped to this turn's verified user and company (#23822); skipped in lightweight mode and fully non-fatal.
     """
     if lightweight_mode:
         return ""
     from chat_workflow.trajectory_context import retrieve_trajectory_context
 
-    return await retrieve_trajectory_context(
-        message,
-        user_id=str(session.metadata.get("user_id") or ""),
-        tenant_id=str(session.metadata.get("tenant_id") or ""),
-    )
+    user_id, company_id = turn_identity(context)
+    return await retrieve_trajectory_context(message, user_id=user_id, tenant_id=company_id)
 
 
 async def _emit_prompt_hooks(
@@ -521,7 +519,9 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
         return render_context(session.conversation_history, rolling_summary)
 
-    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession, model_name: str) -> tuple:
+    async def _retrieve_knowledge_context(
+        self, message: str, session: WorkflowSession, model_name: str, principal: Any
+    ) -> tuple:
         """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
         try:
             (
@@ -533,7 +533,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
                 query=message,
                 conversation_history=session.conversation_history or [],
                 top_k=5,
-                principal=session.kb_principal(),  # #16664: retrieve as the turn's user
+                principal=principal,  # #16664: retrieve as the turn's user
                 budget=True,  # #3770/#10837, inside retrieval since #23773
                 model_name=model_name,
             )
@@ -680,6 +680,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         use_knowledge: bool = True,
         language: Optional[str] = None,
         lightweight_mode: bool = False,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Prepare LLM request parameters including endpoint, model, and prompt.
 
@@ -687,9 +688,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         Issue MVA-1992: lightweight_mode bypasses RAG/memory for trivial queries.
         Issue #11585: session.metadata["model_override"] (per-request/per-conversation
         choice) takes priority over the global config default.
-        #13687/#13704: L4's goal ancestry is resolved from the server-side
-        session binding, not from any parameter threaded through here — the
-        request context and session metadata are both client-influenced.
+        #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
         selected_model = self._select_turn_model(session)
         ollama_endpoint = await self._resolve_ollama_endpoint(selected_model)
@@ -698,12 +697,15 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         await _emit_before_prompt_build(
             session.session_id, {"message": message, "use_knowledge": use_knowledge, "language": language}
         )
-        system_prompt = await self._build_system_prompt(session, message, language, selected_model, lightweight_mode)
+        principal = turn_kb_principal(context)  # who this turn reads as; never the shared session's (#23822)
+        system_prompt = await self._build_system_prompt(
+            session, message, language, selected_model, lightweight_mode, principal
+        )
         conversation_context = self._build_conversation_context(session, await prompt_summary(session))
         knowledge_context, citations = await self._retrieve_prompt_knowledge(
-            session, message, selected_model, use_knowledge, lightweight_mode
+            session, message, selected_model, use_knowledge, lightweight_mode, principal
         )
-        trajectory_context = await _retrieve_trajectory_block(session, message, lightweight_mode)
+        trajectory_context = await _retrieve_trajectory_block(context, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
             knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
         )
@@ -744,34 +746,32 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         language: Optional[str],
         selected_model: str,
         lightweight_mode: bool,
+        principal: Any,
     ) -> str:
         """System prompt: the stable hashed text first, then the volatile memory context (#17278)."""
-        company_id = session.metadata.get("company_id") if session and session.metadata else None
+        company_id = getattr(principal, "company_id", None)  # SYSTEM_SCOPE (no verified user) has none
         system_prompt = self._get_system_prompt(language=language, company_id=company_id)
         # #17278: the stable text (hook-rewritten, hashed for drift) leads; volatile memory follows it.
         system_prompt = await _emit_system_prompt_ready(system_prompt, session)
         record_session_prefix(session, language, company_id, bool(self._get_compose_tool_prompt()), system_prompt)
-        # Issue #5066: Tiered L0-L4 context wake-up; #13689 turned it ON, #13866 reverted it to OFF (2026-08-10).
-        # Re-enabling is gated on #13686 + #13867 and an A/B re-run against a live backend. Full record:
-        # docs/research/tiered-context-ab-13689.md. When TIERED_CONTEXT_ENABLED=true the TieredContextBuilder owns
-        # all context prepending; when false the pre-existing unconditional EssentialStory path is used.
-        # Issue MVA-1992: Skip memory graph lookup when lightweight_mode=True.
+        # Issue #5066: tiered L0-L4 context (#13689 on, #13866 off; docs/research/tiered-context-ab-13689.md). Off,
+        # the EssentialStory path is used. Issue MVA-1992: skip memory graph lookup when lightweight_mode=True.
         if not lightweight_mode:
             from chat_workflow import tiered_context_sources as tcs
 
-            system_prompt = await tcs.append_memory_context(system_prompt, session, message, selected_model)
+            system_prompt = await tcs.append_memory_context(system_prompt, session, message, selected_model, principal)
         system_prompt = apply_topic_guidance(system_prompt, message, session)  # volatile: after the stable prefix
         return system_prompt
 
     async def _retrieve_prompt_knowledge(
-        self, session: WorkflowSession, message: str, selected_model: str, use_knowledge: bool, lightweight_mode: bool
+        self, session: WorkflowSession, message: str, model: str, use_knowledge: bool, lightweight: bool, principal: Any
     ) -> tuple[str, list]:
         """RAG context and the citations the model actually saw (Issue MVA-1992: skipped in lightweight mode)."""
         session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
-        if not (self.knowledge_service and use_knowledge and not lightweight_mode):
+        if not (self.knowledge_service and use_knowledge and not lightweight):
             session.metadata["used_knowledge"] = False
             return "", []
-        return await self._retrieve_knowledge_context(message, session, selected_model)
+        return await self._retrieve_knowledge_context(message, session, model, principal)
 
     def _build_interpretation_prompt(self, command: str, stdout: str, stderr: str, return_code: int) -> str:
         """Build the interpretation prompt for LLM (Issue #332 - extracted helper)."""

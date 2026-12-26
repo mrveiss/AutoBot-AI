@@ -49,6 +49,7 @@ from config.manager import get_config_manager
 
 config = get_config_manager()
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CircuitBreakerDefaults, RetryConfig
 from autobot_shared.status_enums import HealthStatus
 from constants.api_constants import PATH_HEALTH
 
@@ -162,9 +163,10 @@ class ServiceRegistry:
                 health_endpoint=svc_def["health_endpoint"],
                 scheme=svc_def["schemes"].get(self.deployment_mode.value.split("_")[0], "http"),
                 timeout=config.get_timeout("service_registry", "default"),
-                retries=config.get_nested("service_registry.retries", 3),
+                retries=config.get_nested("service_registry.retries", RetryConfig.DEFAULT_RETRIES),
                 circuit_breaker_threshold=int(
-                    config.get_nested("circuit_breaker.service_registry.failure_threshold") or 5
+                    config.get_nested("circuit_breaker.service_registry.failure_threshold")
+                    or CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD
                 ),
                 circuit_breaker_timeout=config.get_timeout("circuit_breaker", "recovery"),
             )

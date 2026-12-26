@@ -113,7 +113,7 @@ PINNED: tuple[Pin, ...] = (
         r':(\d+):\d+"\s+# noVNC',
         1,
     ),
-    Pin("vnc", f"{_ANSIBLE}/inventory/group_vars/all.yml", r"^novnc_port: (\d+)", 1),
+    Pin("vnc", f"{_ANSIBLE}/inventory/group_vars/all.yml", r"^novnc_port: (\d+)$", 1),
 )
 
 #: number -> the PortConfig field a reader should use instead. A number equal to its field's value
@@ -345,6 +345,13 @@ def test_a_pinned_copy_that_drifts_is_caught() -> None:
         "x/check-health.ps1:1: states 8081, home says 8082 (PortConfig.npu_windows)"
     ]
     assert pin_violations(pin, "    $Port = 8082\n", 8082), "a reworded site must fail the floor, not pass"
+
+
+def test_the_novnc_pin_reads_the_whole_value() -> None:
+    """YAML reads ``6080_0`` as 60800, so a pin that stops at the digits would pass it."""
+    (pin,) = [p for p in PINNED if p.rel.endswith("group_vars/all.yml")]
+    assert pin_violations(pin, "novnc_port: 6080\n", 6080) == []
+    assert pin_violations(pin, "novnc_port: 6080_0\n", 6080)
 
 
 def test_a_re_added_copy_is_caught_in_each_language() -> None:

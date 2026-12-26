@@ -163,3 +163,21 @@ def test_the_shared_builders_carry_the_ssot_port(monkeypatch, tmp_path) -> None:
     assert not lost, f"a detached self-update would lose {lost}"
     bare = utils.bare_inventory_args("node-a")
     assert json.loads(bare[bare.index("-e") + 1])["redis_port"] == 6400
+
+
+def _plays_without_the_alias(plays: list[dict]) -> list[str]:
+    """Plays that read ``_redis_port`` and do not define it: a play's ``vars`` do not reach the next play."""
+    reads = re.compile(r"\{\{[^}]*\b_redis_port\b")
+    return [play["name"] for play in plays if reads.search(str(play)) and "_redis_port" not in play.get("vars", {})]
+
+
+def test_every_play_of_the_full_deployment_defines_the_alias_it_reads() -> None:
+    plays = yaml.safe_load((_ANSIBLE / "playbooks" / "deploy-full.yml").read_text(encoding="utf-8"))
+    assert sum("_redis_port" in play.get("vars", {}) for play in plays) == 2
+    assert _plays_without_the_alias(plays) == []
+
+
+def test_a_play_that_reads_the_alias_of_another_is_seen() -> None:
+    task = {"debug": {"msg": "-p {{ _redis_port }}"}}
+    plays = [{"name": "a", "vars": {"_redis_port": 1}, "tasks": [task]}, {"name": "b", "tasks": [task]}]
+    assert _plays_without_the_alias(plays) == ["b"]

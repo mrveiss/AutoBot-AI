@@ -78,10 +78,6 @@ class AsyncSQLiteConnectionPool:
         self._stats = PoolStats()
         self._initialized = False
 
-    async def _apply_connection_pragmas(self, conn: aiosqlite.Connection) -> None:
-        """Apply performance-tuning PRAGMA settings to connection. (Issue #315 - extracted)"""
-        await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
-
     async def _close_connection_safely(self, conn: aiosqlite.Connection) -> None:
         """Close connection with error suppression. (Issue #315 - extracted)"""
         try:
@@ -94,7 +90,7 @@ class AsyncSQLiteConnectionPool:
         conn = None
         try:
             conn = await aiosqlite.connect(self.db_path, timeout=self.timeout)
-            await self._apply_connection_pragmas(conn)
+            await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
 
             async with self._lock:
                 self._created_connections += 1

@@ -33,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id  # noqa: F401  (re-exported, #13688)
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_value import declared_default
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.password_epoch import LOGIN_TOKEN_LIFETIME_SECONDS
 from autobot_shared.websocket_subprotocol import resolve_ws_token
@@ -163,7 +164,7 @@ class AuthenticationMiddleware:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
 
-        kid = ssot_config.misc.jwt_kid or "autobot-1"
+        kid = ssot_config.misc.jwt_kid or declared_default("misc.jwt_kid")
         key_file = self._jwt_key_file()
 
         def _derive_public(private_key) -> str:
@@ -177,11 +178,7 @@ class AuthenticationMiddleware:
             )
 
         def _load_pem(pem: str):
-            return serialization.load_pem_private_key(
-                pem.encode("utf-8"),
-                password=None,
-                backend=default_backend(),
-            )
+            return serialization.load_pem_private_key(pem.encode("utf-8"), password=None, backend=default_backend())
 
         # Tier 1: env var
         pem_private = ssot_config.misc.jwt_private_key

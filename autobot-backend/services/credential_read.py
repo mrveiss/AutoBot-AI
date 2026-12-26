@@ -156,7 +156,7 @@ async def served_vault_stamp(secret_id: str, owner_id: str) -> str:
 
 def _active_secret_ids_newest_first(db_path: str, name: str) -> list[str]:
     """Ids of every active, unexpired ``user``-scope secret named *name*, newest first (ids only, no values)."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         rows = conn.execute(
             "SELECT id FROM secrets WHERE is_active = 1 AND name = ? AND scope = 'user' "
@@ -175,7 +175,7 @@ def _legacy_row_is_live_sync(db_path: str, secret_id: str, vault_stamp: datetime
     copy-delete both failed): the vault copy is stale and must not be served (#10337). Clock skew only ever
     errs towards the legacy fallback, which is authoritative.
     """
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         row = conn.execute(
             "SELECT is_active, expires_at, updated_at FROM secrets WHERE id = ?", (secret_id,)

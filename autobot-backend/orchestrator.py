@@ -772,7 +772,7 @@ class Orchestrator(_DeprecatedRequestMixin):
             return result
 
         # #11015: isolate trajectory retrieval to the caller's tenant so one org's
-        # history can never bias/inject into another's plan. Absent → un-scoped.
+        # history can never bias/inject into another's plan. Unscoped → none (#23812).
         tenant_id = str(ctx.get("tenant_id") or "")
 
         # #10580 — learned prompt template from TaskPatternLearner

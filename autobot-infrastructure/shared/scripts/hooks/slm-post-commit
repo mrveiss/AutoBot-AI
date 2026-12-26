@@ -55,6 +55,16 @@ SLM_AGENT_URL="${SLM_AGENT_URL:-${SLM_NOTIFY_PORT:+http://localhost:$SLM_NOTIFY_
 # The SLM server, for a direct notification when the agent is not running.
 SLM_SERVER_URL="${SLM_SERVER_URL:-$(env_file_value SLM_ADMIN_URL "$SLM_AGENT_ENV_FILE")}"
 SLM_SERVER_URL="${SLM_SERVER_URL:-$(agent_admin_url "$SLM_AGENT_CONFIG")}"
+# The server accepts the direct notification only with the shared internal key, which the slm_agent role writes
+# to this file for the agent's own account.
+SLM_AGENT_SECRETS_FILE="${SLM_AGENT_SECRETS_FILE:-/var/lib/slm-agent/agent-secrets.env}"
+SLM_SERVER_KEY="${AUTOBOT_INTERNAL_API_KEY:-$(env_file_value AUTOBOT_INTERNAL_API_KEY "$SLM_AGENT_SECRETS_FILE")}"
+# The key goes out over TLS, or to this node itself.
+key_may_travel() {
+    [[ "$1" =~ ^https:// || "$1" =~ ^http://(localhost|127(\.[0-9]{1,3}){3})(:[0-9]+)?(/|$) ]]
+}
+SLM_AGENT_NOTIFY_SOCKET="${SLM_AGENT_NOTIFY_SOCKET:-/var/run/slm-agent/notify.sock}"
+SLM_AGENT_VERSION_FILE="${SLM_AGENT_VERSION_FILE:-/var/lib/slm-agent/version.json}"
 HOOK_STATUS=0
 
 # Only notify if this is marked as a code source node
@@ -82,9 +92,9 @@ echo "[SLM] Notifying agent of commit: $COMMIT_SHORT"
 
 # Try to notify via Unix socket or local agent HTTP API
 AGENT_NOTIFIED=false
-if [ -S "/var/run/slm-agent/notify.sock" ]; then
+if [ -S "$SLM_AGENT_NOTIFY_SOCKET" ]; then
     # Use Unix socket if available
-    echo "$PAYLOAD" | nc -U /var/run/slm-agent/notify.sock 2>/dev/null && AGENT_NOTIFIED=true
+    echo "$PAYLOAD" | nc -U "$SLM_AGENT_NOTIFY_SOCKET" 2>/dev/null && AGENT_NOTIFIED=true
 elif [ -n "$SLM_AGENT_URL" ] && curl -s -X POST \
         -H "Content-Type: application/json" \
         -d "$PAYLOAD" \
@@ -95,12 +105,18 @@ elif [ -n "$SLM_AGENT_URL" ] && curl -s -X POST \
     AGENT_NOTIFIED=true
 fi
 
-# If local agent not available, notify SLM server directly
+# If local agent not available, notify SLM server directly. The key is read from a pipe, not shown in curl's arguments.
 if [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_SERVER_URL" ]; then
     echo "[SLM] ERROR: agent not reachable and no SLM address configured: set SLM_SERVER_URL, or SLM_ADMIN_URL in $SLM_AGENT_ENV_FILE, or admin_url in $SLM_AGENT_CONFIG -- SLM not notified" >&2
     HOOK_STATUS=1
 elif [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_NODE_ID" ]; then
     echo "[SLM] Warning: agent not reachable and no node id (SLM_NODE_ID / $SLM_AGENT_CONFIG) -- SLM not notified"
+elif [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_SERVER_KEY" ]; then
+    echo "[SLM] ERROR: agent not reachable and no AUTOBOT_INTERNAL_API_KEY readable in $SLM_AGENT_SECRETS_FILE -- SLM not notified" >&2
+    HOOK_STATUS=1
+elif [ "$AGENT_NOTIFIED" != "true" ] && ! key_may_travel "$SLM_SERVER_URL"; then
+    echo "[SLM] ERROR: agent not reachable and the SLM address is not https, so the internal key is not sent -- SLM not notified" >&2
+    HOOK_STATUS=1
 elif [ "$AGENT_NOTIFIED" != "true" ]; then
     # Create server notification payload (different schema)
     SERVER_PAYLOAD=$(cat <<EOFSERVER
@@ -113,8 +129,10 @@ elif [ "$AGENT_NOTIFIED" != "true" ]; then
 }
 EOFSERVER
 )
-    if curl -s -X POST \
+    # No proxy: it would see the key of a plain http call to this node.
+    if curl -s --noproxy '*' -X POST \
         -H "Content-Type: application/json" \
+        -H @<(printf 'X-Internal-API-Key: %s\n' "$SLM_SERVER_KEY") \
         -d "$SERVER_PAYLOAD" \
         "${SLM_SERVER_URL}/api/code-sync/notify" \
         --connect-timeout 5 \
@@ -127,9 +145,8 @@ EOFSERVER
 fi
 
 # Also update the local version.json for immediate tracking
-VERSION_FILE="/var/lib/slm-agent/version.json"
-if [ -w "$(dirname $VERSION_FILE)" ] || [ -w "$VERSION_FILE" ]; then
-    cat > "$VERSION_FILE" <<EOF
+if [ -w "$(dirname "$SLM_AGENT_VERSION_FILE")" ] || [ -w "$SLM_AGENT_VERSION_FILE" ]; then
+    cat > "$SLM_AGENT_VERSION_FILE" <<EOF
 {
     "commit": "$COMMIT_HASH",
     "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
