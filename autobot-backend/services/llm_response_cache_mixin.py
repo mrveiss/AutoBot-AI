@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any, Awaitable, Callable, Dict, List
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import CategoryDefaults
@@ -81,6 +82,19 @@ def _as_sent(provider: Any, request: LLMRequest) -> LLMRequest:
     return request if rewrite is None else rewrite(request)
 
 
+def _answering(request: LLMRequest, provider: Any) -> tuple[str, str] | None:
+    """What *provider* says answers *request*, as ``(model, endpoint)``; None when it does not say (#23834)."""
+    ask = getattr(provider, "answers_with", None)
+    answer = ask(request) if callable(ask) else None
+    return answer if isinstance(answer, tuple) else None
+
+
+async def _on_own_credential(provider: Any) -> bool:
+    """Whether *provider* says this call runs on one run's or one user's own credential (#23834)."""
+    check = getattr(type(provider), "uses_own_credential", None)
+    return check is not None and await check(provider)
+
+
 class LLMResponseCacheMixin:
     """Cache lookup, store and hit-rate helpers shared by ``chat()`` and the optimized vLLM path."""
 
@@ -136,8 +150,11 @@ class LLMResponseCacheMixin:
             return False
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
-    def _response_key(self, request: LLMRequest, provider: Any) -> str:
-        """The key of *request* as *provider* will send it.
+    def _response_key(self, request: LLMRequest, provider: Any) -> str | None:
+        """The key of *request* as *provider* will send it, None when the provider cannot say what answers it.
+
+        It holds the model that answers and a digest of the endpoint, so another default model or another endpoint
+        under the same provider name is another key (#23834).
 
         An unset ``top_p`` keys as ``None``, distinct from any explicit value, unless the provider states what it
         sends instead (vLLM, #23499): providers resolve an unset value differently (the OpenAI-compatible wire sends
@@ -145,26 +162,33 @@ class LLMResponseCacheMixin:
         (#23428).
         """
         sent = _as_sent(provider, request)
+        answer = _answering(sent, provider)
+        if answer is None:
+            return None
+        model, endpoint = answer
         return self._response_cache.generate_cache_key(
             messages=sent.messages,
-            model=sent.model_name or "",
+            model=model,
             temperature=sent.temperature,
             top_p=sent.top_p,
             max_tokens=sent.max_tokens,
             structured_output=sent.structured_output,
             provider=provider.provider_name,
-            options=_keyed_options(sent),
+            options={**_keyed_options(sent), "endpoint": content_digest(endpoint)},
         )
 
     async def _lookup_response(self, request: LLMRequest, provider: Any, start_time: float) -> tuple:
-        """``(LLMResponse, slot)`` on a hit, ``(None, slot)`` on a miss, ``(None, None)`` with no provider.
+        """``(LLMResponse, slot)`` on a hit, ``(None, slot)`` on a miss, ``(None, None)`` when nothing may be shared.
 
-        The slot is ``(key, provider name, model name)``: where a reply may be stored, and whose reply it must be.
+        The slot is ``(key, provider name, model name, answer)``: where a reply may be stored, and whose reply it
+        must be.
         """
-        if provider is None:
+        if provider is None or await _on_own_credential(provider):
             return None, None
         cache_key = self._response_key(request, provider)
-        slot = (cache_key, provider.provider_name, request.model_name)
+        if cache_key is None:
+            return None, None
+        slot = (cache_key, provider.provider_name, request.model_name, _answering(request, provider))
         cached = await self._response_cache.get(cache_key)
         if cached is None:
             return None, slot
@@ -190,8 +214,10 @@ class LLMResponseCacheMixin:
         """
         if not slot or response.error or response.fallback_used or not response.content:
             return
-        cache_key, provider_name, model_name = slot
-        if (provider.provider_name, request.model_name) != (provider_name, model_name):
+        cache_key, *keyed_for = slot
+        if [provider.provider_name, request.model_name, _answering(request, provider)] != keyed_for:
+            return
+        if await _on_own_credential(provider):
             return
         await self._response_cache.set(
             cache_key,
