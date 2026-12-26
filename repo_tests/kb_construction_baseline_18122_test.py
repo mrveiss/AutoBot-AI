@@ -75,6 +75,8 @@ _NOT_FACTORY_CALLS = frozenset(
     "isinstance issubclass hasattr getattr setattr cast dir vars signature getsource create_autospec patch object".split()
 )
 _SPEC_KEYWORDS = frozenset({"spec", "spec_set", "autospec"})
+#: Their first positional argument is the spec.
+_MOCK_CONSTRUCTORS = frozenset("Mock MagicMock AsyncMock NonCallableMock NonCallableMagicMock PropertyMock".split())
 
 #: Owner decision #18122 D6: these sites never drain. A reason is permanent only by being listed
 #: in `PERMANENT_SITES`, not by how its text starts.
@@ -174,13 +176,27 @@ def _bindings(tree: ast.Module, defines_it: bool) -> tuple[set[str], set[str]]:
     return classes, modules
 
 
+def _holds_class(value: ast.expr, classes: set[str], modules: set[str]) -> bool:
+    """True when *value* is the class, or a list, tuple, set or dict literal that holds it at any depth."""
+    if isinstance(value, ast.Starred):
+        value = value.value
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        inner = value.elts
+    elif isinstance(value, ast.Dict):
+        inner = [v for v in [*value.keys, *value.values] if v is not None]
+    else:
+        return _is_class_ref(value, classes, modules)
+    return any(_holds_class(v, classes, modules) for v in inner)
+
+
 def _passes_class(call: ast.Call, classes: set[str], modules: set[str]) -> bool:
     """True when the class is handed to a call that may construct it."""
     callee = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", None)
     if callee in _NOT_FACTORY_CALLS:
         return False
-    values = [*call.args, *(kw.value for kw in call.keywords if kw.arg not in _SPEC_KEYWORDS)]
-    return any(_is_class_ref(v, classes, modules) for v in values)
+    positional = call.args[1:] if callee in _MOCK_CONSTRUCTORS else call.args
+    values = [*positional, *(kw.value for kw in call.keywords if kw.arg not in _SPEC_KEYWORDS)]
+    return any(_holds_class(v, classes, modules) for v in values)
 
 
 def _construction_lines(source: str, rel: str = "") -> list[int]:
@@ -314,6 +330,15 @@ _IMPORT = "from knowledge_base import KnowledgeBase\n"
         ("spec keyword, not a factory", _IMPORT + "MagicMock(spec=KnowledgeBase)\n", "", 0),
         ("module attribute argument", "import knowledge_base as m\nlazy_singleton(m.KnowledgeBase)\n", "", 1),
         ("autospec, not a factory", _IMPORT + "create_autospec(KnowledgeBase, instance=True)\n", "", 0),
+        ("in a list argument", _IMPORT + "register([KnowledgeBase])\n", "", 1),
+        ("in a tuple keyword", _IMPORT + "Holder(factories=(dict, KnowledgeBase))\n", "", 1),
+        ("in a set argument", _IMPORT + "register({KnowledgeBase})\n", "", 1),
+        ("a dict value, nested", _IMPORT + 'register({"kb": [KnowledgeBase]})\n', "", 1),
+        ("a dict key", _IMPORT + 'register({KnowledgeBase: "kb"})\n', "", 1),
+        ("starred list", _IMPORT + "register(*[KnowledgeBase])\n", "", 1),
+        ("type check on a tuple", _IMPORT + "isinstance(kb, (KnowledgeBase, dict))\n", "", 0),
+        ("mock spec, positional", _IMPORT + "AsyncMock(KnowledgeBase)\n", "", 0),
+        ("mock side effect constructs", _IMPORT + "MagicMock(side_effect=KnowledgeBase)\n", "", 1),
     ],
 )
 def test_matcher_contrast_fixtures(label: str, source: str, rel: str, expected: int) -> None:
