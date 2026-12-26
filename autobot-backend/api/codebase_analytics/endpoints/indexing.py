@@ -77,8 +77,10 @@ from ..index_target import (
     _SyncNeeded,
     _validate_and_get_path,
     ended_job,
+    overdue_fields,
     remote_running_body,
     running_body,
+    with_ended,
 )
 from ..progress_tracker import _forget_save_failure, _load_queue_from_redis, _remove_queue_key_redis, adopt_saved_task
 from ..scanner import (
@@ -422,11 +424,10 @@ async def index_codebase(http_request: Request, request: IndexCodebaseRequest):
 async def get_indexing_status(task_id: str):
     """Status of a background indexing task, JSON-shaped like the task state.
 
-    status is "running" | "completed" | "failed" | "not_found"; progress is {current, total, percent,
+    status is "running" | "completed" | "failed" | "abandoned" | "not_found"; progress is {current, total, percent,
     current_file, operation} while running, result when completed, error when failed.
     """
-    # #1179/#1210: Subprocess writes progress to Redis, not parent memory.
-    # Prefer Redis (fresh) over in-memory (stale initial state).
+    # #1179/#1210: the subprocess writes progress to Redis (fresh); the parent's in-memory copy is stale.
     task_data = await load_task_from_redis(task_id)
     if task_data is None:
         task_data = indexing_tasks.get(task_id)
@@ -437,7 +438,8 @@ async def get_indexing_status(task_id: str):
 
     response = {"task_id": task_id, "status": task_data["status"]}
     fields = ("progress", "result", "error", "started_at", "completed_at", "failed_at")
-    return JSONResponse({**response, **{field: task_data.get(field) for field in fields}})
+    response.update({field: task_data.get(field) for field in fields})
+    return JSONResponse({**response, **await overdue_fields(task_id, task_data)})
 
 
 async def _queued_job_body(source_id: str) -> dict | None:
@@ -524,9 +526,8 @@ async def get_current_indexing_job(source_id: SourceIdQuery):
 async def current_job_body(source_id: str) -> dict:
     """This source's job as ``/index/current`` and ``/stats`` report it; ``last_job`` once it has ended (#18764)."""
     body = await _current_job_state(source_id)
-    if body.get("status") not in ("running", "queued"):
-        if ended := await ended_job(source_id, body.get("task_id")):
-            return {**body, "last_job": ended}
+    if body.get("status") != "queued" and (ended := await ended_job(source_id, body.get("task_id"))):
+        return with_ended(body, ended)
     return body
 
 

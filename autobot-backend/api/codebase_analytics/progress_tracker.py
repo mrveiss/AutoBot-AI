@@ -153,6 +153,26 @@ def _note_save_recovered(task_id: str) -> None:
         logger.info("[Task %s] Redis task state save recovered", task_id)
 
 
+# #18764: a finished record is final. One script, so no writer lands between the read and the write.
+# KEYS[1] = the task record; ARGV = the new record, its TTL, then every terminal status.
+_REPLACED_UNREADABLE = 2
+_SAVE_UNLESS_FINISHED_LUA = """
+local saved, outcome = redis.call('GET', KEYS[1]), 1
+if saved then
+  local ok, record = pcall(cjson.decode, saved)
+  if not ok or type(record) ~= 'table' then
+    outcome = 2
+  else
+    for i = 3, #ARGV do
+      if record.status == ARGV[i] then return 0 end
+    end
+  end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return outcome
+"""
+
+
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
     state = indexing_tasks.get(task_id)
@@ -162,22 +182,15 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
             raise ConnectionError("Redis client unavailable")
         if state:
             key = f"{_TASK_REDIS_PREFIX}{task_id}"
-            if not _is_finished(await redis.get(key)):  # #18764: a finished record is final
-                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-                await redis.set(key, json.dumps(stamped, default=str), ex=_TASK_REDIS_TTL)
+            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+            record = json.dumps(stamped, default=str)
+            args = (key, record, _TASK_REDIS_TTL, *TERMINAL_STATUSES)
+            if await redis.eval(_SAVE_UNLESS_FINISHED_LUA, 1, *args) == _REPLACED_UNREADABLE:
+                logger.warning("[Task %s] An unreadable task record was replaced", task_id)
             _note_save_recovered(task_id)
     except Exception as e:
         _record_save_failure(task_id, e, state)
-
-
-def _is_finished(saved: str | bytes | None) -> bool:
-    """Whether a saved task record is already terminal; an unreadable one is not, so it can be replaced."""
-    try:
-        return bool(saved) and json.loads(saved).get("status") in TERMINAL_STATUSES
-    except (ValueError, AttributeError) as e:
-        logger.warning("Unreadable task record will be replaced: %s", e)
-        return False
 
 
 async def adopt_saved_task(task_id: str, indexing_tasks: Dict) -> None:
