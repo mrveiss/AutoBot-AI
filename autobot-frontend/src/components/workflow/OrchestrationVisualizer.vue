@@ -66,7 +66,7 @@
       </div>
       <div v-else class="strategies-grid">
         <div v-for="(strategy, key) in strategies" :key="key" class="strategy-card" :class="{ active: activeStrategy === key }">
-          <div class="strategy-icon"><i :class="getStrategyIcon(String(key))"></i></div>
+          <div class="strategy-icon"><Icon :name="getStrategyIcon(String(key))" /></div>
           <div class="strategy-info">
             <span class="strategy-name">{{ strategy.name }}</span>
             <p class="strategy-desc">{{ strategy.description }}</p>
@@ -123,6 +123,7 @@
 </template>
 
 <script setup lang="ts">
+import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue';
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
@@ -160,8 +161,8 @@ const workflowStatusLabel = computed(() => {
   return t('workflow.orchestration.running');
 });
 
-function getStrategyIcon(strategy: string): string {
-  const icons: Record<string, string> = {
+function getStrategyIcon(strategy: string): IconName {
+  const icons: Record<string, IconName> = {
     sequential: 'arrow-right',
     parallel: 'columns',
     pipeline: 'stream',
@@ -178,7 +179,7 @@ function getStrategyIcon(strategy: string): string {
 .status-panel h3, .capabilities-panel h4, .strategies-panel h4, .visualization-panel h4 {
   margin: var(--spacing-0) var(--spacing-0) var(--spacing-4); font-size: 15px; color: var(--text-primary); display: flex; align-items: center; gap: var(--spacing-2-5);
 }
-.status-panel h3 i, .capabilities-panel h4 i, .strategies-panel h4 i, .visualization-panel h4 i { color: var(--color-primary); }
+.status-panel h3 .icon, .capabilities-panel h4 .icon, .strategies-panel h4 .icon, .visualization-panel h4 .icon { color: var(--color-primary); }
 
 .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--spacing-4); }
 .status-card { display: flex; align-items: center; gap: var(--spacing-3-5); padding: var(--spacing-4); background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-xl); }
@@ -192,7 +193,7 @@ function getStrategyIcon(strategy: string): string {
 .capabilities-list { display: flex; flex-wrap: wrap; gap: var(--spacing-3); }
 .capability-item { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3-5); background: var(--bg-tertiary); border-radius: var(--radius-2xl); font-size: var(--text-sm); color: var(--text-muted); }
 .capability-item.enabled { background: var(--color-success-bg); color: var(--color-success); }
-.capability-item i { font-size: var(--text-sm); }
+.capability-item .icon { width: var(--text-sm); height: var(--text-sm); }
 
 .strategies-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); padding: var(--spacing-5); }
 .loading { color: var(--text-tertiary); font-size: var(--text-sm); }
@@ -230,7 +231,7 @@ function getStrategyIcon(strategy: string): string {
 
 .no-workflow { flex: 1; display: flex; align-items: center; justify-content: center; }
 .empty-viz { text-align: center; padding: var(--spacing-10); }
-.empty-viz i { font-size: var(--text-5xl); color: var(--text-muted); margin-bottom: var(--spacing-4); }
+.empty-viz .icon { width: var(--text-5xl); height: var(--text-5xl); color: var(--text-muted); margin-bottom: var(--spacing-4); }
 .empty-viz h3 { margin: var(--spacing-0) var(--spacing-0) var(--spacing-2); color: var(--text-primary); }
 .empty-viz p { margin: var(--spacing-0); color: var(--text-tertiary); }
 </style>

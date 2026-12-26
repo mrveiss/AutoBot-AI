@@ -307,7 +307,6 @@ class BackupService:
 
         Returns (success, status_output).
         """
-        # Start Redis
         logger.info("Starting Redis on %s after restore", host)
         success, output = await systemctl_redis(ssh_base_command(host, ssh_user, ssh_port), "start")
         if not success:
@@ -316,8 +315,9 @@ class BackupService:
         # Wait for Redis to be ready and verify data
         await asyncio.sleep(3)  # Give Redis time to load data
 
-        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, "redis-cli PING && redis-cli DBSIZE")
-        success, verify_output = await self._run_command(verify_cmd, timeout=15)
+        auth = redis_cli_auth()
+        verify_cmd = self._build_ssh_command(host, ssh_user, ssh_port, auth.remote("PING", "DBSIZE"))
+        success, verify_output = await self._run_command(verify_cmd, timeout=15, stdin=auth.stdin)
         if not success or "PONG" not in verify_output:
             return False, f"Redis not healthy after restore: {verify_output}"
 

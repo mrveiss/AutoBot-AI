@@ -4,7 +4,4 @@
 # Values this role does not let an inventory change: role vars outrank group_vars and host_vars, and only
 # --extra-vars, set_fact or include_vars win over them. What an operator may set is in defaults/main.yml (#17854).
 
-nginx_port: 80
-nginx_ssl_port: 443
-vue_build_mode: "production"
 frontend_home: /home/autobot/autobot-vue

@@ -10,6 +10,7 @@ import pytest
 
 from llc.services import agent_hire_service, approval_hooks
 from llc.services.agent_hire_service import HirePayload, insert_hired_agent
+from llc.tests.test_audit_rows_by_default_20101 import _no_network, _rows, session  # noqa: F401,F811
 
 _HIRE = HirePayload(
     agent_id="hired-1",
@@ -22,9 +23,9 @@ _HIRE = HirePayload(
 
 
 def _session() -> AsyncMock:
-    session = AsyncMock()
-    session.add = MagicMock()
-    return session
+    fake = AsyncMock()
+    fake.add = MagicMock()
+    return fake
 
 
 async def _provision_kwargs(**kwargs) -> dict:
@@ -70,3 +71,20 @@ async def test_an_approved_hire_names_the_approver():
     ):
         await approval_hooks._hire_approved(_session(), approval, approver)
     assert insert.await_args.kwargs["actor_user_id"] == approver
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approved", [False, True], ids=["direct", "approved"])
+async def test_a_hire_writes_a_budget_row_naming_the_human(session, approved: bool):  # noqa: F811
+    """Nothing between the hire and the stored row is mocked: the tests above check only what each step passes on."""
+    from llc.api.agent_hires import _insert_direct_hire  # noqa: PLC0415
+
+    human, company = uuid.uuid4(), uuid.uuid4()
+    if approved:
+        approval = SimpleNamespace(id=uuid.uuid4(), company_id=company, context=_HIRE.model_dump(mode="json"))
+        await approval_hooks._hire_approved(session, approval, human)
+    else:
+        await _insert_direct_hire(session, company, _HIRE, human)
+    await session.commit()
+    (row,) = [r for r in await _rows(session) if r.action == "budget.provisioned"]
+    assert (row.actor_type, str(row.actor_user_id), str(row.company_id)) == ("user", str(human), str(company))

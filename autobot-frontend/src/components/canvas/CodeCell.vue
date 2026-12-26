@@ -3,22 +3,22 @@
 <template>
   <div class="code-cell space-y-2">
     <!-- Error state -->
-    <div v-if="renderError" class="p-4 rounded border border-error bg-error-bg">
-      <p class="text-error font-medium text-sm">❌ Code render failed</p>
-      <p class="text-text-secondary text-xs mt-1">{{ renderError }}</p>
+    <div v-if="renderError" class="p-4 rounded border border-autobot-error bg-autobot-error-bg">
+      <p class="text-autobot-error font-medium text-sm">❌ Code render failed</p>
+      <p class="text-autobot-text-secondary text-xs mt-1">{{ renderError }}</p>
     </div>
 
     <!-- Success: render code + copy button -->
     <div v-else-if="codeContent">
       <!-- Copy button + feedback -->
-      <div class="flex items-center justify-between p-2 bg-bg-secondary rounded-t border border-b-0 border-border-secondary">
-        <span class="text-xs text-text-secondary font-medium">
+      <div class="flex items-center justify-between p-2 bg-autobot-bg-secondary rounded-t border border-b-0 border-autobot-border">
+        <span class="text-xs text-autobot-text-secondary font-medium">
           {{ codeLanguage || 'code' }}
         </span>
         <button
           data-testid="btn-copy-code"
           :aria-label="`Copy ${codeLanguage || 'code'}`"
-          class="px-2 py-1 text-xs rounded border border-border-secondary hover:bg-bg-tertiary transition-colors"
+          class="px-2 py-1 text-xs rounded border border-autobot-border hover:bg-autobot-bg-tertiary transition-colors"
           @click="copyToClipboard"
         >
           {{ copyFeedback || '📋 Copy' }}
@@ -28,7 +28,7 @@
       <!-- Code block with syntax highlighting -->
       <pre
         :class="[
-          'p-4 rounded-b rounded-none bg-bg-card border border-t-0 border-border-secondary overflow-auto',
+          'p-4 rounded-b rounded-none bg-autobot-bg-elevated border border-t-0 border-autobot-border overflow-auto',
           'text-xs leading-relaxed font-mono',
           'hljs-theme',
         ]"
@@ -51,16 +51,16 @@
     <div
       v-else
       :class="[
-        'p-4 rounded border border-border-default space-y-1',
+        'p-4 rounded border border-autobot-border space-y-1',
         !prefersReducedMotion && 'animate-pulse',
       ]"
       aria-busy="true"
       aria-label="Loading code…"
     >
-      <div class="h-3 bg-bg-tertiary rounded w-20" />
-      <div class="h-3 bg-bg-tertiary rounded w-full" />
-      <div class="h-3 bg-bg-tertiary rounded w-5/6" />
-      <div class="h-3 bg-bg-tertiary rounded w-4/5" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-20" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-full" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-5/6" />
+      <div class="h-3 bg-autobot-bg-tertiary rounded w-4/5" />
     </div>
   </div>
 </template>
