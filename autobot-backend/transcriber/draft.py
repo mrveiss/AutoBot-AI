@@ -37,9 +37,9 @@ _FAILURE_REASONS = frozenset({REASON_ERROR, REASON_INTEGRITY})
 
 @dataclass(frozen=True)
 class SeparationResult:
-    """The outcome stored on the recording, and the speaker turns when separation ran."""
+    """The outcome stored on the recording, and the speaker turns when separation ran; no status: not asked."""
 
-    status: str
+    status: str | None
     turns: list = field(default_factory=list)
     reason: str | None = None
     #: The turns with no two speakers at once, for cutting audio; empty when the separator gives none.

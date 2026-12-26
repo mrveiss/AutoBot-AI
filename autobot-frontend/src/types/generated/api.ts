@@ -59691,6 +59691,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** KbCollectionOutcome */
+        KbCollectionOutcome: {
+            /** Added */
+            added: number;
+            /** Already Present */
+            already_present: number;
+            /** Missing */
+            missing: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** KbLibrarianConfigureResponse */
         KbLibrarianConfigureResponse: {
             /** Message */
@@ -59721,10 +59732,29 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** KbPushOutcome */
+        KbPushOutcome: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "failed";
+            /** Segments */
+            segments: number;
+            /** Indexed */
+            indexed: number;
+            /** Duplicate */
+            duplicate: number;
+            /** Failed */
+            failed: number;
+            collection: components["schemas"]["KbCollectionOutcome"];
+        } & {
+            [key: string]: unknown;
+        };
         /** KbPushRequest */
         KbPushRequest: {
             /** Collection Id */
-            collection_id: string;
+            collection_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -78627,6 +78657,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** TranscriptionQueuedResponse */
+        TranscriptionQueuedResponse: {
+            /** Recording Id */
+            recording_id: number;
+            /**
+             * Status
+             * @default queued
+             * @constant
+             */
+            status: "queued";
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * TransitionKind
          * @enum {string}
@@ -88985,6 +89028,14 @@ export interface operations {
                     "application/json": components["schemas"]["AudioIngestResponse"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -89010,6 +89061,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AudioIngestResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
                 };
             };
         };
@@ -96659,6 +96718,14 @@ export interface operations {
                     "application/json": components["schemas"]["VoiceTranscribeResponse"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -97367,7 +97434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["KbPushOutcome"];
                 };
             };
             422: {
@@ -126510,6 +126577,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MultiModalResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
                 };
             };
             422: {

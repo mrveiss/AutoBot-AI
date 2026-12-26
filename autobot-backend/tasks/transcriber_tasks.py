@@ -14,12 +14,21 @@ work runs on the worker loop via ``run_in_worker_loop`` (#20887), like
 import logging
 import os
 
+from celery.signals import worker_ready
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import NO_TIMEOUT, run_in_worker_loop
 from celery_app import celery_app
 
 logger = get_logger(__name__)
+
+
+@worker_ready.connect
+def _prepare_media_at_startup(**_kwargs) -> None:
+    from media.audio.work_dir import prepare_media_processing
+
+    prepare_media_processing()
 
 
 @celery_app.task(
@@ -64,7 +73,18 @@ def _recycle_if_a_thread_is_stuck() -> None:
 
 async def _run_pipeline(recording_id: int) -> dict:
     """Async wrapper so the orchestrator can use await internally."""
+    from transcriber.database import get_transcriber_db
+    from transcriber.handover_run import RecordingDeleted, deliver_to_kb
     from transcriber.orchestrator import get_transcriber_orchestrator
 
+    db = await get_transcriber_db()
+    if await deliver_to_kb(db, recording_id):  # handed out again after a restart: transcribed, maybe not added
+        return {"recording_id": recording_id, "status": "complete"}
     orchestrator = get_transcriber_orchestrator()
-    return await orchestrator.process_recording(recording_id)
+    try:
+        result = await orchestrator.process_recording(recording_id)
+    except RecordingDeleted:  # by its user, while the link was fetched: no failure
+        logger.info("Recording %d was deleted while its file was fetched", recording_id)
+        return {"recording_id": recording_id, "status": "deleted"}
+    await deliver_to_kb(db, recording_id)
+    return result

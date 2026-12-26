@@ -182,19 +182,39 @@ def _segments_of(annotation: Any) -> List["SpeakerSegment"]:
     ]
 
 
+#: Frames read at a time while the waveform is filled.
+_BLOCK_FRAMES = 65536
+
+
 def _audio_input(audio_path: str) -> Any:
     """A 16-bit PCM WAV as an in-memory waveform, so decoding does not depend on torchcodec; else the path."""
     try:
         with wave.open(audio_path, "rb") as source:
             if source.getsampwidth() != 2:
                 return audio_path
-            channels, rate = source.getnchannels(), source.getframerate()
-            frames = source.readframes(source.getnframes())
+            samples = _float_samples(source)
+            rate = source.getframerate()
     except (wave.Error, EOFError, OSError):
         return audio_path
-    samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-    waveform = lazy_torch().from_numpy(samples.reshape(-1, channels).T.copy())
-    return {"waveform": waveform, "sample_rate": rate}
+    return {"waveform": lazy_torch().from_numpy(samples), "sample_rate": rate}
+
+
+def _float_samples(source: "wave.Wave_read") -> "np.ndarray":
+    """``(channels, frames)`` float32 samples, filled block by block: the only whole copy made.
+
+    pyannote takes the whole recording, so this array grows with its length (4 bytes a sample).
+    """
+    channels, total, filled = source.getnchannels(), source.getnframes(), 0
+    samples = np.empty((channels, total), dtype=np.float32)
+    while filled < total:
+        block = np.frombuffer(source.readframes(min(_BLOCK_FRAMES, total - filled)), dtype="<i2")
+        frames = block.size // channels
+        if not frames:
+            break  # the file ends before its header says
+        samples[:, filled : filled + frames] = block[: frames * channels].reshape(-1, channels).T
+        samples[:, filled : filled + frames] /= 32768.0
+        filled += frames
+    return samples[:, :filled]
 
 
 # Singleton instance
