@@ -188,6 +188,11 @@ def _called_name(func: ast.expr) -> str:
     return ".".join([func.id, *reversed(parts)]) if isinstance(func, ast.Name) else ""
 
 
+def _first_argument(node: ast.Call, keyword: str) -> list[ast.expr]:
+    """The first positional argument, else the one passed as *keyword*; empty when there is neither."""
+    return node.args[:1] or [kw.value for kw in node.keywords if kw.arg == keyword]
+
+
 def _named_by(node: ast.AST) -> list[ast.expr]:
     """The expressions *node* uses as an environment variable name: an env read, or a field alias."""
     if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
@@ -196,8 +201,10 @@ def _named_by(node: ast.AST) -> list[ast.expr]:
         return list(node.value.args) if isinstance(node.value, ast.Call) else [node.value]
     if isinstance(node, ast.Call):
         name = _called_name(node.func)
-        if name.endswith(("getenv", "environ.get")) or name.split(".")[-1].startswith("env_"):
-            return node.args[:1]
+        if name.endswith(("getenv", "environ.get")):
+            return _first_argument(node, "key")
+        if name.split(".")[-1].startswith("env_"):
+            return _first_argument(node, "name")
     return []
 
 
@@ -220,6 +227,9 @@ def host_derivations(tree: ast.AST) -> list[str]:
         'h = env_str("OLLAMA_HOST")',
         'h: str = Field(default="", alias="OLLAMA_HOST")',
         'h: str = Field(validation_alias=AliasChoices("X", "AUTOBOT_OLLAMA_HOST"))',
+        'import os\nh = os.getenv(key="OLLAMA_HOST")',
+        'import os\nh = os.environ.get(key="AUTOBOT_OLLAMA_HOST")',
+        'h = env_str(name="OLLAMA_HOST", default="")',
     ],
 )
 def test_the_detector_sees_a_second_derivation(source):
@@ -234,6 +244,8 @@ def test_the_detector_sees_a_second_derivation(source):
         'import os\nos.environ.setdefault("OLLAMA_HOST", "x")',
         'required = ["OLLAMA_HOST"]',
         'h = settings.get("OLLAMA_HOST")',
+        'import os\nh = os.getenv(key="OLLAMA_MODELS")',
+        'import os\nh = os.getenv(default="OLLAMA_HOST")',
     ],
 )
 def test_the_detector_ignores_writes_names_and_other_variables(source):
@@ -270,31 +282,131 @@ def _is_part(node: ast.AST, bound: frozenset[str] = frozenset()) -> bool:
             )
         ):
             return True
-        if isinstance(sub, ast.Call) and sub.args and isinstance(sub.args[0], ast.Constant):
-            key, name = sub.args[0].value, _called_name(sub.func).split(".")[-1]
-            if key in _PART_KEYS or (key == "ollama" and name in ("get_host", "get_port")):
+        if isinstance(sub, ast.Call):
+            name = _called_name(sub.func).split(".")[-1]
+            lookup = name in ("get_host", "get_port")
+            key = next(iter(_first_argument(sub, "service" if lookup else "key")), None)
+            if isinstance(key, ast.Constant) and (key.value in _PART_KEYS or (key.value == "ollama" and lookup)):
                 return True
         if isinstance(sub, ast.Name) and sub.id in bound:
             return True
     return False
 
 
-def url_rebuilds(tree: ast.AST) -> list[int]:
-    """Lines of the f-strings that build a URL out of the Ollama host or port."""
-    bound = frozenset(
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _is_url(node: ast.JoinedStr, bound: set[str]) -> bool:
+    return any(isinstance(v, ast.Constant) and "://" in str(v.value) for v in node.values) and any(
+        isinstance(v, ast.FormattedValue) and _is_part(v.value, bound) for v in node.values
+    )
+
+
+def _rebuilt(node: ast.AST, bound: set[str]) -> list[int]:
+    """Lines of the URL f-strings in *node*; a lambda's arguments and a comprehension's targets shadow."""
+    found, stack = [], [(node, set(bound))]
+    while stack:
+        sub, names = stack.pop()
+        if isinstance(sub, ast.Lambda):
+            names = names - _own_bindings(sub)
+        elif isinstance(sub, _COMPREHENSIONS):
+            names = names - {n.id for g in sub.generators for n in ast.walk(g.target) if isinstance(n, ast.Name)}
+        if isinstance(sub, ast.JoinedStr) and _is_url(sub, names):
+            found.append(sub.lineno)
+        stack.extend((child, names) for child in ast.iter_child_nodes(sub))
+    return found
+
+
+def _part_names(node: ast.AST) -> set[str]:
+    """The names *node* binds to the Ollama host or port."""
+    return {
         target.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and _is_part(node.value)
-        for target in node.targets
+        for sub in ast.walk(node)
+        if isinstance(sub, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and sub.value and _is_part(sub.value)
+        for target in (sub.targets if isinstance(sub, ast.Assign) else [sub.target])
         if isinstance(target, ast.Name)
-    )
-    return sorted(
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.JoinedStr)
-        and any(isinstance(v, ast.Constant) and "://" in str(v.value) for v in node.values)
-        and any(isinstance(v, ast.FormattedValue) and _is_part(v.value, bound) for v in node.values)
-    )
+    }
+
+
+def _rebind(node: ast.AST, bound: set[str]) -> None:
+    """Apply to *bound* what *node*, a simple statement or a part of a statement's header, binds."""
+    if isinstance(node, ast.AugAssign) or (isinstance(node, ast.AnnAssign) and node.value is None):
+        return  # the name keeps what it held
+    part = _part_names(node)
+    bound -= {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} - part
+    bound |= part
+
+
+def _blocks(node: ast.stmt) -> list[list[ast.stmt]]:
+    """The statement lists inside a compound statement, in source order."""
+    handlers = [h.body for h in getattr(node, "handlers", [])]
+    cases = [c.body for c in getattr(node, "cases", [])]
+    body, orelse, final = (getattr(node, name, []) for name in ("body", "orelse", "finalbody"))
+    return [block for block in (body, *handlers, *cases, orelse, final) if block]
+
+
+def _scan(statements: list, bound: set[str], found: list[int], nested: list) -> None:
+    """Walk one scope's statements in order, updating *bound*; definitions are left in *nested*.
+
+    A binding made in any branch stays, so only a rebinding on the straight path ends one.
+    """
+    for node in statements:
+        header = [
+            child
+            for child in ast.iter_child_nodes(node)
+            if not isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+        ]
+        if isinstance(node, _DEFINITIONS):
+            found.extend(line for child in header for line in _rebuilt(child, bound))
+            nested.append(node)
+            bound.discard(node.name)
+            continue
+        blocks = _blocks(node)
+        for part in header if blocks else [node]:
+            found.extend(_rebuilt(part, bound))
+            _rebind(part, bound)
+        for block in blocks:
+            branch = set(bound)
+            _scan(block, branch, found, nested)
+            bound |= branch
+
+
+def _locals(function: ast.AST) -> set[str]:
+    declared = {n for s in scope_nodes(function) if isinstance(s, (ast.Global, ast.Nonlocal)) for n in s.names}
+    return set(_own_bindings(function)) - declared
+
+
+def _global_parts(tree: ast.AST) -> set[str]:
+    """Module names that a function binds to a part through ``global``."""
+    return {
+        name
+        for scope in ast.walk(tree)
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for node in scope_nodes(scope)
+        if isinstance(node, ast.Global)
+        for name in _part_names(scope).intersection(node.names)
+    }
+
+
+def url_rebuilds(tree: ast.AST) -> list[int]:
+    """Lines of the f-strings that build a URL out of the Ollama host or port.
+
+    A name holds a part in the scope that bound it and in the functions inside, unless they bind it themselves.
+    """
+    found: list[int] = []
+    scopes = [(tree, set())]
+    while scopes:
+        scope, inherited = scopes.pop()
+        is_function = isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+        bound = inherited - _locals(scope) if is_function else set(inherited)
+        nested: list = []
+        _scan(scope.body, bound, found, nested)
+        if scope is tree:
+            bound |= _global_parts(tree)
+        seen = inherited if isinstance(scope, ast.ClassDef) else bound  # methods do not see class names
+        scopes.extend((child, set(seen)) for child in nested)
+    return sorted(found)
 
 
 @pytest.mark.parametrize(
@@ -305,6 +417,13 @@ def url_rebuilds(tree: ast.AST) -> list[int]:
         'h = config.vm.ollama\nu = f"http://{h}:11434"',
         'h = self.get_host("ollama")\nu = f"http://{h}:11434"',
         "u = f\"http://{ConfigRegistry.get('vm.llm')}:{ConfigRegistry.get('port.ollama')}\"",
+        'h = self.get_host(service="ollama")\nu = f"http://{h}:11434"',
+        "u = f\"http://{ConfigRegistry.get(key='port.ollama')}\"",
+        'h = config.vm.ollama\ndef f():\n    return f"http://{h}:11434"',
+        'def f():\n    return f"http://{h}:11434"\nh = config.vm.ollama',
+        'def f():\n    h = config.vm.ollama\n    def g():\n        return f"http://{h}"\n    return g',
+        'if x:\n    h = config.vm.ollama\nelse:\n    h = "x"\nu = f"http://{h}"',
+        'def f():\n    global H\n    H = config.vm.ollama\ndef g():\n    return f"http://{H}"',
     ],
 )
 def test_the_detector_sees_a_rebuilt_url(source):
@@ -318,6 +437,13 @@ def test_the_detector_sees_a_rebuilt_url(source):
         'u = f"{config.ollama_url}/api/tags"',
         'm = f"Ollama on {config.vm.ollama}"',
         'u = f"http://{config.vm.redis}:{config.port.redis}"',
+        'h = self.get_host(service="redis")\nu = f"http://{h}"',
+        "def ollama_node():\n    host = config.vm.ollama\n    return host\n\n"
+        'def redis_url(host):\n    return f"http://{host}:6379"',
+        'h = config.vm.ollama\ndef f(h):\n    return f"http://{h}"',
+        'h = config.vm.ollama\ndef f():\n    h = redis_host()\n    return f"http://{h}"',
+        'h = config.vm.ollama\nh = redis_host()\nu = f"http://{h}"',
+        'h = config.vm.ollama\nurls = [f"http://{h}" for h in hosts]',
     ],
 )
 def test_the_detector_ignores_the_url_property_and_other_services(source):
