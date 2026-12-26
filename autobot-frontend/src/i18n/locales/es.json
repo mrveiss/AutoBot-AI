@@ -4826,7 +4826,7 @@
       "scopedTo": "Limitado a {name}",
       "showAll": "Mostrar toda la empresa",
       "loadFailed": "No se pudo cargar la cronología",
-      "scopeLoadFailed": "No se pudo aplicar el filtro del tablero, por lo que se muestra el proyecto completo"
+      "scopeLoadFailed": "No se pudo cargar el filtro del tablero, por lo que no se aplica"
     },
     "backlog": {
       "itemCount": "{count} elementos",

@@ -9494,7 +9494,7 @@
       "scopedTo": "Scoped to {name}",
       "showAll": "Show whole company",
       "loadFailed": "Could not load the timeline",
-      "scopeLoadFailed": "Could not apply the board filter, so this shows the whole project"
+      "scopeLoadFailed": "The board filter could not be loaded, so it is not applied"
     },
     "backlog": {
       "title": "Backlog",

@@ -4866,7 +4866,7 @@
       "scopedTo": "Eingegrenzt auf {name}",
       "showAll": "Gesamtes Unternehmen anzeigen",
       "loadFailed": "Die Zeitleiste konnte nicht geladen werden",
-      "scopeLoadFailed": "Der Board-Filter konnte nicht angewendet werden, daher wird das ganze Projekt angezeigt"
+      "scopeLoadFailed": "Der Board-Filter konnte nicht geladen werden und ist nicht aktiv"
     },
     "backlog": {
       "itemCount": "{count} Elemente",

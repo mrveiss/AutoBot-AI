@@ -61,6 +61,7 @@ describe('a failed load is not an empty list (#12707)', () => {
     const wrapper = await show(MembersView)
     expect(wrapper.text()).toContain(en.llcMembers.loadError)
     expect(wrapper.text()).not.toContain(en.llcMembers.empty)
+    expect(wrapper.find(`.members-error [aria-label="${en.common.dismiss}"]`).exists()).toBe(false)
     expect(wrapper.find('.members-header button').exists()).toBe(true)
   })
 
@@ -141,7 +142,26 @@ describe('a failed load is not an empty list (#12707)', () => {
     expect(wrapper.find(byId('gantt-empty')).exists()).toBe(true)
   })
 
-  it('timeline: a failed board filter says that the whole project is shown', async () => {
+  it('timeline: showing the whole company loads the project list again when that is what failed', async () => {
+    route.query = { board: 'b1' }
+    let projectsFail = true
+    get.mockImplementation((url: string) => {
+      if (url.endsWith('/boards/b1')) return Promise.resolve({ project_id: 'p1', name: 'Sprint 3' })
+      if (url.endsWith('/boards/b1/items')) return Promise.resolve({ columns: [] })
+      if (url.endsWith('/timeline')) return Promise.resolve({ items: [], edges: [] })
+      return projectsFail ? Promise.reject(new Error('HTTP 503')) : Promise.resolve([{ id: 'p1', name: 'Project 1' }])
+    })
+    const wrapper = await show(GanttTimelineView)
+    expect(wrapper.find(byId('gantt-load-error')).exists()).toBe(true)
+
+    projectsFail = false
+    await wrapper.find('.gantt-scope-clear').trigger('click')
+    await flushPromises()
+    expect(wrapper.find(byId('gantt-empty')).text()).toContain(en.llc.gantt.noItems)
+    expect(wrapper.text()).not.toContain(en.llc.gantt.noProjects)
+  })
+
+  it('timeline: a failed board filter says that it is not applied', async () => {
     route.query = { board: 'b1' }
     get.mockImplementation((url: string) => {
       if (url.includes('/boards/')) return Promise.reject(new Error('HTTP 404'))

@@ -4033,7 +4033,7 @@
       "scopedTo": "Limitado a {name}",
       "showAll": "Mostrar toda a empresa",
       "loadFailed": "Não foi possível carregar a linha do tempo",
-      "scopeLoadFailed": "Não foi possível aplicar o filtro do quadro, por isso é mostrado o projeto inteiro"
+      "scopeLoadFailed": "Não foi possível carregar o filtro do quadro, por isso não está aplicado"
     },
     "backlog": {
       "itemCount": "{count} itens",

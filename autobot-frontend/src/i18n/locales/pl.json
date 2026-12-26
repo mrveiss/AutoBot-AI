@@ -3843,7 +3843,7 @@
       "scopedTo": "Zawężono do {name}",
       "showAll": "Pokaż całą firmę",
       "loadFailed": "Nie udało się wczytać osi czasu",
-      "scopeLoadFailed": "Nie udało się zastosować filtra tablicy, dlatego widoczny jest cały projekt"
+      "scopeLoadFailed": "Nie udało się wczytać filtra tablicy, dlatego nie jest stosowany"
     },
     "backlog": {
       "allProjects": "Wszystkie projekty",

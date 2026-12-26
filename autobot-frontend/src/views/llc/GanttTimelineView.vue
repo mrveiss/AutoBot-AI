@@ -605,6 +605,7 @@ async function clearScope() {
   scopedItemIds.value = null
   scopeLabel.value = ''
   await router.replace({ name: 'llc-timeline', params: { companyId: companyId.value } })
+  if (!projects.value.length) await loadProjects() // it may be what failed
   await loadTimeline()
 }
 

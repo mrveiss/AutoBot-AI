@@ -3835,7 +3835,7 @@
       "scopedTo": "Ierobežots uz {name}",
       "showAll": "Rādīt visu uzņēmumu",
       "loadFailed": "Neizdevās ielādēt laika joslu",
-      "scopeLoadFailed": "Neizdevās lietot tāfeles filtru, tāpēc redzams viss projekts"
+      "scopeLoadFailed": "Tāfeles filtru neizdevās ielādēt, tāpēc tas nav lietots"
     },
     "backlog": {
       "allProjects": "Visi projekti",
