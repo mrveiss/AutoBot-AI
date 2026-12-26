@@ -21,7 +21,9 @@ This module ships inside the standalone Windows package and cannot import
 
 All NPU workers share one service key. The signature therefore also covers
 :data:`INSTANCE`, which ``/health`` publishes: a request captured on its way to one
-worker is worth nothing to another, nor to the same worker after a restart.
+worker is worth nothing to another, nor to the same worker after a restart. That stops
+a listener. Someone who can also answer in a worker's place can still pass a fresh
+pairing to another worker, because ``/health`` comes over plain HTTP.
 """
 
 import asyncio

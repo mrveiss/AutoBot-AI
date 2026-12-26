@@ -9,6 +9,7 @@ worker's own routes and ``worker_caller_auth`` check. Only the key lookups are r
 """
 
 import asyncio
+import importlib
 import json
 import time
 from typing import Iterator
@@ -21,7 +22,7 @@ from fastapi.testclient import TestClient
 from autobot_shared import service_signing
 from autobot_shared.ssot_role_mirrors import SERVICE_AUTH_TIMESTAMP_WINDOW_DEFAULT
 from services import npu_worker_pairing as pairing
-from testkit.npu_worker_app import WorkerApp
+from testkit.npu_worker_app import APP_DIR, WorkerApp
 
 _WORKER = WorkerApp("worker_caller_auth", "worker_pairing", "worker_routes", "worker_state")
 _caller_auth = _WORKER["worker_caller_auth"]
@@ -127,6 +128,14 @@ def test_a_changed_body_another_path_or_another_key_is_refused(backend_key):
     assert refused.status_code == 401 and "npu-worker.env" in refused.json()["detail"]
 
 
+@pytest.mark.parametrize("changed", [service_signing.NONCE_HEADER, "X-Service-Timestamp"])
+def test_the_nonce_and_the_time_are_signed_too(backend_key, changed):
+    """Else a captured request could be sent again with a fresh nonce or time."""
+    headers = _headers()
+    headers[changed] = str(int(headers["X-Service-Timestamp"]) + 1)
+    assert TestClient(_Worker().app).post("/pair", content=_PAIR_BODY, headers=headers).status_code == 401
+
+
 def test_a_signed_request_works_once(backend_key):
     worker = _Worker()
     client = TestClient(worker.app)
@@ -149,7 +158,7 @@ def test_a_request_outside_the_window_names_the_clocks(backend_key, monkeypatch,
     assert response.status_code == 401 and "clocks" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("timestamp", ["", "soon", "-5", "9" * 5000, "\u00b2".encode("utf-8")])
+@pytest.mark.parametrize("timestamp", ["", "soon", "-5", "9" * 5000, "\u00b2".encode("latin-1")])
 def test_a_malformed_timestamp_is_refused_not_an_error(backend_key, timestamp):
     headers = {**_headers(), "X-Service-Timestamp": timestamp}
     assert TestClient(_Worker().app).post("/pair", content=_PAIR_BODY, headers=headers).status_code == 401
@@ -220,6 +229,16 @@ def test_the_backend_reads_the_npu_workers_key_from_the_main_database(monkeypatc
     assert asked == ["main", "service:key:npu-worker"]
 
 
+def test_without_redis_the_backend_says_so(monkeypatch):
+    async def _no_client(database):
+        return None
+
+    monkeypatch.setattr(pairing, "get_async_redis_client", _no_client)
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(pairing._npu_worker_key())
+    assert refused.value.status_code == 503
+
+
 def test_a_malformed_time_window_setting_falls_back(monkeypatch):
     monkeypatch.setenv("AUTH_TIMESTAMP_WINDOW", "five minutes")
     assert _caller_auth._timestamp_window() == SERVICE_AUTH_TIMESTAMP_WINDOW_DEFAULT
@@ -277,3 +296,27 @@ def test_a_worker_of_another_host_is_not_registered(pairing_flow):
     result, registered = pairing_flow(worker)
     assert "already paired with different host" in result["refused"]
     assert registered == [] and worker.worker_id == "theirs"
+
+
+def test_a_worker_with_an_id_but_no_main_host_can_be_paired(pairing_flow):
+    """Starting up gives a worker an id without a pairing."""
+    worker = _Worker()
+    worker.worker_id = "from-startup"
+    result, registered = pairing_flow(worker)
+    assert result["success"] is True and len(registered) == 1
+
+
+def test_the_repair_button_clears_a_pairing_whose_host_is_not_in_the_settings(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(APP_DIR.parent))
+    manager_class = importlib.import_module("gui.controllers.config_manager").ConfigManager
+    manager = object.__new__(manager_class)  # __init__ points it at the real config folder
+    manager.config_dir, manager.config_file = tmp_path, tmp_path / "npu_worker.yaml"
+    manager.backup_dir = tmp_path
+    manager.config_file.write_text("backend:\n  host: null\n", encoding="utf-8")
+    assert manager.get_pairing_status()["paired"] is False
+    manager.get_worker_id_file().write_text("w1", encoding="utf-8")
+    manager.get_pairing_status_file().write_text('{"paired": true, "main_host": "main:1"}', encoding="utf-8")
+    status = manager.get_pairing_status()
+    assert status["paired"] is True and status["backend_host"] == "main:1"
+    assert manager.clear_pairing()["errors"] == []
+    assert manager.get_pairing_status()["paired"] is False and not manager.get_pairing_status_file().exists()

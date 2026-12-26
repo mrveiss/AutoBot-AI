@@ -363,8 +363,8 @@ service. `POST /model/optimize` accepts only requests signed by the main host.
 
 ### Pairing and the service key
 
-The worker accepts `/pair`, `/unpair` and `/model/optimize` only from its main host, which signs them
-with the worker's service key. Install the key once, before pairing:
+The worker accepts `/pair`, `/unpair` and `/model/optimize` only when they are signed with the worker's
+service key, which its main host has. The main host signs the pairing for you. Install the key once, before pairing:
 
 1. On the main host, export the service keys with `export_service_keys.py`; it prints the folder it
    wrote to. If there are none, `generate_service_keys.py` creates them. It creates a new key for

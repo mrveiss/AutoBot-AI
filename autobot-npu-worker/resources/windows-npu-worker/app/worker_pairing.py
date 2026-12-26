@@ -65,15 +65,14 @@ class WorkerPairingMixin:
             PairResponse indicating success or failure.
         """
         try:
-            # Reject if already paired with a different host
+            # Reject if already paired with a different host. An id alone is no pairing: starting up gives one too.
+            paired_host = self.pairing_status.get("main_host")
             if self.worker_id and self.worker_id != request.worker_id:
-                if self.pairing_status.get("main_host") != request.main_host:
+                if paired_host and paired_host != request.main_host:
                     return PairResponse(
                         success=False,
                         worker_id=self.worker_id,
-                        message=(
-                            f"Worker already paired with different host: " f"{self.pairing_status.get('main_host')}"
-                        ),
+                        message=f"Worker already paired with different host: {paired_host}",
                     )
 
             if not save_worker_id(request.worker_id):
