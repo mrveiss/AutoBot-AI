@@ -18,6 +18,8 @@ import pytest_asyncio
 from fastapi import HTTPException
 
 from api.queued_transcription import queued_if_long
+from knowledge.ownership import KnowledgeOwnership
+from knowledge.write_scope import CallerWrite, current_caller_write
 from media.audio import work_dir
 from tasks import transcriber_tasks
 from transcriber import handover, handover_run
@@ -43,6 +45,13 @@ async def store(tmp_path, monkeypatch):
     state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(tmp_path))
     yield db, SimpleNamespace(app=SimpleNamespace(state=state))
     await db.close()
+
+
+@pytest.fixture(autouse=True)
+def account_role(monkeypatch):
+    role = AsyncMock(return_value="user")
+    monkeypatch.setattr(handover_run, "_current_role", role)
+    return role
 
 
 @pytest.fixture(autouse=True)
@@ -124,10 +133,11 @@ async def test_a_link_is_downloaded_where_the_cleanup_looks_and_ends_in_the_stor
     seen = []
 
     async def download(link, dest_dir):
-        name = os.path.basename(dest_dir)
-        seen.append(dest_dir)
-        assert os.path.dirname(dest_dir) == str(tmp_path / "work") and name.startswith(work_dir._PREFIX)
-        assert os.path.isfile(os.path.join(dest_dir, work_dir._LOCK_NAME))
+        decode_dir = os.path.dirname(dest_dir)  # the link goes into media/ of a work directory of its own
+        seen.append(decode_dir)
+        assert os.path.basename(dest_dir) == "media" and os.path.basename(decode_dir).startswith(work_dir._PREFIX)
+        assert os.path.dirname(decode_dir) == str(tmp_path / "work")
+        assert os.path.isfile(os.path.join(decode_dir, work_dir._LOCK_NAME))
         assert work_dir.remove_abandoned_work_dirs() == 0  # in use, so left alone
         with open(f"{dest_dir}/a.mp3", "wb") as fh:
             fh.write(b"ID3 data")
@@ -178,7 +188,7 @@ async def test_the_transcript_goes_to_the_knowledge_base_once(store, long):
         recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav", _KB)
     assert await handover_run.deliver_to_kb(db, recording_id) is False  # not transcribed yet
     await _finished(db, recording_id)
-    ingest = AsyncMock()
+    ingest = AsyncMock(return_value={"status": "success", "fact_id": "f1"})  # an ingest answers with a dict
     with patch("knowledge.get_knowledge_base", AsyncMock(return_value=MagicMock())):
         with patch("knowledge.kb_ingest_result.ingest_in_kb", ingest):
             assert await handover_run.deliver_to_kb(db, recording_id) is True
@@ -218,7 +228,7 @@ async def test_a_task_handed_out_again_after_a_restart_adds_without_transcribing
     orchestrator = MagicMock()
     with patch("transcriber.database.get_transcriber_db", AsyncMock(return_value=db)):
         with patch("transcriber.orchestrator.get_transcriber_orchestrator", orchestrator):
-            with patch.object(handover_run, "_add_to_kb", AsyncMock()) as add:
+            with patch.object(handover_run, "_add_to_kb", AsyncMock(return_value=None)) as add:
                 result = await transcriber_tasks._run_pipeline(recording_id)
     assert result == {"recording_id": recording_id, "status": "complete"}
     add.assert_awaited_once()
@@ -418,12 +428,19 @@ async def _transcribed_for_kb(db, request, text="said"):
 
 
 def _caller(user_id):
-    return SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=user_id, is_admin=False)))
+    return SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=user_id, is_admin=True)))
+
+
+def _kb_holding(content, **metadata):
+    """A knowledge base with one fact, under the real ownership rules."""
+    kb = MagicMock()
+    kb.ownership_manager = KnowledgeOwnership(MagicMock())
+    kb.get_fact.return_value = {"content": content, "metadata": metadata}
+    return kb
 
 
 async def _push(db, recording_id, user_id, ingest, stored=None):
-    kb = MagicMock()
-    kb.get_fact.return_value = {"content": stored}
+    kb = _kb_holding(stored, owner_id=user_id)
     joined = AsyncMock(return_value={"added": 1, "already_present": 0, "missing": 0})
     with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
         with (
@@ -465,3 +482,66 @@ async def test_a_duplicate_counts_as_pushed_only_when_the_stored_text_is_this_on
     assert bool(await db.get_latest_kb_push(recording_id)) is (status == "ok")
     reason = (await db.get_recording(recording_id))["failure_reason"]
     assert reason == (None if status == "ok" else handover_run.KB_SIMILAR_REASON)
+
+
+async def _deliver(db, recording_id, kb, ingest):
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
+        with patch("knowledge.kb_ingest_result.ingest_in_kb", ingest):
+            return await handover_run.deliver_to_kb(db, recording_id)
+
+
+@pytest.mark.parametrize("held", ["said", "sad"], ids=["the same text", "another text"])
+@pytest.mark.asyncio
+async def test_a_fact_the_owner_may_not_read_is_neither_counted_nor_named(store, long, held):
+    db, request = store
+    recording_id = await _transcribed_for_kb(db, request)
+    ingest = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
+    assert await _deliver(db, recording_id, _kb_holding(held, owner_id="someone-else"), ingest) is True
+    ingest.assert_awaited_once()  # settled: the task is not tried again
+    assert await db.get_latest_kb_push(recording_id) is None
+    recording = await db.get_recording(recording_id)
+    assert recording["failure_reason"] == handover_run.KB_FAILURE_REASON  # says nothing of another entry
+    assert await db.claim_kb_add(recording_id, "next", 1.0, stale_before=0)
+
+
+@pytest.mark.asyncio
+async def test_an_admins_hand_over_reads_an_ownerless_fact_it_stored(store, long, account_role):
+    db, request = store
+    account_role.return_value = "admin"
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, {**_USER, "role": "admin"}, _WAV, "talk.wav", _KB)
+    await _finished(db, recording_id)
+    ingest = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
+    assert await _deliver(db, recording_id, _kb_holding("said"), ingest) is True
+    assert await db.get_latest_kb_push(recording_id)
+
+
+@pytest.mark.asyncio
+async def test_the_background_write_is_made_as_who_handed_the_recording_over(store, long):
+    db, request = store
+    with patch(_TASK):
+        user = {**_USER, "role": "user", "org_id": "org-1"}
+        recording_id = await handover.queue_if_long(request, user, _WAV, "talk.wav", _KB)
+    await _finished(db, recording_id)
+    seen = []
+
+    async def ingest(_kb, _text, _metadata):
+        seen.append(current_caller_write())
+        return {"status": "success", "fact_id": "f1"}
+
+    assert await _deliver(db, recording_id, MagicMock(), ingest) is True
+    assert seen == [CallerWrite("u1", "org-1", "user")]
+
+
+@pytest.mark.asyncio
+async def test_a_user_who_is_no_admin_cannot_add_to_a_collection(store, long):
+    db, request = store
+    recording_id = await _transcribed_for_kb(db, request)
+    caller = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id="u1", is_admin=False)))
+    ingest = AsyncMock()
+    with patch("knowledge.kb_ingest_result.ingest_in_kb", ingest):
+        with pytest.raises(HTTPException) as refused:
+            body = KbPushRequest(collection_id="somebody-elses")
+            await kb_routes.kb_push(recording_id, body, caller, db)
+    assert refused.value.status_code == 403
+    ingest.assert_not_awaited()

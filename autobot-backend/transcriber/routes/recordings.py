@@ -8,6 +8,7 @@
 import asyncio
 import json
 import mimetypes
+import sqlite3
 import time
 import uuid
 import wave
@@ -38,7 +39,7 @@ from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.db_runs import run_is_live
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
-from transcriber.handover_run import part_path
+from transcriber.handover_run import remove_audio
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
 from transcriber.routes.transcripts import present_recording, present_row
@@ -112,6 +113,9 @@ async def upload_recording(
         rid = await db.create_recording(
             project_id, file.filename or safe_name, str(dest), user_id=caller_id_of(request)
         )
+    except sqlite3.IntegrityError:  # the project was deleted while the file was on its way
+        dest.unlink(missing_ok=True)
+        raise HTTPException(404, "Project not found")
     except Exception:
         dest.unlink(missing_ok=True)
         raise
@@ -209,14 +213,11 @@ async def delete_recording(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    filepath = Path(rec["filepath"])
-    if filepath.exists():
-        filepath.unlink(missing_ok=True)
-    part_path(filepath).unlink(missing_ok=True)  # a fetched file caught on its way in
     try:
-        await db.delete_recording(recording_id)
+        named = await db.delete_recording(recording_id)  # the file it names now: a download may have renamed it
     except KeyError:
         raise HTTPException(404, "Recording not found")
+    await remove_audio(db, [(recording_id, named)])
     logger.info("Recording deleted: recording_id=%s", recording_id)
     return Response(status_code=204)
 

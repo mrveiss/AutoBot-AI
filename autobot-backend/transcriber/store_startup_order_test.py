@@ -4,6 +4,7 @@
 
 import asyncio
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -81,7 +82,7 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
         os.close(store_startup._held_fd)
         monkeypatch.setattr(store_startup, "_held_fd", None)
         assert store_startup._apply_staged_relocation() is True and calls == [store], "contrast: first worker swaps"
-        assert [ok for ok, _text in store_startup._recopies] == [True], "the swap is noted for the approval"
+        assert [ok for ok, _text, _id in store_startup._recopies] == [True], "the swap is noted for the approval"
     finally:
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)
@@ -262,11 +263,11 @@ async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monke
     recorded = []
 
     def _swap():
-        store_startup._recopies.append((True, "copied again"))
+        store_startup._recopies.append((True, "copied again", "a1"))
         return True
 
-    async def _record(*, ok, body):
-        recorded.append((ok, body))
+    async def _record(*, ok, body, approval_id):
+        recorded.append((ok, body, approval_id))
 
     async def _open(_app):
         return None
@@ -277,7 +278,7 @@ async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monke
     monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
     monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
     await store_startup.init_transcriber_store(types.SimpleNamespace())
-    assert recorded == [(True, "copied again")]
+    assert recorded == [(True, "copied again", "a1")]
 
 
 @pytest.mark.asyncio
@@ -285,14 +286,14 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
     recorded, fail = [], [True]
 
     def _swap():
-        store_startup._recopies.append((True, "copied again"))
+        store_startup._recopies.append((True, "copied again", "a1"))
         raise TimeoutError("busy")
 
-    async def _record(*, ok, body):
+    async def _record(*, ok, body, approval_id):
         if fail:
             fail.pop()
             raise OSError("database down")
-        recorded.append((ok, body))
+        recorded.append((ok, body, approval_id))
 
     monkeypatch.setattr(store_startup, "_recopies", [])
     monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
@@ -303,10 +304,10 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
     app = types.SimpleNamespace(state=types.SimpleNamespace())
 
     await store_startup.init_transcriber_store(app)
-    assert store_startup._recopies == [(True, "copied again")] and not recorded  # not lost by a failed write
+    assert store_startup._recopies == [(True, "copied again", "a1")] and not recorded  # not lost by a failed write
 
     await asyncio.wait_for(app.state.transcriber_recopy_task, 5)  # startup itself has arranged the next attempt
-    assert recorded == [(True, "copied again")] and not store_startup._recopies
+    assert recorded == [(True, "copied again", "a1")] and not store_startup._recopies
 
 
 @pytest.mark.asyncio
@@ -315,9 +316,13 @@ async def test_opening_the_store_removes_partial_copies_left_in_the_upload_direc
     monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
     cleaned = []
     monkeypatch.setattr("transcriber.handover_run.remove_abandoned_parts", cleaned.append)
+    retried = AsyncMock()
+    monkeypatch.setattr("transcriber.handover_run.remove_audio", retried)
     app = types.SimpleNamespace(state=types.SimpleNamespace())
     await store_startup._open_store(app)
     try:
+        await asyncio.wait_for(app.state.transcriber_removal_task, 5)  # a task: the start did not wait
+        retried.assert_awaited_once_with(app.state.transcriber_db, [])
         assert [str(folder) for folder in cleaned] == [app.state.transcriber_upload_dir]
     finally:
         await app.state.transcriber_db.close()

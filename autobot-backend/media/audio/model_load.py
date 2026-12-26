@@ -38,7 +38,7 @@ _flight: SingleFlight[str, Any] = SingleFlight()
 class _Load:
     """One model's running load and when it last moved; one per process, whoever waits for it."""
 
-    signature: tuple | None = None
+    cached: tuple | None = None
     moved_at: float = 0.0
     left_behind: bool = False
 
@@ -124,10 +124,10 @@ async def check_load_progress() -> None:
     The time runs from the last movement any caller saw, so a later caller does not wait the whole limit again.
     """
     for repo_id, load in list(_loads.items()):
-        signature = await asyncio.get_running_loop().run_in_executor(_PROGRESS_CHECKS, _cached_bytes, repo_id)
+        cached = await asyncio.get_running_loop().run_in_executor(_PROGRESS_CHECKS, _cached_bytes, repo_id)
         now = time.monotonic()
-        if load.signature != signature:
-            load.signature, load.moved_at = signature, now
+        if load.cached != cached:
+            load.cached, load.moved_at = cached, now
         elif not load.left_behind and now - load.moved_at >= float(env("AUTOBOT_WHISPER_LOAD_STALL_SECONDS")):
             load.left_behind = True
             logger.error("The load of %s made no progress; its thread is left behind", repo_id)

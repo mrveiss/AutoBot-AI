@@ -33,6 +33,14 @@ def test_a_folder_whose_lock_is_free_is_removed(root):
     assert not left.exists()
 
 
+def test_a_left_over_folder_goes_with_the_download_directory_inside_it(root):
+    left = _folder(root, work_dir._PREFIX + "left")
+    (left / "media").mkdir()
+    (left / "media" / "talk.wav").write_bytes(b"audio")
+    assert work_dir.remove_abandoned_work_dirs() == 1
+    assert not left.exists()
+
+
 def test_a_folder_whose_lock_is_held_is_kept(root):
     held = _folder(root, work_dir._PREFIX + "held")
     descriptor = os.open(held / work_dir._LOCK_NAME, os.O_RDWR)

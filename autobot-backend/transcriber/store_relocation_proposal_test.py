@@ -6,12 +6,14 @@
 
 import pathlib
 import types
-from unittest.mock import AsyncMock
+import uuid
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
+from models.approval import Approval
 from services import approval_execution
 from services import transcriber_store_relocation_action as action
 from testkit.fake_async_session import FakeAsyncSession
@@ -136,7 +138,7 @@ async def test_a_refused_notice_about_two_places_does_not_silence_one_about_an_e
 async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkeypatch, comments, audited, written):
     records = []
 
-    async def _approved(_db):
+    async def _named(_db, _approval_id):
         return types.SimpleNamespace(id="approval")
 
     async def _record(_approval, _db, *, ok, body, have=frozenset()):
@@ -147,7 +149,7 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
     session = FakeAsyncSession(results=[FakeResult(comments)])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
-    monkeypatch.setattr(proposal, "_approved_proposal", _approved)
+    monkeypatch.setattr(proposal, "_approval_of", _named)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=audited))
     monkeypatch.setattr(action, "record_on_approval", _record)
 
@@ -183,14 +185,14 @@ async def test_the_staging_row_is_found_past_the_first_page_of_the_trail(monkeyp
 
 @pytest.mark.asyncio
 async def test_a_recovered_record_that_cannot_be_written_is_tried_again(monkeypatch):
-    async def _approved(_db):
+    async def _named(_db, _approval_id):
         return types.SimpleNamespace(id="approval")
 
     later = []
     session = FakeAsyncSession(results=[FakeResult([])])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
-    monkeypatch.setattr(proposal, "_approved_proposal", _approved)
+    monkeypatch.setattr(proposal, "_approval_of", _named)
     monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=False))
     monkeypatch.setattr(action, "record_on_approval", AsyncMock(return_value=False))
     monkeypatch.setattr(
@@ -198,6 +200,19 @@ async def test_a_recovered_record_that_cannot_be_written_is_tried_again(monkeypa
     )
     await proposal.recover_run_record()
     assert later == [("approval", True)]
+
+
+@pytest.mark.asyncio
+async def test_recovery_of_a_copy_that_names_no_request_writes_nothing(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([("another-approved-request",)])])
+    record = AsyncMock()
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
+    monkeypatch.setattr(proposal, "staged_approval_id", lambda _new: None)
+    monkeypatch.setattr(proposal, "record_run_or_retry", record)
+    await proposal.recover_run_record()
+    record.assert_not_awaited()
+    assert session.statements == []
 
 
 @pytest.mark.asyncio
@@ -265,21 +280,22 @@ def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():
 
 
 @pytest.mark.asyncio
-async def test_a_copy_is_recorded_on_the_request_for_these_two_stores(monkeypatch):
-    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/old"))
-    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
-    session = FakeAsyncSession(results=[FakeResult([])])
-    await proposal._approved_proposal(session)
-    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
-    assert "/old" in sql and "/new" in sql and "'copy'" in sql
+async def test_a_copy_is_recorded_on_the_request_it_names(monkeypatch):
+    named = uuid.uuid4()
+    request = types.SimpleNamespace(id=named)
+    session = FakeAsyncSession(rows={(Approval, named): request})
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    record = AsyncMock(return_value=True)
+    monkeypatch.setattr(proposal, "record_on_approval", record)
+    await proposal.record_recopy(ok=True, body="Copied the store again", approval_id=str(named))
+    assert record.await_args.args[0] is request
 
 
+@pytest.mark.parametrize("approval_id", [None, "not-an-id", str(uuid.uuid4())])
 @pytest.mark.asyncio
-async def test_a_copy_with_no_matching_request_is_still_recorded(monkeypatch):
-    """The configured paths can change after the approval; the outcome then has no request to go on."""
-    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
-    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
-    session = FakeAsyncSession(results=[FakeResult([])])
+async def test_a_copy_that_names_no_known_request_is_recorded_on_none(monkeypatch, approval_id):
+    """A copy from before names none, and the newest approved request must not be taken for it."""
+    session = FakeAsyncSession(results=[FakeResult([("another-approved-request",)])])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     entries = []
 
@@ -288,14 +304,14 @@ async def test_a_copy_with_no_matching_request_is_still_recorded(monkeypatch):
         return True
 
     monkeypatch.setattr(action, "audit_log", _audit)
-    await proposal.record_recopy(ok=False, body="Copying the store again failed")
+    await proposal.record_recopy(ok=False, body="Copying the store again failed", approval_id=approval_id)
     outcome = {"approval_id": None, "outcome": "Copying the store again failed"}
     assert entries == [(action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed", outcome)]
+    assert session.statements == [] and session.added == []
 
 
 @pytest.mark.asyncio
 async def test_a_copy_that_nothing_could_record_is_reported_so_that_it_is_tried_again(monkeypatch):
-    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
     monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
     session = FakeAsyncSession(results=[FakeResult([])])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
@@ -333,3 +349,22 @@ async def test_an_emptied_new_store_beside_the_one_in_use_is_put_to_the_owner(mo
 
     assert await proposal.propose_store_relocation() == "gate"
     assert created == [(*pair, proposal.KIND_EMPTIED, "An emptied transcriber store lies beside the one in use")]
+
+
+def _mark_copied(folder) -> None:
+    (folder / proposal.STAGED_MARKER).write_text("{}", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("staged", "level"), [(True, "warning"), (False, "debug")])
+async def test_a_copy_already_in_place_that_names_no_request_is_not_warned_about(monkeypatch, tmp_path, staged, level):
+    _mark_copied(tmp_path)
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: staged)
+    monkeypatch.setattr(proposal, "staged_approval_id", lambda _new: None)
+    session = FakeAsyncSession()
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    logger = MagicMock()
+    monkeypatch.setattr(proposal, "logger", logger)
+    await proposal.recover_run_record()
+    assert [name for name, _args, _kwargs in logger.method_calls] == [level]

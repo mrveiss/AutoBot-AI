@@ -54,6 +54,7 @@ async def _call(db, result):
     with (
         patch("transcriber.routes.kb.caller_can_access", return_value=True),
         patch("transcriber.routes.kb.caller_id_of", return_value="u1"),
+        patch("transcriber.routes.kb.caller_is_admin", return_value=True),
         patch("transcriber.routes.kb.build_segment_list", AsyncMock(return_value=[{}, {}])),
         patch("transcriber.routes.kb.push_to_kb", AsyncMock(return_value=result)),
     ):
@@ -174,3 +175,18 @@ async def test_the_status_of_a_push_without_a_collection_names_none():
         status = await kb_status(recording_id=7, request=SimpleNamespace(), db=db)
 
     assert status.pushed is True and status.kb_collection_id is None
+
+
+@pytest.mark.asyncio
+async def test_a_collection_named_by_a_user_who_is_no_admin_is_refused_before_anything_is_stored():
+    db, push = _Db(), AsyncMock()
+    with (
+        patch("transcriber.routes.kb.caller_can_access", return_value=True),
+        patch("transcriber.routes.kb.caller_id_of", return_value="u1"),
+        patch("transcriber.routes.kb.caller_is_admin", return_value=False),
+        patch("transcriber.routes.kb.push_to_kb", push),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await kb_push(recording_id=7, body=KbPushRequest(collection_id="col-1"), request=SimpleNamespace(), db=db)
+    assert refused.value.status_code == 403 and db.pushes == []
+    push.assert_not_awaited()

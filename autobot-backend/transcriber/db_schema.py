@@ -286,3 +286,11 @@ ALTER TABLE recordings ADD COLUMN kb_claimed_by TEXT;
 """,
     )
 )
+# Audio of deleted recordings that is not yet removed: written with the delete, cleared once the file is gone (#23906).
+MIGRATIONS.append(
+    (
+        15,
+        "CREATE TABLE IF NOT EXISTS files_to_remove (path TEXT PRIMARY KEY, recording_id INTEGER NOT NULL, "
+        "noted_at REAL NOT NULL, arriving INTEGER NOT NULL DEFAULT 0);",
+    )
+)

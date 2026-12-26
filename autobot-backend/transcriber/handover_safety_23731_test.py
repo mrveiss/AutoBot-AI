@@ -38,13 +38,15 @@ async def store(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_MEDIA_DISK_RESERVE_BYTES", "0")
     monkeypatch.setenv("AUTOBOT_MEDIA_WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setattr(handover, "_broker_reachable", lambda: True)
+    monkeypatch.setattr(handover_run, "_current_role", AsyncMock(return_value="user"))
     monkeypatch.setattr(handover, "is_long_upload", AsyncMock(return_value=True))
     uploads = tmp_path / "uploads"
     uploads.mkdir()
+    monkeypatch.setattr("transcriber.upload_security.get_upload_base_dir", lambda: uploads)
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
     state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(uploads))
-    user = SimpleNamespace(id="u1", is_admin=False)
+    user = SimpleNamespace(id="u1", is_admin=True)
     request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace(user=user))
     yield SimpleNamespace(db=db, request=request, uploads=uploads)
     await db.close()
@@ -386,7 +388,7 @@ async def test_a_partly_stored_transcript_counts_what_was_there_before_as_duplic
         "chunks_total": 5,
         "duplicate_chunks": [(0, "old")],
     }
-    with patch.object(handover_run, "_holds_text", AsyncMock(return_value=True)):
+    with patch.object(handover_run, "_readable_content", AsyncMock(return_value="a")):
         with patch.object(handover_run, "chunk_plain_text", return_value=["a", "b", "c", "d", "e"]):
             body, _joined = await _push(store, await _transcribed(store), answer)
     assert (body["status"], body["indexed"], body["duplicate"], body["failed"]) == ("partial", 1, 1, 3)
@@ -412,3 +414,51 @@ async def test_the_claim_is_refreshed_while_the_add_goes_on_and_after_a_failed_r
     finally:
         keeper.cancel()
     assert not await store.db.claim_kb_add(recording_id, "other", 200.0, stale_before=200.0)
+
+
+@pytest.mark.parametrize("moment", ["downloading", "before_install", "after_install"])
+@pytest.mark.asyncio
+async def test_a_recording_deleted_while_its_link_is_fetched_leaves_no_file(store, monkeypatch, moment):
+    recording_id = await _linked(store)
+    loop, install = asyncio.get_running_loop(), handover_run._move_into_store
+
+    async def delete():
+        await delete_recording(recording_id, store.request, store.db)
+
+    def delete_from_the_installing_thread():
+        asyncio.run_coroutine_threadsafe(delete(), loop).result(5)
+
+    def installing(source, dest):
+        if moment == "before_install":
+            delete_from_the_installing_thread()
+        path = install(source, dest)
+        if moment == "after_install":
+            delete_from_the_installing_thread()
+        return path
+
+    async def download(_url, dest_dir):
+        _half_written(Path(dest_dir) / "a.mp3")
+        if moment == "downloading":
+            await delete()
+        return f"{dest_dir}/a.mp3", {}
+
+    monkeypatch.setattr(handover_run, "_move_into_store", installing)
+    recording = await store.db.get_recording(recording_id)
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        with pytest.raises((KeyError, FileNotFoundError)):
+            await handover_run.fetch_source(store.db, recording)
+    assert list(store.uploads.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_arrives_while_the_recording_is_deleted_is_removed(store, monkeypatch):
+    recording_id = await _linked(store)
+    remove_row = store.db.delete_recording
+
+    async def the_fetch_ends_first(deleted_id):
+        await _fetch(store, deleted_id)  # after the route looked for a file, before the row is gone
+        return await remove_row(deleted_id)
+
+    monkeypatch.setattr(store.db, "delete_recording", the_fetch_ends_first)
+    await delete_recording(recording_id, store.request, store.db)
+    assert list(store.uploads.iterdir()) == []
