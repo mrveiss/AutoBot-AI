@@ -210,5 +210,6 @@ async def test_the_ollama_fallback_dials_the_ssot_url_under_the_egress_policy(mo
 
     monkeypatch.setattr(npu_client, "get_http_client", lambda: _Client())
 
-    assert await generate_embedding_with_fallback("hello", model_name="m") is None
+    with pytest.raises(TransientEmbeddingError):
+        await generate_embedding_with_fallback("hello", model_name="m")
     assert seen == [("POST", "https://ollama.example.test:8443/api/embeddings", EGRESS_POLICY)]

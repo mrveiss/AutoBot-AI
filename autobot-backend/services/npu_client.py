@@ -518,7 +518,7 @@ async def generate_embedding_with_fallback(
         base_url = f"http://{ollama_host or config.vm.ollama}:{ollama_port or config.port.ollama}"
     ollama_url = ollama_api_url(base_url, PATH_OLLAMA_EMBEDDINGS)
 
-    last_reason = "no attempts made"
+    failure: Exception = TransientEmbeddingError("no attempts made")
     for attempt in range(1, max_attempts + 1):
         if await client.is_available():
             embedding = await client.generate_embedding(text, model_name)
@@ -526,17 +526,16 @@ async def generate_embedding_with_fallback(
                 logger.debug(f"Generated embedding via NPU worker ({model_name})")
                 _embedding_generated.labels(backend="npu", status="success").inc()
                 return embedding
-            last_reason = "NPU worker available but returned an empty embedding"
-            logger.warning("Embedding attempt %d/%d: %s (model=%s)", attempt, max_attempts, last_reason, model_name)
+            logger.warning("Attempt %d/%d: empty NPU embedding (model=%s)", attempt, max_attempts, model_name)
 
         # Fallback to Ollama
-        embedding, reason = await _try_ollama_embedding(text, model_name, ollama_url)
+        embedding, failed = await _try_ollama_embedding(text, model_name, ollama_url)
         if embedding:
             logger.debug(f"Generated embedding via Ollama ({model_name})")
             _embedding_generated.labels(backend="ollama", status="success").inc()
             return embedding
-        last_reason = reason
-        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, reason, model_name)
+        failure = failed
+        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, failure, model_name)
 
         if attempt < max_attempts and EMBEDDING_RETRY_BASE_DELAY > 0:
             await asyncio.sleep(EMBEDDING_RETRY_BASE_DELAY * (2 ** (attempt - 1)))
@@ -555,12 +554,12 @@ async def generate_embedding_with_fallback(
         "text_len=%d, text_sha256=%s",
         max_attempts,
         model_name,
-        last_reason,
+        failure,
         len(text),
         hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12],
     )
     # The backend's reply stays in the log: this message can reach an HTTP response.
-    raise type(last_reason)(f"embedding model '{model_name}' produced no vector after {max_attempts} attempt(s)")
+    raise type(failure)(f"embedding model '{model_name}' produced no vector after {max_attempts} attempt(s)")
 
 
 async def generate_embeddings_batch_with_fallback(
