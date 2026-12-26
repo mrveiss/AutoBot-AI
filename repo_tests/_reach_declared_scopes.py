@@ -147,9 +147,9 @@ _HERE_DECLARED_SCOPES = {
     ),
     "compose-nodes-restated-default": ("autobot-slm-backend", "autobot-infrastructure", "docker", "docker-compose.yml"),
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
+    "route-dict-without-response-model-17775": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "chat-single-delete-implementation": ("autobot-backend/api",),
     "ai-line-single-policy": ("autobot-backend", "autobot_shared"),
-    "route-dict-without-response-model-17775": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "hand-rolled-git": (
         ".claude/",
         ".github/",
