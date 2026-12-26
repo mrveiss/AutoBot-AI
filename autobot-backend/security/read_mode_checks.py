@@ -47,8 +47,15 @@ READ_HIGH_PATTERNS = (
 
 #: A tag, comment, declaration or processing instruction; a quoted attribute may hold ``>``.
 _TAG_RE = re.compile(r"<(?:/?[A-Za-z]|!|\?)(?:[^<>\"']|\"[^\"<]*\"|'[^'<]*')*>")
+#: A variable's name: a word (``!`` in front, or an array element), a position, or a special parameter.
+_VARIABLE = r"(?:!?[A-Za-z_]\w{0,100}(?:\[[^\[\]{}\n]{0,100}\])?|\d{1,4}|[@*#?!])"
+_BARE = r"\$\{" + _VARIABLE + r"\}"  # an expansion with no default: what it stands for is not in the text
+_BARE_RE = re.compile(_BARE)
 #: ``${name:-word}`` and its kin read as the word a shell would use, so a command cannot hide in a default.
-_DEFAULTED_RE = re.compile(r"\$\{[A-Za-z_]\w{0,100}:?[-=+]([^{}\n]{0,200})\}")
+_DEFAULTED_RE = re.compile(r"\$\{" + _VARIABLE + r":?[-=+]((?:[^{}$\n]|\$(?!\{)|" + _BARE + r"){0,200})\}")
+#: Expansions with no default that stand inside a word, where they split a command or a path.
+_IN_WORD_RE = re.compile(r"(?<=\w)(?:" + _BARE + r")+")
+_MAX_DEFAULT_PASSES = 8  # levels of defaults inside defaults that are read; a text with more is held
 _SCRIPT_RE = re.compile(r"<script\b[^<>]*>", re.IGNORECASE)
 _HANDLER_RE = re.compile(r"[\s/\"']on[a-z]{3,30}[ \t]{0,8}=", re.IGNORECASE)
 _CODE_SINK_RE = re.compile(
@@ -92,7 +99,27 @@ def _handler_findings(text: str) -> Iterator[Finding]:
 
 def read_findings(text: str) -> list[Finding]:
     """Every shell and script form in *text*, each once."""
-    return list(dict.fromkeys([*shell_findings(text), *_script_findings(text)]))
+    findings = [*shell_findings(text), *_script_findings(text)]
+    if _filled_defaults(text)[1]:
+        findings.append(("variable defaults nested too deep to read", False))
+    return list(dict.fromkeys(findings))
+
+
+def _default_word(match: re.Match) -> str:
+    """The default of one expansion. A default that is only another variable keeps its name (``${SHELL}``)."""
+    return _BARE_RE.sub("", match[1]) or match[1]
+
+
+def _filled_defaults(text: str) -> tuple[str, bool]:
+    """*text* with every default read, innermost first, and whether levels were left after the last pass."""
+    if "${" not in text:
+        return text, False
+    for _ in range(_MAX_DEFAULT_PASSES):
+        filled = _DEFAULTED_RE.sub(_default_word, text)
+        if filled == text:
+            return text, False
+        text = filled
+    return text, _DEFAULTED_RE.search(text) is not None
 
 
 def _without_comments(text: str, gap: str) -> str:
@@ -105,7 +132,7 @@ def _without_comments(text: str, gap: str) -> str:
 
 
 def plain_copies(text: str) -> list[str]:
-    """*text* with entities decoded, tags and comments taken out both ways, and variable defaults filled in.
+    """*text* with entities decoded, tags and comments out both ways, defaults filled in and split words rejoined.
 
     Deleting them rejoins a word they split; leaving a space keeps two words apart. Returns only copies that
     differ from *text*, so plain text costs nothing more.
@@ -114,5 +141,6 @@ def plain_copies(text: str) -> list[str]:
     if "<" in text:
         copies += [html.unescape(_TAG_RE.sub(gap, _without_comments(text, gap))) for gap in ("", " ")]
     if "${" in text:
-        copies.append(_DEFAULTED_RE.sub(r"\1", _DEFAULTED_RE.sub(r"\1", text)))  # a default inside a default
+        filled = _filled_defaults(text)[0]
+        copies += [filled, _IN_WORD_RE.sub("", filled)]
     return [copy for copy in dict.fromkeys(copies) if copy != text]
