@@ -101,6 +101,10 @@ class OllamaProvider(BaseProvider):
             or self._ensure_delegate().settings.default_model
         )
 
+    def model_sent_for(self, request: LLMRequest) -> str:
+        """``_model_for``: the executor's configured default is this provider's last resort (#23834)."""
+        return self._model_for(request)
+
     def _resolve_base_url(self) -> str:
         """Resolve the Ollama base URL from settings, SSOT config, or env."""
         if self._base_url:
