@@ -514,7 +514,6 @@ defineExpose({ loadSources })
   width: 2.5rem;
   height: 2.5rem;
   margin-bottom: var(--spacing-2);
-  color: var(--text-muted);
 }
 
 .panel-error {

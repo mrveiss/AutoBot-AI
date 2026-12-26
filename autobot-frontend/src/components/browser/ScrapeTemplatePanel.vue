@@ -58,7 +58,7 @@
           <div class="flex items-center gap-1 shrink-0">
             <button
               @click="openRunDialog(template)"
-              class="action-btn text-color-primary"
+              class="action-btn text-autobot-primary"
               :title="$t('browser.scrapeTemplates.run')"
               :aria-label="$t('browser.scrapeTemplates.run')"
             >

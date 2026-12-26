@@ -39,6 +39,24 @@ describe('BaseCheckbox', () => {
     w.unmount()
   })
 
+  it('runs a change handler after v-model, so the handler reads the new value', async () => {
+    const seen: boolean[] = []
+    const w = mount(
+      defineComponent({
+        components: { BaseCheckbox },
+        setup() {
+          const value = ref(false)
+          return { value, save: () => seen.push(value.value) }
+        },
+        template: '<BaseCheckbox v-model="value" @change="save" />',
+      }),
+      { attachTo: document.body },
+    )
+    await click(w)
+    expect(seen).toEqual([true])
+    w.unmount()
+  })
+
   it('shows the mixed state, and a click asks to check', async () => {
     const w = mount(BaseCheckbox, { props: { indeterminate: true }, attachTo: document.body })
     expect(input(w).indeterminate).toBe(true)
@@ -101,6 +119,12 @@ describe('BaseCheckbox', () => {
     expect(control.attributes('required')).toBeDefined()
     expect(w.get('#shell-error').text()).toBe('Required')
     w.unmount()
+  })
+
+  it('resets what an app stylesheet may set on every input', () => {
+    const css = checkboxSource.split('<style scoped>')[1]
+    expect(css).toMatch(/\[data-slot="checkbox-input"\] \{[^}]*padding: 0;/)
+    expect(css).toMatch(/\[data-slot="checkbox-input"\]:disabled \{\s*opacity: 1;/)
   })
 
   it('uses tokens only: no shadow and no literal colour', () => {

@@ -19,6 +19,7 @@
   Kit rules (see BaseButton.vue): `--aui-*` tokens only, no shadows, no text of its own.
 
     props   : modelValue (v-model), indeterminate, disabled
+    emits   : update:modelValue, then change with the native event, so a handler reads the new value
     slots   : default (the label)
     exposes : focus(), blur()
 -->
@@ -37,13 +38,14 @@ const props = withDefaults(
   { modelValue: false, indeterminate: false, disabled: false },
 )
 
-const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; change: [event: Event] }>()
 
 const { wrapperAttrs, controlAttrs } = useSplitAttrs()
 const inputRef = ref<HTMLInputElement>()
 
 async function onChange(event: Event): Promise<void> {
   emit('update:modelValue', (event.target as HTMLInputElement).checked)
+  emit('change', event)
   // A click toggles `checked` and clears `indeterminate` in the DOM. Vue patches only a prop that
   // changed, so put back whatever the parent kept.
   await nextTick()
@@ -115,12 +117,24 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   width: 100%;
   height: 100%;
   margin: 0;
+  /* An app's reset may pad every input, which would stretch the box. */
+  padding: 0;
   background: var(--aui-color-surface);
   border: 1.5px solid var(--aui-color-text-muted);
   border-radius: var(--aui-radius-sm);
   /* An app's form reset may draw its own focus ring as a shadow; the ring here is the outline. */
   box-shadow: none;
   cursor: inherit;
+}
+/* The click target is 24px, also with no label beside it. */
+[data-slot="checkbox-input"]::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+/* The wrapper dims; an app rule that dims disabled inputs too would leave the box barely visible. */
+[data-slot="checkbox-input"]:disabled {
+  opacity: 1;
 }
 [data-slot="checkbox-input"]:checked,
 [data-slot="checkbox-input"]:indeterminate {

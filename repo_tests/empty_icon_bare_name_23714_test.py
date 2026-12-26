@@ -9,9 +9,8 @@ when idle: Font Awesome needs ``fas fa-sync-alt`` and no rule exists for the bar
 are those of the ``Icon`` component, so ``<Icon :name="..." />`` is what was meant.
 
 **The boundary.** Every empty ``<i>`` in the template of a ``.vue`` file in both frontends. A class
-value fails when one of its literals (the whole static ``class``, or one string or object key of a
-``:class``) holds a name from ``Icon.vue``'s registry and no Font Awesome class. Comments are
-skipped, and a string that is only compared with (``x === 'lock'``) is not a class.
+value fails when the static ``class`` together with one literal of the ``:class`` (a string or an
+object key) holds a name from ``Icon.vue``'s registry and no Font Awesome class. Comments are skipped, and a string that is only compared with (``x === 'lock'``) is not a class.
 
 **The blind spot.** A name the script computes (``:class="iconFor(x)"``) is not read. There are no
 exceptions, and there is no pin to add one to.
@@ -46,16 +45,18 @@ def icon_names(root: Path) -> frozenset[str]:
     return frozenset(_REGISTRY_KEY.findall(registry.group(1))) if registry else frozenset()
 
 
-def _class_literals(attributes: str) -> list[str]:
+def _class_states(attributes: str) -> list[str]:
+    """The static class joined with each literal of the bound one, or the static class alone."""
+    static: list[str] = []
     literals: list[str] = []
     for bound, value in _CLASS.findall(attributes):
         if not bound:
-            literals.append(value)
+            static.append(value)
             continue
         expression = _COMPARED.sub("", value)
         literals += [text for _, text in _STRING.findall(expression)]
         literals += _BARE_KEY.findall(_STRING.sub("''", expression))
-    return literals
+    return [" ".join([*static, literal]) for literal in literals or [""]]
 
 
 def bare_icon_names(source: str, names: frozenset[str]) -> list[str]:
@@ -65,8 +66,8 @@ def bare_icon_names(source: str, names: frozenset[str]) -> list[str]:
         return []
     found: list[str] = []
     for attributes in _EMPTY_I.findall(strip_html_comments(template.group(1))):
-        for literal in _class_literals(attributes):
-            tokens = literal.split()
+        for state in _class_states(attributes):
+            tokens = state.split()
             if not any(_FONT_AWESOME.match(token) for token in tokens):
                 found += [token for token in tokens if token in names]
     return found
@@ -85,6 +86,8 @@ _NAMES = frozenset({"sync-alt", "check", "lock", "spinner"})
         ('<i :class="{ \'lock\': locked }"\n  aria-hidden="true">\n</i>', ["lock"]),
         ('<i v-if="a > b" :class="[\'lock\']"></i>', ["lock"]),
         ('<i class="fas fa-lock"></i>', []),
+        ("<i class=\"lock\" :class=\"open ? 'fas fa-unlock' : 'fas fa-lock'\"></i>", []),
+        ("<i class=\"lock\" :class=\"open ? 'fas fa-unlock' : ''\"></i>", ["lock"]),
         ("<i :class=\"['fas', busy ? 'fa-spinner' : 'fa-check']\"></i>", []),
         ("<i :class=\"mode === 'lock' ? 'fas fa-lock' : 'fas fa-check'\"></i>", []),
         ('<i class="check">text</i>', []),

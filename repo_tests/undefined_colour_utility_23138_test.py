@@ -4,16 +4,17 @@
 # Author: mrveiss
 """Every colour utility a user-app template uses is one that some CSS produces (#23138).
 
-**The defect.** ``bg-card`` and ``border-default`` look like Tailwind utilities, but no rule and no
-``@theme`` colour defines them. Tailwind emits nothing for an unknown name, so the element silently
-has no background or border colour. 193 such classes sat in 16 files.
+**The defect.** ``text-tertiary`` and ``bg-bg-secondary`` look like Tailwind utilities, but no rule and no
+``@theme`` entry defines them. Tailwind emits nothing for an unknown name, so the element silently keeps
+the colour it inherits. About 120 such classes sat in the user app's templates.
 
 **The boundary.** Class tokens in the templates of ``autobot-frontend/src`` that start with a colour
 prefix (``bg-``, ``text-``, ``border-`` and the rest of ``_PREFIX``): the whole static ``class``, and
 the strings and quoted object keys of a ``:class``. A token is defined when it is
 
 - a class in a tracked CSS file, in an unscoped ``<style>``, or in the file's own ``<style>``;
-- an ``@utility``, or a ``--color-<name>`` / ``--text-<name>`` of an ``@theme`` block;
+- an ``@utility``, or an ``@theme`` entry of a namespace its prefix reads (``_NAMESPACES``): ``bg-card``
+  comes from ``--background-color-card``, and ``--color-<name>`` serves every prefix;
 - one of Tailwind's own colours, or one of its non-colour utilities with the same prefix.
 
 **The blind spots.** Arbitrary values (``bg-[...]``), names built from ``${...}``, and class strings
@@ -23,24 +24,31 @@ kept in script code are not judged; nor are utilities without a colour prefix. T
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 from repo_tests._hardcoded_colour_detect import REACH_CLASS_FORM_FILES
 from repo_tests._paths import repo_root
 
-from tools.lint._comment_syntax import strip_html_comments
+from tools.lint._comment_syntax import strip_block_comments, strip_html_comments
 
 _APP = "autobot-frontend/src/"
-_KIT_CSS = "libs/autobot-ui/src/tokens"
 
 _TEMPLATE = re.compile(r"<template>(.*)</template>", re.S)
 _STYLE = re.compile(r"<style([^>]*)>(.*?)</style>", re.S)
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _CSS_CLASS = re.compile(r"\.(-?[A-Za-z_][\w-]*)")
 _UTILITY = re.compile(r"@utility\s+([\w-]+)")
 _THEME = re.compile(r"@theme[^{]*\{(.*?)\n\}", re.S)
-_THEME_NAME = re.compile(r"--(color|text)-([\w-]+)\s*:")
+_THEME_NAME = re.compile(r"--(background-color|border-color|text-color|color|text)-([\w-]+)\s*:")
+#: The ``@theme`` namespaces a prefix reads besides ``--color-*``, as Tailwind 4 resolves them.
+_NAMESPACES = {
+    "bg": ("background-color",),
+    "from": ("background-color",),
+    "via": ("background-color",),
+    "to": ("background-color",),
+    "text": ("text-color", "text"),
+    "border": ("border-color",),
+    "divide": ("border-color",),
+}
 
 _CLASS = re.compile(r"""(:|v-bind:)?(?<![\w])[\w-]*class="([^"]*)\"""")
 _COMPARED = re.compile(r"[=!]==?\s*(['`])[^'`]*\1")
@@ -71,11 +79,11 @@ _NOT_A_COLOUR = {
 
 
 def css_names(css: str) -> set[str]:
-    """Every class *css* produces: its rules, its ``@utility`` blocks, and its theme colours by bare name."""
-    css = _CSS_COMMENT.sub("", css)
+    """Every class *css* produces: its rules, its ``@utility`` blocks, and its theme entries."""
+    css = strip_block_comments(css)
     names = set(_CSS_CLASS.findall(css)) | set(_UTILITY.findall(css))
     for block in _THEME.findall(css):
-        # Keyed as `color:<name>` / `text:<name>`, which no class can be called.
+        # Keyed as `<namespace>:<name>`, which no class can be called.
         names |= {f"{kind}:{name}" for kind, name in _THEME_NAME.findall(block)}
     return names
 
@@ -100,9 +108,9 @@ def is_undefined(token: str, defined: set[str]) -> bool:
     if name in defined or match is None:
         return False
     prefix, value = match.groups()
-    if _WIDTH_OR_TAILWIND_COLOUR.match(value) or f"color:{value}" in defined:
+    if _WIDTH_OR_TAILWIND_COLOUR.match(value):
         return False
-    if prefix == "text" and f"text:{value}" in defined:
+    if any(f"{space}:{value}" in defined for space in ("color", *_NAMESPACES.get(prefix.split("-")[0], ()))):
         return False
     other = _NOT_A_COLOUR.get(prefix)
     return other is None or re.fullmatch(other, value) is None
@@ -114,9 +122,8 @@ def undefined_in(source: str, shared: set[str]) -> list[str]:
     return sorted({token for token in template_classes(source) if is_undefined(token, defined)})
 
 
-def _shared_names(root: Path, sources: dict[str, str]) -> set[str]:
+def _shared_names(sources: dict[str, str]) -> set[str]:
     sheets = [text for rel, text in sources.items() if rel.endswith(".css")]
-    sheets += [path.read_text(encoding="utf-8") for path in sorted((root / _KIT_CSS).glob("*.css"))]
     for rel, text in sources.items():
         if rel.endswith(".vue"):
             sheets += [body for attributes, body in _STYLE.findall(text) if "scoped" not in attributes]
@@ -127,6 +134,9 @@ _CSS = """
 @theme {
   --color-autobot-bg-elevated: var(--bg-elevated);
   --text-2xs: 0.6rem;
+  --background-color-card: var(--card-bg);
+  --text-color-muted: var(--text-muted);
+  --border-color-default: var(--border-default);
 }
 @utility btn-primary { color: red; }
 .text-code { font-family: monospace; }
@@ -137,17 +147,20 @@ _CSS = """
 @pytest.mark.parametrize(
     ("markup", "expected"),
     [
-        ('<div class="bg-card border border-default" />', ["bg-card", "border-default"]),
-        ("<div :class=\"on ? 'bg-card/50' : 'bg-white'\" />", ["bg-card/50"]),
+        ('<div class="bg-panel border border-missing" />', ["bg-panel", "border-missing"]),
+        ("<div :class=\"on ? 'bg-panel/50' : 'bg-white'\" />", ["bg-panel/50"]),
+        ('<div class="bg-card/50 from-card hover:text-muted border-default border-b-default divide-default" />', []),
+        ('<div class="text-card bg-default ring-muted" />', ["bg-default", "ring-muted", "text-card"]),
         ("<div :class=\"{ 'hover:text-primary': on }\" />", ["hover:text-primary"]),
         ('<div class="focus:border-color-primary bg-commented" />', ["bg-commented", "focus:border-color-primary"]),
         ('<div class="border-b-missing" />', ["border-b-missing"]),
+        ('<div class="text-color-muted" />', ["text-color-muted"]),
         ('<div class="bg-autobot-bg-elevated hover:bg-autobot-bg-elevated/50 text-2xs text-code" />', []),
         ('<div class="border-b-2 ring-offset-2 outline-offset-1 border-dashed text-sm text-center" />', []),
         ('<div class="bg-red-500 text-white to-transparent" />', []),
         ('<div class="border-s-[3px] bg-[var(--surface)] text-own" />', []),
         ("<div :class=\"mode === 'text-only' ? 'btn-primary' : `bg-${tone}`\" />", []),
-        ('<!-- <div class="bg-card" /> --><div />', []),
+        ('<!-- <div class="bg-panel" /> --><div />', []),
     ],
 )
 def test_planted_samples(markup: str, expected: list[str]) -> None:
@@ -160,7 +173,7 @@ def test_a_scoped_rule_does_not_define_the_class_for_another_file() -> None:
         "A.vue": "<style scoped>.bg-mine { color: red; }</style>",
         "B.vue": "<style>.bg-shared { color: red; }</style>",
     }
-    names = _shared_names(Path("/nonexistent"), sources)
+    names = _shared_names(sources)
     assert "bg-shared" in names
     assert "bg-mine" not in names
 
@@ -169,8 +182,9 @@ def test_every_colour_utility_in_the_user_app_is_defined() -> None:
     root = repo_root()
     files = [rel for rel in REACH_CLASS_FORM_FILES.examined(root) if rel.startswith(_APP)]
     sources = {rel: (root / rel).read_text(encoding="utf-8") for rel in files if rel.endswith((".vue", ".css"))}
-    shared = _shared_names(root, sources)
-    assert "color:autobot-bg-elevated" in shared, "no @theme colour was read, so every utility would look undefined"
+    shared = _shared_names(sources)
+    read = {"color:autobot-bg-elevated", "background-color:card", "text-color:primary", "border-color:default"}
+    assert read <= shared, f"the @theme block was not read ({read - shared}), so defined utilities look undefined"
     pages = {rel: text for rel, text in sources.items() if rel.endswith(".vue")}
     found = {rel: hits for rel, text in pages.items() if (hits := undefined_in(text, shared))}
     assert not found, (
