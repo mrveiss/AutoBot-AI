@@ -91,7 +91,7 @@ def test_the_reach_floors_are_populated() -> None:
     """Guards against both floors sliding to zero unnoticed, mirroring
     check_field_defaults_test.py's population-floor pattern."""
     assert FIELD_DEFAULT_FLOOR >= 100
-    assert GETENV_CALL_FLOOR >= 5
+    assert GETENV_CALL_FLOOR >= 20
 
 
 def test_no_drift_between_live_getenv_defaults_and_ssot_config() -> None:
@@ -104,21 +104,41 @@ def test_no_drift_between_live_getenv_defaults_and_ssot_config() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     offenders, calls_examined = find_drift(repo_root)
     assert calls_examined >= GETENV_CALL_FLOOR, (
-        f"the sweep matched only {calls_examined} call site(s) against a known "
-        "ssot_config alias — it broke, or scope narrowed unexpectedly"
+        f"the sweep read only {calls_examined} env call(s) with a literal default "
+        "— it broke, or scope narrowed unexpectedly"
     )
     assert offenders == [], "\n".join(offenders)
 
 
-def test_main_refuses_when_the_pair_sweep_matched_nothing(
+def test_a_read_of_a_variable_ssot_config_does_not_hold_counts_as_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#23747: the reach must not fall when a duplicate read is replaced by ``ssot_config``."""
+    shared = tmp_path / "autobot_shared"
+    shared.mkdir()
+    for name in guard.SSOT_FIELD_SOURCES:
+        (shared / name).write_text("", encoding="utf-8")
+    (shared / "ssot_config.py").write_text('Field(default="a", alias="AUTOBOT_HELD")\n', encoding="utf-8")
+    plant = tmp_path / "plant.py"
+    plant.write_text('import os\nos.getenv("AUTOBOT_HELD", "b")\nos.getenv("AUTOBOT_OTHER", "c")\n', encoding="utf-8")
+    monkeypatch.setattr(guard, "FIELD_DEFAULT_FLOOR", 1)
+    monkeypatch.setattr(guard, "_swept_files", lambda _root: [plant])
+
+    offenders, examined = find_drift(tmp_path)
+
+    assert examined == 2
+    assert len(offenders) == 1 and "AUTOBOT_HELD" in offenders[0]
+
+
+def test_main_refuses_when_the_sweep_read_nothing(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """``GETENV_CALL_FLOOR`` was asserted only from this file until #14896 — the
     checker itself never read it, so the floor guarded the test's sweep and
     nothing in the hook path. This pins the wiring, not the constant.
 
-    An empty offender list from a sweep that compared zero getenv/ssot_config
-    pairs is the vacuous pass: it looks identical to a tree with no drift.
+    An empty offender list from a sweep that read zero env calls is the
+    vacuous pass: it looks identical to a tree with no drift.
     """
     monkeypatch.setattr(guard, "find_drift", lambda _root: ([], 0))
 
@@ -128,7 +148,7 @@ def test_main_refuses_when_the_pair_sweep_matched_nothing(
     assert "FIX THE SWEEP" in caplog.text
 
 
-def test_main_passes_once_the_pair_sweep_reaches_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_passes_once_the_sweep_reaches_the_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     """The green direction, so the refusal above cannot be satisfied by a main()
     that returns 1 unconditionally."""
     monkeypatch.setattr(guard, "find_drift", lambda _root: ([], GETENV_CALL_FLOOR))

@@ -10,7 +10,11 @@ SSOT file and a member anywhere else is a re-hardcode: changing the SSOT value w
 leave the copy behind. Each copy imports the SSOT symbol instead, or is renamed when it
 is a different concept that only shares the name. A literal passed as a call argument, set
 as a parameter default (bare or inside ``Query(...)`` and its kind), or given as the fallback
-of ``.get("name", literal)`` is a copy in the same way.
+of ``.get("name", literal)`` is a copy in the same way. So is one stored under a dict key, an attribute or
+a subscript, and one a blank setting falls back to: ``x.name or literal``, ``x.name if ... else literal`` (#23747).
+
+NOT seen: a literal under a name the SSOT does not use (``l1_size`` for ``cache_l1_size``), an environment
+variable's own default (``os.getenv("AUTOBOT_X", "3")``), and a default inside a longer expression.
 
 ``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept. The names in
 ``DISTINCT`` can be renamed, and #19730 stays open until they are. A recorded argument is a call keyword,
@@ -106,14 +110,14 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/integrations/database_integration.py::timeout=30.0": (1, _DATABASE),
     "autobot-backend/knowledge/connectors/jira.py::page_size=50": (1, "issues per Jira API request, not a list page"),
     "autobot-backend/knowledge/retrieval_gate.py::default='default'": (1, "a run label, not a permission mode"),
-    "autobot-backend/llm_shared/providers/ollama.py::provider='ollama'": (2, _VENDOR),
+    "autobot-backend/llm_shared/providers/ollama.py::provider='ollama'": (3, _VENDOR),
     "autobot-backend/llm_shared/providers/ollama_response.py::provider='ollama'": (1, _VENDOR),
     "autobot-backend/rlm/rag_refiner.py::quality_threshold=0.6": (1, "query refinement, not a workflow step's score"),
     "autobot-backend/services/ai_stack_client.py::provider='ollama'": (1, _VENDOR),
     "autobot-backend/services/npu_client.py::timeout=120.0": (1, "an audio transcription's limit, not an LLM call's"),
     "autobot-backend/services/npu_worker_manager.py::check_interval=30": (1, "dead-worker polling, not cache pressure"),
     "autobot-backend/utils/async_stream_processor.py::provider='ollama'": (3, "picks a stream parser, not a provider"),
-    "autobot-backend/utils/request_batcher.py::similarity_threshold=0.7": (1, "request grouping, not vision"),
+    "autobot-backend/utils/request_batcher.py::similarity_threshold=0.7": (2, "request grouping, not vision"),
     "autobot-slm-backend/api/code_sync.py::timeout=10.0": (1, _COMMAND),
     "autobot-slm-backend/api/code_sync.py::timeout=120.0": (5, _COMMAND),
     "autobot-slm-backend/api/llm_config.py::provider='ollama'": (3, _VENDOR),
@@ -125,6 +129,18 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     ),
     "autobot-slm-backend/services/sync_orchestrator.py::timeout=120": (2, _COMMAND),
     "autobot_shared/circuit_breaker.py::failure_threshold=3": (1, "a demo decorator, not the LLM breaker"),
+    # Stored under a key or attribute, or fallen back to (#23747).
+    "autobot-backend/api/api_benchmarks.py::log_level='INFO'": (1, "a sample payload to serialise, not a setting"),
+    "autobot-backend/api/sequential_thinking_mcp.py::default='default'": (1, "a session id, not a permission mode"),
+    "autobot-backend/api/structured_thinking_mcp.py::default='default'": (3, "a session id, not a permission mode"),
+    "autobot-backend/api/vnc_mcp.py::default='default'": (1, "a session id, not a permission mode"),
+    "autobot-backend/api/ws_security.py::http='http'": (1, "maps a URL scheme to its family (ws to http)"),
+    "autobot-backend/api/ws_security.py::https='https'": (1, "maps a URL scheme to its family (wss to https)"),
+    "autobot-backend/npu_semantic_search.py::similarity_threshold=0.7": (2, "search result relevance, not vision"),
+    "autobot-backend/utils/degradation_cache.py::similarity_threshold=0.7": (1, "request text similarity, not vision"),
+    "autobot-backend/utils/monitoring_alerts.py::check_interval=30": (1, "alert rule evaluation, not cache pressure"),
+    "autobot_shared/live_service_probe.py::redis=6379": (1, "the port a redis:// URL implies, not the configured one"),
+    "autobot_shared/tracing.py::namespace='autobot'": (1, "OpenTelemetry's, not the Redis key prefix"),
 }
 
 
@@ -182,30 +198,62 @@ def _parameter_default(default: ast.AST | None) -> ast.AST | None:
     return default
 
 
-def _fallback(call: ast.Call) -> list[tuple[str, ast.AST | None]]:
-    """``[(name, literal)]`` for ``x.get("name", literal)`` and ``x.pop("name", literal)``, else ``[]``."""
-    if getattr(call.func, "attr", "") not in {"get", "pop"} or len(call.args) != 2:
-        return []
-    name = call.args[0].value if isinstance(call.args[0], ast.Constant) else None
-    return [(name, call.args[1])] if isinstance(name, str) else []
+_KEYED_READS = frozenset({"get", "pop", "get_nested", "setdefault"})
+
+
+def _key(node: ast.AST | None) -> str:
+    """The last part of a string key: ``"backend.max_retries"`` names ``max_retries``; ``""`` when not a string."""
+    return node.value.rsplit(".", 1)[-1] if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def _keyed_read(call: ast.Call) -> tuple[str, ast.AST | None]:
+    """``(name, default)`` of ``x.get("name", d)``, its kind, or ``getattr(x, "name", d)``; else ``("", None)``."""
+    args = call.args[1:] if getattr(call.func, "id", "") == "getattr" else call.args
+    if not args or (args is call.args and getattr(call.func, "attr", "") not in _KEYED_READS):
+        return "", None
+    return _key(args[0]), args[1] if len(args) == 2 else None
+
+
+def _name_of(node: ast.AST) -> str:
+    """The name behind ``x``, ``a.x``, ``a["x"]``, ``a.get("x")`` or ``int(x)``; else ``""``."""
+    if isinstance(node, ast.Call):
+        cast = getattr(node.func, "id", "") in {"int", "float", "str"} and len(node.args) == 1
+        return _name_of(node.args[0]) if cast else _keyed_read(node)[0]
+    return getattr(node, "id", "") or getattr(node, "attr", "") or _key(getattr(node, "slice", None))
+
+
+def _stored(node: ast.AST) -> list[tuple[str, ast.AST | None]]:
+    """``(name, value)`` for each dict item, attribute or subscript store, and blank-setting fallback at *node*."""
+    if isinstance(node, ast.Dict):
+        return [(_key(k), v) for k, v in zip(node.keys, node.values)]
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        return [(_name_of(node.values[-2]), node.values[-1])]
+    if isinstance(node, ast.IfExp):
+        return [(_name_of(node.body), node.orelse), (_name_of(node.orelse), node.body)]
+    if isinstance(node, ast.Assign | ast.AnnAssign):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        return [(_name_of(t), node.value) for t in targets if isinstance(t, ast.Attribute | ast.Subscript)]
+    return []
 
 
 def arguments(source: str) -> list[tuple[str, object]]:
-    """``(name, literal)`` for every literal call keyword, parameter default and ``.get`` fallback in *source*.
+    """``(name, literal)`` for every literal passed, stored under a key or attribute, or fallen back to in *source*.
 
     ``Field(...)`` is left to :func:`bindings`, which names the value after the field.
     """
     pairs: list[tuple[str, ast.AST | None]] = []
     for node in ast.walk(parse_cache.parse(source)):
         if isinstance(node, ast.Call) and not _is_field(node):
-            pairs += [(k.arg, k.value) for k in node.keywords if k.arg] + _fallback(node)
+            pairs += [(k.arg, k.value) for k in node.keywords if k.arg] + [_keyed_read(node)]
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             args = node.args
             positional = [*args.posonlyargs, *args.args]
             defaults = [*zip(reversed(positional), reversed(args.defaults)), *zip(args.kwonlyargs, args.kw_defaults)]
             pairs += [(a.arg, _parameter_default(d)) for a, d in defaults]
+        else:
+            pairs += _stored(node)
     # Only a bare literal: ``x=Field(default=3)`` as an argument is not one.
-    literals = [(name, _literal(value)) for name, value in pairs if isinstance(value, ast.Constant)]
+    literals = [(name, _literal(value)) for name, value in pairs if name and isinstance(value, ast.Constant)]
     return [(name, value) for name, value in literals if value is not None]
 
 
@@ -331,6 +379,30 @@ def test_a_planted_argument_copy_is_caught() -> None:
         "autobot-backend/param.py::top_k=10": 2,
         "autobot-backend/route.py::top_k=10": 2,
         "autobot-backend/get.py::top_k=10": 2,
+    }
+
+
+def test_a_planted_stored_or_fallback_copy_is_caught() -> None:
+    sources = {
+        "autobot_shared/ssot_constants.py": "class Q:\n    DEFAULT_TOP_K: int = 10\n",
+        "autobot-backend/dict.py": "a = {'top_k': 10, 'other': 10, **b}\nc = {name: 10, 'llm.top_k': 10}\n",
+        "autobot-backend/blank.py": "a = cfg.rag.top_k or 10\nb = args.get('top_k') or 10\nc = cfg.other or 10\n"
+        "d = int(cfg.top_k) or 10\n",
+        "autobot-backend/ternary.py": (
+            "a = r.top_k if r.top_k is not None else 10\nb = 10 if top_k is None else top_k\n"
+        ),
+        "autobot-backend/store.py": "self.top_k = 10\nself.top_k: int = 10\nd['top_k'] = 10\nself.other = 10\n",
+        "autobot-backend/read.py": (
+            "a = c.get_nested('rag.top_k', 10)\nb = getattr(c, 'top_k', 10)\nd.setdefault('top_k', 10)\n"
+        ),
+        "autobot-backend/ok.py": "a = {'top_k': Q.DEFAULT_TOP_K}\nb = cfg.top_k or declared_default('rag.top_k')\n",
+    }
+    assert argument_copies(sources) == {
+        "autobot-backend/dict.py::top_k=10": 2,
+        "autobot-backend/blank.py::top_k=10": 3,
+        "autobot-backend/ternary.py::top_k=10": 2,
+        "autobot-backend/store.py::top_k=10": 3,
+        "autobot-backend/read.py::top_k=10": 3,
     }
 
 
