@@ -80,6 +80,15 @@ def test_rename_a_board():
     session.commit.assert_awaited()
 
 
+@pytest.mark.parametrize("name", ["", "   "])
+def test_a_board_is_not_renamed_to_nothing(name):
+    board = _board()
+    client, session = _client(board, updated=board)
+
+    assert client.put(f"/api/llc/boards/{board.id}", json={"name": name}).status_code == 422
+    session.commit.assert_not_awaited()
+
+
 def test_delete_a_board():
     board = _board()
     client, session = _client(board)

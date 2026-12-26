@@ -210,6 +210,22 @@ async def test_no_board_is_created_for_a_sprint_the_company_does_not_have(factor
     assert await _count(factory, LLCBoard) == 0
 
 
+@pytest.mark.parametrize("whose", ["another company's", "nobody's"])
+async def test_no_board_is_created_for_a_project_the_company_does_not_have(factory, whose) -> None:  # noqa: ANN001
+    project_id = uuid.uuid4()
+    if whose == "another company's":
+        await _add(factory, LLCProject(id=project_id, company_id=STRANGER.org_id, name="P"))
+    body = boards_api.KanbanBoardRequest(company_id=str(COMPANY), project_id=str(project_id))
+
+    async with factory() as session:
+        with pytest.raises(HTTPException) as refused:
+            await boards_api.create_kanban_board(body, session, BoardService(), {}, CTX)
+        await session.rollback()
+
+    assert (refused.value.status_code, refused.value.detail) == (404, "Project not found")
+    assert await _count(factory, LLCBoard) == 0
+
+
 async def test_a_program_does_not_move_into_a_portfolio_of_another_company(factory) -> None:  # noqa: ANN001
     """Otherwise a stranger's program would be counted, and would keep the owner from deleting the portfolio."""
     portfolio = _portfolio()
@@ -275,8 +291,23 @@ _ID = uuid.uuid4()
             ),
             "keep",
         ),
+        (
+            boards_api,
+            lambda s: boards_api.create_kanban_board(
+                boards_api.KanbanBoardRequest(company_id=str(COMPANY), project_id=str(_ID)), s, BoardService(), {}, CTX
+            ),
+            "keep",
+        ),
     ],
-    ids=["delete-portfolio", "delete-program", "delete-sprint", "create-program", "create-project", "create-board"],
+    ids=[
+        "delete-portfolio",
+        "delete-program",
+        "delete-sprint",
+        "create-program",
+        "create-project",
+        "create-sprint-board",
+        "create-kanban-board",
+    ],
 )
 async def test_each_route_locks_the_parent_row(module, call, lock) -> None:  # noqa: ANN001
     """SQLite ignores row locks, so what is checked is that the route asks for the right one."""
