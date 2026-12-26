@@ -191,7 +191,8 @@ async def check_command(
     Issue #744: Requires admin authentication.
     """
     try:
-        matcher = _admin_matcher()
+        # A preview answers as the command executor would: it never runs as an administrator
+        matcher = get_permission_matcher(is_admin=False)
         result, rule = matcher.match(request.tool, request.command)
 
         return CheckCommandResponse(

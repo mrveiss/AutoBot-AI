@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from api import permissions
+from api.schemas_system import CheckCommandRequest
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionMode
 from security.permission_ruleset import SOURCE_RULESET
@@ -47,3 +48,17 @@ async def test_a_base_ask_rule_is_listed_and_no_route_removes_it() -> None:
     assert "curl *" in [rule.pattern for rule in listed.ask]
     assert ("DELETE", "/permissions/rules") not in _ROUTES
     assert matcher.remove_rule("Bash", "curl *") is False
+
+
+@pytest.mark.asyncio
+async def test_the_preview_answers_as_the_executor_would_not_as_an_administrator() -> None:
+    matcher = PermissionMatcher(rules_file=str(project_root() / SOURCE_RULESET), mode=PermissionMode.BYPASS)
+
+    def shared(is_admin: bool = False) -> PermissionMatcher:
+        matcher.is_admin = is_admin
+        return matcher
+
+    with patch.object(permissions, "get_permission_matcher", shared):
+        answer = await permissions.check_command(CheckCommandRequest(command="curl x", tool="Bash"), admin_check=True)
+
+    assert answer.result == "ask"

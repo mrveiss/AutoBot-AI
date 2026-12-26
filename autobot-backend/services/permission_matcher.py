@@ -13,20 +13,18 @@ admin-only bypass modes skip the questions, not the refusals (#17852).
 
 DENY and ASK rules are tried against the line and against each command it runs, as
 parsed (``security.command_forms``, ``security.rule_patterns``). A line that cannot
-be read is ASK. An ALLOW rule only covers a line holding a single command. With no
-readable base ruleset every line is ASK (#17852, #23920).
+be read is ASK in every mode. An ALLOW rule only covers a line holding a single command.
+With no readable base ruleset every line is ASK (#17852, #23920).
+
+The command executor consults these rules; other execution paths do not yet (#13589).
+No execution path runs as an administrator today, so bypass and "don't ask" change
+nothing at execution.
 
 ``AUTOBOT_PERMISSION_RULES_FILE`` adds rules to the base ruleset; it never replaces
 it, so it cannot take a base deny or ask away. Neither can ``remove_rule`` (#23919).
 
-Known limits of reading a line (the risk check still applies to all of them):
-    - what ``xargs`` runs is not read as a command;
-    - a ``case`` label inside a group or substitution can hide its arm;
-    - ``$((cmd) 2>&1)`` and nested backticks are not read;
-    - ``curl u | xargs grep python`` is refused although nothing runs the download;
-    - ``<<`` in arithmetic reads as a here-document, and ``$VAR/...`` as a command name asks;
-    - a very long line is slow to read;
-    - ``cd / && rm -rf *`` is stopped by the risk check, not by a rule.
+Reading a line is not running it: a command built at run time or handed on by another
+program can be missed, and some harmless lines are refused or ask.
 
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
@@ -251,12 +249,7 @@ class PermissionMatcher:
             logger.debug(f"DENY rule matched: {rule.pattern}")
             return MatchResult.DENY, rule
 
-        # Unknown base rules: no mode or allow rule may approve anything (#17852)
-        if self.unavailable_reason is None:
-            mode_result = self._check_mode_override()
-            if mode_result is not None:
-                return mode_result, None
-
+        # Unknown base rules or an unreadable line: no mode or allow rule may approve it (#17852)
         if self.unavailable_reason is not None:
             description = f"Permission rules unavailable: {self.unavailable_reason}"
             return MatchResult.ASK, PermissionRule(tool, "*", PermissionAction.ASK, description)
@@ -264,6 +257,10 @@ class PermissionMatcher:
         if not line.parsed.readable:
             description = "The command cannot be read, so a person has to look at it"
             return MatchResult.ASK, PermissionRule(tool, "*", PermissionAction.ASK, description)
+
+        mode_result = self._check_mode_override()
+        if mode_result is not None:
+            return mode_result, None
 
         if rule := _first_match(self.ask_rules, tool, line):
             logger.debug(f"ASK rule matched: {rule.pattern}")
@@ -281,7 +278,7 @@ class PermissionMatcher:
 
     def _check_mode_override(self) -> MatchResult | None:
         """
-        What the mode answers for a command no deny rule refused.
+        What the mode answers for a readable command no deny rule refused.
 
         Returns:
             ALLOW in an admin's BYPASS or DONT_ASK mode, otherwise None: the rules decide.

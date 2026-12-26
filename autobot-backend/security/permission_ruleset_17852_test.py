@@ -346,3 +346,11 @@ async def test_bypass_skips_the_questions_not_the_refusals(command: str, runs: i
 
     assert ran.await_count == runs
     assert asked.await_count == 0
+
+
+@pytest.mark.parametrize("mode", [PermissionMode.BYPASS, PermissionMode.DONT_ASK])
+def test_an_admin_mode_still_asks_about_a_line_that_cannot_be_read(mode: PermissionMode) -> None:
+    matcher = _matcher(project_root() / SOURCE_RULESET, mode=mode, is_admin=True)
+
+    assert matcher.match("Bash", "echo 'open")[0] == MatchResult.ASK
+    assert matcher.match("Bash", "ls -la")[0] == MatchResult.ALLOW
