@@ -207,15 +207,14 @@ async def _generate_embedding_with_npu_fallback(
             (fast-fail) so inline user-facing paths never stall behind a downed
             backend; the background reconcile path passes a higher count to retry.
 
-    Returns:
-        Embedding vector. Empty list if all backends fail (callers downstream
-        in this module already tolerate empty/None embeddings via try/except).
+    Raises:
+        EmbeddingUnavailableError: all backends failed (#22373); ``embed_in_windows`` turns it into the
+            empty result the write paths record.
     """
     from services.npu_client import generate_embedding_with_fallback
 
     # #19379: callers pass the model of the space the KB is bound to; None means the active model.
-    embedding = await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
-    return embedding or []
+    return await generate_embedding_with_fallback(text, model_name=model_name, max_attempts=max_attempts)
 
 
 async def _generate_embeddings_batch_with_npu_fallback(
@@ -858,37 +857,34 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         Returns:
             Dict with fact data or None if not found
+
+        A store error propagates (#22373): it is not "not found".
         """
-        try:
-            fact_key = "fact:%s" % fact_id
-            fact_data = self.redis_client.hgetall(fact_key)
+        fact_key = "fact:%s" % fact_id
+        fact_data = self.redis_client.hgetall(fact_key)
 
-            if not fact_data:
-                return None
-
-            # Decode data
-            decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
-
-            # Parse metadata
-            metadata = {}
-            if "metadata" in decoded:
-                try:
-                    raw = decoded["metadata"]
-                    metadata = raw if isinstance(raw, dict) else json.loads(raw)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            _apply_usage_fields(decoded, metadata)
-            return {
-                "fact_id": fact_id,
-                "content": decoded.get("content", ""),
-                "metadata": metadata,
-                "timestamp": decoded.get("timestamp", ""),
-            }
-
-        except Exception as e:
-            logger.error("Error retrieving fact %s: %s", fact_id, e)
+        if not fact_data:
             return None
+
+        # Decode data
+        decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
+
+        # Parse metadata
+        metadata = {}
+        if "metadata" in decoded:
+            try:
+                raw = decoded["metadata"]
+                metadata = raw if isinstance(raw, dict) else json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        _apply_usage_fields(decoded, metadata)
+        return {
+            "fact_id": fact_id,
+            "content": decoded.get("content", ""),
+            "metadata": metadata,
+            "timestamp": decoded.get("timestamp", ""),
+        }
 
     async def record_fact_access(self, fact_ids: List[str]) -> None:
         """Schedule a non-blocking usage bump for surfaced facts (A1, #12552).

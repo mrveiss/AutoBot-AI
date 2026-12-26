@@ -13,6 +13,7 @@ import time
 from typing import List, Set, Tuple
 
 from advanced_rag_optimizer import RAGMetrics, RankedResult
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from knowledge.search_filters import KbPrincipal
 from knowledge.stale_filter import drop_stale
@@ -250,7 +251,7 @@ class RAGLegsMixin:
 
         except Exception as e:
             logger.error("Basic search fallback failed: %s", e)
-            return [], metrics
+            raise SearchFailedError("knowledge retrieval failed") from e
 
     async def _merge_docs_leg(
         self,

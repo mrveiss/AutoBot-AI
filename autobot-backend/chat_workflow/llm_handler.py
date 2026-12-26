@@ -20,6 +20,7 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
@@ -559,7 +560,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -633,8 +634,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
+        system_prompt goes in the Ollama ``system`` field, not here (no double injection). ``trajectory_context``
         (#11261) is an untrusted reference block of similar past turns, prepended
         so the model can reuse prior solutions without treating them as commands.
 

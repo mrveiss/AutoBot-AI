@@ -12,6 +12,7 @@ import asyncio
 from typing import Any, Dict, List
 
 from agents.scope_enforcement import require_held, scope_segment
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import (
@@ -171,12 +172,14 @@ class KBLibrarianAgent(StandardizedAgent):
         return kb
 
     async def search_knowledge(self, query: str, limit: int = 5, user_id: str | None = None) -> List[Dict[str, Any]]:
-        """Search the knowledge base for relevant information ([] on any error).
+        """Search the knowledge base; a failed search raises, any other error is [] (#22373).
 
         #16665: only facts *user_id* may read; with no user id the search returns nothing.
         """
         try:
             return await self._search_formatted(query, limit, user_id)
+        except SearchFailedError:
+            raise  # #22373: not "no results"
         except Exception as e:
             logger.error("KB-LIBRARIAN: Search error for '%s': %s", query, e)
             return []
@@ -278,6 +281,8 @@ class KBLibrarianAgent(StandardizedAgent):
         except KnowledgeBaseUnavailable as e:
             logger.warning("KB-LIBRARIAN: %s -- skipping auto-learning", e)
             kb_results, kb_unavailable = [], True
+        except SearchFailedError:
+            raise
         except Exception as e:
             logger.error("KB-LIBRARIAN: Search error for '%s': %s", question, e)
             kb_results = []

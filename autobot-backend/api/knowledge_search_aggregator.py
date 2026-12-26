@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Set
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from api.embedding_refusal import as_search_response, reraise_http_or_refusal
 from api.knowledge_graph_facts import FactsPage
 from api.knowledge_graph_facts import decode_fact_metadata as _decode_fact_metadata
 from api.knowledge_graph_facts import visible_facts_page
@@ -264,7 +265,7 @@ async def _search_facts(
     """
     try:
         # Issue #13009: exclude quarantined research facts (#12622).
-        fact_results = await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER)
+        fact_results = as_search_response(await kb.search(query, top_k=top_k, filters=RESEARCH_QUARANTINE_FILTER))
         if fact_results.get("results"):
             filtered = await filter_search_results_by_permission(
                 fact_results["results"],
@@ -279,6 +280,7 @@ async def _search_facts(
             result["facts"] = filtered
         result["sources_searched"].append("facts")
     except Exception as e:
+        reraise_http_or_refusal(e)  # #22373: a failed search is a 503, not an empty "facts" list
         logger.warning("Fact search failed: %s", e)
 
 
@@ -346,9 +348,7 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
     """
     Search across all knowledge sources in a multi-source query.
 
-    Issue #620: Refactored to use extracted helper methods.
-
-    Returns results from all sources with source attribution.
+    Returns results from all sources with source attribution (#620).
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
@@ -481,7 +481,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     if kb is not None:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            fact_results = await kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+            fact_results = as_search_response(await kb.search(body.query, top_k=5, filters=RESEARCH_QUARANTINE_FILTER))
             fact_results["results"] = await filter_search_results_by_permission(
                 fact_results.get("results", []),
                 user_id=user_id,
@@ -497,6 +497,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 total_length,
             )
         except Exception as e:
+            reraise_http_or_refusal(e)  # #22373
             logger.warning("Fact context failed: %s", e)
 
     # Get related facts (Issue #315: use extracted helper)
@@ -540,8 +541,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     }
 
 
-# /documentation/search and /documentation/stats moved to
-# api/knowledge_search_documentation.py (#16665, #14236 file-size ceiling).
+# /documentation/search and /documentation/stats: api/knowledge_search_documentation.py (#16665).
 
 # ============================================================================
 # Multi-Source Knowledge Graph Endpoint (for KnowledgeGraph.vue)

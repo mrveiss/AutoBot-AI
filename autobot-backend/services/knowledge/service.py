@@ -13,6 +13,7 @@ import time
 from typing import Any, Dict, List, Tuple
 
 from advanced_rag_optimizer import RankedResult
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
@@ -218,11 +219,10 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             return await self._search_filter_and_format(
                 query, top_k, score_threshold, categories, start_time, principal
             )
-
-        except Exception as e:
-            # Graceful degradation - don't break chat flow
+        except SearchFailedError:
+            raise  # #22373: the turn says the search failed, never "nothing found"
+        except Exception as e:  # graceful degradation - don't break chat flow
             logger.error("Knowledge retrieval failed for query '%s...': %s", query[:50], e)
-            logger.debug("Returning empty knowledge context due to error")
             return "", []
 
     def _filter_by_score(self, results: List[RankedResult], threshold: float) -> List[RankedResult]:

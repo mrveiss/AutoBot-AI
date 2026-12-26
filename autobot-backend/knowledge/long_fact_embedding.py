@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from typing import Any, Awaitable, Callable, Dict, List
 
+from autobot_shared.embedding_model import EmbeddingUnavailableError
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -52,7 +53,18 @@ def with_window_metadata(metadata: Dict[str, Any], text: str) -> Dict[str, Any]:
 
 
 async def embed_in_windows(embed: Callable[..., Awaitable[List[float]]], text: str, **kwargs: Any) -> List[float]:
-    """*embed*'s result for *text*, averaged over windows when it is too long; empty if any window failed."""
+    """*embed*'s result for *text*, averaged over windows when it is too long; empty if any window failed.
+
+    A write path's embed: the empty result is what its caller records as a retriable failure (#12312).
+    """
+    try:
+        return await _embed_windows(embed, text, **kwargs)
+    except EmbeddingUnavailableError as exc:
+        logger.warning("Fact embedding failed, to be recorded as retriable (%s)", type(exc).__name__)
+        return []
+
+
+async def _embed_windows(embed: Callable[..., Awaitable[List[float]]], text: str, **kwargs: Any) -> List[float]:
     if len(text) <= WINDOW_CHARS:
         return await embed(text, **kwargs)
     windows = _windows(text)

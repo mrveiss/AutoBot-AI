@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
@@ -390,42 +391,37 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         return unique_expanded
 
     async def _perform_semantic_search(self, query: str, limit: int = 20) -> List[RankedResult]:
-        """Perform semantic similarity search using embeddings."""
-        try:
-            # Use knowledge base's search method for semantic search
-            # Issue #429: Fixed - was incorrectly calling get_fact(query=query)
-            # get_fact() only accepts fact_id, not query. Use search() instead.
-            # Issue #13009: reachable via RAGService -> ChatWorkflowManager on every
-            # chat turn -- must exclude quarantined research facts (#12622).
-            facts = await self.kb.search(query, top_k=limit, filters=RESEARCH_QUARANTINE_FILTER)
+        """Perform semantic similarity search using embeddings; a failed search raises (#22373)."""
+        # Use knowledge base's search method for semantic search
+        # Issue #429: Fixed - was incorrectly calling get_fact(query=query)
+        # get_fact() only accepts fact_id, not query. Use search() instead.
+        # Issue #13009: reachable via RAGService -> ChatWorkflowManager on every
+        # chat turn -- must exclude quarantined research facts (#12622).
+        facts = await self.kb.search(query, top_k=limit, filters=RESEARCH_QUARANTINE_FILTER)
 
-            semantic_results = []
-            for i, fact in enumerate(facts[:limit]):
-                # Extract metadata - already a dict from search results
-                # Issue #429: Fixed - metadata is already parsed, no need for json.loads
-                metadata = fact.get("metadata", {})
+        semantic_results = []
+        for i, fact in enumerate(facts[:limit]):
+            # Extract metadata - already a dict from search results
+            # Issue #429: Fixed - metadata is already parsed, no need for json.loads
+            metadata = fact.get("metadata", {})
 
-                # Issue #1526: Use real ChromaDB cosine similarity score
-                # instead of artificial rank-based score
-                real_score = fact.get("score", 0.0)
-                result = RankedResult(
-                    content=fact.get("content", ""),
-                    metadata=metadata,
-                    semantic_score=real_score,
-                    keyword_score=0.0,  # Will be computed later
-                    hybrid_score=0.0,  # Will be computed later
-                    relevance_rank=i + 1,
-                    source_path=metadata.get("relative_path", "unknown"),
-                    chunk_index=metadata.get("chunk_index", 0),
-                )
-                semantic_results.append(result)
+            # Issue #1526: Use real ChromaDB cosine similarity score
+            # instead of artificial rank-based score
+            real_score = fact.get("score", 0.0)
+            result = RankedResult(
+                content=fact.get("content", ""),
+                metadata=metadata,
+                semantic_score=real_score,
+                keyword_score=0.0,  # Will be computed later
+                hybrid_score=0.0,  # Will be computed later
+                relevance_rank=i + 1,
+                source_path=metadata.get("relative_path", "unknown"),
+                chunk_index=metadata.get("chunk_index", 0),
+            )
+            semantic_results.append(result)
 
-            logger.debug("Semantic search returned %s results", len(semantic_results))
-            return semantic_results
-
-        except Exception as e:
-            logger.error("Semantic search failed: %s", e)
-            return []
+        logger.debug("Semantic search returned %s results", len(semantic_results))
+        return semantic_results
 
     def _calculate_keyword_score(self, query_lower: str, query_terms: set, combined_text: str) -> float:
         """Calculate keyword score for a fact. Issue #620."""
@@ -835,6 +831,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             self._set_cached_result(cache_key, result)
             return result
 
+        except SearchFailedError:
+            raise
         except Exception as e:
             logger.error("Advanced search failed: %s", e)
             metrics.total_time = time.time() - start_time

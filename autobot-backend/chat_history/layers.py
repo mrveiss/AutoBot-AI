@@ -34,6 +34,7 @@ import asyncio
 import re
 from typing import Any
 
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
@@ -267,9 +268,9 @@ class Layer3DeepSearch:
 
             logger.info("Layer3DeepSearch: retrieved %d citations", len(citations))
             return knowledge_context
-        except Exception:
+        except Exception as exc:
             logger.warning("Layer3DeepSearch.render failed", exc_info=True)
-            return ""
+            return failed_search_note(exc)
 
     async def token_estimate(self, context: dict) -> int:  # noqa: ARG002
         return 0  # unbounded — tracked by ContextWindowManager

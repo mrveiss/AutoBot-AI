@@ -14,6 +14,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from knowledge.search_filters import filter_for_user_id
 from knowledge.where_combine import and_where
@@ -169,6 +170,8 @@ class AgentDiaryService:
             results = await kb.search(query=query, top_k=n, filters=filters)
             results = await filter_for_user_id(results, kb, user_id)  # #16665
             return results[:n]
+        except SearchFailedError:
+            raise  # #22373: not "no diary entries"
         except Exception as exc:
             logger.warning(
                 "AgentDiary search failed for agent=%s query=%r: %s",

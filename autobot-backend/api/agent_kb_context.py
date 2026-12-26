@@ -4,6 +4,7 @@
 # Author: mrveiss
 """KB context for the orchestrated-goal route, split out of ``api/agent.py`` (#16665)."""
 
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
@@ -34,4 +35,6 @@ async def _enhance_context_with_kb(payload, knowledge_base, user_id: str | None)
             return f"{payload.context or ''}\n\nRelevant knowledge:\n{kb_context}"
     except Exception as e:
         logger.warning("Knowledge base context enhancement failed: %s", e)
+        if note := failed_search_note(e):
+            return f"{payload.context or ''}\n\n{note}"
     return payload.context

@@ -68,12 +68,36 @@ def is_embedding_model_id(value: str) -> bool:
     return _MODEL_ID_TAIL.fullmatch(name) is not None
 
 
-class EmbeddingUnavailableError(RuntimeError):
+class SearchFailedError(RuntimeError):
+    """A knowledge search could not run. It is not the same answer as "no matches" (#22373)."""
+
+
+class EmbeddingUnavailableError(SearchFailedError):
     """The active embedding model could not produce a vector.
 
     Raised instead of embedding with a different model: vectors from another model are not
     comparable with the stored ones (#18185).
     """
+
+
+class TransientEmbeddingError(EmbeddingUnavailableError):
+    """The backend did not answer usably this time (timeout, connection, 408/429/5xx); a retry may work (#22373)."""
+
+
+class PermanentEmbeddingError(EmbeddingUnavailableError):
+    """The backend refused the request (another 4xx, such as an unknown model); a retry cannot help (#22373)."""
+
+
+#: What a model is told in place of knowledge context when the search itself failed (#22373).
+SEARCH_FAILED_NOTE = (
+    "Knowledge base search failed, so nothing could be retrieved. "
+    "Tell the user the search failed; do not say that nothing matched."
+)
+
+
+def failed_search_note(exc: BaseException) -> str:
+    """The note for *exc* when it is a failed search, else an empty context."""
+    return SEARCH_FAILED_NOTE if isinstance(exc, SearchFailedError) else ""
 
 
 def raise_if_embedding_refused(metrics: object) -> None:

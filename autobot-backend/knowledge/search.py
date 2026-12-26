@@ -28,6 +28,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Set
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
@@ -136,8 +137,7 @@ class SearchMixin(BasicVectorSearchMixin):
         if not query.strip():
             return []
         if not self.vector_store:
-            logger.warning("Vector store not available for search")
-            return []
+            raise SearchFailedError("the vector store is not available")
         return None  # Valid inputs
 
     @staticmethod
@@ -385,8 +385,8 @@ class SearchMixin(BasicVectorSearchMixin):
             if not where:  # nothing to lose: retry the same query once
                 logger.warning("ChromaDB query failed (%s), retrying once", exc)
                 return await asyncio.to_thread(chroma_collection.query, **kwargs)
-            logger.warning("ChromaDB filtered query failed (%s); no results, never an unfiltered retry (#16662)", exc)
-            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+            logger.warning("ChromaDB filtered query failed (%s); never an unfiltered retry (#16662)", exc)
+            raise SearchFailedError("the filtered vector query failed") from exc
 
     def _deduplicate_results(self, results_data: Dict[str, Any], similarity_top_k: int) -> List[Dict[str, Any]]:
         """Deduplicate and format ChromaDB results. Issue #281: Extracted helper."""
