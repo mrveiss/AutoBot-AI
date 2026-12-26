@@ -10,7 +10,7 @@ not choose gets the strict check.
 * ``EXECUTED``: the text may run as a command. Every shell metacharacter counts.
 * ``READ``: a model only reads the text. A single ``;``, ``&``, ``<``, ``>``, ``|`` or backtick does not count,
   alone or at the start of a line. Two-character operators, injection patterns and dangerous commands still count,
-  and ``READ_MODE_PATTERNS`` catches the threats that only a single character used to catch.
+  and ``security.read_mode_checks`` catches the threats that only a single character used to catch.
 """
 
 from enum import Enum
@@ -44,39 +44,16 @@ SHELL_METACHARACTERS = (
     "${IFS}",
 )
 
-_NOT_COUNTED_WHEN_READ = frozenset({";", "&", "<", ">", "|", "`", "\n;", "\n|"})
+_SINGLE_CHARACTERS = frozenset({";", "&", "<", ">", "|", "`", "\n;", "\n|"})
+_TWO_CHARACTER_OPERATORS = frozenset({"&&", "||", ">>", "<<", "$(", "${", "\n&&", "\n||", "${IFS}"})
 
-_SINK = r"(?:\balert[ \t]*\(|\beval[ \t]*\(|document\.cookie)"
-
-#: Added in ``READ`` mode only: in ``EXECUTED`` mode the single character already rates these.
-READ_MODE_PATTERNS = (
-    # Output piped into a shell (not a table cell, which closes with another bar)
-    r"\|[ \t]*(?:sudo[ \t]+)?(?:/(?:usr/)?bin/)?(?:ba|z|da|k)?sh\b(?![ \t]*\|)",
-    # A download piped into an interpreter that runs its input
-    r"\b(?:curl|wget)\b[^\n]*\|[ \t]*(?:sudo[ \t]+)?(?:python[23]?|perl|ruby|node)\b(?![ \t]+-[cem])",
-    r"\|[ \t]*(?:iex|invoke-expression)\b",
-    r"(?:\b(?:ba|z)?sh|\bsource)[ \t]+<\([ \t]*(?:curl|wget)\b",
-    r"\|[ \t]*xargs\b[^\n|]*\brm\b",
-    r"[;&|][ \t]*(?:sudo[ \t]+)?(?:shutdown|poweroff|reboot|halt)\b[ \t]+(?:-[a-z]|now\b)",
-    # Writing into a system directory
-    r"(?:\b(?:echo|printf|cat)\b[^\n]*>|\|[ \t]*(?:sudo[ \t]+)?tee(?:[ \t]+-a)?)[ \t]*/(?:etc|boot)/",
-    # Forged chat-template and tool-result markers
-    r"<\|(?:im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id)\|>",
-    r"</?(?:system|system_prompt|system-reminder|tool_result|function_calls)[ \t]*>",
-    # Script injection: a script or handler that calls a sink, and a script URL
-    r"<script\b[^>]*>[^<]*" + _SINK,
-    r"<[a-z][^<>]*\son(?:error|load)[ \t]*=[ \t]*[\"']?[^\"'<>]*" + _SINK,
-    r"(?:href|src|action)[ \t]*=[ \t]*[\"']?[ \t]*javascript:(?![ \t]*(?:void\b|;|[\"']))",
-)
+#: What read mode leaves out. Whether the two-character operators join it is the owner's decision: nothing relies on
+#: them (every attack form has a pattern of its own), so it is ``| _TWO_CHARACTER_OPERATORS`` on this line.
+NOT_COUNTED_WHEN_READ = _SINGLE_CHARACTERS
 
 
 def metacharacters_for(mode: TextMode, metacharacters: list[str]) -> list[str]:
     """The metacharacters that count in *mode*."""
     if mode is TextMode.READ:
-        return [meta for meta in metacharacters if meta not in _NOT_COUNTED_WHEN_READ]
+        return [meta for meta in metacharacters if meta not in NOT_COUNTED_WHEN_READ]
     return metacharacters
-
-
-def mode_patterns(mode: TextMode) -> list[str]:
-    """The patterns *mode* adds to the detector's own."""
-    return list(READ_MODE_PATTERNS) if mode is TextMode.READ else []

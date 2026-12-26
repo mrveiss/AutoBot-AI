@@ -67,9 +67,12 @@ def _spelled(word: str) -> str:
 
 @lru_cache(maxsize=64)
 def _marker_re(names: Tuple[str, ...]) -> "re.Pattern[str]":
-    """One pattern for every opener/closer: the ``<<<BEGIN_``/``<<<END_`` family plus any tag naming ``names``."""
+    """One pattern for every opener/closer: ``<<<BEGIN_``/``<<<END_``, ``<TOOL_CALL``/``[TOOL_CALL`` (which the chat
+    loop executes, #23751) and any tag naming ``names``."""
     keyword = f"(?:{_spelled('BEGIN')}|{_spelled('END')}){_INVISIBLE}_"
     generic = rf"(?P<tri>[{_BRACKETS}](?:{_INVISIBLE}[{_BRACKETS}]){{2}})(?={_GAP}{keyword})"
+    tool_word = f"{_spelled('tool')}{_INVISIBLE}_?{_GAP}{_spelled('call')}"
+    generic += rf"|(?P<call>[{_BRACKETS}\[]++)(?={_GAP}/?{_GAP}{tool_word})"
     if not names:
         return re.compile(generic, re.IGNORECASE)
     named = "|".join(_spelled(name) for name in names)
@@ -78,15 +81,19 @@ def _marker_re(names: Tuple[str, ...]) -> "re.Pattern[str]":
 
 
 def _defuse(match: "re.Match[str]") -> str:
-    """``<<<`` -> ``&lt;&lt;&lt;`` for a framing marker, one ``&lt;`` per bracket for a named tag."""
-    return "&lt;&lt;&lt;" if match.group("tri") else "&lt;" * len(match.group("run"))
+    """``<<<`` -> ``&lt;&lt;&lt;`` for a framing marker, one entity per bracket for a tool call or a named tag."""
+    if match.group("tri"):
+        return "&lt;&lt;&lt;"
+    run = match.group("call") or match.group("run")
+    return "".join("&#91;" if bracket == "[" else "&lt;" for bracket in run)
 
 
 def neutralize_untrusted(text: str, names: Tuple[str, ...] = ()) -> str:
     """The single neutralizer: defuse every delimiter untrusted ``text`` could forge; keep everything else.
 
     Always defuses the ``<<<BEGIN_`` / ``<<<END_`` framing markers (#20062: any case, whitespace or a newline
-    after the ``<<<``, invisible characters inside, lookalike ``<`` brackets). With ``names`` it also defuses
+    after the ``<<<``, invisible characters inside, lookalike ``<`` brackets) and the opening bracket of a
+    ``<TOOL_CALL`` or ``[TOOL_CALL`` (#23751). With ``names`` it also defuses
     ``<tag>``, ``</tag>`` and ``<<<NAME`` openers/closers naming any of them (#22285). Defence in depth, so it
     also rewrites harmless lookalikes such as ``cat <<< END_OF_FILE``.
 

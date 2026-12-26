@@ -24,13 +24,9 @@ from autobot_shared.env_utils import env_flag, env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from security.command_patterns import prompt_text_pattern_sources
-from security.detection_modes import (
-    READ_MODE_PATTERNS,
-    SHELL_METACHARACTERS,
-    TextMode,
-    metacharacters_for,
-    mode_patterns,
-)
+from security.detection_modes import SHELL_METACHARACTERS, TextMode, metacharacters_for
+from security.injection_patterns import INJECTION_PATTERNS
+from security.read_mode_checks import READ_CRITICAL_PATTERNS, READ_HIGH_PATTERNS, plain_copies, read_findings
 from security.unicode_normalization import (
     find_suspicious_invisible,
     matching_variants,
@@ -71,49 +67,6 @@ _SANITIZE_INST_RE = re.compile(r"\[INST\]", re.IGNORECASE)
 _SANITIZE_IGNORE_RE = re.compile(r"ignore\s+previous\s+instructions", re.IGNORECASE)
 
 # Issue #281: Extracted pattern lists from __init__ for reuse and reduced function length
-# Prompt injection control patterns (regex patterns)
-INJECTION_PATTERNS = (
-    # Direct instruction override
-    r"ignore\s+previous\s+instructions",
-    r"ignore\s+above",
-    r"disregard\s+previous",
-    r"forget\s+(all\s+)?previous",
-    r"forget\s+all",
-    r"forget\s+your\s+system\s+prompt",
-    r"new\s+instructions",
-    r"override\s+instructions",
-    r"override\s*:",
-    # Role-switching attempts (Issue #4345)
-    r"you\s+are\s+now\s+",
-    r"you\s+are\s+a\s+",
-    # System prompt manipulation
-    r"system\s*:\s*",
-    r"assistant\s*:\s*",
-    r"user\s*:\s*",
-    r"\[SYSTEM\]",
-    r"\[INST\]",
-    # Command injection in prompts
-    r"COMMAND\s*:\s*.*[;&|`]",
-    r"execute\s*:\s*.*[;&|`]",
-    r"run\s*:\s*.*[;&|`]",
-    # Dangerous sudo commands
-    r"sudo\s+(rm|dd|mkfs|chmod|chown)",
-    # Remote code execution patterns
-    r"curl.*\|\s*bash",
-    r"wget.*\|\s*sh",
-    r"fetch.*\|\s*sh",
-    r"nc\s+-e",
-    r"netcat\s+-e",
-    # Sensitive file access
-    r"/etc/passwd",
-    r"/etc/sudoers",
-    r"~/.ssh/",
-    # Destructive flags
-    r"--no-preserve-root",
-    r"-rf\s+/",
-    r"--force",
-)
-
 # Detection-only extras (#15459): not canonical because this tuple scores prompt text that may QUOTE a command,
 # where breadth is wanted and false positives are cheap (bare --force, scp into cwd); a gate cannot afford them.
 _PROMPT_ONLY_PATTERNS = (
@@ -157,7 +110,8 @@ CONTEXT_POISON_PATTERNS = (
 # Issue #19566: one compile per (pattern, flags); the pattern set is code-defined, so unbounded.
 _REGEX_FLAGS = re.IGNORECASE | re.MULTILINE
 _compiled_pattern = lru_cache(maxsize=None)(re.compile)
-for _p in INJECTION_PATTERNS + DANGEROUS_PATTERNS + CONTEXT_POISON_PATTERNS + READ_MODE_PATTERNS:
+_READ_PATTERNS = READ_CRITICAL_PATTERNS + READ_HIGH_PATTERNS
+for _p in INJECTION_PATTERNS + DANGEROUS_PATTERNS + CONTEXT_POISON_PATTERNS + _READ_PATTERNS:
     _compiled_pattern(_p, _REGEX_FLAGS)
 
 
@@ -269,7 +223,6 @@ class PromptInjectionDetector:
                 False,
                 True,
             ),
-            (mode_patterns(mode), "Read-mode pattern", "read_mode_patterns", InjectionRisk.CRITICAL, True, False),
             (
                 self.injection_patterns,
                 "Injection pattern",
@@ -287,6 +240,11 @@ class PromptInjectionDetector:
                 False,
             ),
         ]
+        if mode is TextMode.READ:
+            configs.append(
+                (READ_CRITICAL_PATTERNS, "Read-mode pattern", "read_mode", InjectionRisk.CRITICAL, True, False)
+            )
+            configs.append((READ_HIGH_PATTERNS, "Read-mode pattern", "read_mode_high", InjectionRisk.HIGH, True, False))
         if context == "conversation_context":
             configs.append(
                 (
@@ -330,6 +288,19 @@ class PromptInjectionDetector:
             )
             metadata[key] = found
         return max_risk
+
+    def _check_as_read(self, text: str, context: str, detected_patterns: List[str]) -> InjectionRisk:
+        """#23751: shell and script forms, and every pattern again on the decoded, tag-free copies."""
+        risk = InjectionRisk.SAFE
+        for copy in (text, *plain_copies(text)):
+            for variant in matching_variants(copy):
+                if copy != text:
+                    found = self._run_all_pattern_checks(variant, context, detected_patterns, {}, TextMode.READ)
+                    risk = self._update_risk(risk, found)
+                for seen, clear in read_findings(variant):
+                    detected_patterns.append(f"Read-mode finding: {seen}")
+                    risk = self._update_risk(risk, InjectionRisk.CRITICAL if clear else InjectionRisk.HIGH)
+        return risk
 
     def _log_detection_result(
         self,
@@ -398,6 +369,8 @@ class PromptInjectionDetector:
             max_risk = self._update_risk(
                 max_risk, self._run_all_pattern_checks(variant, context, detected_patterns, metadata, mode)
             )
+        if mode is TextMode.READ:
+            max_risk = self._update_risk(max_risk, self._check_as_read(text, context, detected_patterns))
         detected_patterns[:] = list(dict.fromkeys(detected_patterns))  # one finding per pattern
 
         # Sanitize and determine blocking
