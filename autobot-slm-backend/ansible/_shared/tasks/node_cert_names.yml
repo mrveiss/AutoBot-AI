@@ -14,6 +14,11 @@
 # so one that connects by it needs it here too. A value that is neither an address nor a host name is
 # left out.
 #
+# Input: node_cert_names_trust_facts, default true. A certificate the fleet CA signs passes false: a
+# node reports its own facts, so with them it could ask for another node's name.
+# Input: node_cert_names_rows, default this host. The inventory names that share the certificate: a
+# machine can be in the inventory more than once.
+#
 # Discoverable: grep -rn "node_cert_names.yml" lists all consumers.
 
 # The fleet update runs its plays with `gather_facts: false`, and without facts the certificate would
@@ -23,19 +28,23 @@
     gather_subset:
       - "!all"
       - network
-  when: ansible_facts['default_ipv4'] is not defined or ansible_facts['fqdn'] is not defined
+  when:
+    - node_cert_names_trust_facts | default(true) | bool
+    - ansible_facts['default_ipv4'] is not defined or ansible_facts['fqdn'] is not defined
 
 - name: "TLS | Collect the names and addresses of this node"
   ansible.builtin.set_fact:
     autobot_node_cert_names: >-
-      {{ ([inventory_hostname,
-          inventory_hostname ~ '.autobot.internal',
-          ansible_host | default(''),
-          ansible_facts['hostname'] | default(''),
-          ansible_facts['fqdn'] | default(''),
-          (ansible_facts['default_ipv4'] | default({})).address | default(''),
+      {{ (node_cert_names_rows | default([inventory_hostname])
+          + node_cert_names_rows | default([inventory_hostname]) | map('regex_replace', '$', '.autobot.internal') | list
+          + node_cert_names_rows | default([]) | map('extract', hostvars, 'ansible_host') | select('defined') | list
+          + [ansible_host | default(''),
           'localhost',
           '127.0.0.1']
+          + ([ansible_facts['hostname'] | default(''),
+              ansible_facts['fqdn'] | default(''),
+              (ansible_facts['default_ipv4'] | default({})).address | default('')]
+             if node_cert_names_trust_facts | default(true) | bool else [])
           + (_cert_subject | default('/CN=' ~ (node_cn | default('')), true)) | regex_findall('/CN=([^/]+)'))
           | select('match', '^[A-Za-z0-9._:-]+$') | unique | list }}
 
