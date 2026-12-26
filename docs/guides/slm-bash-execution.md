@@ -905,7 +905,7 @@ Response 200:
         "execution_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
         "status": "cancelled",
         "completed_at": "2026-03-15T10:01:30+00:00",
-        "output": ["...", "[CANCELLED] Execution cancelled by user"]
+        "output": ["...", "[CANCELLED] Stopped by the user. What it did before stays, so nodes may be half changed."]
     }
 }
 ```

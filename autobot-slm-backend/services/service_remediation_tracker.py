@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import parse_utc_iso
 from models.database import Service
 from service_status import SystemdState
+from services.code_tree_lock import TREE_BUSY_EXIT
 
 logger = get_logger(__name__)
 
@@ -33,6 +34,8 @@ _ZERO_TRACKER = {"count": 0, "last_attempt": None, "exhausted": False, "last_cau
 # heartbeats: one healthy beat alone must never be enough.
 SERVICE_RESTART_SETTLE_S = env_int_clamped("AUTOBOT_SERVICE_RESTART_SETTLE_S", 600, min_v=60, max_v=86400)
 _UP_STATES = frozenset({SystemdState.RUNNING.value, SystemdState.COMPLETED.value})
+#: The cause of a restart that never started, because another run kept the code checkout (#14570).
+NOT_STARTED = "the restart did not start: the code checkout was in use by another run"
 CRASHED_AFTER_START = "the restart succeeded, but the unit failed again within {settle}s of starting"
 
 
@@ -94,6 +97,11 @@ def clear_service_remediation(service: Service) -> bool:
     return True
 
 
+def attempts_after_failure(count: int, cause: str | None) -> int:
+    """The attempt count after a failed restart. One that never started says nothing about the unit (#14570)."""
+    return count if cause == NOT_STARTED else count + 1
+
+
 def tracker_after_restart(previous: dict, success: bool, cause: str | None) -> dict:
     """The tracker after one restart attempt (#20796), stamped when the attempt RETURNED: the
     playbook can run for minutes, and the cooldown counts from its end.
@@ -103,7 +111,7 @@ def tracker_after_restart(previous: dict, success: bool, cause: str | None) -> d
     before settling; a settled unit's tracker is dropped, so that text is never read otherwise.
     """
     return {
-        "count": previous["count"] + 1,
+        "count": previous["count"] + 1 if success else attempts_after_failure(previous["count"], cause),
         "last_attempt": datetime.now(timezone.utc),
         "exhausted": False,
         "last_cause": CRASHED_AFTER_START.format(settle=SERVICE_RESTART_SETTLE_S) if success else cause,
@@ -160,6 +168,9 @@ def log_restart_result(service_name: str, hostname: str, timeout_s: int, result:
     if result.get("success"):
         logger.info("Successfully restarted %s on %s", service_name, hostname)
         return True, None
+    if result.get("returncode") == TREE_BUSY_EXIT:
+        logger.warning("%s on %s was not restarted: %s", service_name, hostname, result.get("output"))
+        return False, NOT_STARTED
     if result.get("timed_out"):
         cause = str(result.get("output") or f"timed out after {timeout_s}s")
         logger.warning("Restart of %s on %s timed out after %ds -- killed (#14524)", service_name, hostname, timeout_s)

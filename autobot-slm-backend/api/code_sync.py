@@ -114,6 +114,7 @@ from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
+from services.code_tree_lock import REQUEST_WAIT_S, reader_argv
 from services.collection_errors import mark_stage_failed, operational_failure_reason
 from services.database import get_db
 from services.deploy_activity import read_deploy_activity
@@ -1750,9 +1751,8 @@ _COMPONENT_SERVICES: Dict[str, List[str]] = {
 async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
     """Run the python_interpreter role on localhost to install *target* (#11343).
 
-    Invokes ansible-playbook via an ARG LIST (never a shell string) under sudo.
-    The command matches the NOPASSWD sudoers grant from
-    configure-python-provision-permissions.yml. Returns True on rc==0.
+    Invokes ansible-playbook via an ARG LIST (never a shell string) under sudo. The command matches the
+    NOPASSWD sudoers grant from configure-python-provision-permissions.yml. Returns True on rc==0.
     """
     # Use an inline localhost inventory ("localhost,") rather than the fleet
     # inventory + "--limit localhost": the fleet inventory has no localhost host,
@@ -1763,7 +1763,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
     steps.append(f"python-provision: installing {target} via {_PROVISION_PYTHON_PLAYBOOK.name}")
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
+            *reader_argv(_ANSIBLE_DIR, cmd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=str(_ANSIBLE_DIR),
@@ -4155,7 +4155,7 @@ async def pull_from_source(
     "Latest Version" header matches immediately after pulling.
     """
     orchestrator = get_sync_orchestrator()
-    success, message, commit = await orchestrator.pull_from_source()
+    success, message, commit = await orchestrator.pull_from_source(wait_s=REQUEST_WAIT_S)
 
     if success and commit:
         await _update_version_setting(db, commit)

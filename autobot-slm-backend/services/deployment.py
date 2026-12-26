@@ -30,6 +30,7 @@ from models.database import Deployment, DeploymentStatus, Node, NodeStatus
 from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import ansible_config_env, ansible_run_failure, bare_inventory_args
+from services.code_tree_lock import reader_argv
 from services.encryption import decrypt_data
 from services.node_ssh_password import propose_password_deletion
 from services.yaml_scalar import yaml_double_quoted
@@ -591,7 +592,7 @@ class DeploymentService:
     async def _run_ansible_command(self, cmd: List[str], failure: str, host: str) -> str:
         """Run a single-host ansible-playbook; raise unless the recap proves ``host`` ran (#19475)."""
         process = await asyncio.create_subprocess_exec(
-            *cmd,
+            *reader_argv(self.ansible_dir, cmd),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             cwd=str(self.ansible_dir),
@@ -630,8 +631,7 @@ class DeploymentService:
                 Path(secrets_path).unlink(missing_ok=True)
 
     async def _get_slm_public_key(self) -> str:
-        """
-        Get the SLM server's SSH public key for deploying to nodes.
+        """Get the SLM server's SSH public key for deploying to nodes.
 
         This enables passwordless SSH access from the SLM server to enrolled nodes.
         The key is read from the configured path or generated if it doesn't exist.

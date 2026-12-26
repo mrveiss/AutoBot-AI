@@ -67,13 +67,16 @@
       changed_when: false
       tags: [always]
 
+    # #14570: under the lock that every run holds. A run the SLM started finds the checkout synced
+    # (`code_source_sync`), so nothing changes it while the run uses it.
+    # `script`, because this can be another machine than the one that has the playbook.
     - name: "[PRE-FLIGHT] Sync latest code from GitHub (if reachable)"
-      ansible.builtin.git:
-        repo: "{{ github_repo }}"
-        dest: "{{ git_repo_root }}"
-        version: "{{ deploy_ref }}"
-        update: true
-        force: true
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/sync_code_tree.sh
+          {{ git_repo_root | quote }} {{ deploy_ref | quote }} {{ code_source_sync | default('') | quote }}
+        executable: bash
+      changed_when: false
       ignore_errors: true
       register: github_sync
       tags: [always]
@@ -94,6 +97,13 @@
           ensure-full-history --repo-root {{ git_repo_root }}
       changed_when: false
       when: github_sync is not failed
+      tags: [always]
+
+    # #14570: unlike being offline, this is no reason to go on: the other run could change the code meanwhile.
+    - name: "[PRE-FLIGHT] Abort if another run is still using code_source"
+      ansible.builtin.fail:
+        msg: "Another run is still using {{ git_repo_root }}. Try again when it has ended."
+      when: github_sync.rc | default(0) == 75
       tags: [always]
 
     - name: "[PRE-FLIGHT] Warn if GitHub sync skipped"
