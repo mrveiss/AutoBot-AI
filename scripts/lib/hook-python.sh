@@ -100,7 +100,10 @@ resolve_repo_python() {
     done
     echo "ERROR: no Python ${major}.${minor}+ interpreter found${modules[@]+ with: ${modules[*]}}." >&2
     echo "  .python-version requires ${major}.${minor}; autobot_shared refuses anything older at import." >&2
-    echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
+    # A venv only helps a --require caller: with no module asked for, the interpreter itself is what is missing,
+    # and resolve_pinned_python (#22937) builds its own venv once one is there.
+    [ "${#modules[@]}" -eq 0 ] ||
+        echo "  Install python${major}.${minor}, or create the repo venv (venv/ or .venv/) and re-run." >&2
     echo "  (A system python3 below ${major}.${minor} is deliberately not used.)" >&2
     return 1
 }
