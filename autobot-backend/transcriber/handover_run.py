@@ -214,7 +214,16 @@ async def fetch_source(db: Database, recording: dict) -> str:
         # place and deleting the recording finds it. A file no row names could be neither.
         await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
         await write_file(lambda: _move_into_store(fetched, dest))
+    await asyncio.shield(_drop_if_unnamed(db, recording["id"], dest))
     return str(dest)
+
+
+async def _drop_if_unnamed(db: Database, recording_id: int, dest: Path) -> None:
+    """Remove the file this run just put at *dest* when no row names it: a delete meanwhile could not see it."""
+    recording = await db.get_recording(recording_id)
+    if recording is None or recording["filepath"] != str(dest):
+        await asyncio.to_thread(dest.unlink, missing_ok=True)
+        raise FileNotFoundError("The recording was deleted while its file was fetched")
 
 
 async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:

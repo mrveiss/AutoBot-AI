@@ -263,11 +263,15 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if cur.rowcount == 0:
             raise KeyError(f"no recording with id={recording_id}")
 
-    async def delete_recording(self, recording_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM recordings WHERE id=?", (recording_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no recording with id={recording_id}")
+    async def delete_recording(self, recording_id: int) -> str:
+        """Delete the recording; returns the file it named at that moment."""
+        async with self._write() as conn:
+            cur = await conn.execute("SELECT filepath FROM recordings WHERE id=?", (recording_id,))
+            row = await cur.fetchone()
+            if row is None:
+                raise KeyError(f"no recording with id={recording_id}")
+            await conn.execute("DELETE FROM recordings WHERE id=?", (recording_id,))
+        return row["filepath"]
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
 

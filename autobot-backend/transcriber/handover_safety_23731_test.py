@@ -412,3 +412,51 @@ async def test_the_claim_is_refreshed_while_the_add_goes_on_and_after_a_failed_r
     finally:
         keeper.cancel()
     assert not await store.db.claim_kb_add(recording_id, "other", 200.0, stale_before=200.0)
+
+
+@pytest.mark.parametrize("moment", ["downloading", "before_install", "after_install"])
+@pytest.mark.asyncio
+async def test_a_recording_deleted_while_its_link_is_fetched_leaves_no_file(store, monkeypatch, moment):
+    recording_id = await _linked(store)
+    loop, install = asyncio.get_running_loop(), handover_run._move_into_store
+
+    async def delete():
+        await delete_recording(recording_id, store.request, store.db)
+
+    def delete_from_the_installing_thread():
+        asyncio.run_coroutine_threadsafe(delete(), loop).result(5)
+
+    def installing(source, dest):
+        if moment == "before_install":
+            delete_from_the_installing_thread()
+        path = install(source, dest)
+        if moment == "after_install":
+            delete_from_the_installing_thread()
+        return path
+
+    async def download(_url, dest_dir):
+        _half_written(Path(dest_dir) / "a.mp3")
+        if moment == "downloading":
+            await delete()
+        return f"{dest_dir}/a.mp3", {}
+
+    monkeypatch.setattr(handover_run, "_move_into_store", installing)
+    recording = await store.db.get_recording(recording_id)
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        with pytest.raises((KeyError, FileNotFoundError)):
+            await handover_run.fetch_source(store.db, recording)
+    assert list(store.uploads.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_arrives_while_the_recording_is_deleted_is_removed(store, monkeypatch):
+    recording_id = await _linked(store)
+    remove_row = store.db.delete_recording
+
+    async def the_fetch_ends_first(deleted_id):
+        await _fetch(store, deleted_id)  # after the route looked for a file, before the row is gone
+        return await remove_row(deleted_id)
+
+    monkeypatch.setattr(store.db, "delete_recording", the_fetch_ends_first)
+    await delete_recording(recording_id, store.request, store.db)
+    assert list(store.uploads.iterdir()) == []

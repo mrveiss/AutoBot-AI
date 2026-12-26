@@ -125,40 +125,43 @@ async def _open_store(app) -> None:
     logger.info("Transcriber DB initialized")
 
 
-#: ``(ok, text)`` of what this start did with a staged copy, until it is recorded on its approval.
-_recopies: list[tuple[bool, str]] = []
+#: ``(ok, text, approval id the copy names)`` of what this start did with a staged copy, until it is recorded.
+_recopies: list[tuple[bool, str, str | None]] = []
 
 
 def _refresh_copy(store: Path) -> None:
     """Copy the old store again, noting the outcome for the approval's audit trail (#23459)."""
-    from services.transcriber_store_transfer import refresh_staged_store
+    from services.transcriber_store_transfer import refresh_staged_store, staged_approval_id
     from transcriber.upload_security import legacy_data_dir
 
+    approval_id = staged_approval_id(store)  # read first: a failed copy removes the marker that names it
     try:
         outcome = refresh_staged_store(legacy_data_dir(), store)  # the old store stayed in use since the copy
     except Exception as exc:
-        _recopies.append((False, f"Copying the store again at startup failed: {type(exc).__name__}"))
+        _recopies.append((False, f"Copying the store again at startup failed: {type(exc).__name__}", approval_id))
         raise
     if outcome is not None:
         text = f"Copied the store again at startup: {outcome.files_copied} files, verified by hash."
-        _recopies.append((True, text))
+        _recopies.append((True, text, approval_id))
 
 
 def _apply_and_note(store: Path, apply_staged_store) -> bool:
     """Apply the staged copy and note what came of it, for the approval's comment and audit row (#23526)."""
-    from services.transcriber_store_transfer import is_staged
+    from services.transcriber_store_transfer import is_staged, staged_approval_id
 
-    staged = is_staged(store)
+    staged, approval_id = is_staged(store), staged_approval_id(store)
     try:
         applied = apply_staged_store(store)
     except Exception as exc:
-        _recopies.append((False, f"Putting the staged store in place at startup failed: {type(exc).__name__}"))
+        text = f"Putting the staged store in place at startup failed: {type(exc).__name__}"
+        _recopies.append((False, text, approval_id))
         raise
     if applied:
-        _recopies.append((True, "The staged copy was put in place at startup. The old store is untouched."))
+        text = "The staged copy was put in place at startup. The old store is untouched."
+        _recopies.append((True, text, approval_id))
     elif staged:
         text = "The staged copy was NOT put in place at startup: the new location was used after it was staged."
-        _recopies.append((False, text))
+        _recopies.append((False, text, approval_id))
     return applied
 
 
@@ -170,7 +173,8 @@ async def _record_recopies() -> bool:
         from transcriber.store_relocation_proposal import record_recopy
 
         while _recopies:
-            await record_recopy(ok=_recopies[0][0], body=_recopies[0][1])
+            ok, body, approval_id = _recopies[0]
+            await record_recopy(ok=ok, body=body, approval_id=approval_id)
             _recopies.pop(0)  # only once it is on the approval
     except Exception as exc:
         logger.error("Could not record the startup copy on its approval: %s", exc)

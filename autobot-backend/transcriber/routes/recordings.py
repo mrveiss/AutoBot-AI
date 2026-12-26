@@ -202,6 +202,11 @@ async def stream_recording_progress(
     )
 
 
+def _remove_audio(filepath: Path) -> None:
+    filepath.unlink(missing_ok=True)
+    part_path(filepath).unlink(missing_ok=True)  # a fetched file caught on its way in
+
+
 @router.delete("/recordings/{recording_id}", status_code=204)
 async def delete_recording(
     recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)
@@ -209,14 +214,12 @@ async def delete_recording(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    filepath = Path(rec["filepath"])
-    if filepath.exists():
-        filepath.unlink(missing_ok=True)
-    part_path(filepath).unlink(missing_ok=True)  # a fetched file caught on its way in
+    _remove_audio(Path(rec["filepath"]))
     try:
-        await db.delete_recording(recording_id)
+        named = await db.delete_recording(recording_id)
     except KeyError:
         raise HTTPException(404, "Recording not found")
+    _remove_audio(Path(named))  # a download may have put the file there, or renamed it, since the first look
     logger.info("Recording deleted: recording_id=%s", recording_id)
     return Response(status_code=204)
 

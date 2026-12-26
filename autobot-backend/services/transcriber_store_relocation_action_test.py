@@ -22,7 +22,13 @@ from models.approval import ApprovalComment
 from services import transcriber_store_relocation_action as action
 from services import transcriber_store_transfer as transfer
 from services.audit.taxonomy import AuditAction
-from services.transcriber_store_transfer import StoreRelocationRefused, apply_staged_store, stage_store
+from services.transcriber_store_transfer import (
+    StoreRelocationRefused,
+    apply_staged_store,
+    refresh_staged_store,
+    stage_store,
+    staged_approval_id,
+)
 from testkit.fake_async_session import FakeAsyncSession
 from transcriber import upload_security
 
@@ -157,7 +163,7 @@ class _Boom(Exception):
 
 @pytest.mark.asyncio
 async def test_an_unexpected_failure_is_recorded_then_reraised(stores, monkeypatch):
-    def _explode(_old, _new):
+    def _explode(_old, _new, _approval_id):
         raise _Boom("disk gremlin")
 
     monkeypatch.setattr(action, "stage_store", _explode)
@@ -478,3 +484,17 @@ async def test_approving_a_notice_about_two_stores_copies_nothing(stores):
     with pytest.raises(action.StoreRelocationRefused):
         await action.execute_transcriber_store_relocate(notice, FakeAsyncSession())
     assert not _staging(stores).exists() and not stores.new.exists()
+
+
+def test_a_staged_copy_names_its_request_until_and_after_it_is_in_place(stores):
+    stage_store(stores.old, stores.new, "request-a")
+    assert staged_approval_id(stores.new) == "request-a"
+    assert refresh_staged_store(stores.old, stores.new) is not None
+    assert staged_approval_id(stores.new) == "request-a"  # copied again at startup, still that request's
+    assert apply_staged_store(stores.new) is True
+    assert staged_approval_id(stores.new) == "request-a"
+
+
+def test_a_staged_copy_from_before_names_no_request(stores):
+    stage_store(stores.old, stores.new)
+    assert staged_approval_id(stores.new) is None

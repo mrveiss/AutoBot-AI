@@ -13,6 +13,7 @@ Importing the module registers the handler, so it is in place before any approva
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,8 +34,8 @@ from services.transcriber_store_relocation_action import (
     record_without_approval,
     register_transcriber_store_relocation,
 )
-from services.transcriber_store_transfer import STAGED_MARKER, is_staged
-from transcriber.upload_security import emptied_beside_old, legacy_data_dir, split_stores, transcriber_data_dir
+from services.transcriber_store_transfer import STAGED_MARKER, is_staged, staged_approval_id
+from transcriber.upload_security import emptied_beside_old, split_stores, transcriber_data_dir
 
 logger = get_logger(__name__)
 
@@ -93,36 +94,29 @@ _EMPTIED_TEXT = (
 )
 
 
-async def _approved_proposal(db):
-    """The newest approved request to copy between the configured stores: the one whose staged copy is refreshed."""
-    from models.approval import Approval, ApprovalStatus
+async def _approval_of(db, approval_id: str | None):
+    """The request a staged copy names; None when it names none, never a guess among the approved ones."""
+    from models.approval import Approval
 
-    query = (
-        select(Approval)
-        .where(
-            Approval.status == ApprovalStatus.APPROVED.value,
-            Approval.context["action"].astext == ACTION,
-            func.coalesce(Approval.context["kind"].astext, KIND_COPY) == KIND_COPY,
-            Approval.context["old"].astext == str(legacy_data_dir()),
-            Approval.context["new"].astext == str(transcriber_data_dir()),
-        )
-        .order_by(Approval.created_at.desc())
-    )
-    return (await db.execute(query)).scalars().first()
+    try:
+        ident = uuid.UUID(approval_id or "")
+    except ValueError:
+        return None
+    return await db.get(Approval, ident)
 
 
-async def record_recopy(*, ok: bool, body: str) -> None:
+async def record_recopy(*, ok: bool, body: str, approval_id: str | None = None) -> None:
     """Comment and audit entry on the approval for the copy taken again at startup (#23459).
 
-    When the configured paths have changed since the approval, none matches: the audit entry is made without one.
-    Raises ``RuntimeError`` when nothing could be stored, so that the caller keeps the outcome and tries again.
+    *approval_id* is what the staged copy names. Without one, or when that request is gone, the audit entry is
+    made alone. Raises ``RuntimeError`` when nothing could be stored, so that the caller tries again.
     """
     from user_management.database import get_async_session_factory
 
     async with get_async_session_factory()() as db:
-        approval = await _approved_proposal(db)
+        approval = await _approval_of(db, approval_id)
         if approval is None:
-            logger.error("No approved relocation request to record the startup copy on: %s", body)
+            logger.error("No relocation request is named to record the startup copy on: %s", body)
             recorded = await record_without_approval(ok=ok, body=body)
         else:
             recorded = await record_on_approval(approval, db, ok=ok, body=body)
@@ -165,7 +159,7 @@ async def _success_audited(approval_id) -> bool:
 async def recover_run_record() -> None:
     """Write again the parts of a run's record that a restart lost: the comment, the audit row (#23526).
 
-    What is stored says it ran: the verified copy, staged or already in place, beside an approved request. A
+    What is stored says it ran: the verified copy, staged or already in place, which names its request. A
     failed run leaves nothing on disk; the approval dispatcher records that one. When the audit trail cannot be
     read, nothing is written and the next start tries again.
     """
@@ -176,8 +170,9 @@ async def recover_run_record() -> None:
     if not (is_staged(new) or (new / STAGED_MARKER).is_file()):
         return
     async with get_async_session_factory()() as db:
-        approval = await _approved_proposal(db)
+        approval = await _approval_of(db, staged_approval_id(new))
         if approval is None:
+            logger.warning("The staged transcriber store names no request; no record is written for it")
             return
         query = select(ApprovalComment.id).where(
             ApprovalComment.approval_id == approval.id, ApprovalComment.body.startswith(_STAGED_WORD)

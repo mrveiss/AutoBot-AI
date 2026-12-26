@@ -70,6 +70,19 @@ def is_staged(new: Path) -> bool:
     return (store_staging_dir(new) / STAGED_MARKER).is_file()
 
 
+def staged_approval_id(new: Path) -> str | None:
+    """The request whose run made the copy, staged beside *new* or in place at it; None when it names none."""
+    for marker in (store_staging_dir(new) / STAGED_MARKER, new / STAGED_MARKER):
+        if not marker.is_file():
+            continue
+        try:
+            return json.loads(marker.read_text(encoding="utf-8")).get("approval_id")
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning("The staging marker %s cannot be read: %s", marker, type(exc).__name__)
+            return None
+    return None
+
+
 def db_has_rows(db_file: Path) -> bool:
     """Whether a store DB holds any recording or project (a missing table or file means none)."""
     if not db_file.exists():
@@ -177,7 +190,7 @@ def _skip_database_files(old: Path):
     return _ignore
 
 
-def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
+def _stage(old: Path, staging: Path, new: Path, approval_id: str | None) -> CopyOutcome:
     names = _copied_files(old)  # listed first: every file there now must be in the copy
     shutil.copytree(old, staging, symlinks=True, ignore=_skip_database_files(old))
     _hash_copy(old, staging, names)
@@ -191,6 +204,8 @@ def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
         raise StoreRelocationRefused(f"the copy holds {counts} rows but the old store holds {source_counts}")
     copied = sum(1 for p in staging.rglob("*") if p.is_file())
     marker = {**counts, "files": _staged_hashes(staging), "source": str(old)}
+    if approval_id:
+        marker["approval_id"] = approval_id  # whose run this is, for a record a restart lost
     (staging / STAGED_MARKER).write_text(json.dumps(marker), encoding="utf-8")  # last: the copy is complete
     return CopyOutcome(copied, rewritten)
 
@@ -252,7 +267,7 @@ def _staging_lock(new: Path) -> Iterator[None]:
         os.close(fd)  # closing releases the lock
 
 
-def stage_store(old: Path, new: Path) -> CopyOutcome:
+def stage_store(old: Path, new: Path, approval_id: str | None = None) -> CopyOutcome:
     """Stage a verified copy of *old* beside *new*; never touches *old* or *new*. Raises ``StoreRelocationRefused``.
 
     The whole step runs under the destination's staging lock. A staging directory without the completion marker
@@ -266,7 +281,7 @@ def stage_store(old: Path, new: Path) -> CopyOutcome:
         if staging.exists():
             shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
         try:
-            return _stage(old, staging, new)
+            return _stage(old, staging, new, approval_id)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)  # our own half-built copy; the old store is untouched
             raise
@@ -277,6 +292,7 @@ def _verify_staged(staging: Path) -> None:
     staged_db = staging / TRANSCRIBER_DB_NAME
     recorded = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8"))
     recorded.pop("source", None)
+    recorded.pop("approval_id", None)
     if recorded.pop("files", None) != _staged_hashes(staging):
         raise StoreRelocationRefused("the staged files no longer match the hashes recorded when they were staged")
     _check_integrity(staged_db)
@@ -322,9 +338,10 @@ def refresh_staged_store(old: Path, new: Path) -> CopyOutcome | None:
     _refuse_overlap(old, new)
     _refuse_symlinks(old)
     with _staging_lock(new):
+        approval_id = staged_approval_id(new)  # the same request's copy, made again
         shutil.rmtree(staging)
         try:
-            return _stage(old, staging, new)
+            return _stage(old, staging, new, approval_id)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise

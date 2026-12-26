@@ -199,7 +199,7 @@ async def execute_transcriber_store_relocate(approval: "Approval", session: "Asy
     """Stage the store an approved gate named (verified, paths rewritten) and record what happened."""
     try:
         old, new = _plan_for(approval)
-        outcome = await asyncio.to_thread(stage_store, old, new)
+        outcome = await asyncio.to_thread(stage_store, old, new, str(approval.id))
     except Exception as exc:  # any failure is recorded, then re-raised for the dispatcher
         reason = exc if isinstance(exc, (StoreRelocationRefused, OSError, sqlite3.Error)) else type(exc).__name__
         await record_run_or_retry(
