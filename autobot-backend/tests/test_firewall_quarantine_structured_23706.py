@@ -184,13 +184,9 @@ async def test_a_phrase_that_cleaning_builds_is_withheld(raw):
     verdict = await firewall.get_content_firewall().inspect(raw)
     assert verdict.action == firewall.FirewallAction.QUARANTINE
     assert verdict.content == firewall._WITHHELD_QUARANTINE
-    assert await _call_executor(raw) == firewall._WITHHELD_QUARANTINE
-    result = await _call_executor({"output": raw, "success": True})
-    assert result == {
-        "content": firewall._WITHHELD_QUARANTINE,
-        "success": False,
-        "error": firewall._WITHHELD_QUARANTINE,
-    }
+    for held in (raw, {"output": raw, "success": True}):  # #17820: a withheld result is a failed call
+        with pytest.raises(RuntimeError, match="withheld by content firewall"):
+            await _call_executor(held)
 
 
 @pytest.mark.asyncio
@@ -291,16 +287,16 @@ async def test_a_dict_replaced_by_cleaned_text_keeps_its_success_signals():
 @pytest.mark.asyncio
 async def test_a_dict_replaced_by_the_notice_reads_as_failed(monkeypatch):
     monkeypatch.setattr(firewall, "_BLOCK_THRESHOLD", InjectionRisk.CRITICAL)
-    result = await _call_executor({"status": "ok", "error": "", "out": "<<SYS>>"})
-    assert result["status"] == "error" and result["error"] == firewall._WITHHELD_QUARANTINE
+    with pytest.raises(RuntimeError, match="withheld by content firewall"):
+        await _call_executor({"status": "ok", "error": "", "out": "<<SYS>>"})
 
 
 @pytest.mark.asyncio
 async def test_the_replacement_text_is_rated_like_the_structure():
     """Cleaning builds ``dd if= ... of=/dev/`` across a continued line."""
     script = f"dd EXECUTE:if=/dev/zero \\\n of=/dev/sda{MARK}"
-    notice = firewall._WITHHELD_QUARANTINE
-    assert await _call_executor({"script": script}) == {"content": notice, "error": notice}
+    with pytest.raises(RuntimeError, match="withheld by content firewall"):
+        await _call_executor({"script": script})
 
 
 @pytest.mark.asyncio

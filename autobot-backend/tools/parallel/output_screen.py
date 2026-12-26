@@ -30,9 +30,12 @@ async def screen_output(call: ParallelToolCall, result: Any, task_id: Optional[s
             task_id=task_id,
             context_label=call.tool_name,
             mode=TextMode.READ,
+            structured=not isinstance(result, str),
         )
         if not (verdict.blocked or verdict.escalated):
-            return apply_verdict(verdict, result), None
+            safe = apply_verdict(verdict, result)  # for a structure this settles ``unclean``
+            if not verdict.unclean:
+                return safe, None
         reason = WITHHELD_STATUS
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the output
         logger.warning("content firewall inspection of %s output failed: %s", call.tool_name, type(exc).__name__)

@@ -420,10 +420,16 @@ async def _screened(result: Any, *, label: str, what: str) -> Any:
     """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld."""
     try:
         verdict = await get_content_firewall().inspect(
-            result_text(result), source=ContentSource.MCP, context_label=label, mode=TextMode.READ
+            result_text(result),
+            source=ContentSource.MCP,
+            context_label=label,
+            mode=TextMode.READ,
+            structured=not isinstance(result, str),
         )
         if not (verdict.blocked or verdict.escalated):
-            return apply_verdict(verdict, result)
+            safe = apply_verdict(verdict, result)
+            if not (verdict.unclean and isinstance(safe, str)):  # a replaced mapping carries its own error
+                return safe
         detail = ""
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
         logger.warning("MCPClient: inspection of %s failed: %s", label, type(exc).__name__)

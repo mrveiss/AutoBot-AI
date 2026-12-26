@@ -181,6 +181,7 @@ class ContentFirewall:
         context_label: str = "",
         mode: TextMode = TextMode.EXECUTED,
         notice_kind: str | None = None,
+        structured: bool = False,
     ) -> FirewallVerdict:
         """Inspect *content* from *source* and apply the configured policy.
 
@@ -191,6 +192,7 @@ class ContentFirewall:
             context_label: Short label for log messages (e.g. tool name).
             mode:          READ for text a model only reads; EXECUTED (default) for text that may run (#23751).
             notice_kind:   What the user is told was held back, when the source does not say it (#17820).
+            structured:    The caller rebuilds a structure with ``apply_verdict``, which then settles ``unclean``.
 
         Returns:
             FirewallVerdict with safe content, action, and risk metadata.
@@ -202,7 +204,7 @@ class ContentFirewall:
         except Exception:
             note_withheld(notice_kind or source.value, UNCHECKED)  # #17820: every caller withholds on a failure
             raise
-        return await self._report(verdict, context_label, task_id, notice_kind)
+        return await self._report(verdict, context_label, task_id, notice_kind, structured=structured)
 
     def _rate(self, content: str, source: ContentSource, mode: TextMode) -> FirewallVerdict:
         """The verdict for *content*, before it is logged and told."""
@@ -326,11 +328,12 @@ class ContentFirewall:
     # ------------------------------------------------------------------
 
     async def _report(
-        self, verdict: FirewallVerdict, label: str, task_id: str | None, notice_kind: str | None
+        self, verdict: FirewallVerdict, label: str, task_id: str | None, notice_kind: str | None, *, structured: bool
     ) -> FirewallVerdict:
         """Log and record *verdict*; a withheld one is also told to the person in the chat turn (#17820)."""
         self._log_verdict(verdict, label)
-        if verdict.blocked or verdict.escalated or verdict.unclean:
+        # An unclean structure may still be rebuilt clean: ``_quarantined_structure`` tells what it withholds.
+        if verdict.blocked or verdict.escalated or (verdict.unclean and not structured):
             note_withheld(notice_kind or verdict.source.value)
         await self._record_trajectory(verdict, task_id)
         return verdict
@@ -487,7 +490,8 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
     """*result* with every string cleaned, when what is left is no longer flagged.
 
     Otherwise (something survives the cleaning, or the value cannot be rebuilt) the structure is replaced:
-    by the quarantine verdict of its plain text (cleaned and framed, or a withheld notice).
+    by the quarantine verdict of its plain text (cleaned and framed, or a withheld notice). ``verdict.unclean``
+    is left saying whether anything was withheld here (#17820).
     """
     firewall = get_content_firewall()
     try:
@@ -496,13 +500,16 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
         logger.info("ContentFirewall: quarantined result replaced, cannot rebuild it: %s", exc)
     else:
         if not firewall.is_flagged(render_text(cleaned), verdict.mode):
+            verdict.unclean = False
             return cleaned
     text = firewall.sanitize(plain_text(result))
     if firewall.is_flagged(render_text(text), verdict.mode):  # the view the structure was rated in, not the lines alone
+        verdict.unclean = True
         note_withheld(verdict.source.value)
         return replace_structure(result, _WITHHELD_QUARANTINE, withheld=True)
     found = verdict.detected_patterns
     replaced = firewall._verdict_quarantine(text, verdict.risk, verdict.source, found, verdict.mode)
+    verdict.unclean = replaced.unclean
     if replaced.unclean:
         note_withheld(verdict.source.value)
     return replace_structure(result, replaced.content, withheld=replaced.unclean)
