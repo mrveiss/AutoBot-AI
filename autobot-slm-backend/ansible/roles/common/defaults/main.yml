@@ -39,7 +39,7 @@ firewall_service_ports:
   http: 80
 
   # Database services
-  redis: 6379
+  redis: "{{ redis_port }}"
   postgresql: 5432
 
   # AI/ML services

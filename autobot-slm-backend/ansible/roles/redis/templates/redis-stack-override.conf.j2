@@ -15,7 +15,9 @@ LimitNPROC=4096
 # deprecated cgroup-v1 key, upper-cased to "6GB", was rejected and ignored by
 # systemd, so no cap ever applied. Derived from maxmemory by redis's
 # unit rules, with headroom so redis evicts before the kernel throttles or kills.
-{% set _mem = redis_memory_limit | string | lower | trim %}
+{# The installed config's maxmemory where code_only.yml read one (its last line counts), else the setting (#23833). #}
+{% set _installed = (_redis_installed_maxmemory | default({})).stdout_lines | default([]) %}
+{% set _mem = (_installed | last if _installed else redis_memory_limit) | string | lower | trim %}
 {% set _num = _mem.rstrip('kmgb') %}
 {% set _unit = _mem[_num | length:] if (_num.isdigit() and _num | int > 0) else 'unparseable redis_memory_limit: ' ~ _mem %}
 {% set _bytes = (_num | int) * redis_memory_unit_bytes[_unit] %}

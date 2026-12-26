@@ -26,5 +26,5 @@ npu_port: 8081
 
 # Redis connection
 npu_redis_host: "{{ redis_host | default('127.0.0.1') }}"
-npu_redis_port: "{{ redis_port | default(6379) }}"
+npu_redis_port: "{{ redis_port }}"
 npu_redis_password: ""
