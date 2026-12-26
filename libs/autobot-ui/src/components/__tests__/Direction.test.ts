@@ -40,7 +40,7 @@ describe('styles name the reading direction, not a side', () => {
   it.each(Object.entries(SOURCES))('%s', (file, source) => {
     const found = styleOf(source).match(FIXED_SIDE) ?? []
     expect(found, 'use margin-inline-start, inset-inline-end, text-align: start, ...').toHaveLength(
-      ALLOWED[file.replace('../', '')]?.count ?? 0,
+      ALLOWED[file.replace(/^(?:\.\.\/)+/, '')]?.count ?? 0,
     )
   })
 })
