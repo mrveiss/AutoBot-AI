@@ -14,6 +14,7 @@
  * required, so the local request types (all fields optional) are narrowed with one assertion each (#20867).
  */
 
+import type { QueuedAnswer } from '@/composables/transcriber/queuedTranscription'
 import type { components } from '@/types/generated/api'
 import type {
   CrossModalSearchRequest,
@@ -80,12 +81,17 @@ export function getMultimodalStats() {
   return apiClient.call('get', '/api/multimodal/stats')
 }
 
-/** Upload one audio file; the multipart fields are `file` and `intent`. */
+/**
+ * Upload one audio file; the multipart fields are `file` and `intent`. A long recording answers 202 with the
+ * recording that will hold the transcript (#23731): check `isQueuedAnswer` before reading the result. A refusal
+ * throws, and `refusalNotice(err.status, err.details)` says what to tell the user.
+ */
 export function processAudio(file: File, intent: ProcessingIntent = 'voice_command') {
   const form = new FormData()
   form.append('file', file)
   form.append('intent', intent)
-  return apiClient.call('post', '/api/multimodal/process/audio', { body: form })
+  const answer = apiClient.call('post', '/api/multimodal/process/audio', { body: form })
+  return answer as Promise<Awaited<typeof answer> | QueuedAnswer>
 }
 
 export function processText(request: TextProcessingRequest) {
