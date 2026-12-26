@@ -23,6 +23,7 @@ from enum import Enum
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.text_tokens import word_token_list
 from llm_shared.response_failure import response_failed
 from llm_shared.types import LLMType
 
@@ -187,8 +188,14 @@ class SufficiencyConfig:
 
 def _extract_keywords(text: str) -> List[str]:
     """Extract content words from text, removing stop words."""
-    words = re.findall(r"[a-zA-Z0-9_]+", text.lower())
+    words = word_token_list(text, split_underscore=False)  # any script, not ASCII only (#22373)
     return [w for w in words if w not in _STOP_WORDS and len(w) > 1]
+
+
+def shares_keyword(query: str, text: str) -> bool:
+    """Whether a content word of *query* starts a word of *text* (``restart`` finds ``restarts``)."""
+    words = _extract_keywords(text)
+    return any(word.startswith(term) for term in _extract_keywords(query) for word in words)
 
 
 def _compute_keyword_coverage(query_keywords: List[str], context: str) -> float:

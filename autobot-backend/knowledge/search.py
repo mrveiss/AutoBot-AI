@@ -607,7 +607,6 @@ class SearchMixin(BasicVectorSearchMixin):
             tag_filtered_ids, early_return = await self._get_tag_filtered_ids(tags, tags_match_any, processed_query)
             if early_return:
                 return early_return
-
             # Issue #3242: inject board filter into vector search when scoped
             effective_category = category
             board_filter: Dict[str, Any] | None = None
@@ -638,6 +637,8 @@ class SearchMixin(BasicVectorSearchMixin):
                 min_score,
                 enable_reranking,
             )
+        except SearchFailedError:
+            raise  # #22373: a 503, not an empty list
         except Exception as e:
             logger.error("Search pipeline failed: %s", e)
             return {
@@ -870,11 +871,10 @@ class SearchMixin(BasicVectorSearchMixin):
             duration_ms = int((time.time() - start_time) * 1000)
             return self._finalize_search_response(results, params, processed_query, len(queries_to_search), duration_ms)
 
+        except SearchFailedError:
+            raise
         except Exception as e:
-            logger.error("Advanced search failed: %s", e)
-            import traceback
-
-            logger.error(traceback.format_exc())
+            logger.error("Advanced search failed: %s", e, exc_info=True)
             return {
                 "success": False,
                 "results": [],

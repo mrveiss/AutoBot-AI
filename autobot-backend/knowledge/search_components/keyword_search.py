@@ -244,7 +244,7 @@ class KeywordSearcher:
         """Perform BM25 keyword search using Redis (Issue #1720 upgrade)."""
         try:
             if not self.redis_client:
-                return []
+                raise SearchFailedError("keyword search has no Redis client")  # #22373: it did not look
 
             query_terms = set(query.lower().split())
             if not query_terms:

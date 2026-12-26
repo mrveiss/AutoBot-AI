@@ -8,6 +8,7 @@ The one place that decides between "degraded" and "failed": every retrieval path
 (keyword results, documents, temporary knowledge, the web, the model) goes through here.
 """
 
+import copy
 from typing import Any, Awaitable, Iterable
 
 from autobot_shared.embedding_model import SearchFailedError
@@ -39,7 +40,12 @@ def mark_degraded(items: Iterable[Any]) -> None:
 
 def was_degraded(items: Iterable[Any]) -> bool:
     """Whether any of *items* carries the degraded flag."""
-    return any((item if isinstance(item, dict) else item.metadata).get(DEGRADED_KEY) is True for item in items)
+    return any(_carries_mark(item) for item in items)
+
+
+def _carries_mark(item: Any) -> bool:
+    meta = item if isinstance(item, dict) else getattr(item, "metadata", None)
+    return isinstance(meta, dict) and meta.get(DEGRADED_KEY) is True
 
 
 def with_partial_note(context: str, degraded: bool) -> str:
@@ -55,6 +61,7 @@ def settle(found: list, failed: BaseException | bool | None) -> list:
         return found
     if not found:
         raise failed if isinstance(failed, SearchFailedError) else SearchFailedError("knowledge search failed")
+    found = [copy.copy(item) for item in found]  # an earlier or cached answer must not be flagged in place
     mark_degraded(found)
     return found
 

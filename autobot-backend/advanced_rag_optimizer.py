@@ -19,6 +19,7 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from knowledge.search_components.reranking import (
     shared_rerank_weights,
 )
 from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal
+from knowledge.serving import servable
 from rag_optimizer_context import OptimizedContextMixin
 from utils.semantic_chunker_gpu import get_gpu_semantic_chunker
 
@@ -495,13 +497,18 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
     def _perform_keyword_search(self, query: str, all_facts: List[Dict]) -> List[RankedResult]:
         """Keyword search — BM25 when enabled (#10600), else legacy substring TF."""
+        if self._bm25_hybrid_enabled:
+            return self._keyword_search_bm25(query, all_facts)
+        return self._keyword_search_substring(query, all_facts)
+
+    async def _keyword_leg(self, query: str) -> Tuple[List[Dict], List[RankedResult]]:
+        """The facts that may be served now, and their keyword hits; a failure is a failed leg (#22373)."""
         try:
-            if self._bm25_hybrid_enabled:
-                return self._keyword_search_bm25(query, all_facts)
-            return self._keyword_search_substring(query, all_facts)
+            facts = servable(await self.kb.get_all_facts())  # rejected, expired and not-yet-valid never rank
+            return facts, self._perform_keyword_search(query, facts)
         except Exception as e:
             logger.error("Keyword search failed: %s", e)
-            return []
+            raise SearchFailedError("keyword search failed") from e
 
     def _combine_hybrid_results(
         self, semantic_results: List[RankedResult], keyword_results: List[RankedResult]
@@ -754,15 +761,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
         """
         Perform advanced RAG search with all optimizations (Issue #665: refactored).
 
-        Args:
-            query: Search query string.
-            max_results: Maximum number of results to return.
-            enable_reranking: Whether to apply cross-encoder reranking.
-            diversity_strategy: ``"cosine"`` (default word-overlap dedup) or
-                ``"map_elites"`` (structured coverage grid, Issue #4677).
-            min_score: Relevance floor (#10703) — drop results scoring below this
-                (rerank_score if present, else hybrid_score). Default 0.0 = no
-                floor, so existing callers are unaffected.
+        ``diversity_strategy`` is ``"cosine"`` or ``"map_elites"`` (#4677). ``min_score`` drops results scoring
+        below it (rerank_score if present, else hybrid_score); 0.0 means the configured floor (#10703).
 
         Returns:
             (search_results, performance_metrics)
@@ -805,7 +805,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             # #10703 / #10600: relevance floor — drop sub-threshold results. A min_score
             # left at 0.0 means the configured default (self._default_min_score, 0.0).
             effective_min_score = min_score if min_score > 0.0 else self._default_min_score
-            effective_min_score = 0.0 if metrics.degraded else effective_min_score  # keyword scores only (#22373)
+            if metrics.degraded and not any(r.semantic_score for r in optimized_results):
+                effective_min_score = 0.0  # keyword scores only: not on the scale the floor is set for (#22373)
             optimized_results = self._apply_relevance_floor(optimized_results, effective_min_score)
 
             metrics.final_results_count = len(optimized_results)
@@ -845,13 +846,11 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
 
         # Issue #619: Parallelize semantic search and facts retrieval
         partial = PartialSearch()
-        semantic_results, all_facts = await asyncio.gather(
+        semantic_results, (all_facts, keyword_results) = await asyncio.gather(
             partial.leg(self._perform_semantic_search(query, limit=self.max_results_per_stage)),
-            self.kb.get_all_facts(),
+            partial.leg(self._keyword_leg(query), ([], [])),
         )
-
-        # Keyword search (needs all_facts from above)
-        keyword_results = self._perform_keyword_search(query, all_facts)
+        semantic_down = partial.degraded and not semantic_results
 
         # Combine with hybrid scoring
         hybrid_results = self._combine_hybrid_results(semantic_results, keyword_results)
@@ -881,6 +880,11 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
                         seen_keys.add(key)
 
             logger.debug("After expanded-query merge: %d total candidates", len(hybrid_results))
+
+        if semantic_down:  # keyword hits alone: "a" or "is" must not make every fact a match (#22373)
+            from services.context_sufficiency import shares_keyword  # noqa: PLC0415
+
+            hybrid_results = [r for r in hybrid_results if r.semantic_score or shares_keyword(query, r.content)]
 
         metrics.retrieval_time = time.time() - retrieval_start
         metrics.documents_considered = len(hybrid_results)
@@ -996,18 +1000,24 @@ class AdvancedRAGOptimizer(OptimizedContextMixin):
             return results, metrics, []
 
         refiner = AdaptiveRAGRefiner()
+        partial, earlier = PartialSearch(), []  # #22373: a failed later round keeps what the earlier ones found
 
         async def _search_fn(q: str) -> List[RankedResult]:
-            res, _ = await self.advanced_search(q, max_results, enable_reranking)
+            res, _ = await partial.leg(self.advanced_search(q, max_results, enable_reranking), (earlier, None))
+            earlier[:] = res or earlier
             return res
 
         results, history = await refiner.adaptive_refine(query, _search_fn)
 
         # Re-run with metrics for the final query
         final_query = history[-1]["query"] if history else query
-        final_results, metrics = await self.advanced_search(final_query, max_results, enable_reranking)
+        final_results, metrics = await partial.leg(
+            self.advanced_search(final_query, max_results, enable_reranking), (results, RAGMetrics())
+        )
+        if partial.degraded:
+            final_results, metrics = final_results or results, dataclasses.replace(metrics, degraded=True)
 
-        return final_results, metrics, history
+        return partial.settle(final_results), metrics, history
 
 
 # Global instance for system integration (thread-safe)

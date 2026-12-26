@@ -156,7 +156,8 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
 
         # #18820: the serving predicate's final check -- RAG caches and fallbacks bypass the store.
         degraded = was_degraded(results)  # #22373: keyword-only scores are not held to the semantic threshold
-        filtered_results = self._filter_by_score(servable(results), 0.0 if degraded else score_threshold)
+        keyword_only = degraded and not any(getattr(r, "semantic_score", 0) for r in results)
+        filtered_results = self._filter_by_score(servable(results), 0.0 if keyword_only else score_threshold)
         context_string = with_partial_note(self.format_knowledge_context(filtered_results), degraded)
         citations = settle(self.format_citations(filtered_results), degraded)
 
@@ -618,7 +619,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         # label each chunk as [Source N] continuing from KB source numbering so
         # citation indices are contiguous and the frontend can resolve them.
         doc_results = await self._retrieve_raw_doc_results(query, principal=principal)
-        partial.settle(doc_results)  # #22373: nothing from either leg is a failed search
+        doc_results = partial.settle(doc_results)  # #22373: nothing from either leg is a failed search
         if doc_results:
             doc_block = self._label_doc_sources(doc_results, citations)
             context_string = doc_block + "\n\n" + context_string if context_string else doc_block
@@ -689,7 +690,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         rag_context, rag_citations = await partial.leg(
             self.retrieve_relevant_knowledge(query, top_k, score_threshold, categories, principal=principal), ("", [])
         )
-        partial.settle(doc_results_list)
+        doc_results_list = partial.settle(doc_results_list)
 
         combined_parts = []
         if doc_context:

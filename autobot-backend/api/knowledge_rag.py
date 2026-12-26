@@ -128,6 +128,7 @@ def _build_search_metrics(metrics) -> dict:
         "documents_considered": metrics.documents_considered,
         "final_results_count": metrics.final_results_count,
         "hybrid_search_enabled": metrics.hybrid_search_enabled,
+        "degraded": getattr(metrics, "degraded", False) is True,  # #22373: part of the search failed
         # Issue #9018: retrieval strategy + CAG observability (defaults for non-CAG).
         "strategy": getattr(metrics, "strategy", "rag"),
         "documents_loaded": getattr(metrics, "documents_loaded", 0),
