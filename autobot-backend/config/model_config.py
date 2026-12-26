@@ -151,12 +151,18 @@ class ModelConfigMixin:
         # Fall back to default endpoint
         return self._resolve_default_ollama_endpoint()
 
-    def _default_ollama_url(self) -> str:
-        """``config.ollama_url``; when that is only the shipped default, the ``config.yaml`` infrastructure host."""
+    def _default_ollama_url(self, last_resort: Any = None) -> str:
+        """``config.ollama_url``; when that is only the shipped default, the ``config.yaml`` infrastructure host,
+        and when that says nothing either, *last_resort* (the legacy endpoint in the defaults' shape).
+        """
         if configured_ollama_url(config, config.ollama_url, "ollama_url"):
             return config.ollama_url
         host, port = self.get_host("ollama"), self.get_port("ollama")
-        return configured_ollama_url(config, host, "infrastructure.hosts.ollama", port) or config.ollama_url
+        return (
+            configured_ollama_url(config, host, "infrastructure.hosts.ollama", port)
+            or configured_ollama_url(config, last_resort, "backend.llm.local.providers.ollama.endpoint")
+            or config.ollama_url
+        )
 
     def _resolve_default_ollama_endpoint(self) -> str:
         """Get the default (CPU) Ollama endpoint URL."""
@@ -168,7 +174,8 @@ class ModelConfigMixin:
 
         A typed ``backend.llm.ollama.endpoint``, then a typed legacy ``local.providers`` one, then
         ``_default_ollama_url``. The defaults write the legacy key as a ``/api/generate`` URL and ``config.yaml``
-        may hold a dump of them, so that shape does not count as typed there.
+        may hold a dump of them, so that shape does not count as typed there: it is only the last resort, which
+        keeps an installation whose one remote address is there.
 
         Args:
             backend_llm: Backend LLM configuration dictionary.
@@ -178,8 +185,9 @@ class ModelConfigMixin:
         """
         flat = (backend_llm.get("ollama") or {}).get("endpoint")
         legacy = backend_llm.get("local", {}).get("providers", {}).get("ollama", {}).get("endpoint")
+        dumped = None
         if str(legacy).rstrip("/").endswith(PATH_OLLAMA_GENERATE):
-            legacy = None
+            dumped, legacy = legacy, None
         for name, value in (
             ("backend.llm.ollama.endpoint", flat),
             ("backend.llm.local.providers.ollama.endpoint", legacy),
@@ -187,7 +195,7 @@ class ModelConfigMixin:
             url = configured_ollama_url(config, value, name)
             if url:
                 return url
-        return self._default_ollama_url()
+        return self._default_ollama_url(dumped)
 
     def get_llm_config(self) -> Dict[str, Any]:
         """Get LLM configuration with correct model reading"""

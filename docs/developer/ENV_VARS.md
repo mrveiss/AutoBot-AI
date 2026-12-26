@@ -51,7 +51,8 @@ AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_EN
 - In the backend's chat and config manager, a `backend.llm.ollama.endpoint` in `config.yaml` that is not one of the
   unset forms still beats every environment variable above. Next comes a legacy
   `backend.llm.local.providers.ollama.endpoint` that does not end in `/api/generate` (the defaults write that form),
-  then the variables. When none names an address, the config manager uses `infrastructure.hosts.ollama`.
+  then the variables. When none names an address, the config manager uses `infrastructure.hosts.ollama`, and failing
+  that the legacy endpoint that does end in `/api/generate`, without that suffix.
   A `backend.llm.ollama.gpu_endpoint` applies to its `gpu_models`.
 
 The URL is what AutoBot dials. A few readers use the host and `AUTOBOT_OLLAMA_PORT` instead (the node): an endpoint
