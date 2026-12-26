@@ -173,7 +173,7 @@ class TestRAGQueryBenchmarks:
             name="rag_context_assembly",
             func=assemble_context,
             iterations=100,
-            metadata={"max_tokens": 2048, "num_docs": 10},
+            metadata={"max_tokens": LLMDefaults.LONG_MAX_TOKENS, "num_docs": 10},
         )
 
         logger.info(

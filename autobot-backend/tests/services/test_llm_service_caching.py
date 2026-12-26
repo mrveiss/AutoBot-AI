@@ -50,6 +50,9 @@ class _FakeProvider:
         self.calls = 0
         self.last_request: LLMRequest | None = None
 
+    def answers_with(self, request: LLMRequest) -> tuple:
+        return (request.model_name or "fake-default", "")
+
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
         self.calls += 1
         self.last_request = request

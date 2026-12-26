@@ -137,7 +137,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Orchestrator Agent",
         "description": "Central coordinator that routes requests to appropriate agents. Invoked automatically by AsyncChatWorkflow on every user message. Uses pattern matching and LLM-based routing (AgentRouter) to select agents.",
         "default_model": ROUTING_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 1,
         "tasks": ["workflow_planning", "task_classification", "agent_coordination"],
@@ -154,7 +154,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Chat Agent",
         "description": "Handles conversational interactions, greetings, and simple Q&A. Invoked by AgentRouter when greeting patterns detected (hello, hi, thank you) or for short queries under 10 words.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 1,
         "tasks": ["conversation", "user_assistance", "general_queries"],
@@ -166,7 +166,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Classification Agent",
         "description": "Classifies incoming requests by type and complexity. Invoked by Orchestrator to determine routing strategy. Uses GemmaClassificationAgent for advanced intent detection.",
         "default_model": CLASSIFICATION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 1,
         "tasks": ["request_classification", "complexity_assessment", "routing"],
@@ -179,7 +179,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Knowledge Base Librarian",
         "description": "Manages knowledge base operations including document ingestion, search, and retrieval. Invoked by AsyncChatWorkflow when knowledge patterns detected ('according to', 'based on documents'). Uses LlamaIndex for indexing.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["knowledge_search", "document_analysis", "information_retrieval"],
@@ -196,7 +196,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "RAG Agent",
         "description": "Performs Retrieval-Augmented Generation by combining vector search with LLM synthesis. Invoked as secondary agent when knowledge retrieval needs synthesis. Uses ChromaDB for vector operations.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["rag_queries", "context_retrieval", "knowledge_synthesis"],
@@ -213,7 +213,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Research Agent",
         "description": "Conducts web research using browser automation. Invoked by AgentRouter when research patterns detected ('search web', 'research', 'find online'). Orchestrates browser_mcp for web scraping.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["web_research", "fact_checking", "data_gathering"],
@@ -231,7 +231,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Knowledge Extraction Agent",
         "description": "Extracts structured entities and relationships from unstructured text. Invoked by kb_librarian during document ingestion. Feeds data to graph_entity_extractor for knowledge graphs.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["entity_extraction", "relation_extraction", "knowledge_structuring"],
@@ -248,7 +248,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Knowledge Retrieval Agent",
         "description": "Fast semantic search using vector embeddings. Invoked by AgentRouter for knowledge queries. Primary agent for KNOWLEDGE_PATTERNS, often paired with RAG for synthesis.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["semantic_search", "similarity_matching", "context_retrieval"],
@@ -265,7 +265,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Code Analysis Agent",
         "description": "Performs static code analysis, code review, and bug detection. Invoked via Codebase Analytics API or when code-related queries detected. Uses AST parsing and pattern matching.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 2,
         "tasks": ["code_review", "static_analysis", "bug_detection"],
@@ -284,7 +284,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "System Commands Agent",
         "description": "Executes system commands with full terminal streaming and security validation. Invoked by AgentRouter via SYSTEM_COMMAND_PATTERNS ('run', 'execute', 'command', 'shell', 'terminal'). Supports sudo handling and persistent sessions (ssh, tmux, screen).",
         "default_model": SYSTEM_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["command_execution", "system_operations", "tool_usage"],
@@ -296,7 +296,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Enhanced System Commands Agent",
         "description": "Advanced system command generation with security-focused validation. Extends StandardizedAgent with whitelisted commands and dangerous pattern detection. Used when higher security assurance needed.",
         "default_model": SYSTEM_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["safe_command_execution", "privilege_management", "audit_logging"],
@@ -313,7 +313,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Security Scanner Agent",
         "description": "Performs defensive security scans including port scanning, service detection, SSL analysis, and DNS enumeration. Supports vulnerability assessments with restricted target validation (localhost only by default).",
         "default_model": SYSTEM_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["security_analysis", "vulnerability_scanning", "threat_assessment"],
@@ -331,7 +331,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Network Discovery Agent",
         "description": "Discovers network assets and creates topology maps. Supports network scanning, host discovery, ARP scanning, traceroute, and asset inventory. Uses configurable default scan networks.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["network_scanning", "service_discovery", "topology_mapping"],
@@ -348,7 +348,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Interactive Terminal Agent",
         "description": "Manages full PTY terminal sessions with sudo handling and user takeover capability. Provides interactive I/O for persistent shell sessions (ssh, tmux, docker exec). Used by SystemCommandAgent for complex operations.",
         "default_model": SYSTEM_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["terminal_sessions", "interactive_commands", "shell_management"],
@@ -360,7 +360,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Web Researcher",
         "description": "Consolidated web research with Playwright browser automation, anti-detection, CAPTCHA handling, circuit breakers, rate limiting, caching, and KB integration. Replaces advanced_web_research, research_agent, web_research_assistant, web_research_integration (Issue #1443).",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": [
@@ -386,7 +386,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Development Speedup Agent",
         "description": "Accelerates development by finding code duplicates, patterns, and optimization opportunities. Uses NPU worker for semantic code search and Redis for indexing. Integrates with Codebase Analytics.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["code_generation", "boilerplate_creation", "workflow_automation"],
@@ -404,7 +404,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "JSON Formatter Agent",
         "description": "Parses, validates, and formats JSON responses from other LLMs. Provides robust JSON handling with fallback mechanisms, data type validation, and confidence scoring. Used for structured LLM output processing.",
         "default_model": LIGHT_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["json_formatting", "schema_validation", "data_transformation"],
@@ -416,7 +416,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Graph Entity Extractor",
         "description": "Automatically extracts entities and relationships from conversations to populate AutoBot Memory Graph. Composes KnowledgeExtractionAgent for fact extraction and AutoBotMemoryGraph for storage. Uses co-occurrence and context for relationship inference.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": ["entity_extraction", "relationship_mapping", "graph_construction"],
@@ -434,7 +434,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "NPU Code Search Agent",
         "description": "High-performance semantic code search using NPU acceleration (OpenVINO) with Redis indexing. Extends StandardizedAgent with hardware-optimized embeddings. Handles large codebase analysis efficiently on NPU Worker VM.",
         "default_model": LIGHT_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": [
@@ -461,7 +461,7 @@ DEFAULT_AGENT_CONFIGS = {
             "when local KB results are insufficient or the query requires current data."
         ),
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["web_research", "content_extraction", "knowledge_storage"],
@@ -479,7 +479,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "System Knowledge Manager",
         "description": "Manages immutable system knowledge templates and runtime copies. Handles intelligent change detection, backup creation, and knowledge base integration. Uses the kb_librarian package for document processing.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": [
@@ -503,7 +503,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Machine-Aware Knowledge Manager",
         "description": "Extends SystemKnowledgeManager with machine-specific adaptation. Detects OS type, distro, available tools, and hardware capabilities. Provides hardware-aware processing with MachineProfile for adaptive behavior.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": [
@@ -524,7 +524,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Man Page Knowledge Integrator",
         "description": "Scrapes, parses, and integrates Linux man pages into machine-aware knowledge system. Extracts structured data (synopsis, options, examples, see_also) from man page content with machine_id tracking.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["man_page_parsing", "command_documentation", "unix_knowledge"],
@@ -541,7 +541,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "LLM Failsafe Agent",
         "description": "Multi-tier failsafe system ensuring LLM communication even when primary systems fail. Implements PRIMARY → SECONDARY → BASIC → EMERGENCY fallback tiers. Provides graceful degradation with rule-based and static responses.",
         "default_model": ROUTING_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["failover_handling", "graceful_degradation", "error_recovery"],
@@ -553,7 +553,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Gemma Classification Agent",
         "description": "Ultra-fast classification using Google's Gemma models. Extends StandardizedAgent with Redis caching and WorkflowClassifier for keyword-based pre-filtering. Used by Orchestrator for advanced intent detection and multi-label tagging.",
         "default_model": CLASSIFICATION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["advanced_classification", "multi_label_tagging", "intent_detection"],
@@ -565,7 +565,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Standardized Agent",
         "description": "Base agent class eliminating process_request duplication across 24+ agents. Provides automatic action routing, standardized error handling, performance monitoring, and consistent response formatting. Parent class for specialized agents.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["standard_processing", "template_execution", "protocol_compliance"],
@@ -577,7 +577,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Web Research Integration Agent",
         "description": "Unified interface for web research integrating multiple research agents. Provides async handling, circuit breakers (CLOSED→OPEN→HALF_OPEN), rate limiting, and user preference management for research method selection.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 4,
         "tasks": ["research_integration", "knowledge_enrichment", "source_linking"],
@@ -597,7 +597,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Overseer Agent",
         "description": "Decomposes user queries into sequential executable tasks. Analyzes user intent, creates task plans with proper dependencies, and orchestrates step-by-step execution via StepExecutorAgent workers. Supports complex multi-step queries.",
         "default_model": QUALITY_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": [
@@ -619,7 +619,7 @@ DEFAULT_AGENT_CONFIGS = {
         "name": "Step Executor Agent",
         "description": "Executes individual tasks/steps from OverseerAgent plans. Handles command validation, PTY terminal execution with streaming output, and generates two-part explanations (command explanation + output explanation). Supports security validation against dangerous patterns.",
         "default_model": INSTRUCTION_TIER_MODEL,
-        "provider": "ollama",
+        "provider": config.llm.provider,
         "enabled": True,
         "priority": 3,
         "tasks": [
@@ -642,7 +642,7 @@ DEFAULT_AGENT_CONFIGS = {
 
 
 async def _resolve_agent_effective_config(agent_id: str, config: dict, config_manager) -> tuple:
-    """Helper for list_agents and get_all_agents. Ref: #1088.
+    """Helper for list_agents, get_all_agents and check_agent_health. Ref: #1088.
 
     Resolves model, provider, enabled, and config_source for an agent
     by checking SLM first and falling back to the local config manager.
@@ -1220,14 +1220,11 @@ async def disable_agent(
     )
 
 
-async def _check_provider_availability(agent_id: str) -> tuple:
+async def _check_provider_availability(agent_id: str, provider_config: str) -> tuple:
     """Helper for check_agent_health. Ref: #1088.
 
-    Checks whether the provider configured for the given agent is reachable
-    via ProviderHealthManager.
-
-    Returns:
-        Tuple of (provider_available: bool, response_time: float)
+    Returns (provider_available, response_time) from ProviderHealthManager; available is None
+    when no checker exists for the agent's provider (#23747).
     """
     provider_available = False
     start_time = datetime.now(tz=timezone.utc)
@@ -1235,7 +1232,8 @@ async def _check_provider_availability(agent_id: str) -> tuple:
     try:
         from services.provider_health import ProviderHealthManager
 
-        provider_config = DEFAULT_AGENT_CONFIGS[agent_id].get("provider", config.llm.provider)
+        if not ProviderHealthManager.has_checker(provider_config):
+            return None, 0.0
         health_result = await ProviderHealthManager.check_provider_health(
             provider=provider_config,
             timeout=3.0,
@@ -1269,17 +1267,16 @@ async def check_agent_health(agent_id: str, admin_check: bool = Depends(check_ad
 
     from config import config_manager
 
-    enabled = config_manager.get_nested(f"agents.{agent_id}.enabled", True)
-    model = config_manager.get_nested(f"agents.{agent_id}.model", DEFAULT_AGENT_CONFIGS[agent_id]["default_model"])
+    agent_cfg = DEFAULT_AGENT_CONFIGS[agent_id]
+    model, provider, enabled, _source = await _resolve_agent_effective_config(agent_id, agent_cfg, config_manager)
+    provider_available, response_time = await _check_provider_availability(agent_id, provider)
 
-    provider_available, response_time = await _check_provider_availability(agent_id)
-
-    is_healthy = enabled and bool(model) and provider_available
+    checked = "unknown" if provider_available is None else "healthy" if provider_available else "unhealthy"
 
     health_status = {
         "agent_id": agent_id,
         "agent_name": DEFAULT_AGENT_CONFIGS[agent_id]["name"],
-        "status": "healthy" if is_healthy else "unhealthy",
+        "status": checked if enabled and model else "unhealthy",
         "enabled": enabled,
         "model": model,
         "checks": {

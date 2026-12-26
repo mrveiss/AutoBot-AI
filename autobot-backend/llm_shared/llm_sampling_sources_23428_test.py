@@ -94,7 +94,8 @@ def _cache_keys(**request_fields) -> dict:
     service._response_cache = cache
     service._is_cacheable = lambda *args: True
     request = LLMRequest(messages=_MSGS, model_name="m", temperature=0.2, max_tokens=100, **request_fields)
-    resolve = AsyncMock(return_value=(MagicMock(provider_name="p"), None))
+    provider = MagicMock(provider_name="p", answers_with=lambda _request: ("m", ""))
+    resolve = AsyncMock(return_value=(provider, None))
     asyncio.run(service._check_response_cache(request, resolve, True, 0.0))
     assert len(seen) == 1, "the mixin builds exactly one cache key per lookup"
     return seen[0]
