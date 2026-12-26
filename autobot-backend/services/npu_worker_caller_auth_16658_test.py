@@ -84,7 +84,7 @@ def _headers(path: str = "/pair", body: bytes = _PAIR_BODY, instance: str = _cal
 
 def test_the_worker_signs_exactly_like_the_shared_helper():
     fields = ("npu-worker", "POST", "process", "/pair", "a=1&b=2", 1_700_000_000, "nonce", b"\x00body", _KEY)
-    assert _caller_auth.request_signature(*fields) == service_signing.request_signature(*fields)
+    assert _caller_auth.expected_request_signature(*fields) == service_signing.request_signature(*fields)
 
 
 def test_the_worker_and_the_backend_accept_the_same_clock_difference():

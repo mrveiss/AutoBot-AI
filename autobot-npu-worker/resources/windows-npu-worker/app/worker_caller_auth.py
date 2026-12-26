@@ -15,7 +15,7 @@ The key is read on each such request, not at startup: installing the key file is
 enough, the worker need not be restarted.
 
 This module ships inside the standalone Windows package and cannot import
-``autobot_shared``. :func:`request_signature` restates
+``autobot_shared``. :func:`expected_request_signature` restates
 ``autobot_shared.service_signing.request_signature``;
 ``autobot-backend/services/npu_worker_caller_auth_16658_test.py`` holds the two equal.
 
@@ -79,7 +79,7 @@ _REPLAYED = "This signed request was already used."
 _used_nonces: Dict[str, float] = {}
 
 
-def request_signature(
+def expected_request_signature(
     service_id: str,
     method: str,
     receiver: str,
@@ -126,7 +126,7 @@ async def require_main_host(request: Request) -> None:
         raise _refuse(401, _NOT_SIGNED, request)
 
     timestamp = int(raw_timestamp)
-    expected = request_signature(
+    expected = expected_request_signature(
         service_id,
         request.method,
         INSTANCE,
