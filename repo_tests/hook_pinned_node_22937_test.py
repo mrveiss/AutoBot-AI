@@ -106,7 +106,9 @@ def test_a_missing_tool_is_installed_once_outside_the_checkout(env: dict[str, st
 def test_a_failing_install_publishes_nothing(env: dict[str, str]) -> None:
     done = _resolve(env, FAKE_NPM_FAIL="1")
     assert done.returncode != 0 and done.stdout == ""
-    assert not list((Path(env["XDG_CACHE_HOME"]) / "autobot/hook-node").iterdir())
+    left = [p.name for p in (Path(env["XDG_CACHE_HOME"]) / "autobot/hook-node").iterdir()]
+    # The lock file stays: removing it while another resolver waits on it would let two build at once.
+    assert [name for name in left if not name.endswith(".lock")] == []
 
 
 def test_a_cache_entry_without_the_tool_is_replaced(env: dict[str, str]) -> None:
