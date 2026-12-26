@@ -18,6 +18,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ssot_constants import QueryDefaults
+
 from ..models.enums import ActivityEventType, WorkItemStatus, WorkItemType
 from ..models.work_item import LLCWorkItem
 from .actor import audit, resolve_actor
@@ -126,7 +128,7 @@ class BacklogService(LLCServiceBase):
         status: Optional[WorkItemStatus] = None,
         type: Optional[WorkItemType] = None,
         sprint_id: Optional[str] = None,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> Tuple[Sequence[LLCWorkItem], int]:
         """Return (items, total_count) matching filters, ordered by priority then created_at."""

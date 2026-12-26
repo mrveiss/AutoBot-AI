@@ -143,7 +143,10 @@ async def test_get_budget_single_select() -> None:
 
 
 def test_lifecycle_guard_blocks_active_and_closed_in_source() -> None:
-    """GH#8478: sprints.py PATCH handler must reference _LIFECYCLE_STATUSES and .with_for_update."""
+    """GH#8478: sprints.py locks the row, and its PATCH body refuses any status.
+
+    ``test_patch_bodies_17694.py`` drives the refusal through the route.
+    """
     import ast
     import os
 
@@ -152,10 +155,8 @@ def test_lifecycle_guard_blocks_active_and_closed_in_source() -> None:
         ast.parse(f.read())
 
     source = open(src_path, encoding="utf-8").read()
-    assert "_LIFECYCLE_STATUSES" in source, "lifecycle guard constant missing"
+    assert "_status_is_not_patched" in source, "the sprint PATCH body no longer refuses a status"
     assert "with_for_update" in source, "SELECT FOR UPDATE missing from sprints.py"
-    assert "SprintStatus.ACTIVE" in source, "ACTIVE not in lifecycle set"
-    assert "SprintStatus.SPRINT_CLOSED" in source, "SPRINT_CLOSED not in lifecycle set"
 
 
 # ---------------------------------------------------------------------------

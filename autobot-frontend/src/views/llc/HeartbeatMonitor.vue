@@ -507,20 +507,20 @@ onUnmounted(() => {
    dark/ember instead of being hardcoded light hexes (success/info are themed;
    error resolves via the ember alias). #11976: dead hex fallbacks dropped —
    every token is defined in design-tokens.css, so the fallbacks never applied. */
-.status-succeeded { color: var(--color-success); }
-.status-succeeded.status-dot { background: var(--color-success); }
+/* One rule per LLCRunStatus value. `succeeded` and `timed_out` are on rows written
+   before the vocabulary was settled (#14772); nothing writes them any more. */
+.status-completed, .status-succeeded { color: var(--color-success); }
+.status-completed.status-dot, .status-succeeded.status-dot { background: var(--color-success); }
 .status-running { color: var(--color-info); }
 .status-running.status-dot { background: var(--color-info); }
 .status-queued { color: var(--color-warning); }
 .status-queued.status-dot { background: var(--color-warning); }
-.status-failed { color: var(--color-error); }
-.status-failed.status-dot { background: var(--color-error); }
-.status-timed_out { color: var(--color-error); }
-.status-timed_out.status-dot { background: var(--color-error); }
-.status-skipped { color: var(--color-warning); }
-.status-skipped.status-dot { background: var(--color-warning); }
-.status-unknown { color: var(--text-secondary); }
-.status-unknown.status-dot { background: var(--border-default); }
+.status-failed, .status-timeout, .status-timed_out, .status-stalled, .status-interrupted { color: var(--color-error); }
+.status-dot:is(.status-failed, .status-timeout, .status-timed_out, .status-stalled, .status-interrupted) { background: var(--color-error); }
+.status-skipped, .status-rate_limited, .status-quota_exhausted { color: var(--color-warning); }
+.status-dot:is(.status-skipped, .status-rate_limited, .status-quota_exhausted) { background: var(--color-warning); }
+.status-unknown, .status-cancelled { color: var(--text-secondary); }
+.status-unknown.status-dot, .status-cancelled.status-dot { background: var(--border-default); }
 
 .btn-trigger {
   padding: 0.3rem 0.75rem;

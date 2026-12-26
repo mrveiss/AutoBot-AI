@@ -17,6 +17,7 @@ from api.user_management.dependencies import get_current_user, get_tenant_contex
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.api._common import acting_user_id
 from llc.api.budget_limit_update import apply_limit_update
 from llc.config import DEFAULT_BUDGET_LIMIT
@@ -444,7 +445,7 @@ async def update_limit(
 @cost_events_router.get("", response_model=List[Dict[str, Any]])
 async def list_cost_events(
     company_id: str = Query(..., description="Filter by company UUID"),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=500),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),

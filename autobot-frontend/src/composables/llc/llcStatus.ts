@@ -45,14 +45,17 @@ export function companyStatusColor(status: string): string {
   return 'bg-gray-400'
 }
 
-/** Raw heartbeat-run status → agent display status. */
+/** Run states that ended badly. `timed_out` is on rows written before #14772, as `succeeded` is below. */
+const ERROR_RUN_STATUSES = new Set(['failed', 'timeout', 'timed_out', 'stalled', 'interrupted'])
+
+/** Raw heartbeat-run status → agent display status; the org chart's backend mapping is the same. */
 export function runStatusToAgentStatus(s: string | null): AgentDisplayStatus {
   if (s === 'running') return 'active'
-  if (s === 'failed' || s === 'timeout' || s === 'interrupted') return 'error'
+  if (s !== null && ERROR_RUN_STATUSES.has(s)) return 'error'
   return 'idle'
 }
 
 /** Raw heartbeat-run status → run display status ('completed' → 'done'). */
 export function runStatusToRunDisplayStatus(s: string): RunDisplayStatus {
-  return s === 'completed' ? 'done' : s === 'running' ? 'running' : 'failed'
+  return s === 'completed' || s === 'succeeded' ? 'done' : s === 'running' ? 'running' : 'failed'
 }

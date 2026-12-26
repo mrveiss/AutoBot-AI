@@ -423,7 +423,7 @@ async def list_work_items(
     co_worker_agent_id: Optional[str] = Query(None),
     co_worker_user_id: Optional[str] = Query(None),
     label_ids: Optional[List[str]] = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -944,7 +944,7 @@ async def get_handoff_brief(
 @router.get("/{work_item_id}/products")
 async def list_work_products(
     work_item_id: str,
-    limit: int = Query(100, ge=1, le=200),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from llc.models.activity import ActorType, LLCActivityLog
-from llc.models.enums import ActivityEventType
+from llc.models.enums import ActivityEventType, LLCRunStatus
 from llc.scheduler.liveness_monitor import LivenessMonitor, run_id_label
 from llc.services.activity_log import LLCActivityLogService
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -100,7 +100,7 @@ async def test_no_stuck_runs_is_noop() -> None:
 
 @pytest.mark.asyncio
 async def test_stuck_run_marked_timed_out() -> None:
-    """A stuck run gets status=timed_out and finished_at set."""
+    """A stuck run gets status=timeout and finished_at set."""
     run = _make_run(status="running", minutes_ago=35)
     monitor = LivenessMonitor(poll_interval=9999)
 
@@ -121,7 +121,7 @@ async def test_stuck_run_marked_timed_out() -> None:
         with patch("llc.scheduler.liveness_monitor.get_async_session_factory", return_value=factory):
             await monitor._check_once()
 
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
     assert run.finished_at is not None
 
 
@@ -181,7 +181,7 @@ async def test_adapter_cancel_exception_is_swallowed() -> None:
             await monitor._check_once()
 
     # Status was still updated despite adapter failure
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
 
 
 def test_run_id_label() -> None:
@@ -310,7 +310,7 @@ async def test_recovery_releases_every_checkout_the_run_made_and_their_fences() 
     ):
         await LivenessMonitor(poll_interval=9999)._check_once()
 
-    assert run.status == "timed_out"
+    assert run.status == LLCRunStatus.TIMEOUT.value
     for item in mine:
         assert item.checkout_run_id is None and item.checkout_locked_at is None
     assert [i.status for i in mine] == ["blocked", "blocked", "in_review"], "only an item still in progress is parked"

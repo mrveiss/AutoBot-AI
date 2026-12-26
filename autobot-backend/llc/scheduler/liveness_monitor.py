@@ -7,7 +7,7 @@
 Runs every 60 seconds. Finds heartbeat runs where status='running' and
 started_at is older than the per-agent timeout (default 30 minutes).
 For each stuck run:
-  1. Marks the run status = timed_out
+  1. Marks the run status = timeout
   2. Calls adapter.cancel() (best-effort)
   3. Releases every checkout the run made (keyed on checkout_run_id; its Redis fence is dropped
      once the transaction commits), one activity entry per item. An item still in progress is set to
@@ -35,7 +35,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from user_management.database import get_async_session_factory
 
 from ..models.activity import ActorType
-from ..models.enums import ActivityEventType, WorkItemStatus, WorkItemType
+from ..models.enums import ActivityEventType, LLCRunStatus, WorkItemStatus, WorkItemType
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..models.sprint import LLCProject
 from ..models.work_item import LLCWorkItem
@@ -147,8 +147,8 @@ class LivenessMonitor(PollLoopScheduler):
             run.started_at,
         )
 
-        # Step 1: Mark run as timed_out
-        run.status = "timed_out"
+        # Step 1: Mark the run as timed out, with the value every other writer uses (#14772)
+        run.status = LLCRunStatus.TIMEOUT.value
         run.finished_at = datetime.now(tz=timezone.utc)
         session.add(run)
 
@@ -192,7 +192,7 @@ class LivenessMonitor(PollLoopScheduler):
         title = f"Recovery: agent {agent_id} timed out on {identifier}"
         description = (
             f"Automatic recovery item. Run {run.id} for agent {agent_id} "
-            f"exceeded the liveness timeout and was marked timed_out. "
+            f"exceeded the liveness timeout and was marked {LLCRunStatus.TIMEOUT.value}. "
             f"{_released_sentence(released_items or ([work_item] if work_item else []))}"
             f"Investigate and unblock manually."
         )
@@ -258,7 +258,7 @@ class LivenessMonitor(PollLoopScheduler):
             event_type=ActivityEventType.HEARTBEAT_FAILED,
             entity_type="heartbeat_run",
             entity_id=str(run.id),
-            after={"status": "timed_out"},
+            after={"status": LLCRunStatus.TIMEOUT.value},
             metadata={"agent_id": str(agent_id), "reason": LIVENESS_REASON},
         )
 
