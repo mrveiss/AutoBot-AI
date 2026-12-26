@@ -25,17 +25,13 @@ from autobot_shared.logging_manager import get_logger
         provider_name="openai",         # optional
         model_name="gpt-4o-mini",       # optional
     )
-    print(response.content)  # noqa: print
-
-    async for chunk in svc.stream(
-        messages=[{"role": "user", "content": "Explain async/await"}],
-        conversation_id="conv-abc123",
-    ):
-        print(chunk, end="", flush=True)  # noqa: print
+    async for chunk in svc.stream(messages=[...], conversation_id="conv-abc123"):
+        ...
 """
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from functools import partial
@@ -973,13 +969,16 @@ class LLMService(LLMResponseCacheMixin):
 # ---------------------------------------------------------------------------
 
 _service_instance: LLMService | None = None
+_service_lock = threading.Lock()
 
 
 def get_llm_service() -> LLMService:
-    """Return the process-level LLMService singleton."""
+    """Return the process-level LLMService singleton; built once when threads race for it (#18998)."""
     global _service_instance
     if _service_instance is None:
-        _service_instance = LLMService()
+        with _service_lock:
+            if _service_instance is None:
+                _service_instance = LLMService()
     return _service_instance
 
 
