@@ -623,6 +623,12 @@ jobs:
         # exemption naming a moved file exempts nothing and hides that it does.
         python3 tools/lint/check_extension_import_boundaries.py --audit-baseline
 
+    - name: Backend layer imports and raw environment reads ratchet (#22290)
+      run: |
+        # Whole tree: the baseline counts are exact, so a new cross-layer import or raw env read
+        # fails, and so does a row whose violation is gone.
+        python3 tools/lint/check_layer_boundaries.py
+
     - name: Audit the .flake8 exclude anchoring (#14419)
       run: |
         # A bare directory name in `exclude` prunes that name at ANY depth, not

@@ -34,6 +34,7 @@ from autobot_shared.ssot_constants import TTL_1_HOUR
 from llm_shared.allowed_providers import allowed_external, is_allowed, only_external, refused_provider
 from llm_shared.fallback_events import emit_fallback_event
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_egress import switch_refusal
 
 logger = get_logger(__name__)
 
@@ -82,8 +83,9 @@ async def resolve_attempt_provider(
 
     Returns ``(provider, failure)``. ``provider`` is ``None`` when nothing is
     usable; ``failure`` is then the reason when it is more specific than "no
-    capacity" -- every candidate credential needs re-auth (#15022), which no
-    retry or fallback hop can fix -- and ``None`` otherwise.
+    capacity" -- every candidate credential needs re-auth (#15022), or the
+    external-API switch refuses the providers (#23874), which no retry or
+    fallback hop can fix -- and ``None`` otherwise.
     """
     try:
         provider = await registry.get_provider_for_request(
@@ -92,7 +94,7 @@ async def resolve_attempt_provider(
     except AllCredentialsNeedReauthError as exc:
         return None, str(exc)
     _require_allowed(provider)
-    return provider, None
+    return provider, None if provider is not None else await switch_refusal(registry)
 
 
 def track_attempt(

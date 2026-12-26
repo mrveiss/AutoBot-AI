@@ -9,10 +9,11 @@ The providers are real; only ``chat_completion`` is replaced, so what each one s
 
 from __future__ import annotations
 
+import socket
 import sys
 from contextlib import asynccontextmanager
 from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import DEFAULT, AsyncMock, MagicMock
 
 import pytest
 
@@ -22,12 +23,13 @@ import services.llm_response_cache_mixin as mixin_mod
 from autobot_shared.content_digest import content_digest
 from autobot_shared.endpoint_identity import endpoint_without_credentials
 from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 from llm_shared.providers.groq import GroqProvider
 from llm_shared.providers.ollama_provider import OllamaProvider
 from llm_shared.providers.openai import OpenAIProvider
 from llm_shared.providers.vllm_base import VLLMBaseProvider
-from llm_shared.run_credentials import llm_principal_scope
+from llm_shared.run_credentials import llm_principal_scope, watch_answering_credential
 from testkit.real_llm_cache import load_real_llm_cache
 from testkit.real_llm_service import load_real_llm_service
 
@@ -42,7 +44,12 @@ _SECRET_URL = "https://alice-token:s3cret-pass@llm.internal/v1?api_key=qwerty-ke
 def _provider(base_url: str, reply: str = "answer", default_model: str = "model-a") -> CustomOpenAIProvider:
     provider = CustomOpenAIProvider(settings={"base_url": base_url, "default_model": default_model, "api_key": "k"})
     response = LLMResponse(content=reply, model=default_model, provider=provider.provider_name)
-    provider.chat_completion = AsyncMock(return_value=response)
+
+    async def look_up_the_sign_in_as_the_send_does(_request):
+        await oauth_mod.resolve_signed_in_token(provider.provider_name)
+        return DEFAULT  # the mock then answers with its return_value
+
+    provider.chat_completion = AsyncMock(return_value=response, side_effect=look_up_the_sign_in_as_the_send_does)
     return provider
 
 
@@ -146,10 +153,12 @@ def test_the_sdk_base_url_variable_is_part_of_the_endpoint(monkeypatch, provider
     assert seen == ["http://one.internal/v1", "http://two.internal/v1"]
 
 
-def test_a_base_url_setting_groq_never_sends_to_is_not_its_endpoint(monkeypatch):
+def test_groqs_base_url_setting_is_its_endpoint(monkeypatch):
     monkeypatch.delenv("GROQ_BASE_URL", raising=False)
 
-    assert GroqProvider(settings={"api_key": "k", "base_url": "http://unused.internal"}).endpoint_identity() == ""
+    provider = GroqProvider(settings={"api_key": "k", "base_url": "http://own.internal"})
+
+    assert provider.endpoint_identity() == "http://own.internal"
 
 
 @pytest.mark.asyncio
@@ -206,3 +215,149 @@ async def test_a_default_model_changed_during_the_call_stores_nothing(service):
     await _ask(service, provider)
 
     assert service._response_cache.size == 0
+
+
+def _system_sign_ins(monkeypatch, orgs: set[str]) -> None:
+    """Sign-in is configured; each organisation in *orgs* connected the provider at system scope."""
+    _sign_in_of(monkeypatch, "nobody")
+    signed_in = {oauth_mod.org_vault_subject(org) for org in orgs}
+
+    async def read(_session, _provider_name, subject):
+        return {"access_token": f"token-of-{subject}"} if subject in signed_in else None
+
+    monkeypatch.setattr(oauth_mod, "_read", read)
+    monkeypatch.setattr(oauth_mod, "_refresh_strategy", lambda *_a: MagicMock(needs_refresh=lambda _d: False))
+
+
+async def _ask_as(service, provider, user_id: str, org_id: str) -> None:
+    with llm_principal_scope(user_id, org_id):
+        await _ask(service, provider)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signed_in,second_org,provider_calls",
+    [({"org-a", "org-b"}, "org-b", 2), ({"org-a"}, "org-b", 2), ({"org-a"}, "org-a", 1), (set(), "org-b", 1)],
+    ids=["two_sign_ins", "sign_in_and_api_key", "one_organisation", "api_key_only"],
+)
+async def test_a_reply_is_shared_only_on_the_same_credential(
+    service, monkeypatch, signed_in, second_org, provider_calls
+):
+    _system_sign_ins(monkeypatch, signed_in)
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u2", second_org)
+
+    assert provider.chat_completion.await_count == provider_calls
+
+
+@pytest.mark.asyncio
+async def test_the_key_names_the_sign_in_and_never_its_token(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    keys = MagicMock(return_value="k")
+    service._response_cache.generate_cache_key = keys
+
+    await _ask_as(service, _provider("http://one.internal/v1"), "u1", "org-a")
+
+    assert keys.call_args.kwargs["options"]["credential"] == oauth_mod.org_vault_subject("org-a")
+    assert "token-of-" not in repr(keys.call_args)
+
+
+@pytest.mark.asyncio
+async def test_without_configured_sign_in_nothing_is_read_and_replies_are_shared(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    monkeypatch.setattr(oauth_mod, "sign_in_configured", lambda _name: False)
+    read = AsyncMock()
+    monkeypatch.setattr(oauth_mod, "_read", read)
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u2", "org-b")
+
+    assert provider.chat_completion.await_count == 1
+    read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sign_in_lookup_shares_nothing(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    monkeypatch.setattr(oauth_mod, "_read", AsyncMock(side_effect=RuntimeError("vault down")))
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u1", "org-a")
+
+    assert provider.chat_completion.await_count == 2
+    assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resolves_to,walked", [("93.184.216.34", False), ("10.1.2.3", True)], ids=["external", "own"])
+async def test_no_sign_in_is_looked_up_for_a_call_the_external_api_switch_refuses(monkeypatch, resolves_to, walked):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    walk = AsyncMock(return_value=None)
+    monkeypatch.setattr(oauth_mod, "first_usable_sign_in", walk)
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_kw: [(socket.AF_INET, 0, 0, "", (resolves_to, 0))])
+
+    with llm_principal_scope("u1", "org-a"):
+        source = await _provider("http://gateway.example.test/v1").credential_source()
+
+    assert (walk.await_count, source) == ((1, "") if walked else (0, None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signed_in,found_by_the_send",
+    [({"org-a"}, None), (set(), "org-a")],
+    ids=["sign_in_lapses", "sign_in_appears"],
+)
+async def test_a_reply_made_on_another_credential_than_the_lookup_found_is_not_stored(
+    service, monkeypatch, signed_in, found_by_the_send
+):
+    """The credential changes only while the request is sent; a check before and after would see none of it."""
+    _system_sign_ins(monkeypatch, signed_in)
+    provider = _provider("http://one.internal/v1")
+    send = provider.chat_completion
+    found = (oauth_mod.org_vault_subject(found_by_the_send), "t") if found_by_the_send else None
+
+    async def on_the_other_credential(request):
+        with monkeypatch.context() as during_the_send:
+            during_the_send.setattr(oauth_mod, "first_usable_sign_in", AsyncMock(return_value=found))
+            return await send(request)
+
+    provider.chat_completion = on_the_other_credential
+    await _ask_as(service, provider, "u1", "org-a")
+
+    send.assert_awaited_once()
+    assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_does_not_say_which_credential_it_used_stores_nothing_where_sign_in_is_possible(
+    service, monkeypatch
+):
+    _system_sign_ins(monkeypatch, set())
+    provider = _provider("http://one.internal/v1")
+    provider.chat_completion.side_effect = None
+
+    await _ask_as(service, provider, "u1", "org-a")
+
+    provider.chat_completion.assert_awaited_once()
+    assert service._response_cache.size == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_class", [CustomOpenAIProvider, AnthropicProvider])
+@pytest.mark.parametrize("org,source", [("org-a", oauth_mod.org_vault_subject("org-a")), ("org-b", "")])
+async def test_the_client_a_send_picks_is_on_the_credential_it_notes(monkeypatch, provider_class, org, source):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    provider = provider_class(settings={"base_url": "http://one.internal/v1", "api_key": "k"})
+    sent = watch_answering_credential()
+
+    with llm_principal_scope("u1", org):
+        client = await provider._request_client()
+
+    assert sent.sources == {provider.provider_name: source}
+    assert ("token-of-" in repr((client.api_key, getattr(client, "auth_token", None)))) == bool(source)

@@ -46,6 +46,7 @@ from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
+from llm_shared.provider_egress import switch_refusal
 from llm_shared.run_credentials import get_llm_principal, llm_principal_scope_for, stream_with_llm_principal
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.tiered_routing.tier_router import get_tiered_router
@@ -185,7 +186,8 @@ async def _select_provider_or_503(registry, llm_request: LLMRequest):
     except AllCredentialsNeedReauthError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if provider is None:
-        raise HTTPException(status_code=503, detail="No LLM providers available")
+        reason = await switch_refusal(registry)  # the switch is the operator's choice, not a capacity problem
+        raise HTTPException(status_code=503, detail=reason or "No LLM providers available")
     return provider
 
 
