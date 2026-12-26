@@ -12,29 +12,36 @@ import { BaseAlert, BaseSwitch, createLogger, useToast } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { getGrafanaUrl, getPrometheusUrl } from '@/config/ssot-config'
-import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
+import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 const logger = createLogger('MonitoringSettings')
 const { t } = useI18n()
 const { showToast } = useToast()
 
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 
-const settings = ref({
+const DEFAULTS = {
   monitoring_location: 'local',
   prometheus_url: getPrometheusUrl(),
   grafana_url: getGrafanaUrl(),
   scrape_interval: '15',
   retention_days: '30',
   alerting_enabled: true,
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
 
   try {
@@ -42,11 +49,10 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in settings.value) {
-        (settings.value as Record<string, string | number | boolean>)[s.key] = s.value
-      }
-    })
+    settings.value = { ...DEFAULTS }
+    fillFromSettings(settings.value, data)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToLoadSettings')
   } finally {
@@ -57,6 +63,7 @@ async function fetchSettings(): Promise<void> {
 async function saveSetting(key: string, value: string): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -69,7 +76,8 @@ async function saveSetting(key: string, value: string): Promise<void> {
     success.value = t('settings.monitoringSettings.settingSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToSaveSetting')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToSaveSetting')
   } finally {
     saving.value = false
   }
@@ -132,6 +140,7 @@ onMounted(fetchSettings)
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Settings Card -->
@@ -150,6 +159,7 @@ onMounted(fetchSettings)
             </div>
             <select
               v-model="settings.monitoring_location"
+              :disabled="saving || !loaded"
               @change="saveSetting('monitoring_location', settings.monitoring_location)"
               class="w-64 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
@@ -181,7 +191,7 @@ onMounted(fetchSettings)
               </button>
               <button
                 @click="saveSetting('prometheus_url', settings.prometheus_url)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.monitoringSettings.save') }}
@@ -212,7 +222,7 @@ onMounted(fetchSettings)
               </button>
               <button
                 @click="saveSetting('grafana_url', settings.grafana_url)"
-                :disabled="saving"
+                :disabled="saving || !loaded"
                 class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50"
               >
                 {{ $t('settings.monitoringSettings.save') }}

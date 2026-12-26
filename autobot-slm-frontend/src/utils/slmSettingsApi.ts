@@ -37,8 +37,10 @@
 import { slmApiClient, type RequestOptions } from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
 
-/** `GET /api/settings` item and `GET /api/settings/{key}` body. */
+/** `GET /api/settings/{key}` body. */
 export type Setting = components['schemas']['SettingResponse']
+/** `GET /api/settings` item: a setting with its version (#22424). */
+export type ListedSetting = components['schemas']['ListedSetting']
 /** Body of `PUT`/`POST /api/settings/{key}`. */
 export type SettingUpdate = components['schemas']['SettingUpdate']
 /** `GET`/`PUT /api/settings/time/config`. */
@@ -62,9 +64,15 @@ function settingPath(key: string): string {
 /**
  * #18493: the ETag of each setting this session read or wrote. A write sends it as `If-Match`, so a
  * write made against a value someone else has since changed is refused (409) instead of overwriting it.
- * A key never read through `getSetting` has no entry and is written unconditionally.
+ * A key read through neither `getSetting` nor `listSettings` has no entry and is written unconditionally.
  */
 const knownVersions = new Map<string, string>()
+
+/**
+ * #22424: the keys a read found missing. A write creates them, and only creates: when someone else has
+ * created the setting meanwhile, the write is refused (409) like any other stale one.
+ */
+const knownMissing = new Set<string>()
 
 /** The write was refused because the setting changed since it was read (HTTP 409, #18493). */
 export class StaleSettingError extends Error {
@@ -75,6 +83,7 @@ export class StaleSettingError extends Error {
 }
 
 function rememberVersion(key: string, res: Response): void {
+  knownMissing.delete(key)
   const etag = res.headers.get('ETag')
   if (etag) knownVersions.set(key, etag)
   else knownVersions.delete(key)
@@ -83,9 +92,35 @@ function rememberVersion(key: string, res: Response): void {
 /**
  * List every stored setting. Throws on a non-OK response (the client's
  * `HTTP <status>: <detail>` error) rather than silently yielding defaults.
+ * Each version is remembered, so a later write from a list-fed panel is refused when stale (#22424);
+ * a setting that is no longer listed was deleted, so its version is forgotten.
  */
-export function listSettings(options: RequestOptions = {}): Promise<Setting[]> {
-  return slmApiClient.get<Setting[]>(SETTINGS, options)
+export async function listSettings(options: RequestOptions = {}): Promise<ListedSetting[]> {
+  const listed = await slmApiClient.get<ListedSetting[]>(SETTINGS, options)
+  knownVersions.clear()
+  knownMissing.clear()
+  for (const { key, version } of listed) {
+    if (version) knownVersions.set(key, `"${version}"`)
+  }
+  return listed
+}
+
+/**
+ * Copy the stored values a panel shows into its form, each as the type the form's default has.
+ * A form field with no stored setting is remembered as missing (#22424).
+ */
+export function fillFromSettings(form: object, stored: Setting[]): void {
+  const fields = form as Record<string, string | number | boolean>
+  const names = new Set(Object.keys(fields))
+  const storedKeys = new Set(stored.map((s) => s.key))
+  for (const name of names) if (!storedKeys.has(name)) knownMissing.add(name)
+  for (const { key, value } of stored) {
+    if (value === null || value === undefined || !names.has(key)) continue
+    const current = fields[key]
+    if (typeof current === 'boolean') fields[key] = value === 'true'
+    else if (typeof current === 'number') fields[key] = parseInt(value, 10)
+    else fields[key] = value
+  }
 }
 
 /**
@@ -96,7 +131,11 @@ export function listSettings(options: RequestOptions = {}): Promise<Setting[]> {
  */
 export async function getSetting(key: string): Promise<Setting | null> {
   const res = await slmApiClient.rawRequest(settingPath(key))
-  if (res.status === 404) return null
+  if (res.status === 404) {
+    knownVersions.delete(key)
+    knownMissing.add(key)
+    return null
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   rememberVersion(key, res)
   return (await res.json()) as Setting
@@ -104,23 +143,23 @@ export async function getSetting(key: string): Promise<Setting | null> {
 
 /**
  * Upsert a setting: `PUT`, falling back to `POST` when the key does not exist
- * yet (the SLM settings API has no single upsert route). Returns whether the
- * write succeeded — the five copies this replaces all had exactly this shape.
- * Throws `StaleSettingError` when the setting changed since `getSetting` read it (#18493).
+ * yet, or `POST` alone when a read already found it missing (the SLM settings
+ * API has no single upsert route). Returns whether the write succeeded.
+ * Throws `StaleSettingError` when the setting changed or was deleted since it was read (#18493, #22424).
  */
 export async function upsertSetting(key: string, update: SettingUpdate): Promise<boolean> {
   const endpoint = settingPath(key)
+  const create = () => slmApiClient.rawRequest(endpoint, { method: 'POST', body: update })
   const known = knownVersions.get(key)
-  let res = await slmApiClient.rawRequest(endpoint, {
-    method: 'PUT',
-    body: update,
-    headers: known ? { 'If-Match': known } : undefined,
-  })
+  let res = knownMissing.has(key)
+    ? await create()
+    : await slmApiClient.rawRequest(endpoint, {
+        method: 'PUT',
+        body: update,
+        headers: known ? { 'If-Match': known } : undefined,
+      })
+  if (res.status === 404) res = await create()
   if (res.status === 409) throw new StaleSettingError(key)
-  if (res.status === 404) {
-    knownVersions.delete(key)
-    res = await slmApiClient.rawRequest(endpoint, { method: 'POST', body: update })
-  }
   if (res.ok) rememberVersion(key, res)
   return res.ok
 }

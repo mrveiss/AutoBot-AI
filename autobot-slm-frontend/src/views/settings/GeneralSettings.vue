@@ -14,12 +14,15 @@ import { BaseAlert, BaseSwitch } from '@autobot/ui'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { useSlmTheme, SLM_THEME_LABEL_KEYS, type SlmTheme } from '@/composables/useSlmTheme'
 // #13140: settings/setup endpoints live beside the canonical SLM client
 // (ADR-008 rule 3). `TimeConfig`/`TimeSyncResult`/`WizardStatus` are the
 // generated contract types re-exported from there (#13138).
 import {
+  fillFromSettings,
   listSettings,
+  StaleSettingError,
   upsertSetting,
   getTimeConfig,
   putTimeConfig,
@@ -37,23 +40,31 @@ const theme = useSlmTheme()
 const router = useRouter()
 const { t } = useI18n()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const syncing = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 const syncResult = ref<TimeSyncResult | null>(null)
 
-const settings = ref({
+const DEFAULTS = {
   system_name: 'AutoBot Production',
   default_timezone: 'UTC',
   auto_refresh: true,
   refresh_interval: '30',
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 const timeConfig = ref<TimeConfig>({
   timezone: 'UTC',
   ntp_servers: ['0.pool.ntp.org', '1.pool.ntp.org', '2.pool.ntp.org', '3.pool.ntp.org'],
 })
+
+/** The time configuration as loaded; it is written only when this panel changed it (#22424). */
+let loadedTimeConfig = ''
 
 const ntpServersText = computed({
   get: () => timeConfig.value.ntp_servers.join('\n'),
@@ -163,6 +174,7 @@ const allTimezones = computed<string[]>(() => {
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
 
   try {
@@ -172,16 +184,16 @@ async function fetchSettings(): Promise<void> {
     // have written back over the real stored settings.
     const [data, tc] = await Promise.all([listSettings(), getTimeConfig()])
 
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in settings.value) {
-        (settings.value as Record<string, string | number | boolean>)[s.key] = s.value
-      }
-    })
+    if (!tc) throw new Error(t('settings.generalSettings.failedToLoadSettings'))
 
-    if (tc) {
-      timeConfig.value = tc
-      settings.value.default_timezone = tc.timezone
-    }
+    settings.value = { ...DEFAULTS }
+    fillFromSettings(settings.value, data)
+
+    timeConfig.value = tc
+    settings.value.default_timezone = tc.timezone
+    loadedTimeConfig = JSON.stringify(tc)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToLoadSettings')
   } finally {
@@ -192,6 +204,7 @@ async function fetchSettings(): Promise<void> {
 async function saveAllSettings(): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -210,14 +223,19 @@ async function saveAllSettings(): Promise<void> {
 
     // Save time config (timezone + NTP)
     timeConfig.value.timezone = settings.value.default_timezone
-    await putTimeConfig(timeConfig.value)
+    const editedTimeConfig = JSON.stringify(timeConfig.value)
+    if (editedTimeConfig !== loadedTimeConfig) {
+      await putTimeConfig(timeConfig.value)
+      loadedTimeConfig = editedTimeConfig
+    }
 
     success.value = t('settings.generalSettings.settingsSaved')
     setTimeout(() => {
       success.value = null
     }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToSaveSettings')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToSaveSettings')
   } finally {
     saving.value = false
   }
@@ -295,6 +313,7 @@ onMounted(() => {
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" :message="error" />
+      <SettingConflictAlert v-if="conflict" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" :message="success" />
 
       <!-- General Settings Card -->
@@ -379,7 +398,7 @@ onMounted(() => {
           <button
             @click="saveAllSettings"
             class="px-6 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors flex items-center gap-2 disabled:opacity-50"
-            :disabled="saving"
+            :disabled="saving || !loaded"
           >
             <svg v-if="saving" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />

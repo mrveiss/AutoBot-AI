@@ -12,15 +12,20 @@ import { BaseAlert, BaseSwitch } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
+import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 const { t } = useI18n()
 const loading = ref(false)
+/** The stored values are on screen; until then nothing can be saved over them (#22424). */
+const loaded = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 
-const notifications = ref({
+const DEFAULTS = {
   node_health_alerts: true,
   deployment_notifications: true,
   backup_completion_alerts: true,
@@ -29,10 +34,12 @@ const notifications = ref({
   performance_warnings: true,
   email_notifications: false,
   email_address: '',
-})
+}
+const notifications = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
+  loaded.value = false
   error.value = null
 
   try {
@@ -40,16 +47,10 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in notifications.value) {
-        const key = s.key as keyof typeof notifications.value
-        if (typeof notifications.value[key] === 'boolean') {
-          (notifications.value as unknown as Record<string, boolean>)[key] = s.value === 'true'
-        } else {
-          (notifications.value as Record<string, string | number | boolean>)[key] = s.value
-        }
-      }
-    })
+    notifications.value = { ...DEFAULTS }
+    fillFromSettings(notifications.value, data)
+    loaded.value = true
+    conflict.value = false
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.notificationsSettings.failedToLoadSettings')
   } finally {
@@ -60,6 +61,7 @@ async function fetchSettings(): Promise<void> {
 async function saveSettings(): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -77,7 +79,8 @@ async function saveSettings(): Promise<void> {
     success.value = t('settings.notificationsSettings.settingsSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.notificationsSettings.failedToSaveSettings')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.notificationsSettings.failedToSaveSettings')
   } finally {
     saving.value = false
   }
@@ -99,6 +102,7 @@ onMounted(fetchSettings)
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Alert Types -->
@@ -187,7 +191,7 @@ onMounted(fetchSettings)
         <div class="mt-6 pt-6 border-t border-autobot-border flex justify-end">
           <button
             @click="saveSettings"
-            :disabled="saving"
+            :disabled="saving || !loaded"
             class="px-6 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
           >
             <svg v-if="saving" class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">

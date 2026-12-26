@@ -1,7 +1,7 @@
 <!-- Copyright 2025-2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseSwitch } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
@@ -17,6 +17,7 @@ import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
 
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { useSlmJsonSetting } from '@/composables/useSlmJsonSetting'
 
 interface FindingsPolicyPayload {
@@ -88,11 +89,7 @@ onMounted(load)
       </p>
 
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
-      <BaseAlert v-if="conflict" variant="warning" class="mb-4" :message="$t('settings.settingConflict.message')">
-        <template #actions>
-          <BaseButton size="sm" data-test="reload-policy" @click="load">{{ $t('settings.settingConflict.reload') }}</BaseButton>
-        </template>
-      </BaseAlert>
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="load" />
       <BaseAlert v-if="saved" variant="success" class="mb-4" :message="$t('settings.findingsPolicySettings.policySavedSuccessfully')" />
 
       <div class="space-y-6">
