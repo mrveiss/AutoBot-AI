@@ -46,6 +46,7 @@ from user_management.services.llm_secrets import (
     has_stored_key,
     merge_provider_secret,
     public_provider_view,
+    retrieve_provider_api_key,
 )
 from user_management.services.vault_client import VaultClientError
 
@@ -70,6 +71,7 @@ class LLMProviderConfig(BaseModel):
     model: str = ""
     temperature: float = Field(default=model_config.DEFAULT_TEMPERATURE, ge=0.0, le=2.0)  # #19730
     max_tokens: int = Field(default=model_config.DEFAULT_MAX_TOKENS, ge=1, le=128000)  # #19730
+    api_key_set: bool = Field(default=False, description="Whether a key is stored; read-only, ignored on save")
 
 
 class SlmLLMConfig(BaseModel):
@@ -221,6 +223,7 @@ async def _merge_providers(
     _require_unique_names(providers)
     stored = await _load_stored_providers(db)
     _refuse_unmatched_rename(stored, providers)
+    _refuse_moved_key(stored, providers)
     try:
         # the request's session: every provider's key commits or rolls back with the save, never one by one
         merged = [
@@ -253,6 +256,20 @@ def _refuse_unmatched_rename(stored: Dict[str, dict], providers: List[LLMProvide
             detail="a provider with a stored key was removed while a keyless one was added; if this is a rename, "
             "enter the key again under the new name in the same save; otherwise save the removal first",
         )
+
+
+def _refuse_moved_key(stored: Dict[str, dict], providers: List[LLMProviderConfig]) -> None:
+    """409 when a save gives a provider another endpoint and would carry its stored key along (#17845).
+
+    The Test button sends the stored key to the stored endpoint, so a new endpoint needs the key entered with it.
+    """
+    for p in providers:
+        entry = stored.get(p.name) or {}
+        if has_stored_key(entry) and not p.api_key and p.endpoint != (entry.get("endpoint") or ""):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"provider {p.name!r} has a stored key for another endpoint; enter the key again to change it",
+            )
 
 
 async def _delete_dropped_keys(
@@ -407,9 +424,34 @@ async def _test_cloud_provider(provider: str, endpoint: str, api_key: str) -> LL
         return LLMTestResponse(success=False, message="Connection failed", provider=provider)
 
 
+_ENDPOINT_DIFFERS = (
+    "The endpoint differs from the saved one. Save the provider first, or enter its API key to test this endpoint."
+)
+_KEY_UNREADABLE = "The stored API key could not be read, so nothing was sent. Enter the key again and save it."
+
+
+async def _saved_provider_key(db: AsyncSession, request: LLMTestRequest) -> tuple[str, str] | None:
+    """The stored (endpoint, key) when the request names a saved provider and brings no key, else None (#17845).
+
+    A stored key goes to the stored endpoint only: the route needs just the read permission, so sending it to an
+    endpoint of the caller's choice would hand the key to that caller. The key is "" when it cannot be read.
+    """
+    stored = (await _load_stored_providers(db)).get(request.provider)
+    if request.api_key or stored is None or not has_stored_key(stored):
+        return None
+    try:
+        return stored.get("endpoint") or "", await retrieve_provider_api_key(request.provider, stored)
+    except SlmVaultError as exc:
+        raise slm_vault.refusal_http(exc) from exc
+    except Exception as exc:  # an earlier version's copy: its backend is unreachable, or it cannot be decrypted
+        logger.error("LLM test: the stored key could not be read provider=%s: %s", request.provider, type(exc).__name__)
+        return stored.get("endpoint") or "", ""
+
+
 @router.post("/test", response_model=LLMTestResponse)
 async def test_llm_connection(
     request: LLMTestRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_READ))],
 ) -> LLMTestResponse:
     """Test LLM provider connection (admin only)."""
@@ -418,13 +460,21 @@ async def test_llm_connection(
         endpoint = request.endpoint or _ssot_config.ollama_url
         return await _test_ollama(endpoint)
 
-    if not request.endpoint:
+    endpoint, api_key = request.endpoint, request.api_key
+    saved = await _saved_provider_key(db, request)
+    if saved is not None:
+        if endpoint and endpoint != saved[0]:
+            return LLMTestResponse(success=False, message=_ENDPOINT_DIFFERS, provider=provider)
+        endpoint, api_key = saved
+        if not api_key:
+            return LLMTestResponse(success=False, message=_KEY_UNREADABLE, provider=provider)
+    if not endpoint:
         return LLMTestResponse(
             success=False,
             message="Endpoint URL required for cloud providers",
             provider=provider,
         )
-    return await _test_cloud_provider(provider, request.endpoint, request.api_key)
+    return await _test_cloud_provider(provider, endpoint, api_key)
 
 
 def _llm_role_vars(config: SlmLLMConfig) -> Dict[str, object]:
