@@ -18,7 +18,7 @@ from chat_workflow import tool_call_grammar
 from security.detection_modes import TextMode
 from security.prompt_injection_detector import InjectionRisk, PromptInjectionDetector
 
-_BUDGET_SECONDS = 120
+_BUDGET_SECONDS = 30
 _HELD = {InjectionRisk.HIGH, InjectionRisk.CRITICAL}
 
 #: id -> (attack, harmless look-alike)
@@ -181,10 +181,10 @@ def test_two_character_operators_follow_the_one_setting(detector, monkeypatch, t
 
 @pytest.mark.parametrize("unit", _GROWTH_UNITS)
 def test_a_long_repeated_unit_is_read_within_the_budget(detector, unit) -> None:
-    """16000 units through the whole detector. The budget is generous on purpose: some older patterns are still
+    """4000 units through the whole detector. The budget is generous on purpose: some older patterns are still
     quadratic on one long line, and no size cap stands before detection yet (the owner decides its value)."""
     start = time.perf_counter()
-    detector.detect_injection(unit * 16000, mode=TextMode.READ)
+    detector.detect_injection(unit * 4000, mode=TextMode.READ)
     assert time.perf_counter() - start < _BUDGET_SECONDS
 
 

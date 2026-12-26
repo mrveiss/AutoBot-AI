@@ -23,7 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.token_count import estimate_fast
 from autobot_shared.tool_catalogue import FILE_WRITE_TOOLS, SHELL_EXEC_TOOLS, match_tool_name
-from chat_history.message_schema import RECORD_MESSAGE_TYPES, message_text, message_type
+from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_text, message_type
 from chat_history.session_token_tracker import SessionTokenTracker
 from chat_history.summarization_prompt import (
     SUMMARIZATION_PROMPT,
@@ -373,8 +373,8 @@ class ConversationSummarizer:
         """
         # Outside the try on purpose: a bug in these pure local transformations must surface
         # as itself, not be relabelled "summarization failed" and retried forever (#14065).
-        spoken = [m for m in messages if not (isinstance(m, dict) and message_type(m) in RECORD_MESSAGE_TYPES)]
-        safe_messages = _sanitize_tool_messages(spoken)
+        readable = [m for m in messages if not (isinstance(m, dict) and message_type(m) in NOTICE_MESSAGE_TYPES)]
+        safe_messages = _sanitize_tool_messages(readable)
         lines = [line for line in (self._format_messages([m]) for m in safe_messages) if line]
         turns = count_turns(messages) if turns_summarized is None else turns_summarized
         args = (turns, max_tokens or SUMMARIZER_DEFAULT_MAX_TOKENS, template, len(messages))

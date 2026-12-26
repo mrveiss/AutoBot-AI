@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A stored notice is a record of a turn: no model reads it, and an export still shows every row (#17820)."""
+"""No summary reads a stored notice; it still reads command output, and an export shows every row (#17820)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import pytest
 from api.chat_knowledge_manager import ChatKnowledgeManager
 from chat_history.context_overflow import ConversationSummarizer
 from chat_history.file_io import FileIOMixin
-from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE, RECORD_MESSAGE_TYPES
+from chat_history.message_schema import NOTICE_MESSAGE_TYPES
+from type_defs.common import MessageTypes
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,8 +36,8 @@ class _RecordingLLM:
         return SimpleNamespace(content="a summary")
 
 
-@pytest.mark.parametrize("kind", sorted(RECORD_MESSAGE_TYPES))
-async def test_the_summariser_reads_what_was_said_and_no_record(kind) -> None:
+@pytest.mark.parametrize("kind", sorted(NOTICE_MESSAGE_TYPES))
+async def test_the_summariser_reads_what_was_said_and_no_notice(kind) -> None:
     llm = _RecordingLLM()
 
     await ConversationSummarizer(gateway=llm).summarize_messages([_SPOKEN, _record(kind)], None)
@@ -45,7 +46,17 @@ async def test_the_summariser_reads_what_was_said_and_no_record(kind) -> None:
     assert _SPOKEN["text"] in prompt and _NOTICE_TEXT not in prompt
 
 
-@pytest.mark.parametrize("kind", [CONTENT_NOTICE_TYPE, ATTACHMENT_NOTICE_TYPE])
+async def test_contrast_the_summariser_still_reads_command_output() -> None:
+    llm = _RecordingLLM()
+    output = {"sender": "system", "messageType": MessageTypes.TERMINAL_OUTPUT.value, "text": "disk is 91% full"}
+
+    await ConversationSummarizer(gateway=llm).summarize_messages([_SPOKEN, output], None)
+
+    [prompt] = llm.prompts
+    assert "disk is 91% full" in prompt
+
+
+@pytest.mark.parametrize("kind", sorted(NOTICE_MESSAGE_TYPES))
 async def test_a_compiled_chat_leaves_the_notice_out(kind) -> None:
     llm = _RecordingLLM()
     manager = object.__new__(ChatKnowledgeManager)
