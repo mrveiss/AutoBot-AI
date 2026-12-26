@@ -16,11 +16,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from transcriber.models import KbPushRequest
 from transcriber.routes.kb import _push_outcome, kb_push
 
-COMPLETE = {"status": "complete", "filename": "meeting.wav"}
+COMPLETE = {"status": "complete", "filename": "meeting.wav", "has_transcript": True}
 
 
 def _result(indexed=2, duplicate=0, failed=0, added=2, already=0, missing=0, segments=None):
@@ -118,3 +119,20 @@ async def test_a_push_that_stored_something_records_one_row():
     await _call(db, _result())
 
     assert db.pushes == [(7, "col-1", "u1")]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_rerun_does_not_stop_a_push_of_the_shown_transcript():
+    db = _Db({**COMPLETE, "status": "error"})
+    assert (await _call(db, _result()))["status"] == "ok"
+    assert db.pushes == [(7, "col-1", "u1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, said", [("complete", "No speech was found"), ("processing", "not yet transcribed")])
+async def test_a_push_without_a_transcript_says_why(status, said):
+    db = _Db({"status": status, "filename": "meeting.wav", "has_transcript": False})
+    with pytest.raises(HTTPException) as caught:
+        await _call(db, _result())
+    assert caught.value.status_code == 400 and said in caught.value.detail
+    assert db.pushes == []

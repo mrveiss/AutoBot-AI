@@ -6,6 +6,18 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/redis-caches.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/redis-caches.sh could not be sourced -- refusing to clear Redis without the list of cache databases (#23855)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 echo "🧹 AutoBot Master Cache Clearing Started..."
 echo "============================================"
 echo "This script will clear ALL caches across the entire system"
@@ -92,6 +104,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+STEP_FAILED=false
+REDIS_FAILED=false
+CLEARED_ITEMS=()
+
 # Function to run script with error handling
 run_cache_script() {
     local script="$1"
@@ -102,13 +118,17 @@ run_cache_script() {
     echo "----------------------------------------"
 
     if [ -f "$script" ]; then
-        if chmod +x "$script" && bash "$script" $options; then
+        if bash "$script" $options; then
             echo "✅ $description - COMPLETED"
         else
             echo "⚠️  $description - FAILED (continuing...)"
+            STEP_FAILED=true
+            return 1
         fi
     else
-        echo "❌ $description - SCRIPT NOT FOUND: $script"
+        echo "❌ $description - SCRIPT NOT FOUND: $script" >&2
+        STEP_FAILED=true
+        return 1
     fi
 
     echo ""
@@ -148,26 +168,31 @@ echo ""
 
 # Frontend cache clearing
 if [ "$FRONTEND_CACHE" = true ]; then
-    run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" ""
+    if run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" ""; then
+        CLEARED_ITEMS+=("Frontend caches")
+    fi
 fi
 
 # Backend cache clearing
 if [ "$BACKEND_CACHE" = true ]; then
-    local backend_options=""
+    backend_options=""
     [ "$REDIS_CACHE" = true ] && backend_options="$backend_options --redis"
     [ "$DOCKER_CACHE" = true ] && backend_options="$backend_options --docker"
 
-    if [ "$SYSTEM_CACHE" = true ] || [ "$REDIS_CACHE" = true ] || [ "$DOCKER_CACHE" = true ]; then
-        backend_options="$backend_options --full"
+    if run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"; then
+        CLEARED_ITEMS+=("Backend caches")
+    else
+        # Redis was part of this step only when it was asked for
+        REDIS_FAILED="$REDIS_CACHE"
     fi
-
-    run_cache_script "./clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"
 fi
 
 # System cache clearing
 if [ "$SYSTEM_CACHE" = true ]; then
-    local system_options="--system"
-    run_cache_script "./clear-system-cache.sh" "System Cache Clearing" "$system_options"
+    system_options="--system"
+    if run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options"; then
+        CLEARED_ITEMS+=("System caches")
+    fi
 fi
 
 # Additional Docker operations
@@ -176,14 +201,11 @@ if [ "$DOCKER_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
     echo "----------------------------------------"
 
     if command -v docker >/dev/null 2>&1; then
-        echo "🐳 Clearing Docker system cache..."
-        docker system prune -f || echo "⚠️  Docker system prune failed"
+        echo "🐳 Removing unused Docker images..."
+        docker image prune -f || echo "⚠️  Docker image prune failed"
 
         echo "🏗️  Clearing Docker build cache..."
         docker builder prune -f || echo "⚠️  Docker builder prune failed"
-
-        echo "💾 Clearing unused Docker volumes..."
-        docker volume prune -f || echo "⚠️  Docker volume prune failed"
     else
         echo "❌ Docker not available - skipping Docker cache operations"
     fi
@@ -197,12 +219,10 @@ if [ "$REDIS_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
 
     if command -v redis-cli >/dev/null 2>&1; then
         echo "Clearing Redis cache databases..."
-        redis-cli -n 2 FLUSHDB || echo "⚠️  Redis DB 2 flush failed"
-        redis-cli -n 4 FLUSHDB || echo "⚠️  Redis DB 4 flush failed"
-        redis-cli -n 5 FLUSHDB || echo "⚠️  Redis DB 5 flush failed"
-        echo "✅ Redis cache databases cleared"
+        clear_redis_caches || REDIS_FAILED=true
     else
         echo "❌ Redis CLI not available - skipping Redis cache operations"
+        REDIS_FAILED=true
     fi
     echo ""
 fi
@@ -248,16 +268,12 @@ echo ""
 
 # Final summary
 echo "============================================"
-echo "✅ AutoBot Master Cache Clearing COMPLETED!"
+echo "AutoBot Master Cache Clearing finished"
 echo ""
 
 # Show cache clearing statistics
-CLEARED_ITEMS=()
-[ "$FRONTEND_CACHE" = true ] && CLEARED_ITEMS+=("Frontend caches")
-[ "$BACKEND_CACHE" = true ] && CLEARED_ITEMS+=("Backend caches")
-[ "$SYSTEM_CACHE" = true ] && CLEARED_ITEMS+=("System caches")
 [ "$DOCKER_CACHE" = true ] && CLEARED_ITEMS+=("Docker caches")
-[ "$REDIS_CACHE" = true ] && CLEARED_ITEMS+=("Redis caches")
+[ "$REDIS_CACHE" = true ] && [ "$REDIS_FAILED" = false ] && CLEARED_ITEMS+=("Redis caches")
 
 echo "📊 Cleared cache types:"
 for item in "${CLEARED_ITEMS[@]}"; do
@@ -295,5 +311,9 @@ echo "   • Consider running individual cache scripts for targeted clearing"
 echo ""
 
 echo "============================================"
+if [ "$STEP_FAILED" = true ] || [ "$REDIS_FAILED" = true ]; then
+    echo "❌ Cache clearing finished, but a step failed, see above" >&2
+    exit 1
+fi
 echo "Cache clearing operation completed successfully! 🎉"
 echo ""

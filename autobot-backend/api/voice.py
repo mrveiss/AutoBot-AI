@@ -9,6 +9,7 @@ Handles audio file upload for speech-to-text and text-to-speech synthesis,
 bridging the FastAPI layer with the TTS/STT backend services.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any, Dict, List
@@ -528,12 +529,21 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
     """Run Whisper load + transcription in a background thread (#1030, #17778).
 
     The first call downloads and loads the model, so the load must not run on the loop.
+    A long upload is transcribed piece by piece (#23731).
     """
-    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.chunked_transcription import SpeechModelNotLoadedError  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
+    from media.audio.long_upload import transcribe_if_long  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415
 
     ct = content_type.split(";")[0].strip()
     try:
-        return await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+        pieced = await transcribe_if_long(audio_bytes, language)
+        return pieced or await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+    except MediaLimitError as exc:
+        raise TranscriptionFailed(str(exc), exc.status_code) from exc
+    except (asyncio.TimeoutError, SpeechModelNotLoadedError) as exc:
+        raise TranscriptionFailed("Speech recognition is not available right now", 503) from exc
     except TranscriptionEngineHung as exc:  # #23121
         raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 

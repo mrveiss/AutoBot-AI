@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import ast
 
+import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
@@ -90,7 +91,11 @@ _MIN_GLOBAL_PUBLISHES_SEEN = 15
 #:
 #: A widening of the matcher re-freezes this number: "only shrinks" holds for a
 #: fixed detector, not across a change to what it can see.
-_MAX_OPAQUE_GLOBAL_PUBLISHES = 5
+#:
+#: 5 -> 6 when a conditional channel with a `global` branch began to count
+#: (#17043): `agent_loop/loop.py`'s verifier verdict falls back to `global`
+#: when the loop has no task; #23888 takes it back to 5.
+_MAX_OPAQUE_GLOBAL_PUBLISHES = 6
 
 #: Pre-existing literal offenders, recorded so this guard blocks NEW ones today
 #: rather than waiting for a 6-site campaign. Each is a `task_id` or
@@ -110,6 +115,12 @@ _MAX_OPAQUE_GLOBAL_PUBLISHES = 5
 #: arrived the same way -- they publish through the `_bus_publish_event` alias,
 #: which the name-only matcher never recognised -- and carry `task_id` only, the
 #: same shape as the six original entries.
+#:
+#: The entries for `_drain_steering_inbox` and `_wait_for_answer` in
+#: `agent_loop/loop.py` arrived when a conditional channel began to count (#17043).
+#: Both publish to `task:{id}` and fall back to `global` when
+#: the loop has no task, where `task_id` is empty but the steering guidance and
+#: the human's answer are still in the payload. #23888 removes them.
 _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
     {
         "diagnostics.py:157",
@@ -118,9 +129,11 @@ _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
         "task_handlers/communication_handlers.py:83",
         "worker_node.py:396",
         "worker_node.py:412",
-        "services/autoresearch/auto_research_agent.py:1096",
+        "services/autoresearch/auto_research_agent.py:1093",
         "agent_loop/loop.py:372",
         "agent_loop/loop.py:658",
+        "agent_loop/loop.py:804",
+        "agent_loop/loop.py:1220",
         "agent_loop/loop.py:1780",
     }
 )
@@ -174,7 +187,13 @@ def _is_global_publish(node: ast.AST, names: frozenset[str]) -> bool:
     name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
     if name not in names:
         return False
-    channel = _argument(node, 0, _CHANNEL_PARAM)
+    return _may_be_global(_argument(node, 0, _CHANNEL_PARAM))
+
+
+def _may_be_global(channel: ast.AST | None) -> bool:
+    """Whether the channel expression names `global`, in either branch of a conditional, nested or not (#17043)."""
+    if isinstance(channel, ast.IfExp):
+        return _may_be_global(channel.body) or _may_be_global(channel.orelse)
     if isinstance(channel, ast.Constant):
         return channel.value == "global"
     if isinstance(channel, ast.Name):
@@ -496,3 +515,19 @@ def test_a_deliberate_broadcast_without_tenant_content_stays_clean() -> None:
     offenders, opaque, seen = _scan_source(_BROADCAST_CONSTANT_CLEAN, "fixture.py")
 
     assert (seen, opaque, offenders) == (1, 0, [])
+
+
+_CONDITIONAL_CHANNEL = 'publish_event("global" if c is None else f"company:{c}", "x", {"task_id": "t1"})\n'
+_NESTED_CONDITIONAL = 'publish_event(f"a:{a}" if a else (f"b:{b}" if b else "global"), "x", {"task_id": "t1"})\n'
+_CONDITIONAL_SCOPED = 'publish_event(f"a:{a}" if a else f"b:{b}", "x", {"task_id": "t1"})\n'
+
+
+@pytest.mark.parametrize("source", [_CONDITIONAL_CHANNEL, _NESTED_CONDITIONAL])
+def test_a_conditional_channel_with_a_global_branch_is_scanned(source: str) -> None:
+    offenders, _, seen = _scan_source(source, "fixture.py")
+
+    assert (seen, offenders) == (1, ["fixture.py:1 ['task_id']"])
+
+
+def test_a_conditional_between_scoped_channels_is_not_scanned() -> None:
+    assert _scan_source(_CONDITIONAL_SCOPED, "fixture.py") == ([], 0, 0)

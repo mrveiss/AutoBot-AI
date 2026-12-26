@@ -87,6 +87,28 @@ async def test_the_dedup_query_matches_the_pair_and_both_statuses(monkeypatch):
     assert "rejected" in sql and "pending" in sql and "/old" in sql and "/new" in sql
 
 
+@pytest.mark.asyncio
+async def test_a_refused_copy_does_not_silence_the_notice_about_data_in_two_places(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([])])
+    created = _wire(monkeypatch, session)
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    await proposal.propose_store_relocation()
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "'split'" in sql and created[0]["context"]["kind"] == "split"
+    assert "'approved'" in sql  # an approved notice is answered; it is not raised at every start
+
+
+@pytest.mark.asyncio
+async def test_an_approved_notice_about_data_in_two_places_is_not_raised_again(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([("gate-3", "approved")])])
+    created = _wire(monkeypatch, session)
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    assert await proposal.propose_store_relocation() is None
+    assert created == []
+
+
 class _Scope:
     def __init__(self, session):
         self._session = session
@@ -139,3 +161,50 @@ def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():
     index = "uq_approvals_pending_transcriber_store_relocate"
     assert index in migration and action.ACTION in migration and "context ->> 'old'" in migration
     assert ("approvals", index) in baseline.INDEX_MARKERS["20261221_135"]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_is_recorded_on_the_request_for_these_two_stores(monkeypatch):
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/old"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    await proposal._approved_proposal(session)
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "/old" in sql and "/new" in sql and "'copy'" in sql
+
+
+@pytest.mark.asyncio
+async def test_a_copy_with_no_matching_request_is_still_recorded(monkeypatch):
+    """The configured paths can change after the approval; the outcome then has no request to go on."""
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    entries = []
+
+    async def _audit(operation, result="success", **details):
+        entries.append((operation, result, details["details"]))
+        return True
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    await proposal.record_recopy(ok=False, body="Copying the store again failed")
+    outcome = {"approval_id": None, "outcome": "Copying the store again failed"}
+    assert entries == [(action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed", outcome)]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_that_nothing_could_record_is_reported_so_that_it_is_tried_again(monkeypatch):
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    waited_for = []
+
+    async def _audit(_operation, result="success", *, durable=False, **_details):
+        waited_for.append(durable)
+        return False
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    with pytest.raises(RuntimeError):
+        await proposal.record_recopy(ok=True, body="Copied the store again")
+    assert waited_for == [True]  # the only record: its row is awaited, not scheduled

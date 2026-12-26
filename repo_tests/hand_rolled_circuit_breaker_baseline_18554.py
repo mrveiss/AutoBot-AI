@@ -57,14 +57,10 @@ ALLOWLIST: dict[str, str] = {
     + "redis_management/config.py::PoolConfig::CLASS": (
         "KEEP-EXCEPTION B4: carries the per-db Redis breaker threshold and timeout"
     ),
-    # Configures or defines the canonical breaker; not a second implementation.
-    _P
-    + "orchestration/workflow_executor.py::LegacyWorkflowExecutor::CLASS": (
-        "reads CircuitBreakerDefaults to configure the canonical breaker; no state machine of its own"
-    ),
+    # Defines the canonical breaker's values and states; not a second implementation.
     _S + "ssot_constants.py::CircuitBreakerDefaults::CLASS": "the SSOT default values, not a breaker",
     _S + "ssot_constants.py::CircuitState::ENUM": "the canonical CircuitState enum (#12656) every breaker shares",
 }
 
 #: The ceiling. Lower it with the list; raising it needs the guard's contrast pair re-read.
-FROZEN_TOTAL = 12  # SlackApprovalManager on the shared breaker, CircuitBreakerDecorator absorbed (#18554)
+FROZEN_TOTAL = 11  # reading CircuitBreakerDefaults no longer matches (#23747)

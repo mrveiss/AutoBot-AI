@@ -77,9 +77,9 @@ class TestPresenceWSConfiguration:
         """Test that presence_ws is properly registered in FEATURE_ROUTER_CONFIGS."""
         # Resolve the config relative to THIS file so the guard runs anywhere
         # (CI checkout, worktree, container) — #13409.
-        # autobot_shared.ssot_config.PROJECT_ROOT is deliberately NOT used: it
-        # walks up looking for a .env, which a git worktree has none of, so it
-        # silently resolves to the main checkout instead (#13357).
+        # autobot_shared.ssot_paths.ssot_project_root() is deliberately NOT used:
+        # it answers with the configured or installed root, which need not be the
+        # checkout this file is in (#13357).
         backend_root = Path(__file__).resolve().parents[1]
         config_file = backend_root / "initialization" / "router_registry" / "feature_routers.py"
 

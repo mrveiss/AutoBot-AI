@@ -27,6 +27,7 @@ from autobot_shared.audio_params import STT_CHANNELS
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
+from .disk_reserve import DiskReserveError
 from .ffmpeg_service import ALLOWED_EXTENSIONS, get_ffmpeg_service
 
 logger = get_logger(__name__)
@@ -80,6 +81,9 @@ async def to_reference_wav(data: bytes, filename: str | None) -> bytes:
     suffix = _suffix_for(filename)
     try:
         wav = await _convert(data, suffix)
+    except DiskReserveError as exc:
+        logger.error("Voice reference conversion stopped: %s", exc)
+        raise _reject(507, CONVERTER_UNAVAILABLE_CODE, str(exc)) from exc
     except RuntimeError as exc:
         if str(exc).startswith("FFmpeg not found"):
             logger.error("Voice reference conversion unavailable: %s", exc)

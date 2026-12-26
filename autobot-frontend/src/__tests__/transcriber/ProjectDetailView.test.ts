@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 import { createPinia, setActivePinia } from 'pinia'
 import ProjectDetailView from '@/views/transcriber/ProjectDetailView.vue'
 
@@ -13,9 +15,10 @@ const getProject = vi.fn()
 const listRecordings = vi.fn()
 const getRecording = vi.fn()
 const deleteRecording = vi.fn()
+const cancelQueuedRun = vi.fn()
 
 vi.mock('@/composables/transcriber/useTranscriberApi', () => ({
-  useTranscriberApi: () => ({ getProject, listRecordings, getRecording, deleteRecording }),
+  useTranscriberApi: () => ({ getProject, listRecordings, getRecording, deleteRecording, cancelQueuedRun }),
 }))
 
 // --- router mock ------------------------------------------------------------
@@ -65,7 +68,7 @@ function recording(id: number, status: string, extra: Record<string, unknown> = 
 function mountView() {
   return mount(ProjectDetailView, {
     global: {
-      plugins: [createPinia()],
+      plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: { UploadModal: UploadModalStub, ProcessingProgress: ProcessingProgressStub },
     },
   })
@@ -126,6 +129,21 @@ describe('ProjectDetailView.vue', () => {
 
     const processingBtn = wrapper.findAll('.recording-card')[1].find('.recording-actions .btn')
     expect(processingBtn.attributes('disabled')).toBeDefined()
+  })
+
+  it('cancels a queued run, and only a queued one', async () => {
+    listRecordings.mockResolvedValue([recording(10, 'complete'), recording(12, 'pending')])
+    cancelQueuedRun.mockResolvedValue(recording(12, 'error', { failure_stage: 'Cancelled' }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.cancel-queued-button')).toHaveLength(1)
+    await wrapper.find('.cancel-queued-button').trigger('click')
+    await flushPromises()
+
+    expect(cancelQueuedRun).toHaveBeenCalledWith(12)
+    expect(wrapper.find('.cancel-queued-button').exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.transcriber.rerun.cancelled)
   })
 
   it('prepends an uploaded recording to the list', async () => {

@@ -26,14 +26,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
 
-from sqlalchemy import update
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import literal
 
 from autobot_shared.slm_credential_actions import SlmApprovalAction
 from models.approval import Approval, ApprovalStatus
 from services.approval_execution import CONSUMED_KEY
+from services.approval_lifecycle import approval_context_stamp_statement
 
 #: Decider names that are not a person: the internal-key identity and the route's fallback.
 _NOT_A_PERSON_PREFIXES = ("service:", "system:", "agent:")
@@ -85,12 +83,8 @@ async def claim_approval(
         raise ClaimRefused(reason)
     if record_first is not None and not await record_first(approval):
         raise ClaimNotRecorded("the claim could not be recorded")
-    spent = {CONSUMED_KEY: datetime.now(timezone.utc).isoformat()}
-    result = await session.execute(
-        update(Approval)
-        .where(Approval.id == approval_id, Approval.context[CONSUMED_KEY].astext.is_(None))
-        .values(context=Approval.context.concat(literal(spent, JSONB)))
-    )
+    spent_at = datetime.now(timezone.utc).isoformat()
+    result = await session.execute(approval_context_stamp_statement(approval_id, CONSUMED_KEY, spent_at))
     if result.rowcount != 1:
         raise ClaimRefused("approval already used")
     await session.commit()
@@ -126,16 +120,8 @@ async def record_outcome(
         or not context.get(CONSUMED_KEY)
     ):
         raise OutcomeRefused("no claimed approval for this action and node")
-    stamped = {OUTCOME_KEY: result}
-    written = await session.execute(
-        update(Approval)
-        .where(
-            Approval.id == approval_id,
-            Approval.context[CONSUMED_KEY].astext.is_not(None),
-            Approval.context[OUTCOME_KEY].astext.is_(None),
-        )
-        .values(context=Approval.context.concat(literal(stamped, JSONB)))
-    )
+    claimed = Approval.context[CONSUMED_KEY].astext.is_not(None)
+    written = await session.execute(approval_context_stamp_statement(approval_id, OUTCOME_KEY, result, claimed))
     if written.rowcount != 1:
         raise OutcomeRefused("the outcome is already recorded")
     return approval

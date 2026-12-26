@@ -14,7 +14,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_utils import parse_int_or_default
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 # One declared default per knob: the field default and the unparseable-value fallback both use
 # these. Readers (``chromadb_storage``) take the already-validated field and only clamp it (#20683).
@@ -25,7 +25,7 @@ DEFAULT_CODEBASE_INDEX_EMBED_BATCH_SIZE = 100
 
 
 class CodebaseIndexSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     codebase_index_batch_size: int = Field(default=DEFAULT_CODEBASE_INDEX_BATCH_SIZE, alias="CODEBASE_INDEX_BATCH_SIZE")
     codebase_index_embedding_mode: str = Field(default="precompute", alias="CODEBASE_INDEX_EMBEDDING_MODE")

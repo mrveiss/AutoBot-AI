@@ -24,7 +24,6 @@ _P = _I + "shared/scripts/"
 
 BACKEND_TOOLS: dict[str, str] = {
     _P + "analysis/test_service_registry.py": "backend tool: deliberately exercises utils.service_registry",
-    _P + "analysis/debug_circuit_breaker.py": "backend tool: inspects the backend's circuit-breaker manager state",
     _P + "analysis/demo_secure_web_research.py": "backend tool: demonstrates the backend's secure web research",
     _P + "analysis/main.py": "backend tool: starts the backend app via app_factory",
     _P + "analysis/simple_kb_test.py": "backend tool: checks the backend's KnowledgeBase",

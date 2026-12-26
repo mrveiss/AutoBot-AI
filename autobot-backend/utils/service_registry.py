@@ -34,6 +34,7 @@ import yaml
 
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
+from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.service_registry_core import (
     SERVICE_DEFINITIONS,
     DeploymentMode,
@@ -48,6 +49,7 @@ from config.manager import get_config_manager
 
 config = get_config_manager()
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CircuitBreakerDefaults, RetryConfig
 from autobot_shared.status_enums import HealthStatus
 from constants.api_constants import PATH_HEALTH
 
@@ -161,9 +163,10 @@ class ServiceRegistry:
                 health_endpoint=svc_def["health_endpoint"],
                 scheme=svc_def["schemes"].get(self.deployment_mode.value.split("_")[0], "http"),
                 timeout=config.get_timeout("service_registry", "default"),
-                retries=config.get_nested("service_registry.retries", 3),
+                retries=config.get_nested("service_registry.retries", RetryConfig.DEFAULT_RETRIES),
                 circuit_breaker_threshold=int(
-                    config.get_nested("circuit_breaker.service_registry.failure_threshold") or 5
+                    config.get_nested("circuit_breaker.service_registry.failure_threshold")
+                    or CircuitBreakerDefaults.DEFAULT_FAILURE_THRESHOLD
                 ),
                 circuit_breaker_timeout=config.get_timeout("circuit_breaker", "recovery"),
             )
@@ -188,9 +191,13 @@ class ServiceRegistry:
         """Load services from configuration file"""
         try:
             parser = yaml.safe_load if config_file.endswith((".yaml", ".yml")) else json.load
-            config = load_config_file(config_file, dict, "Service registry", parser=parser).values
+            loaded = load_config_file(config_file, dict, "Service registry", parser=parser).values
+            deployment = loaded.get("deployment") or {}
+            infrastructure = loaded.get("infrastructure") or {}
+            default_host = (infrastructure.get("defaults") or {}).get("localhost", NetworkConstants.LOCALHOST_IP)
+            default_port = (infrastructure.get("ports") or {}).get("default", 80)
 
-            services_config = config.get("services", {})
+            services_config = loaded.get("services", {})
             for service_name, service_data in services_config.items():
                 if service_name in self.services:
                     # Update existing service
@@ -203,12 +210,11 @@ class ServiceRegistry:
                     # Add new service
                     self.services[service_name] = ServiceConfig(
                         name=service_name,
-                        host=service_data.get("host", config.get("infrastructure.defaults.localhost")),
-                        port=service_data.get("port", config.get("infrastructure.ports.default", 80)),
-                        scheme=service_data.get("scheme", config.get("deployment.default_scheme", "http")),
+                        host=service_data.get("host", default_host),
+                        port=service_data.get("port", default_port),
+                        scheme=service_data.get("scheme", deployment.get("default_scheme", "http")),
                         health_endpoint=service_data.get(
-                            "health_endpoint",
-                            config.get("deployment.default_health_endpoint", "/health"),
+                            "health_endpoint", deployment.get("default_health_endpoint", PATH_HEALTH)
                         ),
                     )
 

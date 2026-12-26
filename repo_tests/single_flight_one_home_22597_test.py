@@ -65,10 +65,6 @@ _DEFERRED = {
         "autobot-backend/media/audio/chunked_transcription.py",
         "_load_model",
     ): "#22597: file owned by the voice work (M7)",
-    (
-        "autobot_shared/redis_management/connection_manager.py",
-        "_ensure_async_pool_exists",
-    ): "#23777, after open PR #23749",
 }
 
 #: Looks like single flight, judged a different thing: (file, name defined there) -> why.

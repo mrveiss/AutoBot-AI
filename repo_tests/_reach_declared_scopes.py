@@ -10,6 +10,20 @@ comment on ``DECLARED_SCOPES`` says why it is written by hand and compared in bo
 
 from __future__ import annotations
 
+from repo_tests._reach_declared_scopes_more import MORE_DECLARED_SCOPES
+
+
+def _merged_scopes(*parts: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """One record from its parts; a name in two of them is refused, never silently overwritten."""
+    merged: dict[str, tuple[str, ...]] = {}
+    for part in parts:
+        twice = sorted(set(merged) & set(part))
+        if twice:
+            raise ValueError(f"declared scope recorded twice: {twice}")
+        merged.update(part)
+    return merged
+
+
 #: What each scoped declaration claims, written out BY HAND rather than read from the constant the guard walks (#17844,
 #: review). Every call site passes `roots=SCAN_ROOTS` or the local equivalent, so narrowing that constant narrows the
 #: claim with it and `verify_scope` stays green over the smaller population -- which is the very mutation #17844's AC2
@@ -18,7 +32,7 @@ from __future__ import annotations
 #:
 #: Compared as a SET in both directions. Adding a scoped declaration means adding a line here, and that is the point --
 #: the scope is a decision, so it is written twice on purpose.
-DECLARED_SCOPES = {
+_HERE_DECLARED_SCOPES = {
     "repo-root-bootstrap-scripts": ("autobot-infrastructure/shared/scripts",),
     "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
@@ -31,48 +45,6 @@ DECLARED_SCOPES = {
         "repo_tests",
     ),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
-    "inline-lazy-singleton": (
-        ".claude",
-        "autobot-backend",
-        "autobot-infrastructure",
-        "autobot-npu-worker",
-        "autobot-slm-backend",
-        "autobot_shared",
-        "libs",
-        "pipeline-scripts",
-        "plugins",
-        "repo_tests",
-        "scripts",
-        "tools",
-    ),
-    "kb-destructive-paths": (
-        ".claude",
-        ".github",
-        "autobot-backend",
-        "autobot-browser-worker",
-        "autobot-frontend",
-        "autobot-infrastructure",
-        "autobot-npu-worker",
-        "autobot-slm-backend",
-        "autobot-slm-frontend",
-        "autobot-tts-worker",
-        "autobot_shared",
-        "check-grafana-health.sh",
-        "conftest.py",
-        "data",
-        "debug",
-        "docker",
-        "install.sh",
-        "libs",
-        "main.py",
-        "pipeline-scripts",
-        "plugins",
-        "run_agent.sh",
-        "scripts",
-        "site",
-        "sync-frontend.sh",
-        "verify_causal_extractor.py",
-    ),
     "llc-exception-text-sweep-files-21579": ("autobot-backend/llc",),
     "slm-users-db-scan": ("autobot-slm-backend",),
     "slm-manager-no-literal-tls-port-19832": ("autobot-slm-backend/ansible/roles/slm_manager",),
@@ -177,6 +149,7 @@ DECLARED_SCOPES = {
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
     "chat-single-delete-implementation": ("autobot-backend/api",),
     "ai-line-single-policy": ("autobot-backend", "autobot_shared"),
+    "approval-rows-append-only-17043": ("autobot-backend", "autobot_shared"),
     "hand-rolled-git": (
         ".claude/",
         ".github/",
@@ -520,6 +493,7 @@ DECLARED_SCOPES = {
     ),
     "store-fact-chokepoint": ("autobot-backend/", "autobot_shared/"),
     "ssh-restart-executor-scan": ("autobot-slm-backend",),
+    "config-manager-dotted-get-23767": ("autobot-backend",),
     "ssot-rehardcode-scan-19730": ("autobot-backend", "autobot_shared", "autobot-slm-backend"),
     "browser-service-routes-scan-19490": (
         "autobot-backend",
@@ -545,6 +519,9 @@ DECLARED_SCOPES = {
         "autobot_shared",
         "autobot-infrastructure",
         "autobot-npu-worker",
+    ),
+    "asyncio-subprocess-timeout-stops-child": (
+        *("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure", "autobot-npu-worker"),
     ),
     "schema-packages-manifests": (
         "autobot-backend",
@@ -592,3 +569,5 @@ DECLARED_SCOPES = {
         "autobot-infrastructure/",
     ),
 }
+
+DECLARED_SCOPES = _merged_scopes(_HERE_DECLARED_SCOPES, MORE_DECLARED_SCOPES)

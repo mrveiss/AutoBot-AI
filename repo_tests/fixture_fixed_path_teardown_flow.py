@@ -179,6 +179,7 @@ def _call_target_name(call: ast.Call) -> str | None:
     return None
 
 
+# scope-walk: tags each node with whether an if/ternary gates it, and enters class bodies, which run
 def _walk_scope_guarded(node: ast.AST, guarded: bool = False) -> Iterator[Tuple[ast.AST, bool]]:
     """Every node in *node*'s own scope, tagged with whether an if/ternary gates it.
 

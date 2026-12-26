@@ -137,7 +137,6 @@ _BASELINE = frozenset(
             "repo_tests/bare_default_route_dependency_guard_test.py",
             "repo_tests/with_error_handling_single_definition_test.py:134",
         ),
-        ("repo_tests/deployment_script_imports_resolve_test.py", "test_startup_coordinator.sh:15"),
         ("repo_tests/first_party_symbols_bound_test.py", "api/heartbeat.py:38"),
         ("repo_tests/first_party_symbols_bound_test.py", "autobot-backend/models/settings.py:24"),
         (

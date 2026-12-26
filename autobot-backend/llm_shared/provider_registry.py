@@ -48,6 +48,7 @@ from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_p
 from llm_shared.models import LLMRequest
 from prepared_facts import ProviderRuntimeFact
 
+from .allowed_providers import only_allowed
 from .base_provider import BaseProvider
 from .provider_degradation import AllCredentialsNeedReauthError, get_degradation_store
 
@@ -473,9 +474,8 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             chain=self._fallback_chain,
             registered=self._providers,
         )
-        candidates: List[str] = list(selection.candidates)
-        held_out = describe_exclusions(selection)
-        if held_out:
+        candidates: List[str] = only_allowed(selection.candidates)  # private content: see allowed_providers
+        if held_out := describe_exclusions(selection):
             logger.debug("%s", held_out)
 
         primary = candidates[0] if candidates else None

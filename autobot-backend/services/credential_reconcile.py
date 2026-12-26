@@ -68,7 +68,7 @@ def _read_sqlite_state(sqlite_path: str, fernet) -> tuple[dict[str, dict], int]:
 
     if not Path(sqlite_path).exists():
         raise FileNotFoundError(sqlite_path)
-    conn = sqlite3.connect(sqlite_path)
+    conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     undecryptable = 0
     try:
         conn.row_factory = sqlite3.Row

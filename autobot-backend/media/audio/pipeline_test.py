@@ -10,12 +10,14 @@
 """Unit tests for the one pinned Whisper inference path."""
 
 import os
+import wave
 from unittest.mock import MagicMock, patch
 
 from media.audio.pipeline import (
     suffix_for_mime,
     transcribe_array,
     transcribe_bytes,
+    transcribe_path,
     whisper_device,
     whisper_device_kwargs,
 )
@@ -239,3 +241,24 @@ class TestWhisperProviderReportsADependencyFailureAsUnavailable:
         with pytest.raises(wp.WhisperUnavailableError) as raised:
             wp.WhisperProvider()._transcribe_blocking("a.wav", "en")
         assert not isinstance(raised.value, ProviderUnavailable)
+
+
+def test_a_wav_header_that_states_no_data_reaches_long_form(tmp_path):
+    """A cut-off or streamed WAV claims 0 bytes of audio: that is an unknown length, not a short one (#23779)."""
+    path = str(tmp_path / "streamed.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+    with open(path, "ab") as fh:
+        fh.write(b"\x00\x01" * 100)  # audio the header does not count
+    asked = []
+
+    def pipe(_inputs, *, return_timestamps, generate_kwargs):
+        asked.append(return_timestamps)
+        if not return_timestamps:
+            raise ValueError("long-form audio needs timestamps")
+        return {"text": "all of it"}
+
+    assert transcribe_path(pipe, path).text == "all of it"
+    assert asked == [False, True]
