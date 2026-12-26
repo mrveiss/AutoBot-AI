@@ -143,7 +143,8 @@ class Approval(Base):
         "ApprovalComment",
         back_populates="approval",
         cascade="all, delete-orphan",
-        order_by="ApprovalComment.created_at",
+        # One transaction stamps one time: the system note then comes before the decider's comment (#17043).
+        order_by="[ApprovalComment.created_at, ApprovalComment.author_type != 'system', ApprovalComment.id]",
     )
     task_links = relationship(
         "TaskApprovalLink",

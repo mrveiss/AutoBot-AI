@@ -478,9 +478,9 @@ async def resubmit(
     _guard_resubmit(await svc.get(approval_id), body.context, current_user)
     try:
         approval = await svc.resubmit(
-            approval_id,
-            body.description,
-            body.context,
+            *(approval_id, body.description, body.context),
+            actor=current_user.get("username", "unknown"),
+            check=lambda row: _guard_resubmit(row, body.context, current_user),  # again, on the locked row
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
