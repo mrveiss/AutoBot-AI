@@ -41,4 +41,19 @@ describe('usePerformanceMonitoring trace errors (#14778)', () => {
     await fetchTraces({ hours: 1, page: 1, per_page: 50 })
     expect(error.value).toBe('HTTP 503')
   })
+
+  it('ignores a list request that fails after a newer one succeeded', async () => {
+    let failOlder!: (err: Error) => void
+    rawRequest.mockReset()
+      .mockReturnValueOnce(new Promise((_, reject) => { failOlder = reject }))
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ traces: [], total: 7 }) })
+    const { fetchTraces, error, loading, traceTotal } = setup()
+    const older = fetchTraces({ hours: 1 })
+    await fetchTraces({ hours: 24 })
+    failOlder(new Error('HTTP 503'))
+    await older
+    expect(error.value).toBeNull()
+    expect(loading.value).toBe(false)
+    expect(traceTotal.value).toBe(7)
+  })
 })

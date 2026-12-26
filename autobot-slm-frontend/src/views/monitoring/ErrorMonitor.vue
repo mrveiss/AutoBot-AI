@@ -11,7 +11,7 @@
  */
 
 import { ref, computed, onMounted } from 'vue'
-import { BaseAlert, BaseModal, usePagination, BasePagination, PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
+import { BaseAlert, BaseModal, usePagination, BasePagination, PollingPausedAlert, createLogger, createDateFormatter, useLatestRequest } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
 import type {
@@ -129,7 +129,12 @@ const formatTimestamp = createDateFormatter({
 
 
 
+// Only the latest request sets the data and the load status (#14778). The answer is about this read,
+// so the poller still counts a failed one that a newer request replaced.
+const requests = useLatestRequest()
+
 async function fetchData(): Promise<boolean> {
+  const token = requests.begin()
   isLoading.value = true
   try {
     // Build filter options
@@ -154,6 +159,7 @@ async function fetchData(): Promise<boolean> {
         api.getErrorComponents(24),
       ])
 
+    if (!requests.isCurrent(token)) return true
     stats.value = statsData
     errors.value = errorsData.errors
     totalErrors.value = errorsData.total
@@ -164,10 +170,10 @@ async function fetchData(): Promise<boolean> {
     return true
   } catch (err) {
     logger.error('Failed to fetch error data:', err)
-    loadFailed.value = true
+    if (requests.isCurrent(token)) loadFailed.value = true
     return false
   } finally {
-    isLoading.value = false
+    if (requests.isCurrent(token)) isLoading.value = false
   }
 }
 

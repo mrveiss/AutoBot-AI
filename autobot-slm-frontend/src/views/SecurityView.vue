@@ -17,6 +17,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import { BaseModal, usePagination, BasePagination, useToast, createLogger } from '@autobot/ui'
 import type { TLSEndpointResponse, FleetCert } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
@@ -58,8 +59,17 @@ const activeTab = computed(() => resolveSecurityTab(route.params.tab))
 function navigateToTab(tab: string): void {
   router.push({ name: 'security', params: { tab } })
 }
-const loading = ref(false)
-const error = ref<string | null>(null)
+// Each tab has its own load status, so a late reply for one tab never shows on another (#14778).
+const loads = {
+  overview: useLatestLoad(),
+  certificates: useLatestLoad(),
+  audit: useLatestLoad(),
+  threats: useLatestLoad(),
+  policies: useLatestLoad(),
+}
+const activeLoad = computed(() => (activeTab.value === 'tls-settings' ? null : loads[activeTab.value]))
+const loading = computed(() => activeLoad.value?.loading.value ?? false)
+const error = computed(() => activeLoad.value?.error.value ?? null)
 
 // Data
 const overview = ref<SecurityOverview | null>(null)
@@ -73,8 +83,9 @@ const policiesTotal = ref(0)
 
 // Fleet cert expiry data (Issue #926 Phase 7)
 const fleetCerts = ref<FleetCert[]>([])
-const fleetCertsLoading = ref(false)
-const fleetCertsFailed = ref(false)
+const fleetLoad = useLatestLoad()
+const fleetCertsLoading = fleetLoad.loading
+const fleetCertsFailed = computed(() => fleetLoad.error.value !== null)
 
 // TLS Certificates Data (Issue #725)
 const tlsEndpoints = ref<TLSEndpointResponse[]>([])
@@ -163,56 +174,47 @@ const severityName = (severity: string) => (severity in severityColors ? t(`secu
 
 // API calls
 async function fetchOverview() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityOverview()
-    overview.value = response
-    logger.info('Security overview loaded')
-  } catch (err) {
-    logger.error('Failed to fetch security overview:', err)
-    error.value = t('securityView.failedToLoadSecurityOverview')
-  } finally {
-    loading.value = false
-  }
+  await loads.overview.load(
+    () => slmApi.getSecurityOverview(),
+    (response) => {
+      overview.value = response
+      logger.info('Security overview loaded')
+    },
+    (err) => {
+      logger.error('Failed to fetch security overview:', err)
+      return t('securityView.failedToLoadSecurityOverview')
+    },
+  )
 }
 
 async function fetchAuditLogs() {
-  try {
-    loading.value = true
-    error.value = null
-    const response = await slmApi.getAuditLogs(
-      auditPage.value,
-      auditPerPage.value,
-      auditCategoryFilter.value || undefined
-    )
-    auditLogs.value = response.logs
-    auditLogsTotal.value = response.total
-    logger.info('Audit logs loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch audit logs:', err)
-    error.value = t('securityView.failedToLoadAuditLogs')
-  } finally {
-    loading.value = false
-  }
+  await loads.audit.load(
+    () => slmApi.getAuditLogs(auditPage.value, auditPerPage.value, auditCategoryFilter.value || undefined),
+    (response) => {
+      auditLogs.value = response.logs
+      auditLogsTotal.value = response.total
+      logger.info('Audit logs loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch audit logs:', err)
+      return t('securityView.failedToLoadAuditLogs')
+    },
+  )
 }
 
 async function fetchSecurityEvents() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityEvents(
-      eventsPage.value,
-      eventsPerPage.value,
-      eventSeverityFilter.value || undefined
-    )
-    securityEvents.value = response.events
-    eventsTotal.value = response.total
-    logger.info('Security events loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch security events:', err)
-    error.value = t('securityView.failedToLoadSecurityEvents')
-  } finally {
-    loading.value = false
-  }
+  await loads.threats.load(
+    () => slmApi.getSecurityEvents(eventsPage.value, eventsPerPage.value, eventSeverityFilter.value || undefined),
+    (response) => {
+      securityEvents.value = response.events
+      eventsTotal.value = response.total
+      logger.info('Security events loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch security events:', err)
+      return t('securityView.failedToLoadSecurityEvents')
+    },
+  )
 }
 
 function onAuditCategoryChange() {
@@ -236,54 +238,47 @@ async function fetchThreatSummary() {
 }
 
 async function fetchPolicies() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityPolicies(
-      policiesPage.value,
-      policiesPerPage.value
-    )
-    policies.value = response.policies
-    policiesTotal.value = response.total
-    logger.info('Security policies loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch security policies:', err)
-    error.value = t('securityView.failedToLoadSecurityPolicies')
-  } finally {
-    loading.value = false
-  }
+  await loads.policies.load(
+    () => slmApi.getSecurityPolicies(policiesPage.value, policiesPerPage.value),
+    (response) => {
+      policies.value = response.policies
+      policiesTotal.value = response.total
+      logger.info('Security policies loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch security policies:', err)
+      return t('securityView.failedToLoadSecurityPolicies')
+    },
+  )
 }
 
 // Fleet cert expiry (Issue #926 Phase 7)
 async function fetchFleetCerts() {
-  fleetCertsLoading.value = true
-  fleetCertsFailed.value = false
-  try {
-    const data = await slmApi.getFleetCerts()
-    fleetCerts.value = data
-  } catch (err) {
-    logger.error('Failed to fetch fleet cert expiry:', err)
-    fleetCertsFailed.value = true
-  } finally {
-    fleetCertsLoading.value = false
-  }
+  await fleetLoad.load(
+    () => slmApi.getFleetCerts(),
+    (certs) => { fleetCerts.value = certs },
+    (err) => {
+      logger.error('Failed to fetch fleet cert expiry:', err)
+      return t('securityView.fleetCertsLoadFailed')
+    },
+  )
 }
 
 // TLS Certificates functions (Issue #725)
 async function fetchTlsEndpoints() {
-  try {
-    loading.value = true
-    error.value = null
-    const response = await slmApi.getTlsEndpoints(true)
-    tlsEndpoints.value = response.endpoints
-    tlsEndpointsTotal.value = response.total
-    tlsExpiringSoon.value = response.expiring_soon
-    logger.info('TLS endpoints loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch TLS endpoints:', err)
-    error.value = t('securityView.failedToLoadTlsCertificates')
-  } finally {
-    loading.value = false
-  }
+  await loads.certificates.load(
+    () => slmApi.getTlsEndpoints(true),
+    (response) => {
+      tlsEndpoints.value = response.endpoints
+      tlsEndpointsTotal.value = response.total
+      tlsExpiringSoon.value = response.expiring_soon
+      logger.info('TLS endpoints loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch TLS endpoints:', err)
+      return t('securityView.failedToLoadTlsCertificates')
+    },
+  )
 }
 
 async function deleteTlsCertificate(credentialId: string) {
@@ -448,7 +443,6 @@ function loadTab(tabId: string) {
   auditPage.value = 1
   eventsPage.value = 1
   policiesPage.value = 1
-  error.value = null
 
   switch (tabId) {
     case 'overview':

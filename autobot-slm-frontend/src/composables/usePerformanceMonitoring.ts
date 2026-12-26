@@ -12,7 +12,7 @@
  */
 
 import { ref, onMounted } from 'vue'
-import { HttpError, createLogger } from '@autobot/ui'
+import { HttpError, createLogger, useLatestRequest } from '@autobot/ui'
 import { throwIfFailed, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { slmApiClient } from '@/utils/ApiClient'
 
@@ -167,7 +167,11 @@ export function usePerformanceMonitoring(options: {
     }
   }
 
+  // Only the latest list request sets the list, the error and the loading state (#14778).
+  const traceRequests = useLatestRequest()
+
   async function fetchTraces(params: TraceQueryParams = {}): Promise<void> {
+    const token = traceRequests.begin()
     loading.value = true
     error.value = null
     try {
@@ -181,14 +185,15 @@ export function usePerformanceMonitoring(options: {
       const queryStr = query.toString()
       const url = `/performance/traces${queryStr ? `?${queryStr}` : ''}`
       const data = await apiRequest<{ traces: TraceItem[]; total: number }>(url)
+      if (!traceRequests.isCurrent(token)) return
       traces.value = data.traces ?? []
       traceTotal.value = data.total ?? 0
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch traces'
       logger.error('Failed to fetch traces:', err)
-      error.value = message
+      if (traceRequests.isCurrent(token)) error.value = message
     } finally {
-      loading.value = false
+      if (traceRequests.isCurrent(token)) loading.value = false
     }
   }
 

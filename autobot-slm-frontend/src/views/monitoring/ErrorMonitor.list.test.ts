@@ -97,4 +97,17 @@ describe('ErrorMonitor list (#14778)', () => {
     await refresh()
     expect(wrapper.find(LOAD_ERROR).exists()).toBe(false)
   })
+
+  it('ignores a request that fails after a newer one succeeded', async () => {
+    let failOlder!: (err: Error) => void
+    api.getRecentErrors.mockReturnValueOnce(new Promise((_, reject) => { failOlder = reject }))
+    await show()
+    await wrapper.find('select').trigger('change')
+    await flushPromises()
+    expect(api.getRecentErrors).toHaveBeenCalledTimes(2)
+    failOlder(new Error('HTTP 503'))
+    await flushPromises()
+    expect(wrapper.find(LOAD_ERROR).exists()).toBe(false)
+    expect(wrapper.find(TABLE).text()).toContain('disk almost full')
+  })
 })

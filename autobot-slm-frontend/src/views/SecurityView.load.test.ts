@@ -6,8 +6,8 @@
 // The route decides which tab of the security page is open, so opening it by a link or with Back
 // loads its data, and a list that did not load never reads as an empty one (#14778).
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/locales/en.json'
@@ -30,6 +30,9 @@ import SecurityView from './SecurityView.vue'
 
 const S = en.securityView
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
+
+// The views share the reactive route, so one that stays mounted would load its tab in a later test too.
+enableAutoUnmount(afterEach)
 
 async function open(tab: string) {
   route.params.tab = tab
@@ -75,6 +78,31 @@ describe('SecurityView loads the tab the route names (#14778)', () => {
     expect(wrapper.text()).toContain(S.fleetCertsLoadFailed)
     expect(wrapper.text()).not.toContain(S.noTLSCertificatesFoundClickUpload)
     expect(wrapper.text()).not.toContain(S.noCertRecordsYetRun)
+  })
+
+  it('ignores a fleet request that fails after a newer one succeeded', async () => {
+    let failOlder!: (err: Error) => void
+    api.getFleetCerts.mockReturnValueOnce(new Promise((_, reject) => { failOlder = reject }))
+    const wrapper = await open('certificates')
+    await wrapper.findAll('[role="tab"]').find((b) => b.text() === S.tLSCertificates)!.trigger('click')
+    await flushPromises()
+    expect(api.getFleetCerts).toHaveBeenCalledTimes(2)
+    failOlder(new Error('HTTP 503'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(S.fleetCertsLoadFailed)
+    expect(wrapper.text()).toContain(S.noCertRecordsYetRun)
+  })
+
+  it('does not show the late failure of one tab on another', async () => {
+    let failAudit!: (err: Error) => void
+    api.getAuditLogs.mockReturnValueOnce(new Promise((_, reject) => { failAudit = reject }))
+    const wrapper = await open('audit')
+    route.params.tab = 'certificates'
+    await flushPromises()
+    failAudit(new Error('HTTP 503'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(S.failedToLoadAuditLogs)
+    expect(wrapper.text()).toContain(S.noTLSCertificatesFoundClickUpload)
   })
 
   it('drops the error of the audit log once a later request succeeds', async () => {
