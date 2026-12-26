@@ -39,10 +39,11 @@ _SUFFIXES = (".yml", ".yaml", ".ini", ".sh")
 #: trailing comment; its tag is read whole (``${X:-10}`` or ``-ubuntu`` stays in and fails equality).
 #: An untagged image, an unpinned ``apt-get install`` and ``latest`` read as ``latest``.
 _SITE = re.compile(
-    r"\$\{(?P<stool>PROMETHEUS|GRAFANA)_VERSION:[-=](?P<sv>[^}\s]+)\}"
-    r"|(?P<etool>PROMETHEUS|GRAFANA)_VERSION\s*=\s*[\"']?(?P<ev>[^\s\"'#]+)"
-    r"|(?P<tool>prometheus|grafana|node_exporter)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|]+?)[\"']?\s*(?:#.*)?$"
-    r"|image:\s*[\"']?(?:[\w.-]+(?::\d+)?/)*(?:prom/(?P<itool>prometheus)|grafana/(?P<gtool>grafana)(?:-oss)?)"
+    r"\$\{(?P<stool>PROMETHEUS|GRAFANA|NODE_EXPORTER)_VERSION:[-=](?P<sv>[^}\s]+)\}"
+    r"|(?P<etool>PROMETHEUS|GRAFANA|NODE_EXPORTER)_VERSION\s*=\s*[\"']?(?P<ev>[^\s\"'#]+)"
+    r"|(?P<tool>prometheus|grafana|node[_-]exporter)_version\s*[:=]\s*[\"']?(?P<v>[\w.{}\s|-]+?)[\"']?\s*(?:#.*)?$"
+    r"|image:\s*[\"']?(?:[\w.-]+(?::\d+)?/)*"
+    r"(?:prom(?:etheus)?/(?P<itool>prometheus|node-exporter)|grafana/(?P<gtool>grafana)(?:-oss)?)"
     r"(?::v?(?P<iv>[^\s@\"'#]+))?(?:@\S+?)?[\"']?\s*(?:#.*)?$"
     r"|apt-get\s+install\b[^\n]*?\s[\"']?(?P<atool>prometheus|grafana)"
     r"(?:=(?P<av>[^\s\"'$][^\s\"']*))?[\"']?(?=\s|$)",
@@ -94,6 +95,7 @@ def sites(text: str) -> list[tuple[str, str]]:
     for m in _SITE.finditer(text):
         g = m.groupdict()
         tool = next(g[k] for k in ("stool", "etool", "tool", "itool", "gtool", "atool") if g[k]).lower()
+        tool = tool.replace("-", "_")  # ``node-exporter`` is the image's spelling of the same tool
         found.append((tool, (g["sv"] or g["ev"] or g["v"] or g["iv"] or g["av"] or "latest").strip()))
     return found
 
@@ -134,6 +136,12 @@ def test_every_statement_is_a_pinned_copy_equal_to_the_home() -> None:
         ("grafana_version: latest\n", [("grafana", "latest")]),
         ("grafana_version=latest\n", [("grafana", "latest")]),
         ('node_exporter_version: "1.7.0"\n', [("node_exporter", "1.7.0")]),
+        ('node_exporter_version: "1.8.0-rc.0"\n', [("node_exporter", "1.8.0-rc.0")]),
+        ('node-exporter_version: "1.7.0"\n', [("node_exporter", "1.7.0")]),
+        ("    image: prom/node-exporter:v1.8.0\n", [("node_exporter", "1.8.0")]),
+        ("    image: quay.io/prometheus/node-exporter:v1.8.0\n", [("node_exporter", "1.8.0")]),
+        ("NODE_EXPORTER_VERSION=1.8.0\n", [("node_exporter", "1.8.0")]),
+        ('url="v${NODE_EXPORTER_VERSION:-1.8.0}"\n', [("node_exporter", "1.8.0")]),
         ("    image: prom/prometheus:v2.53.0\n", [("prometheus", "2.53.0")]),
         ("    image: grafana/grafana\n", [("grafana", "latest")]),
         ('grafana_version: "11.1.0"  # pinned copy\n', [("grafana", "11.1.0")]),
