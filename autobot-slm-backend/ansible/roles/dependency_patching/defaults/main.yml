@@ -61,24 +61,9 @@ constraints_path: "{{ autobot.base_dir }}/constraints/shared.txt"
 # but where the shipped manifest carries an upper bound the bound comes with it
 # -- an unbounded upgrade past a cap the requirements file sets would break the
 # venv the run is meant to protect, and this map has no other constraint source.
-python_security_updates:
-  # -------------------------------------------------------------------------
-  # The floors that mirrored a shipped requirements declaration (langchain-core, nltk, aiohttp,
-  # python-multipart, cryptography, pillow, protobuf, pypdf, markdownify, requests) left this map
-  # for constraints/shared.txt (#18060): a package the SSOT constrains may not be restated here,
-  # and the venv's copy is upgraded in place through the -c the install passes.
-  # -------------------------------------------------------------------------
-  # -------------------------------------------------------------------------
-  # Floors no `requirements*.txt` carries: these arrive transitively, so this
-  # map is the only place their patched version is stated. The parity guard has
-  # nothing to compare them against -- keep them, and bump them by advisory.
-  # filelock left this list for constraints/shared.txt (#19426): a package the
-  # SSOT constrains may not be restated here (ansible_requirements_parity_test).
-  # -------------------------------------------------------------------------
-  keras: "3.12.0"
-  marshmallow: "3.26.2"
-  urllib3: "2.6.0"
-  werkzeug: "3.1.4"
+# Empty since #23870: the last floors (keras, marshmallow, urllib3, werkzeug) are in constraints/shared.txt too, so the
+# SLM's updater applies them. Every constrained package a venv holds is upgraded through the -c the install passes.
+python_security_updates: {}
 
 # Service restart after update
 restart_service_after_update: true

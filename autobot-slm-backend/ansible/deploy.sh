@@ -347,30 +347,10 @@ rollback_deployment() {
     error_exit "deploy.sh cannot roll back. Use the SLM updater instead: Maintenance > Updates > Code Sync, 'Roll back to an earlier version' (gated by SLM_ROLLBACK_ENABLED; see docs/runbooks/CODE_UPDATE.md). Fix forward on main."
 }
 
-# Dependency patching - Issue #682
-# oVirt-style rolling updates for Python dependencies
+# Retired (#23870, owner decision 2026-12-26). It installed nothing where a service's virtual environment was not the
+# one the role names, and could leave the backend stopped. The SLM's updater is the one way to update packages.
 patch_dependencies() {
-    local dry_run="${1:-false}"
-    local extra_args=""
-
-    log "INFO" "🔧 Starting dependency patching (rolling updates)..."
-    log "INFO" "Mode: $([ "$dry_run" = "true" ] && echo "DRY RUN" || echo "LIVE UPDATE")"
-
-    if [[ "$dry_run" == "true" ]]; then
-        extra_args="-e dry_run=true --check"
-    else
-        extra_args="-e auto_confirm=true"
-    fi
-
-    run_playbook "patch-dependencies.yml" "Dependency patching (CVE remediation)" "$extra_args"
-
-    if [[ "$dry_run" != "true" ]]; then
-        log "INFO" "Running pip-audit to verify CVE remediation..."
-        # Verify on backend (primary Python service)
-        ansible backend -i "$INVENTORY_FILE" -m shell -a "source {{ autobot.base_dir }}/venv/bin/activate && pip-audit 2>/dev/null | head -20" --become || true
-    fi
-
-    success "Dependency patching completed"
+    error_exit "deploy.sh no longer updates Python packages. Use the SLM updater instead: Maintenance > Updates > Code Sync. It installs every component's packages with the minimum versions in constraints/shared.txt."
 }
 
 # Rollback dependencies - Issue #682
@@ -481,9 +461,9 @@ OPTIONS:
   --vault-file FILE   Path to vault password file (default: prompt)
 
   Dependency Patching (Issue #682):
-  --patch-dependencies        Update Python dependencies with CVE fixes (rolling update)
-  --patch-dependencies-check  Dry run - preview dependency updates
-  --rollback-dependencies     Rollback dependencies to last backup
+  --patch-dependencies        Refuses; use the SLM updater (Maintenance > Updates > Code Sync)
+  --patch-dependencies-check  Refuses, as above
+  --rollback-dependencies     Rollback dependencies to the last backup an earlier run made
 
   System Package Updates (Issue #682):
   --patch-system              Update all system packages (apt upgrade)
@@ -636,15 +616,8 @@ main() {
                     error_exit "--vault-file requires a file path argument"
                 fi
                 ;;
-            --patch-dependencies)
-                check_prerequisites
-                test_connectivity
-                patch_dependencies false
-                ;;
-            --patch-dependencies-check)
-                check_prerequisites
-                test_connectivity
-                patch_dependencies true
+            --patch-dependencies|--patch-dependencies-check)
+                patch_dependencies
                 ;;
             --rollback-dependencies)
                 check_prerequisites

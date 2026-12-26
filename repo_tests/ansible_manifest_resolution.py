@@ -150,12 +150,6 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "bootstraps pip/setuptools/wheel on the system interpreter before any component venv "
         "exists; no manifest feeds it, and it names no versions",
     ),
-    (f"{_ROLES}/dependency_patching/defaults/main.yml", ""): Resolution(
-        (EVERY_MANIFEST,),
-        "python_security_updates is rendered into a requirements file and installed into every "
-        "autobot venv on the host, so its floors must contradict no manifest (#15597)",
-        unanchored=("keras", "marshmallow", "urllib3", "werkzeug"),
-    ),
     (f"{_ROLES}/dependency_patching/tasks/update-venv.yml", "{{ host_venv_path }}"): Resolution(
         (EVERY_MANIFEST,),
         "the task that installs the rendered security floors, once per venv the role finds on the host",

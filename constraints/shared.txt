@@ -36,6 +36,13 @@ chromadb>=1.5.9,<2.0.0
 # Was also a stale 3.20.1 floor in ansible dependency_patching; that restatement is removed.
 filelock>=4.7.0
 
+# Security floors of packages that arrive only through others (#544). No manifest names them. They were stated in the
+# ansible dependency_patching role, which the updater does not run (#23870).
+keras>=3.12.0
+marshmallow>=3.26.2
+urllib3>=2.6.0
+werkzeug>=3.1.4
+
 # starlette: the security floor for the O(n^2) Range-header DoS. fastapi itself only requires
 # starlette>=0.46.0, so its floor does not imply this one and it is declared here for every manifest.
 # EXACT pin (#22726): starlette, fastapi, pydantic, pydantic-core and python-multipart shape the generated
