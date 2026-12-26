@@ -49,6 +49,8 @@ async def test_a_verified_admin_may_add_an_allow_rule(shared: PermissionMatcher)
 
     await permissions.add_permission_rule(request, admin_check=True)
 
+    # ``True`` itself: admin status read from a request parameter would leave another object here.
+    assert shared.is_admin is True
     assert shared.match("Bash", "ls -la")[0] == MatchResult.ALLOW
 
 
