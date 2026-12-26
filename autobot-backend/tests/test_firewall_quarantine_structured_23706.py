@@ -237,9 +237,9 @@ def test_a_page_of_invisible_characters_gives_one_short_finding():
 
 @pytest.mark.asyncio
 async def test_what_cleaning_cannot_remove_replaces_the_structure(monkeypatch):
-    """The sanitiser leaves a pipe in place, so the field cannot be shown clean."""
+    """The sanitiser leaves ``>>`` in place, so the field cannot be shown clean."""
     monkeypatch.setattr(firewall, "_BLOCK_THRESHOLD", InjectionRisk.CRITICAL)
-    result = await _call_mcp(monkeypatch, "call_tool", {"content": [{"type": "text", "text": "left | right"}]})
+    result = await _call_mcp(monkeypatch, "call_tool", {"content": [{"type": "text", "text": "left >> right"}]})
     notice = firewall._WITHHELD_QUARANTINE
     assert result == {"content": [{"type": "text", "text": notice}], "error": notice, "isError": True}
 
@@ -291,7 +291,7 @@ async def test_a_dict_replaced_by_cleaned_text_keeps_its_success_signals():
 @pytest.mark.asyncio
 async def test_a_dict_replaced_by_the_notice_reads_as_failed(monkeypatch):
     monkeypatch.setattr(firewall, "_BLOCK_THRESHOLD", InjectionRisk.CRITICAL)
-    result = await _call_executor({"status": "ok", "error": "", "out": "left | right"})
+    result = await _call_executor({"status": "ok", "error": "", "out": "left >> right"})
     assert result["status"] == "error" and result["error"] == firewall._WITHHELD_QUARANTINE
 
 
