@@ -5,6 +5,7 @@
 
 import { ref, onMounted } from 'vue'
 import { BaseAlert } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -114,7 +115,7 @@ onMounted(fetchGoals)
 
     <div v-if="isLoading" class="text-center py-12 text-autobot-text-muted">{{ t('llc.goals.loading') }}</div>
 
-    <div v-else-if="goals.length === 0 && !error" class="text-center py-12 text-autobot-text-muted">{{ t('llc.goals.empty') }}</div>
+    <ListEmptyState v-else-if="goals.length === 0 && !error" icon="bullseye" :title="t('llc.goals.empty')" :message="t('llc.goals.emptyHint')" data-testid="goals-empty" />
 
     <div v-else class="space-y-1">
       <GoalTreeNode
