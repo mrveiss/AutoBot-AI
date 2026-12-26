@@ -97,7 +97,8 @@ def _rules(rel: str, source: str) -> list[str]:
             _CHAT,
             "def f():\n    from os import getenv as load\n    load('A')\n"
             "def g():\n    from importlib import import_module as load\n    load('llc.kb')",
-            [guard.ENV_RULE, "imports-module"],
+            # a name with two kinds in the file counts as both at every call, so g() is an env read as well
+            [guard.ENV_RULE, guard.ENV_RULE, "imports-module"],
             id="one-name-two-kinds",
         ),
         pytest.param(
