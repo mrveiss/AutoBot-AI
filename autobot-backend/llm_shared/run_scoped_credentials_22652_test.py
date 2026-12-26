@@ -186,8 +186,7 @@ async def test_a_refused_provider_is_not_replaced_by_the_operators(name):
 
 @pytest.mark.asyncio
 async def test_the_operators_vllm_engine_starts(monkeypatch):
-    from .providers import vllm_base
-
+    vllm_base = importlib.import_module("llm_shared.providers.vllm_base")  # by full name: never the package stub
     engine = MagicMock(return_value=MagicMock(initialize=AsyncMock()))
     monkeypatch.setattr(vllm_base, "VLLMProvider", engine)
 

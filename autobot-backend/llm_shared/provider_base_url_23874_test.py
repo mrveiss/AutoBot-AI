@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
-import re
 import socket
 import sys
 from contextlib import asynccontextmanager
@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from autobot_shared.http_egress_guard import EgressBlockedError
+from autobot_shared.testfile_names import is_test_filename
 
 from .base_provider import BaseProvider
 from .models import LLMRequest
@@ -53,8 +54,7 @@ def _groq_sdk(monkeypatch) -> list:
 
 def _huggingface_http(monkeypatch) -> list:
     """Record every ``(url, headers)`` HuggingFace would post to; no network."""
-    from .providers import huggingface
-
+    huggingface = _provider_module("huggingface")
     posted: list = []
     reply = MagicMock(status=200)
     reply.json = AsyncMock(return_value={"choices": [{"message": {"content": "ok"}}]})
@@ -117,44 +117,60 @@ _SENDS_TO_SETTING = {
 _TAKES_NO_ADDRESS = {"BedrockProvider", "VertexAIProvider", "VLLMBaseProvider"}
 
 
-def _provider_classes() -> list:
-    """Every ``BaseProvider`` subclass defined in ``llm_shared/providers``, found rather than listed."""
+def _provider_modules() -> dict[str, str]:
+    """Every ``BaseProvider`` subclass defined in ``llm_shared/providers`` -> its module.
+
+    Read from the source, so listing them imports nothing.
+    """
+    home: dict[str, str] = {}
+    bases: dict[str, set[str]] = {}
     for path in sorted((Path(__file__).parent / "providers").glob("*.py")):
-        if not path.stem.endswith("_test") and re.search(r"^class \w+Provider\b", path.read_text("utf-8"), re.M):
-            importlib.import_module(f"llm_shared.providers.{path.stem}")
-    found, pending = set(), [BaseProvider]
-    while pending:
-        for child in pending.pop().__subclasses__():
-            pending.append(child)
-            if child.__module__.startswith("llm_shared.providers.") and not child.__module__.endswith("_test"):
-                found.add(child)
-    return sorted(found, key=lambda c: c.__name__)
+        if is_test_filename(path.name):
+            continue
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.ClassDef):
+                home[node.name] = path.stem
+                bases[node.name] = {ast.unparse(base).rsplit(".", 1)[-1] for base in node.bases}
+    found: set[str] = set()
+    while new := {name for name in bases if bases[name] & (found | {"BaseProvider"})} - found:
+        found |= new
+    return {name: home[name] for name in sorted(found)}
+
+
+_MODULES = _provider_modules()
+
+
+def _provider_module(stem: str) -> ModuleType:
+    """Imported by its full name: ``from .providers import x`` may answer with conftest's package stub."""
+    return importlib.import_module(f"llm_shared.providers.{stem}")
+
+
+def _provider_class(name: str) -> type:
+    return getattr(_provider_module(_MODULES[name]), name)
 
 
 def test_every_provider_is_known_to_send_to_its_base_url_or_to_take_none():
-    assert {c.__name__ for c in _provider_classes()} == set(_SENDS_TO_SETTING) | _TAKES_NO_ADDRESS
+    assert set(_MODULES) == set(_SENDS_TO_SETTING) | _TAKES_NO_ADDRESS
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cls", _provider_classes(), ids=lambda c: c.__name__)
-async def test_the_judged_address_is_the_called_one(cls, monkeypatch):
-    provider = cls(settings={"base_url": _INTERNAL, "api_key": "k", "api_token": "k", "model": "m"})
+@pytest.mark.parametrize("name", _MODULES)
+async def test_the_judged_address_is_the_called_one(name, monkeypatch):
+    provider = _provider_class(name)(settings={"base_url": _INTERNAL, "api_key": "k", "api_token": "k", "model": "m"})
 
     judged = provider_base_url(provider)
 
-    if cls.__name__ in _TAKES_NO_ADDRESS:
+    if name in _TAKES_NO_ADDRESS:
         assert judged is None
     else:
         assert judged == _INTERNAL
-        assert (await _SENDS_TO_SETTING[cls.__name__](provider, monkeypatch)).startswith(_INTERNAL)
+        assert (await _SENDS_TO_SETTING[name](provider, monkeypatch)).startswith(_INTERNAL)
 
 
 @pytest.mark.asyncio
 async def test_groq_with_an_internal_base_url_reaches_only_that_host(switch_on, monkeypatch):
-    from .providers.groq import GroqProvider
-
     built = _groq_sdk(monkeypatch)
-    provider = GroqProvider(settings={"api_key": "k", "base_url": _INTERNAL})
+    provider = _provider_class("GroqProvider")(settings={"api_key": "k", "base_url": _INTERNAL})
 
     await assert_provider_egress_allowed("groq", provider_base_url(provider))
     provider._create_client()
@@ -164,10 +180,8 @@ async def test_groq_with_an_internal_base_url_reaches_only_that_host(switch_on, 
 
 @pytest.mark.asyncio
 async def test_huggingface_with_an_internal_base_url_reaches_only_that_host(switch_on, monkeypatch):
-    from .providers.huggingface import HuggingFaceProvider
-
     posted = _huggingface_http(monkeypatch)
-    provider = HuggingFaceProvider(settings={"api_token": "k", "base_url": _INTERNAL})
+    provider = _provider_class("HuggingFaceProvider")(settings={"api_token": "k", "base_url": _INTERNAL})
 
     response = await provider.chat_completion(_request())
 
@@ -178,7 +192,7 @@ async def test_huggingface_with_an_internal_base_url_reaches_only_that_host(swit
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["GroqProvider", "HuggingFaceProvider", "VertexAIProvider", "BedrockProvider"])
 async def test_a_hosted_provider_with_no_internal_address_is_refused(switch_on, name):
-    cls = next(c for c in _provider_classes() if c.__name__ == name)
+    cls = _provider_class(name)
     # Vertex and Bedrock send to no base_url: an internal one in their settings must not let them through.
     provider = cls(settings={"base_url": _INTERNAL} if name in _TAKES_NO_ADDRESS else {})
 
@@ -188,8 +202,7 @@ async def test_a_hosted_provider_with_no_internal_address_is_refused(switch_on, 
 
 @pytest.mark.asyncio
 async def test_no_system_or_sign_in_token_goes_to_a_callers_huggingface_base_url(monkeypatch):
-    from .providers import huggingface
-
+    huggingface = _provider_module("huggingface")
     monkeypatch.setattr(huggingface, "resolve_provider_key", lambda *_a: "system-token")
     posted = _huggingface_http(monkeypatch)
     provider = huggingface.HuggingFaceProvider(settings={"base_url": _INTERNAL})
