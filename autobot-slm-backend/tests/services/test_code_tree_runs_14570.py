@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.eventually import eventually
 from services import code_tree_lock as tree
 
 _SLM = Path(__file__).resolve().parents[2]
@@ -244,14 +245,18 @@ async def test_cancel_stops_the_playbook_and_its_workers_before_it_answers(infra
 
 
 @pytest.mark.asyncio
-async def test_a_run_cancelled_while_it_waits_for_the_checkout_never_starts(executor, infra, cancellable, tmp_path):
+async def test_a_run_cancelled_while_it_waits_for_the_checkout_never_starts(
+    executor, infra, cancellable, tmp_path, monkeypatch
+):
+    waiting, real = [], tree._try
+    monkeypatch.setattr(tree, "_try", lambda *args: real(*args) or waiting.append(args))
     started = tmp_path / "started"
     async with tree.tree_for_writing(_root(executor), "git pull"):
         await cancellable(f"touch {started}")
-        await asyncio.sleep(0.2)
+        await eventually(lambda: waiting, watch=infra._tasks["e1"])
         await infra.cancel_execution("e1", {})
-    await asyncio.sleep(0.2)
-    assert not started.exists() and infra._tasks["e1"].cancelled()
+        assert infra._tasks["e1"].cancelled(), "nothing is left that could start it once the checkout is free"
+    assert not started.exists()
 
 
 async def _start_through_the_page(infra, monkeypatch, name: str = "restart.yml") -> str:
@@ -311,7 +316,7 @@ async def test_a_cancel_lets_a_role_installation_finish_and_starts_no_playbook(i
     await infra.cancel_execution(execution_id, {})
     may_end.set()
     assert await _until(lambda: ended)
-    await asyncio.sleep(0.1)
+    await eventually(lambda: execution_id not in infra._tasks)  # only that task could begin the second one
     assert ended == ["one"], "the second node's installation must not begin"
     assert playbook.await_count == 0
     assert infra._executions[execution_id].status == infra.PlaybookStatus.CANCELLED

@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from autobot_shared.eventually import eventually
 from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.subprocess_reap import kill_and_reap
 from services import code_tree_lock as tree
@@ -61,6 +62,22 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(tree, "UPDATE_WAIT_S", 20)
     monkeypatch.setattr(tree, "READER_WAIT_S", 20)
     return root
+
+
+@pytest.fixture()
+def refused(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Who found a lock taken, in order: a run in this list is waiting, however slow the machine is."""
+    names: list[str] = []
+    real = tree._try
+
+    def _try(fd: int, mode: int, purpose: str) -> bool:
+        got = real(fd, mode, purpose)
+        if not got:
+            names.append(purpose)
+        return got
+
+    monkeypatch.setattr(tree, "_try", _try)
+    return names
 
 
 def _ansible(root: Path) -> Path:
@@ -156,7 +173,7 @@ async def test_a_sync_that_is_cut_short_is_not_recorded_as_done(checkout):
 
 
 @pytest.mark.asyncio
-async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(checkout):
+async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(checkout, refused):
     order: list[str] = []
 
     async def _run(name: str, **kwargs) -> None:
@@ -166,16 +183,16 @@ async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(c
 
     async with _use(checkout, _Sync(checkout), "restart.yml"):
         update = asyncio.create_task(_run("update", must_sync=True))
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "update" in refused, watch=update)
         later = asyncio.create_task(_run("later"))
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "later" in refused, watch=later)
         assert order == [], "neither may start while the first run uses the checkout"
     await asyncio.gather(update, later)
     assert order == ["update", "later"]
 
 
 @pytest.mark.asyncio
-async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout):
+async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout, refused):
     """It is the first step of an update of everything."""
     order: list[str] = []
 
@@ -189,9 +206,9 @@ async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout):
 
     async with _use(checkout, _Sync(checkout), "restart.yml"):
         pull = asyncio.create_task(_pull())
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "code pull" in refused, watch=pull)
         later = asyncio.create_task(_run())
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "later.yml" in refused, watch=later)
         assert order == []
     await asyncio.gather(pull, later)
     assert order == ["pull", "later"]
@@ -291,12 +308,13 @@ def test_what_a_run_leaves_behind_does_not_keep_the_lock(checkout, tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_stopped_run_keeps_the_lock_until_the_playbook_has_really_ended(checkout):
-    """The playbook here ignores SIGTERM, as ansible does for a moment while it finishes."""
-    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", "trap '' TERM; echo up; sleep 60"])
+    """The playbook here goes on after SIGTERM, as ansible does for a moment while it finishes."""
+    script = "trap 'echo asked to stop' TERM; echo up; while :; do sleep 0.1; done"
+    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", script])
     run = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE, start_new_session=True)
     await run.stdout.readline()
     stop = asyncio.create_task(kill_and_reap(run, process_group=True, terminate_first=True, grace=1))
-    await asyncio.sleep(0.4)
+    assert await asyncio.wait_for(run.stdout.readline(), timeout=10) == b"asked to stop\n"
     assert not _free(checkout), "the playbook is still running"
     await stop
     assert _has_ended(run.pid) and _free_within(checkout, 5)
