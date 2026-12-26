@@ -21,7 +21,7 @@ _ANSIBLE = repo_root() / "autobot-slm-backend" / "ansible"
 _READER = _ANSIBLE / "_shared" / "tasks" / "read_postgres_app_credentials.yml"
 _AI = _ANSIBLE / "roles" / "ai-stack"
 _SINGLE_BOX = _ANSIBLE / "playbooks" / "provision-backend-db-single-box.yml"
-_JINJA = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # nosec B701 - repo-owned expressions, test data
+_JINJA = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # nosec B701  # repo-owned expressions, test data
 _JINJA.filters["bool"] = lambda value: str(value).strip().lower() in ("1", "true", "yes")
 
 
