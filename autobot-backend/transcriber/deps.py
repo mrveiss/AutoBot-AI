@@ -62,6 +62,7 @@ def authenticate(request: Request, current_user: dict = Depends(get_current_user
         principal_id=resolve_principal_id(current_user) or resolve_user_id(current_user),  # LLM budget key (#16845)
         org_id=str(current_user.get("org_id") or ""),
         is_admin=is_admin_role(current_user.get("role")),
+        role=current_user.get("role"),
     )
 
 
