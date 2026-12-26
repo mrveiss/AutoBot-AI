@@ -13,6 +13,7 @@ REACH_ROOTS = {
         "autobot-backend/code_analysis",
         "autobot-backend/code_intelligence",
     ),
+    "repo_tests/approval_rows_are_append_only_17043_test.py": ("autobot-backend", "autobot_shared"),
     "repo_tests/asyncio_subprocess_kill_goes_through_reap_test.py": (
         "autobot-backend",
         "autobot-infrastructure",

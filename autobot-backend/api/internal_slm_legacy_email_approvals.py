@@ -20,10 +20,8 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import Update, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql import literal
 
 from api.schemas_slm_legacy_email_approvals import LegacyEmailApproval
 from api.user_management.dependencies import get_db_session
@@ -33,6 +31,7 @@ from autobot_shared.auth.internal_api_key import require_internal_api_key
 from autobot_shared.user_management.legacy_email_scan import REWRITE_ACTION
 from models.approval import Approval, ApprovalStatus
 from services.approval_execution import CONSUMED_KEY
+from services.approval_lifecycle import approval_context_stamp_statement
 
 #: The caller named on the service-key admission audit row (#16333).
 SLM_CALLER = "slm-legacy-email-rewrite"
@@ -65,16 +64,12 @@ def _answer(approval: Approval) -> LegacyEmailApproval:
 
 def legacy_email_claim_statement(approval_id: uuid.UUID) -> Update:
     """The one atomic UPDATE that spends *approval_id*: approved, this action, not yet consumed."""
-    spent = {CONSUMED_KEY: datetime.now(timezone.utc).isoformat()}
-    return (
-        update(Approval)
-        .where(
-            Approval.id == approval_id,
-            Approval.status == ApprovalStatus.APPROVED.value,
-            Approval.context["action"].astext == REWRITE_ACTION,
-            Approval.context[CONSUMED_KEY].astext.is_(None),
-        )
-        .values(context=Approval.context.concat(literal(spent, JSONB)))
+    return approval_context_stamp_statement(
+        approval_id,
+        CONSUMED_KEY,
+        datetime.now(timezone.utc).isoformat(),
+        Approval.status == ApprovalStatus.APPROVED.value,
+        Approval.context["action"].astext == REWRITE_ACTION,
     )
 
 

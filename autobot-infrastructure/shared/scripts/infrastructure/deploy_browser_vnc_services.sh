@@ -52,6 +52,10 @@ echo "✓ Service files copied"
 
 # Step 2: Install services to systemd
 echo "[2/5] Installing systemd services..."
+# The units ship with the default ports; the installed ones use the configured ports (#23821).
+run_on_browser_vm "sed -i 's|-rfbport [0-9]*|-rfbport ${AUTOBOT_VNC_SERVER_PORT}|' /tmp/browser-vnc.service"
+run_on_browser_vm "sed -i 's|0\.0\.0\.0:[0-9]*|0.0.0.0:${AUTOBOT_VNC_PORT}|' /tmp/browser-vnc-websockify.service"
+run_on_browser_vm "sed -i 's|localhost:[0-9]*|localhost:${AUTOBOT_VNC_SERVER_PORT}|' /tmp/browser-vnc-websockify.service"
 run_on_browser_vm "sudo mv /tmp/browser-vnc.service /etc/systemd/system/"
 run_on_browser_vm "sudo mv /tmp/browser-vnc-websockify.service /etc/systemd/system/"
 run_on_browser_vm "sudo mv /tmp/browser-playwright.service /etc/systemd/system/"
@@ -95,8 +99,8 @@ echo "Service Status:"
 run_on_browser_vm "sudo systemctl status browser-vnc.service browser-vnc-websockify.service browser-playwright.service --no-pager -l" || true
 echo ""
 echo "Access Points:"
-echo "  - VNC Server: $BROWSER_VM_IP:5901"
-echo "  - noVNC Web:  http://$BROWSER_VM_IP:6080/vnc.html"
+echo "  - VNC Server: $BROWSER_VM_IP:${AUTOBOT_VNC_SERVER_PORT}"
+echo "  - noVNC Web:  http://$BROWSER_VM_IP:${AUTOBOT_VNC_PORT}/vnc.html"
 echo "  - Playwright: http://$BROWSER_VM_IP:${AUTOBOT_BROWSER_SERVICE_PORT} (headed mode on DISPLAY :1)"
 echo ""
 echo "Service Management:"

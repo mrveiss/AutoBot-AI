@@ -20,7 +20,7 @@ collections:
 
   # Docker utilities (for migration from existing containers)
   - name: community.docker
-    version: ">=2.0.0"
+    version: ">=3.7.0"  # docker_compose_v2 with `files` (#19134)
 
   # Database management
   - name: community.redis

@@ -5,7 +5,6 @@
 """Chat-loop trajectory learning — search-before / store-after (#11261)."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -13,7 +12,6 @@ import pytest
 import security.content_firewall as firewall
 from chat_workflow import trajectory_context as tc
 from chat_workflow.llm_handler import LLMHandlerMixin, _retrieve_trajectory_block
-from chat_workflow.session_role import stamp_verified_identity
 from memory.trajectory_store import TrajectoryStore
 
 # --- _format_trajectory_block ---------------------------------------------
@@ -116,15 +114,13 @@ def _store_holding(*tasks: str) -> TrajectoryStore:
 
 
 async def _prompt_for(context: dict, store: TrajectoryStore) -> str:
-    """The prompt of a chat turn run with *context*, from the identity stamp to the assembly."""
-    session = SimpleNamespace(metadata={})
-    stamp_verified_identity(session.metadata, context)
+    """The prompt of a chat turn run with *context*, from the lookup to the assembly."""
     with (
         patch.object(tc, "TRAJECTORY_CONTEXT_ENABLED", True),
         patch.object(tc, "_RETRIEVE_TIMEOUT_S", 5.0),
         patch("memory.trajectory_store.get_trajectory_store", AsyncMock(return_value=store)),
     ):
-        block = await _retrieve_trajectory_block(session, _MESSAGE, False)
+        block = await _retrieve_trajectory_block(context, _MESSAGE, False)
     return LLMHandlerMixin.__new__(LLMHandlerMixin)._build_full_prompt("", "", _MESSAGE, block)
 
 
