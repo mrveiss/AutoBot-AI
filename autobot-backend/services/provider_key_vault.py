@@ -72,11 +72,15 @@ from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
 from services.provider_key_hydration_stage import (
+    STAGE_AFTER_OPEN,
     STAGE_ATTR,
     STAGE_LIST,
     STAGE_OPEN_SESSION,
+    STAGE_PREPARE,
+    STAGE_PUBLISH,
     STAGE_READ,
     STAGE_REGISTER,
+    at_stage,
     staged,
 )
 
@@ -456,7 +460,8 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     """List and read every held name into a new cache, then swap it in; any exception = held-state unknown."""
     from services.envelope_secrets_service import AmbiguousSecretError
 
-    service = _decrypting_service(root_key)
+    with at_stage(STAGE_PREPARE):
+        service = _decrypting_service(root_key)
     seen = publication_counts()  # before any read: an evict/refresh after this is newer than what is read
     keys: dict[str, str] = {}
     unreadable: set[str] = set()
@@ -478,7 +483,8 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
             keys[name] = value
     if any_dependency_registered:
         await staged(STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
-    _publish(keys, unreadable, seen)
+    with at_stage(STAGE_PUBLISH):
+        _publish(keys, unreadable, seen)
     return list(keys)
 
 
@@ -492,15 +498,17 @@ async def hydrate_at_startup(get_session_factory: Callable[[], Callable]) -> lis
     coming from env.
     """
     global _vault_state
+    stage = STAGE_OPEN_SESSION
     try:
         async with get_session_factory()() as session:
+            stage = STAGE_AFTER_OPEN
             return await hydrate_provider_keys_from_vault(session)
     except Exception as exc:  # noqa: BLE001 - classified and reported; startup continues with keys refused
         _vault_state = VAULT_UNREACHABLE
         logger.error(
             "provider-key-vault: vault unreachable (stage: %s, %s): every vault-resolved provider key is "
             "refused, never taken from env, until a hydration succeeds",
-            getattr(exc, STAGE_ATTR, STAGE_OPEN_SESSION),
+            getattr(exc, STAGE_ATTR, stage),
             type(exc).__name__,
         )
         return []

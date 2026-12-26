@@ -51,6 +51,27 @@ ai_chat_endpoint: "http://{{ ollama_host }}:{{ ollama_port }}"
 ai_rag_endpoint: "http://{{ ollama_host }}:{{ ollama_port }}"
 ai_classification_endpoint: "http://{{ ollama_host }}:{{ ollama_port }}"
 
+# The user database (#21336). The backend role installs it on the backend's node, so that is where its
+# credentials file is; '' when the inventory has no backend.
+ai_backend_node: "{{ ((groups['backend'] | default([])) + (groups['main'] | default([]))) | first | default('') }}"
+# Where the AI Stack finds it: on this node when the credentials file is here, else on the node the
+# password was read on, at the address other nodes reach it. `backend_postgres_host` overrides it.
+ai_postgres_host: >-
+  {%- set _node = _postgres_app_password_node | default('') -%}
+  {%- set _there = hostvars[_node] if _node not in ['', inventory_hostname] else {} -%}
+  {{ [_there.network_address | default(''), _there.ansible_host | default('')]
+     | reject('in', ['', 'localhost', '::1', '127.0.0.1', '0.0.0.0']) | first | default('127.0.0.1') }}
+# A node that has only chromadb or tts-worker is in the `aiml` group too, so the updater renders these env
+# files there. It gets no password from another node, and its run does not stop for want of one. A node
+# whose inventory names no roles, and an explicit `target_roles=ai-stack`, count as assigned.
+ai_stack_assigned: >-
+  {%- set _roles = node_roles_declared | default(node_roles | default([])) -%}
+  {{ _roles | length == 0 or 'ai-stack' in _roles or 'autobot-ai-stack' in _roles
+     or 'ai-stack' in (role_list | default([])) }}
+# Required even when the inventory has no backend: a run for selected nodes leaves the backend's node out,
+# and a missing password must not pass unnoticed there. Set to false only for a database without a password.
+ai_postgres_password_required: "{{ ai_stack_assigned | bool }}"
+
 # Redis connection (resolved from inventory)
 ai_redis_host: "{{ redis_host | default(ansible_host) }}"
 ai_redis_port: "{{ redis_port | default(6379) }}"
