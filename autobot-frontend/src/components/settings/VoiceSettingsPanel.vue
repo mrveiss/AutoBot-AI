@@ -23,7 +23,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
       />
       <span class="voice-name">{{ $t('voice.micProcessing.label') }}</span>
     </label>
-    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-autobot-text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
+    <p :id="micHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.micProcessing.hint') }}</p>
 
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
@@ -147,7 +147,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           </div>
         </div>
         <fieldset class="form-group border-0 p-0" :aria-describedby="consentHintId">
-          <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-autobot-text-secondary">{{ $t('voice.consent.title') }}</legend>
+          <legend class="mb-[var(--spacing-xs)] p-0 text-sm text-secondary">{{ $t('voice.consent.title') }}</legend>
           <label>
             <input v-model="consentSelf" type="checkbox" class="mr-[var(--spacing-xs)]" />
             {{ $t('voice.consent.self') }}
