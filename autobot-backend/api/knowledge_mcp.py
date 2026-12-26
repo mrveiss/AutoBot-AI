@@ -13,6 +13,7 @@ graph (chat_workflow/graph.py).
 """
 
 import asyncio
+import json
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -76,6 +77,18 @@ def get_vectors_redis_client():
     Issue #692: Migrated from deprecated RedisDatabaseManager to get_redis_client().
     """
     return get_redis_client(database="vectors")
+
+
+async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
+    """What the MCP surface reports, read from ``get_stats()``; a value with no source is left out (#13569)."""
+    source = await kb.get_stats()
+    keys = {"total_documents": "total_documents", "vector_store_type": "vector_store"}
+    keys["embedding_model"] = "embedding_model"
+    if include_details:
+        keys.update(redis_db="redis_db", memory_usage="db_size")  # db_size is Redis used_memory, in bytes
+    stats = {name: source[key] for name, key in keys.items() if key in source}
+    stats["index_name"] = kb.redis_index_name
+    return stats
 
 
 def _create_search_tool() -> McpToolsResponse:
@@ -519,24 +532,7 @@ async def mcp_get_knowledge_stats(
     try:
         kb = get_knowledge_base()
 
-        stats = {
-            "total_documents": await kb.get_document_count(),
-            "index_name": kb.redis_index_name,
-            "vector_store_type": kb.vector_store_type,
-            "embedding_model": kb.embedding_model_name,
-            "chunk_size": kb.chunk_size,
-        }
-
-        if request.include_details:
-            # Add more detailed statistics
-            stats.update(
-                {
-                    "semantic_chunking_enabled": kb.use_semantic_chunking,
-                    "redis_db": kb.redis_db,
-                    "last_update": await kb.get_last_update_time(),
-                    "memory_usage": await kb.get_memory_usage(),
-                }
-            )
+        stats = await _knowledge_stats(kb, request.include_details)
 
         return {"success": True, "stats": stats}
 
@@ -1061,14 +1057,7 @@ async def read_kb_resource(
 
         if resource_type == "stats":
             # Return KB statistics as JSON
-            stats = {
-                "total_documents": await kb.get_document_count(),
-                "index_name": kb.redis_index_name,
-                "vector_store_type": kb.vector_store_type,
-                "embedding_model": kb.embedding_model_name,
-                "chunk_size": kb.chunk_size,
-            }
-            content = str(stats)
+            content = json.dumps(await _knowledge_stats(kb))
             mime_type = "application/json"
 
         elif resource_type == "doc":
