@@ -9,4 +9,4 @@ A run now syncs the code only when no other run uses it. Otherwise it goes ahead
 
 The fleet update is now refused when the code could not be synced, also when it is started for single nodes or from the infrastructure page. The same lock covers `install.sh` on an existing install and playbooks started by hand that sync the code themselves.
 
-Cancelling a run on the infrastructure page now stops the playbook (#23955). Before, the page said cancelled while the playbook went on changing nodes.
+Cancelling a run on the infrastructure page now stops the playbook (#23955). An installation of missing roles that has already begun still finishes, because stopping it halfway could leave a node broken. Before, the page said cancelled while the playbook went on changing nodes.

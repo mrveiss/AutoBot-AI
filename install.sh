@@ -558,7 +558,7 @@ code_deployment() {
     if [[ -d "${CODE_SOURCE}/.git" ]]; then
         info "Updating existing repository..."
         # #14570: a playbook of a running SLM holds this lock (services/code_tree_lock.py) while it reads the checkout.
-        exec 8>>"${tree_lock}" && flock --exclusive --wait 900 8 || fatal "A playbook run is still using ${CODE_SOURCE}. Try again when it has ended."
+        exec 8>>"${tree_lock}" || fatal "Cannot open ${tree_lock}."; flock --exclusive --wait 900 8 || fatal "A playbook run is still using ${CODE_SOURCE}. Try again when it has ended."
 
         # Remove stale git lock files left by prior crashed processes (exit 128 guard)
         local _lock _lf

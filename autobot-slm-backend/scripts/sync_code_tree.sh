@@ -119,7 +119,11 @@ sync_by_hand() {
     pid="$(playbook_pid)"
     if held_for "${pid}" "${lock}"; then
         echo "This playbook run already holds ${CHECKOUT}, so it is not synced again."
-        [ ! -e "${state}" ] && point_ref_at_origin "${ref}"
+        if grep -qs '"failure": *"' "${state}"; then
+            echo "The last sync of ${CHECKOUT} failed; see the log of the SLM or the first sync of this run." >&2
+            return 1
+        fi
+        point_ref_at_origin "${ref}"
         return
     fi
     # Opened for reading when it exists: a file that another user created can be locked, not written.

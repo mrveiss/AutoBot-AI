@@ -950,6 +950,7 @@ class PlaybookExecutor:
         Launch ansible-playbook subprocess and collect output. Ref: #1088.
 
         Helper for execute_playbook -- see its docstring for ``detach`` and ``timeout_s`` (#14524).
+        A cancelled caller does not stop the run: it may be a package upgrade, which must not be cut short.
         """
         effective_cmd, log_path, stdout_target, stderr_target = self._resolve_stdio_targets(cmd, env, detach)
 
@@ -982,10 +983,6 @@ class PlaybookExecutor:
             output_lines = await asyncio.wait_for(_collect(), timeout=timeout_s)
         except asyncio.TimeoutError:
             return await self._handle_playbook_timeout(process, effective_cmd, timeout_s)
-        except asyncio.CancelledError:
-            if not detach:  # #23955: a detached run is meant to outlive its caller
-                await self._kill_process_group(process)
-            raise
 
         return self._run_result(output_lines, process.returncode, detached=log_path is not None)
 

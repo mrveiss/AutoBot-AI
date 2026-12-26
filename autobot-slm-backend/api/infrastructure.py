@@ -485,7 +485,6 @@ async def execute_playbook(
     run = _run_playbook(execution_id, playbook, request.variables, request.limit_hosts)
     _tasks[execution_id] = fire_and_forget(run, name=execution_id)
     _tasks[execution_id].add_done_callback(lambda _task: _tasks.pop(execution_id, None))
-
     logger.info("Infrastructure playbook started: %s (%s) by %s", playbook.name, execution_id, execution.triggered_by)
 
     return ExecutionResponse(execution=execution)
@@ -515,9 +514,11 @@ async def cancel_execution(execution_id: str, _: Annotated[dict, Depends(get_cur
     if task := _tasks.get(execution_id):
         task.cancel()
         await asyncio.wait({task}, timeout=3 * KILL_GRACE_S)
+        if not task.done():
+            execution.output.append("[WARNING] The playbook has not stopped yet; it may go on for a while.")
     execution.completed_at = datetime.now(timezone.utc)
     execution.output.append("[CANCELLED] Stopped by the user. What it did before stays, so nodes may be half changed.")
-
+    execution.output.append("[CANCELLED] An installation of roles that had already begun still runs to its end.")
     logger.info("Infrastructure playbook execution cancelled: %s", execution_id)
     return ExecutionResponse(execution=execution)
 

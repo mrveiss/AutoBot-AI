@@ -434,6 +434,7 @@ def test_a_sync_step_inside_a_run_that_holds_the_checkout_does_not_wait_for_itse
     playbook = tmp_path / "ansible-playbook"
     playbook.write_text(f"#!/bin/bash\nbash {_SCRIPT} {checkout} main\necho rc=$?\n", encoding="utf-8")
     playbook.chmod(0o755)
+    tree.record_sync(checkout, None)  # as after any sync by the SLM
     env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
     argv = tree.reader_argv(_ansible(checkout), [str(playbook)])
     done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=30)

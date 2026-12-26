@@ -240,7 +240,7 @@ async def test_cancel_stops_the_playbook_and_its_workers_before_it_answers(infra
     answer = await infra.cancel_execution("e1", {})
     assert not any(_is_running(pid) for pid in pids)
     assert answer.execution.status == infra.PlaybookStatus.CANCELLED and answer.execution.completed_at
-    assert "half changed" in execution.output[-1]
+    assert any("half changed" in line for line in execution.output)
 
 
 @pytest.mark.asyncio
@@ -254,8 +254,23 @@ async def test_a_run_cancelled_while_it_waits_for_the_checkout_never_starts(exec
     assert not started.exists() and infra._tasks["e1"].cancelled()
 
 
+async def _start_through_the_page(infra, monkeypatch, name: str = "restart.yml") -> str:
+    """Start a playbook as the page does, with only its secrets and inventory replaced; returns the execution id."""
+    secrets = SimpleNamespace(
+        resolve_deploy_secrets=AsyncMock(return_value={}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
+    )
+    inventory = SimpleNamespace(_generate_dynamic_inventory=AsyncMock(return_value=Path("inventory")))
+    monkeypatch.setitem(sys.modules, "services.ansible_secrets", secrets)
+    monkeypatch.setitem(sys.modules, "api.setup_wizard", inventory)
+    page = SimpleNamespace(id="p", name="P", playbook_file=name, tags=[], variables={})
+    monkeypatch.setattr(infra, "AVAILABLE_PLAYBOOKS", [page])
+
+    request = infra.ExecutePlaybookRequest(playbook_id="p")
+    return (await infra.execute_playbook(request, {"sub": "t"})).execution.execution_id
+
+
 @pytest.mark.asyncio
-async def test_a_cancelled_run_stays_cancelled_when_its_task_ends(infra, executor, monkeypatch):
+async def test_a_cancelled_run_stays_cancelled_when_its_task_ends(infra, monkeypatch):
     """The runner used to write its own result over it."""
     waiting = asyncio.Event()
 
@@ -265,19 +280,38 @@ async def test_a_cancelled_run_stays_cancelled_when_its_task_ends(infra, executo
 
     monkeypatch.setattr(infra, "_run_on_code_tree", _never)
     monkeypatch.setattr(infra, "provision_before_raw_update", AsyncMock(return_value=[]))
-    secrets = SimpleNamespace(
-        resolve_deploy_secrets=AsyncMock(return_value={}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
-    )
-    inventory = SimpleNamespace(_generate_dynamic_inventory=AsyncMock(return_value=Path("inventory")))
-    monkeypatch.setitem(sys.modules, "services.ansible_secrets", secrets)
-    monkeypatch.setitem(sys.modules, "api.setup_wizard", inventory)
-    page = SimpleNamespace(id="p", name="P", playbook_file="restart.yml", tags=[], variables={})
-    monkeypatch.setattr(infra, "AVAILABLE_PLAYBOOKS", [page])
-
-    request = infra.ExecutePlaybookRequest(playbook_id="p")
-    execution = (await infra.execute_playbook(request, {"sub": "t"})).execution
+    execution_id = await _start_through_the_page(infra, monkeypatch)
     await asyncio.wait_for(waiting.wait(), timeout=10)
-    await infra.cancel_execution(execution.execution_id, {})
+    await infra.cancel_execution(execution_id, {})
     await asyncio.sleep(0)
-    assert infra._executions[execution.execution_id].status == infra.PlaybookStatus.CANCELLED
-    assert execution.execution_id not in infra._tasks
+    assert infra._executions[execution_id].status == infra.PlaybookStatus.CANCELLED
+    assert execution_id not in infra._tasks
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_lets_a_role_installation_finish_and_starts_no_playbook(infra, monkeypatch):
+    """Cut short, it could leave a node with half a package installed."""
+    from services import pending_role_provisioning as roles
+
+    begun, may_end, ended = asyncio.Event(), asyncio.Event(), []
+
+    async def _install(node_id: str, **_k) -> str:
+        begun.set()
+        await may_end.wait()
+        ended.append(node_id)
+        return "done"
+
+    playbook = AsyncMock(return_value=0)
+    monkeypatch.setattr(infra, "_run_on_code_tree", playbook)
+    monkeypatch.setattr(infra, "provision_before_raw_update", roles.provision_before_raw_update)
+    monkeypatch.setattr(roles, "_raw_update_targets", AsyncMock(return_value=["one", "two"]))
+    monkeypatch.setattr(roles, "provision_pending_roles", _install)
+    execution_id = await _start_through_the_page(infra, monkeypatch, _FLEET)
+    await asyncio.wait_for(begun.wait(), timeout=10)
+    await infra.cancel_execution(execution_id, {})
+    may_end.set()
+    assert await _until(lambda: ended)
+    await asyncio.sleep(0.1)
+    assert ended == ["one"], "the second node's installation must not begin"
+    assert playbook.await_count == 0
+    assert infra._executions[execution_id].status == infra.PlaybookStatus.CANCELLED
