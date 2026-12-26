@@ -18,7 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.env_utils import truthy
-from autobot_shared.settings_version import compute_settings_version, publish_version, require_current_row_version
+from autobot_shared.settings_version import (
+    compute_settings_version,
+    publish_version,
+    refuse_versioned_write_to_missing_row,
+    require_current_row_version,
+)
 from models.database import Node, NodeConfig
 from models.schemas import (
     NodeConfigBulkResponse,
@@ -187,6 +192,7 @@ async def set_global_default(
         config.value_type = request.value_type
         config.updated_at = datetime.now(timezone.utc)
     else:
+        refuse_versioned_write_to_missing_row(http_request)
         config = NodeConfig(
             node_id=None,
             config_key=key,
@@ -343,6 +349,7 @@ async def set_node_config_key(
         config.value_type = request.value_type
         config.updated_at = datetime.now(timezone.utc)
     else:
+        refuse_versioned_write_to_missing_row(http_request)
         config = NodeConfig(
             node_id=node_id,
             config_key=key,

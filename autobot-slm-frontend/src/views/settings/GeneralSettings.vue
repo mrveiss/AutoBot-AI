@@ -14,12 +14,15 @@ import { BaseAlert, BaseSwitch } from '@autobot/ui'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { useSlmTheme, SLM_THEME_LABEL_KEYS, type SlmTheme } from '@/composables/useSlmTheme'
 // #13140: settings/setup endpoints live beside the canonical SLM client
 // (ADR-008 rule 3). `TimeConfig`/`TimeSyncResult`/`WizardStatus` are the
 // generated contract types re-exported from there (#13138).
 import {
+  fillFromSettings,
   listSettings,
+  StaleSettingError,
   upsertSetting,
   getTimeConfig,
   putTimeConfig,
@@ -41,6 +44,8 @@ const saving = ref(false)
 const syncing = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 const syncResult = ref<TimeSyncResult | null>(null)
 
 const settings = ref({
@@ -164,6 +169,7 @@ const allTimezones = computed<string[]>(() => {
 async function fetchSettings(): Promise<void> {
   loading.value = true
   error.value = null
+  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
@@ -172,11 +178,7 @@ async function fetchSettings(): Promise<void> {
     // have written back over the real stored settings.
     const [data, tc] = await Promise.all([listSettings(), getTimeConfig()])
 
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in settings.value) {
-        (settings.value as Record<string, string | number | boolean>)[s.key] = s.value
-      }
-    })
+    fillFromSettings(settings.value, data)
 
     if (tc) {
       timeConfig.value = tc
@@ -192,6 +194,7 @@ async function fetchSettings(): Promise<void> {
 async function saveAllSettings(): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -217,7 +220,8 @@ async function saveAllSettings(): Promise<void> {
       success.value = null
     }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToSaveSettings')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToSaveSettings')
   } finally {
     saving.value = false
   }
@@ -295,6 +299,7 @@ onMounted(() => {
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" :message="error" />
+      <SettingConflictAlert v-if="conflict" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" :message="success" />
 
       <!-- General Settings Card -->

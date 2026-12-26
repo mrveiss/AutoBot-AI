@@ -12,8 +12,9 @@ import { BaseAlert, BaseSwitch, createLogger, useToast } from '@autobot/ui'
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
 import { getGrafanaUrl, getPrometheusUrl } from '@/config/ssot-config'
-import { listSettings, upsertSetting } from '@/utils/slmSettingsApi'
+import { fillFromSettings, listSettings, StaleSettingError, upsertSetting } from '@/utils/slmSettingsApi'
 
 const logger = createLogger('MonitoringSettings')
 const { t } = useI18n()
@@ -23,6 +24,8 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+/** The last save was refused: someone changed a setting since this panel loaded (#22424). */
+const conflict = ref(false)
 
 const settings = ref({
   monitoring_location: 'local',
@@ -36,17 +39,14 @@ const settings = ref({
 async function fetchSettings(): Promise<void> {
   loading.value = true
   error.value = null
+  conflict.value = false
 
   try {
     // #13140: canonical SLM client. A rejected session now surfaces as an
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
-    data.forEach((s) => {
-      if (s.value !== null && s.value !== undefined && s.key in settings.value) {
-        (settings.value as Record<string, string | number | boolean>)[s.key] = s.value
-      }
-    })
+    fillFromSettings(settings.value, data)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToLoadSettings')
   } finally {
@@ -57,6 +57,7 @@ async function fetchSettings(): Promise<void> {
 async function saveSetting(key: string, value: string): Promise<void> {
   saving.value = true
   error.value = null
+  conflict.value = false
   success.value = null
 
   try {
@@ -69,7 +70,8 @@ async function saveSetting(key: string, value: string): Promise<void> {
     success.value = t('settings.monitoringSettings.settingSaved')
     setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToSaveSetting')
+    if (e instanceof StaleSettingError) conflict.value = true
+    else error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToSaveSetting')
   } finally {
     saving.value = false
   }
@@ -132,6 +134,7 @@ onMounted(fetchSettings)
     <template v-else>
       <!-- Messages -->
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <SettingConflictAlert v-if="conflict" class="mb-4" @reload="fetchSettings" />
       <BaseAlert v-if="success" variant="success" class="mb-4" :message="success" />
 
       <!-- Settings Card -->
