@@ -619,7 +619,6 @@ class LocalModelProvider(BaseAIProvider):
     async def generate_text(self, request: AIRequest) -> AIResponse:
         """Generate text through LLMService.chat(), which records the spend (#19649)."""
         start_time = time.time()
-
         if self._llm_service is None:
             return self._create_error_response(request, "LLMService not available")
 
@@ -628,6 +627,7 @@ class LocalModelProvider(BaseAIProvider):
                 build_chat_messages(request),
                 conversation_id=(request.metadata or {}).get("session_id"),
                 model_name=self.config.model_name,
+                provider_name="ollama",  # the local provider; a switch must not send it elsewhere (#23730)
                 temperature=request.temperature or self.config.temperature,
                 max_tokens=request.max_tokens,
                 request_id=request.request_id,

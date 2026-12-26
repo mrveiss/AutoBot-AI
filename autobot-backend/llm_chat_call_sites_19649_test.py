@@ -253,6 +253,7 @@ async def test_local_provider_calls_chat_and_maps_the_response():
     response = await _provider(llm).generate_text(_ai_request(system_message="sys", metadata={"session_id": "s9"}))
     assert response.content == "text" and response.usage == {"total": 3}
     assert llm.chat.await_args.kwargs["conversation_id"] == "s9"
+    assert llm.chat.await_args.kwargs["provider_name"] == "ollama"  # #23730
     assert [m["role"] for m in llm.chat.await_args.args[0]] == ["system", "user"]
 
 

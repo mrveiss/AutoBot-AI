@@ -64,7 +64,7 @@ from services.llm_fallback_chain import (
     track_attempt,
 )
 from services.llm_optimized_prompt import build_optimized_system_prompt, vllm_default_model
-from services.llm_provider_switch import LocalSwitchStore, SwitchStore, save_switch, shared_switch_store
+from services.llm_provider_switch import SwitchStore, save_switch, service_switch_store
 from services.llm_response_cache_mixin import LLMResponseCacheMixin
 from services.llm_task_defaults import apply_task_defaults, task_request_kwargs
 from services.llm_usage_recording import record_response_usage, recorded_stream
@@ -138,7 +138,7 @@ class LLMService(LLMResponseCacheMixin):
         # stale threshold of its own.
         self._prompt_compressor = PromptCompressor(CompressionConfig(min_length_to_compress=0))
         # The switch names providers of the shared registry; a service over its own registry keeps its own (#23730).
-        self._switch = switch_store or (shared_switch_store() if registry is None else LocalSwitchStore())
+        self._switch = service_switch_store(registry, switch_store)
         # Tiered routing (#3185) via the strategy registry: routing_strategy applies (#18297).
         try:
             self._tier_router: RoutingStrategy | None = get_active_router()

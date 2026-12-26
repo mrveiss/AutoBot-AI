@@ -90,7 +90,7 @@ def test_a_host_already_on_the_default_secondary_gets_the_other_tier(monkeypatch
 def test_the_fallback_really_asks_a_different_model() -> None:
     """Both tiers used to call the LLM with no model, so the names were only labels."""
     agent = LLMFailsafeAgent.__new__(LLMFailsafeAgent)
-    agent.logger = MagicMock()
+    agent.logger, agent.llm_provider = MagicMock(), "ollama"
     agent.primary_models, agent.secondary_models = ["first"], ["second"]
     agent.tier_stats = {tier: {"requests": 0, "failures": 0, "avg_time": 0.0} for tier in LLMTier}
     agent._update_tier_stats = agent._mark_tier_unhealthy = lambda *args, **kwargs: None
@@ -99,7 +99,7 @@ def test_the_fallback_really_asks_a_different_model() -> None:
     agent._simplify_prompt = lambda prompt: prompt
     agent._build_llm_response = lambda response, tier, model, *rest, **kw: SimpleNamespace(tier=tier, model=model)
 
-    async def chat(_messages, *, model_name, llm_type):
+    async def chat(_messages, *, provider_name, model_name, llm_type):
         if model_name == "first":  # how llm.chat really reports a failure: it doesn't raise
             return SimpleNamespace(content="", error="model not pulled")
         return SimpleNamespace(content="an answer", error=None)
@@ -109,3 +109,4 @@ def test_the_fallback_really_asks_a_different_model() -> None:
         result = asyncio.run(agent._try_primary_llm("q", None, time.time()))
     assert (result.tier, result.model) == (LLMTier.SECONDARY, "second")
     assert [c.kwargs["model_name"] for c in service.chat.await_args_list] == ["first", "second"]
+    assert {c.kwargs["provider_name"] for c in service.chat.await_args_list} == {"ollama"}  # #23730

@@ -392,6 +392,7 @@ class Orchestrator(_DeprecatedRequestMixin):
                 [{"role": "user", "content": "Test connection"}],
                 model_name=model_name,
                 max_tokens=LLMDefaults.MINIMAL_MAX_TOKENS,
+                provider_name="ollama",  # the one health-checked before this; a switch must not stop startup (#23730)
             )
             return not response.error and bool(response.content)
         except Exception as e:
@@ -400,10 +401,7 @@ class Orchestrator(_DeprecatedRequestMixin):
 
     async def _ensure_working_llm_model(self) -> None:
         if await self._validate_llm_model(self.config.orchestrator_llm_model):
-            logger.info(
-                "✅ Orchestrator model '%s' is working",
-                self.config.orchestrator_llm_model,
-            )
+            logger.info("✅ Orchestrator model '%s' is working", self.config.orchestrator_llm_model)
             return
         logger.warning("⚠️ Orchestrator model '%s' test failed", self.config.orchestrator_llm_model)
         # #13162: was the module-level singleton, which silently ignored an

@@ -495,7 +495,7 @@ class LLMFailsafeAgent(StandardizedAgent):
                 try:
                     messages = self._create_structured_messages(prompt, context)
                     response_data = await asyncio.wait_for(
-                        llm.chat(messages, model_name=model, llm_type=LLMType.TASK),
+                        llm.chat(messages, provider_name=self.llm_provider, model_name=model, llm_type=LLMType.TASK),
                         timeout=self.timeouts[LLMTier.PRIMARY],
                     )
                     response = failsafe_answer(response_data)
@@ -526,7 +526,7 @@ class LLMFailsafeAgent(StandardizedAgent):
                 try:
                     messages = [{"role": "user", "content": simplified_prompt}]
                     response_data = await asyncio.wait_for(
-                        llm.chat(messages, model_name=model, llm_type=LLMType.TASK),
+                        llm.chat(messages, provider_name=self.llm_provider, model_name=model, llm_type=LLMType.TASK),
                         timeout=self.timeouts[LLMTier.SECONDARY],
                     )
                     response = failsafe_answer(response_data)

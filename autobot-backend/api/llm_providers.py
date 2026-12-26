@@ -21,7 +21,12 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from llm_shared.fallback_chain import get_fallback_chain_manager
-from services.llm_provider_switch import SWITCH_NOT_SAVED, SwitchStoreUnavailable
+from services.llm_provider_switch import (
+    SWITCH_DISABLED,
+    SWITCH_NOT_SAVED,
+    SwitchStoreDisabled,
+    SwitchStoreUnavailable,
+)
 from services.llm_service import get_llm_service
 
 logger = get_logger(__name__)
@@ -41,6 +46,9 @@ async def switch_llm_provider(
 ):
     """Switch the provider default requests go to, for every worker, until cleared.
 
+    The main turn of the chat workflow does not follow the switch yet. Refused with 409 where Redis is
+    disabled by configuration, and with 503 when the setting cannot be saved.
+
     Body: {"provider": "openai", "model": "<model-name>", "validate": true}
     See ModelConstants.DEFAULT_OPENAI_MODEL for the default OpenAI model.
     """
@@ -54,6 +62,8 @@ async def switch_llm_provider(
             model=switch_data.get("model", ""),
             validate=switch_data.get("validate", False),
         )
+    except SwitchStoreDisabled as exc:
+        raise HTTPException(status_code=409, detail=SWITCH_DISABLED) from exc
     except SwitchStoreUnavailable as exc:
         raise HTTPException(status_code=503, detail=SWITCH_NOT_SAVED) from exc
     if not result.get("success"):

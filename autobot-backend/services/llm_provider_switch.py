@@ -5,7 +5,11 @@
 """The runtime provider switch: one setting for every worker, kept until it is cleared (#23730).
 
 ``services.llm_default_route`` says which requests follow it. It is not the Settings choice (#23728):
-nothing here writes a settings file.
+nothing here writes a settings file. The main turn of the chat workflow does not follow it yet: it posts
+straight to its Ollama endpoint.
+
+Where Redis is disabled by configuration no switch can be stored, so there is none; where it is enabled and
+cannot be reached, the setting is unreadable.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from typing import Any, Awaitable, Callable, Dict
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_enabled import redis_disabled
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.store_authority import system_of_record
 
@@ -30,6 +35,7 @@ _TIMEOUT_S = env_float_clamped("AUTOBOT_LLM_SWITCH_TIMEOUT_SECONDS", 5.0, min_v=
 
 SWITCH_UNREADABLE = "The language model provider setting could not be read, so nothing was sent to any provider."
 SWITCH_NOT_SAVED = "The language model provider setting could not be saved; the previous setting is unchanged."
+SWITCH_DISABLED = "A provider switch cannot be saved: Redis is disabled in this deployment's configuration."
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,10 @@ class ProviderSwitch:
 
 class SwitchStoreUnavailable(RuntimeError):
     """The setting could not be read or written; the message is safe to show to a user."""
+
+
+class SwitchStoreDisabled(SwitchStoreUnavailable):
+    """There is nowhere to keep a switch: Redis is disabled by configuration."""
 
 
 async def _redis_client() -> Any:
@@ -63,6 +73,8 @@ class SharedSwitchStore:
     async def load(self) -> ProviderSwitch | None:
         """The stored switch, ``None`` when there is none; raises when that cannot be known."""
         try:
+            if redis_disabled():
+                return None
             raw = await asyncio.wait_for(self._command("get", SWITCH_KEY), _TIMEOUT_S)
             if raw is None:
                 return None
@@ -73,10 +85,13 @@ class SharedSwitchStore:
             raise SwitchStoreUnavailable(SWITCH_UNREADABLE) from exc
 
     async def save(self, switch: ProviderSwitch) -> None:
+        if redis_disabled():
+            raise SwitchStoreDisabled(SWITCH_DISABLED)
         await self._write("set", SWITCH_KEY, json.dumps(asdict(switch)))
 
     async def clear(self) -> None:
-        await self._write("delete", SWITCH_KEY)
+        if not redis_disabled():
+            await self._write("delete", SWITCH_KEY)
 
     async def _write(self, name: str, *args: str) -> None:
         try:
@@ -110,6 +125,26 @@ _SHARED: SwitchStore = SharedSwitchStore()
 def shared_switch_store() -> SwitchStore:
     """The process's store over the one shared setting."""
     return _SHARED
+
+
+class ProcessSwitchStore:
+    """Whatever the process's shared store is at each call, so a long-lived service never pins one."""
+
+    async def load(self) -> ProviderSwitch | None:
+        return await shared_switch_store().load()
+
+    async def save(self, switch: ProviderSwitch) -> None:
+        await shared_switch_store().save(switch)
+
+    async def clear(self) -> None:
+        await shared_switch_store().clear()
+
+
+def service_switch_store(registry: Any, store: SwitchStore | None) -> SwitchStore:
+    """The store of an ``LLMService``: *store*, else the shared one, else its own for its own registry."""
+    if store is not None:
+        return store
+    return ProcessSwitchStore() if registry is None else LocalSwitchStore()
 
 
 async def save_switch(

@@ -8,6 +8,8 @@ Left as they were: a request naming a provider, a conversation pinned to one, an
 provider credentials. Every other request goes to the switched provider or fails. It reaches a different
 provider only through a fallback chain an operator configured for the switched one, and never when the
 setting cannot be read.
+
+The main turn of the chat workflow does not follow the switch yet: it posts straight to its Ollama endpoint.
 """
 
 from __future__ import annotations
@@ -16,7 +18,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_hosted_models import HOSTED_PROVIDER_DEFAULT_MODELS, hosted_default_model
 from llm_shared.fallback_chain import get_fallback_chain_manager
+from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 from llm_shared.run_credentials import get_run_credentials
 from services.llm_fallback_chain import resolve_attempt_provider
@@ -118,9 +122,34 @@ async def _available(registry: Any, name: str) -> bool:
     return provider is not None and provider.provider_name == name
 
 
+def _default_model(registry: Any, name: str) -> str | None:
+    """The model provider *name* uses when a request names none, resolved as the provider resolves it."""
+    provider = getattr(registry, "get_provider_by_name", lambda _name: None)(name)
+    if provider is None:
+        return None
+    resolve = getattr(provider, "_model_for", None)  # Ollama
+    if resolve is not None:
+        return resolve(LLMRequest(messages=[]))
+    own = getattr(provider, "_default_model_name", None)  # the OpenAI-compatible providers
+    if own is not None:
+        return own() or None
+    configured = getattr(provider, "_get_setting", lambda _key, default: default)("default_model", "")
+    if configured:
+        return configured
+    return hosted_default_model(name) if name in HOSTED_PROVIDER_DEFAULT_MODELS else None
+
+
+def _model_of_default_chain(registry: Any, fallbacks: Any, switched: str) -> str | None:
+    """The switched provider's default model, when an operator's chain is written for it."""
+    default = _default_model(registry, switched)
+    hop = fallbacks.get_next_hop(default, switched) if default else None
+    return default if hop is not None and hop.operator_configured else None
+
+
 async def _switched_route(registry: Any, fallbacks: Any, switch: ProviderSwitch, named: str | None) -> DefaultRoute:
     """The switched provider, or the first available configured fallback when it is down."""
-    model = named or switch.model or None
+    # Named only when a chain is keyed on it, so that a rate-limited attempt finds that chain too.
+    model = named or switch.model or _model_of_default_chain(registry, fallbacks, switch.provider)
     hops = _configured_hops(fallbacks, switch.provider, model)
     allowed = frozenset([switch.provider, *(name for name, _ in hops)])
     for name, hop_model in [(switch.provider, model), *hops]:
@@ -156,10 +185,9 @@ async def default_route(
 async def route_request(registry: Any, llm_request: Any, *, named_model: str | None) -> tuple[Any, str | None]:
     """For callers that hand an ``LLMRequest`` to the registry: ``(registry to select with, failure)``.
 
-    While the switch applies, a request built for another provider loses that provider and takes the
-    switch's model (or the provider's default) unless *named_model* says the caller chose one.
+    While the switch applies the request takes the route's provider and model: *named_model* when the caller
+    chose one, else the switch's model or the provider's default.
     """
-    own = llm_request.provider.value if llm_request.provider else None
     route = await default_route(
         shared_switch_store(),
         registry,
@@ -168,7 +196,7 @@ async def route_request(registry: Any, llm_request: Any, *, named_model: str | N
         model_name=named_model,
         routed_model=llm_request.model_name,
     )
-    if route.switched is not None and route.switched != own:
+    if route.switched is not None:
         llm_request.model_name = route.model_name
         llm_request.provider = None
     return route.view(registry), route.failure
@@ -183,6 +211,18 @@ async def switch_allows(provider_name: str) -> bool:
     except SwitchStoreUnavailable:
         return False
     return switch is None or switch.provider == provider_name
+
+
+class PinnedProviderChat:
+    """``LLMService.chat`` for a model that belongs to one provider: it names that provider."""
+
+    def __init__(self, provider_name: str) -> None:
+        self._provider_name = provider_name
+
+    async def chat(self, **kwargs: Any) -> Any:
+        from services.llm_service import get_llm_service  # llm_service imports this module
+
+        return await get_llm_service().chat(provider_name=self._provider_name, **kwargs)
 
 
 async def active_provider(store: SwitchStore, registry: Any) -> dict:

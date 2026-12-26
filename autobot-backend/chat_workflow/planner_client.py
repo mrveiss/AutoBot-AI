@@ -45,12 +45,12 @@ class PlannerLLMClient:
             metadata={
                 "conversation_id": self.session_id,
                 "purpose": "chat_planner",
-                **chat_think_options(self.model_name),  # the turn's thinking toggle (#22258)
             },
         )
         registry, failure = await route_request(get_provider_registry(), request, named_model=None)  # #23730
         if failure:
             raise RuntimeError(failure)
+        request.metadata.update(chat_think_options(request.model_name))  # the turn's thinking toggle (#22258)
         name = request.provider.value if request.provider else None
         provider = await registry.get_provider_for_request(provider_name=name, request=request)
         if provider is None:

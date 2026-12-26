@@ -145,6 +145,7 @@ class _DeprecatedRequestMixin:
         response = await self.llm_service.chat(
             [{"role": "user", "content": user_message}],
             model_name=model,
+            provider_name="ollama",  # our configured Ollama models (#23730)
             max_tokens=LLMDefaults.ENRICHED_MAX_TOKENS,
             context=context,
         )

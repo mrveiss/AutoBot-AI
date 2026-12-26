@@ -5,87 +5,26 @@
 """The runtime provider switch is shared by every worker and followed by default requests (#23730)."""
 
 import asyncio
+import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-from llm_shared.fallback_chain import FallbackChain, FallbackChainManager
+from autobot_shared.ssot_config import config
+from llm_shared.fallback_chain import FallbackChain
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.run_credentials import RunCredentialContext, set_run_credentials
 from llm_shared.types import ProviderType
 from services import llm_default_route, llm_provider_switch
 from services.llm_provider_switch import SWITCH_KEY, SWITCH_NOT_SAVED, SWITCH_UNREADABLE, SharedSwitchStore
+from testkit.provider_switch_fakes import chains as _chains
+from testkit.provider_switch_fakes import redis as _redis
+from testkit.provider_switch_fakes import registry as _registry
+from testkit.provider_switch_fakes import store as _store
 from testkit.real_llm_service import load_real_llm_service
 
 _MESSAGES = [{"role": "user", "content": "hello"}]
-
-
-def _redis(data: dict, *, down: bool = False) -> SimpleNamespace:
-    async def get(key):
-        if down:
-            raise ConnectionError("redis down")
-        return data.get(key)
-
-    async def put(key, value):
-        data[key] = value
-
-    async def delete(key):
-        data.pop(key, None)
-
-    return SimpleNamespace(get=get, set=put, delete=delete)
-
-
-def _store(client) -> SharedSwitchStore:
-    async def factory():
-        return client
-
-    return SharedSwitchStore(client_factory=factory)
-
-
-def _provider(name: str, calls: list, error: str | None = None) -> SimpleNamespace:
-    async def chat_completion(request):
-        calls.append((name, request.model_name))
-        return LLMResponse(content="" if error else name, model=request.model_name or "", provider=name, error=error)
-
-    async def stream_completion(request):
-        calls.append((name, request.model_name))
-        yield name
-
-    return SimpleNamespace(provider_name=name, chat_completion=chat_completion, stream_completion=stream_completion)
-
-
-def _registry(*, down=(), errors=None) -> SimpleNamespace:
-    """``alpha`` is the default; like the real registry, a named provider that is down falls through to it."""
-    calls: list = []
-    providers = {n: _provider(n, calls, (errors or {}).get(n)) for n in ("alpha", "beta", "gamma")}
-    pins: dict = {}
-
-    async def get_provider_for_request(provider_name=None, conversation_id=None, **_kwargs):
-        for name in (provider_name, pins.get(conversation_id), "alpha", "gamma"):
-            if name and name not in down:
-                return providers[name]
-        return None
-
-    async def health_check_all():
-        return {n: n not in down for n in providers}
-
-    return SimpleNamespace(
-        calls=calls,
-        pins=pins,
-        get_provider_for_request=get_provider_for_request,
-        health_check_all=health_check_all,
-        list_providers=lambda: [{"name": n} for n in providers],
-        get_conversation_provider_name=pins.get,
-        get_provider_by_name=providers.get,
-    )
-
-
-def _chains(*chains: FallbackChain) -> FallbackChainManager:
-    manager = FallbackChainManager.__new__(FallbackChainManager)
-    manager._chains = {}
-    for chain in chains:
-        manager.register_chain(chain)
-    return manager
 
 
 @pytest.fixture
@@ -314,3 +253,77 @@ def test_the_chat_failover_stays_put_when_switched_away(monkeypatch, data, down,
     _shared(monkeypatch, data, down=down)
 
     assert asyncio.run(llm_default_route.switch_allows("ollama")) is allowed
+
+
+@pytest.mark.parametrize(
+    ("switch_model", "turn_model", "sent"),
+    [
+        pytest.param("x-model", "turn-model", "x-model", id="switch-model"),
+        pytest.param("", "turn-model", None, id="provider-default"),
+    ],
+)
+def test_a_switch_to_the_request_s_own_provider_still_sets_the_model(monkeypatch, switch_model, turn_model, sent):
+    _shared(monkeypatch, {SWITCH_KEY: f'{{"provider": "ollama", "model": "{switch_model}"}}'})
+    request = _request(ProviderType.OLLAMA, turn_model)
+
+    asyncio.run(llm_default_route.route_request(_registry(), request, named_model=None))
+
+    assert (request.provider, request.model_name) == (None, sent)
+
+
+def test_a_switch_to_the_request_s_own_provider_still_takes_its_configured_fallback(monkeypatch):
+    _shared(monkeypatch, {SWITCH_KEY: '{"provider": "ollama", "model": "o-model"}'})
+    chain = FallbackChain("o-model", ["g-model"], None, ["gamma"], operator_configured=True)
+    monkeypatch.setattr(llm_default_route, "get_fallback_chain_manager", lambda: _chains(chain))
+    request = _request(ProviderType.OLLAMA, "turn-model")
+
+    registry, failure = asyncio.run(
+        llm_default_route.route_request(_registry(down=("ollama",)), request, named_model=None)
+    )
+
+    assert failure is None and request.model_name == "g-model"
+    assert asyncio.run(registry.get_provider_for_request(request=request)).provider_name == "gamma"
+
+
+@pytest.mark.parametrize("down", [(), ("beta",)], ids=["rate-limited", "unavailable"])
+def test_a_chain_written_for_the_switched_provider_s_default_model_is_found(module, monkeypatch, down):
+    registry = _registry(down=down, errors={"beta": "429 rate limit exceeded"}, default_models={"beta": "b-default"})
+    service = _service(module, registry, {})
+    _switch(service)
+    chain = FallbackChain("b-default", ["g-model"], None, ["gamma"], operator_configured=True)
+    monkeypatch.setattr(module, "get_fallback_chain_manager", lambda: _chains(chain))
+
+    assert _ask(service).provider == "gamma"
+    assert registry.calls[-1] == ("gamma", "g-model")
+
+
+@pytest.mark.parametrize("flag", ["connection-manager", "environment"])
+def test_redis_disabled_by_configuration_is_no_switch_and_refuses_one(module, monkeypatch, flag):
+    if flag == "environment":
+        monkeypatch.setattr(config.redis, "enabled", False)
+    else:
+        manager = sys.modules["autobot_shared.redis_client"]._get_connection_manager()
+        monkeypatch.setitem(manager._config, "enabled", False)
+    registry = _registry()
+    service = module.LLMService(registry=registry, switch_store=_store(None))
+
+    assert _ask(service).provider == "alpha"
+    asyncio.run(service.clear_provider_switch())
+    with pytest.raises(llm_provider_switch.SwitchStoreDisabled, match="disabled"):
+        asyncio.run(service.switch_provider("beta"))
+
+
+def test_the_shared_service_follows_whatever_store_the_process_has_now(module, monkeypatch):
+    service = module.LLMService()
+
+    for provider in ("beta", "gamma"):
+        _shared(monkeypatch, {SWITCH_KEY: f'{{"provider": "{provider}"}}'})
+        assert asyncio.run(service._switch.load()).provider == provider
+
+
+def test_the_default_factory_asks_for_the_async_main_database(monkeypatch):
+    factory = AsyncMock(return_value=_redis({SWITCH_KEY: '{"provider": "beta"}'}))
+    monkeypatch.setattr(llm_provider_switch, "get_redis_client", factory)
+
+    assert asyncio.run(SharedSwitchStore().load()).provider == "beta"
+    factory.assert_awaited_once_with(async_client=True, database="main")

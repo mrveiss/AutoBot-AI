@@ -319,6 +319,7 @@ class LLMCodeGenerator:
             response = await self.llm_client.chat(
                 messages=messages,
                 model_name=self.model_name,
+                provider_name="ollama",  # the default model is an Ollama tag (#23730)
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
             )
