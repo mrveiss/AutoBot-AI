@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import repo_root_bootstrap  # noqa: E402,F401
 
 from autobot_shared.slm_credential_actions import is_loopback_host  # noqa: E402
-from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url, log_viewer_url_for_credentials  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +38,13 @@ def create_seq_api_key(
 ):
     """Create API key for Seq access."""
 
+    try:
+        seq_url = log_viewer_url_for_credentials(seq_url)
+    except ValueError as e:
+        logger.error("%s", e)
+        return None
+
     # Get configuration from environment variables or prompt
-    seq_url = seq_url or log_viewer_url()
     username = username or os.getenv("SEQ_USERNAME", "admin")
     password = password or os.getenv("SEQ_PASSWORD")
 
@@ -61,7 +66,7 @@ def create_seq_api_key(
         # CodeQL: false positive — password must be sent to Seq login API
         login_data = {"Username": username, "Password": password}  # noqa: S106
 
-        response = session.post(f"{seq_url}/api/users/login", json=login_data)
+        response = session.post(f"{seq_url}/api/users/login", json=login_data, allow_redirects=False)
         if response.status_code == 200:
             logger.info("Logged into Seq successfully")
 

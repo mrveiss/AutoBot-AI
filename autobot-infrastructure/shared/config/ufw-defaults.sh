@@ -103,8 +103,8 @@ apply_rules() {
     fi
 
     # Backend API (HTTPS)
-    log_info "  → Allowing Backend API (port 8443)"
-    ufw allow 8443/tcp comment 'AutoBot Backend API (HTTPS)'
+    log_info "  → Allowing Backend API (port ${AUTOBOT_BACKEND_TLS_PORT})"
+    ufw allow "${AUTOBOT_BACKEND_TLS_PORT}/tcp" comment 'AutoBot Backend API (HTTPS)'
 
     # Backend API (HTTP - legacy)
     log_info "  → Allowing Backend API legacy (port ${AUTOBOT_BACKEND_PORT})"

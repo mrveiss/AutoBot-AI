@@ -25,6 +25,7 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.sqlite_connection import connect_sqlite  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 from autobot_shared.tls import get_internal_tls_context  # noqa: E402
 
@@ -51,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 def _tls_for(url: str):
     """The ``ssl`` argument for ``url``: an https service's certificate may come from the deployment's own CA."""
-    return get_internal_tls_context(url) if url.startswith("https:") else True
+    return get_internal_tls_context(url, config.misc.tls_ca_path) if url.startswith("https:") else True
 
 
 class SystemMonitor:

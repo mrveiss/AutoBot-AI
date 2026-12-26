@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Where the tracker scripts find Redis and the backend: the AUTOBOT_* settings, never an address of their own (#23898).
 
+const fs = require('fs');
+const tls = require('tls');
+
 function required(name) {
   const value = process.env[name];
   if (!value) {
@@ -18,4 +21,10 @@ function backendUrl() {
   return `https://${required('AUTOBOT_BACKEND_HOST')}:${required('AUTOBOT_BACKEND_TLS_PORT')}`;
 }
 
-module.exports = { redisSocket, backendUrl };
+// The deployment's own CA, when configured, in addition to the usual ones: `ca` replaces the whole list.
+function backendCa() {
+  const path = process.env.AUTOBOT_TLS_CA_PATH;
+  return path ? [...tls.rootCertificates, fs.readFileSync(path, 'utf8')] : undefined;
+}
+
+module.exports = { redisSocket, backendUrl, backendCa };

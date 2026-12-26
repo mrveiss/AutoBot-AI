@@ -16,11 +16,14 @@ import time
 from datetime import datetime
 from typing import Any, Dict
 
+import httpx
 import psutil
 import requests
 
 from autobot_shared.network_constants import NetworkConstants, ServiceURLs
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
+from autobot_shared.ssot_config import config
+from autobot_shared.tls import get_internal_tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +87,8 @@ class AutoBotMonitor:
         self.backend_port = os.getenv("AUTOBOT_BACKEND_PORT", NetworkConstants.BACKEND_PORT)
         self.api_base = f"http://{NetworkConstants.LOCALHOST_NAME}:{self.backend_port}"
         self.frontend_url = ServiceURLs.FRONTEND_VM
+        tls = get_internal_tls_context(self.frontend_url, config.misc.tls_ca_path)
+        self.frontend_options = {"timeout": 5, "follow_redirects": True, "verify": tls}
 
     def get_system_health(self) -> Dict[str, Any]:
         """Get AutoBot system health status."""
@@ -213,11 +218,8 @@ class AutoBotMonitor:
     def check_frontend_status(self) -> Dict[str, Any]:
         """Check Vue frontend status."""
         try:
-            response = requests.get(self.frontend_url, timeout=5)
-            return {
-                "available": response.status_code == 200,
-                "status_code": response.status_code,
-            }
+            response = httpx.get(self.frontend_url, **self.frontend_options)
+            return {"available": response.status_code == 200, "status_code": response.status_code}
         except Exception as e:
             return {"available": False, "error": str(e)}
 
@@ -286,11 +288,7 @@ class AutoBotMonitor:
                 "status": "available",
             }
         except ImportError:
-            return {
-                "installed": False,
-                "status": "not_installed",
-                "error": install_cmd,
-            }
+            return {"installed": False, "status": "not_installed", "error": install_cmd}
 
     def _check_playwright_browsers(self, services: dict) -> None:
         """Check Playwright browser availability.
@@ -400,7 +398,7 @@ class AutoBotMonitor:
 
         # Vue Frontend
         try:
-            response = requests.get(self.frontend_url, timeout=5)
+            response = httpx.get(self.frontend_url, **self.frontend_options)
             services["vue_frontend"] = {
                 "status": "running" if response.status_code == 200 else "error",
                 "port": "5173",

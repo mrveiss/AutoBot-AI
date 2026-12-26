@@ -6,12 +6,17 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.ssot_config import PortConfig
+from autobot_shared.ssot_tls import TLSConfig
 
 _INFRA = "autobot-infrastructure"
 _TRACKER = f"{_INFRA}/shared/mcp/tools/mcp-autobot-tracker"
@@ -66,6 +71,34 @@ def test_the_firewall_opens_the_same_ports_when_nothing_is_configured() -> None:
     script = _text(f"{_INFRA}/shared/config/ufw-defaults.sh")
     opened = re.findall(r'^\s+ufw allow "?(?:\$\{(\w+)\}|(\d+))/tcp"? comment', script, re.MULTILINE)
     assert [int(number or defaults[name]) for name, number in opened] == _OPEN_BY_DEFAULT
+
+
+def test_the_shell_library_gives_the_backends_https_port_its_one_default() -> None:
+    """The tracker's scripts need it, and the wrappers that start them source this library."""
+    library = _text(f"{_INFRA}/shared/scripts/lib/ssot-config.sh")
+    default = TLSConfig.model_fields["backend_tls_port"].default
+    assert f': "${{AUTOBOT_BACKEND_TLS_PORT:={default}}}"' in library
+    exported = library.split("\nexport AUTOBOT_BACKEND_HOST", 1)[1].split("\n\n", 1)[0]
+    assert "AUTOBOT_BACKEND_TLS_PORT" in exported.split()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_tracker_trusts_the_deployments_ca_beside_the_usual_ones(tmp_path: Path) -> None:
+    ca = tmp_path / "ca.pem"
+    ca.write_text("deployment", encoding="utf-8")
+    script = (
+        f"const {{ backendCa }} = require({json.dumps(str(repo_root() / _TRACKER / 'connection.cjs'))});"
+        "delete process.env.AUTOBOT_TLS_CA_PATH;"
+        "const usual = backendCa();"
+        f"process.env.AUTOBOT_TLS_CA_PATH = {json.dumps(str(ca))};"
+        "const list = backendCa();"
+        "console.log(JSON.stringify([usual === undefined, list.length > 1, list[list.length - 1]]));"
+    )
+    done = subprocess.run(  # noqa: S603
+        ["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8", check=True  # noqa: S607
+    )
+    assert json.loads(done.stdout) == [True, True, "deployment"]
+    assert "ca: backendCa()," in _text(f"{_TRACKER}/validate-fixes.cjs")
 
 
 def test_a_stated_port_or_address_is_seen() -> None:

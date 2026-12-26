@@ -69,14 +69,53 @@ def test_dual_auth_leaves_a_config_the_cutover_accepts(mod, tmp_path: Path, befo
     assert ("save 60 1" in lines) is ("save 60 1" in before)
 
 
-def test_the_tls_block_is_not_reported_as_added_to_an_empty_config(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("before", "snippet_text"),
+    [("", "port 1\ntls-port 2\n"), ("bind *\nport 7000\n", None), ("bind *\nport 7000\n", "tls-port 2\n")],
+    ids=["empty config", "no snippet", "snippet without a plain port"],
+)
+def test_a_config_that_did_not_get_the_block_is_left_as_it_was(tmp_path: Path, before: str, snippet_text) -> None:
+    """``sed`` succeeds without the snippet, and the config then lost its port line and got none."""
     pytest.importorskip("asyncssh")
     path, snippet = tmp_path / "redis.conf", tmp_path / "tls.conf"
-    path.touch()
-    snippet.write_text("tls-port 1\n", encoding="utf-8")
+    path.write_text(before, encoding="utf-8")
+    if snippet_text is not None:
+        snippet.write_text(snippet_text, encoding="utf-8")
     command = importlib.import_module("pki.configurator")._append_replacing_port(str(snippet), str(path))
     result = subprocess.run(["sh", "-c", command.replace("sudo ", "")], timeout=10)  # noqa: S603, S607
     assert result.returncode != 0
+    assert path.read_text(encoding="utf-8") == before
+    assert {entry.name for entry in tmp_path.iterdir()} <= {path.name, snippet.name}, "the edited copy is removed"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_each_run_uploads_to_a_file_of_its_own_and_removes_it(fails: bool) -> None:
+    pytest.importorskip("asyncssh")
+    producer = importlib.import_module("pki.configurator")
+    commands: list[str] = []
+
+    async def run(command: str, check: bool = False):
+        commands.append(command)
+        if fails and command.startswith("{"):
+            raise OSError("the edit failed")
+        return SimpleNamespace(stdout="/tmp/tmp.own\n", returncode=0)  # noqa: S108 - never opened
+
+    conn = MagicMock(run=run)
+    sftp = conn.start_sftp_client.return_value = MagicMock(
+        __aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False)
+    )
+    upload = MagicMock(__aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False))
+    sftp.__aenter__.return_value = MagicMock(open=MagicMock(return_value=upload))
+    outcome = asyncio.run(asyncio.wait_for(_settled(producer._write_tls_config_to_redis(conn, "port 1\n")), 10))
+    assert isinstance(outcome, OSError) is fails
+    assert commands[0] == "mktemp"
+    assert "/tmp/tmp.own" in commands[1]  # noqa: S108
+    assert commands[2:] == ["rm -f /tmp/tmp.own"]
+
+
+async def _settled(work):
+    """The exception ``work`` raised, or None."""
+    return (await asyncio.gather(work, return_exceptions=True))[0]
 
 
 def test_a_failed_check_changes_nothing_and_rolls_nothing_back(mod) -> None:

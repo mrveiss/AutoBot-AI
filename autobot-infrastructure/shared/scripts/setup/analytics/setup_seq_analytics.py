@@ -32,7 +32,7 @@ import requests
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import repo_root_bootstrap  # noqa: E402,F401
 
-from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url_for_credentials  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class SeqAnalyticsSetup:
         password: str = "",
     ):
         """Initialize Seq analytics setup with connection credentials."""
-        self.seq_url = (seq_url or log_viewer_url()).rstrip("/")
+        self.seq_url = log_viewer_url_for_credentials(seq_url)
         self.username = username
         self.password = password or os.environ.get("SEQ_PASSWORD", "")
         self.session = requests.Session()
@@ -461,7 +461,10 @@ def main():
 
     args = parser.parse_args()
 
-    setup = SeqAnalyticsSetup(args.seq_url, args.username, args.password)
+    try:
+        setup = SeqAnalyticsSetup(args.seq_url, args.username, args.password)
+    except ValueError as e:
+        parser.error(str(e))
 
     if args.cleanup:
         setup.cleanup_autobot_items()

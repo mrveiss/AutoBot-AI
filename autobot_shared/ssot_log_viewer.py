@@ -8,10 +8,13 @@ Read when asked, from the environment and then the project's ``.env``: the tools
 has loaded that file.
 """
 
+from urllib.parse import urlsplit
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_registry import REGISTRY
+from autobot_shared.slm_credential_actions import is_loopback_host
 from autobot_shared.ssot_paths import ssot_env_file
 
 
@@ -28,3 +31,18 @@ class LogViewerSettings(BaseSettings):
 def log_viewer_url() -> str:
     """The log viewer's base URL, without a trailing slash."""
     return LogViewerSettings().url.rstrip("/")
+
+
+def log_viewer_url_for_credentials(url: str | None = None) -> str:
+    """``url`` or the setting, for a tool that sends a password or key there.
+
+    Raises ``ValueError`` for an address that is neither HTTPS nor on this machine: the credential would cross
+    the network in clear text.
+    """
+    url = (url or log_viewer_url()).rstrip("/")
+    parts = urlsplit(url)
+    if parts.scheme == "https" or (parts.scheme == "http" and is_loopback_host(parts.hostname or "")):
+        return url
+    raise ValueError(
+        f"No credentials are sent to {parts.scheme}://{parts.hostname}: use https, or run this on its host"
+    )

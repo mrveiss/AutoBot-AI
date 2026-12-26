@@ -707,9 +707,13 @@ class MTLSMigration:
                     logger.info("Restored from pre-mTLS-final backup")
                 else:
                     # Fallback: re-enable plain port
-                    await conn.run(f"sudo sed -i 's/^port 0$/port {_PLAIN_PORT}/' {REDIS_STACK_CONFIG_PATH}")
                     await conn.run(
-                        f"sudo sed -i 's/^tls-auth-clients yes$/tls-auth-clients optional/' {REDIS_STACK_CONFIG_PATH}"
+                        f"sudo sed -i 's/^port 0$/port {_PLAIN_PORT}/' {REDIS_STACK_CONFIG_PATH}",
+                        check=True,
+                    )
+                    await conn.run(
+                        f"sudo sed -i 's/^tls-auth-clients yes$/tls-auth-clients optional/' {REDIS_STACK_CONFIG_PATH}",
+                        check=True,
                     )
                     logger.info(f"Re-enabled plain port {_PLAIN_PORT}")
 

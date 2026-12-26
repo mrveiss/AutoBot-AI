@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 
-import requests
+import httpx
 
 # A backend tool (#18289): it deliberately drives backend internals. It puts the backend and the
 # repository root (for `autobot_shared`) on its own path, so it runs from any directory with no
@@ -26,6 +26,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
 from agents.classification_agent import ClassificationAgent  # noqa: E402
 from async_chat_workflow import process_chat_message_with_timeout  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
+from autobot_shared.tls import get_internal_tls_context  # noqa: E402
 
 # Setup logging
 logging.basicConfig(level=logging.DEBUG, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -98,7 +99,8 @@ def test_backend_api():
         logger.info(f"   Sending POST to: {url}")
         logger.info(f"   Payload: {payload}")
 
-        response = requests.post(url, json=payload, timeout=30)
+        tls = get_internal_tls_context(url, config.misc.tls_ca_path)  # the deployment's own CA signs its certificate
+        response = httpx.post(url, json=payload, timeout=30, verify=tls)
 
         logger.info(f"   Status Code: {response.status_code}")
         logger.info(f"   Headers: {dict(response.headers)}")

@@ -21,7 +21,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.env_registry import REGISTRY
 from autobot_shared.ssot_config import PortConfig
-from autobot_shared.ssot_log_viewer import LogViewerSettings
+from autobot_shared.ssot_log_viewer import LogViewerSettings, log_viewer_url_for_credentials
 from autobot_shared.testkit.module_loader import load_module_from_path
 from tools.lint._scan_helpers import tracked_paths
 
@@ -115,10 +115,59 @@ def test_the_forward_variables_win(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_seq_analytics_uses_the_setting_unless_told_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
     module = load_module_from_path("setup_seq_analytics_23856", _SCRIPTS / _SEQ_TOOLS[1], register=False)
-    monkeypatch.setenv(_VIEWER, "http://viewer.invalid:1234/")
-    assert module.SeqAnalyticsSetup().seq_url == "http://viewer.invalid:1234"
-    assert module.SeqAnalyticsSetup("http://given.invalid").seq_url == "http://given.invalid"
+    monkeypatch.setenv(_VIEWER, "https://viewer.invalid:1234/")
+    assert module.SeqAnalyticsSetup().seq_url == "https://viewer.invalid:1234"
+    assert module.SeqAnalyticsSetup("https://given.invalid").seq_url == "https://given.invalid"
     assert module.SeqAnalyticsSetup().config_file.is_file(), "the queries it creates are in shared/config"
+
+
+@pytest.mark.parametrize("url", ["https://viewer.invalid", "http://localhost:1234", "http://[::1]:1234"])
+def test_credentials_go_to_https_or_to_this_machine(url: str) -> None:
+    assert log_viewer_url_for_credentials(f"{url}/") == url
+
+
+@pytest.mark.parametrize("given", [None, "http://viewer.invalid:1234"])
+def test_no_seq_tool_sends_credentials_over_plain_http(monkeypatch: pytest.MonkeyPatch, given: str | None) -> None:
+    """The address may come from the setting or from ``--seq-url``."""
+    monkeypatch.setenv(_VIEWER, "http://viewer.invalid:1234")
+    monkeypatch.syspath_prepend(str(_SCRIPTS))
+    auth, analytics = (
+        load_module_from_path(f"seq_{i}_23856", _SCRIPTS / n, register=False) for i, n in enumerate(_SEQ_TOOLS)
+    )
+    forwarder = load_module_from_path("seq_forwarder_23856", _SCRIPTS / "seq_log_forwarder.py", register=False)
+    with pytest.raises(ValueError, match="No credentials"):
+        analytics.SeqAnalyticsSetup(given, password="p")  # noqa: S106
+    with pytest.raises(ValueError, match="No credentials"):
+        forwarder.SeqLogForwarder(given, "key")
+    assert forwarder.SeqLogForwarder(given).seq_url == "http://viewer.invalid:1234", "without a key nothing is secret"
+    session = MagicMock()
+    monkeypatch.setattr(auth.requests, "Session", session)
+    assert auth.create_seq_api_key(given, "u", "p") is None
+    session.assert_not_called()
+
+
+def test_an_ipv6_backend_keeps_its_brackets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(_SCRIPTS))
+    module = load_module_from_path("validate_23856", _SCRIPTS / "validate-native-deployment.py", register=False)
+    check = module._web_check("Backend", "http://[::1]:9001", "/health")
+    assert (check.host, check.port) == ("[::1]", 9001)
+    assert module._web_check("Backend", "https://backend.invalid", "/").host == "backend.invalid"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "monitoring_system.py",
+        "validate-native-deployment.py",
+        "utilities/system_monitor.py",
+        "analysis/test_chat_debug.py",
+    ],
+)
+def test_a_tool_that_asks_an_https_service_trusts_the_deployments_ca(name: str) -> None:
+    """``.env`` can name the CA, and only the settings read that file."""
+    text = (_SCRIPTS / name).read_text(encoding="utf-8")
+    calls = re.findall(r"get_internal_tls_context\([^()]+\)", text)
+    assert calls and all(call.endswith("config.misc.tls_ca_path)") for call in calls)
 
 
 def test_the_full_seq_setup_passes_its_options_on(monkeypatch: pytest.MonkeyPatch) -> None:

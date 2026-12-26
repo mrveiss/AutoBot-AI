@@ -32,7 +32,7 @@ import aiohttp
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
-from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url, log_viewer_url_for_credentials  # noqa: E402
 
 
 class SeqLogForwarder:
@@ -40,7 +40,7 @@ class SeqLogForwarder:
 
     def __init__(self, seq_url: str | None = None, api_key: str = None):
         """Initialize log forwarder with Seq server URL and optional API key."""
-        self.seq_url = (seq_url or log_viewer_url()).rstrip("/")
+        self.seq_url = log_viewer_url_for_credentials(seq_url) if api_key else (seq_url or log_viewer_url()).rstrip("/")
         self.api_key = api_key
         self.logs_dir = Path(__file__).parent.parent / "logs"
 
@@ -75,6 +75,7 @@ class SeqLogForwarder:
                     f"{self.seq_url}/api/events/raw",
                     data=json.dumps(log_entry) + "\n",
                     headers=headers,
+                    allow_redirects=False,  # another host would get the key
                 ) as response:
                     if response.status == 201:
                         return True
@@ -308,7 +309,10 @@ async def main() -> int:
         parser.print_help()
         return 1
 
-    forwarder = SeqLogForwarder(args.seq_url, args.api_key)
+    try:
+        forwarder = SeqLogForwarder(args.seq_url, args.api_key)
+    except ValueError as e:
+        parser.error(str(e))
 
     try:
         if args.check_connection:

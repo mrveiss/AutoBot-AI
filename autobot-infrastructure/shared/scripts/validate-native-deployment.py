@@ -62,7 +62,8 @@ def _web_check(name: str, url: str, endpoint: str) -> ServiceCheck:
     """A check of ``endpoint`` at a base URL from the settings, which also names the scheme."""
     parts = urlsplit(url)
     port = parts.port or (443 if parts.scheme == "https" else 80)
-    return ServiceCheck(name, parts.hostname, port, "http", endpoint, scheme=parts.scheme)
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname  # IPv6 keeps the brackets a URL needs
+    return ServiceCheck(name, host, port, "http", endpoint, scheme=parts.scheme)
 
 
 def _build_service_definitions():
@@ -94,7 +95,7 @@ class DeploymentValidator:
 
         try:
             # The deployment's own CA signs its certificates, so the system's trust store is not enough.
-            tls = get_internal_tls_context(url) if service.scheme == "https" else True
+            tls = get_internal_tls_context(url, config.misc.tls_ca_path) if service.scheme == "https" else True
             timeout = aiohttp.ClientTimeout(total=service.timeout)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url, ssl=tls) as response:

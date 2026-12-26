@@ -16,6 +16,7 @@ Services configured:
 """
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Dict
 
 import asyncssh
@@ -76,11 +77,15 @@ tls-auth-clients {auth_clients}
 def _append_replacing_port(snippet: str, config_path: str) -> str:
     """Shell command that adds ``snippet`` to the config and drops the port lines it had.
 
-    One edit, so the file never lacks a port line; an empty file, where ``sed`` adds nothing, fails. A second
-    port line would stop mtls-migrate's cutover (#23851).
+    A second port line would stop mtls-migrate's cutover (#23851). ``sed`` reports no error when it cannot read
+    the snippet or the config is empty, so the edit is made on a copy, which replaces the config only when it
+    holds the snippet's port lines. The copy is named after the snippet, whose name is one run's own.
     """
-    edit = f"sed -i -E -e '$r {snippet}' -e '/^[[:space:]]*port[[:space:]]/Id' {config_path}"
-    return f"sudo test -s {config_path} && sudo {edit}"
+    edited = f"{config_path}.{PurePosixPath(snippet).name}"
+    edit = f"sed -i -E -e '$r {snippet}' -e '/^[[:space:]]*port[[:space:]]/Id' {edited}"
+    holds = f"sudo grep -qE '^port [0-9]+$' {edited} && sudo grep -qE '^tls-port [0-9]+$' {edited}"
+    replace = f"sudo cp -p {config_path} {edited} && sudo {edit} && {holds} && sudo mv {edited} {config_path}"
+    return f"{{ {replace}; }} || {{ sudo rm -f {edited}; false; }}"
 
 
 async def _write_tls_config_to_redis(conn, tls_config: str) -> None:
@@ -93,19 +98,21 @@ async def _write_tls_config_to_redis(conn, tls_config: str) -> None:
         conn: AsyncSSH connection
         tls_config: TLS configuration content to write
     """
-    temp_config = "/tmp/redis-tls.conf"  # nosec B108  # Temp file for Redis TLS config
-    async with conn.start_sftp_client() as sftp:
-        async with sftp.open(temp_config, "w", encoding="utf-8") as f:
-            await f.write(tls_config)
-
+    # A name of its own per call: two runs that shared one could remove it under each other.
+    temp_config = (await conn.run("mktemp", check=True)).stdout.strip()
     # #17434 corrects the citation this line used to carry. It read "(Issue #725:
     # Use correct Redis Stack config path)" over /etc/redis-stack/redis-stack.conf,
     # and #725 names /etc/redis-stack.conf -- once, in its body, and never the
     # other spelling. The comment cited a ruling that says the opposite, so the
     # TLS block was appended to a path whose directory does not exist and the
     # append silently reached nothing.
-    await conn.run(_append_replacing_port(temp_config, REDIS_STACK_CONFIG_PATH), check=True)
-    await conn.run(f"rm {temp_config}")
+    try:
+        async with conn.start_sftp_client() as sftp:
+            async with sftp.open(temp_config, "w", encoding="utf-8") as f:
+                await f.write(tls_config)
+        await conn.run(_append_replacing_port(temp_config, REDIS_STACK_CONFIG_PATH), check=True)
+    finally:
+        await conn.run(f"rm -f {temp_config}")
 
 
 async def _check_redis_service_status(conn) -> ConfigurationResult | None:

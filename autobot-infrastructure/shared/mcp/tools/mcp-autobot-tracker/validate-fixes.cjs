@@ -1,6 +1,6 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
-const { redisSocket, backendUrl } = require('./connection.cjs');
+const { redisSocket, backendUrl, backendCa } = require('./connection.cjs');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
@@ -194,7 +194,8 @@ class FixValidationManager {
       const lib = parsedUrl.protocol === 'https:' ? https : http;
 
       const req = lib.request({
-        hostname: parsedUrl.hostname,
+        hostname: parsedUrl.hostname.replace(/^\[|\]$/g, ''), // an IPv6 address is dialled without its brackets
+        ca: backendCa(),
         port: parsedUrl.port,
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || 'GET',
