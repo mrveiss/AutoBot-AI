@@ -45,8 +45,11 @@ def require_human_requester(current_user: dict) -> str:
     The proposal must name a person, because the approver is checked against that person (four eyes). A service
     key or a run token is refused before any plan is read or proposal row exists. The admin decision is the
     caller's: the route's ``check_admin_permission`` and, where a service function is called directly,
-    ``is_admin_role`` (#16333).
+    ``is_admin_role`` (#16333). A chat or agent run carries its user's id, so the id alone does not tell them
+    apart: the run token is refused by how it authenticated (#18122).
     """
+    if current_user.get("auth_method") == "run_jwt":
+        raise _refuse("A chat or agent run cannot file this proposal; a signed-in person must")
     requester = current_user.get("id") or current_user.get("user_id")
     if not requester:
         raise _refuse("The proposal cannot be attributed to a verified user")
