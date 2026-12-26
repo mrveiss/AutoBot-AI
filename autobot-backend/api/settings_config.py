@@ -44,7 +44,6 @@ from autobot_shared.settings_version import (
     stale_conflict,
 )
 from services.config_revision_service import ConfigRevisionService
-from services.config_rollback import keep_live_secrets
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
 
@@ -81,10 +80,8 @@ def _guarded_save(
     """Run the save; returns ``(before_config, result)``. A stale ``If-Match`` is a 409 (#18493)."""
     try:
         before_config = read()
-        result = save(
-            keep_live_secrets(data, before_config),
-            expected_version=expected_version(request),
-        )
+        # masks are restored inside the save, under the lock, against a fresh view (#23716)
+        result = save(data, expected_version=expected_version(request))
     except StaleSettingsVersion as exc:
         raise stale_conflict(exc) from exc
     except PassThroughError:

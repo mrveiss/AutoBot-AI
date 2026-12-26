@@ -46,6 +46,8 @@
     <VoiceConversationNotices
       class="px-3 shrink-0"
       :error="voice.errorMessage.value"
+      :notices="voice.transcriptionNotices.value"
+      @dismiss-notice="voice.dismissNotice"
       :show-insecure-context="view.showInsecureContextWarning.value"
       :origin="origin"
     />

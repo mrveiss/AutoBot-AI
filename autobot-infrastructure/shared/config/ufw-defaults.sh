@@ -22,6 +22,13 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../scripts/lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -96,46 +103,46 @@ apply_rules() {
     fi
 
     # Backend API (HTTPS)
-    log_info "  → Allowing Backend API (port 8443)"
-    ufw allow 8443/tcp comment 'AutoBot Backend API (HTTPS)'
+    log_info "  → Allowing Backend API (port ${AUTOBOT_BACKEND_TLS_PORT})"
+    ufw allow "${AUTOBOT_BACKEND_TLS_PORT}/tcp" comment 'AutoBot Backend API (HTTPS)'
 
     # Backend API (HTTP - legacy)
-    log_info "  → Allowing Backend API legacy (port 8001)"
-    ufw allow 8001/tcp comment 'AutoBot Backend API (HTTP)'
+    log_info "  → Allowing Backend API legacy (port ${AUTOBOT_BACKEND_PORT})"
+    ufw allow "${AUTOBOT_BACKEND_PORT}/tcp" comment 'AutoBot Backend API (HTTP)'
 
     # Redis Stack
-    log_info "  → Allowing Redis Stack (port 6379)"
-    ufw allow 6379/tcp comment 'Redis Stack'
+    log_info "  → Allowing Redis Stack (port ${AUTOBOT_REDIS_PORT})"
+    ufw allow "${AUTOBOT_REDIS_PORT}/tcp" comment 'Redis Stack'
 
     # PostgreSQL
     log_info "  → Allowing PostgreSQL (port 5432)"
     ufw allow 5432/tcp comment 'PostgreSQL'
 
     # Frontend (HTTPS)
-    log_info "  → Allowing Frontend HTTPS (port 443)"
-    ufw allow 443/tcp comment 'HTTPS Frontend'
+    log_info "  → Allowing Frontend HTTPS (port ${AUTOBOT_FRONTEND_TLS_PORT})"
+    ufw allow "${AUTOBOT_FRONTEND_TLS_PORT}/tcp" comment 'HTTPS Frontend'
 
     # Frontend (HTTP - redirects to HTTPS)
-    log_info "  → Allowing Frontend HTTP (port 80)"
-    ufw allow 80/tcp comment 'HTTP Frontend'
+    log_info "  → Allowing Frontend HTTP (port ${AUTOBOT_FRONTEND_HTTP_PORT})"
+    ufw allow "${AUTOBOT_FRONTEND_HTTP_PORT}/tcp" comment 'HTTP Frontend'
 
     # AI Stack
-    log_info "  → Allowing AI Stack (port 8080)"
-    ufw allow 8080/tcp comment 'AI Stack'
+    log_info "  → Allowing AI Stack (port ${AUTOBOT_AI_STACK_PORT})"
+    ufw allow "${AUTOBOT_AI_STACK_PORT}/tcp" comment 'AI Stack'
 
     # NPU Worker
-    log_info "  → Allowing NPU Worker (port 8081)"
-    ufw allow 8081/tcp comment 'NPU Worker'
+    log_info "  → Allowing NPU Worker (port ${AUTOBOT_NPU_WORKER_PORT})"
+    ufw allow "${AUTOBOT_NPU_WORKER_PORT}/tcp" comment 'NPU Worker'
 
     # Browser Worker
-    log_info "  → Allowing Browser Worker (port 9001)"
-    ufw allow 9001/tcp comment 'Browser Worker'  # #19324: PLAYWRIGHT_PORT; 3000 is Grafana
+    log_info "  → Allowing Browser Worker (port ${AUTOBOT_BROWSER_SERVICE_PORT})"
+    ufw allow "${AUTOBOT_BROWSER_SERVICE_PORT}/tcp" comment 'Browser Worker'  # #19324: PLAYWRIGHT_PORT; 3000 is Grafana
 
     # VNC/NoVNC
     log_info "  → Allowing VNC (port 5900)"
     ufw allow 5900/tcp comment 'VNC'
-    log_info "  → Allowing NoVNC (port 6080)"
-    ufw allow 6080/tcp comment 'NoVNC Web Console'
+    log_info "  → Allowing NoVNC (port ${AUTOBOT_VNC_PORT})"
+    ufw allow "${AUTOBOT_VNC_PORT}/tcp" comment 'NoVNC Web Console'
 
     # Monitoring - Prometheus
     log_info "  → Allowing Prometheus (port 9090)"

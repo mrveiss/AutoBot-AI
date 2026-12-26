@@ -74,7 +74,7 @@ collect_service_logs() {
                 # Redis logs if accessible
                 tail -n 100 /var/log/redis/redis-server.log 2>/dev/null || echo 'Redis log not accessible via file'
                 echo '--- Redis info ---'
-                redis-cli info 2>/dev/null || echo 'Redis CLI not accessible'
+                redis-cli -p '${AUTOBOT_REDIS_PORT}' info 2>/dev/null || echo 'Redis CLI not accessible'
                 echo '--- Redis process ---'
                 ps aux | grep redis | grep -v grep || echo 'No Redis processes found'
             " > "$CENTRALIZED_DIR/$vm_name/service/redis-$timestamp.log" 2>/dev/null

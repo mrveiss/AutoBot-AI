@@ -7,8 +7,8 @@
 AutoBot Native VM Deployment Validation Script
 
 Tests connectivity and health of all services across the deployment hosts:
-- One or more target hosts/VMs (hypervisor-agnostic; e.g. 10.0.0.2-25)
-- 1 WSL machine (10.0.0.1) running backend + terminal + noVNC
+- One or more target hosts/VMs (hypervisor-agnostic), at the addresses the shared settings give them
+- The backend's host also runs the terminal and noVNC
 All services run natively (no Docker containers).
 """
 
@@ -21,14 +21,23 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 import aiohttp
 import redis
 
+import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
+
+from autobot_shared.deployment_profile import try_frontend_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import PATH_OLLAMA_TAGS
+from autobot_shared.tls import get_internal_tls_context
 
 logger = logging.getLogger(__name__)
+
+# The native deployment installs both on these ports; the shared settings have no entry for them.
+_TERMINAL_PORT = 7681
+_REDIS_INSIGHT_PORT = 8002
 
 
 class ServiceStatus(Enum):
@@ -46,28 +55,31 @@ class ServiceCheck:
     endpoint: Optional[str] = None
     expected_response: Optional[str] = None
     timeout: int = 10
+    scheme: str = "http"
 
 
-def _redis_address() -> Tuple[str, int]:
-    """The configured Redis host and port; with no host configured, this script's example Redis node."""
-    host = config.vm.redis if "redis" in config.vm.model_fields_set else "10.0.0.4"
-    return host, config.port.redis
+def _web_check(name: str, url: str, endpoint: str) -> ServiceCheck:
+    """A check of ``endpoint`` at a base URL from the settings, which also names the scheme."""
+    parts = urlsplit(url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname  # IPv6 keeps the brackets a URL needs
+    return ServiceCheck(name, host, port, "http", endpoint, scheme=parts.scheme)
 
 
 def _build_service_definitions():
     """Build the list of services to validate (#1228)."""
+    frontend_url = try_frontend_url(config)  # None, with a warning, when its served-by setting is invalid
     return [
-        ServiceCheck("WSL Backend", "10.0.0.1", 8001, "http", "/api/health"),
-        ServiceCheck("WSL Terminal", "10.0.0.1", 7681, "http", "/"),
-        ServiceCheck("WSL noVNC", "10.0.0.1", 6080, "http", "/"),
-        ServiceCheck("Frontend", "10.0.0.2", 80, "http", "/"),
-        ServiceCheck("NPU Worker", "10.0.0.3", 8081, "http", "/health", None, 15),
-        ServiceCheck("Redis Stack", *_redis_address(), "redis", None, "PONG", 5),
-        ServiceCheck("RedisInsight", "10.0.0.4", 8002, "http", "/"),
-        ServiceCheck("AI Stack", "10.0.0.5", 8080, "http", "/health", None, 15),
-        # Issue #1214: Ollama runs on .20 (autobot-llm-gpu), not .24
+        _web_check("Backend", config.backend_url, "/api/health"),
+        ServiceCheck("Terminal", config.vm.main, _TERMINAL_PORT, "http", "/"),
+        ServiceCheck("noVNC", config.vm.main, config.port.vnc, "http", "/"),
+        *([_web_check("Frontend", frontend_url, "/")] if frontend_url else []),
+        ServiceCheck("NPU Worker", config.vm.npu, config.port.npu, "http", "/health", None, 15),
+        ServiceCheck("Redis Stack", config.vm.redis, config.port.redis, "redis", None, "PONG", 5),
+        ServiceCheck("RedisInsight", config.vm.redis, _REDIS_INSIGHT_PORT, "http", "/"),
+        ServiceCheck("AI Stack", config.vm.aistack, config.port.aistack, "http", "/health", None, 15),
         ServiceCheck("Ollama", config.vm.ollama, config.port.ollama, "http", PATH_OLLAMA_TAGS, None, 20),
-        ServiceCheck("Browser Service", "10.0.0.6", config.port.browser, "http", "/health"),  # #19324
+        ServiceCheck("Browser Service", config.vm.browser, config.port.browser, "http", "/health"),  # #19324
     ]
 
 
@@ -79,12 +91,14 @@ class DeploymentValidator:
 
     async def check_http_service(self, service: ServiceCheck) -> Tuple[ServiceStatus, str]:
         """Check HTTP-based service health."""
-        url = f"http://{service.host}:{service.port}{service.endpoint or ''}"
+        url = f"{service.scheme}://{service.host}:{service.port}{service.endpoint or ''}"
 
         try:
+            # The deployment's own CA signs its certificates, so the system's trust store is not enough.
+            tls = get_internal_tls_context(url, config.misc.tls_ca_path) if service.scheme == "https" else True
             timeout = aiohttp.ClientTimeout(total=service.timeout)
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url) as response:
+                async with session.get(url, ssl=tls) as response:
                     if response.status == 200:
                         text = await response.text()
                         return (
@@ -213,11 +227,11 @@ class DeploymentValidator:
         connectivity_tests.append(redis_result)
 
         http_services = [
-            ("AI Stack", "10.0.0.5", 8080, "/health"),
-            ("NPU Worker", "10.0.0.3", 8081, "/health"),
+            ("AI Stack", config.vm.aistack, config.port.aistack, "/health"),
+            ("NPU Worker", config.vm.npu, config.port.npu, "/health"),
             # Issue #1214: Ollama on .20 (autobot-llm-gpu)
             ("Ollama", config.vm.ollama, config.port.ollama, PATH_OLLAMA_TAGS),
-            ("Browser Service", "10.0.0.6", config.port.browser, "/health"),  # #19324
+            ("Browser Service", config.vm.browser, config.port.browser, "/health"),  # #19324
         ]
 
         for name, host, port, endpoint in http_services:
@@ -274,10 +288,9 @@ def _determine_overall_status(healthy: int, total: int) -> str:
 def _test_redis_connectivity() -> Dict:
     """Test Redis connection from backend perspective (#1228)."""
     try:
-        host, port = _redis_address()
         r = redis.Redis(
-            host=host,
-            port=port,
+            host=config.vm.redis,
+            port=config.port.redis,
             password=os.environ.get(
                 "REDIS_PASSWORD",
                 os.environ.get("AUTOBOT_REDIS_PASSWORD", ""),

@@ -32,7 +32,7 @@
     <div v-if="selectedSource" class="project-header-card">
       <div class="project-header-info">
         <div class="project-header-name">
-          <i :class="selectedSource.source_type === 'github' ? 'github' : 'folder'"></i>
+          <Icon :name="selectedSource.source_type === 'github' ? 'code-branch' : 'folder'" />
           {{ selectedSource.name }}
           <!-- GH#11129: LLC project label when this source is linked to a project -->
           <span v-if="selectedSourceProject" class="project-header-llc-label">

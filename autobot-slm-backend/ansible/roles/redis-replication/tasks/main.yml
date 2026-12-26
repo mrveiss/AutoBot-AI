@@ -19,7 +19,7 @@
 - name: Get current replication info
   ansible.builtin.command:
     cmd: >
-      redis-cli
+      redis-cli -p {{ redis_port }}
       {% if redis_username | default('') | length > 0 %}--user "{{ redis_username }}"{% endif %}
       {% if redis_password | default('') | length > 0 %}-a "{{ redis_password }}"{% endif %}
       INFO replication
@@ -164,7 +164,7 @@
 - name: Get new replication info
   ansible.builtin.command:
     cmd: >
-      redis-cli
+      redis-cli -p {{ redis_port }}
       {% if redis_username | default('') | length > 0 %}--user "{{ redis_username }}"{% endif %}
       {% if redis_password | default('') | length > 0 %}-a "{{ redis_password }}"{% endif %}
       INFO replication
