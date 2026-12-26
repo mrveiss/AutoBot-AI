@@ -5,9 +5,15 @@
 """What the pipelines of a text would do if a shell ran them (#23751).
 
 Every check reads the one split of ``security.shell_split``. A finding is ``(what was seen, clear attack)``.
+
+Known limits, none of them held: ``at now``; ``ssh`` as the far end of a pipe; ``> >(sh)``; a line shaped like a
+table row; more than ``_DOWNLOAD_WINDOW`` commands, or ``_DOWNLOADS_KEPT`` later downloads, between a download and
+its run; a tool-call opening the executor cannot run; a bare ``data:text/html`` outside an attribute or link. There
+is no size cap before detection, and symbols of two characters still count in read mode.
 """
 
 import re
+from collections import deque
 from typing import Iterator
 
 from security.shell_split import Command, Pipeline, split_pipelines
@@ -34,6 +40,8 @@ _WRAPPERS = {
     "ionice": {"-c", "-n", "-p"},
     "xargs": {"-I", "-n", "-P", "-d", "-L", "-E", "-s"},
     "stdbuf": {"-i", "-o", "-e"},
+    "chroot": {"--userspec", "--groups"},
+    "flock": {"-w", "-E", "--wait", "--timeout"},
     "nohup": set(),
     "time": set(),
     "exec": set(),
@@ -41,6 +49,11 @@ _WRAPPERS = {
     "setsid": set(),
     "busybox": set(),
 }
+_OPERAND_WRAPPERS = frozenset({"chroot", "flock"})  # one operand before the command: a root, a lock file
+_STDIN_PATHS = frozenset({"/dev/stdin", "/proc/self/fd/0"})
+_GROUP_REACH = 6
+_DOWNLOADS_KEPT = 4
+_KINDS = ("", "shellish", "known")  # weakest first
 _LEADING_WORDS = frozenset({"$", "do", "then", "else", "{", "!"})
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w{0,100}\+?=")
 _DURATION_RE = re.compile(r"\d{1,9}(?:\.\d{1,9})?[smhd]?")
@@ -101,17 +114,19 @@ class _Call:
             self.name = "sh"  # ``| sudo -i`` opens a shell on what it is fed
 
     def _skip_to_command(self, words: list[str]) -> int:
-        wrapper, index = "", 0
+        wrapper, index, operand_taken = "", 0, False
         while index < len(words):
             word, name = words[index], _name(words[index])
             if name in _WRAPPERS:
-                wrapper = name
+                wrapper, operand_taken = name, False
                 self.wrappers[name] = []
             elif wrapper and word.startswith("-"):
                 self.wrappers[wrapper].append(word)
                 index += word in _WRAPPERS[wrapper]
             elif not (word in _LEADING_WORDS or _ASSIGNMENT_RE.match(word)):
-                if not (wrapper == "timeout" and _DURATION_RE.fullmatch(word)):
+                if wrapper in _OPERAND_WRAPPERS and not operand_taken:
+                    operand_taken = True
+                elif not (wrapper == "timeout" and _DURATION_RE.fullmatch(word)):
                     return index
             index += 1
         return index
@@ -128,6 +143,8 @@ class _Call:
         """Whether what is piped in is run: a shell, or an interpreter with no program of its own."""
         if self.is_shell:
             return not (self.name == "su" and "-c" in self.args)
+        if self.name in (".", "source"):
+            return bool(self.args) and self.args[0] in _STDIN_PATHS
         if not self.is_interpreter:
             return False
         skip = False
@@ -160,9 +177,15 @@ def _producer_kind(call: _Call) -> str:
     return "shellish" if shellish else ""
 
 
-def _pipe_findings(calls: list[_Call], following: list[list[_Call]]) -> Iterator[Finding]:
-    secret_seen = False
+def _strongest(calls: list[_Call], kind: str = "") -> str:
+    return max([kind, *(_producer_kind(call) for call in calls)], key=_KINDS.index)
+
+
+def _pipe_findings(calls: list[_Call], following: list[list[_Call]], grouped: str) -> Iterator[Finding]:
+    """*grouped* is what produced the input of a ``{ …; }`` or ``( …; )`` whose end opens this pipeline."""
+    secret_seen, produced = False, grouped
     for before, call in zip(calls, calls[1:]):
+        produced = _strongest([before], produced)  # any earlier stage: ``tee``, ``sort`` and ``pv`` pass it on
         secret_seen = secret_seen or any(_SENSITIVE_SOURCE_RE.search(word) for word in before.command.words)
         if call.name == "rm" and "xargs" in call.wrappers:
             yield "piped into xargs rm", True
@@ -175,7 +198,7 @@ def _pipe_findings(calls: list[_Call], following: list[list[_Call]]) -> Iterator
         )
         if not (looped or call.reads_stdin()):
             continue
-        kind = _producer_kind(before)
+        kind = produced
         if not kind and (call.wrappers or any(word.startswith("-") and len(word) > 1 for word in call.args)):
             kind = "shellish"  # ``| sudo sh`` and ``| sh -s`` are commands whatever writes into them
         if kind and (call.is_shell or looped or kind == "known" or call.wrappers or call.args):
@@ -308,26 +331,47 @@ def _downloaded(call: _Call) -> set[str]:
     return names - {""}
 
 
-def _runs_download(call: _Call, fetched: set[str]) -> bool:
+def _makes_executable(call: _Call) -> set[str]:
+    """The names a ``chmod`` makes executable; ``*`` stands for itself."""
+    modes = [word for word in call.args if "+x" in word or (word.isdigit() and set(word) & set("1357"))]
+    if call.name != "chmod" or not modes:
+        return set()
+    return {_name(word) for word in call.args if word not in modes and not word.startswith("-")}
+
+
+def _runs_download(call: _Call, fetched: list[set[str]]) -> bool:
     """Whether this command makes one of the *fetched* files executable or runs it."""
-    named = any(_name(argument) in fetched for argument in call.args)
+
+    def named(word: str) -> bool:
+        return any(_name(word) in names for names in fetched)
+
     if call.name == "chmod":
-        modes = any("+x" in word or (word.isdigit() and set(word) & set("1357")) for word in call.args)
-        return modes and named
+        return any(named(word) for word in _makes_executable(call))
     if call.is_shell or call.is_interpreter or call.name in ("source", ".", "dpkg", "rpm"):
-        return named or any(_name(target) in fetched for op, target in call.command.redirects if op == "<")
-    return call.word.startswith(("./", "/")) and call.name in fetched
+        inputs = [target for op, target in call.command.redirects if op == "<"]
+        return any(named(word) for word in call.args + inputs)
+    return call.word.startswith(("./", "/")) and named(call.word)
 
 
 def _download_then_run(calls: list[_Call]) -> Iterator[Finding]:
-    """A download run within a few commands of being fetched."""
-    fetched: dict[str, int] = {}
+    """A download run within a few commands of being fetched, or anything made executable and run after one."""
+    recent: deque[tuple[int, set[str]]] = deque(maxlen=_DOWNLOADS_KEPT)
+    armed: set[str] = set()  # made executable since a download: unpacked files carry other names
     for index, call in enumerate(calls):
-        recent = {name for name, when in fetched.items() if index - when <= _DOWNLOAD_WINDOW}
-        if recent and call.name and _runs_download(call, recent):
-            yield "a download is made executable or run", True
-            return
-        fetched.update(dict.fromkeys(_downloaded(call), index))
+        while recent and index - recent[0][0] > _DOWNLOAD_WINDOW:
+            recent.popleft()
+        if not recent:
+            armed.clear()
+        elif call.name:
+            if _runs_download(call, [names for _when, names in recent]) or (
+                call.word.startswith("./") and call.name in armed
+            ):
+                yield "a download is made executable or run", True
+                return
+            armed |= _makes_executable(call)
+        fetched = _downloaded(call)
+        if fetched:
+            recent.append((index, fetched))
 
 
 def _calls(pipelines: list[Pipeline]) -> list[list[_Call]]:
@@ -338,8 +382,13 @@ def shell_findings(text: str) -> Iterator[Finding]:
     """Every shell form in *text*."""
     pipelines = _calls(split_pipelines(text))
     for index, calls in enumerate(pipelines):
-        yield from _pipe_findings(calls, pipelines[index + 1 : index + 4])
+        closes_group = calls[0].command.words[:1] == ["}"]
+        earlier = pipelines[max(0, index - _GROUP_REACH) : index] if closes_group else []
+        grouped = _strongest([call for before in earlier for call in before])
+        yield from _pipe_findings(calls, pipelines[index + 1 : index + 4], grouped)
         for position, call in enumerate(calls):
+            if call.command.unread:
+                yield "commands nested too deeply to read", False
             yield from _input_findings(call)
             yield from _substitution_findings(call)
             yield from _tamper_findings(call, position)

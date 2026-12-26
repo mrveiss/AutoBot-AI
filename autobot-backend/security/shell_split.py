@@ -41,6 +41,7 @@ class Command:
     redirects: list[tuple[str, str]] = field(default_factory=list)  # (operator, target)
     in_shell: bool = False  # inside a shell code fence
     substituted: str = ""  # ``$(``, ``<(`` or a backtick when the command stands inside one
+    unread: bool = False  # stands for text with shell marks nested deeper than is followed
 
 
 Pipeline = list[Command]
@@ -86,7 +87,7 @@ class _Splitter:
         self.inner: list[tuple[str, str]] = []  # (text, kind) to split after this pipeline
         self.parens = _closing_parens(text)
         self.unclosed: dict[str, int] = {}
-        self.piped = self.in_tag = self.in_fence = False
+        self.piped = self.in_tag = self.in_fence = self.too_deep = False
 
     def run(self) -> list[Pipeline]:
         position = 0
@@ -96,22 +97,24 @@ class _Splitter:
         self._end_pipeline()
         return self.pipelines
 
-    def _take(self, kind: str, token: str, start: int, end: int) -> int:
+    def _take(self, kind: str, mark: str, start: int, end: int) -> int:
         """Handle one token and say where the next one starts."""
         if kind == "word" or kind == "arrow":
-            self.word.append(token)
+            self.word.append(mark)
         elif kind == "space" or kind == "paren":
             self._end_word()
+            if mark == ")" and not self.command.words:
+                self.word.append("}")  # a group closed after ``;`` reads like ``{ …; }``
         elif kind == "newline":
             return self._newline(end)
         elif kind in ("pipe", "end"):
             self._separator(kind)
         elif kind == "substitution":
-            return self._substitution(token, start, end)
+            return self._substitution(mark, start, end)
         elif kind == "quote":
-            return self._quote(token, start, end)
+            return self._quote(mark, start, end)
         else:
-            self._angle(kind, token, start)
+            self._angle(kind, mark, start)
         return end
 
     def _end_word(self) -> None:
@@ -139,6 +142,9 @@ class _Splitter:
         if self.pipeline:
             self.pipelines.append(self.pipeline)
         self.pipeline = []
+        if self.too_deep:
+            self.pipelines.append([Command(unread=True)])
+            self.too_deep = False
         inner, self.inner = self.inner, []
         for text, kind in inner:
             self.pipelines.extend(_Splitter(text, self.depth + 1, kind).run())
@@ -176,8 +182,7 @@ class _Splitter:
             return end
         inner = self.text[end:close]
         self.word.append(f"{token}{inner})")
-        if self.depth < _MAX_DEPTH:
-            self.inner.append((inner, token))
+        self._follow(inner, token, bool(_INNER_MARKS & set(inner)))
         return close + 1
 
     def _quote(self, quote: str, start: int, end: int) -> int:
@@ -187,9 +192,17 @@ class _Splitter:
             return end
         inner = self.text[end:close]
         self.word.append(f"`{inner}`" if quote == "`" else inner)
-        if self.depth < _MAX_DEPTH and (quote == "`" or _INNER_MARKS & set(inner)):
-            self.inner.append((inner, "`" if quote == "`" else self.substituted))
+        marked = bool(_INNER_MARKS & set(inner))
+        if marked or quote == "`":
+            self._follow(inner, "`" if quote == "`" else self.substituted, marked)
         return close + 1
+
+    def _follow(self, inner: str, kind: str, marked: bool) -> None:
+        """Split *inner* too, or past the depth limit say that it was not read."""
+        if self.depth < _MAX_DEPTH:
+            self.inner.append((inner, kind))
+        elif marked:
+            self.too_deep = True
 
     def _closing_quote(self, quote: str, start: int) -> int:
         """The matching quote on this line (further for a ``-c`` program), or -1. An apostrophe opens nothing."""

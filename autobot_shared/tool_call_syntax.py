@@ -30,13 +30,18 @@ CALL_PAYLOAD = (
 )
 
 
-def _outside_opening(opener: str, closer: str) -> str:
+def _outside_opening(opener: str, closer: str, spaced: str) -> str:
     """An opening in text from outside: gaps bounded, no closer needed once an attribute shows."""
     attribute = rf"\s{{1,20}}(?:{'|'.join(CALL_ATTRIBUTES)})\s{{0,20}}="
-    spaced, touching = CALL_PAYLOAD
+    touching = CALL_PAYLOAD[1]
     payload = rf"\s{{0,20}}{closer}(?:\s{{0,20}}{spaced}|{touching})"
     return rf"{opener}\s{{0,20}}tool_?\s{{0,20}}call(?!\w)(?={attribute}|{payload})"
 
 
 #: Both bracket shapes the grammar runs, for scanning text that did not come from the model.
-TOOL_CALL_OUTSIDE_PATTERNS = (_outside_opening("<", ">"), _outside_opening(r"\[", r"\]"))
+#: After ``[tool_call]`` a JSON object is a call only when its first key is one a call has; ``<`` needs no key.
+_KEYED_PAYLOAD = CALL_PAYLOAD[0].replace(r"\{\s{0,20}\"", rf'\{{\s{{0,20}}"(?:{"|".join(CALL_ATTRIBUTES)})"', 1)
+TOOL_CALL_OUTSIDE_PATTERNS = (
+    _outside_opening("<", ">", CALL_PAYLOAD[0]),
+    _outside_opening(r"\[", r"\]", _KEYED_PAYLOAD),
+)
