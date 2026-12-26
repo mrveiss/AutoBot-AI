@@ -21,6 +21,7 @@ from contextvars import ContextVar
 from autobot_shared.env_utils import env_raw
 from autobot_shared.gpu_telemetry import query_nvidia_gpus
 from autobot_shared.network_utils import is_local_host
+from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.verifier_model import model_listed
 
@@ -198,6 +199,6 @@ def chat_think_field(thinking_enabled: bool, supports_thinking: bool) -> dict[st
 
 def interpretation_llm_options(model: str | None) -> dict[str, float | int | None]:
     """The options of a command-interpretation call; the chat model is asked with the chat's options (#21878)."""
-    options: dict[str, float | int | None] = {"temperature": 0.7, "top_p": 0.9}
+    options: dict[str, float | int | None] = {"temperature": config.llm_temperature, "top_p": config.llm_top_p}
     options.update(chat_context_options(model) or {"num_ctx": ModelConfig.DEFAULT_NUM_CTX})
     return options
