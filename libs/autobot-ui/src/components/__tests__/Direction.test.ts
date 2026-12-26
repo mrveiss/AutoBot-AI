@@ -18,7 +18,7 @@ const SOURCES = import.meta.glob<string>('../*.vue', { query: '?raw', import: 'd
 
 /** A declaration or class that names a side of the screen instead of the reading start or end. */
 const FIXED_SIDE =
-  /(?:^|[\s;{])(?:(?:margin|padding|border)-(?:left|right)(?:-\w+)?|left|right|text-align:\s*(?:left|right)|float)\s*[:;]/gm
+  /(?:^|[\s;{])(?:(?:margin|padding|border)-(?:left|right)(?:-\w+)?|left|right|text-align:\s*(?:left|right)(?:\s*!important)?|float)\s*[:;}]/gm
 
 /** What may name a side, with the reason. */
 const ALLOWED: Record<string, { count: number; why: string }> = {
@@ -31,7 +31,7 @@ const styleOf = (source: string) => (source.split('<style')[1] ?? '').replace(/\
 
 describe('styles name the reading direction, not a side', () => {
   it('a planted fixed side is found, and a logical one is not', () => {
-    for (const css of ['{ margin-left: 4px; }', '{ right: 0; }', '{ text-align: left; }', '{\n  border-left: 1px; }'])
+    for (const css of ['{ margin-left: 4px; }', '{ right: 0; }', '{ text-align: left; }', '{ text-align: right !important; }', '{ text-align: left }', '{\n  border-left: 1px; }'])
       expect(css.match(FIXED_SIDE), css).toHaveLength(1)
     for (const css of ['{ margin-inline-start: 4px; }', '{ inset-inline-end: 0; }', '{ text-align: start; }'])
       expect(css.match(FIXED_SIDE), css).toBeNull()
