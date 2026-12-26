@@ -116,8 +116,9 @@ _MAX_OPAQUE_GLOBAL_PUBLISHES = 6
 #: which the name-only matcher never recognised -- and carry `task_id` only, the
 #: same shape as the six original entries.
 #:
-#: `agent_loop/loop.py:804` and `:1220` arrived when a conditional channel began
-#: to count (#17043). Both publish to `task:{id}` and fall back to `global` when
+#: The entries for `_drain_steering_inbox` and `_wait_for_answer` in
+#: `agent_loop/loop.py` arrived when a conditional channel began to count (#17043).
+#: Both publish to `task:{id}` and fall back to `global` when
 #: the loop has no task, where `task_id` is empty but the steering guidance and
 #: the human's answer are still in the payload. #23888 removes them.
 _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
