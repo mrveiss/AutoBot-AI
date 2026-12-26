@@ -74,9 +74,9 @@ GPU_FAISS = "requirements-gpu-faiss.txt"
 ROOT_REQUIREMENTS = "requirements.txt"
 
 # Not a path: the one resolution that legitimately spans the whole tree. Used by
-# `roles/dependency_patching`, which renders its floors into a requirements file
-# and installs them into EVERY autobot venv on the host, so a floor there must
-# contradict no manifest. Written as an explicit resolution rather than as the
+# `roles/dependency_patching`, whose `update-venv.yml` upgrades the constrained
+# packages in EVERY autobot venv on the host, so what it installs must contradict
+# no manifest (its own map of floors is empty since #23870). Written as an explicit resolution rather than as the
 # default, which is exactly the difference #15629 is about.
 EVERY_MANIFEST = "<every manifest in the tree>"
 
@@ -152,7 +152,7 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
     ),
     (f"{_ROLES}/dependency_patching/tasks/update-venv.yml", "{{ host_venv_path }}"): Resolution(
         (EVERY_MANIFEST,),
-        "the task that installs the rendered security floors, once per venv the role finds on the host",
+        "the task that upgrades the constrained packages, once per venv the role finds on the host",
     ),
     (f"{_ROLES}/npu-worker/tasks/main.yml", "{{ npu_install_dir }}/venv"): Resolution(
         (NPU, NPU_DOCKER),

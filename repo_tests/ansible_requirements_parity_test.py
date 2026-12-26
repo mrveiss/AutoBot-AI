@@ -15,7 +15,7 @@ The four ansible shapes, all of which really install:
 
   * an `ansible.builtin.pip` / `pip` task's `name:` (a string or a list);
   * `python_security_updates`, a `package: minimum_version` map that
-    `roles/dependency_patching` renders into a requirements file and pip-installs;
+    `roles/dependency_patching` renders into a requirements file (empty since #23870);
   * `packages.python` lists in `inventory/group_vars/*`;
   * `*_python_packages` list vars (`roles/slm_agent`).
 

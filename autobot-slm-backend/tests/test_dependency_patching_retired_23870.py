@@ -13,7 +13,7 @@ yaml = pytest.importorskip("yaml")
 
 _REPO = Path(__file__).resolve().parents[2]
 _ANSIBLE = _REPO / "autobot-slm-backend" / "ansible"
-_FLOORS = ("keras", "marshmallow", "urllib3", "werkzeug")
+_FLOORS = {"keras": (3, 12, 0), "marshmallow": (3, 26, 2), "urllib3": (2, 6, 0), "werkzeug": (3, 1, 4)}
 
 
 def _script() -> str:
@@ -35,6 +35,7 @@ def test_the_script_does_not_run_the_playbook() -> None:
 @pytest.mark.parametrize("package", _FLOORS)
 def test_the_updater_has_the_minimum_versions_the_role_stated(package: str) -> None:
     shared = (_REPO / "constraints" / "shared.txt").read_text(encoding="utf-8")
-    assert len(re.findall(rf"^{package}>=\d", shared, re.MULTILINE)) == 1
+    (floor,) = re.findall(rf"^{package}>=([\d.]+)", shared, re.MULTILINE)
+    assert tuple(int(part) for part in floor.split(".")) >= _FLOORS[package]
     role = yaml.safe_load((_ANSIBLE / "roles/dependency_patching/defaults/main.yml").read_text(encoding="utf-8"))
     assert package not in role["python_security_updates"], "one home"

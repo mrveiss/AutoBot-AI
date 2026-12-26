@@ -350,7 +350,7 @@ rollback_deployment() {
 # Retired (#23870, owner decision 2026-12-26). It installed nothing where a service's virtual environment was not the
 # one the role names, and could leave the backend stopped. The SLM's updater is the one way to update packages.
 patch_dependencies() {
-    error_exit "deploy.sh no longer updates Python packages. Use the SLM updater instead: Maintenance > Updates > Code Sync. It installs every component's packages with the minimum versions in constraints/shared.txt."
+    error_exit "deploy.sh no longer updates Python packages. Use the SLM updater instead: Maintenance > Updates > Code Sync. It installs the packages of the backend, the SLM backend, the NPU worker and the browser worker, within constraints/shared.txt."
 }
 
 # Rollback dependencies - Issue #682

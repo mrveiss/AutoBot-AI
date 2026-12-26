@@ -42,27 +42,8 @@ constraints_path: "{{ autobot.base_dir }}/constraints/shared.txt"
 
 # Packages to update (CVE fixes from Issue #544)
 #
-# CONTRACT (#15597): this map is a FLOOR list, not a per-CVE historical record.
-# `templates/requirements-security-update.txt.j2` renders each entry as
-# `<package>>=<value>` and `tasks/update-venv.yml` pip-installs the result into
-# the live venv. That rendered file is the ENTIRE content of the patching run --
-# the role never installs `-r requirements.txt` -- so a floor below what the
-# component already ships installs nothing while the play reports success. That
-# is a green signal for work that did not happen, which is worse than not
-# running: `protobuf>=5.29.6` against a venv already holding 7.x is a no-op.
-#
-# So every floor here that a `requirements*.txt` also declares is written as the
-# SAME specifier text that manifest uses, and `repo_tests/
-# ansible_requirements_parity_test.py` (#15568) keeps it there: the moment a
-# manifest moves and this map does not, the parity guard reports a new
-# divergence and CI goes red. It is the mechanism that stops the re-rot.
-#
-# Format: `package: <specifier tail appended to '>=' >`. Usually a bare version,
-# but where the shipped manifest carries an upper bound the bound comes with it
-# -- an unbounded upgrade past a cap the requirements file sets would break the
-# venv the run is meant to protect, and this map has no other constraint source.
-# Empty since #23870: the last floors (keras, marshmallow, urllib3, werkzeug) are in constraints/shared.txt too, so the
-# SLM's updater applies them. Every constrained package a venv holds is upgraded through the -c the install passes.
+# Empty since #23870: a minimum version belongs in constraints/shared.txt and nowhere else. The install passes that
+# file with -c and names every constrained package the venv holds. A floor here would be a second home for it.
 python_security_updates: {}
 
 # Service restart after update
