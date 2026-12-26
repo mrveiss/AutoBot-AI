@@ -70,6 +70,19 @@ def is_staged(new: Path) -> bool:
     return (store_staging_dir(new) / STAGED_MARKER).is_file()
 
 
+def staged_approval_id(new: Path) -> str | None:
+    """The request whose run made the copy, staged beside *new* or in place at it; None when it names none."""
+    for marker in (store_staging_dir(new) / STAGED_MARKER, new / STAGED_MARKER):
+        if not marker.is_file():
+            continue
+        try:
+            return json.loads(marker.read_text(encoding="utf-8")).get("approval_id")
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.warning("The staging marker %s cannot be read: %s", marker.name, type(exc).__name__)
+            return None
+    return None
+
+
 def db_has_rows(db_file: Path) -> bool:
     """Whether a store DB holds any recording or project (a missing table or file means none)."""
     if not db_file.exists():
@@ -142,7 +155,10 @@ def _staged_hashes(staging: Path) -> dict[str, str]:
 
 
 def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
-    """Rewrite each recording's absolute ``filepath`` from the old store prefix to the new one."""
+    """Rewrite each recording's absolute ``filepath``, and each file listed for removal, to the new store.
+
+    A listed path left in the old store would be removed there, and its copy in the new one forgotten (#23906).
+    """
     old_prefix, new_prefix = f"{old}{os.sep}", f"{new}{os.sep}"
     conn = sqlite3.connect(str(db_file))  # sqlite-defaults: one update in the staged copy, then checkpointed below
     try:
@@ -150,6 +166,11 @@ def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
             "UPDATE recordings SET filepath = ? || substr(filepath, ?) WHERE substr(filepath, 1, ?) = ?",
             (new_prefix, len(old_prefix) + 1, len(old_prefix), old_prefix),
         )
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='files_to_remove'").fetchone():
+            conn.execute(
+                "UPDATE files_to_remove SET path = ? || substr(path, ?) WHERE substr(path, 1, ?) = ?",
+                (new_prefix, len(old_prefix) + 1, len(old_prefix), old_prefix),
+            )
         conn.commit()
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         return cur.rowcount
@@ -177,7 +198,7 @@ def _skip_database_files(old: Path):
     return _ignore
 
 
-def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
+def _stage(old: Path, staging: Path, new: Path, approval_id: str | None) -> CopyOutcome:
     names = _copied_files(old)  # listed first: every file there now must be in the copy
     shutil.copytree(old, staging, symlinks=True, ignore=_skip_database_files(old))
     _hash_copy(old, staging, names)
@@ -191,6 +212,8 @@ def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
         raise StoreRelocationRefused(f"the copy holds {counts} rows but the old store holds {source_counts}")
     copied = sum(1 for p in staging.rglob("*") if p.is_file())
     marker = {**counts, "files": _staged_hashes(staging), "source": str(old)}
+    if approval_id:
+        marker["approval_id"] = approval_id  # whose run this is, for a record a restart lost
     (staging / STAGED_MARKER).write_text(json.dumps(marker), encoding="utf-8")  # last: the copy is complete
     return CopyOutcome(copied, rewritten)
 
@@ -252,7 +275,7 @@ def _staging_lock(new: Path) -> Iterator[None]:
         os.close(fd)  # closing releases the lock
 
 
-def stage_store(old: Path, new: Path) -> CopyOutcome:
+def stage_store(old: Path, new: Path, approval_id: str | None = None) -> CopyOutcome:
     """Stage a verified copy of *old* beside *new*; never touches *old* or *new*. Raises ``StoreRelocationRefused``.
 
     The whole step runs under the destination's staging lock. A staging directory without the completion marker
@@ -266,7 +289,7 @@ def stage_store(old: Path, new: Path) -> CopyOutcome:
         if staging.exists():
             shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
         try:
-            return _stage(old, staging, new)
+            return _stage(old, staging, new, approval_id)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)  # our own half-built copy; the old store is untouched
             raise
@@ -277,6 +300,7 @@ def _verify_staged(staging: Path) -> None:
     staged_db = staging / TRANSCRIBER_DB_NAME
     recorded = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8"))
     recorded.pop("source", None)
+    recorded.pop("approval_id", None)
     if recorded.pop("files", None) != _staged_hashes(staging):
         raise StoreRelocationRefused("the staged files no longer match the hashes recorded when they were staged")
     _check_integrity(staged_db)
@@ -322,9 +346,10 @@ def refresh_staged_store(old: Path, new: Path) -> CopyOutcome | None:
     _refuse_overlap(old, new)
     _refuse_symlinks(old)
     with _staging_lock(new):
+        approval_id = staged_approval_id(new)  # the same request's copy, made again
         shutil.rmtree(staging)
         try:
-            return _stage(old, staging, new)
+            return _stage(old, staging, new, approval_id)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise

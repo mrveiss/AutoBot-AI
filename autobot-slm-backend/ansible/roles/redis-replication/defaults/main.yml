@@ -11,7 +11,7 @@ redis_replication_mode: "primary"
 
 # Master configuration (for replicas)
 redis_master_host: ""
-redis_master_port: 6379
+redis_master_port: "{{ redis_port }}"  # the fleet has one Redis port (#23838)
 redis_master_auth: ""
 # #16626: ACL user the replica authenticates to the master as, with masterauth.
 # Read from the controller env like the replication credential; "" keeps it unset.
@@ -31,7 +31,7 @@ redis_min_replicas_to_write: 0
 redis_min_replicas_max_lag: 10
 
 # Connection settings
-redis_port: 6379
+# redis_port: inventory/group_vars/all.yml (#23838)
 redis_password: ""
 # #16626: ACL username for this role's redis-cli calls; "" keeps password-only AUTH
 redis_username: "{{ lookup('env', 'AUTOBOT_REDIS_USERNAME') }}"

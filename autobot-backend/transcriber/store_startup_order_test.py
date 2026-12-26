@@ -4,6 +4,7 @@
 
 import asyncio
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -48,6 +49,16 @@ async def _noop():
     return None
 
 
+@pytest.mark.asyncio
+async def test_switched_off_the_store_is_neither_moved_nor_opened(monkeypatch):
+    touched = []
+    monkeypatch.setenv("TRANSCRIBER_ENABLED", "false")
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", lambda: touched.append("swap"))
+    monkeypatch.setattr(store_startup, "_open_store", lambda _app: touched.append("open"))
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert touched == []
+
+
 def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
     """CodeRabbit on #23538: a replacement worker must not swap under the workers that still have the store open."""
     import fcntl
@@ -61,6 +72,7 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
     monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: store)
     monkeypatch.setattr(transfer, "apply_staged_store", lambda new: calls.append(new) or True)
     monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "_recopies", [])
     survivor = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(survivor, fcntl.LOCK_SH)  # a surviving worker holds the store open
     try:
@@ -70,6 +82,7 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
         os.close(store_startup._held_fd)
         monkeypatch.setattr(store_startup, "_held_fd", None)
         assert store_startup._apply_staged_relocation() is True and calls == [store], "contrast: first worker swaps"
+        assert [ok for ok, _text, _id in store_startup._recopies] == [True], "the swap is noted for the approval"
     finally:
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)
@@ -185,6 +198,27 @@ async def test_a_store_still_being_moved_at_startup_is_opened_once_the_mover_let
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("wait", "pause"), [(0.0, 0.1), (2.0, 2.0), (60.0, 5.0)])
+async def test_the_attempts_to_open_later_always_pause(tmp_path, monkeypatch, wait, pause):
+    """A configured wait of 0 means no waiting at startup, not a busy loop afterwards."""
+    answers, pauses = [False, True], []
+
+    async def _pause(seconds):
+        pauses.append(seconds)
+
+    async def _open(_app):
+        return None
+
+    monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: tmp_path / "transcriber")
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", wait)
+    monkeypatch.setattr(store_startup, "_shared_hold_now", lambda _store: answers.pop(0))
+    monkeypatch.setattr(store_startup, "_open_and_propose", _open)
+    monkeypatch.setattr(store_startup.asyncio, "sleep", _pause)
+    await store_startup._open_once_free(types.SimpleNamespace())
+    assert pauses == [pause]
+
+
+@pytest.mark.asyncio
 async def test_a_request_while_the_store_is_not_open_is_told_to_try_again():
     from fastapi import HTTPException
 
@@ -229,11 +263,11 @@ async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monke
     recorded = []
 
     def _swap():
-        store_startup._recopies.append((True, "copied again"))
+        store_startup._recopies.append((True, "copied again", "a1"))
         return True
 
-    async def _record(*, ok, body):
-        recorded.append((ok, body))
+    async def _record(*, ok, body, approval_id):
+        recorded.append((ok, body, approval_id))
 
     async def _open(_app):
         return None
@@ -244,7 +278,7 @@ async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monke
     monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
     monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
     await store_startup.init_transcriber_store(types.SimpleNamespace())
-    assert recorded == [(True, "copied again")]
+    assert recorded == [(True, "copied again", "a1")]
 
 
 @pytest.mark.asyncio
@@ -252,14 +286,14 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
     recorded, fail = [], [True]
 
     def _swap():
-        store_startup._recopies.append((True, "copied again"))
+        store_startup._recopies.append((True, "copied again", "a1"))
         raise TimeoutError("busy")
 
-    async def _record(*, ok, body):
+    async def _record(*, ok, body, approval_id):
         if fail:
             fail.pop()
             raise OSError("database down")
-        recorded.append((ok, body))
+        recorded.append((ok, body, approval_id))
 
     monkeypatch.setattr(store_startup, "_recopies", [])
     monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
@@ -270,7 +304,25 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
     app = types.SimpleNamespace(state=types.SimpleNamespace())
 
     await store_startup.init_transcriber_store(app)
-    assert store_startup._recopies == [(True, "copied again")] and not recorded  # not lost by a failed write
+    assert store_startup._recopies == [(True, "copied again", "a1")] and not recorded  # not lost by a failed write
 
     await asyncio.wait_for(app.state.transcriber_recopy_task, 5)  # startup itself has arranged the next attempt
-    assert recorded == [(True, "copied again")] and not store_startup._recopies
+    assert recorded == [(True, "copied again", "a1")] and not store_startup._recopies
+
+
+@pytest.mark.asyncio
+async def test_opening_the_store_removes_partial_copies_left_in_the_upload_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCRIBER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
+    cleaned = []
+    monkeypatch.setattr("transcriber.handover_run.remove_abandoned_parts", cleaned.append)
+    retried = AsyncMock()
+    monkeypatch.setattr("transcriber.handover_run.remove_audio", retried)
+    app = types.SimpleNamespace(state=types.SimpleNamespace())
+    await store_startup._open_store(app)
+    try:
+        await asyncio.wait_for(app.state.transcriber_removal_task, 5)  # a task: the start did not wait
+        retried.assert_awaited_once_with(app.state.transcriber_db, [])
+        assert [str(folder) for folder in cleaned] == [app.state.transcriber_upload_dir]
+    finally:
+        await app.state.transcriber_db.close()

@@ -35,6 +35,9 @@ class TranscriptAnalyzeRequest(BaseModel):
         description="Additional context for analysis",
         max_length=1000,  # Security: prevent prompt injection via excessive input
     )
+    language: Optional[str] = Field(
+        None, pattern=r"^[a-z]{2,3}$", description="Answer language; the meeting's main language when not given"
+    )
 
 
 class TranscriptKBPushRequest(BaseModel):

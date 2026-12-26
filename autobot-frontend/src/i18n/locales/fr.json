@@ -559,7 +559,28 @@
       "hintAutoStart": "L'écoute démarrera automatiquement",
       "hintTapToSpeak": "Appuyez pour parler",
       "micRequired": "L'accès au micro est requis pour le mode « {mode} ».",
-      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}."
+      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}.",
+      "session": {
+        "transcriptionFailed": "La transcription a échoué. Réessayez.",
+        "sendFailed": "Impossible d’envoyer le message. Réessayez.",
+        "browserUnsupported": "La saisie vocale nécessite Chrome, Edge ou Safari 15 ou version ultérieure.",
+        "micDenied": "Accès au micro refusé. Autorisez-le dans les réglages du navigateur.",
+        "speechError": "La reconnaissance vocale a échoué. Réessayez.",
+        "fullDuplexInitFailed": "Impossible de démarrer le mode duplex intégral.",
+        "micInitFailed": "Impossible de démarrer le micro.",
+        "handsFreeInitFailed": "Impossible de démarrer le mode mains libres.",
+        "isolationRequired": "Le mode mains libres nécessite les en-têtes d’isolation d’origine croisée (COOP/COEP). Demandez à votre administrateur de mettre à jour la configuration nginx.",
+        "connecting": "Connexion en cours...",
+        "realtimeReady": "Temps réel — parlez quand vous voulez",
+        "connectionFailed": "Échec de la connexion",
+        "ready": "Prêt — parlez quand vous voulez",
+        "listening": "Écoute en cours...",
+        "speakingInterrupt": "Parle — interrompez quand vous voulez",
+        "speaking": "AutoBot parle...",
+        "serverError": "Le service vocal a signalé une erreur. Réessayez.",
+        "sessionLimit": "La session vocale a atteint sa limite et a été terminée."
+      },
+      "realtimeWebrtc": "WebRTC en temps réel"
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -5523,11 +5544,21 @@
       "inKnowledgeBase": "Dans la base de connaissances",
       "reindex": "Réindexer",
       "push": "Envoyer à la base de connaissances",
-      "collectionIdPlaceholder": "ID de collection",
       "pushing": "Envoi…",
       "confirm": "Confirmer",
       "pushFailed": "Impossible d'ajouter cet enregistrement à la base de connaissances. Veuillez réessayer.",
-      "collectionNotJoined": "Enregistré, mais la collection indiquée est introuvable — la transcription est dans la base de connaissances et non dans cette collection."
+      "collectionNotJoined": "Enregistré, mais la collection indiquée est introuvable — la transcription est dans la base de connaissances et non dans cette collection.",
+      "collection": "Collection cible",
+      "noCollection": "Aucune collection",
+      "collectionsFailed": "Impossible de charger les collections.",
+      "added": "Ajouté à la base de connaissances : {indexed} nouveaux, {duplicate} déjà présents.",
+      "alreadyStored": "Cet enregistrement est déjà dans la base de connaissances.",
+      "partialFailed": "Seule une partie a été ajoutée : {added} parties sur {total}. Relancez l’ajout pour le reste.",
+      "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
+      "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué.",
+      "similarKept": "La base de connaissances a conservé un texte antérieur presque identique ; cette version n’a donc pas été ajoutée. Supprimez ou modifiez l’entrée précédente, puis réessayez.",
+      "beingAdded": "Cet enregistrement est déjà en cours d’ajout à la base de connaissances. Il apparaîtra comme ajouté une fois terminé.",
+      "addNotFinished": "L’ajout à la base de connaissances n’est pas terminé. Vous pouvez relancer l’ajout ; s’il est encore refusé, réessayez plus tard."
     },
     "notices": {
       "separation": {
@@ -5631,17 +5662,25 @@
       "exportWithTranscript": "Word avec la transcription",
       "saved": "Résultats enregistrés",
       "failed": "L'analyse a échoué. Veuillez réessayer.",
-      "failedWithReason": "L'analyse a échoué : {reason}",
-      "exportFailed": "L'exportation a échoué. Veuillez réessayer."
+      "exportFailed": "L'exportation a échoué. Veuillez réessayer.",
+      "budgetReached": "Votre limite de dépenses est atteinte. Réessayez après sa réinitialisation ou demandez à un administrateur de la relever.",
+      "cutOff": "L'analyse a été interrompue. Le texte affiché n'est qu'une partie."
     },
     "player": {
       "refused": "La lecture a été refusée. Reconnectez-vous ou rechargez la page.",
       "play": "Lire",
-      "pause": "Mettre en pause"
+      "pause": "Mettre en pause",
+      "back": "Reculer de 10 secondes",
+      "forward": "Avancer de 10 secondes",
+      "position": "Position de lecture"
     },
     "upload": {
       "failed": "Le téléversement a échoué. Veuillez réessayer.",
-      "speakerRange": "Saisissez un nombre entier de 1 à {max}."
+      "speakerRange": "Saisissez un nombre entier de 1 à {max}.",
+      "title": "Importer un enregistrement",
+      "drop": "Déposez ici un fichier audio ou vidéo, ou choisissez-en un",
+      "submit": "Importer et traiter",
+      "uploading": "Importation…"
     },
     "asr": {
       "heading": "Fournisseur de reconnaissance vocale",
@@ -5668,8 +5707,9 @@
       "inProgress": "Transcription en cours… Le texte s’affichera ici une fois terminée.",
       "runningAgain": "Cet enregistrement est retraité. D’ici la fin, la transcription précédente est affichée et ne peut pas être corrigée. S’il reste bloqué, relancez-le depuis la page du projet.",
       "failed": "La transcription a échoué.",
-      "failedWithReason": "La transcription a échoué : {reason}",
-      "noSegments": "Aucun segment n’a été produit pour cet enregistrement."
+      "noSegments": "Aucun segment n’a été produit pour cet enregistrement.",
+      "backToProject": "Retour au projet",
+      "speakerCount": "Intervenants : {count}"
     },
     "project": {
       "loadFailed": "Impossible de charger ce projet.",
@@ -5684,11 +5724,63 @@
       "emptyHint": "Téléversez un fichier audio ou vidéo pour commencer la transcription.",
       "viewTranscript": "Voir la transcription",
       "status": {
-        "pending": "en attente",
-        "processing": "en cours",
-        "complete": "terminé",
-        "error": "erreur"
+        "pending": "En attente",
+        "processing": "En cours",
+        "complete": "Terminé",
+        "error": "Erreur"
       }
+    },
+    "queued": {
+      "background": "Cet enregistrement est long : il est transcrit en arrière-plan.",
+      "queueUnavailable": "L'enregistrement a été sauvegardé, mais la file d'attente est indisponible. Relancez-le plus tard depuis sa page.",
+      "noSpace": "Le serveur n'a pas assez d'espace disque libre pour cet enregistrement.",
+      "timedOut": "Le traitement de cet enregistrement n'avançait plus. Veuillez réessayer.",
+      "unreadable": "Impossible de traiter cet enregistrement. Vérifiez qu'il s'agit d'un fichier audio valide.",
+      "failed": "La transcription est momentanément indisponible. Veuillez réessayer.",
+      "open": "Ouvrir l'enregistrement",
+      "dismiss": "Ignorer"
+    },
+    "export": {
+      "menu": "Exporter",
+      "exporting": "Exportation…",
+      "docx": "Document Word (.docx)",
+      "pdf": "Document PDF (.pdf)",
+      "srt": "Sous-titres (.srt)",
+      "vtt": "Sous-titres WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Renommer {name}",
+      "failed": "Impossible d'enregistrer le nom."
+    },
+    "projects": {
+      "title": "Projets de transcription",
+      "subtitle": "Importez un fichier audio ou vidéo et obtenez une transcription qui distingue les intervenants.",
+      "new": "Nouveau projet",
+      "name": "Nom",
+      "namePlaceholder": "p. ex. Entretiens clients du T3",
+      "description": "Description (facultative)",
+      "create": "Créer le projet",
+      "creating": "Création…",
+      "loading": "Chargement des projets…",
+      "loadFailed": "Impossible de charger les projets.",
+      "empty": "Aucun projet pour l'instant.",
+      "emptyHint": "Créez un projet pour importer de l'audio ou de la vidéo.",
+      "created": "Créé le {date}",
+      "delete": "Supprimer le projet {name}",
+      "confirmDelete": "Supprimer le projet « {name} » et tous ses enregistrements ?",
+      "deleteFailed": "Impossible de supprimer le projet.",
+      "createFailed": "Impossible de créer le projet.",
+      "nameRequired": "Le nom du projet est obligatoire."
+    },
+    "failure": {
+      "stopped": "Le traitement s’est arrêté sans résultat. Relancez-le.",
+      "diskFull": "L’espace disque libre est insuffisant. Libérez de l’espace, puis relancez le traitement.",
+      "tooLong": "L’enregistrement est trop long pour être décodé (environ 37 heures au maximum). Divisez-le en parties plus courtes et téléversez-les.",
+      "decodingStalled": "Le décodage du fichier n’avançait plus. Vérifiez que le fichier se lit, puis relancez le traitement.",
+      "modelStalled": "Le chargement du modèle vocal n’avançait plus. Vérifiez le réseau, puis relancez le traitement.",
+      "engineHung": "Le moteur vocal ne répond pas. Demandez à un administrateur de le redémarrer, puis relancez le traitement.",
+      "noProvider": "Aucun fournisseur vocal n’a pu transcrire cet enregistrement. Vérifiez la langue et les réglages du fournisseur, puis relancez le traitement.",
+      "undecodable": "Le fichier n’a pas pu être lu comme audio ou vidéo. Téléversez-le dans un autre format."
     }
   },
   "systemStatus": {

@@ -561,7 +561,28 @@
       "hintAutoStart": "Das Zuhören beginnt automatisch",
       "hintTapToSpeak": "Tippen Sie, um zu sprechen",
       "micRequired": "Für den Modus {mode} ist Mikrofonzugriff erforderlich.",
-      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu."
+      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu.",
+      "session": {
+        "transcriptionFailed": "Transkription fehlgeschlagen. Versuchen Sie es erneut.",
+        "sendFailed": "Nachricht konnte nicht gesendet werden. Versuchen Sie es erneut.",
+        "browserUnsupported": "Für die Spracheingabe ist Chrome, Edge oder Safari 15+ erforderlich.",
+        "micDenied": "Mikrofonzugriff verweigert. Erlauben Sie das Mikrofon in den Browsereinstellungen.",
+        "speechError": "Die Spracherkennung ist fehlgeschlagen. Versuchen Sie es erneut.",
+        "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden.",
+        "micInitFailed": "Das Mikrofon konnte nicht gestartet werden.",
+        "handsFreeInitFailed": "Der Freisprechmodus konnte nicht gestartet werden.",
+        "isolationRequired": "Der Freisprechmodus benötigt Header zur Cross-Origin-Isolation (COOP/COEP). Bitten Sie Ihre Administration, die nginx-Konfiguration anzupassen.",
+        "connecting": "Verbindung wird hergestellt...",
+        "realtimeReady": "Echtzeit — sprechen Sie jederzeit",
+        "connectionFailed": "Verbindung fehlgeschlagen",
+        "ready": "Bereit — sprechen Sie jederzeit",
+        "listening": "Hört zu...",
+        "speakingInterrupt": "Spricht — Sie können jederzeit unterbrechen",
+        "speaking": "AutoBot spricht...",
+        "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
+        "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet."
+      },
+      "realtimeWebrtc": "Echtzeit-WebRTC"
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -6022,11 +6043,21 @@
       "inKnowledgeBase": "In der Wissensdatenbank",
       "reindex": "Neu indexieren",
       "push": "An Wissensdatenbank senden",
-      "collectionIdPlaceholder": "Sammlungs-ID",
       "pushing": "Wird gesendet…",
       "confirm": "Bestätigen",
       "pushFailed": "Diese Aufnahme konnte nicht zur Wissensdatenbank hinzugefügt werden. Bitte erneut versuchen.",
-      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung."
+      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung.",
+      "collection": "Sammlung",
+      "noCollection": "Keine Sammlung",
+      "collectionsFailed": "Die Sammlungen konnten nicht geladen werden.",
+      "added": "Zur Wissensdatenbank hinzugefügt: {indexed} neu, {duplicate} bereits vorhanden.",
+      "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
+      "partialFailed": "Nur ein Teil wurde hinzugefügt: {added} von {total} Teilen. Fügen Sie erneut hinzu, um den Rest zu ergänzen.",
+      "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
+      "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden.",
+      "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu.",
+      "beingAdded": "Diese Aufnahme wird bereits zur Wissensdatenbank hinzugefügt. Sobald das erledigt ist, wird sie als hinzugefügt angezeigt.",
+      "addNotFinished": "Das Hinzufügen zur Wissensdatenbank ist nicht abgeschlossen. Sie können erneut hinzufügen; wird es weiterhin abgelehnt, versuchen Sie es später noch einmal."
     },
     "notices": {
       "separation": {
@@ -6130,17 +6161,25 @@
       "exportWithTranscript": "Word mit Transkript",
       "saved": "Gespeicherte Ergebnisse",
       "failed": "Die Analyse ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "failedWithReason": "Die Analyse ist fehlgeschlagen: {reason}",
-      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "budgetReached": "Ihr Ausgabenlimit ist erreicht. Versuchen Sie es nach dem Zurücksetzen erneut oder bitten Sie Ihre Administration, es anzuheben.",
+      "cutOff": "Die Analyse wurde abgebrochen. Der angezeigte Text ist nur ein Teil."
     },
     "player": {
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",
       "play": "Abspielen",
-      "pause": "Anhalten"
+      "pause": "Anhalten",
+      "back": "10 Sekunden zurück",
+      "forward": "10 Sekunden vor",
+      "position": "Wiedergabeposition"
     },
     "upload": {
       "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein."
+      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein.",
+      "title": "Aufnahme hochladen",
+      "drop": "Audio- oder Videodatei hierher ziehen oder auswählen",
+      "submit": "Hochladen und verarbeiten",
+      "uploading": "Wird hochgeladen…"
     },
     "asr": {
       "heading": "Anbieter für Spracherkennung",
@@ -6167,8 +6206,9 @@
       "inProgress": "Transkription läuft… Der Text erscheint hier, sobald sie fertig ist.",
       "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden. Hängt die Verarbeitung, starten Sie sie auf der Projektseite erneut.",
       "failed": "Die Transkription ist fehlgeschlagen.",
-      "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
-      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt."
+      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt.",
+      "backToProject": "Zurück zum Projekt",
+      "speakerCount": "Sprecher: {count}"
     },
     "project": {
       "loadFailed": "Dieses Projekt konnte nicht geladen werden.",
@@ -6183,11 +6223,63 @@
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
       "status": {
-        "pending": "wartend",
-        "processing": "in Bearbeitung",
-        "complete": "abgeschlossen",
+        "pending": "Wartend",
+        "processing": "In Bearbeitung",
+        "complete": "Abgeschlossen",
         "error": "Fehler"
       }
+    },
+    "queued": {
+      "background": "Diese Aufnahme ist lang und wird deshalb im Hintergrund transkribiert.",
+      "queueUnavailable": "Die Aufnahme wurde gespeichert, aber die Warteschlange ist nicht verfügbar. Starten Sie sie später auf ihrer Seite erneut.",
+      "noSpace": "Auf dem Server ist nicht genug Speicherplatz für diese Aufnahme frei.",
+      "timedOut": "Die Verarbeitung dieser Aufnahme kam nicht mehr voran. Bitte versuchen Sie es erneut.",
+      "unreadable": "Diese Aufnahme kann nicht verarbeitet werden. Prüfen Sie, ob es eine gültige Audiodatei ist.",
+      "failed": "Die Transkription ist derzeit nicht verfügbar. Bitte versuchen Sie es erneut.",
+      "open": "Aufnahme öffnen",
+      "dismiss": "Ausblenden"
+    },
+    "export": {
+      "menu": "Exportieren",
+      "exporting": "Wird exportiert…",
+      "docx": "Word-Dokument (.docx)",
+      "pdf": "PDF-Dokument (.pdf)",
+      "srt": "Untertitel (.srt)",
+      "vtt": "WebVTT-Untertitel (.vtt)"
+    },
+    "speaker": {
+      "rename": "{name} umbenennen",
+      "failed": "Der Name konnte nicht gespeichert werden."
+    },
+    "projects": {
+      "title": "Transkriptionsprojekte",
+      "subtitle": "Laden Sie Audio oder Video hoch und erhalten Sie ein Transkript mit unterschiedenen Sprechern.",
+      "new": "Neues Projekt",
+      "name": "Bezeichnung",
+      "namePlaceholder": "z. B. Kundeninterviews Q3",
+      "description": "Beschreibung (optional)",
+      "create": "Projekt anlegen",
+      "creating": "Wird angelegt…",
+      "loading": "Projekte werden geladen…",
+      "loadFailed": "Die Projekte konnten nicht geladen werden.",
+      "empty": "Noch keine Projekte.",
+      "emptyHint": "Legen Sie ein Projekt an, um Audio oder Video hochzuladen.",
+      "created": "Angelegt am {date}",
+      "delete": "Projekt {name} löschen",
+      "confirmDelete": "Projekt „{name}“ mit allen Aufnahmen löschen?",
+      "deleteFailed": "Das Projekt konnte nicht gelöscht werden.",
+      "createFailed": "Das Projekt konnte nicht angelegt werden.",
+      "nameRequired": "Ein Projektname ist erforderlich."
+    },
+    "failure": {
+      "stopped": "Der Lauf wurde ohne Ergebnis beendet. Starten Sie ihn erneut.",
+      "diskFull": "Es ist nicht genug freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und starten Sie den Lauf erneut.",
+      "tooLong": "Die Aufnahme ist zu lang zum Dekodieren (höchstens etwa 37 Stunden). Teilen Sie sie in kürzere Teile und laden Sie diese hoch.",
+      "decodingStalled": "Das Dekodieren der Datei kam nicht mehr voran. Prüfen Sie, ob sich die Datei abspielen lässt, und starten Sie den Lauf erneut.",
+      "modelStalled": "Das Laden des Sprachmodells kam nicht mehr voran. Prüfen Sie das Netzwerk und starten Sie den Lauf erneut.",
+      "engineHung": "Die Sprachengine reagiert nicht. Bitten Sie Ihre Administration, sie neu zu starten, und starten Sie den Lauf erneut.",
+      "noProvider": "Kein Sprachanbieter konnte diese Aufnahme transkribieren. Prüfen Sie die Sprache und die Anbietereinstellungen und starten Sie den Lauf erneut.",
+      "undecodable": "Die Datei konnte nicht als Audio oder Video gelesen werden. Laden Sie sie in einem anderen Format hoch."
     }
   },
   "systemStatus": {

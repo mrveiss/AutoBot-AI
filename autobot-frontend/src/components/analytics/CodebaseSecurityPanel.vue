@@ -24,7 +24,7 @@
           class="action-btn primary"
           :title="$t('analytics.codebase.intelligence.runAnalysisTitle')"
         >
-          <i :class="props.analysisLoading ? 'fas fa-spinner fa-spin' : 'search'"></i>
+          <Icon :name="props.analysisLoading ? 'spinner' : 'search'" :spin="props.analysisLoading" />
           {{
             props.analysisLoading
               ? $t('analytics.codebase.buttons.analyzing')

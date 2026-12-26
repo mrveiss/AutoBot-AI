@@ -5,6 +5,10 @@
 """Helpers of the knowledge audio routes in ``api/knowledge.py`` (#18014, #23209, #23678)."""
 
 import asyncio
+import contextlib
+import os
+import tempfile
+from typing import AsyncIterator
 
 from fastapi import HTTPException
 
@@ -40,6 +44,29 @@ def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict
     return {"message": message, "no_speech": gaps}
 
 
+def _write_temp(data: bytes, suffix: str) -> str:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        try:
+            tmp.write(data)
+        except BaseException:
+            os.unlink(tmp.name)  # this partial file only
+            raise
+        return tmp.name
+
+
+@contextlib.asynccontextmanager
+async def temp_media_file(data: bytes, suffix: str) -> AsyncIterator[str]:
+    """*data* in a file the connector can read by path, removed on exit; written off the event loop."""
+    from media.audio.work_dir import write_file  # the media package is not inert (#17138)
+
+    path = await write_file(lambda: _write_temp(data, suffix))
+    try:
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+
+
 async def fetch_transcript(connector, source_id: str):
     """``connector.fetch_content``, with each way of failing answered by its status and a fixed message."""
     # Imported here: these packages pull the decode and speech stacks (#17138).
@@ -69,4 +96,5 @@ __all__ = [
     "audio_ingest_result",
     "fetch_transcript",
     "form_whisper_model",
+    "temp_media_file",
 ]
