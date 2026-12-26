@@ -224,7 +224,7 @@ async def first_usable_token(session: Any, provider_name: str, user_id: str, org
     if found is None:
         return None
     subject, token = found
-    note_answering_credential(subject)
+    note_answering_credential(provider_name, subject)
     return token
 
 
@@ -277,7 +277,7 @@ async def resolve_signed_in_token(provider_name: str) -> str | None:
 
     Which of the two it is, is noted for whoever wants to share the reply (#23876).
     """
-    note_answering_credential("")  # the API key, until a sign-in is found
+    note_answering_credential(provider_name, "")  # the API key, until a sign-in is found
     if not sign_in_configured(provider_name):
         return None
     from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
@@ -288,7 +288,7 @@ async def resolve_signed_in_token(provider_name: str) -> str | None:
             return await first_usable_token(session, provider_name, user_id, org_id)
     except Exception as exc:  # store unreachable: the API key path still works, so say so and use it
         logger.warning("%s sign-in token lookup failed (%s); using the API key", provider_name, type(exc).__name__)
-        note_answering_credential("")
+        note_answering_credential(provider_name, "")
         return None
 
 

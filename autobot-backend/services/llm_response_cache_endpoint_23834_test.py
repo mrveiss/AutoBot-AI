@@ -359,5 +359,5 @@ async def test_the_client_a_send_picks_is_on_the_credential_it_notes(monkeypatch
     with llm_principal_scope("u1", org):
         client = await provider._request_client()
 
-    assert sent.source == source
+    assert sent.sources == {provider.provider_name: source}
     assert ("token-of-" in repr((client.api_key, getattr(client, "auth_token", None)))) == bool(source)

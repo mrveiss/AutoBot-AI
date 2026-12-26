@@ -100,9 +100,10 @@ def _answered_on(provider: Any, sent: AnsweringCredential) -> str | None:
     """Whose credential the send says it used (#23876); None when it does not say and a sign-in is possible."""
     from llm_shared.provider_oauth_credentials import sign_in_configured  # noqa: PLC0415  # lazy: DB stack
 
-    if sent.source is None and not sign_in_configured(provider.provider_name):
+    source = sent.sources.get(provider.provider_name)
+    if source is None and not sign_in_configured(provider.provider_name):
         return ""  # nothing to choose from: the API key, or no credential at all
-    return sent.source
+    return source
 
 
 class LLMResponseCacheMixin:

@@ -129,9 +129,10 @@ async def stream_with_llm_principal(principal: tuple | None, stream: AsyncIterat
 
 
 class AnsweringCredential:
-    """Whose credential the last send used: ``""`` the API key, else a sign-in's vault subject; None: not told."""
+    """Per provider, whose credential its last send used: ``""`` the API key, else a sign-in's vault subject."""
 
-    source: Optional[str] = None
+    def __init__(self) -> None:
+        self.sources: Dict[str, str] = {}
 
 
 # Filled in by the send itself, so a reply is never filed under a credential that did not make it (#23876). It
@@ -146,11 +147,11 @@ def watch_answering_credential() -> AnsweringCredential:
     return record
 
 
-def note_answering_credential(source: str) -> None:
+def note_answering_credential(provider_name: str, source: str) -> None:
     """Called where a send picks its credential; the last call before the reply is the one that answered."""
     record = _answering_credential.get()
     if record is not None:
-        record.source = source
+        record.sources[provider_name] = source
 
 
 __all__ = [

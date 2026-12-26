@@ -70,7 +70,7 @@ class HuggingFaceProvider(BaseProvider):
     async def _signed_in_token(self) -> str | None:
         """No sign-in token goes to a caller ``base_url``: a sign-in is for the public service (#23874)."""
         if self._get_setting("base_url"):
-            note_answering_credential("")
+            note_answering_credential(self.provider_name, "")
             return None
         return await super()._signed_in_token()
 
