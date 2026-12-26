@@ -19,7 +19,11 @@
   `hideable` one (v-model:visibleColumns to own it). Two empty states: no rows (`emptyTitle`,
   slot `empty`) and rows the filter removed (`noMatchesTitle`, slot `no-matches`).
 
-  Slots: caption, controls, cell-<key> ({ row, value }), actions ({ row }),
+  Details: pass the `detail` slot ({ row }) and `detailLabel` and every row starts with a button that
+  opens it. The app owns which rows are open (`expandedKeys`, `toggle-detail`), because opening one
+  usually loads something. A click on the row does the same; one on a control inside it does not.
+
+  Slots: caption, controls, cell-<key> ({ row, value }), actions ({ row }), detail ({ row }),
   empty, loading, footer. Header tooltips reuse BaseTooltip and open downwards.
 -->
 <script setup lang="ts">
@@ -95,6 +99,10 @@ const props = withDefaults(
     selectRowLabel?: (rowNumber: number) => string
     /** Header text of the `actions` slot column. */
     actionsLabel?: string
+    /** Keys of the rows whose `detail` slot is open. */
+    expandedKeys?: TableRowKey[]
+    /** Names the button that opens a row; required with the `detail` slot. */
+    detailLabel?: (row: TableRow) => string
     /** Per-row state, e.g. a denied audit entry -> 'error'; undefined leaves the row plain. */
     rowVariant?: (row: TableRow) => TableRowVariant | undefined
     /** Case-insensitive text matched against the `searchable` columns. */
@@ -134,6 +142,8 @@ const props = withDefaults(
     selectAllLabel: undefined,
     selectRowLabel: undefined,
     actionsLabel: undefined,
+    expandedKeys: () => [],
+    detailLabel: undefined,
     rowVariant: undefined,
     search: undefined,
     filters: undefined,
@@ -152,6 +162,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   sort: [key: string, order: SortOrder]
   'selection-change': [keys: TableRowKey[]]
+  'toggle-detail': [key: TableRowKey, row: TableRow]
   'update:page': [page: number]
   'update:visibleColumns': [keys: string[]]
 }>()
@@ -192,7 +203,7 @@ const { selected, allSelected, rowKeyOf, toggleRow, toggleAll } = useTableSelect
   (keys) => emit('selection-change', keys),
 )
 const noMatches = computed(() => props.rows.length > 0 && filteredRows.value.length === 0)
-const colspan = computed(() => shownColumns.value.length + (props.selectable ? 1 : 0) + (slots.actions ? 1 : 0))
+const colspan = computed(() => shownColumns.value.length + (props.selectable ? 1 : 0) + (slots.detail ? 1 : 0) + (slots.actions ? 1 : 0))
 
 function ariaSortOf(col: BaseTableColumn): 'ascending' | 'descending' | 'none' | undefined {
   if (!col.sortable) return undefined
@@ -207,6 +218,13 @@ function rowClasses(row: TableRow, index: number): Record<string, boolean> {
     [`aui-table__row--${variant}`]: variant !== undefined,
     'aui-table__row--selected': selected.value.has(rowKeyOf(row)),
   }
+}
+
+const isOpen = (row: TableRow): boolean => props.expandedKeys.includes(rowKeyOf(row))
+
+function onRowClick(event: MouseEvent, row: TableRow): void {
+  if (!slots.detail || (event.target as Element).closest('a, button, input, select, textarea, label')) return
+  emit('toggle-detail', rowKeyOf(row), row)
 }
 
 function arrowClasses(key: string): Record<string, boolean> {
@@ -265,6 +283,9 @@ watchEffect(() => {
   if (props.pageSize && !paged.value) {
     warn('BaseTable: `pageSize` needs `paginationLabels` and `paginationLabel`; without the pager every row is shown.')
   }
+  if (slots.detail && !props.detailLabel) {
+    warn('BaseTable: the `detail` slot needs `detailLabel`, or the button that opens a row has no accessible name.')
+  }
   if (props.selectable && (!props.selectAllLabel || !props.selectRowLabel)) {
     warn('BaseTable: `selectable` needs `selectAllLabel` and `selectRowLabel`, or its checkboxes have no accessible name.')
   }
@@ -294,6 +315,7 @@ watchEffect(() => {
                 @change="toggleAll"
               />
             </th>
+            <td v-if="$slots.detail" data-slot="table-check" class="aui-table__check" />
             <th
               v-for="col in shownColumns"
               :key="col.key"
@@ -345,29 +367,39 @@ watchEffect(() => {
             </td>
           </tr>
           <template v-else>
-            <tr
-              v-for="(row, index) in shownRows"
-              :key="rowKeyOf(row)"
-              data-slot="table-row"
-              class="aui-table__row"
-              :class="rowClasses(row, index)"
-            >
-              <td v-if="selectable" data-slot="table-check" class="aui-table__check">
-                <input
-                  type="checkbox"
-                  data-slot="table-checkbox" class="aui-table__checkbox"
-                  :checked="selected.has(rowKeyOf(row))"
-                  :aria-label="selectRowLabel?.(index + 1)"
-                  @change="toggleRow(rowKeyOf(row))"
-                />
-              </td>
-              <td v-for="col in shownColumns" :key="col.key" data-slot="table-cell" class="aui-table__cell" :class="cellClasses(col)">
-                <slot :name="`cell-${col.key}`" :row="row" :value="row[col.key]">{{ formatCell(row, col) }}</slot>
-              </td>
-              <td v-if="$slots.actions" data-slot="table-cell" class="aui-table__cell aui-table__cell--right">
-                <slot name="actions" :row="row" />
-              </td>
-            </tr>
+            <template v-for="(row, index) in shownRows" :key="rowKeyOf(row)">
+              <tr data-slot="table-row" class="aui-table__row" :class="rowClasses(row, index)" @click="onRowClick($event, row)">
+                <td v-if="selectable" data-slot="table-check" class="aui-table__check">
+                  <input
+                    type="checkbox"
+                    data-slot="table-checkbox" class="aui-table__checkbox"
+                    :checked="selected.has(rowKeyOf(row))"
+                    :aria-label="selectRowLabel?.(index + 1)"
+                    @change="toggleRow(rowKeyOf(row))"
+                  />
+                </td>
+                <td v-if="$slots.detail" data-slot="table-check" class="aui-table__check">
+                  <button
+                    type="button"
+                    data-slot="table-toggle" class="aui-table__toggle"
+                    :aria-expanded="isOpen(row)"
+                    :aria-label="detailLabel?.(row)"
+                    @click="emit('toggle-detail', rowKeyOf(row), row)"
+                  >
+                    <span data-slot="table-arrow" class="aui-table__arrow aui-table__arrow--on" :class="{ 'aui-table__arrow--closed': !isOpen(row) }" aria-hidden="true" />
+                  </button>
+                </td>
+                <td v-for="col in shownColumns" :key="col.key" data-slot="table-cell" class="aui-table__cell" :class="cellClasses(col)">
+                  <slot :name="`cell-${col.key}`" :row="row" :value="row[col.key]">{{ formatCell(row, col) }}</slot>
+                </td>
+                <td v-if="$slots.actions" data-slot="table-cell" class="aui-table__cell aui-table__cell--right">
+                  <slot name="actions" :row="row" />
+                </td>
+              </tr>
+              <tr v-if="$slots.detail && isOpen(row)">
+                <td :colspan="colspan" data-slot="table-detail" class="aui-table__detail"><slot name="detail" :row="row" /></td>
+              </tr>
+            </template>
           </template>
         </tbody>
       </table>
@@ -463,7 +495,7 @@ watchEffect(() => {
   background: var(--aui-table-head-bg);
 }
 
-tbody [data-slot="table-check"] { background: transparent; }
+tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--aui-table-border); }
 
 [data-slot="table-cell"] {
   height: var(--aui-table-row-h);
@@ -516,7 +548,27 @@ tbody [data-slot="table-check"] { background: transparent; }
   cursor: pointer;
 }
 
+/* 24px, the smallest pointer target WCAG 2.2 allows (2.5.8). */
+[data-slot="table-toggle"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+[data-slot="table-detail"] {
+  padding: var(--aui-space-4);
+  border-bottom: var(--aui-table-border);
+}
+
 [data-slot="table-sort"]:focus-visible,
+[data-slot="table-toggle"]:focus-visible,
 [data-slot="table-head-cell"] span[tabindex]:focus-visible,
 [data-slot="table-checkbox"]:focus-visible {
   outline: var(--aui-focus-ring-width) solid var(--aui-color-focus-ring);
@@ -535,6 +587,7 @@ tbody [data-slot="table-check"] { background: transparent; }
 
 .aui-table__arrow--on { opacity: 1; }
 .aui-table__arrow--asc { transform: rotate(180deg); }
+.aui-table__arrow--closed { transform: rotate(-90deg); }
 
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="table-arrow"] { transition: transform var(--aui-transition-fast); }
