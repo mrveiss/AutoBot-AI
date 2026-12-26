@@ -82,12 +82,11 @@ async def _log_kb_stats(kb):
 async def test_documentation_search():
     """Test searching for documentation in knowledge base"""
     try:
-        from config import config_manager
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async
 
-        # Initialize knowledge base
-        kb = KnowledgeBase(config_manager=config_manager)
-        await kb.ainit()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Test documentation-related searches
         documentation_queries = [
@@ -133,11 +132,11 @@ async def test_documentation_search():
 async def test_specific_autobot_docs():
     """Test searching for specific AutoBot documentation"""
     try:
-        from config import config_manager
-        from knowledge_base import KnowledgeBase
+        from knowledge_factory import get_knowledge_base_async
 
-        kb = KnowledgeBase(config_manager=config_manager)
-        await kb.ainit()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            raise RuntimeError("Knowledge base unavailable: initialization failed or retry cooldown active")
 
         # Test AutoBot-specific documentation
         autobot_queries = [

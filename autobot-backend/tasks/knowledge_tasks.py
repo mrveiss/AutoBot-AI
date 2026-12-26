@@ -153,16 +153,16 @@ async def _reindex_stats() -> dict:
     from knowledge_base import KnowledgeBase
 
     kb = KnowledgeBase()
-    await kb.initialize()
+    if not await kb.initialize():
+        raise RuntimeError("Knowledge base initialization failed")
     return await kb.get_stats()
 
 
 def _run_async_in_loop(coro):
     """Run an async coroutine on the worker's persistent loop (helper for Celery tasks).
 
-    The async Redis pools are created once on that loop and reused by every task
-    (#20887). They are deliberately NOT reset per call: a reset abandons live
-    pools and builds a new one per task (the #10936 workaround this replaces).
+    The async Redis pools are created once on that loop and reused by every task (#20887). They are deliberately NOT
+    reset per call: a reset abandons live pools and builds a new one per task (the #10936 workaround this replaces).
     """
     return run_in_worker_loop(coro)
 
