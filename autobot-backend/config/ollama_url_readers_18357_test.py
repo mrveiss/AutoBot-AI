@@ -109,6 +109,16 @@ def test_a_dumped_default_is_not_typed_but_a_typed_legacy_endpoint_is(dialed):
     assert _both(llm) == (providers["endpoint"], providers["endpoint"])
 
 
+def test_a_generated_shape_legacy_endpoint_is_the_last_resort(dialed):
+    dialed(_SHIPPED)
+    llm = _merged_llm(_SHIPPED)
+    llm["local"]["providers"]["ollama"]["endpoint"] = "http://only.example.test:11434/api/generate"
+
+    assert _both(llm) == ("http://only.example.test:11434", "http://only.example.test:11434")
+    infra = _Reader(llm, host="infra.example.test")
+    assert infra.get_ollama_endpoint_for_model("small:model") == "http://infra.example.test:11434"
+
+
 def test_the_infrastructure_host_applies_only_when_no_variable_names_an_address(dialed):
     reader = _Reader(host="infra.example.test")
     dialed(_SHIPPED)
