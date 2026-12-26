@@ -41,6 +41,18 @@ _CLEANUP_FAILED_AFTER_ROW = (
 )
 
 
+async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
+    """Delete every vector of one fact; raises on failure (#21945).
+
+    The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
+    ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
+    """
+    collection = getattr(vector_store, "_collection", None)
+    if collection is not None:
+        await asyncio.to_thread(collection.delete, ids=[fact_id])
+    await asyncio.to_thread(vector_store.delete, fact_id)
+
+
 class _ProjectionCleanupFailed(Exception):
     """The durable row is already gone; a later projection or mapping step raised (``__cause__`` holds why)."""
 
@@ -63,7 +75,7 @@ class FactDeleteMixin:
     async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
         """Delete the fact's vector (#620). RAISES on failure: the caller must not report a delete that left it."""
         if self.vector_store:
-            await asyncio.to_thread(self.vector_store.delete, fact_id)
+            await delete_fact_vector(self.vector_store, fact_id)
 
     async def _vector_delete_or_none(self, fact_id: str) -> dict | None:
         """``None`` when the vector is gone; else the error result, after counting the failure durably."""
