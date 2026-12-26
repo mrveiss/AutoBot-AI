@@ -27,6 +27,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_value import declared_default
 from voice_processing.realtime.base import (
     RealtimeCapabilities,
     RealtimeNegotiation,
@@ -38,7 +39,6 @@ from voice_processing.realtime.base import (
 logger = get_logger(__name__)
 
 _OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
-_DEFAULT_MODEL = "gpt-realtime-2"
 
 
 def _provider_error_text(body: bytes) -> str:
@@ -106,7 +106,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
     @staticmethod
     def _model() -> str:
         cfg = get_config()
-        return cfg.misc.voice_realtime_model or _DEFAULT_MODEL
+        return cfg.misc.voice_realtime_model or declared_default("misc.voice_realtime_model")
 
     @staticmethod
     def _endpoint_is_https() -> bool:

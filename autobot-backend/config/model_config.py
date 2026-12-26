@@ -14,6 +14,7 @@ from typing import Any, Dict, Tuple
 from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConstants
 from config.loader import require_loadable
 from config.sync_ops import reload_if_repaired, restored_on_failure
 from services.config_write_lock import locked_config_write
@@ -113,9 +114,9 @@ class ModelConfigMixin:
         return {
             "provider_type": "local",
             "local": {
-                "provider": "ollama",
+                "provider": ModelConstants.PROVIDER_OLLAMA,
                 "providers": {
-                    "ollama": {
+                    ModelConstants.PROVIDER_OLLAMA: {
                         "selected_model": self.get_selected_model(),
                         "models": [],
                         "endpoint": ollama_generate_url(local_host),
