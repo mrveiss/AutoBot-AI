@@ -367,6 +367,21 @@ describe('useRealtimeVoice', () => {
     expect(mockPC.close).not.toHaveBeenCalled()
   })
 
+  it('words a server error and a cap breach itself, never with the server text', async () => {
+    mockCallRaw.mockImplementation(async (url: string) => {
+      if (url.endsWith('/response_done')) return makeJsonResponse({ status: 'cap_breach', message: 'server words' })
+      return url.endsWith('/voice/realtime/session') ? sdpResponse('sess-1') : makeJsonResponse({})
+    })
+    await rtv.connect()
+    mockDC.onmessage?.({ data: JSON.stringify({ type: 'error', message: 'server words' }) })
+    expect(rtv.errorMessage.value).toBeTruthy()
+    expect(rtv.errorMessage.value).not.toContain('server words')
+
+    mockDC.onmessage?.({ data: JSON.stringify({ type: 'response.done', response: { usage: {} } }) })
+    await vi.waitFor(() => expect(rtv.disconnectReason.value).toBeTruthy())
+    expect(rtv.disconnectReason.value).not.toContain('server words')
+  })
+
   // ── Tool registration ────────────────────────────────
 
   it('sends session.update with correct tool shape when data channel opens', async () => {

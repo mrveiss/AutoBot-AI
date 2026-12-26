@@ -299,7 +299,7 @@ function _handleDataChannelMessage(raw: string): void {
               // A late answer about an earlier call must not end the current one.
               if (data.status === 'cap_breach' && sid === _sessionId) {
                 // Backend has ended the session — surface reason to user
-                disconnectReason.value = data.message ?? 'Session limit reached'
+                disconnectReason.value = i18n.global.t('chat.voice.session.sessionLimit')
                 _cleanup(data.reason ?? 'cap_breach')
                 connectionState.value = 'disconnected'
               }
@@ -311,7 +311,7 @@ function _handleDataChannelMessage(raw: string): void {
     }
     case 'error':
       logger.error('oai-events error:', event)
-      errorMessage.value = String((event as { message?: string }).message ?? 'Realtime error')
+      errorMessage.value = i18n.global.t('chat.voice.session.serverError')
       break
     default:
       logger.debug('oai-event:', event.type)
