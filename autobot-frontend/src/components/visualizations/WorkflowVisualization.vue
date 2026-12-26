@@ -21,7 +21,7 @@
           {{ statusText }}
         </div>
         <button @click="toggleLayout" class="layout-btn" :title="t('visualizations.workflowViz.toggleLayout')">
-          <i :class="layoutMode === 'horizontal' ? 'arrows-alt-v' : 'arrows-alt-h'"></i>
+          <Icon :name="layoutMode === 'horizontal' ? 'arrows-alt-v' : 'arrows-alt-h'" />
         </button>
         <button @click="fitToView" class="fit-btn" :title="t('visualizations.workflowViz.fitToView')">
           <Icon name="expand" />
