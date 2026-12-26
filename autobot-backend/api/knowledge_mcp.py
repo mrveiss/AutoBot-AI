@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.knowledge_mcp_add import add_answer
 from api.knowledge_mcp_llm import _get_chat_ollama
+from api.knowledge_mcp_reads import readable_fact_content, require_searched, visible_to_caller, writer_for
 from api.knowledge_mcp_vector_ops import _VECTOR_OPERATIONS
 from api.schemas_code import (
     SubscribeResourceRequest,
@@ -32,7 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.ownership_index import refuses_platform_wide
-from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, servable_unquarantined, with_quarantine
+from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
 from knowledge.schemas.mcp import (
     DocumentAddRequest,
     KnowledgeSearchRequest,
@@ -48,7 +49,7 @@ from knowledge.schemas.mcp import (
     McpToolsResponse,
     McpVectorSimilarityResponse,
 )
-from knowledge.search_filters import caller_principal, filter_for_caller, filter_for_user_id, scoped_reader
+from knowledge.search_filters import caller_principal, filter_for_user_id, scoped_reader
 from knowledge.write_scope import add_document_as
 from knowledge_factory import get_knowledge_base_async, peek_knowledge_base
 from services.kb_wipe_request import request_vector_flush
@@ -95,17 +96,11 @@ async def _knowledge_stats(kb, include_details: bool = False) -> Metadata:
     keys["embedding_model"] = "embedding_model"
     if include_details:
         keys.update(redis_db="redis_db", memory_usage="db_size")  # db_size is Redis used_memory, in bytes
+    if source.get("status") == "error":  # get_stats degrades to zeros; those are not the counts
+        raise RuntimeError("knowledge base statistics are unavailable")
     stats = {name: source[key] for name, key in keys.items() if key in source}
     stats["index_name"] = kb.redis_index_name
     return stats
-
-
-async def _readable_fact_content(kb, fact_id: str, current_user) -> "str | None":
-    """The text of fact *fact_id* if a search would serve it to this caller, else None (#13569)."""
-    fact = await asyncio.to_thread(kb.get_fact, fact_id)
-    hits = servable_unquarantined([{**fact, "id": fact_id}] if fact else [])  # #13009: the search path's gate
-    hits = await filter_for_caller(hits, kb, current_user)  # #16665: and its visibility filter
-    return hits[0].get("content", "") if hits else None
 
 
 def _create_search_tool() -> McpToolsResponse:
@@ -478,7 +473,8 @@ async def mcp_search_knowledge_base(
             top_k=request.top_k,
             filters=with_quarantine(request.filters),
         )
-        results = await filter_for_caller(results, kb, current_user)  # #16665
+        require_searched(results, kb)
+        results = await visible_to_caller(results, kb, current_user)  # #16665
 
         # Format results for MCP
         formatted_results = []
@@ -517,12 +513,13 @@ async def mcp_add_to_knowledge_base(
     current_user: dict = Depends(get_current_user),
 ):
     """MCP tool: add a document (#744); only admins set who owns or sees it -- platform-wide asks get 403 (#16663)."""
-    if refuses_platform_wide(request.metadata, current_user.get("role")):  # before the try: it swallows errors
+    writer = writer_for(current_user)  # a model call never writes as an admin
+    if refuses_platform_wide(request.metadata, writer.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
     kb = await _live_knowledge_base()
     try:
         result = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
-            kb, current_user, content=request.content, metadata=request.metadata, source=request.source
+            kb, writer, content=request.content, metadata=request.metadata, source=request.source
         )
         return add_answer(result)
 
@@ -579,6 +576,7 @@ async def mcp_summarize_knowledge_topic(
         # Search for relevant documents
         # Issue #13009: exclude quarantined research facts (#12622).
         results = await kb.search(query=topic, top_k=QueryDefaults.DEFAULT_TOP_K, filters=RESEARCH_QUARANTINE_FILTER)
+        require_searched(results, kb)
         results = await filter_for_user_id(results, kb, scoped_reader(current_user))  # #16665 no bypass
 
         if not results:
@@ -647,7 +645,8 @@ async def mcp_vector_similarity_search(
             results = []
             # Issue #13009: exclude quarantined research facts (#12622).
             search_results = await kb.search(query, top_k, filters=RESEARCH_QUARANTINE_FILTER)
-            search_results = await filter_for_caller(search_results, kb, current_user)  # #16665
+            require_searched(search_results, kb)
+            search_results = await visible_to_caller(search_results, kb, current_user)  # #16665
 
             for result in search_results:
                 if result.get("score", 0) >= threshold:
@@ -696,6 +695,7 @@ async def mcp_langchain_qa_chain(
         # First get relevant documents
         # Issue #13009: exclude quarantined research facts (#12622).
         search_results = await kb.search(question, context_size, filters=RESEARCH_QUARANTINE_FILTER)
+        require_searched(search_results, kb)
         search_results = await filter_for_user_id(search_results, kb, scoped_reader(current_user))  # #16665 no bypass
 
         if not search_results:
@@ -1009,6 +1009,7 @@ async def list_kb_resources(
         # Get recent documents as resources
         # Note: This is a simplified implementation - in production,
         # you'd want pagination and proper document listing
+        await _knowledge_stats(kb)  # raises when degraded: never list a zero count for that
         stats = {
             "total_documents": await kb.get_document_count(),
         }
@@ -1080,7 +1081,7 @@ async def read_kb_resource(
             label = "Document" if resource_type == "doc" else "Chunk"
             if not identifier:
                 return {"success": False, "error": f"{label} ID required"}
-            content = await _readable_fact_content(kb, identifier, current_user)
+            content = await readable_fact_content(kb, identifier, current_user)
             if content is None:
                 return {"success": False, "error": f"{label} not found: {identifier}"}
             mime_type = "text/plain"
@@ -1175,7 +1176,9 @@ async def subscribe_kb_resource(
         "uri": request.uri,
         "session_id": request.session_id,
         "channel": channel,
-        "message": f"Subscribed to {request.uri}. Connect to WebSocket at /ws/live and subscribe to channel: {channel}",
+        "notifications": False,  # nothing calls publish_change for kb:// resources yet
+        "message": f"Subscription to {request.uri} is registered on channel {channel}, but nothing publishes "
+        "knowledge base changes yet, so no notification will arrive",
     }
 
 
