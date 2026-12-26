@@ -34,6 +34,12 @@ def dialed(monkeypatch):
     return _set
 
 
+@pytest.fixture(autouse=True)
+def _no_chosen_host(monkeypatch):
+    """Whatever this runner's environment says, no ``AUTOBOT_OLLAMA_HOST`` was chosen unless a test sets one."""
+    monkeypatch.setattr(ssot_config.ollama_inputs, "_chosen_host", None)
+
+
 class _Reader(ModelConfigMixin, ServiceConfigMixin):
     """The two config mixins over a ``backend.llm`` tree standing in for the merged configuration."""
 
@@ -158,3 +164,19 @@ def test_the_port_check_opens_the_address_that_is_dialed(monkeypatch, dialed):
     SystemValidator._validate_service_ports(validator, "services")
 
     assert ("::1", 21434) in opened
+
+
+_DUMPED = {"local": {"providers": {"ollama": {"endpoint": "http://old.example.test:11434/api/generate"}}}}
+
+
+def test_a_chosen_loopback_host_beats_the_last_resort_in_both_readers(monkeypatch, dialed):
+    dialed("http://127.0.0.1:11434")
+    monkeypatch.setattr(ssot_config.ollama_inputs, "_chosen_host", "127.0.0.1")
+
+    assert _both(_DUMPED) == ("http://127.0.0.1:11434", "http://127.0.0.1:11434")
+
+
+def test_a_default_shaped_yaml_host_does_not_beat_the_last_resort(dialed):
+    dialed("http://127.0.0.1:11434")
+
+    assert _both(_DUMPED) == ("http://old.example.test:11434", "http://old.example.test:11434")

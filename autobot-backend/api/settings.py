@@ -45,9 +45,9 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from celery_app import celery_app
+from config.config_masks import keep_live_secrets
 from config.settings_merge import leaf_paths
 from services import telemetry_settings
-from services.config_masks import keep_live_secrets
 from services.config_revision_service import ConfigRevisionService
 from services.config_revision_service import compute_flat_diff as _compute_flat_diff
 from services.config_revision_service import compute_shown_diff
@@ -610,8 +610,10 @@ async def sync_config(
         )
 
     before_config: dict = ConfigService.get_full_config()
-    edited = keep_live_secrets(request.settings, before_config)  # an echoed mask is not a change (#23716)
-    merged_config = deep_merge(copy.deepcopy(before_config), edited)
+    # an echoed mask is not a change (#23716); matching it is work, so it is done off the event loop
+    merged_config = await asyncio.to_thread(
+        lambda: deep_merge(copy.deepcopy(before_config), keep_live_secrets(request.settings, before_config))
+    )
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
     await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, ConfigService)  # raw file only

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """What a client was shown masked never replaces the value behind the mask (#18207, #23716)."""
 
+from collections import Counter
 from typing import Any, Dict, Tuple
 from urllib.parse import quote
 
@@ -61,23 +62,50 @@ def _same_destination(item: Dict[str, Any], live: Dict[str, Any]) -> bool:
     )
 
 
-def _counterpart(item: Any, items: list, live_items: list, shown_items: list) -> Any:
-    """The live list item that *item* stands for, or ``_ABSENT``. Never chosen by position.
+def _frozen(value: Any) -> Any:
+    """A hashable stand-in for *value*, equal for equal values."""
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _frozen(inner)) for key, inner in value.items()))
+    if isinstance(value, list):
+        return (list, tuple(map(_frozen, value)))
+    try:
+        hash(value)
+    except TypeError:
+        return (type(value), repr(value))
+    return value
 
-    By ``id`` or ``name`` when that names one item on each side; an item that still holds a mask must also
-    name the same destination, or renaming one item to another's name would take its hidden value. Otherwise
-    the live item that is *item*, or that a read showed as *item* (*shown_items*, in the order of
-    *live_items*); two different ones shown alike give no safe match.
-    """
-    identity = _identity(item)
-    if identity is not None and sum(_identity(other) == identity for other in items) == 1:
-        named = [live for live in live_items if _identity(live) == identity]
-        if not named or (len(named) == 1 and _holds_mask(item) and not _same_destination(item, named[0])):
-            return _ABSENT
-        if len(named) == 1:
-            return named[0]
-    alike = [live for live, shown in zip(live_items, shown_items) if item in (live, shown)]
-    return alike[0] if alike and all(live == alike[0] for live in alike) else _ABSENT
+
+class _LiveItems:
+    """The live items of one list, indexed once, so matching a list is linear in its length (#23716)."""
+
+    def __init__(self, items: list, live_items: list, shown_items: list) -> None:
+        self._submitted = Counter(identity for identity in map(_identity, items) if identity is not None)
+        self._named: Dict[Any, list] = {}
+        self._alike: Dict[Any, Any] = {}
+        for live, shown in zip(live_items, shown_items):
+            identity = _identity(live)
+            if identity is not None:
+                self._named.setdefault(identity, []).append(live)
+            for key in {_frozen(live), _frozen(shown)}:
+                if self._alike.setdefault(key, live) != live:
+                    self._alike[key] = _ABSENT  # two different items read alike: no safe match
+
+    def counterpart(self, item: Any) -> Any:
+        """The live item that *item* stands for, or ``_ABSENT``. Never chosen by position.
+
+        By ``id`` or ``name`` when that names one item on each side; an item that still holds a mask must also
+        name the same destination, or renaming one item to another's name would take its hidden value. Otherwise
+        the live item that is *item*, or that a read showed as *item*; two different ones shown alike give no
+        safe match.
+        """
+        identity = _identity(item)
+        if identity is not None and self._submitted[identity] == 1:
+            named = self._named.get(identity, [])
+            if not named or (len(named) == 1 and _holds_mask(item) and not _same_destination(item, named[0])):
+                return _ABSENT
+            if len(named) == 1:
+                return named[0]
+        return self._alike.get(_frozen(item), _ABSENT)
 
 
 def _restore_list(values: list, live_value: Any, name: str) -> list:
@@ -91,7 +119,8 @@ def _restore_list(values: list, live_value: Any, name: str) -> list:
         return live_items
     if not isinstance(shown_items, list):  # masked whole, so no item was shown
         shown_items = live_items
-    held = [(item, _counterpart(item, values, live_items, shown_items)) for item in values]
+    index = _LiveItems(values, live_items, shown_items)
+    held = [(item, index.counterpart(item)) for item in values]
     return [item if live is _ABSENT else _restore_value(item, live, name) for item, live in held]
 
 
@@ -130,10 +159,11 @@ def refuse_masked(values: Any, live: Any, path: Tuple[str, ...] = ()) -> None:
             refuse_masked(value, live.get(key) if isinstance(live, dict) else None, (*path, str(key)))
     elif isinstance(values, list):
         live_items = live if isinstance(live, list) else []
+        matches = _LiveItems(values, live_items, live_items)  # restored values: compared as stored
         for index, value in enumerate(values):
             if not _holds_mask(value):
                 continue
-            held = _counterpart(value, values, live_items, live_items)  # restored values: compared as stored
+            held = matches.counterpart(value)
             refuse_masked(value, None if held is _ABSENT else held, (*path, str(index)))
     elif isinstance(values, str) and values != live and any(mark in values for mark in _MARKS):
         raise MaskedValueError(path)

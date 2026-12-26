@@ -12,3 +12,5 @@ A save or rollback that still holds a redaction mask inside a value is refused a
 The settings sync response no longer returns stored credentials: it lists each changed key with masked values.
 
 Two limits. A value saved from a page that equals the effective one is not pinned, so it follows a later change of the variable or default behind it. Rolling back an old revision can write a non-secret value that came from the environment when the revision was made.
+
+Setting one value by name replaces it: a mapping set to `{}` or to fewer keys loses the others in that file, instead of silently keeping them. A key another layer still supplies comes back on the next load.

@@ -14,6 +14,8 @@ import asyncio
 import pytest
 import yaml
 
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
+from config.config_masks import MaskedValueError
 from config.loader import ENV_VAR_MAPPINGS
 from config.manager import ConfigManager
 from services import config_merge, config_service
@@ -136,3 +138,63 @@ def test_a_value_a_person_chooses_is_stored_although_it_equals_the_view(manager,
 
     stored = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
     assert stored["ui"] == {"theme": view["ui"]["theme"]}
+
+
+def _file_of(tmp_path, config_type: str) -> dict:
+    name = "config.yaml" if config_type == "main" else "settings.json"
+    return yaml.safe_load((tmp_path / name).read_text(encoding="utf-8"))
+
+
+def _set(manager, config_type: str, key: str, value) -> None:
+    asyncio.run(manager.set_config_value_async(config_type, key, value))
+
+
+@pytest.mark.parametrize("replacement", [{}, {"kept": 2}], ids=["empty", "smaller"])
+@pytest.mark.parametrize("config_type", ["main", "settings"])
+def test_a_mapping_set_by_name_replaces_what_was_there(manager, tmp_path, config_type, replacement):
+    _set(manager, config_type, "custom.options", {"old": 1, "kept": 2})
+
+    _set(manager, config_type, "custom.options", replacement)
+
+    assert _file_of(tmp_path, config_type)["custom"]["options"] == replacement
+    manager.reload()
+    assert manager.get_nested("custom.options") == replacement
+    assert manager.get_nested("custom.keep") == 1
+
+
+@pytest.mark.parametrize("replacement", [{}, {"kept": 2}], ids=["empty", "smaller"])
+def test_the_sync_writer_replaces_a_mapping_too(manager, tmp_path, replacement):
+    _set(manager, "main", "custom.options", {"old": 1, "kept": 2})
+    manager.reload()
+
+    manager.set_nested("custom.options", replacement)
+    manager.save_config_to_yaml()
+
+    assert _file_of(tmp_path, "main")["custom"]["options"] == replacement
+
+
+def test_a_partial_save_still_keeps_the_fields_it_omits(manager, tmp_path):
+    asyncio.run(manager.save_config_async("main", {"custom": {"added": 2}}))
+
+    assert _file_of(tmp_path, "main")["custom"] == {"keep": 1, "added": 2}
+
+
+def test_a_replaced_mapping_sent_back_as_shown_stores_no_environment_value_or_mask(manager, tmp_path):
+    shown = redact_nested(manager.get_nested("memory"))
+    assert shown["redis"]["password"] == REDACTED_PLACEHOLDER  # positive control
+
+    _set(manager, "main", "memory", shown)
+    _set(manager, "main", "memory.redis.password", REDACTED_PLACEHOLDER)
+
+    text = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    assert _SECRET not in text and REDACTED_PLACEHOLDER not in text
+    assert _file_of(tmp_path, "main")["memory"]["redis"]["password"] == "an-older-copy"  # pragma: allowlist secret
+
+
+def test_a_mask_with_nothing_behind_it_refuses_the_replacement(manager, tmp_path):
+    before = (tmp_path / "config.yaml").read_bytes()
+
+    with pytest.raises(MaskedValueError):
+        _set(manager, "main", "custom.options", {"token": REDACTED_PLACEHOLDER})
+
+    assert (tmp_path / "config.yaml").read_bytes() == before

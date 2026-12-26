@@ -22,10 +22,10 @@ from api import settings_config
 from api.settings import router
 from api.user_management.dependencies import get_db_session
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
+from config.config_masks import MaskedValueError, restore_masks
 from config.loader import ENV_VAR_MAPPINGS
 from config.manager import ConfigManager
 from services import config_merge, config_service
-from services.config_masks import MaskedValueError, restore_masks
 from services.config_rollback import apply_snapshot
 from services.config_service import ConfigService
 

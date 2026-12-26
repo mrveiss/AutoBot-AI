@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, Set, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
+from config.config_masks import restore_masks
 from config.loader import deep_merge, require_loadable
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,58 @@ def apply_changes(
                 saved[key] = child
         elif here in set_paths or new != old:
             saved[key] = deepcopy(new)
+
+
+def _at(config: Any, path: Tuple[str, ...]) -> Any:
+    """The value at *path*, or ``_MISSING``."""
+    for key in path:
+        if not isinstance(config, dict) or key not in config:
+            return _MISSING
+        config = config[key]
+    return config
+
+
+def _replacement(new: Dict[str, Any], shown: Any, held: Any) -> Dict[str, Any]:
+    """*new* as the file is to hold it: a key it leaves out goes, an echo of *shown* keeps what the file *held*.
+
+    So a value that only the environment, a default or another file supplies is not copied in.
+    """
+    shown = shown if isinstance(shown, dict) else {}
+    held = held if isinstance(held, dict) else {}
+    result: Dict[str, Any] = {}
+    for key, value in new.items():
+        if key in shown and value == shown[key]:
+            if key in held:
+                result[key] = held[key]
+        elif isinstance(value, dict) and isinstance(shown.get(key), dict):
+            result[key] = _replacement(value, shown[key], held.get(key))
+        else:
+            result[key] = deepcopy(value)
+    return result
+
+
+def replace_chosen(
+    saved: Dict[str, Any], held: Dict[str, Any], data: Dict[str, Any], view: Dict[str, Any], path: Tuple[str, ...]
+) -> None:
+    """Make ``saved`` hold what *data* has at *path*, which was set by name: a replacement, not a merge (#23716).
+
+    *held* is the file as it was and *view* what a read showed. A mask is put back from *view*, or the save is
+    refused; where that leaves the value as shown, the file keeps what it held.
+    """
+    new, shown, kept, leaf = _at(data, path), _at(view, path), _at(held, path), path[-1]
+    if new is _MISSING:
+        return
+    value = restore_masks({leaf: new}, {} if shown is _MISSING else {leaf: shown})[leaf]
+    if isinstance(value, dict):
+        value = _replacement(value, shown, kept)
+    elif value != new and value == shown:
+        value = kept  # a mask sent back as it was shown: not a new value
+    for key in path[:-1]:
+        saved = saved.setdefault(key, {})
+    if value is _MISSING:
+        saved.pop(leaf, None)
+    else:
+        saved[leaf] = value
 
 
 def file_with_changes(

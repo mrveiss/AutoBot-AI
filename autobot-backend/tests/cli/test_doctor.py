@@ -7,6 +7,8 @@
 Issue #7371: each repair is a discrete idempotent function with a unit test.
 """
 
+import pytest
+
 from autobot_shared.paths import project_root
 from cli.doctor import (
     DoctorCheckResult,
@@ -239,3 +241,22 @@ def test_npu_doctor_default_host_is_the_ssot_value(monkeypatch):
     monkeypatch.delenv("NPU_WORKER_HOST", raising=False)
 
     assert _captured_npu_url(monkeypatch).startswith(f"http://{ssot_config.vm.npu}:")
+
+
+@pytest.mark.parametrize(
+    "source", ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST"]
+)
+def test_check_env_file_accepts_every_ollama_address_source(tmp_path, source):
+    env = tmp_path / ".env"
+    env.write_text(f"{source}=http://node.example.test\nREDIS_URL=x\nCHROMADB_HOST=x\n", encoding="utf-8")
+
+    assert check_env_file(str(env)).ok
+
+
+def test_check_env_file_still_names_a_missing_ollama_address(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("REDIS_URL=x\nCHROMADB_HOST=x\n", encoding="utf-8")
+
+    result = check_env_file(str(env))
+
+    assert not result.ok and "AUTOBOT_OLLAMA_HOST" in result.message
