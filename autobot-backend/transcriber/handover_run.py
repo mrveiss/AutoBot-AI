@@ -21,7 +21,7 @@ from autobot_shared.doc_chunking import chunk_plain_text
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
-from knowledge.write_scope import internal_write_scope
+from knowledge.write_scope import caller_write_scope
 from media.audio.decode import UndecodableAudioError, sniff_suffix
 from media.audio.disk_reserve import require_disk_reserve
 from media.audio.work_dir import decode_work_dir, write_file
@@ -226,6 +226,12 @@ async def _drop_if_unnamed(db: Database, recording_id: int, dest: Path) -> None:
         raise FileNotFoundError("The recording was deleted while its file was fetched")
 
 
+def _handed_over_by(recording: dict, note: dict) -> dict:
+    """Who handed the recording over, as stored then; without that, its owner with no role."""
+    by = note.get("by") or {}
+    return {"user_id": by.get("user_id") or recording["user_id"], "org_id": by.get("org_id"), "role": by.get("role")}
+
+
 async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
     """What the ingest answered; None when no speech was found."""
     segments = await build_segment_list(recording["id"], db)
@@ -247,15 +253,21 @@ async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
         "audio_source": source,
     }
     kb = await get_knowledge_base()
-    with internal_write_scope():  # the admin routes that hand over set no owner on their direct writes either
+    by = _handed_over_by(recording, note)
+    # The title, category and tags are a caller's: written and read back with that caller's rights (#19517, #16654).
+    with caller_write_scope(by["user_id"], by["org_id"], by["role"]):
         result = await ingest_in_kb(kb, text, metadata)
-    await _require_this_text(kb, result, text)
+    await _require_this_text(kb, result, text, by)
     return result
 
 
-async def _require_this_text(kb, result: dict, text: str) -> None:
-    """Raise when a part answered with an earlier fact does not read as this part of *text* would be stored."""
+async def _require_this_text(kb, result: dict, text: str, principal: dict) -> None:
+    """Raise when a part answered with an earlier fact does not read, to *principal*, as this part of *text*.
+
+    A fact they may not read is raised as any other failure: the recording must not say that one exists.
+    """
     from knowledge.document_ingest import KB_CHUNK_MAX_TOKENS
+    from knowledge.ingest_sanitize import sanitize_fact_content
     from knowledge.kb_ingest_result import reused_parts
 
     reused = reused_parts(result)
@@ -263,16 +275,25 @@ async def _require_this_text(kb, result: dict, text: str) -> None:
         return
     chunks = chunk_plain_text(text, KB_CHUNK_MAX_TOKENS)  # the cut the ingest made
     for index, fact_id in reused:
-        if not await _holds_text(kb, fact_id, chunks[index] if len(chunks) > 1 else text):
+        held = await _readable_content(kb, fact_id, principal)
+        if held is None:
+            raise RuntimeError("the knowledge base did not store this part")
+        if held != sanitize_fact_content(chunks[index] if len(chunks) > 1 else text, {})[0]:
             raise SimilarTextKept()
 
 
-async def _holds_text(kb, fact_id: str, text: str) -> bool:
-    """Whether the stored entry reads exactly as *text* would be stored."""
-    from knowledge.ingest_sanitize import sanitize_fact_content
+async def _readable_content(kb, fact_id: str, principal: dict) -> str | None:
+    """The text of *fact_id* when *principal* may read it; None when not, or when there is none."""
+    from knowledge.search_filters import can_read_fact, object_metadata
 
     fact = await asyncio.to_thread(kb.get_fact, fact_id)
-    return bool(fact) and fact["content"] == sanitize_fact_content(text, {})[0]
+    manager = getattr(kb, "ownership_manager", None)
+    if not fact or manager is None:
+        return None
+    metadata = object_metadata(fact_id, fact.get("metadata"))
+    if not await can_read_fact(manager, fact_id, metadata, principal):
+        return None
+    return fact["content"]
 
 
 async def _keep_claim(db: Database, recording_id: int, owner: str, every: float) -> None:

@@ -262,16 +262,17 @@ async def _open_and_propose(app) -> None:
         await _open_store(app)
     except Exception as _tc_err:
         logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
+    try:  # once: a module whose import failed must not be run a second time
+        import transcriber.store_relocation_proposal as proposer
+    except Exception as _load_err:
+        logger.warning("The relocation proposer could not be loaded (non-critical): %s", _load_err)
+        return
     try:
-        from transcriber.store_relocation_proposal import recover_run_record
-
-        await recover_run_record()
+        await proposer.recover_run_record()
     except Exception as _record_err:
         logger.warning("The relocation record could not be checked (non-critical): %s", _record_err)
     try:
-        from transcriber.store_relocation_proposal import propose_store_relocation
-
-        await propose_store_relocation()
+        await proposer.propose_store_relocation()
     except Exception as _reloc_err:
         logger.warning("Transcriber store relocation proposal failed (non-critical): %s", _reloc_err)
 

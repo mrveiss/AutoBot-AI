@@ -9,7 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
-from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
+from transcriber.deps import (
+    authenticate,
+    caller_can_access,
+    caller_id_of,
+    caller_is_admin,
+    get_transcriber_db_from_request,
+)
 from transcriber.export.segments import build_segment_list, missing_transcript_detail
 from transcriber.handover_run import KbAddRunning, KbStoredPartly, add_handed_over, handover_of
 from transcriber.knowledge.kb_push import push_to_kb, route_to_collection
@@ -79,6 +85,8 @@ async def kb_push(
         raise HTTPException(400, missing_transcript_detail(rec))
     caller = caller_id_of(request)
     collection_id = body.collection_id or ""  # "" is how "no collection" is passed on and stored
+    if collection_id and not caller_is_admin(request):  # collections have no owner: only admins manage them
+        raise HTTPException(403, "Only an administrator may add to a collection")
     if "kb" in (handover_of(rec) or {}):  # its own entry, with its title, category and tags (#23731)
         return await _push_handed_over(db, rec, collection_id, caller)
     segments = await build_segment_list(recording_id, db)

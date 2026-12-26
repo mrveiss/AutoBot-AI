@@ -44,7 +44,7 @@ async def store(tmp_path, monkeypatch):
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
     state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(uploads))
-    user = SimpleNamespace(id="u1", is_admin=False)
+    user = SimpleNamespace(id="u1", is_admin=True)
     request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace(user=user))
     yield SimpleNamespace(db=db, request=request, uploads=uploads)
     await db.close()
@@ -386,7 +386,7 @@ async def test_a_partly_stored_transcript_counts_what_was_there_before_as_duplic
         "chunks_total": 5,
         "duplicate_chunks": [(0, "old")],
     }
-    with patch.object(handover_run, "_holds_text", AsyncMock(return_value=True)):
+    with patch.object(handover_run, "_readable_content", AsyncMock(return_value="a")):
         with patch.object(handover_run, "chunk_plain_text", return_value=["a", "b", "c", "d", "e"]):
             body, _joined = await _push(store, await _transcribed(store), answer)
     assert (body["status"], body["indexed"], body["duplicate"], body["failed"]) == ("partial", 1, 1, 3)

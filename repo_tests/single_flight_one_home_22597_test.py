@@ -60,12 +60,7 @@ _ANCHORS = frozenset(
 )
 
 #: Copies still to migrate: (file, function) -> what blocks it. This table only shrinks.
-_DEFERRED = {
-    (
-        "autobot-backend/media/audio/chunked_transcription.py",
-        "_load_model",
-    ): "#22597: file owned by the voice work (M7)",
-}
+_DEFERRED: dict[tuple[str, str], str] = {}
 
 #: Looks like single flight, judged a different thing: (file, name defined there) -> why.
 _JUDGED_DIFFERENT = {
