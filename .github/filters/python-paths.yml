@@ -617,6 +617,10 @@ python:
   # #20903: `python_version_declaration_drift_test.py` sweeps this file's python floor
   # lines by concrete literal. One file, not `docs/**` (the #17930 owner decision above).
   - 'docs/DEPENDENCIES.md'
+  # #19187: `deployment_profile_one_source_19315_test.py` reads the deployment modes in these
+  # files by concrete literal. One file each, not `docs/**` (the #17930 owner decision above).
+  - 'README.md'
+  - 'docs/developer/SINGLE_HOST_DEPLOYMENT.md'
   # #18266: `social_preview_18266_test.py` pins the repository social-preview
   # image's dimensions and size. A change confined to the image -- replacing it
   # with one of the wrong shape -- is exactly what the guard exists to catch.
