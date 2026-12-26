@@ -36,11 +36,12 @@ from typing import FrozenSet, List, Set
 
 PATH_HEALTH = "/health"
 PATH_API_HEALTH = "/api/health"
-PATH_OLLAMA_GENERATE = "/api/generate"
-PATH_OLLAMA_CHAT = "/api/chat"
-PATH_OLLAMA_TAGS = "/api/tags"
-PATH_OLLAMA_PULL = "/api/pull"
-PATH_OLLAMA_EMBEDDINGS = "/api/embeddings"
+# The Ollama paths live in ``ollama_urls``, a leaf the settings can import while they load (#18357).
+from autobot_shared.ollama_urls import PATH_OLLAMA_CHAT as PATH_OLLAMA_CHAT  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_EMBEDDINGS as PATH_OLLAMA_EMBEDDINGS  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_GENERATE as PATH_OLLAMA_GENERATE  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_PULL as PATH_OLLAMA_PULL  # noqa: E402, F401  re-export
+from autobot_shared.ollama_urls import PATH_OLLAMA_TAGS as PATH_OLLAMA_TAGS  # noqa: E402, F401  re-export
 
 # ============================================================================
 # ERROR CONSTANTS
@@ -261,12 +262,9 @@ class ModelConstants:
     @staticmethod
     def get_ollama_url() -> str:
         """Get Ollama service URL (lazy import to avoid circular imports)."""
-        from config.registry import ConfigRegistry  # noqa: PLC0415
-        from constants.network_constants import NetworkConstants  # noqa: PLC0415
+        from autobot_shared.ssot_config import config as _cfg  # noqa: PLC0415
 
-        host = ConfigRegistry.get("vm.ollama", NetworkConstants.AI_STACK_VM_IP)
-        port = ConfigRegistry.get("port.ollama", str(NetworkConstants.OLLAMA_PORT))
-        return f"http://{host}:{port}"
+        return _cfg.ollama_url  # the one home, which keeps the scheme and path (#18357)
 
     @staticmethod
     def get_lm_studio_url() -> str:

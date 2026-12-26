@@ -1,17 +1,18 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
+const { redisSocket } = require('./connection.cjs');
 
 async function generateInsights() {
   console.log('🧠 Generating knowledge insights from tracked patterns...');
 
   const trackingRedis = createClient({
-    socket: { host: '172.16.168.23', port: 6379 },
+    socket: redisSocket(),
     database: 10
   });
   await trackingRedis.connect();
 
   const knowledgeRedis = createClient({
-    socket: { host: '172.16.168.23', port: 6379 },
+    socket: redisSocket(),
     database: 1
   });
   await knowledgeRedis.connect();

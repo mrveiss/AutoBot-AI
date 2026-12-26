@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,6 +23,7 @@ import pytest
 # yields a stub attribute, not the loaded submodule. Bind the real module via
 # sys.modules so monkeypatch targets the same dict the functions resolve globals in.
 from autobot_shared.embedding_model import PermanentEmbeddingError, TransientEmbeddingError
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from services.npu_client import _try_ollama_embedding, generate_embedding_with_fallback  # noqa: F401
 
 npu_client = sys.modules["services.npu_client"]
@@ -192,3 +194,21 @@ class TestOllamaAttemptReasons:
 
         monkeypatch.setattr(npu_client, "get_http_client", lambda: _FakeHttpClient())
         return await _try_ollama_embedding("hello", "nomic-embed-text", "http://x/api/embeddings")
+
+
+@pytest.mark.asyncio
+async def test_the_ollama_fallback_dials_the_ssot_url_under_the_egress_policy(monkeypatch):
+    """#18357: one Ollama home (``config.ollama_url``), and its POST is guarded (#17576)."""
+    _npu_unavailable(monkeypatch)
+    monkeypatch.setattr(npu_client, "config", SimpleNamespace(ollama_url="https://ollama.example.test:8443"))
+    seen = []
+
+    class _Client:
+        def tracked_request(self, method, url, **kwargs):
+            seen.append((method, url, kwargs.get("guard_egress")))
+            raise ConnectionError("not sent")
+
+    monkeypatch.setattr(npu_client, "get_http_client", lambda: _Client())
+
+    assert await generate_embedding_with_fallback("hello", model_name="m") is None
+    assert seen == [("POST", "https://ollama.example.test:8443/api/embeddings", EGRESS_POLICY)]
