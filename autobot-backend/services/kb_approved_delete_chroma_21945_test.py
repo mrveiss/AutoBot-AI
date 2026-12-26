@@ -6,7 +6,7 @@ The approval, proposal and audit fakes are the ones of ``kb_collection_delete_ac
 per-fact delete and the Chroma lease wrapper are the real ones. No real Redis or Chroma is touched.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -64,6 +64,9 @@ class _DeleteHost(FactDeleteMixin):
 
     def ensure_initialized(self):
         return None
+
+    def redis(self):
+        return AsyncMock()  # handed on after the row delete (#21984); unused, since these facts have no category
 
     async def _read_fact_for_write(self, fact_id):
         return ({"content": "c"}, {}) if fact_id in self.rows else None
