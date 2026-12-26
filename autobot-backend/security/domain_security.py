@@ -109,7 +109,7 @@ class DomainSecurityConfig:
                 "format": "text",
                 "enabled": True,
                 "update_interval": 3600,
-                "timeout": 10.0,
+                "timeout": config.timeout.http,
             }
         ]
 

@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from constants import CircuitBreakerDefaults
 
 from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
+from .answer_identity import AnswerIdentity
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
 from .notify_delivery import AttemptState, deliver, deliver_terminal
@@ -70,7 +71,7 @@ class _CompletionErrorSignal(Exception):
         self.response = response
 
 
-class BaseProvider(ABC):
+class BaseProvider(AnswerIdentity, ABC):
     """
     Abstract base class for all LLM provider implementations.
 

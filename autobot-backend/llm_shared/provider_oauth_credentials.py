@@ -233,6 +233,23 @@ def sign_in_configured(provider_name: str) -> bool:
     return provider_name in LLM_OAUTH_PROVIDER_LABELS and not missing_settings(build_provider(provider_name))
 
 
+async def user_has_own_sign_in(provider_name: str) -> bool:
+    """True when this call's user holds their own sign-in for *provider_name*, or when that cannot be told (#23834)."""
+    user_id, _org_id = request_principal()
+    if not user_id:
+        return False
+    try:
+        if not sign_in_configured(provider_name):
+            return False
+        from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
+
+        async with db_session_context() as session:
+            return _usable(await _read(session, provider_name, user_vault_subject(user_id)))
+    except Exception as exc:  # unknown counts as their own: the reply is then not shared
+        logger.warning("%s: own sign-in could not be checked (%s)", provider_name, type(exc).__name__)
+        return True
+
+
 async def resolve_signed_in_token(provider_name: str) -> str | None:
     """The signed-in token for this call, or None to use the API key (see module docstring)."""
     if not sign_in_configured(provider_name):
@@ -254,4 +271,5 @@ __all__ = [
     "request_principal",
     "resolve_signed_in_token",
     "sign_in_configured",
+    "user_has_own_sign_in",
 ]
