@@ -542,7 +542,7 @@ Examples:
 
     parser.add_argument(
         "--mode",
-        choices=["local", "docker_local", "distributed", "kubernetes"],
+        choices=[mode.value for mode in DeploymentMode],
         default="local",
         help="Deployment mode (default: local)",
     )

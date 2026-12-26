@@ -24,7 +24,7 @@ The tenancy mode is `AUTOBOT_USER_MODE`. User management, teams, SSO configurati
 | `multi_company` | Organization switcher, quota management |
 | `provider` | Organization switcher, quota management, social login, tenant admin dashboard, billing |
 
-An unset or unrecognised `AUTOBOT_USER_MODE` falls back to `single_company`. `AUTOBOT_DEPLOYMENT_MODE` is the unrelated topology setting (local, docker_local, distributed, kubernetes, cloud).
+An unset or unrecognised `AUTOBOT_USER_MODE` falls back to `single_company`. `AUTOBOT_DEPLOYMENT_MODE` is the unrelated topology setting.
 
 ### Roles
 
@@ -456,7 +456,7 @@ AutoBot does not currently send password-reset emails. The recovery flow is:
 User management is always on: every tenancy mode is PostgreSQL-backed (#10636), so there is no
 setting that switches it off. The tenancy mode is `AUTOBOT_USER_MODE`, one of `single_company`
 (the default), `multi_company` or `provider`. `AUTOBOT_DEPLOYMENT_MODE` is the unrelated topology
-setting (local, docker_local, distributed, kubernetes, cloud). When the admin panel cannot load users:
+setting. When the admin panel cannot load users:
 
 1. Ensure `AUTOBOT_DATABASE_URL` points to a running PostgreSQL instance.
 2. Run database migrations: `alembic upgrade head` (or re-deploy via Ansible playbook).
