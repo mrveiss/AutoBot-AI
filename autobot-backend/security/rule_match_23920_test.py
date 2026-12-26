@@ -226,3 +226,32 @@ async def test_a_matcher_that_fails_asks_instead_of_skipping_the_rules(monkeypat
     action, _info = await executor.check_permission_rules("ls")
 
     assert action == "ask"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "(reboot) 2>&1",
+        "(reboot) >/dev/null",
+        "(sleep 1; reboot) 2>&1",
+        "! (reboot) 2>&1",
+        "(cd /tmp && reboot) >x",
+        "(halt) 2>&1",
+        "(sudo su) 2>&1",
+        "(cat ~/.bash_history) 2>&1",
+        "case $a in x) reboot;; esac",
+        "rm -rf ./*",
+        "rm -rf ./.*",
+        "rm -rf ./{a,b}",
+    ],
+)
+def test_a_redirected_subshell_or_everything_here_is_denied(base: PermissionMatcher, command: str) -> None:
+    assert base.match("Bash", command)[0] == MatchResult.DENY
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["(ls) 2>&1", "case $a in x) ls;; esac", "case $a in x) >out;; esac", "rm -rf ./*.log", "rm -rf ./build*"],
+)
+def test_contrast_a_label_or_some_of_the_files_is_not_denied(base: PermissionMatcher, command: str) -> None:
+    assert base.match("Bash", command)[0] == MatchResult.DEFAULT

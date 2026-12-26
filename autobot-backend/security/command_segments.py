@@ -255,7 +255,7 @@ def _unwrapped(segment: str) -> str:
         if inner == segment:
             break
         segment = inner
-    return _without_unbalanced_closers(segment)
+    return _without_redirected_closers(_without_unbalanced_closers(segment))
 
 
 def _past_time(segment: str) -> str:
@@ -265,6 +265,22 @@ def _past_time(segment: str) -> str:
         return segment
     while len(words) == 2 and words[0] in _TIME_OPTIONS | {"time"}:
         segment, words = words[1], words[1].split(None, 1)
+    return segment
+
+
+#: Nothing but redirections and a comment: what may follow the ``)`` that closes a subshell.
+_REDIRECTIONS_ONLY = re.compile(
+    r"""(?:\s*(?:\d*|&)(?:<<<|<<|<>|>>|>\||>&|<&|>|<)\s*(?:"[^"]*"|'[^']*'|[^\s<>&|()'"]+))+\s*(?:#.*)?"""
+)
+
+
+def _without_redirected_closers(segment: str) -> str:
+    """``reboot) 2>&1`` -> ``reboot 2>&1``: the opener is elsewhere, so the ``)`` is not part of the command."""
+    while segment.count(")") > segment.count("("):
+        at = segment.rfind(")")
+        if not _REDIRECTIONS_ONLY.fullmatch(segment, at + 1):
+            break
+        segment = segment[:at].rstrip() + " " + segment[at + 1 :].lstrip()
     return segment
 
 

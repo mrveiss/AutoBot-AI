@@ -18,6 +18,15 @@ readable base ruleset every line is ASK (#17852, #23920).
 ``AUTOBOT_PERMISSION_RULES_FILE`` adds rules to the base ruleset; it never replaces
 it, so it cannot take a base deny or ask away. Neither can ``remove_rule`` (#23919).
 
+Known limits of reading a line (the risk check still applies to all of them):
+    - what ``xargs`` runs is not read as a command;
+    - a ``case`` label inside a group or substitution can hide its arm;
+    - ``$((cmd) 2>&1)`` and nested backticks are not read;
+    - ``curl u | xargs grep python`` is refused although nothing runs the download;
+    - ``<<`` in arithmetic reads as a here-document, and ``$VAR/...`` as a command name asks;
+    - a very long line is slow to read;
+    - ``cd / && rm -rf *`` is stopped by the risk check, not by a rule.
+
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
 

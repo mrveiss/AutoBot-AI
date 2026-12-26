@@ -97,7 +97,8 @@ def _target_named(target: str, pattern: str, linked: bool) -> bool:
             return False
         plain = posixpath.normpath(target)
         # ``./*`` is everything here: the ``./`` in front must be seen before it is normalised away.
-        everything = target.startswith("./") and plain[:1] in _GLOB_CHARS + "{"
+        # ``./*.log`` or ``./build*`` names some of it, so only bare wildcards or a brace count.
+        everything = target.startswith("./") and (set(plain) <= set("*?/") or plain.startswith("{"))
         return everything or plain.startswith(".")
     if pattern == "~":
         return target.startswith("~") and posixpath.normpath(target) == "~"
