@@ -821,3 +821,36 @@ cross-database fencing; the three primitives then move onto it and this entry is
 
 **Grep check:** `repo_tests/one_claim_registry_16653_test.py` pins the file at exactly 3 primitives, so a 4th
 fails as unreviewed and a removed one fails as a stale entry.
+
+---
+
+## Direct Redis Clients — the Recorded Exceptions
+
+**Mirrors:** `autobot_shared/redis_client.py`
+**Issue:** #18553
+
+The per-file site counts are pinned in `repo_tests/redis_direct_constructor_baseline_18553.py`. The Windows
+NPU worker, also listed there, has its own entry above.
+
+| File | Why it builds its own client |
+|------|------------------------------|
+| `autobot-slm-backend/ansible/inventory/dynamic/generate_inventory.py` | The Ansible dynamic inventory runs under Ansible's interpreter without `autobot_shared` (#1086) |
+| `autobot-slm-backend/ansible/deploy-hybrid.sh` | Python embedded in a deploy script (`python3 -c`) that cannot import app code (#1086) |
+| `autobot-slm-backend/ansible/deploy-native.sh` | The same as `deploy-hybrid.sh` |
+| `autobot-infrastructure/shared/scripts/security/mtls-migrate.py` | Probes the plain and the TLS port during the mTLS migration; the canonical client takes no port or certificate |
+| `autobot-infrastructure/shared/scripts/validate-native-deployment.py` | Validates a deployment from outside the app and must stay independent of the code under test; it connects to the host and port being checked, which the canonical client does not take |
+
+**Libraries that build their own client from a URL.** The lint does not see these (its docstring lists this
+boundary), and the URL or database number comes from the shared configuration:
+
+- LangGraph's `AsyncRedisSaver` takes a URL, not a client (`autobot-backend/chat_workflow/checkpointer_connection.py`,
+  #18953).
+- Celery takes broker and result-backend URLs (`autobot-backend/celery_app.py`).
+- LlamaIndex's `RedisVectorStore` takes a URL, in the analysis scripts `redis_final_analysis.py` and
+  `redis_vector_analysis.py`.
+
+**Sync cadence:** a change to how `autobot_shared/redis_client.py` authenticates or uses TLS must be checked
+against each client above.
+
+**Grep check:** `repo_tests/redis_direct_constructor_18553_test.py` fails on a new or a removed direct
+construction.
