@@ -63,6 +63,9 @@ import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
+// The app's i18n starts with no messages (#12342); initI18n() loads them before mount.
+i18n.global.setLocaleMessage('en', en)
+
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
 async function speak(response: Response) {

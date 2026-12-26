@@ -5361,7 +5361,8 @@
       "saved": "Resultados guardados",
       "failed": "A análise falhou. Tente novamente.",
       "exportFailed": "A exportação falhou. Tente novamente.",
-      "budgetReached": "Atingiu o limite de despesas. Tente novamente após a reposição ou peça a um administrador que o aumente."
+      "budgetReached": "Atingiu o limite de despesas. Tente novamente após a reposição ou peça a um administrador que o aumente.",
+      "cutOff": "A análise foi interrompida. O texto mostrado é apenas uma parte."
     },
     "player": {
       "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",

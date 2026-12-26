@@ -6160,7 +6160,8 @@
       "saved": "Resultados guardados",
       "failed": "El análisis ha fallado. Inténtelo de nuevo.",
       "exportFailed": "La exportación ha fallado. Inténtelo de nuevo.",
-      "budgetReached": "Has alcanzado tu límite de gasto. Vuelve a intentarlo cuando se restablezca o pide a un administrador que lo aumente."
+      "budgetReached": "Has alcanzado tu límite de gasto. Vuelve a intentarlo cuando se restablezca o pide a un administrador que lo aumente.",
+      "cutOff": "El análisis se interrumpió. El texto mostrado es solo una parte."
     },
     "player": {
       "refused": "Se rechazó la reproducción. Vuelva a iniciar sesión o recargue la página.",

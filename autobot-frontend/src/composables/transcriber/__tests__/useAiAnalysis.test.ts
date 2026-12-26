@@ -138,6 +138,16 @@ describe('useAiAnalysis', () => {
     expect(streaming.value).toBe(false)
   })
 
+  it('reports a stream that ends without its end marker, keeping the part received', async () => {
+    fetchWithAuthMock.mockResolvedValue(sseResponse(['data: {"content":"partial"}\n']))
+
+    const { ask, content, failure } = useAiAnalysis(1)
+    await ask({ action: 'key_facts' })
+
+    expect(failure.value).toEqual({ code: null })
+    expect(content.value).toBe('partial')
+  })
+
   it('reports a friendly message when the fetch rejects', async () => {
     fetchWithAuthMock.mockRejectedValue(new Error('network down'))
 

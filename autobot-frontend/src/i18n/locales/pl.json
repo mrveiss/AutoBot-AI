@@ -4971,7 +4971,8 @@
       "saved": "Zapisane wyniki",
       "failed": "Analiza nie powiodła się. Spróbuj ponownie.",
       "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie.",
-      "budgetReached": "Osiągnięto limit wydatków. Spróbuj po jego odnowieniu lub poproś administratora o podniesienie."
+      "budgetReached": "Osiągnięto limit wydatków. Spróbuj po jego odnowieniu lub poproś administratora o podniesienie.",
+      "cutOff": "Analiza została przerwana. Widoczny tekst to tylko część."
     },
     "player": {
       "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę.",

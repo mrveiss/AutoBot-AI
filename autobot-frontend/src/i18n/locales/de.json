@@ -6152,7 +6152,8 @@
       "saved": "Gespeicherte Ergebnisse",
       "failed": "Die Analyse ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
       "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "budgetReached": "Ihr Ausgabenlimit ist erreicht. Versuchen Sie es nach dem Zurücksetzen erneut oder bitten Sie Ihre Administration, es anzuheben."
+      "budgetReached": "Ihr Ausgabenlimit ist erreicht. Versuchen Sie es nach dem Zurücksetzen erneut oder bitten Sie Ihre Administration, es anzuheben.",
+      "cutOff": "Die Analyse wurde abgebrochen. Der angezeigte Text ist nur ein Teil."
     },
     "player": {
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",

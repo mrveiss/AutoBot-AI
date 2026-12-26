@@ -5653,7 +5653,8 @@
       "saved": "Résultats enregistrés",
       "failed": "L'analyse a échoué. Veuillez réessayer.",
       "exportFailed": "L'exportation a échoué. Veuillez réessayer.",
-      "budgetReached": "Votre limite de dépenses est atteinte. Réessayez après sa réinitialisation ou demandez à un administrateur de la relever."
+      "budgetReached": "Votre limite de dépenses est atteinte. Réessayez après sa réinitialisation ou demandez à un administrateur de la relever.",
+      "cutOff": "L'analyse a été interrompue. Le texte affiché n'est qu'une partie."
     },
     "player": {
       "refused": "La lecture a été refusée. Reconnectez-vous ou rechargez la page.",

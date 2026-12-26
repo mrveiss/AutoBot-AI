@@ -91,10 +91,14 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
         throw new Error('No response body reader available')
       }
 
+      let ended = false // by the end marker or an error event; without either the answer is only a part
       await readSseLines(reader, (line) => {
         const data = sseData(line)?.trim()
         if (data === undefined) return
-        if (data === '[DONE]') return false
+        if (data === '[DONE]') {
+          ended = true
+          return false
+        }
         try {
           const parsed = JSON.parse(data)
           if (parsed.progress) progress.value = parsed.progress
@@ -105,12 +109,14 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
           if (parsed.error) {
             logger.error('AI analysis reported an error', parsed.error)
             failure.value = { code: refusalCode(parsed) }
+            ended = true
             return false
           }
         } catch {
           // Ignore malformed JSON in SSE stream
         }
       })
+      if (!ended) failure.value = { code: null }
     } catch (err) {
       if ((err as { name?: string } | null)?.name === 'AbortError') return
       logger.error('AI ask failed', err)

@@ -11531,7 +11531,8 @@
       "saved": "Saved results",
       "failed": "The analysis failed. Please try again.",
       "exportFailed": "The export failed. Please try again.",
-      "budgetReached": "Your spending limit has been reached. Try again after it resets, or ask an administrator to raise it."
+      "budgetReached": "Your spending limit has been reached. Try again after it resets, or ask an administrator to raise it.",
+      "cutOff": "The analysis was cut off. The text shown is only a part."
     },
     "player": {
       "refused": "Playback was refused. Sign in again or reload the page.",

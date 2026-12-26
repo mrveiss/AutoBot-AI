@@ -4988,7 +4988,8 @@
       "saved": "Saglabātie rezultāti",
       "failed": "Analīze neizdevās. Mēģiniet vēlreiz.",
       "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz.",
-      "budgetReached": "Sasniegts jūsu tēriņu ierobežojums. Mēģiniet vēlreiz pēc tā atiestatīšanas vai lūdziet administratoram to paaugstināt."
+      "budgetReached": "Sasniegts jūsu tēriņu ierobežojums. Mēģiniet vēlreiz pēc tā atiestatīšanas vai lūdziet administratoram to paaugstināt.",
+      "cutOff": "Analīze tika pārtraukta. Redzamais teksts ir tikai daļa."
     },
     "player": {
       "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu.",

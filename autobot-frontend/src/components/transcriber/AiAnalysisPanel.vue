@@ -143,7 +143,7 @@ onUnmounted(abort)
       </BaseButton>
     </div>
     <p v-if="failure" class="ai-warning text-autobot-error" role="alert">
-      {{ t(failure.code === 'chat_budget_exhausted' ? 'transcriber.ai.budgetReached' : 'transcriber.ai.failed') }}
+      {{ t(failure.code === 'chat_budget_exhausted' ? 'transcriber.ai.budgetReached' : content ? 'transcriber.ai.cutOff' : 'transcriber.ai.failed') }}
     </p>
     <p v-if="exportFailed" class="ai-warning text-autobot-error" role="alert">{{ t('transcriber.ai.exportFailed') }}</p>
     <p v-if="streaming && progress" role="status">{{ t('transcriber.ai.progress', { done: Math.min(progress.done + 1, progress.total), total: progress.total }) }}</p>

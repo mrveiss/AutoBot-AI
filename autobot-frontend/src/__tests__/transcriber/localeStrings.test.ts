@@ -34,7 +34,7 @@ describe.each(Object.entries(locales))('%s', (_path, module) => {
   it('words every failure it knows, and the general one', () => {
     const keys = [
       ...Object.values(STAGE_KEYS), ...Object.values(KNOWLEDGE_BASE_REASON_KEYS),
-      'transcriber.view.failed', 'transcriber.ai.failed', 'transcriber.ai.budgetReached',
+      'transcriber.view.failed', 'transcriber.ai.failed', 'transcriber.ai.cutOff', 'transcriber.ai.budgetReached',
     ]
     expect(keys.filter((key) => !at(messages, key))).toEqual([])
   })
