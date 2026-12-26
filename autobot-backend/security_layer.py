@@ -163,7 +163,7 @@ class SecurityLayer:
         Returns:
             True if auto-approved, None if approval still required.
         """
-        if approval_data["risk"] != CommandRisk.MODERATE.value:
+        if approval_data["risk"] != CommandRisk.MODERATE.value or approval_data.get("permission_ask"):
             return None
         if not self.security_config.get("auto_approve_moderate", False):
             return None

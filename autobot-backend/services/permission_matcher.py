@@ -16,6 +16,9 @@ is pattern matching, not a shell: a wrapper (``sudo``, ``bash -c``), another
 spelling (``rm -fr``), quoting inside a word or a command substitution gets past a
 pattern. With no readable base ruleset every line is ASK (#17852).
 
+``AUTOBOT_PERMISSION_RULES_FILE`` adds rules to the base ruleset; it never replaces
+it, so it cannot take a base deny or ask away.
+
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
 
@@ -132,8 +135,8 @@ class PermissionMatcher:
         Initialize permission matcher with rules.
 
         Args:
-            rules_file: Path to permission rules YAML file. If not provided, uses
-                       config.permission.rules_file, else the base ruleset
+            rules_file: Read exactly this ruleset. If not provided, the base
+                       ruleset, then config.permission.rules_file on top of it
             mode: Permission mode to use. If not provided, uses config.permission.mode
             is_admin: Whether current user has admin privileges
         """
@@ -147,10 +150,11 @@ class PermissionMatcher:
 
         # Load rules from file
         self.unavailable_reason: str | None = None
-        configured = rules_file or config.permission.rules_file
-        # A relative configured path is relative to the project root.
-        self.rules_path = project_root() / configured if configured else base_ruleset_path()
-        self._load_rules(self.rules_path)
+        self.rules_path = Path(rules_file) if rules_file else base_ruleset_path()
+        self._load_rules(self.rules_path, base=True)
+        if not rules_file and config.permission.rules_file:
+            # A relative configured path is relative to the project root.
+            self._load_rules(project_root() / config.permission.rules_file, base=False)
 
         logger.info(
             f"PermissionMatcher initialized: mode={self.mode.value}, "
@@ -159,12 +163,13 @@ class PermissionMatcher:
             f"deny={len(self.deny_rules)}"
         )
 
-    def _load_rules(self, rules_path: Path) -> None:
+    def _load_rules(self, rules_path: Path, base: bool) -> None:
         """
         Load permission rules from YAML file.
 
         Args:
             rules_path: The ruleset file. If it cannot be used, every line is ASK.
+            base: Whether these are the base rules, whose denies cannot be removed
         """
         try:
             entries = read_rules(rules_path)
@@ -184,7 +189,7 @@ class PermissionMatcher:
                     pattern=entry["pattern"],
                     action=action,
                     description=entry.get("description", ""),
-                    protected=action == PermissionAction.DENY,
+                    protected=base and action == PermissionAction.DENY,
                 )
                 for entry in entries[action.value]
             )

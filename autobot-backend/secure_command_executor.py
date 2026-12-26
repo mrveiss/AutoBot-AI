@@ -574,7 +574,7 @@ class SecureCommandExecutor(CommandResultBuilders):
         # Unknown command - treat as moderate risk
         return CommandRisk.MODERATE, [f"Unknown command: {base_command}"]
 
-    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str]) -> bool:
+    async def _request_approval(self, command: str, risk: CommandRisk, reasons: List[str], ask: bool = False) -> bool:
         """Request user approval for command execution"""
         if self.require_approval_callback:
             approval_data = {
@@ -582,10 +582,10 @@ class SecureCommandExecutor(CommandResultBuilders):
                 "risk": risk.value,
                 "reasons": reasons,
                 "timestamp": asyncio.get_running_loop().time(),
+                "permission_ask": ask,  # an ask rule matched: only a person approves (#17852)
             }
             return await self.require_approval_callback(approval_data)
 
-        # If no callback, log and deny by default for safety
         logger.warning("No approval callback set. Denying command: %s", command)
         return False
 
@@ -675,7 +675,7 @@ class SecureCommandExecutor(CommandResultBuilders):
             return self._build_blocked_result(risk, reasons, "Command requires approval and was refused")
 
         if needs_approval:
-            approved = await self._request_approval(command, risk, reasons)
+            approved = await self._request_approval(command, risk, reasons, permission_action == "ask")
             log_entry["approved"] = approved
 
             if not approved:

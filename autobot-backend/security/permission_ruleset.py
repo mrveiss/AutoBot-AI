@@ -5,8 +5,16 @@
 """Where the base permission ruleset is, and what of it is active (#17852).
 
 One file is the policy: ``autobot-infrastructure/shared/config/permission_rules.yaml``.
-A source checkout reads it there. A deployed tree reads the copy put in place for it:
-Ansible writes ``<base>/config/``, the container image ``<base>/autobot-backend/config/``.
+A source checkout (``.git`` beside ``autobot_shared``) reads it there and nowhere else.
+A deployed tree reads the first of these that is there:
+
+1. ``<root>/autobot-backend/config/``: the container image's baked copy;
+2. ``<root>/config/``: what Ansible delivers. In the image this is a writable volume,
+   which the baked copy above therefore outranks;
+3. ``infrastructure_dir()``: code_source's copy, else the one the first install left.
+
+The ``{}`` stub that older installs hold in 1 or 2 is passed over. Any other file
+that is there is the answer, even a broken one: it is never replaced by an older copy.
 
 Only ``deny`` and ``ask`` load as written. An ``allow`` entry loads only when it says
 ``reviewed: true``; the shipped allow rules sit under ``allow_rules_pending_review``,
@@ -18,45 +26,65 @@ A ruleset that cannot be read, or has no ``default_rules.deny`` list, raises
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import infrastructure_dir, is_checkout_root, project_root
 
 logger = get_logger(__name__)
 
-_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_NAME = "permission_rules.yaml"
+_SHARED_CONFIG = Path("shared") / "config" / _NAME
+SOURCE_RULESET = Path("autobot-infrastructure") / _SHARED_CONFIG
+DEPLOYED_RULESET = Path("config") / _NAME
 
-SOURCE_RULESET = Path("autobot-infrastructure/shared/config/permission_rules.yaml")
-DEPLOYED_RULESET = Path("config/permission_rules.yaml")
+#: What reading or parsing a ruleset can raise: PyYAML's constructors raise
+#: ``ValueError`` for an impossible date, and deep nesting ``RecursionError``.
+_UNREADABLE = (OSError, ValueError, RecursionError, yaml.YAMLError)
 
 
 class RulesetUnavailable(Exception):
     """The base ruleset is missing, unreadable or not a ruleset."""
 
 
-def ruleset_candidates(backend_dir: Path = _BACKEND_DIR) -> Tuple[Path, ...]:
-    """Source checkout, Ansible install, container image: the first that exists wins."""
-    base = backend_dir.parent
-    return (base / SOURCE_RULESET, base / DEPLOYED_RULESET, backend_dir / DEPLOYED_RULESET)
+def base_ruleset_path(root: Path | None = None) -> Path:
+    """The base ruleset of the tree at *root* (the module docstring gives the order)."""
+    root = root or project_root()
+    if is_checkout_root(root):
+        return root / SOURCE_RULESET
+    candidates = (
+        root / "autobot-backend" / DEPLOYED_RULESET,
+        root / DEPLOYED_RULESET,
+        infrastructure_dir(base_dir=root) / _SHARED_CONFIG,
+    )
+    present = [path for path in candidates if path.is_file()]
+    for path in present:
+        if not _is_legacy_stub(path):
+            return path
+        logger.warning("Passing over the empty permission ruleset stub at %s", path)
+    logger.error("No permission ruleset at any of: %s", ", ".join(map(str, candidates)))
+    return present[0] if present else candidates[1]
 
 
-def base_ruleset_path(backend_dir: Path = _BACKEND_DIR) -> Path:
-    """The base ruleset of the tree *backend_dir* is in."""
-    candidates = ruleset_candidates(backend_dir)
-    found = next((path for path in candidates if path.is_file()), None)
-    if found is None:
-        logger.error("No permission ruleset at any of: %s", ", ".join(map(str, candidates)))
-        return candidates[0]
-    return found
+def _load(path: Path) -> Any:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _is_legacy_stub(path: Path) -> bool:
+    """Whether *path* is the ``{}`` file installs made before #17852 hold."""
+    try:
+        return _load(path) == {}
+    except _UNREADABLE:
+        return False  # it stays the answer, and read_rules reports why it cannot be used
 
 
 def read_rules(path: Path) -> Dict[str, List[Dict[str, Any]]]:
     """The active ``allow``, ``ask`` and ``deny`` entries of the ruleset at *path*."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        data = _load(path)
+    except _UNREADABLE as exc:
         raise RulesetUnavailable(f"cannot read {path}: {type(exc).__name__}") from exc
     defaults = data.get("default_rules") if isinstance(data, dict) else None
     if not isinstance(defaults, dict) or not isinstance(defaults.get("deny"), list):

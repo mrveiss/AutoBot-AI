@@ -1057,6 +1057,11 @@
       ansible.builtin.include_role:
         name: backend
         tasks_from: permission_rules
+        apply:
+          tags: [backend]
+      # This play restarts explicitly below, so suppress the role's handler.
+      vars:
+        backend_permission_rules_notify_restart: false
       when: "'backend' in group_names"
       tags: [backend]
 

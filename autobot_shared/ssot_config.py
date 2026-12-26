@@ -1142,7 +1142,7 @@ class PermissionConfig(RedactedSettings):
     rules_file: str = Field(
         default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Permission rules YAML file; empty means the base ruleset",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these

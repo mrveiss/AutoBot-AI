@@ -4,15 +4,19 @@
 # Author: mrveiss
 """One base ruleset in every install, deny and ask active, allow not (#17852)."""
 
-import shutil
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
 
 from autobot_shared.paths import project_root
-from autobot_shared.ssot_config import PermissionAction, PermissionConfig, PermissionMode
+from autobot_shared.ssot_config import PermissionAction, PermissionConfig, PermissionMode, config
+from autobot_shared.status_enums import CommandRisk
+from secure_command_executor import SecureCommandExecutor
 from security.permission_ruleset import SOURCE_RULESET, base_ruleset_path
+from security_layer import SecurityLayer
 from services.permission_matcher import MatchResult, PermissionMatcher
 
 DENY, ASK, PENDING_ALLOW = 31, 46, 50
@@ -36,22 +40,60 @@ def _yaml(relative: str):
 # -- what loads, and where from ------------------------------------------------
 
 
+_REAL = SOURCE_RULESET.as_posix()
+_IMAGE = "autobot-backend/config/permission_rules.yaml"
+_ANSIBLE_COPY = "config/permission_rules.yaml"
+_CODE_SOURCE = f"code_source/{_REAL}"
+_STUB = "# old install\n{}\n"
+_OTHER = "default_rules: {deny: [{pattern: other}]}"
+
+
+def _tree(tmp_path: Path, monkeypatch, files: dict) -> Path:
+    """A deployed tree (or a checkout, when ``.git`` is among the files) holding *files*."""
+    monkeypatch.setenv("AUTOBOT_CODE_SOURCE", str(tmp_path / "code_source"))
+    (tmp_path / "autobot_shared").mkdir()
+    for relative, body in files.items():
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+    return base_ruleset_path(tmp_path)
+
+
 @pytest.mark.parametrize(
-    "placed",
-    [str(SOURCE_RULESET), "config/permission_rules.yaml", "autobot-backend/config/permission_rules.yaml"],
-    ids=["checkout", "ansible", "image"],
+    "files, chosen",
+    [
+        pytest.param({".git": "", _REAL: "real", _ANSIBLE_COPY: _OTHER}, _REAL, id="checkout"),
+        pytest.param({_IMAGE: "real", _ANSIBLE_COPY: _OTHER, _REAL: _OTHER}, _IMAGE, id="image-over-volume"),
+        pytest.param({_ANSIBLE_COPY: "real", _CODE_SOURCE: _OTHER, _REAL: _OTHER}, _ANSIBLE_COPY, id="ansible"),
+        pytest.param({_IMAGE: _STUB, _ANSIBLE_COPY: "real"}, _ANSIBLE_COPY, id="synced-stub-passed-over"),
+        pytest.param({_ANSIBLE_COPY: _STUB, _CODE_SOURCE: "real", _REAL: _OTHER}, _CODE_SOURCE, id="old-host-stub"),
+        pytest.param({_CODE_SOURCE: "real", _REAL: _OTHER}, _CODE_SOURCE, id="install-sh-stale-copy"),
+        pytest.param({_REAL: "real"}, _REAL, id="no-code-source"),
+        pytest.param({_ANSIBLE_COPY: "{{{", _CODE_SOURCE: _OTHER}, _ANSIBLE_COPY, id="broken-is-not-replaced"),
+        pytest.param({_ANSIBLE_COPY: _STUB}, _ANSIBLE_COPY, id="only-a-stub"),
+    ],
 )
-def test_each_layout_loads_the_deny_and_ask_rules_and_no_allow(tmp_path: Path, placed: str) -> None:
-    target = tmp_path / placed
-    target.parent.mkdir(parents=True)
-    shutil.copy(project_root() / SOURCE_RULESET, target)
+def test_the_ruleset_that_wins_among_several(tmp_path: Path, monkeypatch, files: dict, chosen: str) -> None:
+    real = (project_root() / SOURCE_RULESET).read_text(encoding="utf-8")
+    files = {name: real if body == "real" else body for name, body in files.items()}
 
-    found = base_ruleset_path(tmp_path / "autobot-backend")
-    matcher = _matcher(found)
+    assert _tree(tmp_path, monkeypatch, files) == tmp_path / chosen
 
-    assert found == target
+
+@pytest.mark.parametrize("placed", [_IMAGE, _ANSIBLE_COPY, _CODE_SOURCE], ids=["image", "ansible", "install"])
+def test_each_layout_loads_the_deny_and_ask_rules_and_no_allow(tmp_path: Path, monkeypatch, placed: str) -> None:
+    real = (project_root() / SOURCE_RULESET).read_text(encoding="utf-8")
+
+    matcher = _matcher(_tree(tmp_path, monkeypatch, {placed: real}))
+
     assert (len(matcher.deny_rules), len(matcher.ask_rules), len(matcher.allow_rules)) == (DENY, ASK, 0)
     assert matcher.unavailable_reason is None
+
+
+def test_an_old_host_with_only_the_stub_asks_for_everything(tmp_path: Path, monkeypatch) -> None:
+    matcher = _matcher(_tree(tmp_path, monkeypatch, {_ANSIBLE_COPY: _STUB}))
+
+    assert matcher.match("Bash", "ls")[0] == MatchResult.ASK
 
 
 def test_the_default_matcher_reads_the_base_ruleset() -> None:
@@ -59,11 +101,65 @@ def test_the_default_matcher_reads_the_base_ruleset() -> None:
     assert base_ruleset_path() == project_root() / SOURCE_RULESET
 
 
+def _with_override(tmp_path: Path, body: str) -> PermissionMatcher:
+    """The default matcher with ``AUTOBOT_PERMISSION_RULES_FILE`` naming a file holding *body*."""
+    path = tmp_path / "extra.yaml"
+    path.write_text(body, encoding="utf-8")
+    with patch.object(config.permission, "rules_file", str(path)):
+        return PermissionMatcher(mode=PermissionMode.DEFAULT, is_admin=True)
+
+
+def test_a_configured_file_adds_rules_and_takes_no_base_rule_away(tmp_path: Path) -> None:
+    body = "default_rules: {deny: [], ask: [{pattern: 'extra-ask'}], allow: [{pattern: 'reboot', reviewed: true}]}"
+
+    matcher = _with_override(tmp_path, body)
+
+    assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK + 1)
+    assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
+    assert matcher.match("Bash", "extra-ask")[0] == MatchResult.ASK
+    assert matcher.remove_rule("Bash", "reboot") is False
+
+
+def test_a_configured_deny_is_added_and_can_be_removed(tmp_path: Path) -> None:
+    matcher = _with_override(tmp_path, "default_rules: {deny: [{pattern: extra-deny}]}")
+
+    assert matcher.match("Bash", "extra-deny")[0] == MatchResult.DENY
+    assert matcher.remove_rule("Bash", "extra-deny") is True
+
+
+def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path) -> None:
+    matcher = _with_override(tmp_path, "{}")
+
+    assert matcher.match("Bash", "ls")[0] == MatchResult.ASK
+    assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
+
+
 def test_the_allow_rules_are_kept_for_review() -> None:
     data = _yaml(str(SOURCE_RULESET))
 
     assert len(data["allow_rules_pending_review"]) == PENDING_ALLOW
     assert "allow" not in data["default_rules"]
+
+
+def test_the_update_copy_is_tagged_and_leaves_the_restart_to_the_play() -> None:
+    plays = _yaml(f"{_ANSIBLE}/playbooks/update-all-nodes.yml")
+    (task,) = [
+        task
+        for play in plays
+        for task in play.get("tasks", [])
+        if task.get("ansible.builtin.include_role", {}).get("tasks_from") == "permission_rules"
+    ]
+    notify = _yaml(_COPY_TASKS)[1]["notify"]
+
+    assert task["ansible.builtin.include_role"]["apply"] == {"tags": ["backend"]}
+    assert task["vars"] == {"backend_permission_rules_notify_restart": False}
+    assert "backend_permission_rules_notify_restart" in notify
+
+
+def test_the_service_user_cannot_write_the_delivered_ruleset() -> None:
+    copy = _yaml(_COPY_TASKS)[1]["ansible.builtin.copy"]
+
+    assert (copy["owner"], copy["group"], copy["mode"]) == ("root", "{{ backend_group }}", "0640")
 
 
 def test_the_image_and_ansible_copy_the_base_ruleset_to_a_place_that_is_read() -> None:
@@ -174,6 +270,8 @@ def test_an_allow_rule_does_not_carry_a_second_command(base: PermissionMatcher) 
         "{{{",
         "default_rules: {deny: [{tool: Bash}]}",
         "default_rules: {deny: [], ask: curl}",
+        "default_rules: {deny: [], at: 2026-13-45}",
+        "[" * 20000,
     ],
 )
 def test_an_unusable_ruleset_asks_for_everything_in_every_mode(tmp_path: Path, body) -> None:
@@ -196,3 +294,25 @@ def test_contrast_an_explicitly_empty_ruleset_means_no_rules(tmp_path: Path) -> 
 
     assert matcher.unavailable_reason is None
     assert matcher.match("Bash", "ls")[0] == MatchResult.DEFAULT
+
+
+# -- an ask is for a person ------------------------------------------------
+
+
+@pytest.mark.parametrize("asked, approved", [(True, None), (False, True)])
+def test_auto_approve_moderate_does_not_answer_an_ask_rule(asked: bool, approved) -> None:
+    layer = SimpleNamespace(security_config={"auto_approve_moderate": True}, audit_log=lambda **_: None)
+    data = {"risk": CommandRisk.MODERATE.value, "permission_ask": asked}
+
+    assert SecurityLayer._check_auto_approve_moderate(layer, "cmd", data) is approved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action, asked", [("ask", True), (None, False)])
+async def test_the_approval_request_says_when_an_ask_rule_matched(action, asked: bool) -> None:
+    callback = AsyncMock(return_value=True)
+    executor = SecureCommandExecutor(require_approval_callback=callback, use_docker_sandbox=False)
+
+    await executor._handle_approval_flow("true", CommandRisk.MODERATE, [], {}, False, action)
+
+    assert callback.await_args.args[0]["permission_ask"] is asked
