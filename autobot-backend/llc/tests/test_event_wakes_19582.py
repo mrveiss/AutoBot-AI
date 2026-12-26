@@ -30,7 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from llc.models.enums import ApprovalStatus, HeartbeatInvocationSource, LLCRunStatus, WorkItemType
 from llc.models.heartbeat_run import LLCHeartbeatRun
-from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler, _dispatch_adapter
+from llc.scheduler.adapter_dispatch import _dispatch_adapter
+from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
 from llc.scheduler.run_status import RunSuperseded, mark_running
 from llc.services.approval import ApprovalService
 from llc.services.work_item_service import WorkItemService
@@ -213,7 +214,7 @@ async def test_a_null_adapter_agent_is_woken_and_falls_back_in_process(factory, 
     (agent_cfg, _, context), *_ = dispatched
     assert agent_cfg["adapter_type"] is None
     assert agent_cfg["org_role"] == OrgRole.WORKER.value  # #16950: the dispatch can bound the run
-    with patch("llc.scheduler.heartbeat_scheduler._dispatch_autobot_agent") as in_process:
+    with patch("llc.scheduler.adapter_dispatch._dispatch_autobot_agent") as in_process:
         await _dispatch_adapter(agent_cfg, context)
     in_process.assert_awaited_once()
 
