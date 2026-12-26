@@ -31,6 +31,7 @@ from models.schemas import (
 )
 from services.ansible_utils import _extract_failure_summary
 from services.auth import get_current_user
+from services.certificate_deployment import deploy_certificate
 from services.certificate_renewal import CertificateNotRenewable
 from services.database import get_db
 from services.tls_credentials import get_tls_credential_service
@@ -581,6 +582,7 @@ async def _renew_single_certificate(db, service, cred, deploy: bool):
                 "node_id": cred.node_id,
                 "success": True,
                 "deployed": (deployment_result.get("success", False) if deployment_result else False),
+                "deployment_message": (deployment_result.get("message") if deployment_result else None),
             }
         else:
             return {
@@ -909,78 +911,15 @@ async def enable_tls_on_services(
         )
 
 
-def _write_cert_files(tmpdir: str, certs: dict) -> tuple:
-    """Write certificate PEM files into tmpdir and return (cert_path, key_path, chain_path).
-
-    Helper for _deploy_certificate_to_node. Ref: #1088.
-    """
-    import os
-
-    cert_path = os.path.join(tmpdir, "cert.pem")
-    key_path = os.path.join(tmpdir, "key.pem")
-    chain_path = os.path.join(tmpdir, "chain.pem") if certs.get("chain") else None
-
-    with open(cert_path, "w", encoding="utf-8") as f:
-        f.write(certs["certificate"])
-
-    # TLS private key written to ephemeral tmpdir for Ansible
-    # deployment; directory cleaned up after use.
-    with open(key_path, "w", encoding="utf-8") as f:
-        f.write(certs["private_key"])
-
-    if chain_path:
-        with open(chain_path, "w", encoding="utf-8") as f:
-            f.write(certs["chain"])
-
-    return cert_path, key_path, chain_path
-
-
-async def _execute_cert_deployment(node, cert_path: str, key_path: str, chain_path) -> dict:
-    """Execute the Ansible playbook to deploy cert files to a node.
-
-    Helper for _deploy_certificate_to_node. Ref: #1088.
-    """
-    from services.playbook_executor import get_playbook_executor
-
-    executor = get_playbook_executor()
-
-    extra_vars = {
-        "cert_file": cert_path,
-        "key_file": key_path,
-        "reload_service": "nginx",
-    }
-
-    if chain_path:
-        extra_vars["chain_file"] = chain_path
-
-    ansible_target = node.ansible_target  # #1814
-    result = await executor.execute_playbook(
-        playbook_name="deploy-certificate.yml",
-        limit=[ansible_target],
-        extra_vars=extra_vars,
-    )
-
-    if result.get("success"):
-        return {"success": True, "message": "Certificate deployed successfully"}
-
-    error_msg = result.get("error", "Unknown error")
-    return {"success": False, "message": f"Deployment failed: {error_msg}"}
-
-
 async def _deploy_certificate_to_node(node, credential, db) -> dict:
     """Deploy a TLS certificate to a node via Ansible playbook."""
-    import tempfile
+    from services.playbook_executor import get_playbook_executor
 
     try:
-        service = get_tls_credential_service()
-        certs = await service.get_certificates(db, credential.credential_id)
-
-        if not certs:
-            return {"success": False, "message": "Failed to get certificate data"}
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cert_path, key_path, chain_path = _write_cert_files(tmpdir, certs)
-            return await _execute_cert_deployment(node, cert_path, key_path, chain_path)
-
-    except Exception:
-        return {"success": False, "message": "Deployment error"}
+        certs = await get_tls_credential_service().get_certificates(db, credential.credential_id)
+    except Exception:  # the renewal itself is done and stays done
+        logger.exception("Reading the certificate %s for its deployment failed", credential.credential_id)
+        certs = None
+    if not certs:
+        return {"success": False, "message": "Failed to get certificate data"}
+    return await deploy_certificate(node.ansible_target, certs, get_playbook_executor().execute_playbook)  # #1814

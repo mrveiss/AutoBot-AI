@@ -12,11 +12,13 @@
 #   node_cert.sh install  on the node: check it, copy the old one aside, put it in place, reload nginx
 #   node_cert.sh record   on the SLM: keep a copy of the certificate a node uses, for the next step
 #   node_cert.sh waiting  on the SLM: "ready", or "waiting for <names>" without one that verifies
+#   node_cert.sh deploy   on the node: put a certificate and key from the SLM's TLS page in place (#23971)
 #   node_cert.sh trust    on the node: put the CA certificate where its services look for it
 #
 # Environment: NODE_CERT_DIR (node), NODE_CERT_SAN (the names it must carry), NODE_CERT_CA (the CA
 # certificate, PEM), NODE_CERT_CN (request, sign), NODE_CERT_CSR and NODE_CERT_CA_DIR (sign), NODE_CERT_NEW (install, record: PEM;
 # empty in record for a node without a certificate), NODE_CERT_ROWS (record, waiting: inventory names).
+# deploy reads cert.pem and key.pem in NODE_CERT_NEW_DIR, and NODE_CERT_ADDRESS, where other nodes reach this one.
 #
 # The answer, and "failed: <why>" on an error, are lines on stdout: Ansible runs a script on a terminal,
 # where stderr is mixed into stdout and lines end in CRLF.
@@ -36,10 +38,10 @@ node_files() {
     KEY="$(readlink -f "${NODE_CERT_DIR}/server-key.pem")"
 }
 
-# Only against the given CA. Without the two flags openssl also trusts the machine's own store, and a
+# Only against the given CA; a certificate file may bring its own intermediates. Without the two flags openssl also trusts the machine's own store, and a
 # company or public certificate would pass for one of ours.
 verifies_with() {  # $1 CA file  $2 certificate
-    openssl verify -no_check_time -no-CApath -no-CAstore -CAfile "$1" "$2" >/dev/null 2>&1
+    openssl verify -no_check_time -no-CApath -no-CAstore -CAfile "$1" -untrusted "$2" "$2" >/dev/null 2>&1
 }
 
 from_ca() {  # $1 certificate
@@ -154,6 +156,60 @@ install_new() {
     echo "replaced; the old certificate is kept as ${backup##*/}"
 }
 
+# Where nodes check each other, the others would refuse this one with a certificate from elsewhere.
+verified_by_others() {  # $1 new certificate
+    local ca="${NODE_CERT_DIR}/ca-cert.pem" advice=""
+    if [[ -n "$NODE_CERT_CA" ]] && ! trusts_another_ca; then advice=" An update gives this node one that is."; fi
+    if [[ -f "$ca" ]]; then
+        verifies_with "$ca" "$1" || die "it is not from the CA that the nodes check certificates against.${advice}"
+    elif [[ -n "$NODE_CERT_CA" && -f "$CERT" ]] && from_ca "$CERT"; then
+        from_ca "$1" || die "it is not from the fleet CA, and the one in use is.${advice}"
+    else
+        return 0
+    fi
+    [[ -z "$(NODE_CERT_SAN="$(san_entry "$NODE_CERT_ADDRESS")" missing_name "$1")" ]] ||
+        die "it is not valid for the address other nodes use for this one"
+}
+
+put_pair() {  # $1 certificate  $2 key
+    mv -f "$2" "$KEY"
+    mv -f "$1" "$CERT"
+}
+
+deploy() {
+    local cert="${NODE_CERT_NEW_DIR}/cert.pem" key="${NODE_CERT_NEW_DIR}/key.pem" old_cert="" old_key=""
+    mkdir -p "$NODE_CERT_DIR"
+    CERT="$(readlink -f "${NODE_CERT_DIR}/server-cert.pem")"
+    KEY="$(readlink -f "${NODE_CERT_DIR}/server-key.pem")"
+    [[ "$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null)" == "$(openssl pkey -in "$key" -pubout 2>/dev/null)" ]] ||
+        die "the certificate and the key do not belong together"
+    openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || die "it has expired"
+    verified_by_others "$cert"
+    if systemctl is-active --quiet nginx 2>/dev/null; then
+        nginx -t >&2 || die "nginx does not accept its configuration as it is now"
+    fi
+    new="$(mktemp -d "${NODE_CERT_DIR}/new.XXXXXX")"  # beside the files in use, so that a move replaces them at once
+    trap 'rm -rf "$new"' EXIT  # its own temporary folder
+    install -m 644 "$cert" "$new/cert"
+    install -m 600 "$key" "$new/key"
+    if [[ -f "$CERT" && -f "$KEY" ]]; then
+        chown --reference="$CERT" "$new/cert" && chmod --reference="$CERT" "$new/cert"
+        chown --reference="$KEY" "$new/key" && chmod --reference="$KEY" "$new/key"
+        keep_a_copy "$KEY"; old_key="$backup"
+        keep_a_copy "$CERT"; old_cert="$backup"
+    fi
+    put_pair "$new/cert" "$new/key"
+    if ! reload_nginx; then
+        [[ -n "$old_cert" ]] || die "nginx did not take the new certificate, and there was no old one"
+        cp -p "$old_cert" "$new/cert"
+        cp -p "$old_key" "$new/key"
+        put_pair "$new/cert" "$new/key"
+        reload_nginx || die "nginx did not take the new certificate, nor the old one that is back in place"
+        die "nginx did not take the new certificate; the old one is back in place"
+    fi
+    echo "deployed"
+}
+
 # Prints the entries of NODE_CERT_ROWS, one per line: a node's name, URL-encoded because it becomes a file
 # name, and for `waiting` "=" and the address other nodes reach it by.
 rows() {
@@ -219,5 +275,6 @@ case "${1:-}" in
     record) record ;;
     waiting) waiting ;;
     trust) trust ;;
-    *) die "usage: node_cert.sh state|request|sign|install|record|waiting|trust" ;;
+    deploy) deploy ;;
+    *) die "usage: node_cert.sh state|request|sign|install|record|waiting|trust|deploy" ;;
 esac

@@ -1,0 +1,160 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A certificate deployed from the TLS page reaches the node, or the answer says why not (#23971)."""
+
+import asyncio
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from services.certificate_deployment import deploy_certificate
+
+_ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
+_SCRIPT = _ANSIBLE / "_shared/files/node_cert.sh"
+#: The names TLSCredentialService.get_certificates returns.
+_STORED = {"ca_cert": "the ca", "server_cert": "the certificate", "server_key": "the key"}
+
+
+def _contents(files: dict[str, str]) -> dict[str, str]:
+    return {name: Path(path).read_text(encoding="utf-8") for name, path in files.items()}
+
+
+def _deploy(result: dict, certs: dict = _STORED) -> tuple[dict, dict]:
+    seen: dict = {}
+
+    async def execute(playbook_name, limit, extra_vars):
+        seen.update(playbook=playbook_name, limit=limit)
+        seen.update(_contents(extra_vars))
+        return result
+
+    return asyncio.run(deploy_certificate("node-1", certs, execute)), seen
+
+
+def test_the_stored_certificate_and_key_go_to_the_playbook() -> None:
+    answer, seen = _deploy({"success": True, "output": ""})
+    assert answer["success"] is True
+    assert seen == {
+        "playbook": "deploy-certificate.yml",
+        "limit": ["node-1"],
+        "cert_file": "the certificate",
+        "key_file": "the key",
+    }
+
+
+def test_the_answer_gives_the_reason_and_nothing_else_from_the_run() -> None:
+    output = 'secret text\nfatal: [node-1]: FAILED! => {"msg": "NOT DEPLOYED: it has expired"}'
+    answer, _ = _deploy({"success": False, "output": output})
+    assert answer == {"success": False, "message": "Not deployed: it has expired"}
+    answer, _ = _deploy({"success": False, "output": "secret text"})
+    assert answer["success"] is False and "secret" not in answer["message"]
+
+
+def test_an_error_is_logged_and_does_not_leave_the_function(caplog) -> None:
+    answer, _ = _deploy({"success": True}, certs={"certificate": "x"})
+    assert answer["success"] is False
+    assert "Deploying a certificate to node-1 failed" in caplog.text
+
+
+def _openssl(*args) -> None:
+    subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
+
+
+def _pair(folder: Path, cert: str = "cert.pem", key: str = "key.pem", signer: Path | None = None) -> Path:
+    """A certificate and key for 192.0.2.8 in *folder*: signed by itself, or by the CA in *signer*."""
+    folder.mkdir()
+    ca = ("-CA", signer / "cert.pem", "-CAkey", signer / "key.pem") if signer else ()
+    names = ("-addext", "subjectAltName=IP:192.0.2.8")
+    if not ca:
+        _openssl(
+            *"req -x509 -newkey rsa:2048 -nodes -subj /CN=n".split(),
+            *names,
+            "-keyout",
+            folder / key,
+            "-out",
+            folder / cert,
+        )
+        return folder
+    request, extensions = folder / "request.pem", folder / "names"
+    extensions.write_text("subjectAltName=IP:192.0.2.8", encoding="utf-8")
+    _openssl(*"req -new -newkey rsa:2048 -nodes -subj /CN=n".split(), "-keyout", folder / key, "-out", request)
+    _openssl("x509", "-req", "-in", request, "-set_serial", 1, *ca, "-extfile", extensions, "-out", folder / cert)
+    return folder
+
+
+def _on_node(tmp_path: Path, node: Path, new: Path, ca: str = "", nginx: str = "exit 0") -> str:
+    """Run the script with stand-ins for nginx and systemctl."""
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
+    for name, body in (("nginx", nginx), ("systemctl", "exit 0")):
+        (tools / name).write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+        (tools / name).chmod(0o755)
+    env = {
+        "PATH": f"{tools}:/usr/local/bin:/usr/bin:/bin",
+        "NODE_CERT_DIR": str(node),
+        "NODE_CERT_NEW_DIR": str(new),
+        "NODE_CERT_CA": ca,
+        "NODE_CERT_ADDRESS": "192.0.2.8",
+    }
+    done = subprocess.run(["bash", str(_SCRIPT), "deploy"], env=env, capture_output=True, encoding="utf-8")
+    return done.stdout.strip()
+
+
+def _in_use(node: Path) -> list[str]:
+    return [(node / name).read_text(encoding="utf-8") for name in ("server-cert.pem", "server-key.pem")]
+
+
+def _node(tmp_path: Path, signer: Path | None = None) -> Path:
+    return _pair(tmp_path / "node", "server-cert.pem", "server-key.pem", signer)
+
+
+def test_the_new_pair_is_in_use_and_the_old_one_is_kept(tmp_path) -> None:
+    node, new = _node(tmp_path), _pair(tmp_path / "new")
+    old = _in_use(node)
+    assert _on_node(tmp_path, node, new) == "deployed"
+    assert _in_use(node) == [(new / name).read_text(encoding="utf-8") for name in ("cert.pem", "key.pem")]
+    copies = [next(node.glob(f"{name}.[0-9]*")) for name in ("server-cert.pem", "server-key.pem")]
+    assert [copy.read_text(encoding="utf-8") for copy in copies] == old
+    assert copies[1].stat().st_mode & 0o077 == 0, "the copy of the key is as private as the key"
+
+
+def test_the_old_pair_comes_back_when_nginx_refuses_the_new_one(tmp_path) -> None:
+    node, new = _node(tmp_path), _pair(tmp_path / "new")
+    old = _in_use(node)
+    refuses_new = f"! cmp -s {node}/server-cert.pem {new}/cert.pem"
+    answer = _on_node(tmp_path, node, new, nginx=refuses_new)
+    assert answer == "failed: nginx did not take the new certificate; the old one is back in place"
+    assert _in_use(node) == old
+
+
+@pytest.mark.parametrize("ca_is_on_the_node", [True, False])
+def test_one_that_the_other_nodes_would_refuse_is_not_deployed(tmp_path, ca_is_on_the_node) -> None:
+    authority = _pair(tmp_path / "ca")
+    ca = (authority / "cert.pem").read_text(encoding="utf-8")
+    node = _node(tmp_path, authority)
+    if ca_is_on_the_node:
+        (node / "ca-cert.pem").write_text(ca, encoding="utf-8")
+    old = _in_use(node)
+    answer = _on_node(tmp_path, node, _pair(tmp_path / "new"), ca=ca)
+    assert answer.startswith("failed: it is not from the") and "An update gives this node one" in answer
+    assert _in_use(node) == old
+    assert _on_node(tmp_path, node, _pair(tmp_path / "signed", signer=authority), ca=ca) == "deployed"
+
+
+def test_a_key_that_does_not_fit_is_refused(tmp_path) -> None:
+    node, new, other = _node(tmp_path), _pair(tmp_path / "new"), _pair(tmp_path / "other")
+    (new / "key.pem").write_text((other / "key.pem").read_text(encoding="utf-8"), encoding="utf-8")
+    assert _on_node(tmp_path, node, new) == "failed: the certificate and the key do not belong together"
+
+
+def test_the_playbook_hides_the_key_and_reports_the_reason() -> None:
+    (play,) = yaml.safe_load((_ANSIBLE / "deploy-certificate.yml").read_text(encoding="utf-8"))
+    (block,) = [task for task in play["tasks"] if "block" in task]
+    (copy,) = [task for task in block["block"] if "ansible.builtin.copy" in task]
+    assert copy["no_log"] is True and copy["diff"] is False
+    assert "absent" in str(block["always"]), "the key does not stay in the temporary folder"
+    (fail,) = [task for task in play["tasks"] if "ansible.builtin.fail" in task]
+    assert fail["ansible.builtin.fail"]["msg"].startswith("NOT DEPLOYED: ")
