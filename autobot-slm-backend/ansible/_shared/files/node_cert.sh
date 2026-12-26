@@ -163,6 +163,8 @@ verified_by_others() {  # $1 new certificate
     if [[ -n "$NODE_CERT_CA" ]] && ! trusts_another_ca; then
         if [[ ! -f "$CERT" ]] || from_ca "$CERT" || is_own_self_signed "$CERT"; then
             advice=" An update gives this node one that is."
+        else
+            advice=" To use one from your own CA, put that CA's certificate at ${ca} on this node first."
         fi
         from_ca "$1" || die "it is not from the fleet CA, so other nodes would refuse this one.${advice}"
     elif [[ -f "$ca" ]]; then
@@ -172,11 +174,6 @@ verified_by_others() {  # $1 new certificate
     fi
     [[ -z "$(NODE_CERT_SAN="$address" missing_name "$1")" ]] ||
         die "it is not valid for the address other nodes use for this one"
-}
-
-put_pair() {  # $1 certificate  $2 key
-    mv -f "$2" "$KEY"
-    mv -f "$1" "$CERT"
 }
 
 # Gives a new file the owner and mode of the one in use and keeps a copy of that; sets $backup, or empties it.

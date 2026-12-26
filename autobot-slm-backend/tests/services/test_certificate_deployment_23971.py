@@ -162,6 +162,8 @@ def test_a_node_with_its_own_ca_gets_one_from_that_ca_only(tmp_path) -> None:
     fleet, company = _pair(tmp_path / "fleet"), _pair(tmp_path / "company")
     ca = (fleet / "cert.pem").read_text(encoding="utf-8")
     node = _node(tmp_path, company)
+    hint = f"put that CA's certificate at {node}/ca-cert.pem on this node first."
+    assert _on_node(tmp_path, node, _pair(tmp_path / "early", signer=company), ca=ca).endswith(hint)
     (node / "ca-cert.pem").write_text((company / "cert.pem").read_text(encoding="utf-8"), encoding="utf-8")
     refused = _on_node(tmp_path, node, _pair(tmp_path / "new", signer=fleet), ca=ca)
     assert refused == "failed: it is not from the CA that this node trusts"
