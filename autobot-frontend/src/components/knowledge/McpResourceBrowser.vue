@@ -184,7 +184,11 @@ async function viewResource(resource: McpResource) {
       { uri: resource.uri }
     )
 
-    if (response.success === false) throw new Error(`The ${bridge} bridge did not read the resource`)
+    if (response.success === false) {
+      logger.error('Resource read refused by bridge:', bridge)
+      resourceContent.value.error = t('knowledge.mcpResources.readFailed')
+      return
+    }
     resourceContent.value.text = response.content || t('knowledge.mcpResources.noContent')
   } catch (err) {
     logger.error('Failed to load resource content:', err)
