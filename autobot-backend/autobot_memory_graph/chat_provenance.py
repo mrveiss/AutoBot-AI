@@ -96,6 +96,8 @@ class ChatProvenanceMixin:
         async for _key, entity in self._documents(f"{entity_upsert.ENTITY_KEY_PREFIX}*"):
             metadata = entity.get("metadata") or {}
             if entity_upsert.is_claimed(entity):  # its removal was decided when it was claimed
+                if str(entity.get("type", "")).lower() in _NEVER_REMOVED_TYPES:
+                    continue  # no claim on these is ever finished (#17038)
                 if metadata["deleting"] == chat_id:
                     await self._finish_claim(entity)
                     removed += 1

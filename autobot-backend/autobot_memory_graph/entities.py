@@ -60,7 +60,8 @@ class EntityOperationsMixin:
         Returns:
             Enriched metadata dictionary
         """
-        entity_metadata = metadata or {}
+        entity_metadata = dict(metadata or {})
+        entity_metadata.pop("deleting", None)  # #23904: reserved, only the delete scripts set it
         entity_metadata.update(
             {
                 "created_at": datetime.now(tz=timezone.utc).isoformat(),

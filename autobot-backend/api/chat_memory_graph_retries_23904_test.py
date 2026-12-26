@@ -11,8 +11,9 @@ import pytest
 from fastapi import HTTPException
 
 import api.chat_activity_store as activity_store
+from api import chat_memory_cleanup
 from api import chat_memory_graph_cleanup_23904_test as base
-from api import chat_sessions
+from api import chat_sessions, data_storage
 from api.schemas_chat import ActivityCreate
 from autobot_memory_graph import entity_upsert
 from autobot_memory_graph.chat_provenance import KEPT_FACTS_TTL, kept_key
@@ -20,6 +21,7 @@ from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS
 from chat_history import conversation_tombstone
 
 ALICE, SID, OTHER = base.ALICE, base.SID, base.OTHER
+CHAT_KEPT = chat_memory_cleanup.CHAT_KEPT
 world, graph = base.world, base.graph  # the fixtures
 _chat, _extract, _made, _entities = base._chat, base._extract, base._made, base._entities
 
@@ -168,3 +170,40 @@ async def test_an_empty_object_of_writers_is_not_a_list(world, graph):
     entity = await _made(graph, "Odd", kind="CONVERSATION", metadata={"session_id": SID, "writer_chats": {}})
 
     assert await graph._release(entity, SID) == "kept"
+
+
+@pytest.mark.asyncio
+async def test_the_delete_claim_is_not_taken_from_a_caller(world, graph):
+    entity = await _made(graph, "By hand", metadata={"deleting": SID})
+
+    await graph.forget_chat(OTHER, [ALICE])
+
+    assert "deleting" not in entity["metadata"]
+    assert set(_entities(graph)) == {(ALICE, "By hand")}
+
+
+@pytest.mark.parametrize("kind", ["user", "secret", "secret_usage"])
+@pytest.mark.parametrize("claimed_by", [SID, OTHER])
+@pytest.mark.asyncio
+async def test_the_sweep_never_removes_a_never_removed_type(world, graph, kind, claimed_by):
+    entity = await _made(graph, "Record")
+    stored = graph.redis_client.docs[f"memory:entity:{entity['id']}"]
+    stored["type"], stored["metadata"]["deleting"] = kind, claimed_by
+
+    removed, _kept = await graph.forget_chat(SID, [ALICE])
+
+    assert removed == 0 and set(_entities(graph)) == {(ALICE, "Record")}
+
+
+@pytest.mark.asyncio
+async def test_a_chat_still_stored_is_not_also_reported_as_deleted(world, graph, monkeypatch):
+    await _chat(world, SID)
+    await _extract(OTHER, "Shared")
+    await _extract(SID, "Shared")
+    monkeypatch.setattr(world.manager, "_delete_session_files", AsyncMock(side_effect=OSError("read-only")))
+
+    result = await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert result["memory_cleanup"]["graph_facts_kept"] == 1
+    assert CHAT_KEPT in result["errors"]
+    assert not [error for error in result["errors"] if "was deleted" in error]
