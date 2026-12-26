@@ -20,7 +20,7 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.redis_client import get_async_redis_client
@@ -44,6 +44,21 @@ _DEFAULT_COLUMNS: List[Dict[str, Any]] = [
     {"name": "In Review", "position": 3, "status_filter": [WorkItemStatus.IN_REVIEW.value], "wip_limit": None},
     {"name": "Done", "position": 4, "status_filter": [WorkItemStatus.DONE.value], "wip_limit": None},
 ]
+
+
+def _board_scope(board: LLCBoard) -> List[Any]:
+    """Which work items a board shows: its project's or its sprint's.
+
+    A sprint board whose sprint was deleted shows none (#12695); without a scope it would show the whole company's.
+    """
+    if board.type == BoardType.SPRINT and board.sprint_id is None:
+        return [false()]
+    scope: List[Any] = []
+    if board.project_id is not None:
+        scope.append(LLCWorkItem.project_id == board.project_id)
+    if board.sprint_id is not None:
+        scope.append(LLCWorkItem.sprint_id == board.sprint_id)
+    return scope
 
 
 class BoardService(LLCServiceBase):
@@ -220,12 +235,7 @@ class BoardService(LLCServiceBase):
         for col in board.columns:
             all_statuses.extend(col.status_filter)
 
-        # Build scope filter (project or sprint).
-        scope_filter = []
-        if board.project_id is not None:
-            scope_filter.append(LLCWorkItem.project_id == board.project_id)
-        if board.sprint_id is not None:
-            scope_filter.append(LLCWorkItem.sprint_id == board.sprint_id)
+        scope_filter = _board_scope(board)
 
         items_result = await session.execute(
             select(LLCWorkItem).where(
@@ -277,11 +287,7 @@ class BoardService(LLCServiceBase):
         """Raise WipLimitExceeded when *column* is at its limit."""
         if column.wip_limit is None:
             return
-        scope_filter = []
-        if board.project_id is not None:
-            scope_filter.append(LLCWorkItem.project_id == board.project_id)
-        if board.sprint_id is not None:
-            scope_filter.append(LLCWorkItem.sprint_id == board.sprint_id)
+        scope_filter = _board_scope(board)
 
         count_result = await session.execute(
             select(func.count(LLCWorkItem.id)).where(

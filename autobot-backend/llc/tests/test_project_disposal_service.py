@@ -52,8 +52,8 @@ async def test_dispose_records_the_source_removal_instead_of_dropping_it_inline(
     del_src.assert_not_awaited()
     (entry,) = [c.args[0] for c in session.add.call_args_list]
     assert (entry.project_id, entry.company_id, entry.code_source_id) == (project.id, project.company_id, "src-1")
-    # Exactly three bulk-delete statements (work-items, sprints, project) + the 2 id SELECTs (#13920).
-    assert session.execute.await_count == 5
+    # Three bulk-delete statements (work-items, sprints, project), the 2 id SELECTs (#13920), the project lock (#12695).
+    assert session.execute.await_count == 6
 
 
 @pytest.mark.asyncio

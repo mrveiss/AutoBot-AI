@@ -1,0 +1,69 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What a delete in the company hierarchy must check, in the delete's own transaction (#12695).
+
+A portfolio, program or goal is deleted only when nothing is below it. The caller locks the row first
+(:func:`lock_row`) and counts after that. PostgreSQL's foreign-key check takes a share lock on the parent
+row, so a child that is being added either commits before the count and is seen, or waits for the delete
+and is then refused by the foreign key. It is never lost or left without a parent.
+
+A sprint may be deleted with items in it: :func:`release_sprints` takes them out of it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Sequence
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from llc.models.board import LLCBoard
+from llc.models.sprint import LLCSprint
+from llc.models.work_item import LLCWorkItem
+
+#: The stable refusal code a page matches on; the text beside it is English.
+NOT_EMPTY_CODE = "not_empty"
+
+
+async def lock_row(session: AsyncSession, model: Any, row_id: uuid.UUID) -> Any:
+    """The *model* row, locked until the transaction ends; None when it does not exist."""
+    return (await session.execute(select(model).where(model.id == row_id).with_for_update())).scalar_one_or_none()
+
+
+def refuse_not_empty(children: str, count: int) -> None:
+    """409 when *count* is not zero, saying what is still inside (``{"programs": 2}``) and how many."""
+    if count:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": NOT_EMPTY_CODE,
+                "message": f"Still contains {children}: {count}",
+                "contains": {children: count},
+            },
+        )
+
+
+async def require_empty(session: AsyncSession, children: str, parent_column: Any, parent_id: uuid.UUID) -> None:
+    """409 while a row still names *parent_id* in *parent_column*. Call it after :func:`lock_row`."""
+    counted = await session.execute(select(func.count()).where(parent_column == parent_id))
+    refuse_not_empty(children, int(counted.scalar_one()))
+
+
+async def release_sprints(session: AsyncSession, sprint_ids: Sequence[uuid.UUID]) -> None:
+    """Clear the sprint from the work items and boards that name it, before the sprints are deleted.
+
+    ``llc_boards.sprint_id`` has no foreign key, so without this a board keeps the id of a sprint that is gone.
+    The sprints are locked first: a board that is being created for one is committed, and released, before this goes on.
+    """
+    await session.execute(select(LLCSprint.id).where(LLCSprint.id.in_(sprint_ids)).with_for_update())
+    for model in (LLCWorkItem, LLCBoard):
+        await session.execute(
+            update(model)
+            .where(model.sprint_id.in_(sprint_ids))
+            .values(sprint_id=None)
+            .execution_options(synchronize_session=False)
+        )

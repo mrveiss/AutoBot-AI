@@ -29,9 +29,11 @@ from llc.deps import SESSION_DEP, service_dep
 from user_management.services import TenantContext
 
 from ..exceptions import WipLimitExceeded
+from ..models.sprint import LLCSprint
 from ..services.board import BoardService
 from ..services.work_item_service import InvalidTransition
 from ._common import event_actor, moving_as, refused_transition
+from .sprint_access import load_in_org
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/boards", tags=["llc-boards"])
@@ -185,6 +187,7 @@ async def create_sprint_board(
     if str(body.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Company not found")
     try:
+        await load_in_org(session, LLCSprint, uuid.UUID(body.sprint_id), ctx.org_id, "Sprint", lock="keep")
         board = await svc.get_or_create_sprint_board(session, body.company_id, body.sprint_id, name=body.name)
         await session.commit()
     except ValueError as exc:

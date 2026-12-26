@@ -282,10 +282,8 @@ async def test_delete_goal_not_found(svc: GoalService) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_goal_schedules_chromadb_cleanup(svc: GoalService) -> None:
-    """Deleting a goal with subtree must schedule ChromaDB cleanup for all IDs."""
+    """Deleting a goal must schedule the ChromaDB cleanup of its own id."""
     root = _make_goal()
-    child = _make_goal(parent_goal_id=root.id)
-    subtree = [root, child]
 
     session = AsyncMock()
     mock_result = MagicMock()
@@ -294,7 +292,7 @@ async def test_delete_goal_schedules_chromadb_cleanup(svc: GoalService) -> None:
 
     mock_schedule = MagicMock()
     with (
-        patch.object(svc, "get_subtree", new=AsyncMock(return_value=subtree)),
+        patch.object(svc, "get_subtree", new=AsyncMock(return_value=[root])),
         patch.object(svc, "_schedule_post_commit_chromadb_delete", mock_schedule),
     ):
         deleted = await svc.delete(session, root.id)
@@ -303,8 +301,30 @@ async def test_delete_goal_schedules_chromadb_cleanup(svc: GoalService) -> None:
     mock_schedule.assert_called_once()
     _, call_kwargs = mock_schedule.call_args[0], mock_schedule.call_args
     ids_arg = call_kwargs[0][2]  # positional: session, company_id, ids
-    assert str(root.id) in ids_arg
-    assert str(child.id) in ids_arg
+    assert ids_arg == [str(root.id)]
+
+
+@pytest.mark.asyncio
+async def test_delete_goal_with_goals_below_it_is_refused(svc: GoalService) -> None:
+    """#12695: deleting it would delete every goal below it too, so nothing is deleted."""
+    root = _make_goal()
+    child = _make_goal(parent_goal_id=root.id)
+    grandchild = _make_goal(parent_goal_id=child.id)
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=MagicMock())
+
+    mock_schedule = MagicMock()
+    with (
+        patch.object(svc, "get_subtree", new=AsyncMock(return_value=[root, child, grandchild])),
+        patch.object(svc, "_schedule_post_commit_chromadb_delete", mock_schedule),
+        pytest.raises(HTTPException) as refused,
+    ):
+        await svc.delete(session, root.id)
+
+    assert refused.value.status_code == 409
+    assert refused.value.detail["contains"] == {"goals": 2}
+    assert session.execute.await_count == 1  # the row lock; no DELETE was sent
+    mock_schedule.assert_not_called()
 
 
 # ------------------------------------------------------ Ancestry traversal
