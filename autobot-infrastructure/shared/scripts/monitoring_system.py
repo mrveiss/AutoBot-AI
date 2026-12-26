@@ -21,14 +21,13 @@ from pathlib import Path
 from typing import Any, Dict
 
 import psutil
-
-# Runs from any directory with no PYTHONPATH: put the repository root on the path for
-# `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.sqlite_connection import connect_sqlite  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
+from autobot_shared.tls import get_internal_tls_context  # noqa: E402
 
 try:
     import aiofiles
@@ -49,6 +48,11 @@ from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
+
+
+def _tls_for(url: str):
+    """The ``ssl`` argument for ``url``: an https service's certificate may come from the deployment's own CA."""
+    return get_internal_tls_context(url, config.misc.tls_ca_path) if url.startswith("https:") else True
 
 
 class SystemMonitor:
@@ -291,17 +295,9 @@ class SystemMonitor:
 
         # Monitor AutoBot services
         services_to_monitor = [
-            {
-                "name": "backend",
-                "url": f"{ServiceURLs.BACKEND_API}/api/system/health",
-                "port": 8001,
-            },
-            {
-                "name": "frontend",
-                "url": ServiceURLs.FRONTEND_VM,
-                "port": 5173,
-            },  # FIXED: Frontend on VM1 (10.0.0.2)
-            {"name": "redis", "url": None, "port": 6379},
+            {"name": "backend", "url": f"{ServiceURLs.BACKEND_API}/api/system/health"},
+            {"name": "frontend", "url": ServiceURLs.FRONTEND_VM},
+            {"name": "redis", "url": None},
         ]
 
         for service in services_to_monitor:
@@ -319,7 +315,7 @@ class SystemMonitor:
         start_time = time.time()
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
-                async with session.get(url) as response:
+                async with session.get(url, ssl=_tls_for(url)) as response:
                     response_time = (time.time() - start_time) * 1000
                     service_metrics["response_time_ms"] = response_time
 
@@ -332,6 +328,13 @@ class SystemMonitor:
 
         except asyncio.TimeoutError:
             service_metrics["status"] = "timeout"
+            service_metrics["error_count"] = 1
+        except aiohttp.ClientSSLError as e:  # a kind of connector error, but the service does answer
+            service_metrics["status"] = "error"
+            service_metrics["error_count"] = 1
+            logger.warning("The TLS connection to %s failed: %s", service_name, e)
+        except aiohttp.ClientConnectorError:
+            service_metrics["status"] = "down"
             service_metrics["error_count"] = 1
         except Exception as e:
             service_metrics["status"] = "error"
@@ -377,11 +380,7 @@ class SystemMonitor:
         }
 
         try:
-            # Check if service is running on expected port
-            if not self._check_port(service["port"]):
-                service_metrics["status"] = "down"
-                return service_metrics
-
+            # Ask the service itself: it may run on another machine, so no local listener says nothing about it.
             # Issue #665: Use extracted helper methods for specific service types
             if service["url"]:
                 await self._check_http_service_health(service["url"], service_name, service_metrics)
@@ -401,16 +400,6 @@ class SystemMonitor:
         self._store_application_metrics(service_name, service_metrics)
 
         return service_metrics
-
-    def _check_port(self, port: int) -> bool:
-        """Check if a port is open/listening"""
-        try:
-            for conn in psutil.net_connections(kind="inet"):
-                if conn.laddr.port == port and conn.status == "LISTEN":
-                    return True
-            return False
-        except Exception:
-            return False
 
     def _get_process_metrics(self, service_name: str) -> Dict[str, float]:
         """Get process-specific metrics"""
@@ -563,7 +552,7 @@ class SystemMonitor:
             if check["url"]:
                 # HTTP health check
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                    async with session.get(check["url"]) as response:
+                    async with session.get(check["url"], ssl=_tls_for(check["url"])) as response:
                         result["response_time_ms"] = (time.time() - start_time) * 1000
 
                         if response.status == 200:

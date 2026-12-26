@@ -62,7 +62,7 @@ class CommandExplanationService:
             logger.error("Failed to get Ollama endpoint: %s", e)
             from autobot_shared.ssot_config import config as _ssot
 
-            return ollama_generate_url(f"http://{_ssot.vm.ollama}:{_ssot.port.ollama}")
+            return ollama_generate_url(_ssot.ollama_url)
 
     def _get_model(self) -> str:
         """Get LLM model from config."""

@@ -188,3 +188,14 @@ async def outbox_counts(session: AsyncSession, root_id: str) -> dict[str, int]:
     )
     other = await session.scalar(sa.select(sa.func.count()).select_from(Entry).where(Entry.root_id != root_id))
     return {"stuck": int(stuck or 0), "other_root": int(other or 0)}
+
+
+async def held_back_count(session: AsyncSession, root: Path, root_id: str) -> int:
+    """This node's removals that wait because *root* is not its mounted volume; 0 when it is (#20226).
+
+    Such an entry is never attempted, so it never becomes stuck: without this count nothing reports it.
+    """
+    if await asyncio.to_thread(volume_present, root, root_id):
+        return 0
+    waiting = sa.select(sa.func.count()).select_from(Entry).where(Entry.root_id == root_id, Entry.stuck_at.is_(None))
+    return int(await session.scalar(waiting) or 0)

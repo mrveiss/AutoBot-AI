@@ -95,7 +95,7 @@ async def test_a_stuck_attachment_entry_is_kept_and_counted_with_no_approval(roo
     session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([1]), FakeResult([0])])
     with patch.object(files_outbox, "_unlink", side_effect=OSError("busy")):
         result = await AttachmentService().drain_removals(session)
-    assert result == {"removed": 0, "stuck": 1, "other_root": 0}
+    assert result == {"removed": 0, "held_back": 0, "stuck": 1, "other_root": 0}
     assert entry.stuck_at is not None and not session.deleted and not session.added
 
 
