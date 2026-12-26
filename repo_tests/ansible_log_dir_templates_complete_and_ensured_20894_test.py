@@ -51,6 +51,7 @@ _SUPPLIED = frozenset(
         "slm_trusted_proxies",
         "novnc_path",  # inventory/group_vars/all.yml, the one home (#22146)
         "novnc_port",  # the same file (#23827)
+        "redis_port",  # the same file (#23838)
         "backend_advertised_host",  # inventory/group_vars/all.yml (#18810)
     }
 )

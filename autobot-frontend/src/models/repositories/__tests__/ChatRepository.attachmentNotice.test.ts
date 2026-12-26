@@ -68,3 +68,33 @@ describe('ChatRepository.getChatMessages stored attachment notices (#21006)', ()
     expect(message.content).toBe('hello')
   })
 })
+
+describe('ChatRepository.getChatMessages stored identifier (#23911)', () => {
+  it('sets message_id from the stored id only, never from the fallback id', async () => {
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ data: { messages: [stored, { ...stored, id: undefined }] } }),
+    })
+    const [kept, unnamed] = await new ChatRepository().getChatMessages('chat-1')
+    expect(kept.message_id).toBe('n1')
+    expect(unnamed.id).toBeTruthy()
+    expect(unnamed.message_id).toBeUndefined()
+  })
+})
+
+describe('ChatRepository.saveChatMessages and the page summary (#23911)', () => {
+  it('sends every message but the summary', async () => {
+    fetchWithAuth.mockReset()
+    fetchWithAuth.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ success: true }),
+    })
+    const real = { id: 'u1', sender: 'user' as const, content: 'hello', timestamp: '2026-12-26T10:00:00Z' }
+    const summary = { ...real, id: 'summary_1', sender: 'system' as const, metadata: { is_summary: true } }
+    await new ChatRepository().saveChatMessages({ chatId: 'chat-1', messages: [summary, real, { ...real, id: 'u2' }] })
+    const [, init] = fetchWithAuth.mock.calls[0] as [string, { body: string }]
+    expect(JSON.parse(init.body).data.messages.map((m: { id: string }) => m.id)).toEqual(['u1', 'u2'])
+  })
+})

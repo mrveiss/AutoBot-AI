@@ -245,3 +245,31 @@ def test_a_pinned_conversation_s_planner_call_does_not_follow_the_switch(monkeyp
     asyncio.run(planner_client.PlannerLLMClient("turn-model", "s").generate("p", 0.1))
 
     assert fake.calls == [("alpha", "turn-model")]  # as with no switch
+
+
+def test_the_planner_reports_a_switched_provider_it_cannot_get(monkeypatch):
+    held = SimpleNamespace(get_provider_for_request=AsyncMock(return_value=None))
+    refusal = AsyncMock(return_value=None)
+
+    async def switched(_registry, request, **_kwargs):
+        request.provider = None
+        return held, None
+
+    monkeypatch.setattr(planner_client, "get_provider_registry", MagicMock())
+    monkeypatch.setattr(planner_client, "route_request", switched)
+    monkeypatch.setattr(planner_client, "switch_refusal", refusal)
+
+    with pytest.raises(RuntimeError, match="no provider available for planning"):
+        asyncio.run(planner_client.PlannerLLMClient("turn-model", "s").generate("p", 0.1))
+
+    assert refusal.await_args.args == (held, None)
+
+
+def test_a_switched_registry_names_only_the_route_s_provider_as_refused():
+    real = SimpleNamespace(operator_candidates=AsyncMock(return_value=[]))
+    route = llm_default_route.DefaultRoute("beta", "b-model", "beta", frozenset(["beta"]))
+
+    asyncio.run(route.view(real).operator_candidates())
+    assert asyncio.run(route.view(real).operator_candidates("alpha")) == []
+
+    real.operator_candidates.assert_awaited_once_with("beta", None, None)

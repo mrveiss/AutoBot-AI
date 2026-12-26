@@ -108,6 +108,15 @@ class _RouteRegistry:
         provider = await self._registry.get_provider_for_request(provider_name=wanted, **kwargs)
         return provider if provider is not None and provider.provider_name == wanted else None
 
+    async def operator_candidates(
+        self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
+    ) -> list:
+        """The candidates for the same arguments, held to the route as selection is."""
+        wanted = provider_name or self._route.provider_name
+        if wanted not in self._route.allowed:
+            return []
+        return await self._registry.operator_candidates(wanted, conversation_id, model_name)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._registry, name)
 

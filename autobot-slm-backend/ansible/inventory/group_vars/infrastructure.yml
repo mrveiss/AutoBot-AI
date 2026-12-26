@@ -70,7 +70,7 @@ infrastructure_ports: &infrastructure_ports
   backend: 8001
   frontend: 5173
   npu_worker: 8081
-  redis: 6379
+  redis: "{{ redis_port }}"
   ai_stack: "{{ ai_stack_port }}"
   browser: 9001  # #19324: the browser service, not Grafana
   vnc: 6080

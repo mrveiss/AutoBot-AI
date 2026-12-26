@@ -1,10 +1,12 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import { computed, inject, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
 import SegmentWords from '@/components/transcriber/SegmentWords.vue'
+import SpeakerLabel from '@/components/transcriber/SpeakerLabel.vue'
 import {
   MAX_SEGMENT_TEXT,
   SEGMENT_EDITING,
@@ -28,6 +30,7 @@ const emit = defineEmits<{
   (e: 'reassign', segmentId: number, speakerId: number): void
   (e: 'split', segmentId: number, position: number, text: string): void
   (e: 'join', firstId: number, secondId: number): void
+  (e: 'renamed'): void
 }>()
 
 const { t } = useI18n()
@@ -44,6 +47,7 @@ const hasDraft = computed(
   () => draftIds.value.has(props.segment.id) || (props.partner !== undefined && draftIds.value.has(props.partner)),
 )
 const speakerName = computed(() => store.speakerName(props.segment.speaker_id))
+const speaker = computed(() => props.speakers.find((s) => s.id === props.segment.speaker_id))
 // Words are highlighted only while they still spell the segment: a correction drops back to plain text.
 const timedWords = computed(() => timedPieces(props.segment.text, props.segment.words))
 
@@ -129,22 +133,25 @@ function fmt(s: number) {
 
 <template>
   <div
-    class="segment-row"
+    class="segment-row flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-autobot-border px-2 py-3"
     :class="{
       'segment-active bg-autobot-bg-tertiary shadow-[inset_3px_0_0_var(--color-primary)]': active,
       'segment-edited': segment.is_edited,
     }"
   >
-    <span class="segment-speaker">{{ speakerName }}</span>
-    <button type="button" class="segment-time btn-link" @click="emit('seek', segment.start_time)">
-      {{ fmt(segment.start_time) }}
-    </button>
-    <div class="segment-text-cell">
+    <span class="segment-speaker">
+      <SpeakerLabel :speaker="speaker" :name="speakerName" :locked="locked" @renamed="emit('renamed')" />
+    </span>
+    <BaseButton variant="link" size="sm" class="segment-time" @click="emit('seek', segment.start_time)">
+      <span class="font-mono">{{ fmt(segment.start_time) }}</span>
+    </BaseButton>
+    <!-- On its own line below speaker and time on a narrow screen (#23668). -->
+    <div class="segment-text-cell min-w-0 basis-full break-words sm:basis-0 sm:flex-1">
       <span v-if="segment.is_overlap" class="segment-overlap">{{ t('transcriber.overlap') }}</span>
       <textarea
         v-if="isSplitting"
         ref="splitBox"
-        class="segment-split-input"
+        class="segment-split-input w-full"
         rows="2"
         readonly
         :value="segment.text"
@@ -158,7 +165,7 @@ function fmt(s: number) {
         :aria-label="t('transcriber.correct.text')"
         :maxlength="MAX_SEGMENT_TEXT"
         :readonly="locked"
-        class="segment-edit-input"
+        class="segment-edit-input w-full"
         rows="2"
         @blur="onEditorBlur"
         @keydown.enter.exact.prevent="saveByKey"
@@ -186,9 +193,9 @@ function fmt(s: number) {
       </p>
       <template v-if="isSplitting">
         <p v-if="invalidSplit" class="segment-split-error" role="alert">{{ t('transcriber.correct.invalidPosition') }}</p>
-        <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplit">
+        <BaseButton variant="outline" size="sm" class="segment-split-cancel" @click="cancelSplit">
           {{ t('transcriber.correct.cancel') }}
-        </button>
+        </BaseButton>
       </template>
       <SegmentActions
         v-if="!locked"
