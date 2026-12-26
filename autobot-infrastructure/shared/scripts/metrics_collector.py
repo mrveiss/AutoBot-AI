@@ -304,7 +304,7 @@ class MetricsCollector:
             )
 
             # Response time
-            if hasattr(health, "response_time") and health.response_time > 0:
+            if health.response_time:  # None when the service did not answer (#23691)
                 metrics.append(
                     Metric(
                         name="service_response_time",

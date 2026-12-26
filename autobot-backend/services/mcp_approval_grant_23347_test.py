@@ -28,7 +28,7 @@ from services.mcp_approval_grant import (
 from services.mcp_dispatch import MCPDispatcher
 
 router_module = importlib.import_module("api.redis_mcp.router")
-ADMIN = {"user_id": "a1", "role": "admin"}
+ADMIN = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
 ARGS = {"key": "autobot:agent:x"}
 SESSION = "sess-1"
 

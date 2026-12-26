@@ -270,11 +270,19 @@ async def test_crawl_endpoint_ingest_true_sets_indexed() -> None:
 
     req = CrawlRequest(seeds=["https://example.com"], ingest=True)
 
-    with patch("api.knowledge_crawl.WebCrawlerConnector") as MockConnector:
-        instance = MockConnector.return_value
-        instance.crawl = AsyncMock(return_value=[_make_fetch_result()])
+    async def crawl(**kwargs):
+        kwargs["sync_result"].added += 1
+        return [_make_fetch_result()]
 
-        response = await crawl_url_endpoint(req)
+    admin = {"user_id": "a1", "role": "admin", "auth_method": "jwt"}
+    with (
+        patch("api.knowledge_crawl.WebCrawlerConnector") as MockConnector,
+        patch("api.knowledge_crawl.check_knowledge_write_permission", AsyncMock()),
+    ):
+        instance = MockConnector.return_value
+        instance.crawl = AsyncMock(side_effect=crawl)
+
+        response = await crawl_url_endpoint(req, current_user=admin)
 
     assert response.indexed is True
     call_kwargs = instance.crawl.await_args[1]

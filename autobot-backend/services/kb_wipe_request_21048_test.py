@@ -52,7 +52,7 @@ def world(monkeypatch):
     monkeypatch.setattr(request_mod, "plan_kb_wipe", plan)
     monkeypatch.setattr(request_mod, "propose_kb_wipe", propose)
     monkeypatch.setattr(knowledge, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
-    monkeypatch.setattr(knowledge_mcp, "get_knowledge_base", lambda: kb)
+    monkeypatch.setattr(knowledge_mcp, "get_knowledge_base_async", AsyncMock(return_value=kb))
     monkeypatch.setattr(knowledge_mcp, "get_vectors_redis_client", lambda: vectors)
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=MagicMock(name="session"))
@@ -122,6 +122,23 @@ async def test_mcp_flush_without_confirm_still_only_proposes_never_flushes(world
     _nothing_deleted(world)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["id", "user_id"])
+async def test_a_chat_run_cannot_file_a_proposal_under_an_admins_name(world, claim):
+    """#18122: a run JWT carries the admin's id and role; a direct sign-in of the same admin still proposes."""
+    model = {claim: ADMIN_ID, "role": "admin", "auth_method": "run_jwt"}
+
+    flushed = await _flush(model)
+    with pytest.raises(HTTPException) as route:
+        await admin_kb_wipe.propose_knowledge_wipe(current_user=model, session=MagicMock())
+
+    assert flushed["success"] is False and "signed-in person" in flushed["error"]
+    assert route.value.status_code == 403
+    assert world.proposals == []
+    assert (await _flush({claim: ADMIN_ID, "role": "admin", "auth_method": "jwt"}))["success"] is True
+    assert world.proposals == [ADMIN_ID]
+
+
 # -- the other vector operations are unchanged -----------------------------------------------------------------
 
 
@@ -129,7 +146,7 @@ async def test_mcp_flush_without_confirm_still_only_proposes_never_flushes(world
 async def test_the_other_vector_operations_still_dispatch_and_flush_is_not_among_them(world):
     reindex = {"operation": "reindex"}
     answer = await knowledge_mcp.mcp_redis_vector_operations(request=reindex, current_user=REFUSED["ordinary_user"])
-    assert answer["success"] is True and answer["operation"] == "reindex"
+    assert answer["success"] is False and answer["operation"] == "reindex"  # #13569: it says it cannot
     assert "flush" not in knowledge_mcp._VECTOR_OPERATIONS
     assert world.proposals == []
 

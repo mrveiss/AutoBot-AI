@@ -8,7 +8,7 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { clearStoredAuth } from '@/utils/authToken'
-import { storedMessageText } from '@/utils/attachmentNotice'
+import { isNoticeType, storedMessageText } from '@/utils/attachmentNotice'
 import { withoutContextSummary } from '@/utils/contextSummary'
 import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
@@ -384,7 +384,7 @@ export class ChatRepository {
     if (type.includes('utility')) return 'utility'
     if (type.includes('source')) return 'sources'
     if (type.includes('json')) return 'json'
-    if (type === 'command_approval_request' || type === 'human_question') return type // #21022: keep the stall card
+    if (type === 'command_approval_request' || type === 'human_question' || isNoticeType(type)) return type // #21022, #17820
     if (type === 'terminal_output' || type === 'terminal_command') return type
 
     // Default to 'message' for unrecognized types

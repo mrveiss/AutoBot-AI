@@ -149,8 +149,10 @@ apply_rules() {
     ufw allow 9090/tcp comment 'Prometheus'
 
     # Monitoring - Grafana
-    log_info "  → Allowing Grafana (port 3001)"
-    ufw allow 3001/tcp comment 'Grafana'
+    # Only the SLM, whose web server passes Grafana on: Grafana itself shows its dashboards without a login (#23899)
+    log_info "  → Allowing Grafana (port ${AUTOBOT_GRAFANA_PORT}) from the SLM"
+    ufw allow from "${AUTOBOT_SLM_HOST}" to any port "${AUTOBOT_GRAFANA_PORT}" proto tcp comment 'Grafana' ||
+        log_warning "No Grafana rule: AUTOBOT_SLM_HOST must be an IP address"
 
     # Monitoring - Node Exporter
     log_info "  → Allowing Node Exporter (port 9100)"
