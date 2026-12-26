@@ -11,6 +11,7 @@ from knowledge.ownership import KnowledgeOwnership
 from knowledge.search_filters import (
     augment_search_request_with_permissions,
     build_chromadb_permission_filter,
+    can_read_fact_as_person,
     filter_search_results_by_permission,
 )
 
@@ -104,6 +105,25 @@ async def test_can_read_fact_gives_a_dict_user_and_an_orm_user_the_same_verdict(
         kwargs = mgr.check_access.await_args.kwargs
         verdicts.append((kwargs["user_id"], kwargs["is_admin"]))
     assert verdicts[0] == verdicts[1] == ("u1", role == "admin")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "user"])
+@pytest.mark.parametrize(
+    ("meta", "allowed"),
+    [
+        (_fact("private"), False),
+        (_fact("organization", organization_id="org-2"), False),
+        (_fact("private", owner=USER), True),
+        (_fact("organization", organization_id=ORG), True),
+    ],
+    ids=["someone-elses", "another-org", "own", "own-org"],
+)
+async def test_can_read_fact_as_person_ignores_the_admin_role(role, meta, allowed):
+    """What an admin cannot read as a person stays closed to them here (#16654)."""
+    mgr = KnowledgeOwnership(redis_client=object())
+    user = {"user_id": USER, "org_id": ORG, "role": role}
+    assert await can_read_fact_as_person(mgr, "f", meta, user) is allowed
 
 
 def test_can_write_fact_is_the_owner_or_an_admin_for_dict_and_orm_users():

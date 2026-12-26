@@ -211,3 +211,36 @@ def test_a_staged_copy_is_never_replaced_with_a_copy_of_another_store(scratch_co
         transfer.refresh_staged_store(other, new)
     assert transfer.is_staged(new)
     assert transfer.apply_staged_store(new) is True
+
+
+def test_a_new_store_emptied_before_the_choice_was_kept_still_shows_the_old_data(scratch_config, caplog) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=2)
+    _database(new, projects=0)
+    with caplog.at_level("WARNING"):
+        assert upload_security.transcriber_db_path() == old.resolve() / upload_security.TRANSCRIBER_DB_NAME
+    assert "NOT moved automatically" in caplog.text
+    assert upload_security.emptied_beside_old() is None, "an unused new store is offered the copy instead"
+    (new / "uploads").mkdir()
+    (new / "uploads" / "left.wav").write_bytes(b"audio")
+    assert upload_security.emptied_beside_old() == (old.resolve(), new.resolve())
+
+
+def test_a_configured_database_path_still_pins_the_upload_dir(scratch_config: Path, monkeypatch) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=1)
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(scratch_config / "db" / "own.db"))
+    upload_security.transcriber_db_path()
+    _database(new, projects=1)  # what would choose the new store for a process that starts now
+
+    assert upload_security.get_upload_base_dir() == old.resolve() / "uploads"
+
+
+def test_the_database_and_the_uploads_of_one_process_stay_in_one_store(scratch_config) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=1)
+    opened = upload_security.transcriber_db_path().parent
+    _database(new, projects=1)  # what would choose the new store for a process that starts now
+
+    assert opened == old.resolve() == upload_security.active_store_dir()
+    assert upload_security.get_upload_base_dir() == opened / "uploads"

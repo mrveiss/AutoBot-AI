@@ -22,6 +22,7 @@ from api.multimodal_payloads import (
     serialize_search_results,
     stats_payload,
 )
+from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_ai_stack import (
     MultimodalBatchSizeData,
     MultimodalEmbeddingData,
@@ -43,7 +44,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
-from media.audio.upload_limits import read_capped_audio
+from media.audio.upload_limits import read_audio_upload, read_capped_audio
 from media.image_upload import require_image_upload
 from multimodal_processor import (
     ModalityType,
@@ -171,16 +172,6 @@ async def process_image(
     return _processed_response(result, time.time() - start_time)
 
 
-async def _read_audio_upload(file: UploadFile) -> bytes:
-    """The upload's bytes, or a 400 when it is not audio or is empty."""
-    if not file.content_type or not file.content_type.startswith("audio/"):
-        raise HTTPException(status_code=400, detail="File must be an audio file")
-    audio_data = await read_capped_audio(file)
-    if len(audio_data) == 0:
-        raise HTTPException(status_code=400, detail="Empty audio file")
-    return audio_data
-
-
 def _build_audio_modal_input(audio_data: bytes, file: UploadFile, intent: str, user_id: str | None) -> MultiModalInput:
     return MultiModalInput(
         input_id=f"audio_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}",
@@ -192,7 +183,7 @@ def _build_audio_modal_input(audio_data: bytes, file: UploadFile, intent: str, u
     )
 
 
-@router.post("/process/audio", response_model=MultiModalResponse)
+@router.post("/process/audio", response_model=MultiModalResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="process_audio",
@@ -202,14 +193,13 @@ async def process_audio(
     file: UploadFile = File(...),
     intent: str = Form(default="voice_command"),
     current_user: dict = Depends(get_current_user),
+    request: Request = None,
 ):
-    """
-    Process uploaded audio with GPU-accelerated speech models.
-
-    Issue #744: Requires authenticated user.
-    """
+    """Process uploaded audio with GPU-accelerated speech models (#744: requires an authenticated user)."""
     start_time = time.time()
-    audio_data = await _read_audio_upload(file)
+    audio_data = await read_audio_upload(file)
+    if queued := await queued_if_long(request, current_user, audio_data, file.filename):
+        return queued
     modal_input = _build_audio_modal_input(audio_data, file, intent, _principal_id(current_user))
     result = await processor.process(modal_input)
     return _processed_response(result, time.time() - start_time)
