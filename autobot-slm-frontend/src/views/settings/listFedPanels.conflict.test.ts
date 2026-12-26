@@ -33,7 +33,7 @@ type Vm = Record<string, (...args: string[]) => Promise<void>>
 const PANELS: [string, Component, string, (vm: Vm) => Promise<void>][] = [
   ['General', GeneralSettings, 'system_name', (vm) => vm.saveAllSettings()],
   ['Notifications', NotificationsSettings, 'node_health_alerts', (vm) => vm.saveSettings()],
-  ['Monitoring', MonitoringSettings, 'scrape_interval', (vm) => vm.saveSetting('scrape_interval', '20')],
+  ['Monitoring', MonitoringSettings, 'grafana_url', (vm) => vm.saveSetting('grafana_url', 'https://g.example.test')],
   ['Backend', BackendSettings, 'log_level', (vm) => vm.saveSetting('log_level', 'DEBUG')],
 ]
 
@@ -43,20 +43,24 @@ function json(body: unknown, status = 200): Response {
 
 describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
   let stored: string
-  let writes: { url: string; ifMatch: string | undefined }[]
+  /** Whether the list holds the setting; it is stored either way, as if created right after the list was read. */
+  let listed: boolean
+  let writes: { url: string; method: string; ifMatch: string | undefined }[]
 
   beforeEach(() => {
     setActivePinia(createPinia())
     stored = 'v1'
+    listed = true
     writes = []
     vi.stubGlobal('fetch', vi.fn(async (input: unknown, init: RequestInit = {}) => {
       const url = String(input)
-      if ((init.method ?? 'GET') === 'GET') {
-        if (url.endsWith('/api/settings')) return json([{ key, value: 'x', version: stored }])
+      const method = init.method ?? 'GET'
+      if (method === 'GET') {
+        if (url.endsWith('/api/settings')) return json(listed ? [{ key, value: 'x', version: stored }] : [])
         return json({ timezone: 'UTC', ntp_servers: [] })
       }
       const ifMatch = (init.headers as Record<string, string>)['If-Match']
-      writes.push({ url, ifMatch })
+      writes.push({ url, method, ifMatch })
       const stale = url.endsWith(`/${key}`) && ifMatch !== `"${stored}"`
       return stale ? json({ detail: { code: 'settings_version_conflict' } }, 409) : json({ key, value: 'x' })
     }))
@@ -93,5 +97,14 @@ describe.each(PANELS)('%s settings', (_name, panel, key, save) => {
     await flushPromises()
     expect(writes.some((w) => w.ifMatch === '"v2"')).toBe(true)
     expect(wrapper.find(RELOAD).exists()).toBe(false)
+  })
+
+  it('offers to reload when someone else created the missing setting meanwhile', async () => {
+    listed = false
+    const wrapper = await loaded()
+    await save(wrapper.vm as unknown as Vm)
+    await flushPromises()
+    expect(writes.find((w) => w.url.endsWith(`/${key}`))?.method).toBe('POST')
+    expect(wrapper.find(RELOAD).exists()).toBe(true)
   })
 })

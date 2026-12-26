@@ -48,17 +48,21 @@ const success = ref<string | null>(null)
 const conflict = ref(false)
 const syncResult = ref<TimeSyncResult | null>(null)
 
-const settings = ref({
+const DEFAULTS = {
   system_name: 'AutoBot Production',
   default_timezone: 'UTC',
   auto_refresh: true,
   refresh_interval: '30',
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 const timeConfig = ref<TimeConfig>({
   timezone: 'UTC',
   ntp_servers: ['0.pool.ntp.org', '1.pool.ntp.org', '2.pool.ntp.org', '3.pool.ntp.org'],
 })
+
+/** The time configuration as loaded; it is written only when this panel changed it (#22424). */
+let loadedTimeConfig = ''
 
 const ntpServersText = computed({
   get: () => timeConfig.value.ntp_servers.join('\n'),
@@ -178,11 +182,13 @@ async function fetchSettings(): Promise<void> {
     // have written back over the real stored settings.
     const [data, tc] = await Promise.all([listSettings(), getTimeConfig()])
 
+    settings.value = { ...DEFAULTS }
     fillFromSettings(settings.value, data)
 
     if (tc) {
       timeConfig.value = tc
       settings.value.default_timezone = tc.timezone
+      loadedTimeConfig = JSON.stringify(tc)
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.generalSettings.failedToLoadSettings')
@@ -213,7 +219,10 @@ async function saveAllSettings(): Promise<void> {
 
     // Save time config (timezone + NTP)
     timeConfig.value.timezone = settings.value.default_timezone
-    await putTimeConfig(timeConfig.value)
+    if (JSON.stringify(timeConfig.value) !== loadedTimeConfig) {
+      await putTimeConfig(timeConfig.value)
+      loadedTimeConfig = JSON.stringify(timeConfig.value)
+    }
 
     success.value = t('settings.generalSettings.settingsSaved')
     setTimeout(() => {

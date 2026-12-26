@@ -25,6 +25,7 @@ from test_settings_optimistic_concurrency import (  # noqa: E402,F401  (fixture)
 )
 
 _OWNED = ["llm_providers", "llm_ollama_port", "npu_model_affinity", "time_ntp_servers", "tts_watermark_enabled"]
+_UPDATE_STATE = ["slm_update_all_resume", "slm_pending_role_provision_nodes"]
 
 
 def _row(key: str, value: str = "v1") -> _Row:
@@ -61,7 +62,7 @@ async def test_the_stored_llm_rows_are_not_read_one_by_one(settings_mod):  # noq
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", _OWNED)
+@pytest.mark.parametrize("key", _OWNED + _UPDATE_STATE)
 async def test_a_row_with_its_own_route_is_not_written_here(settings_mod, key):  # noqa: F811
     row = _row(key)
     db = _db(row)
@@ -73,8 +74,18 @@ async def test_a_row_with_its_own_route_is_not_written_here(settings_mod, key): 
     ):
         with pytest.raises(HTTPException) as refused:
             await write
-        assert refused.value.status_code == 403 and "/api/" in refused.value.detail
+        assert refused.value.status_code == 403
+        assert ("/api/" in refused.value.detail) is (key in _OWNED)
     assert row.value == "v1"
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_creating_a_row_that_exists_is_a_conflict(settings_mod):  # noqa: F811
+    db = _db(_row("k"))
+    with pytest.raises(HTTPException) as refused:
+        await settings_mod.create_setting("k", _Body(value="x"), db, {}, Response())
+    assert refused.value.status_code == 409
     db.commit.assert_not_awaited()
 
 

@@ -23,7 +23,7 @@ const success = ref<string | null>(null)
 /** The last save was refused: someone changed a setting since this panel loaded (#22424). */
 const conflict = ref(false)
 
-const notifications = ref({
+const DEFAULTS = {
   node_health_alerts: true,
   deployment_notifications: true,
   backup_completion_alerts: true,
@@ -32,7 +32,8 @@ const notifications = ref({
   performance_warnings: true,
   email_notifications: false,
   email_address: '',
-})
+}
+const notifications = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
@@ -44,6 +45,7 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
+    notifications.value = { ...DEFAULTS }
     fillFromSettings(notifications.value, data)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.notificationsSettings.failedToLoadSettings')

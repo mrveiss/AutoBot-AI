@@ -27,14 +27,15 @@ const success = ref<string | null>(null)
 /** The last save was refused: someone changed a setting since this panel loaded (#22424). */
 const conflict = ref(false)
 
-const settings = ref({
+const DEFAULTS = {
   monitoring_location: 'local',
   prometheus_url: getPrometheusUrl(),
   grafana_url: getGrafanaUrl(),
   scrape_interval: '15',
   retention_days: '30',
   alerting_enabled: true,
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
@@ -46,6 +47,7 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
+    settings.value = { ...DEFAULTS }
     fillFromSettings(settings.value, data)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.monitoringSettings.failedToLoadSettings')
@@ -153,6 +155,7 @@ onMounted(fetchSettings)
             </div>
             <select
               v-model="settings.monitoring_location"
+              :disabled="saving"
               @change="saveSetting('monitoring_location', settings.monitoring_location)"
               class="w-64 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >

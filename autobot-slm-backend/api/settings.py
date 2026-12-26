@@ -51,6 +51,8 @@ _ROWS_WITH_OWN_ROUTE = {
 #: Of those, the rows that are not read here either: ``llm_providers`` holds the references to the stored API
 #: keys, and for a key saved by an earlier version its encrypted value.
 _UNLISTED_PREFIX = "llm_"
+#: Notes a running update leaves for the process that restarts after it; only the update writes them (#23931).
+_UPDATE_STATE_ROWS = frozenset({"slm_update_all_resume", "slm_pending_role_provision_nodes"})
 
 DEFAULT_NTP_SERVERS = [
     "0.pool.ntp.org",
@@ -119,7 +121,9 @@ def _setting_version(setting: Setting) -> str:
 
 
 def _refuse_row_with_own_route(key: str) -> None:
-    """403 naming the right route for a row that this generic one must not handle (#23931)."""
+    """403 for a row that this generic route must not handle, naming the right route if there is one (#23931)."""
+    if key in _UPDATE_STATE_ROWS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"Setting {key!r} is written by the updater only")
     for prefix, route in _ROWS_WITH_OWN_ROUTE.items():
         if key.startswith(prefix):
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"Setting {key!r} is managed through {route}")
@@ -315,7 +319,7 @@ async def create_setting(
     result = await db.execute(select(Setting).where(Setting.key == key))
     if result.scalar_one_or_none():
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_409_CONFLICT,  # someone created it since the caller found it missing (#22424)
             detail="Setting already exists",
         )
 

@@ -342,6 +342,17 @@ describe('slmSettingsApi', () => {
     expect(headerOf(fetchMock.mock.calls[2], 'If-Match')).toBeUndefined()
   })
 
+  it('a setting a read found missing is only created: when it exists by then, the write is refused', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ detail: 'missing' }, 404))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Setting already exists' }, 409))
+
+    await getSetting('cc.absent')
+
+    await expect(upsertSetting('cc.absent', { value: 'x' })).rejects.toBeInstanceOf(StaleSettingError)
+    expect(fetchMock.mock.calls.map((c) => (c[1] as RequestInit).method)).toEqual(['GET', 'POST'])
+  })
+
   it('fillFromSettings() keeps the type each form field has and ignores keys the form lacks', () => {
     const form = { on: true, port: 1, name: 'a', untouched: 'b' }
     const row = (key: string, value: string | null) =>

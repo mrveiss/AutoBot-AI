@@ -33,7 +33,7 @@ const testingConnection = ref(false)
 const connectionStatus = ref<'unknown' | 'connected' | 'failed'>('unknown')
 const responseTime = ref<number | null>(null)
 
-const settings = ref({
+const DEFAULTS = {
   api_endpoint: '',
   server_host: '0.0.0.0',
   server_port: 8001,
@@ -41,7 +41,8 @@ const settings = ref({
   auto_reconcile: false,
   backup_retention: '30',
   log_level: 'INFO',
-})
+}
+const settings = ref({ ...DEFAULTS })
 
 async function fetchSettings(): Promise<void> {
   loading.value = true
@@ -53,6 +54,7 @@ async function fetchSettings(): Promise<void> {
     // error (and clears the session) instead of being swallowed and leaving
     // the panel showing its hard-coded defaults.
     const data = await listSettings()
+    settings.value = { ...DEFAULTS }
     fillFromSettings(settings.value, data)
 
     // Set API endpoint from the SLM API base if not in settings
@@ -208,6 +210,7 @@ onMounted(() => {
             <BaseSwitch
                 v-model="settings.auto_reconcile"
                 :label="$t('settings.backendSettings.autoReconciliation')"
+                :disabled="saving"
                 @change="(on) => saveSetting('auto_reconcile', on)"
               />
           </div>
@@ -220,6 +223,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.backup_retention"
+              :disabled="saving"
               @change="saveSetting('backup_retention', settings.backup_retention)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
@@ -239,6 +243,7 @@ onMounted(() => {
             </div>
             <select
               v-model="settings.log_level"
+              :disabled="saving"
               @change="saveSetting('log_level', settings.log_level)"
               class="w-40 px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
             >
