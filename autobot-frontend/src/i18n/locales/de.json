@@ -2161,6 +2161,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Kein Inhalt vorhanden",
+      "readFailed": "Der Inhalt der Ressource konnte nicht geladen werden."
+    },
     "title": "Wissensdatenbank",
     "upload": {
       "tagsPlaceholder": "Tags durch Kommas getrennt eingeben...",

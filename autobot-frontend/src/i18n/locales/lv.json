@@ -1366,6 +1366,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Satura nav",
+      "readFailed": "Neizdevās ielādēt resursa saturu."
+    },
     "title": "Zināšanu bāze",
     "upload": {
       "tagsPlaceholder": "Ievadiet birkas, atdalot ar komatiem...",

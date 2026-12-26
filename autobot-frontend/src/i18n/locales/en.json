@@ -3065,6 +3065,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "No content available",
+      "readFailed": "The resource content could not be loaded."
+    },
     "title": "Knowledge Base",
     "emptyState": {
       "title": "Your knowledge base is empty",

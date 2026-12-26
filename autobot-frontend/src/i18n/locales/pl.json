@@ -1362,6 +1362,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Brak treści",
+      "readFailed": "Nie udało się wczytać zawartości zasobu."
+    },
     "title": "Baza wiedzy",
     "upload": {
       "tagsPlaceholder": "Wprowadź tagi oddzielone przecinkami...",

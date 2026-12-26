@@ -2182,6 +2182,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "No hay contenido disponible",
+      "readFailed": "No se pudo cargar el contenido del recurso."
+    },
     "title": "Base de conocimientos",
     "upload": {
       "tagsPlaceholder": "Ingrese etiquetas separadas por comas...",

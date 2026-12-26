@@ -320,6 +320,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "محتوایی موجود نیست",
+      "readFailed": "محتوای منبع بارگیری نشد."
+    },
     "graph": {
       "switchTo3d": "تغییر به نمای سه‌بعدی",
       "switchTo2d": "تغییر به نمای دوبعدی",

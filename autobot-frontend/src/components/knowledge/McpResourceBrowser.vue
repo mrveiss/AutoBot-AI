@@ -47,7 +47,7 @@
           @click="viewResource(resource)"
         >
           <div class="resource-icon">
-            <Icon :name="getMimeTypeIcon(resource.mimeType)" />
+            <Icon :name="getMimeTypeIcon(resource.mime_type)" />
           </div>
           <div class="resource-info">
             <div class="resource-name">{{ resource.name }}</div>
@@ -57,7 +57,7 @@
             </div>
           </div>
           <div class="resource-meta">
-            <span class="mime-badge">{{ resource.mimeType || 'unknown' }}</span>
+            <span class="mime-badge">{{ resource.mime_type || t('common.unknown') }}</span>
           </div>
         </div>
       </div>
@@ -90,7 +90,7 @@
       <div v-else class="resource-content">
         <div class="content-meta">
           <span><strong>URI:</strong> {{ viewingResource.uri }}</span>
-          <span><strong>Type:</strong> {{ viewingResource.mimeType }}</span>
+          <span><strong>{{ t('common.type') }}:</strong> {{ viewingResource.mime_type }}</span>
         </div>
         <pre class="content-text">{{ resourceContent.text }}</pre>
       </div>
@@ -112,23 +112,15 @@ import { BaseModal, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
 import { createLogger } from '@/utils/debugUtils'
+import type { components } from '@/types/generated/api'
 const { t } = useI18n()
 
 const logger = createLogger('McpResourceBrowser')
 const api = useApiClient()
 
-interface McpResource {
-  uri: string
-  name: string
-  description?: string
-  mimeType?: string
-}
-
-interface ResourceContent {
-  uri: string
-  mimeType?: string
-  text?: string
-}
+type McpResource = components['schemas']['MCPResource']
+/** The three bridges reply alike; only the filesystem route declares it. A refusal may be `success: false`. */
+type ResourceReadReply = Partial<components['schemas']['FilesystemResourceReadResponse']>
 
 const bridges = ['filesystem', 'git', 'knowledge'] as const
 type Bridge = typeof bridges[number]
@@ -187,19 +179,16 @@ async function viewResource(resource: McpResource) {
 
   try {
     const bridge = getBridgeFromUri(resource.uri)
-    const response = await api.post<{ contents: ResourceContent[] }>(
+    const response = await api.post<ResourceReadReply>(
       `/api/${bridge}/mcp/resources/read`,
       { uri: resource.uri }
     )
 
-    if (response.contents && response.contents.length > 0) {
-      resourceContent.value.text = response.contents[0].text || 'No content available'
-    } else {
-      resourceContent.value.text = 'No content available'
-    }
+    if (response.success === false) throw new Error(`The ${bridge} bridge did not read the resource`)
+    resourceContent.value.text = response.content || t('knowledge.mcpResources.noContent')
   } catch (err) {
     logger.error('Failed to load resource content:', err)
-    resourceContent.value.error = 'Failed to load resource content'
+    resourceContent.value.error = t('knowledge.mcpResources.readFailed')
   } finally {
     resourceContent.value.loading = false
   }

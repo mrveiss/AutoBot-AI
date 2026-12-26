@@ -767,6 +767,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "لا يوجد محتوى",
+      "readFailed": "تعذّر تحميل محتوى المورد."
+    },
     "title": "قاعدة المعرفة",
     "upload": {
       "accessHint": "Access hint",

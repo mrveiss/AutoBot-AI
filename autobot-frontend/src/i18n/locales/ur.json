@@ -320,6 +320,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "کوئی مواد دستیاب نہیں",
+      "readFailed": "وسیلے کا مواد لوڈ نہیں ہو سکا۔"
+    },
     "graph": {
       "switchTo3d": "3D منظر پر جائیں",
       "switchTo2d": "2D منظر پر جائیں",

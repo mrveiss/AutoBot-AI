@@ -320,6 +320,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "אין תוכן זמין",
+      "readFailed": "לא ניתן היה לטעון את תוכן המשאב."
+    },
     "graph": {
       "switchTo3d": "עבור לתצוגה תלת-ממדית",
       "switchTo2d": "עבור לתצוגה דו-ממדית",

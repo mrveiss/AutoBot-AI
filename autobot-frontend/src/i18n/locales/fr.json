@@ -32,7 +32,6 @@
     "new": "Nouveau",
     "name": "Nom",
     "size": "Taille",
-    "type": "Taper",
     "errorBoundary": {
       "title": "Quelque chose s'est mal passé",
       "technicalDetails": "Détails techniques",
@@ -1665,6 +1664,10 @@
     }
   },
   "knowledge": {
+    "mcpResources": {
+      "noContent": "Aucun contenu disponible",
+      "readFailed": "Impossible de charger le contenu de la ressource."
+    },
     "title": "Base de connaissances",
     "upload": {
       "tagsPlaceholder": "Saisir les tags séparés par des virgules...",
