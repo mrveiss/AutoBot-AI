@@ -73,6 +73,7 @@ from api.schemas_knowledge import (
 from api.user_management.dependencies import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_principal_id
 from chat_history.summarization_prompt import SummarizationFailed
 from constants.threshold_constants import CategoryDefaults
 from knowledge.search_filters import scoped_reader
@@ -106,7 +107,7 @@ router.include_router(_delete_router)
     operation="create_chat_context",
     error_code_prefix="CHAT_KNOWLEDGE",
 )
-async def create_chat_context(request_data: CreateContextRequest, request: Request):
+async def create_chat_context(request_data: CreateContextRequest, request: Request, user=Depends(get_current_user)):
     """Create or update knowledge context for a chat (Issue #688: added user_id)."""
     try:
         manager = await get_chat_knowledge_manager_instance(request)
@@ -114,7 +115,7 @@ async def create_chat_context(request_data: CreateContextRequest, request: Reque
             chat_id=request_data.chat_id,
             topic=request_data.topic,
             keywords=request_data.keywords,
-            user_id=request_data.user_id,
+            user_id=resolve_principal_id(user),  # #18122: whoever is signed in, never the body
         )
 
         return {

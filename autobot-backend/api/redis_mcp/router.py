@@ -40,6 +40,7 @@ from api.redis_mcp.ops_intelligence import (
     handle_redis_stream_health,
 )
 from api.redis_mcp.rbac import (
+    GRANT_REQUIRED_TOOLS,
     INDEX_ARG,
     ToolAccess,
     check_tool_permission,
@@ -175,14 +176,7 @@ async def call_redis_mcp_tool(
         raise HTTPException(status_code=403, detail=error_msg)
 
     access = get_tool_access(tool_name, is_admin)
-
-    # Namespace validation for write tools — validate ALL keys (#2511)
-    keys = _extract_keys(args)
-    if keys and access in (ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE):
-        for key in keys:
-            valid, ns_error = validate_key_namespace(key, is_admin, access)
-            if not valid:
-                raise HTTPException(status_code=403, detail=ns_error)
+    scoped = _validate_write_keys(tool_name, args, current_user, is_admin, access)
 
     # Database parameter validation (#2511)
     db = args.get("database")
@@ -193,7 +187,7 @@ async def call_redis_mcp_tool(
         )
 
     # Raw reads: confine non-admins, audit admin reads of user-content databases (#21605)
-    await _enforce_read_scope(tool_name, args, current_user, is_admin, access)
+    await _enforce_read_scope(tool_name, scoped, current_user, is_admin, access)
 
     # Route to handler
     handler = _TOOL_HANDLERS.get(tool_name)
@@ -460,6 +454,30 @@ def _is_admin(user: dict) -> bool:
     """
     verified = user.get("auth_method") in VERIFIED_AUTH_METHODS or user.get("auth_disabled") is True
     return verified and is_admin_role(user.get("role"))
+
+
+def _awaits_a_person(tool_name: str, user: dict) -> bool:
+    """Whether an admin's run may name any key in this call, because only a person's grant lets it run (#23347)."""
+    return (
+        tool_name in GRANT_REQUIRED_TOOLS and user.get("auth_method") == "run_jwt" and is_admin_role(user.get("role"))
+    )
+
+
+def _validate_write_keys(tool_name: str, args: dict, user: dict, is_admin: bool, access: ToolAccess) -> dict:
+    """403 a write outside the caller's namespace; return the arguments the read check still has to judge.
+
+    For a call that :func:`_awaits_a_person` the named keys are left to the person who approves it: the grant
+    check after this one refuses the call without their grant. The database is judged either way.
+    """
+    keys = _extract_keys(args)  # first: a malformed key is a 400 for every caller
+    if _awaits_a_person(tool_name, user):
+        return {name: value for name, value in args.items() if name not in ("key", "keys")}
+    if access in (ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE):
+        for key in keys:  # ALL keys (#2511)
+            valid, ns_error = validate_key_namespace(key, is_admin, access)
+            if not valid:
+                raise HTTPException(status_code=403, detail=ns_error)
+    return args
 
 
 async def _enforce_read_scope(

@@ -13,6 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from api.chat_knowledge import create_chat_context
+from api.chat_knowledge_manager import ChatKnowledgeManager
+from api.schemas_knowledge import CreateContextRequest
 from knowledge.write_scope import caller_write_scope
 from tests.helpers._storing_kb import StoringFakeKB
 
@@ -119,3 +122,17 @@ async def test_a_near_duplicate_answers_only_its_reader(kb) -> None:
 
     assert bob["status"] == "success"
     assert (again["status"], again["fact_id"]) == ("duplicate", alice["fact_id"])
+
+
+@pytest.mark.asyncio
+async def test_a_context_belongs_to_the_signed_in_user_whatever_the_body_says():
+    """#18122: facts compiled from this context take its owner, so a body must not be able to name one."""
+    manager = object.__new__(ChatKnowledgeManager)
+    manager.chat_contexts = {}
+    body = CreateContextRequest.model_validate({"chat_id": "c1", "user_id": "bob"})
+
+    with patch("api.chat_knowledge.get_chat_knowledge_manager_instance", AsyncMock(return_value=manager)):
+        await create_chat_context(body, None, {"user_id": "alice", "role": "user", "auth_method": "jwt"})
+
+    compiled = manager._build_chat_kb_metadata({}, "c1", manager.chat_contexts["c1"])
+    assert compiled["owner_id"] == "alice"
