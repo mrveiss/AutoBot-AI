@@ -20,6 +20,7 @@ Now both import `src/assets/global-styles.ts`. This keeps it that way:
 
 from __future__ import annotations
 
+import posixpath
 import re
 from pathlib import Path
 
@@ -73,19 +74,19 @@ def test_main_ts_imports_no_stylesheet_directly() -> None:
     ), f"#18687: {direct} are imported by main.ts alone; add them to {_MODULE.name} so Storybook loads them too"
 
 
-def _stylesheets(source: str) -> list[str]:
-    """The stylesheets an entry file's *source* imports, as file names or package names, in order."""
+def _stylesheets(entry: Path, source: str) -> list[str]:
+    """The stylesheets *source* imports, in order: a file as its path in the repository, seen from *entry*."""
     sheets = [
         s for s in _IMPORT.findall(source) if s.endswith(".css") or s in ("@autobot/ui/tokens", "@autobot/ui/adapter")
     ]
-    return [s if s.startswith("@") else s.rsplit("/", 1)[-1] for s in sheets]
+    return [posixpath.normpath(f"{entry.parent.as_posix()}/{s}") if s.startswith(".") else s for s in sheets]
 
 
 def test_the_slm_storybook_loads_what_the_slm_app_loads() -> None:
     """The SLM's own Storybook showed kit stories without any --aui-* value (#14778)."""
-    app = _stylesheets(_read(_SLM_MAIN))
+    app = _stylesheets(_SLM_MAIN, _read(_SLM_MAIN))
     assert "@autobot/ui/adapter" in app, f"{_SLM_MAIN} no longer loads the kit's tokens here; read its new place"
-    assert _stylesheets(_read(_SLM_PREVIEW)) == app
+    assert _stylesheets(_SLM_PREVIEW, _read(_SLM_PREVIEW)) == app
     assert "dataset.app = 'slm'" in _read(_SLM_PREVIEW)
 
 
@@ -96,18 +97,20 @@ def test_the_slm_storybook_loads_what_the_slm_app_loads() -> None:
         ("import '@autobot/ui/tokens'\nimport '@autobot/ui/adapter'\n", False),
         ("import '../src/a/main.css'\nimport '@autobot/ui/adapter'\n", False),
         ("import '@autobot/ui/tokens'\nimport '@autobot/ui/adapter'\nimport '../src/a/main.css'\n", False),
+        ("import '../src/main.css'\nimport '@autobot/ui/tokens'\nimport '@autobot/ui/adapter'\n", False),
     ],
-    ids=["the same", "main.css missing", "tokens missing", "another order"],
+    ids=["the same", "main.css missing", "tokens missing", "another order", "another folder"],
 )
 def test_a_preview_that_loads_other_stylesheets_is_told_apart(preview: str, same: bool) -> None:
     """The control: an omitted or moved stylesheet must not compare equal to the app's list."""
     app = "import './a/main.css'\nimport '@autobot/ui/tokens'\nimport '@autobot/ui/adapter'\n"
-    assert (_stylesheets(preview) == _stylesheets(app)) is same
+    assert (_stylesheets(_SLM_PREVIEW, preview) == _stylesheets(_SLM_MAIN, app)) is same
 
 
-def test_every_relative_import_in_the_storybook_preview_resolves() -> None:
-    missing = [s for s in _imports(_PREVIEW) if s.startswith(".") and not _resolves(_PREVIEW, s)]
-    assert not missing, f"#18687: .storybook/preview.ts imports files that do not exist: {missing}"
+@pytest.mark.parametrize("preview", [_PREVIEW, _SLM_PREVIEW], ids=["main app", "SLM"])
+def test_every_relative_import_in_the_storybook_preview_resolves(preview: Path) -> None:
+    missing = [s for s in _imports(preview) if s.startswith(".") and not _resolves(preview, s)]
+    assert not missing, f"#18687: {preview} imports files that do not exist: {missing}"
 
 
 @pytest.mark.parametrize(
