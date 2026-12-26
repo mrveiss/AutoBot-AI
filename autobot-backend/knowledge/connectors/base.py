@@ -28,6 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
+from knowledge.connectors.claim import claim_for_writer
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -38,7 +39,6 @@ from knowledge.connectors.models import (
     SyncResult,
 )
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
-from knowledge.ingestion_visibility import stamp_if_document
 
 T = TypeVar("T")
 
@@ -591,13 +591,13 @@ class AbstractConnector(ABC):
                 "verification_status": self.config.verification_mode,
             }
         )
-        stamp_if_document(ingest_metadata)  # #16693: unclaimed connector content is a document
+        fact_id = claim_for_writer(ingest_metadata, content.source_id)  # #16693 / #18122: owner and id
 
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
             return
 
-        if (stored := await kb.store_fact(text, ingest_metadata, fact_id=content.source_id)).get("status") == "error":
+        if (stored := await kb.store_fact(text, ingest_metadata, fact_id=fact_id)).get("status") == "error":
             raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)
 

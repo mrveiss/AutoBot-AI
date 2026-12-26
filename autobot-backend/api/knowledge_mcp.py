@@ -50,7 +50,7 @@ from knowledge.schemas.mcp import (
     McpVectorSimilarityResponse,
 )
 from knowledge.search_filters import caller_principal, filter_for_user_id, scoped_reader
-from knowledge.write_scope import add_document_as
+from knowledge.write_scope import add_document_as, caller_write_scope_for
 from knowledge_factory import get_knowledge_base_async, peek_knowledge_base
 from services.kb_wipe_request import request_vector_flush
 from services.mcp_bridge_manifest import MCPBridgeManifest
@@ -844,14 +844,15 @@ async def mcp_crawl_site(
             connector_id="mcp_crawl", connector_type="web_crawler", name="mcp_crawl", config={"urls": seed_urls}
         )
         connector = WebCrawlerConnector(cfg)
-        results = await connector.crawl(
-            seed_urls=seed_urls,
-            max_depth=max_depth,
-            max_pages=max_pages,
-            respect_robots=respect_robots,
-            ingest=ingest,
-            same_origin=same_origin,
-        )
+        with caller_write_scope_for(writer_for(current_user)):  # #18122: ingested pages are the caller's own
+            results = await connector.crawl(
+                seed_urls=seed_urls,
+                max_depth=max_depth,
+                max_pages=max_pages,
+                respect_robots=respect_robots,
+                ingest=ingest,
+                same_origin=same_origin,
+            )
         return {"success": True, "page_count": len(results), "markdown": _format_crawl_results(seed_urls, results)}
     except Exception as exc:
         logger.error("mcp_crawl_site failed: %s", exc)
