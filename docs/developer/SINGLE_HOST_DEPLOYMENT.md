@@ -201,7 +201,7 @@ single-host defaults and are rendered to `/etc/autobot/backend.env` by Ansible.
 
 | Variable | Values | Description |
 |----------|--------|-------------|
-| `AUTOBOT_DEPLOYMENT_MODE` | `local`, `docker_local`, `distributed`, `kubernetes`, `cloud` | Infrastructure topology (`DeploymentMode`) |
+| `AUTOBOT_DEPLOYMENT_MODE` | `local`, `distributed`, `docker_local`, `kubernetes` | Infrastructure topology (`DeploymentMode`) |
 | `AUTOBOT_USER_MODE` | `single_company` (default), `multi_company`, `provider` | User management model |
 
 See [Deployment Modes](#deployment-modes) below for full details.
@@ -265,13 +265,13 @@ Controls how the backend discovers and addresses services.
 
 | Mode | When to Use |
 |------|-------------|
-| `local` | All services on loopback (`127.0.0.x` aliases) |
-| `hybrid` | Mix of local and remote services |
-| `distributed` | Each service on a separate VM/host |
-| `production` | Distributed with hardened TLS and auth enforcement |
+| `local` | All services on one machine, without containers |
+| `docker_local` | Docker Compose on one machine |
+| `distributed` | Services on more than one machine |
+| `kubernetes` | A Kubernetes cluster |
 
-For single-host deployments, use `local` (loopback aliases) or `distributed` (the default, which
-also works when all IPs resolve to localhost).
+Leave it unset on a single host: AutoBot then uses `docker_local` in a container and `local` otherwise.
+Any other value is ignored with a warning.
 
 ### User Management Mode (`AUTOBOT_USER_MODE`)
 

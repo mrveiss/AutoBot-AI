@@ -105,7 +105,7 @@ def is_cited(
     """
     lines = text.split("\n")
     own = _ENTRY.match(lines[entry.line])
-    if own is not None and own.group(5) and CITATION.search(own.group(5)):
+    if own is not None and own.group(5) and CITATION.search("#" + own.group(5)):
         return True
     top = entry.line
     while top > 0 and _ENTRY.match(lines[top - 1]):

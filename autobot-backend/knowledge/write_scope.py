@@ -64,6 +64,7 @@ class CallerWrite:
 
 _CALLER_WRITE: ContextVar[Optional[CallerWrite]] = ContextVar("kb_caller_write", default=None)
 _INTERNAL_WRITE: ContextVar[bool] = ContextVar("kb_internal_write", default=False)
+_SERVER_SOURCE_TYPE: ContextVar[Optional[str]] = ContextVar("kb_server_source_type", default=None)
 _OWNERSHIP_FIELDS = OWNERSHIP_KEYS + ("owner_id", "user_id")
 
 
@@ -79,6 +80,20 @@ def internal_write_scope() -> Iterator[None]:
         yield
     finally:
         _INTERNAL_WRITE.reset(token)
+
+
+@contextmanager
+def server_source_type(source_type: str) -> Iterator[None]:
+    """The ``source_type`` server code gives the new facts stored in this block, in any caller's scope (#18122).
+
+    A ``ContextVar`` like the scopes, so a caller's metadata cannot choose it: a non-admin's own
+    ``source_type`` is still dropped. Enter it only with a constant of the writing code.
+    """
+    token = _SERVER_SOURCE_TYPE.set(source_type)
+    try:
+        yield
+    finally:
+        _SERVER_SOURCE_TYPE.reset(token)
 
 
 #: The KB layer's own modules: the write site is the first frame outside them.
@@ -191,4 +206,6 @@ def guard_caller_metadata(metadata: Optional[Dict[str, Any]], *, stamp: bool = T
         guarded["owner_id"] = caller.user_id
         if caller.org_id:
             guarded["organization_id"] = caller.org_id
+        if source_type := _SERVER_SOURCE_TYPE.get():
+            guarded["source_type"] = source_type
     return guarded

@@ -23,16 +23,14 @@ from llc.adapters.base import AdapterRunStatus
 from llc.exceptions import AdapterRunFailed, HeartbeatDispatchSkipped, SubscriptionQuotaExhausted
 from llc.models.enums import LLCRunStatus
 from llc.models.heartbeat_run import LLCHeartbeatRun
-from llc.scheduler.heartbeat_scheduler import (
-    _SCHEDULE_KEY,
-    LLCHeartbeatScheduler,
+from llc.scheduler.adapter_dispatch import (
     _await_adapter_completion,
     _dispatch_adapter,
     _dispatch_autobot_agent,
     _dispatch_registry_adapter,
     _ingest_adapter_usage,
-    _next_fire,
 )
+from llc.scheduler.heartbeat_scheduler import _SCHEDULE_KEY, LLCHeartbeatScheduler, _next_fire
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 # ---------------------------------------------------------------------------
@@ -278,7 +276,7 @@ class TestHandleDueAgent:
 # Adapter dispatch routing + run-scoped key lifecycle (GH#9622, GH#9623)
 # ---------------------------------------------------------------------------
 
-_HBS = "llc.scheduler.heartbeat_scheduler"
+_HBS, _DISPATCH = "llc.scheduler.heartbeat_scheduler", "llc.scheduler.adapter_dispatch"
 _INGEST = "llc.services.budget.BudgetService.ingest_cost_event"
 
 
@@ -287,8 +285,8 @@ class TestDispatchAdapterRouting:
     async def test_autobot_agent_routed_to_inproc_path(self):
         agent = _make_agent(adapter_type="autobot_agent")
         with (
-            patch(f"{_HBS}._dispatch_autobot_agent", new=AsyncMock()) as mock_inproc,
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}._dispatch_autobot_agent", new=AsyncMock()) as mock_inproc,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
         ):
             await _dispatch_adapter(agent, {})
         mock_inproc.assert_awaited_once()
@@ -297,9 +295,9 @@ class TestDispatchAdapterRouting:
     async def test_claude_code_routed_through_registry(self):
         agent = _make_agent(adapter_type="claude_code")
         with (
-            patch(f"{_HBS}.adapter_block_reason", return_value=None),  # routing, not this host's CLI
-            patch(f"{_HBS}.get_adapter", return_value=MagicMock()) as mock_get,
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}.adapter_block_reason", return_value=None),  # routing, not this host's CLI
+            patch(f"{_DISPATCH}.get_adapter", return_value=MagicMock()) as mock_get,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
         ):
             await _dispatch_adapter(agent, {})
         mock_get.assert_called_once_with("claude_code")
@@ -310,8 +308,8 @@ class TestDispatchAdapterRouting:
         # HeartbeatDispatchSkipped (not a silent return → phantom COMPLETED).
         agent = _make_agent(adapter_type="does-not-exist")
         with (
-            patch(f"{_HBS}.get_adapter", side_effect=KeyError("nope")),
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}.get_adapter", side_effect=KeyError("nope")),
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
             pytest.raises(HeartbeatDispatchSkipped),
         ):
             await _dispatch_adapter(agent, {})
@@ -334,10 +332,10 @@ class TestRegistryAdapterKeyLifecycle:
         fake_adapter.invoke = AsyncMock(side_effect=fake_invoke)
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_rawkey"))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_rawkey"))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
             patch(
-                f"{_HBS}._await_adapter_completion",
+                f"{_DISPATCH}._await_adapter_completion",
                 new=AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.COMPLETED)),
             ),
         ):
@@ -358,9 +356,9 @@ class TestRegistryAdapterKeyLifecycle:
         fake_adapter.invoke = AsyncMock(side_effect=RuntimeError("boom"))
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_rawkey"))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
-            patch(f"{_HBS}._await_adapter_completion", new=AsyncMock()),
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_rawkey"))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._await_adapter_completion", new=AsyncMock()),
         ):
             with pytest.raises(RuntimeError, match="boom"):
                 await _dispatch_registry_adapter(fake_adapter, agent, {})
@@ -379,10 +377,10 @@ class TestRegistryAdapterKeyLifecycle:
         fake_adapter.invoke = AsyncMock(side_effect=fake_invoke)
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock()) as mock_issue,
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock()) as mock_issue,
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
             patch(
-                f"{_HBS}._await_adapter_completion",
+                f"{_DISPATCH}._await_adapter_completion",
                 new=AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.COMPLETED)),
             ),
         ):
@@ -403,7 +401,7 @@ class TestAwaitAdapterCompletion:
                 AdapterRunStatus(status=LLCRunStatus.COMPLETED),
             ]
         )
-        with patch(f"{_HBS}.asyncio.sleep", new=AsyncMock()):
+        with patch(f"{_DISPATCH}.asyncio.sleep", new=AsyncMock()):
             result = await _await_adapter_completion(fake_adapter, {"agent_id": "a"}, "1/s")
         assert result.status == LLCRunStatus.COMPLETED
         assert fake_adapter.status.await_count == 2
@@ -412,7 +410,7 @@ class TestAwaitAdapterCompletion:
         fake_adapter = MagicMock()
         fake_adapter.status = AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.RUNNING))
         fake_adapter.cancel = AsyncMock()
-        with patch(f"{_HBS}._ADAPTER_MAX_WAIT_SECONDS", 0):
+        with patch(f"{_DISPATCH}._ADAPTER_MAX_WAIT_SECONDS", 0):
             result = await _await_adapter_completion(fake_adapter, {"agent_id": "a"}, "1/s")
         assert result.status == LLCRunStatus.TIMEOUT
         fake_adapter.cancel.assert_awaited_once()
@@ -428,10 +426,10 @@ class TestRegistryAdapterTerminalStatus:
         fake_adapter.invoke = AsyncMock(return_value="1/s")
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_k"))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_k"))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
             patch(
-                f"{_HBS}._await_adapter_completion",
+                f"{_DISPATCH}._await_adapter_completion",
                 new=AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.FAILED)),
             ),
         ):
@@ -445,10 +443,10 @@ class TestRegistryAdapterTerminalStatus:
         fake_adapter = MagicMock()
         fake_adapter.invoke = AsyncMock(return_value="1/s")
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(None, None))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()),
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(None, None))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()),
             patch(
-                f"{_HBS}._await_adapter_completion",
+                f"{_DISPATCH}._await_adapter_completion",
                 new=AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.COMPLETED)),
             ),
         ):
@@ -463,10 +461,11 @@ class TestRegistryAdapterTerminalStatus:
         fake_adapter.cancel = AsyncMock()
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_k"))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(key_record, "llc_k"))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
             patch(
-                f"{_HBS}._await_adapter_completion", new=AsyncMock(side_effect=__import__("asyncio").CancelledError())
+                f"{_DISPATCH}._await_adapter_completion",
+                new=AsyncMock(side_effect=__import__("asyncio").CancelledError()),
             ),
         ):
             with pytest.raises(__import__("asyncio").CancelledError):
@@ -482,7 +481,7 @@ class TestDispatchAutobotAgent:
         agent = _make_agent(adapter_type="autobot_agent", adapter_config={})
         # No agent_class → degraded SKIP (GH#9951), no adapter instantiated.
         with (
-            patch(f"{_HBS}.AutoBotAgentAdapter") as mock_cls,
+            patch(f"{_DISPATCH}.AutoBotAgentAdapter") as mock_cls,
             pytest.raises(HeartbeatDispatchSkipped),
         ):
             await _dispatch_autobot_agent(agent, {})
@@ -492,7 +491,7 @@ class TestDispatchAutobotAgent:
         agent = _make_agent(adapter_type="autobot_agent", adapter_config={"agent_class": "X"})
         mock_adapter = MagicMock()
         mock_adapter.run_blocking = AsyncMock()
-        with patch(f"{_HBS}.AutoBotAgentAdapter", return_value=mock_adapter):
+        with patch(f"{_DISPATCH}.AutoBotAgentAdapter", return_value=mock_adapter):
             await _dispatch_autobot_agent(agent, {})
         mock_adapter.run_blocking.assert_awaited_once()
 
@@ -519,7 +518,7 @@ class TestCliAvailabilityGate:
         with (
             patch("llc.scheduler.dispatch_gate.get_adapter", return_value=fake_adapter),
             patch("llc.scheduler.dispatch_gate.is_subprocess_adapter", return_value=True),
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
             pytest.raises(HeartbeatDispatchSkipped),
         ):
             await _dispatch_adapter(agent, {})
@@ -536,7 +535,7 @@ class TestCliAvailabilityGate:
         with (
             patch("llc.scheduler.dispatch_gate.get_adapter", return_value=fake_adapter),
             patch("llc.scheduler.dispatch_gate.is_subprocess_adapter", return_value=True),
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
         ):
             await _dispatch_adapter(agent, {})
 
@@ -556,7 +555,7 @@ class TestCliAvailabilityGate:
         with (
             patch("llc.scheduler.dispatch_gate.get_adapter", return_value=fake_adapter),
             patch("llc.scheduler.dispatch_gate.is_subprocess_adapter", return_value=False),
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
         ):
             await _dispatch_adapter(agent, {})
 
@@ -572,7 +571,7 @@ class TestCliAvailabilityGate:
         with (
             patch("llc.scheduler.dispatch_gate.get_adapter", return_value=fake_adapter),
             patch("llc.scheduler.dispatch_gate.is_subprocess_adapter", return_value=True),
-            patch(f"{_HBS}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
+            patch(f"{_DISPATCH}._dispatch_registry_adapter", new=AsyncMock()) as mock_reg,
             pytest.raises(HeartbeatDispatchSkipped),
         ):
             await _dispatch_adapter(agent, {})
@@ -895,7 +894,7 @@ class TestIngestAdapterUsage:
         mock_ingest = AsyncMock()
 
         with (
-            patch(f"{_HBS}.get_async_session_factory", return_value=factory),
+            patch(f"{_DISPATCH}.get_async_session_factory", return_value=factory),
             patch(_INGEST, new=mock_ingest),
         ):
             await _ingest_adapter_usage(agent, result)
@@ -923,7 +922,7 @@ class TestIngestAdapterUsage:
         factory.return_value.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch(f"{_HBS}.get_async_session_factory", return_value=factory),
+            patch(f"{_DISPATCH}.get_async_session_factory", return_value=factory),
             patch(_INGEST, new=AsyncMock(side_effect=BudgetExhausted("agent", 100.0, 50.0))),
             pytest.raises(BudgetExhausted),
         ):
@@ -937,7 +936,7 @@ class TestIngestAdapterUsage:
         factory.return_value.__aenter__ = AsyncMock(return_value=session)
         factory.return_value.__aexit__ = AsyncMock(return_value=False)
         with (
-            patch(f"{_HBS}.get_async_session_factory", return_value=factory),
+            patch(f"{_DISPATCH}.get_async_session_factory", return_value=factory),
             patch(_INGEST, new=AsyncMock(side_effect=RuntimeError("db down"))),
         ):
             await _ingest_adapter_usage(agent, result)  # must not raise
@@ -955,10 +954,10 @@ class TestQuotaExhausted:
         fake_adapter.invoke = AsyncMock(return_value="9/s")
 
         with (
-            patch(f"{_HBS}._issue_run_key", new=AsyncMock(return_value=(key_record, "k"))),
-            patch(f"{_HBS}._revoke_run_key", new=AsyncMock()) as mock_revoke,
+            patch(f"{_DISPATCH}._issue_run_key", new=AsyncMock(return_value=(key_record, "k"))),
+            patch(f"{_DISPATCH}._revoke_run_key", new=AsyncMock()) as mock_revoke,
             patch(
-                f"{_HBS}._await_adapter_completion",
+                f"{_DISPATCH}._await_adapter_completion",
                 new=AsyncMock(return_value=AdapterRunStatus(status=LLCRunStatus.QUOTA_EXHAUSTED, error="quota")),
             ),
             pytest.raises(SubscriptionQuotaExhausted),

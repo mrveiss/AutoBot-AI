@@ -14,13 +14,16 @@
  * aria-hidden on decorative icons, accessible button labels.
  */
 
-import { formatFleetDate } from '@/composables/useTimezone'
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
-import { BaseModal, usePagination, BasePagination, useToast, createLogger } from '@autobot/ui'
+import { useLatestLoad } from '@/composables/useLatestLoad'
+import { BaseModal, usePagination, BasePagination, useToast, createLogger, useLatestRequest } from '@autobot/ui'
 import type { TLSEndpointResponse, FleetCert } from '@/types/api-responses'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
+import AuditLogTable from './security/AuditLogTable.vue'
+import FleetCertTable from './security/FleetCertTable.vue'
+import TlsCertificateTable from './security/TlsCertificateTable.vue'
 import TlsSettingsTab from './security/TlsSettingsTab.vue'
 import { useTlsSettings } from './security/useTlsSettings'
 import { useI18n } from 'vue-i18n'
@@ -56,8 +59,17 @@ const activeTab = computed(() => resolveSecurityTab(route.params.tab))
 function navigateToTab(tab: string): void {
   router.push({ name: 'security', params: { tab } })
 }
-const loading = ref(false)
-const error = ref<string | null>(null)
+// Each tab has its own load status, so a late reply for one tab never shows on another (#14778).
+const loads = {
+  overview: useLatestLoad(),
+  certificates: useLatestLoad(),
+  audit: useLatestLoad(),
+  threats: useLatestLoad(),
+  policies: useLatestLoad(),
+}
+const activeLoad = computed(() => (activeTab.value === 'tls-settings' ? null : loads[activeTab.value]))
+const loading = computed(() => activeLoad.value?.loading.value ?? false)
+const error = computed(() => activeLoad.value?.error.value ?? null)
 
 // Data
 const overview = ref<SecurityOverview | null>(null)
@@ -71,7 +83,9 @@ const policiesTotal = ref(0)
 
 // Fleet cert expiry data (Issue #926 Phase 7)
 const fleetCerts = ref<FleetCert[]>([])
-const fleetCertsLoading = ref(false)
+const fleetLoad = useLatestLoad()
+const fleetCertsLoading = fleetLoad.loading
+const fleetCertsFailed = computed(() => fleetLoad.error.value !== null)
 
 // TLS Certificates Data (Issue #725)
 const tlsEndpoints = ref<TLSEndpointResponse[]>([])
@@ -129,12 +143,12 @@ const auditCategoryFilter = ref('')
 const eventSeverityFilter = ref('')
 
 const tabs = [
-  { id: 'overview', name: 'Security Overview' },
-  { id: 'tls-settings', name: 'TLS Settings' },  // Issue #164
-  { id: 'certificates', name: 'TLS Certificates' },
-  { id: 'audit', name: 'Audit Logs' },
-  { id: 'threats', name: 'Threat Detection' },
-  { id: 'policies', name: 'Security Policies' },
+  { id: 'overview', nameKey: 'securityView.securityOverview' },
+  { id: 'tls-settings', nameKey: 'securityView.tLSSettings' },  // Issue #164
+  { id: 'certificates', nameKey: 'securityView.tLSCertificates' },
+  { id: 'audit', nameKey: 'securityView.auditLogs' },
+  { id: 'threats', nameKey: 'securityView.threatDetection' },
+  { id: 'policies', nameKey: 'securityView.securityPolicies' },
 ]
 
 // TLS Settings tab state (Issue #164)
@@ -160,55 +174,47 @@ const severityName = (severity: string) => (severity in severityColors ? t(`secu
 
 // API calls
 async function fetchOverview() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityOverview()
-    overview.value = response
-    logger.info('Security overview loaded')
-  } catch (err) {
-    logger.error('Failed to fetch security overview:', err)
-    error.value = t('securityView.failedToLoadSecurityOverview')
-  } finally {
-    loading.value = false
-  }
+  await loads.overview.load(
+    () => slmApi.getSecurityOverview(),
+    (response) => {
+      overview.value = response
+      logger.info('Security overview loaded')
+    },
+    (err) => {
+      logger.error('Failed to fetch security overview:', err)
+      return t('securityView.failedToLoadSecurityOverview')
+    },
+  )
 }
 
 async function fetchAuditLogs() {
-  try {
-    loading.value = true
-    const response = await slmApi.getAuditLogs(
-      auditPage.value,
-      auditPerPage.value,
-      auditCategoryFilter.value || undefined
-    )
-    auditLogs.value = response.logs
-    auditLogsTotal.value = response.total
-    logger.info('Audit logs loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch audit logs:', err)
-    error.value = t('securityView.failedToLoadAuditLogs')
-  } finally {
-    loading.value = false
-  }
+  await loads.audit.load(
+    () => slmApi.getAuditLogs(auditPage.value, auditPerPage.value, auditCategoryFilter.value || undefined),
+    (response) => {
+      auditLogs.value = response.logs
+      auditLogsTotal.value = response.total
+      logger.info('Audit logs loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch audit logs:', err)
+      return t('securityView.failedToLoadAuditLogs')
+    },
+  )
 }
 
 async function fetchSecurityEvents() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityEvents(
-      eventsPage.value,
-      eventsPerPage.value,
-      eventSeverityFilter.value || undefined
-    )
-    securityEvents.value = response.events
-    eventsTotal.value = response.total
-    logger.info('Security events loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch security events:', err)
-    error.value = t('securityView.failedToLoadSecurityEvents')
-  } finally {
-    loading.value = false
-  }
+  await loads.threats.load(
+    () => slmApi.getSecurityEvents(eventsPage.value, eventsPerPage.value, eventSeverityFilter.value || undefined),
+    (response) => {
+      securityEvents.value = response.events
+      eventsTotal.value = response.total
+      logger.info('Security events loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch security events:', err)
+      return t('securityView.failedToLoadSecurityEvents')
+    },
+  )
 }
 
 function onAuditCategoryChange() {
@@ -221,9 +227,12 @@ function onEventSeverityChange() {
   fetchSecurityEvents()
 }
 
+const summaryRequests = useLatestRequest()
 async function fetchThreatSummary() {
+  const token = summaryRequests.begin()
   try {
     const response = await slmApi.getThreatSummary(24)
+    if (!summaryRequests.isCurrent(token)) return
     threatSummary.value = response
     logger.info('Threat summary loaded')
   } catch (err) {
@@ -232,59 +241,47 @@ async function fetchThreatSummary() {
 }
 
 async function fetchPolicies() {
-  try {
-    loading.value = true
-    const response = await slmApi.getSecurityPolicies(
-      policiesPage.value,
-      policiesPerPage.value
-    )
-    policies.value = response.policies
-    policiesTotal.value = response.total
-    logger.info('Security policies loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch security policies:', err)
-    error.value = t('securityView.failedToLoadSecurityPolicies')
-  } finally {
-    loading.value = false
-  }
+  await loads.policies.load(
+    () => slmApi.getSecurityPolicies(policiesPage.value, policiesPerPage.value),
+    (response) => {
+      policies.value = response.policies
+      policiesTotal.value = response.total
+      logger.info('Security policies loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch security policies:', err)
+      return t('securityView.failedToLoadSecurityPolicies')
+    },
+  )
 }
 
 // Fleet cert expiry (Issue #926 Phase 7)
 async function fetchFleetCerts() {
-  fleetCertsLoading.value = true
-  try {
-    const data = await slmApi.getFleetCerts()
-    fleetCerts.value = data
-  } catch (err) {
-    logger.error('Failed to fetch fleet cert expiry:', err)
-  } finally {
-    fleetCertsLoading.value = false
-  }
-}
-
-function certExpiryBadge(days: number | null): { text: string; cls: string } {
-  if (days === null) return { text: 'Unknown', cls: 'bg-autobot-bg-tertiary text-autobot-text-secondary' }
-  if (days <= 0) return { text: 'Expired', cls: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' }
-  if (days <= 14) return { text: `${days}d`, cls: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' }
-  if (days <= 30) return { text: `${days}d`, cls: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg' }
-  return { text: `${days}d`, cls: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' }
+  await fleetLoad.load(
+    () => slmApi.getFleetCerts(),
+    (certs) => { fleetCerts.value = certs },
+    (err) => {
+      logger.error('Failed to fetch fleet cert expiry:', err)
+      return t('securityView.fleetCertsLoadFailed')
+    },
+  )
 }
 
 // TLS Certificates functions (Issue #725)
 async function fetchTlsEndpoints() {
-  try {
-    loading.value = true
-    const response = await slmApi.getTlsEndpoints(true)
-    tlsEndpoints.value = response.endpoints
-    tlsEndpointsTotal.value = response.total
-    tlsExpiringSoon.value = response.expiring_soon
-    logger.info('TLS endpoints loaded:', response.total)
-  } catch (err) {
-    logger.error('Failed to fetch TLS endpoints:', err)
-    error.value = t('securityView.failedToLoadTlsCertificates')
-  } finally {
-    loading.value = false
-  }
+  await loads.certificates.load(
+    () => slmApi.getTlsEndpoints(true),
+    (response) => {
+      tlsEndpoints.value = response.endpoints
+      tlsEndpointsTotal.value = response.total
+      tlsExpiringSoon.value = response.expiring_soon
+      logger.info('TLS endpoints loaded:', response.total)
+    },
+    (err) => {
+      logger.error('Failed to fetch TLS endpoints:', err)
+      return t('securityView.failedToLoadTlsCertificates')
+    },
+  )
 }
 
 async function deleteTlsCertificate(credentialId: string) {
@@ -400,17 +397,6 @@ async function uploadTlsCertificate() {
   }
 }
 
-// `days_until_expiry` is nullable AND optional in the contract
-// (TLSEndpointResponse, tls.py:282) — accept both absent and null.
-function formatExpiryStatus(daysUntil: number | null | undefined): { text: string; class: string } {
-  if (daysUntil == null) return { text: 'Unknown', class: 'bg-autobot-bg-tertiary text-autobot-text-secondary' }
-  if (daysUntil <= 0) return { text: 'Expired', class: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' }
-  if (daysUntil <= 7) return { text: `${daysUntil}d`, class: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' }
-  if (daysUntil <= 30) return { text: `${daysUntil}d`, class: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg' }
-  if (daysUntil <= 90) return { text: `${daysUntil}d`, class: 'bg-autobot-pill-info-bg text-autobot-text-primary' }
-  return { text: `${daysUntil}d`, class: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' }
-}
-
 async function acknowledgeEvent(eventId: string) {
   try {
     await slmApi.acknowledgeSecurityEvent(eventId)
@@ -450,13 +436,16 @@ async function togglePolicyEnforcement(policyId: string, currentlyEnforced: bool
   }
 }
 
-// Watch tab changes
+// Clicking the open tab loads it again; another one is loaded by the watch below.
 function onTabChange(tabId: string) {
-  navigateToTab(tabId)
+  if (tabId === activeTab.value) loadTab(tabId)
+  else navigateToTab(tabId)
+}
+
+function loadTab(tabId: string) {
   auditPage.value = 1
   eventsPage.value = 1
   policiesPage.value = 1
-  error.value = null
 
   switch (tabId) {
     case 'overview':
@@ -482,10 +471,8 @@ function onTabChange(tabId: string) {
   }
 }
 
-// Initial load
-onMounted(() => {
-  fetchOverview()
-})
+// The route decides the tab, so a link to a tab, a reload and Back load its data too (#14778).
+watch(activeTab, loadTab, { immediate: true })
 
 // Computed
 const scoreColor = computed(() => {
@@ -529,7 +516,7 @@ const scoreColor = computed(() => {
               : 'border-transparent text-autobot-text-tertiary hover:text-autobot-text-secondary hover:border-autobot-border-strong'
           ]"
         >
-          {{ tab.name }}
+          {{ $t(tab.nameKey) }}
         </button>
       </nav>
     </div>
@@ -620,57 +607,7 @@ const scoreColor = computed(() => {
     <div v-else-if="activeTab === 'certificates'" role="tabpanel" :aria-label="$t('securityView.tLSCertificates')">
 
       <!-- Fleet Cert Expiry Panel (Issue #926 Phase 7) -->
-      <div class="card mb-6">
-        <div class="px-4 pt-4 pb-2 flex items-center justify-between">
-          <h3 class="font-semibold text-autobot-text-primary">{{ $t('securityView.fleetDeployedCertExpiry') }}</h3>
-          <button
-            class="btn btn-sm btn-secondary"
-            :disabled="fleetCertsLoading"
-            @click="fetchFleetCerts"
-            :aria-label="$t('securityView.refreshFleetCertExpiry')"
-          >
-            {{ fleetCertsLoading ? $t('securityView.loading') : $t('securityView.refresh') }}
-          </button>
-        </div>
-        <div v-if="fleetCerts.length === 0 && !fleetCertsLoading" class="p-4 text-sm text-autobot-text-tertiary">{{ $t('securityView.noCertRecordsYetRun') }}<code class="text-xs bg-autobot-bg-tertiary px-1 rounded-sm">setup-internal-ca.yml</code>{{ $t('securityView.toIssueCASignedCertsAnd') }}</div>
-        <table v-else class="min-w-full divide-y divide-autobot-border text-sm">
-          <thead class="bg-autobot-bg-secondary">
-            <tr>
-              <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.node') }}</th>
-              <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.subject') }}</th>
-              <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.expires') }}</th>
-              <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.daysLeft') }}</th>
-              <th scope="col" class="px-4 py-2 text-left font-medium text-autobot-text-tertiary">{{ $t('securityView.status') }}</th>
-            </tr>
-          </thead>
-          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border-subtle">
-            <tr v-for="cert in fleetCerts" :key="cert.cert_id">
-              <td class="px-4 py-2 font-mono text-xs">{{ cert.node_id }}</td>
-              <td class="px-4 py-2 text-autobot-text-secondary truncate max-w-xs">{{ cert.subject || '—' }}</td>
-              <td class="px-4 py-2 text-autobot-text-secondary">{{ cert.not_after ? formatFleetDate(cert.not_after) : '—' }}</td>
-              <td class="px-4 py-2">
-                <span
-                  :class="['px-2 py-0.5 rounded-sm text-xs font-medium', certExpiryBadge(cert.days_until_expiry).cls]"
-                >
-                  {{ certExpiryBadge(cert.days_until_expiry).text }}
-                </span>
-              </td>
-              <td class="px-4 py-2">
-                <span
-                  :class="[
-                    'px-2 py-0.5 rounded-sm text-xs font-medium',
-                    cert.status === 'active' ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' :
-                    cert.status === 'expired' ? 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' :
-                    'bg-autobot-bg-tertiary text-autobot-text-secondary'
-                  ]"
-                >
-                  {{ cert.status }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <FleetCertTable :certs="fleetCerts" :loading="fleetCertsLoading" :failed="fleetCertsFailed" @refresh="fetchFleetCerts" />
 
       <!-- Summary Cards -->
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
@@ -708,93 +645,17 @@ const scoreColor = computed(() => {
         >{{ $t('securityView.uploadCertificate') }}</button>
       </div>
 
-      <!-- Certificates Table -->
-      <div class="card overflow-hidden">
-        <div v-if="tlsEndpoints.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noTLSCertificatesFoundClickUpload') }}</div>
-        <table v-else class="min-w-full divide-y divide-autobot-border">
-          <thead class="bg-autobot-bg-secondary">
-            <tr>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.node') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.name') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.commonName') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.expiry') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.status') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.actions') }}</th>
-            </tr>
-          </thead>
-          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
-            <tr v-for="endpoint in tlsEndpoints" :key="endpoint.credential_id">
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm font-medium text-autobot-text-primary">{{ endpoint.hostname }}</div>
-                <div class="text-xs text-autobot-text-tertiary">{{ endpoint.ip_address }}</div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-primary">
-                {{ endpoint.name || '-' }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary font-mono">
-                {{ endpoint.common_name || '-' }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <span
-                  :class="[
-                    'px-2 py-1 rounded-sm text-xs font-medium',
-                    formatExpiryStatus(endpoint.days_until_expiry).class
-                  ]"
-                >
-                  {{ formatExpiryStatus(endpoint.days_until_expiry).text }}
-                </span>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <span
-                  :class="[
-                    'px-2 py-1 rounded-full text-xs',
-                    endpoint.is_active ? 'bg-autobot-success-bg text-autobot-success-hover' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
-                  ]"
-                >
-                  {{ endpoint.is_active ? $t('securityView.active') : $t('securityView.inactive') }}
-                </span>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm">
-                <div class="flex gap-2 flex-wrap">
-                  <button
-                    @click="renewTlsCertificate(endpoint.credential_id)"
-                    :disabled="renewingCredentialId === endpoint.credential_id"
-                    class="px-2 py-1 rounded-sm text-xs bg-autobot-pill-info-bg hover:bg-autobot-info-bg text-autobot-text-primary disabled:opacity-50"
-                    :aria-label="$t('securityView.renewCertificateFor', { hostname: endpoint.hostname })"
-                  >
-                    {{ renewingCredentialId === endpoint.credential_id ? '...' : $t('securityView.renew') }}
-                  </button>
-                  <button
-                    @click="rotateTlsCertificate(endpoint.credential_id)"
-                    :disabled="rotatingCredentialId === endpoint.credential_id"
-                    class="px-2 py-1 rounded-sm text-xs bg-autobot-illus-2-tint hover:bg-(--i2t-hover) text-autobot-text-primary disabled:opacity-50"
-                    :aria-label="$t('securityView.rotateCertificateFor', { hostname: endpoint.hostname })"
-                  >
-                    {{ rotatingCredentialId === endpoint.credential_id ? '...' : $t('securityView.rotate') }}
-                  </button>
-                  <button
-                    @click="toggleTlsCertificateActive(endpoint.credential_id, endpoint.is_active)"
-                    :class="[
-                      'px-2 py-1 rounded-sm text-xs',
-                      endpoint.is_active
-                        ? 'bg-autobot-bg-tertiary hover:bg-autobot-bg-active text-autobot-text-secondary'
-                        : 'bg-autobot-pill-ok-bg hover:bg-(--ok-bg-hover) text-autobot-pill-ok-fg'
-                    ]"
-                    :aria-label="endpoint.is_active ? $t('securityView.disableCertificateFor', { hostname: endpoint.hostname }) : $t('securityView.enableCertificateFor', { hostname: endpoint.hostname })"
-                  >
-                    {{ endpoint.is_active ? $t('securityView.disable') : $t('securityView.enable') }}
-                  </button>
-                  <button
-                    @click="deleteTlsCertificate(endpoint.credential_id)"
-                    class="px-2 py-1 rounded-sm text-xs bg-autobot-error-bg hover:bg-(--color-error-bg-hover) text-autobot-alert-text"
-                    :aria-label="$t('securityView.deleteCertificateFor', { hostname: endpoint.hostname })"
-                  >{{ $t('securityView.delete') }}</button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <!-- Certificates Table: a list that did not load (see the error above) is not an empty one -->
+      <TlsCertificateTable
+        v-if="tlsEndpoints.length > 0 || !error"
+        :endpoints="tlsEndpoints"
+        :renewing-id="renewingCredentialId"
+        :rotating-id="rotatingCredentialId"
+        @renew="renewTlsCertificate"
+        @rotate="rotateTlsCertificate"
+        @toggle="toggleTlsCertificateActive"
+        @remove="deleteTlsCertificate"
+      />
     </div>
 
     <!-- Audit Logs -->
@@ -819,71 +680,26 @@ const scoreColor = computed(() => {
         </select>
       </div>
 
-      <!-- Logs Table -->
-      <div class="card overflow-hidden">
-        <div v-if="auditLogs.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noAuditLogsFound') }}</div>
-        <table v-else class="min-w-full divide-y divide-autobot-border">
-          <thead class="bg-autobot-bg-secondary">
-            <tr>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.time') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.user') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.category') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.action') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.resource') }}</th>
-              <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase">{{ $t('securityView.status') }}</th>
-            </tr>
-          </thead>
-          <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
-            <tr v-for="log in auditLogs" :key="log.log_id">
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
-                {{ formatCompactRelativeTime(log.timestamp) }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-primary">
-                {{ log.username || '-' }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm">
-                <span class="px-2 py-1 rounded-full text-xs bg-autobot-bg-tertiary text-autobot-text-secondary">
-                  {{ log.category }}
-                </span>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-primary">
-                {{ log.action }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
-                {{ log.resource_type || '-' }}
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <span
-                  :class="[
-                    'px-2 py-1 rounded-full text-xs',
-                    log.success ? 'bg-autobot-success-bg text-autobot-success-hover' : 'bg-autobot-error-bg text-autobot-error-hover'
-                  ]"
-                >
-                  {{ log.success ? $t('securityView.success') : $t('securityView.failed') }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div
-          v-if="auditLogsTotal > auditPerPage"
-          class="px-6 py-4 border-t border-autobot-border flex items-center justify-between gap-4"
-        >
-          <span class="text-sm text-autobot-text-tertiary" role="status">{{ $t('securityView.showingCountOfValue1Logs', { count: auditLogs.length, value1: auditLogsTotal }) }}</span>
-          <div class="flex items-center gap-3">
-            <BasePagination
-              class="flex-1"
-              :page="auditPage"
-              :total-pages="auditTotalPages"
-              :labels="{ previous: $t('securityView.previous'), next: $t('securityView.next') }"
-              :label="$t('securityView.paginationAria')"
-              @update:page="auditGoTo"
-            >
-              <template #summary>{{ $t('securityView.pageValue0OfValue1', { value0: auditPage, value1: auditTotalPages }) }}</template>
-            </BasePagination>
+      <!-- Logs Table: a page that did not load (see the error above) is not an empty log -->
+      <AuditLogTable v-if="auditLogs.length > 0 || !error" :logs="auditLogs">
+        <template v-if="auditLogsTotal > auditPerPage" #footer>
+          <div class="flex items-center justify-between gap-4">
+            <span class="text-sm text-autobot-text-tertiary" role="status">{{ $t('securityView.showingCountOfValue1Logs', { count: auditLogs.length, value1: auditLogsTotal }) }}</span>
+            <div class="flex items-center gap-3">
+              <BasePagination
+                class="flex-1"
+                :page="auditPage"
+                :total-pages="auditTotalPages"
+                :labels="{ previous: $t('securityView.previous'), next: $t('securityView.next') }"
+                :label="$t('securityView.paginationAria')"
+                @update:page="auditGoTo"
+              >
+                <template #summary>{{ $t('securityView.pageValue0OfValue1', { value0: auditPage, value1: auditTotalPages }) }}</template>
+              </BasePagination>
+            </div>
           </div>
-        </div>
-      </div>
+        </template>
+      </AuditLogTable>
     </div>
 
     <!-- Threat Detection -->
@@ -929,8 +745,8 @@ const scoreColor = computed(() => {
         </select>
       </div>
 
-      <!-- Events List -->
-      <div class="card">
+      <!-- Events List: events that did not load (see the error above) are not "no events" -->
+      <div v-if="securityEvents.length > 0 || !error" class="card">
         <div v-if="securityEvents.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noSecurityEventsFound') }}</div>
         <div v-else class="divide-y divide-autobot-border">
           <div
@@ -1008,8 +824,8 @@ const scoreColor = computed(() => {
 
     <!-- Security Policies -->
     <div v-else-if="activeTab === 'policies'" role="tabpanel" :aria-label="$t('securityView.securityPolicies')">
-      <!-- Policies List -->
-      <div class="card">
+      <!-- Policies List: policies that did not load (see the error above) are not "no policies" -->
+      <div v-if="policies.length > 0 || !error" class="card">
         <div v-if="policies.length === 0" class="p-6 text-center text-autobot-text-tertiary">{{ $t('securityView.noSecurityPoliciesConfiguredCreateYour') }}</div>
         <div v-else class="divide-y divide-autobot-border">
           <div
