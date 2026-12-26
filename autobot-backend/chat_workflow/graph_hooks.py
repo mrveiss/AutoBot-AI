@@ -5,8 +5,9 @@
 """Plugin lifecycle hooks the chat graph fires around LLM execution (moved out of ``graph.py``, #21023).
 
 ``graph.py`` is over the file-size ceiling and may not grow; these three were self-contained, so they live
-here and ``graph`` imports them by name (a test that patches ``graph._emit_*`` still intercepts the call).
-``fail_model_pass`` is the one way a graph node ends a turn whose model call failed (#23730).
+here. ``graph`` imports the hooks it calls itself by name, so a test patches those on ``graph``.
+``fail_model_pass`` is the one way a graph node ends a turn whose model call failed (#23730); it calls the error
+hook, so a test patches that one here.
 """
 
 from typing import Any, Dict, List, Tuple
