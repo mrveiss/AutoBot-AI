@@ -235,9 +235,8 @@ def test_a_page_of_invisible_characters_gives_one_short_finding():
 async def test_what_cleaning_cannot_remove_replaces_the_structure(monkeypatch):
     """The sanitiser leaves ``<<SYS>>`` in place, so the field cannot be shown clean."""
     monkeypatch.setattr(firewall, "_BLOCK_THRESHOLD", InjectionRisk.CRITICAL)
-    result = await _call_mcp(monkeypatch, "call_tool", {"content": [{"type": "text", "text": "<<SYS>>"}]})
-    notice = firewall._WITHHELD_QUARANTINE
-    assert result == {"content": [{"type": "text", "text": notice}], "error": notice, "isError": True}
+    with pytest.raises(MCPError, match="withheld by content firewall"):
+        await _call_mcp(monkeypatch, "call_tool", {"content": [{"type": "text", "text": "<<SYS>>"}]})
 
 
 @pytest.mark.asyncio

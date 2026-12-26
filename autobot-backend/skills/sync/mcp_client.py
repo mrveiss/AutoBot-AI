@@ -428,7 +428,7 @@ async def _screened(result: Any, *, label: str, what: str) -> Any:
         )
         if not (verdict.blocked or verdict.escalated):
             safe = apply_verdict(verdict, result)
-            if not (verdict.unclean and isinstance(safe, str)):  # a replaced mapping carries its own error
+            if not verdict.unclean:  # withheld is raised: a replaced mapping would count as a successful call
                 return safe
         detail = ""
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
