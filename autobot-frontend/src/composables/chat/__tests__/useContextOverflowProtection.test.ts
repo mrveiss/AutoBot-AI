@@ -137,6 +137,20 @@ describe('useContextOverflowProtection', () => {
     scope.stop()
   })
 
+  it.each<[string, ChatMessage[]]>([
+    ['cleared', []],
+    ['cleared and written in again', [message('new', { message_id: 'stored-new' })]],
+  ])('adds no summary to a chat that was %s while the request ran', async (_name, left) => {
+    post.mockImplementation(async () => {
+      useChatStore().sessions[0].messages = [...left]
+      return okReply
+    })
+    const { store, scope } = await summarize()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(store.sessions[0].messages.map((m) => m.id)).toEqual(left.map((m) => m.id))
+    scope.stop()
+  })
+
   it('does not summarise the same chat again while it holds a summary', async () => {
     const { scope } = await summarize()
     usagePercent.value = 95

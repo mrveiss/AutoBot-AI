@@ -25,7 +25,11 @@ type SummarizeReply = components['schemas']['DataResponse_Dict_str__Any__']
 export function addContextSummary(store: { sessions: Array<{ id: string; messages: ChatMessage[] }> }) {
   return (summary: ChatMessage, sessionId: string): void => {
     const session = store.sessions.find(s => s.id === sessionId)
-    if (session) session.messages = [summary, ...session.messages]
+    const covered = summary.metadata?.summarized_message_ids
+    // A chat cleared while the request ran holds none of the summarised messages: its summary is not wanted
+    if (!session || !Array.isArray(covered)) return
+    if (!session.messages.some(m => covered.includes(m.message_id))) return
+    session.messages = [summary, ...session.messages]
   }
 }
 
