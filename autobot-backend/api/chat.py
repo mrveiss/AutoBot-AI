@@ -95,6 +95,7 @@ from security.chat_message_safety import scan_chat_message
 from security.session_ownership import build_owner_metadata, validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
+from services.llm_default_route import PinnedProviderChat, user_error_text
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
 from type_defs.common import STREAMING_MESSAGE_TYPES, Metadata
 
@@ -636,10 +637,7 @@ async def _generate_ai_response(
             return refusal, None
         if response.error:
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
-            return {
-                "content": "I encountered an error processing your message. Please try again.",
-                "role": "assistant",
-            }, None
+            return {"content": user_error_text(response.error), "role": "assistant"}, None
         return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
@@ -2518,7 +2516,7 @@ async def summarize_conversation(
     from chat_history.summarization_prompt import SUMMARIZER_DEFAULT_MAX_TOKENS
 
     try:
-        summary = await ConversationSummarizer().summarize_with_usage(
+        summary = await ConversationSummarizer(gateway=PinnedProviderChat("ollama")).summarize_with_usage(
             messages_to_summarize,
             provide_config_manager().get_selected_model(),
             max_tokens=body.target_length or SUMMARIZER_DEFAULT_MAX_TOKENS,

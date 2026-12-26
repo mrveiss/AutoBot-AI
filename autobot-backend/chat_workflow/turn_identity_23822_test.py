@@ -78,7 +78,7 @@ def _prompting_manager(before_lookup) -> ChatWorkflowManager:
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
     manager.knowledge_service = None
     manager._register_user_message_in_history = MagicMock()
-    manager._select_turn_model = MagicMock(return_value="m")
+    manager._select_turn_model = AsyncMock(return_value="m")
     manager._resolve_ollama_endpoint = AsyncMock(return_value="http://test")
     manager._build_system_prompt = system_prompt
     manager._build_conversation_context = MagicMock(return_value="")

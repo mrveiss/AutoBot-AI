@@ -11,7 +11,8 @@ setting cannot be read.
 
 A call tied to one provider (``TiedProvider``) is held to it while the switch is set or cannot be read.
 
-The main turn of the chat workflow does not follow the switch yet: it posts straight to its Ollama endpoint.
+The main turn of the chat workflow posts straight to its Ollama endpoint, so it cannot use another provider: it is
+refused while the switch points elsewhere or cannot be read (``ollama_turn_model``).
 """
 
 from __future__ import annotations
@@ -246,6 +247,43 @@ async def switch_allows(provider_name: str) -> bool:
     except SwitchStoreUnavailable:
         return False
     return switch is None or switch.provider == provider_name
+
+
+class SwitchRefused(RuntimeError):
+    """This turn cannot be served under the current switch; the message is safe to show."""
+
+
+async def ollama_turn_model(chosen: str, *, named: bool) -> str:
+    """The model of a turn that posts straight to Ollama; *named* says the caller chose *chosen*."""
+    if _chosen_elsewhere(None, None):
+        return chosen
+    try:
+        switch = await shared_switch_store().load()
+    except SwitchStoreUnavailable as exc:
+        raise SwitchRefused(str(exc)) from exc
+    if switch is None:
+        return chosen
+    if switch.provider != OLLAMA_ONLY:
+        raise SwitchRefused(
+            f"The language model provider was switched to {switch.provider}, which chat cannot use yet. "
+            "Nothing was sent to another provider; clear the switch to continue."
+        )
+    return chosen if named or not switch.model else switch.model
+
+
+def refused_turn(refusal: SwitchRefused, stream_callback: Any) -> dict:
+    """The graph state of a refused turn: its reason is the turn's error message."""
+    message = {"type": "error", "content": str(refusal)}
+    if stream_callback:
+        stream_callback(message)
+    return {"error": str(refusal), "workflow_messages": [message]}
+
+
+def user_error_text(error: str) -> str:
+    """The switch's own failure as written, else the generic retry message."""
+    if error.startswith("The language model provider"):
+        return error
+    return "I encountered an error processing your message. Please try again."
 
 
 class PinnedProviderChat:

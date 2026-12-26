@@ -52,11 +52,7 @@ from chat_workflow.graph_tool_dispatch import (
 from chat_workflow.invalid_call_abort import abort_invalid_tools, should_abort
 from chat_workflow.manual_lookup import with_command_manuals
 from chat_workflow.models import filter_internal_prompts
-from chat_workflow.reflection_gate import (
-    evaluate_with_one_retry,
-    reflection_update,
-    wants_another_pass,
-)
+from chat_workflow.reflection_gate import evaluate_with_one_retry, reflection_update, wants_another_pass
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
@@ -69,6 +65,7 @@ from chat_workflow.tool_call_loop import (
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
+from services.llm_default_route import SwitchRefused, refused_turn
 
 try:
     from langgraph.checkpoint.redis.aio import AsyncRedisSaver
@@ -263,7 +260,10 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
 
     session = await manager.get_or_create_session(state["session_id"])
     updated_context = dict(state.get("context", {}) or {})  # #20195: the seam stamps INTO this; the node returns it
-    llm_params = await manager._prepare_llm_workflow_params(session, state["user_message"], updated_context)
+    try:
+        llm_params = await manager._prepare_llm_workflow_params(session, state["user_message"], updated_context)
+    except SwitchRefused as exc:
+        return refused_turn(exc, config["configurable"].get("stream_callback"))
     await deliver_notices(state["session_id"], llm_params, config["configurable"].get("stream_callback"))  # #21006
     ctx = manager._create_llm_iteration_context(
         llm_params,

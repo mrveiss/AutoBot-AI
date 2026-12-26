@@ -52,7 +52,7 @@ def _handler(seen: _Seen, before_reads) -> LLMHandlerMixin:
 
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler.knowledge_service = SimpleNamespace(conversation_aware_retrieve=seen.retrieve)
-    handler._select_turn_model = MagicMock(return_value="m")
+    handler._select_turn_model = AsyncMock(return_value="m")
     handler._resolve_ollama_endpoint = endpoint
     handler._get_system_prompt = lambda language=None, company_id=None: f"SYSTEM for {company_id or 'no company'}"
     handler._get_compose_tool_prompt = MagicMock(return_value="")

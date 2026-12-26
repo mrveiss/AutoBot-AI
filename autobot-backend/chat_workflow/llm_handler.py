@@ -31,6 +31,7 @@ from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
+from services.llm_default_route import ollama_turn_model
 
 from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
 from .interpretation_guard import INTERPRETATION_TIMEOUT_SECONDS, interpretation_never_fails_the_tool
@@ -690,7 +691,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         choice) takes priority over the global config default.
         #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
-        selected_model = self._select_turn_model(session)
+        selected_model = await self._select_turn_model(session)
         ollama_endpoint = await self._resolve_ollama_endpoint(selected_model)
         await note_chat_turn_endpoint(ollama_endpoint)  # local or remote decides num_gpu (#22257)
         # Issue #4265: Emit BEFORE_PROMPT_BUILD hook before building prompts
@@ -713,8 +714,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Making Ollama request to: %s", ollama_endpoint)
-        logger.info("[ChatWorkflowManager] Using model: %s", selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", ollama_endpoint, selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -725,10 +725,10 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
         }
 
-    def _select_turn_model(self, session: WorkflowSession) -> str:
+    async def _select_turn_model(self, session: WorkflowSession) -> str:
         """The turn's model, noted before any budgeting so side calls match this model's context (#22016)."""
         override = session.metadata.get("model_override") if session and session.metadata else None
-        selected_model = self._get_selected_model(override)
+        selected_model = await ollama_turn_model(self._get_selected_model(override), named=bool(override))
         note_chat_turn_model(selected_model)
         return selected_model
 
