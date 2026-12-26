@@ -20,7 +20,7 @@ import pytest
 from llc.adapters.claude_code_adapter import ClaudeCodeAdapter, _state_path
 from llc.adapters.subprocess_support import spawn_detached
 from llc.models.enums import LLCRunStatus
-from llc.scheduler import heartbeat_scheduler as hbs
+from llc.scheduler import adapter_dispatch
 
 _RESULT = {
     "type": "result",
@@ -86,8 +86,10 @@ async def test_status_is_running_while_alive_and_usage_arrives_only_after_exit(t
 
         wrapped = AsyncMock()
         wrapped.status = status
-        with patch.object(hbs, "_ADAPTER_POLL_INTERVAL", 0.01):
-            result = await asyncio.wait_for(hbs._await_adapter_completion(wrapped, cfg, run_id), timeout=30)
+        with patch.object(adapter_dispatch, "_ADAPTER_POLL_INTERVAL", 0.01):
+            result = await asyncio.wait_for(
+                adapter_dispatch._await_adapter_completion(wrapped, cfg, run_id), timeout=30
+            )
 
         assert [r.status for r in polls] == [LLCRunStatus.RUNNING] * _ALIVE_POLLS + [LLCRunStatus.COMPLETED]
         assert all(r.tokens_in is None and r.tokens_out is None for r in polls[:_ALIVE_POLLS])
@@ -95,8 +97,11 @@ async def test_status_is_running_while_alive_and_usage_arrives_only_after_exit(t
         assert (result.status, result.tokens_in, result.tokens_out) == (LLCRunStatus.COMPLETED, 123, 45)
 
         ingest = AsyncMock()
-        with patch.object(hbs, "ingest_run_cost", ingest), patch.object(hbs, "get_async_session_factory"):
-            await hbs._ingest_adapter_usage({"agent_id": "agent-1", "company_id": "c"}, result)
+        with (
+            patch.object(adapter_dispatch, "ingest_run_cost", ingest),
+            patch.object(adapter_dispatch, "get_async_session_factory"),
+        ):
+            await adapter_dispatch._ingest_adapter_usage({"agent_id": "agent-1", "company_id": "c"}, result)
         assert ingest.await_args.args[5] == (123, 45)
     finally:
         await _reap(proc)

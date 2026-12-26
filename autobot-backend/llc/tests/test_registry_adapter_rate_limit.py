@@ -27,10 +27,8 @@ from llc.adapters.base import AdapterRunStatus
 from llc.adapters.subprocess_support import is_rate_limit_output
 from llc.exceptions import AdapterRunFailed, ProviderRateLimited
 from llc.models.enums import LLCRunStatus
-from llc.scheduler.heartbeat_scheduler import (
-    LLCHeartbeatScheduler,
-    _dispatch_registry_adapter,
-)
+from llc.scheduler.adapter_dispatch import _dispatch_registry_adapter
+from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -345,8 +343,8 @@ class TestDispatchRegistryAdapterRateLimitTranslation:
         adapter = _make_adapter_returning(LLCRunStatus.RATE_LIMITED)
 
         with (
-            patch("llc.scheduler.heartbeat_scheduler._issue_run_key", AsyncMock(return_value=(None, None))),
-            patch("llc.scheduler.heartbeat_scheduler._revoke_run_key", AsyncMock()),
+            patch("llc.scheduler.adapter_dispatch._issue_run_key", AsyncMock(return_value=(None, None))),
+            patch("llc.scheduler.adapter_dispatch._revoke_run_key", AsyncMock()),
         ):
             with pytest.raises(ProviderRateLimited):
                 await _dispatch_registry_adapter(adapter, agent, {})
@@ -357,8 +355,8 @@ class TestDispatchRegistryAdapterRateLimitTranslation:
         adapter = _make_adapter_returning(LLCRunStatus.FAILED)
 
         with (
-            patch("llc.scheduler.heartbeat_scheduler._issue_run_key", AsyncMock(return_value=(None, None))),
-            patch("llc.scheduler.heartbeat_scheduler._revoke_run_key", AsyncMock()),
+            patch("llc.scheduler.adapter_dispatch._issue_run_key", AsyncMock(return_value=(None, None))),
+            patch("llc.scheduler.adapter_dispatch._revoke_run_key", AsyncMock()),
         ):
             with pytest.raises(AdapterRunFailed):
                 await _dispatch_registry_adapter(adapter, agent, {})
@@ -369,8 +367,8 @@ class TestDispatchRegistryAdapterRateLimitTranslation:
         adapter = _make_adapter_returning(LLCRunStatus.COMPLETED)
 
         with (
-            patch("llc.scheduler.heartbeat_scheduler._issue_run_key", AsyncMock(return_value=(None, None))),
-            patch("llc.scheduler.heartbeat_scheduler._revoke_run_key", AsyncMock()),
+            patch("llc.scheduler.adapter_dispatch._issue_run_key", AsyncMock(return_value=(None, None))),
+            patch("llc.scheduler.adapter_dispatch._revoke_run_key", AsyncMock()),
         ):
             await _dispatch_registry_adapter(adapter, agent, {})  # must not raise
 
@@ -383,9 +381,9 @@ class TestDispatchRegistryAdapterRateLimitTranslation:
         ingest = AsyncMock()
 
         with (
-            patch("llc.scheduler.heartbeat_scheduler._issue_run_key", AsyncMock(return_value=(None, None))),
-            patch("llc.scheduler.heartbeat_scheduler._revoke_run_key", AsyncMock()),
-            patch("llc.scheduler.heartbeat_scheduler._ingest_adapter_usage", ingest),
+            patch("llc.scheduler.adapter_dispatch._issue_run_key", AsyncMock(return_value=(None, None))),
+            patch("llc.scheduler.adapter_dispatch._revoke_run_key", AsyncMock()),
+            patch("llc.scheduler.adapter_dispatch._ingest_adapter_usage", ingest),
         ):
             with pytest.raises(AdapterRunFailed):
                 await _dispatch_registry_adapter(adapter, agent, {})

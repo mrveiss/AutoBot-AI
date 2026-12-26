@@ -40,44 +40,31 @@ except ImportError:
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.env_utils import env_float, env_float_clamped
+from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from user_management.database import get_async_session_factory
 
-from ..adapters import AdapterRunStatus, AutoBotAgentAdapter, get_adapter
-from ..config import AGENT_API_BASE_URL
-from ..exceptions import (
-    BudgetExhausted,
-    HeartbeatDispatchSkipped,
-    ProviderRateLimited,
-    SubscriptionQuotaExhausted,
-)
+from ..exceptions import HeartbeatDispatchSkipped, ProviderRateLimited, SubscriptionQuotaExhausted
 from ..models.enums import HeartbeatInvocationSource, LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
-from ..org_role_authority import apply_org_role_bound, role_bound_enforced
-from ..services.accessors import get_budget_service
 from ..services.controls_service import ControlsService
 from ..services.work_item_queue import has_pending_work
-from .auth_failure import adapter_run_failure, pause_after_auth_failure, raise_for_scheduler_internal_status
+from .adapter_dispatch import _dispatch_adapter
+from .auth_failure import pause_after_auth_failure
 
 # Aliased to the name `_run_adapter` already calls (#17726). Renaming the call
 # site would put that unrelated 82-line function in scope for the function-length
 # guard, and refactoring it is not this change.
-from .dispatch_gate import adapter_block_reason, dispatch_block_reason, note_refused_wake, require_dispatchable
+from .dispatch_gate import dispatch_block_reason, note_refused_wake, require_dispatchable
 from .replay_recording import record_run_for_replay as _record_run_for_replay
-from .role_credentials import attach_role_credentials
 from .run_context import enrich_run_context
-from .run_key import ADAPTER_MAX_WAIT_SECONDS
-from .run_key import issue_run_key as _issue_run_key
-from .run_key import revoke_run_key as _revoke_run_key
 from .run_resume import requeue_run_for_resume
 from .run_status import RunSuperseded, latest_run_in, mark_running
 from .run_workspace import acquire_run_workspace, release_run_workspace, release_workspace_best_effort
 from .schedule_members import agent_due_members, drop_unschedulable_member, record_tick, reschedule_after_start
-from .usage_billing import agent_company_and_model, budget_session_scope, ingest_run_cost
 
 logger = get_logger(__name__)
 
@@ -89,10 +76,6 @@ _RL_BASE_SECONDS = 300  # 5 minutes for the first retry
 _RL_MAX_SECONDS = 14400  # cap at 4 hours
 _MAX_RATE_LIMIT_RETRIES = 10  # demote to failed after this many consecutive retries
 
-
-# Registry-adapter (e.g. claude_code) completion polling (GH#9622, GH#9623).
-_ADAPTER_POLL_INTERVAL = env_float("LLC_ADAPTER_POLL_INTERVAL_SECONDS", 5.0)
-_ADAPTER_MAX_WAIT_SECONDS = ADAPTER_MAX_WAIT_SECONDS
 
 #: #17726: a short-circuited wake writes no run row, so these two keys are the
 #: only evidence it happened. Without them "the queue was empty" and "the
@@ -785,170 +768,3 @@ def _next_fire(cron_expr: str, base_ts: float) -> float:
     base_dt = datetime.fromtimestamp(base_ts, tz=timezone.utc)
     itr = _croniter_cls(cron_expr, base_dt)
     return itr.get_next(float)
-
-
-async def _dispatch_adapter(agent: Dict[str, Any], context: Dict[str, Any]) -> Optional[str]:
-    """Route the heartbeat to the adapter configured for this agent.
-
-    Returns the external_run_id produced by the adapter (for subprocess adapters),
-    or None for in-process / skipped dispatches.
-
-    ``autobot_agent`` agents run in-process via :class:`AutoBotAgentAdapter`
-    (GH#8490).  Every other ``adapter_type`` resolves through the adapter
-    registry (GH#8226) — e.g. ``claude_code`` agents run as Claude Code CLI
-    subprocesses (GH#9622, GH#9623).  Registry adapters are issued an
-    ephemeral, run-scoped LLC API key so the woken agent can authenticate its
-    LLC API calls; the key is revoked when the run finishes.
-    """
-    if role_bound_enforced():
-        # #16950/#16974: bounded by its org role, or refused with the reason. Off by
-        # default (owner decision #16974) until copilot_local/copilot_subscription can
-        # actually enforce a bound -- see org_role_authority.py's module docstring.
-        agent = apply_org_role_bound(agent)
-    adapter_type = agent.get("adapter_type") or "autobot_agent"
-    logger.debug("Dispatching adapter=%s agent=%s context_keys=%s", adapter_type, agent["agent_id"], sorted(context))
-
-    if adapter_type == "autobot_agent":
-        await _dispatch_autobot_agent(agent, context)
-        return None
-
-    # #20519: the same adapter check the agent lists show (GH#9951, GH#9793, GH#12478).
-    reason = adapter_block_reason(adapter_type, agent.get("adapter_config"))
-    if reason is not None:
-        logger.warning("Heartbeat dispatch skipped for agent %s: %s", agent["agent_id"], reason)
-        raise HeartbeatDispatchSkipped(agent["agent_id"], reason)
-    adapter = get_adapter(adapter_type)
-
-    return await _dispatch_registry_adapter(adapter, agent, context)
-
-
-async def _dispatch_autobot_agent(agent: Dict[str, Any], context: Dict[str, Any]) -> None:
-    """Dispatch an in-process AutoBot agent via :class:`AutoBotAgentAdapter`."""
-    adapter_config = agent.get("adapter_config") or {}
-    # No agent_class configured — degraded skip, not a phantom success (GH#9951).
-    # The same decision the agent lists show (#20519).
-    reason = adapter_block_reason("autobot_agent", adapter_config)
-    if reason is not None:
-        raise HeartbeatDispatchSkipped(agent["agent_id"], reason)
-
-    # GH#8502: use run_blocking() so ProviderRateLimited propagates to _run_adapter
-    # and triggers exponential-backoff recovery.  _run_adapter is already a
-    # background task, so blocking here does not stall the poll loop.
-    adapter = AutoBotAgentAdapter(agent_config=adapter_config, budget_session_factory=budget_session_scope)
-    scoped = dict(context, agent_id=agent["agent_id"], company_id=str(agent.get("company_id") or ""))
-    await adapter.run_blocking(scoped)
-
-
-async def _dispatch_registry_adapter(adapter: Any, agent: Dict[str, Any], context: Dict[str, Any]) -> Optional[str]:
-    """Invoke a registry adapter, manage its run-scoped key, await completion.
-
-    Returns the external_run_id string produced by ``adapter.invoke`` so callers
-    can resolve the exact output file (H1 fix — no mtime glob needed).
-
-    Issues an ephemeral LLC API key scoped to this agent (GH#9623), injects it
-    plus the API base URL into the context so the adapter forwards them to the
-    subprocess, blocks until the external run reaches a terminal state, then
-    revokes the key — so the credential lives only for the duration of the run.
-
-    RATE_LIMITED terminal state (GH#9773): when the adapter signals that the
-    external run hit a provider rate limit, this function raises
-    ``ProviderRateLimited`` so ``_run_adapter``'s existing exponential-backoff
-    path (GH#8204) applies uniformly for registry adapters — the run is not
-    recorded as FAILED, the checkout is preserved, and the agent is re-queued
-    at the computed retry-after time.
-    """
-    agent_id: str = agent["agent_id"]
-    company_id = str(agent.get("company_id") or "")
-
-    key_record = None
-    enriched = dict(context, agent_id=agent_id, company_id=company_id, api_base=AGENT_API_BASE_URL)
-    if company_id:
-        key_record, raw_key = await _issue_run_key(agent_id, company_id)
-        if raw_key:
-            # Sensitive: plaintext run-scoped bearer token — never log this value.
-            enriched["agent_api_key"] = raw_key
-    else:
-        logger.warning("agent %s has no company_id — dispatching without an LLC API key", agent_id)
-
-    # GH#10217: include company_id so subscription adapters can resolve
-    # company-scoped credential secrets (e.g. gh_token_secret) at invoke time.
-    agent_config = {
-        "agent_id": agent_id,
-        "company_id": company_id,
-        "adapter_config": agent.get("adapter_config") or {},
-    }
-    external_run_id: Optional[str] = None
-    try:
-        # #20533; inside try so the run key is revoked on failure
-        await attach_role_credentials(adapter, agent, enriched)
-        external_run_id = await adapter.invoke(agent_config, enriched)
-        result = await _await_adapter_completion(adapter, agent_config, external_run_id)
-        final_status = result.status
-    except asyncio.CancelledError:
-        # Shutdown / task cancellation — kill the external run so it does not
-        # outlive its about-to-be-revoked key, then propagate.
-        if external_run_id is not None:
-            await _safe_cancel(adapter, agent_config, external_run_id)
-        raise
-    finally:
-        if key_record is not None:
-            await _revoke_run_key(agent_id, key_record.id, str(agent_config.get("company_id") or "") or None)
-
-    raise_for_scheduler_internal_status(agent, external_run_id, result)
-
-    # GH#10220: forward parsed token usage to the agent's budget. BudgetExhausted
-    # is re-raised (GH#8215 hard-stop → run marked FAILED); other cost errors are
-    # best-effort and never fail an otherwise-successful run.
-    await _ingest_adapter_usage(agent, result, external_run_id)
-
-    # GH#9622: surface non-success terminal states so _run_adapter records the
-    # run as FAILED (and the liveness monitor can act) instead of COMPLETED.
-    if final_status != LLCRunStatus.COMPLETED:
-        raise adapter_run_failure(agent, external_run_id, result)
-
-    return external_run_id
-
-
-async def _ingest_adapter_usage(agent: Dict[str, Any], result: AdapterRunStatus, run_id: Optional[str] = None) -> None:
-    """Record a finished run's token usage (a failed run spent tokens too, #20202); ``run_id`` dedupes (#21332)."""
-    if result.tokens_in is None and result.tokens_out is None:
-        return  # adapter did not report usage (e.g. CLI without stream-json result)
-    agent_id: str = agent["agent_id"]
-    company, model = agent_company_and_model(agent)
-    try:
-        factory = get_async_session_factory()
-        async with factory() as session:
-            usage = (int(result.tokens_in or 0), int(result.tokens_out or 0))
-            await ingest_run_cost(get_budget_service(), session, result, agent_id, company, usage, model, run_id)
-            await session.commit()
-    except BudgetExhausted:
-        raise  # GH#8215 hard-stop — propagate so the run is recorded FAILED
-    except Exception:
-        logger.exception("Budget ingest failed for agent %s: this run's charge is lost (#20883)", agent_id)
-
-
-async def _safe_cancel(adapter: Any, agent_config: Dict[str, Any], run_id: str) -> None:
-    """Cancel an external run, swallowing adapter errors (best-effort)."""
-    try:
-        await adapter.cancel(agent_config, run_id)
-    except Exception:
-        logger.exception("Failed to cancel adapter run %s", run_id)
-
-
-async def _await_adapter_completion(adapter: Any, agent_config: Dict[str, Any], run_id: str) -> AdapterRunStatus:
-    """Poll ``adapter.status`` until the run is terminal or the max wait elapses.
-
-    Returns the full terminal :class:`AdapterRunStatus` (carrying token usage for
-    billing, GH#10220). Cancels the run if it overruns
-    ``_ADAPTER_MAX_WAIT_SECONDS`` so the ephemeral key is never left live forever.
-    """
-    started = time.monotonic()
-    while time.monotonic() - started < _ADAPTER_MAX_WAIT_SECONDS:
-        result = await adapter.status(agent_config, run_id)
-        if result.status.is_terminal():
-            return result
-        await asyncio.sleep(_ADAPTER_POLL_INTERVAL)
-
-    logger.warning("Adapter run %s exceeded max wait — cancelling", run_id)
-    await adapter.cancel(agent_config, run_id)
-    return AdapterRunStatus(status=LLCRunStatus.TIMEOUT)

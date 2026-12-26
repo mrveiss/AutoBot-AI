@@ -19,6 +19,7 @@ from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
 from testkit.fake_async_session import FakeAsyncSession
 
 _HBS = "llc.scheduler.heartbeat_scheduler"
+_DISPATCH = "llc.scheduler.adapter_dispatch"
 _CAUSE_TEXT = "connection to db-internal-host refused"
 _AGENT = {
     "agent_id": "agent-abc",
@@ -49,11 +50,11 @@ async def _run(adapter: MagicMock, issue: AsyncMock) -> AsyncMock:
     with (
         patch.object(scheduler, "_finish_run", finish),
         patch(f"{_HBS}.mark_running", AsyncMock(return_value=0)),
-        patch(f"{_HBS}.adapter_block_reason", return_value=None),
-        patch(f"{_HBS}.get_adapter", return_value=adapter),
+        patch(f"{_DISPATCH}.adapter_block_reason", return_value=None),
+        patch(f"{_DISPATCH}.get_adapter", return_value=adapter),
         patch(f"{_HBS}._record_run_for_replay", AsyncMock()),
         patch(f"{_HBS}.pause_after_auth_failure", AsyncMock()),
-        patch(f"{_HBS}._revoke_run_key", AsyncMock()),
+        patch(f"{_DISPATCH}._revoke_run_key", AsyncMock()),
         patch(f"{_HBS}.get_async_session_factory", return_value=_factory()),
         patch("llc.scheduler.run_key.get_async_session_factory", return_value=_factory()),
         patch("llc.scheduler.run_key.ApiKeyService.issue_key", issue),
