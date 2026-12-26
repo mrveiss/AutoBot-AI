@@ -14,7 +14,8 @@ const api = useTranscriberApi()
 const { status, refresh } = useKbStatus(props.recordingId)
 
 const pushing = ref(false)
-const collectionId = ref('default')
+// Left blank, the transcript joins no collection; naming one is for administrators (#23731).
+const collectionId = ref('')
 const showInput = ref(false)
 // #17535: the push failure was logged and nothing else. The form closed on
 // success and stayed open on failure, which is the only difference a user
@@ -40,7 +41,7 @@ async function push() {
     // ApiClient.post returns the parsed body, not an envelope. Reading result.data
     // here type-checks as `any` in some shapes and is simply always undefined at
     // runtime -- a check that never fires and a bug that looks fixed.
-    const result = await api.kbPush(props.recordingId, collectionId.value)
+    const result = await api.kbPush(props.recordingId, collectionId.value.trim())
     await refresh()
     if (result?.status === 'partial') {
       pushError.value = t('transcriber.kbPush.collectionNotJoined')

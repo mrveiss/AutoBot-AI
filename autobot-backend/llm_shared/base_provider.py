@@ -37,7 +37,7 @@ from .notify_delivery import AttemptState, deliver, deliver_terminal
 from .observability import registry as obs_registry
 from .provider_auth import ProviderAuthError, ProviderAuthStrategy, StaticApiKeyAuth, TokenExpiredError
 from .provider_degradation import DegradationCause, get_degradation_store
-from .provider_egress import assert_provider_egress_allowed, guard_stream, provider_base_url
+from .provider_egress import assert_provider_egress_allowed, guard_health_check, guard_stream, provider_base_url
 from .quota_headroom import get_quota_headroom_store
 from .rate_limit_backoff import extract_rate_limit_info, get_backoff_handler, raise_if_rate_limited
 from .rate_limit_headers import has_header_mapping, parse_rate_limit_headers
@@ -99,10 +99,12 @@ class BaseProvider(AnswerIdentity, ABC):
     structured_output_requires_schema: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Put the privacy-switch gate (#19822) on every subclass's own ``stream_completion``."""
+        """Put the privacy-switch gate (#19822) on every subclass's own stream and health check."""
         super().__init_subclass__(**kwargs)
         if "stream_completion" in cls.__dict__:
             cls.stream_completion = guard_stream(cls.__dict__["stream_completion"])  # type: ignore[method-assign]
+        if "is_available" in cls.__dict__:
+            cls.is_available = guard_health_check(cls.__dict__["is_available"])  # type: ignore[method-assign]
 
     def __init__(
         self,
@@ -163,7 +165,7 @@ class BaseProvider(AnswerIdentity, ABC):
         provider_key = self.provider_name or "default"
         try:
             # #19822: before any SDK call, against the URL the provider will really call
-            await assert_provider_egress_allowed(provider_key, self.settings, provider_base_url(self))
+            await assert_provider_egress_allowed(provider_key, provider_base_url(self))
         except EgressBlockedError as exc:
             return self._breaker_error_response(request, str(exc), time.monotonic())
         # Issue #14211: the request may reach chat_completion without going
@@ -486,8 +488,13 @@ class BaseProvider(AnswerIdentity, ABC):
 
         User's own token, then the org/system token; see
         ``llm_shared.provider_oauth_credentials``. Always None for a provider
-        without sign-in, so callers can ask unconditionally.
+        without sign-in, so callers can ask unconditionally, and for one built
+        from a run's own settings, which uses only those (#22652).
         """
+        from services.vault_bound_key import SCOPED_CREDENTIALS_KEY  # noqa: PLC0415  # lazy: DB stack
+
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
+            return None
         from .provider_oauth_credentials import resolve_signed_in_token  # noqa: PLC0415  # lazy: DB stack
 
         return await resolve_signed_in_token(self.provider_name)

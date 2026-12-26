@@ -37,6 +37,7 @@ from llm_shared.structured_output import StructuredOutputMode
 from llm_shared.types import ProviderType
 
 from ..base_provider import BaseProvider
+from ..provider_egress import assert_provider_call_allowed
 from .chat_template_loader import render_chat_template
 
 logger = get_logger(__name__)
@@ -325,6 +326,7 @@ class OllamaProvider(BaseProvider):
     async def list_models(self) -> List[str]:
         """Discover locally available models via the Ollama /api/tags endpoint."""
         try:
+            await assert_provider_call_allowed(self)
             http_client = get_http_client()
             timeout = aiohttp.ClientTimeout(total=10.0)
             async with await http_client.get(
