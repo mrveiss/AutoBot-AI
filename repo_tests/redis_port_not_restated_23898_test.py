@@ -80,7 +80,7 @@ def test_the_firewall_opens_the_configured_grafana_port_to_the_slm_only() -> Non
     exported = library.split("\nexport AUTOBOT_BACKEND_HOST", 1)[1].split("\n\n", 1)[0]
     assert "AUTOBOT_GRAFANA_PORT" in exported.split()
     script = _text(f"{_INFRA}/shared/config/ufw-defaults.sh")
-    (rule,) = [line.strip() for line in script.splitlines() if "ufw allow" in line and "Grafana" in line]
+    (rule,) = [line.strip() for line in script.splitlines() if "ufw allow" in line and "comment 'Grafana'" in line]
     assert rule.startswith('ufw allow from "${AUTOBOT_SLM_HOST}" to any port "${AUTOBOT_GRAFANA_PORT}" proto tcp')
 
 

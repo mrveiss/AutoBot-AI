@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+from autobot_shared.testfile_names import is_test_filename
+
 _SLM = Path(__file__).resolve().parents[1]
 _ROLES = _SLM / "ansible" / "roles"
 _VARIABLE = "{{ redis_config_file }}"
@@ -58,7 +60,7 @@ def test_the_slm_names_no_other_redis_config_file():
     named: dict[str, set[str]] = {}
     for folder, suffixes in (("ansible", {".yml", ".j2"}), ("services", {".py"}), ("api", {".py"})):
         for path in (_SLM / folder).rglob("*"):
-            if path.suffix not in suffixes or path.name.endswith("_test.py") or not path.is_file():
+            if path.suffix not in suffixes or is_test_filename(path.name) or not path.is_file():
                 continue
             lines = path.read_text(encoding="utf-8").splitlines()
             code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
