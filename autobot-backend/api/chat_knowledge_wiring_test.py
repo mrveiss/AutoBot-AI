@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -84,6 +85,9 @@ class StubChatKnowledgeManager:
             association_type=kwargs["association_type"],
         )
 
+    async def create_or_update_context(self, chat_id, **_kwargs):
+        return self.chat_contexts.get(chat_id)
+
     async def add_temporary_knowledge(self, **kwargs):
         self.calls.append(("add_temporary_knowledge", kwargs))
         return "knowledge-from-manager"
@@ -116,6 +120,12 @@ def _make_app(*, authenticated: bool = True) -> FastAPI:
         # #17722: who owns CHAT_ID is asserted in chat_knowledge_ownership_17722_test.py, not here.
         app.dependency_overrides[require_chat_ids_access] = lambda: None
     return app
+
+
+@pytest.fixture(autouse=True)
+def _owner_lookup(monkeypatch):
+    """Whose chat it is belongs to chat_knowledge_ownership_17722_test.py; here the lookup is scripted."""
+    monkeypatch.setattr(routes_module, "context_owner_id", AsyncMock(return_value="wiring-test-user"))
 
 
 @pytest.fixture

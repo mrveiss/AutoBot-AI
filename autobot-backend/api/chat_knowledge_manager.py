@@ -383,7 +383,7 @@ class ChatKnowledgeManager:
         """Helper for compile_chat_to_knowledge. Ref: #1088."""
         return {
             "chat_id": chat_id,
-            "title": title or context.topic if context else f"Chat Session {chat_id}",
+            "title": title or (context.topic if context else None) or f"Chat Session {chat_id}",
             "summary": summary,
             "message_count": len(messages),
             "keywords": context.keywords if context else [],

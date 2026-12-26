@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Tuple
 
 from fastapi import HTTPException, Request
 
+from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from autobot_shared.redis_client import get_redis_client
@@ -146,15 +147,17 @@ async def _principal_of(username: str) -> str:
 
 
 async def context_owner_id(chat_id: str, current_user: Dict, request: Request) -> str | None:
-    """Who a chat's context is filed for: the recorded chat owner; the caller only for a new chat.
+    """Who a chat's context is filed for: the recorded chat owner, else the caller of a new chat.
 
-    None (an existing chat with no recorded owner) leaves the context's owner as it is.
+    A stored chat with no recorded owner is filed for the administrator acting on it, so what is stored from it
+    has an owner; for anyone else (a share) None leaves the context's owner as it is.
     """
     owner = await read_owner(chat_id, request)
     if owner and owner != current_user.get("username"):
         return await _principal_of(owner)
-    if not owner and await session_file_exists(get_chat_history_manager(request), chat_id):
-        return None
+    if not owner and not is_admin_role(current_user.get("role")):
+        if await session_file_exists(get_chat_history_manager(request), chat_id):
+            return None
     return resolve_principal_id(current_user)
 
 

@@ -94,6 +94,11 @@ from api.chat_knowledge_delete import router as _delete_router
 router.include_router(_delete_router)
 
 
+async def _file_context_for_owner(manager, chat_id: str, current_user, request: Request) -> None:
+    """Give the chat's context its owner before something is added to it or filed from it (#17722)."""
+    await manager.create_or_update_context(chat_id, user_id=await context_owner_id(chat_id, current_user, request))
+
+
 @router.post("/context/create", response_model=DataResponse[ChatKnowledgeContextData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -124,6 +129,8 @@ async def create_chat_context(request_data: CreateContextRequest, request: Reque
             },
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Failed to create context: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -226,10 +233,13 @@ async def upload_file_to_chat(
     operation="add_temporary_knowledge",
     error_code_prefix="CHAT_KNOWLEDGE",
 )
-async def add_temporary_knowledge(request_data: AddKnowledgeRequest, request: Request):
+async def add_temporary_knowledge(
+    request_data: AddKnowledgeRequest, request: Request, current_user=Depends(get_current_user)
+):
     """Add temporary knowledge to chat context"""
     try:
         manager = await get_chat_knowledge_manager_instance(request)
+        await _file_context_for_owner(manager, request_data.chat_id, current_user, request)
         knowledge_id = await manager.add_temporary_knowledge(
             chat_id=request_data.chat_id, content=request_data.content, metadata=request_data.metadata
         )
@@ -308,10 +318,13 @@ async def apply_knowledge_decision(request_data: KnowledgeDecisionRequest, reque
     operation="compile_chat_to_knowledge",
     error_code_prefix="CHAT_KNOWLEDGE",
 )
-async def compile_chat_to_knowledge(request_data: CompileChatRequest, request: Request):
+async def compile_chat_to_knowledge(
+    request_data: CompileChatRequest, request: Request, current_user=Depends(get_current_user)
+):
     """Compile entire chat conversation to knowledge base"""
     try:
         manager = await get_chat_knowledge_manager_instance(request)
+        await _file_context_for_owner(manager, request_data.chat_id, current_user, request)
         compiled = await manager.compile_chat_to_knowledge(
             chat_id=request_data.chat_id,
             title=request_data.title,
@@ -320,6 +333,8 @@ async def compile_chat_to_knowledge(request_data: CompileChatRequest, request: R
 
         return {"success": True, "data": {"success": True, "compiled": compiled}}
 
+    except HTTPException:
+        raise
     except TranscriptRefused as e:
         # #15700: a refused transcript is the user's to fix, not a server fault.
         raise HTTPException(status_code=422, detail=str(e))

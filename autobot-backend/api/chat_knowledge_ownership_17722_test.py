@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.chat_knowledge import router
@@ -243,10 +243,12 @@ def test_a_sharee_never_becomes_the_owner_of_the_context(world):
     assert _create(world, ALICE).status_code == 200
     assert world.manager.chat_contexts[ALICE].user_id == "id-alice"
 
+    del world.manager.chat_contexts[ALICE]  # the first temporary item of a chat without a context
     added = world.client.post(f"{PREFIX}/knowledge/add_temporary", json={"chat_id": ALICE, "content": "a note"})
     knowledge_id = world.manager.chat_contexts[ALICE].temporary_knowledge[0]["id"]
     decided = {"chat_id": ALICE, "knowledge_id": knowledge_id, "decision": "add_to_kb"}
     assert added.status_code == 200 and world.client.post(f"{PREFIX}/knowledge/decide", json=decided).status_code == 200
+    assert world.manager.chat_contexts[ALICE].user_id == "id-alice"
     assert world.manager.knowledge_base.add_content.await_args.kwargs["metadata"]["owner_id"] == "id-alice"
 
 
@@ -254,10 +256,17 @@ def test_only_a_new_chat_takes_the_caller_as_context_owner(world):
     assert _create(world, NEW).status_code == 200
     assert world.manager.chat_contexts[NEW].user_id == "alice"
 
+
+def test_an_ownerless_chat_is_filed_for_the_admin_and_never_for_a_sharee(world):
     _chat(world, "nobodys-chat", None)
-    world.sign_in("root", role="admin")
+    world.shares.add(("nobodys-chat", "bob"))
+    world.sign_in("bob")
     assert _create(world, "nobodys-chat").status_code == 200
     assert world.manager.chat_contexts["nobodys-chat"].user_id is None
+
+    world.sign_in("root", role="admin")
+    assert _create(world, "nobodys-chat").status_code == 200
+    assert world.manager.chat_contexts["nobodys-chat"].user_id == "root"
 
 
 def test_a_file_of_a_chat_with_a_longer_id_is_not_reachable_through_the_shorter(world):
@@ -346,3 +355,30 @@ def test_an_unscoped_search_checks_only_the_caller_s_own_and_shared_chats(world,
     world.shares.add((ALICE, "bob"))
     _found(world)
     assert sorted(checked) == [ALICE, BOB]
+
+
+@pytest.mark.parametrize("caller, filed_for", [("alice", "alice"), ("bob", "id-alice")])
+def test_the_first_compile_of_a_chat_without_a_context_is_the_owner_s(world, monkeypatch, caller, filed_for):
+    _chat(world, "fresh-chat", "alice")
+    world.shares.add(("fresh-chat", "bob"))
+    world.sign_in(caller)
+    del world.manager.compile_chat_to_knowledge  # the real compile
+    messages = [{"role": "user", "content": "hello"}]
+    world.manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _id: {"messages": messages})
+    world.manager.llm_interface = MagicMock()
+    world.manager.knowledge_base.add_content.return_value = "kb-1"
+    monkeypatch.setattr("api.chat_knowledge_manager.summarise_transcript", AsyncMock(return_value="summary"))
+
+    compiled = world.client.post(f"{PREFIX}/compile", json={"chat_id": "fresh-chat"})
+
+    assert compiled.status_code == 200, compiled.text
+    assert compiled.json()["data"]["compiled"]["title"] == "Chat Session fresh-chat"
+    assert world.manager.knowledge_base.add_content.await_args.kwargs["metadata"]["owner_id"] == filed_for
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_creating_a_context_keeps_the_status_of_a_refusal(world, monkeypatch, status):
+    refused = AsyncMock(side_effect=HTTPException(status_code=status, detail="refused"))
+    monkeypatch.setattr("api.chat_knowledge.context_owner_id", refused)
+
+    assert _create(world, ALICE).status_code == status
