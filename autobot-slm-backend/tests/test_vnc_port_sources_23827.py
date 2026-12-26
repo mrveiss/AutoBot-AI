@@ -147,8 +147,41 @@ def test_no_role_states_a_vnc_port_of_its_own() -> None:
     assert stated.search("vnc: 5900  # x") and not stated.search("# display :1 is 5901")
 
 
+_NAMED = re.compile(r"(?<![\w.])vnc_port(?!\w)")
+_REGISTRATION = "roles/vnc/tasks/register-credentials.yml"
+# The SLM's API calls the field `vnc_port`, so the body the role sends has it once, with the role's own port as value.
+_API_FIELD = re.compile(
+    r'^( +node_credentials_body:\n(?: {6}.*\n)*?) {6}vnc_port: "\{\{ vnc_rfb_port \| int \}\}"$', re.MULTILINE
+)
+
+
+def _vnc_port_names(rel: str, text: str) -> list[str]:
+    return _NAMED.findall(_API_FIELD.sub(r"\1", text, count=1) if rel == _REGISTRATION else text)
+
+
 def test_one_name_no_longer_means_three_ports() -> None:
-    named = re.compile(r"(?<![\w.])vnc_port(?!\w)")
     files = [p for p in _ANSIBLE.rglob("*") if p.is_file() and p.suffix in {".yml", ".j2"}]
     assert len(files) > 100, "the scan does not reach the playbooks"
-    assert [str(p.relative_to(_ANSIBLE)) for p in files if named.search(p.read_text(encoding="utf-8"))] == []
+    texts = {p.relative_to(_ANSIBLE).as_posix(): p.read_text(encoding="utf-8") for p in files}
+    assert [rel for rel, text in texts.items() if _vnc_port_names(rel, text)] == []
+
+
+_FIELD = '      vnc_port: "{{ vnc_rfb_port | int }}"\n'
+_BODY = "  vars:\n    node_credentials_body:\n      port: 1\n"
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "refused"),
+    [
+        (_REGISTRATION, _BODY + _FIELD, 0),
+        ("roles/vnc/tasks/verify.yml", _BODY + _FIELD, 1),
+        (_REGISTRATION, _BODY + _FIELD + _FIELD, 1),
+        (_REGISTRATION, _BODY + _FIELD + '      port: "{{ vnc_port }}"\n', 1),
+        (_REGISTRATION, "  vars:\n" + _FIELD, 1),
+        (_REGISTRATION, _BODY + "    node_credentials_kind: VNC\n" + _FIELD, 1),
+        (_REGISTRATION, _BODY + '      vnc_port: "{{ websockify_port | int }}"\n', 1),
+        (_REGISTRATION, _BODY + '      vnc_port: "{{ vnc_rfb_port | default(vnc_port) }}"\n', 2),
+    ],
+)
+def test_only_the_field_of_the_api_body_may_have_that_name(rel: str, text: str, refused: int) -> None:
+    assert len(_vnc_port_names(rel, text)) == refused
