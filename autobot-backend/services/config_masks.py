@@ -16,6 +16,8 @@ _MARKS = (*_PLACEHOLDERS, quote(REDACTED_PLACEHOLDER, safe=""))
 _ABSENT = object()
 #: What says which list item is which. A list position does not: removing or reordering moves it (#23716).
 _IDENTITY_KEYS = ("id", "name")
+#: Where a list item's hidden value is sent. Another one means another item, or a value sent somewhere new (#23716).
+_DESTINATION_KEYS = ("url", "base_url", "endpoint", "host", "port")
 
 
 class MaskedValueError(PassThroughError, ValueError):
@@ -44,18 +46,37 @@ def _identity(item: Any) -> Any:
     return next(((k, item[k]) for k in _IDENTITY_KEYS if isinstance(item.get(k), (str, int)) and item[k] != ""), None)
 
 
-def _counterpart(item: Any, items: list, live_items: list, name: str) -> Any:
+def _holds_mask(value: Any) -> bool:
+    """True when a string anywhere in *value* holds a mask."""
+    if isinstance(value, (dict, list)):
+        return any(_holds_mask(inner) for inner in (value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and any(mark in value for mark in _MARKS)
+
+
+def _same_destination(item: Dict[str, Any], live: Dict[str, Any]) -> bool:
+    """True when *item* names the destination *live* does, as stored or as a read showed it."""
+    return all(
+        item.get(key) == live.get(key) or _echoes_live_read(item.get(key), live.get(key), key)
+        for key in _DESTINATION_KEYS
+    )
+
+
+def _counterpart(item: Any, items: list, live_items: list, shown_items: list) -> Any:
     """The live list item that *item* stands for, or ``_ABSENT``. Never chosen by position.
 
-    By ``id`` or ``name`` when that names one item on each side. Otherwise the live item that is *item*,
-    or that a read showed as *item*; two different ones shown alike give no safe match.
+    By ``id`` or ``name`` when that names one item on each side; an item that still holds a mask must also
+    name the same destination, or renaming one item to another's name would take its hidden value. Otherwise
+    the live item that is *item*, or that a read showed as *item* (*shown_items*, in the order of
+    *live_items*); two different ones shown alike give no safe match.
     """
     identity = _identity(item)
     if identity is not None and sum(_identity(other) == identity for other in items) == 1:
         named = [live for live in live_items if _identity(live) == identity]
-        if len(named) <= 1:
-            return named[0] if named else _ABSENT
-    alike = [live for live in live_items if item == live or item == redact_nested(live, name=name)]
+        if not named or (len(named) == 1 and _holds_mask(item) and not _same_destination(item, named[0])):
+            return _ABSENT
+        if len(named) == 1:
+            return named[0]
+    alike = [live for live, shown in zip(live_items, shown_items) if item in (live, shown)]
     return alike[0] if alike and all(live == alike[0] for live in alike) else _ABSENT
 
 
@@ -65,9 +86,12 @@ def _restore_list(values: list, live_value: Any, name: str) -> list:
     An item with no counterpart is left as sent, mask and all, so the save or rollback is refused.
     """
     live_items = live_value if isinstance(live_value, list) else []
-    if live_items and values == redact_nested(live_items, name=name):
+    shown_items = redact_nested(live_items, name=name)
+    if live_items and values == shown_items:
         return live_items
-    held = [(item, _counterpart(item, values, live_items, name)) for item in values]
+    if not isinstance(shown_items, list):  # masked whole, so no item was shown
+        shown_items = live_items
+    held = [(item, _counterpart(item, values, live_items, shown_items)) for item in values]
     return [item if live is _ABSENT else _restore_value(item, live, name) for item, live in held]
 
 
@@ -107,7 +131,9 @@ def refuse_masked(values: Any, live: Any, path: Tuple[str, ...] = ()) -> None:
     elif isinstance(values, list):
         live_items = live if isinstance(live, list) else []
         for index, value in enumerate(values):
-            held = _counterpart(value, values, live_items, path[-1] if path else "")
+            if not _holds_mask(value):
+                continue
+            held = _counterpart(value, values, live_items, live_items)  # restored values: compared as stored
             refuse_masked(value, None if held is _ABSENT else held, (*path, str(index)))
     elif isinstance(values, str) and values != live and any(mark in values for mark in _MARKS):
         raise MaskedValueError(path)

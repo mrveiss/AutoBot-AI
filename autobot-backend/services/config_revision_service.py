@@ -49,6 +49,32 @@ def redact_secrets(config_dict: Dict[str, Any] | None) -> Dict[str, Any] | None:
     return {k: (_REDACTED if _is_secret_key(k, v) else redact_nested(v, name=str(k))) for k, v in config_dict.items()}
 
 
+def compute_flat_diff(before: Dict[str, Any], after: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
+    """Return a flat dict of keys whose values changed between *before* and *after*.
+
+    Only leaf values are compared; nested dicts are recursed into.
+    """
+    diff: Dict[str, Any] = {}
+    for key in set(before) | set(after):
+        full_key = f"{prefix}.{key}" if prefix else key
+        bval = before.get(key)
+        aval = after.get(key)
+        if isinstance(bval, dict) and isinstance(aval, dict):
+            diff.update(compute_flat_diff(bval, aval, prefix=full_key))
+        elif bval != aval:
+            diff[full_key] = {"before": bval, "after": aval}
+    return diff
+
+
+def compute_shown_diff(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """:func:`compute_flat_diff` for a response: every changed key, its values masked as a read masks them.
+
+    A key whose two sides look the same once masked is a changed credential, so both sides are the mask (#23716).
+    """
+    shown = compute_flat_diff(redact_secrets(before) or {}, redact_secrets(after) or {})
+    return {key: shown.get(key, {"before": _REDACTED, "after": _REDACTED}) for key in compute_flat_diff(before, after)}
+
+
 def compute_diff(
     before: Dict[str, Any] | None,
     after: Dict[str, Any],

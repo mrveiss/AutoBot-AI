@@ -7,6 +7,8 @@ Saving a setting, changing the model and rolling a revision back no longer copy 
 
 Copies already in either file, such as an old Redis password, are not removed or masked: that needs the approval queue. Comments in `config.yaml` are still lost on a save, as before.
 
-A save or rollback that still holds a redaction mask inside a value is refused and names the key. A new or changed value that contains a mask spelling (`**********`, `***REDACTED***`, `<redacted>`) is refused, free text included. A list item gets its hidden value back by its `id` or `name`, never by its position; where no item matches safely the save is refused.
+A save or rollback that still holds a redaction mask inside a value is refused and names the key. A new or changed value that contains a mask spelling (`**********`, `***REDACTED***`, `<redacted>`) is refused, free text included. A list item gets its hidden value back by its `id` or `name`, never by its position; where no item matches safely the save is refused. That includes an item whose URL, host or port changed while its secret was left masked: enter the secret again.
+
+The settings sync response no longer returns stored credentials: it lists each changed key with masked values.
 
 Two limits. A value saved from a page that equals the effective one is not pinned, so it follows a later change of the variable or default behind it. Rolling back an old revision can write a non-secret value that came from the environment when the revision was made.

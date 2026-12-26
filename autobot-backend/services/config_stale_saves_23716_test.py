@@ -10,6 +10,7 @@ The other worker is a direct write to the file, which this process's caches do n
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 from api import settings_config
 from api.settings import router
 from api.user_management.dependencies import get_db_session
-from autobot_shared.secret_redaction import redact_nested
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
 from config.loader import ENV_VAR_MAPPINGS
 from config.manager import ConfigManager
 from services import config_merge, config_service
@@ -144,6 +145,36 @@ def test_a_list_item_with_no_safe_match_is_refused_not_given_a_neighbours_value(
         restore_masks({"hosts": [renamed]}, live)
 
     assert "hosts.0.password" in str(refusal.value)
+
+
+def test_a_name_taken_over_from_a_removed_item_does_not_take_its_hidden_value():
+    live = {"hosts": [{**item, "host": f"{item['name']}.example.test"} for item in _hosts("a", "b")]}
+    first = redact_nested(live)["hosts"][0]
+
+    assert restore_masks({"hosts": [first]}, live) == {"hosts": live["hosts"][:1]}
+    with pytest.raises(MaskedValueError):
+        restore_masks({"hosts": [{**first, "name": "b"}]}, live)  # "b" removed, "a" renamed to it
+
+
+def test_a_sync_response_masks_what_was_stored(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr("constants.path_constants.PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
+    revisions = MagicMock(return_value=MagicMock(create_revision=AsyncMock()))
+    monkeypatch.setattr("api.settings.ConfigRevisionService", revisions)
+    client = _settings_client(monkeypatch)
+
+    def _sync(key: str) -> dict:
+        llm = {"unified": {"cloud": {"api_key": key}}}  # as a page is shown it
+        body = {"settings": {"backend": {"timeout": 9, "llm": llm}}}
+        response = client.post("/api/settings/sync", json=body)
+        assert response.status_code == 200, response.text
+        assert _OLD not in response.text and _NEW not in response.text
+        return response.json()["changed"]
+
+    key_path = "backend.llm.unified.cloud.api_key"
+    changed = _sync(REDACTED_PLACEHOLDER)  # the key sent back as it was shown
+    assert changed["backend.timeout"] == {"before": 7, "after": 9}
+    assert key_path not in changed
+    assert _sync(_NEW)[key_path] == {"before": REDACTED_PLACEHOLDER, "after": REDACTED_PLACEHOLDER}
 
 
 def test_strings_that_read_alike_are_not_told_apart_by_position():
