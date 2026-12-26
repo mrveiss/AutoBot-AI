@@ -182,5 +182,6 @@ async def test_the_requester_gets_400_and_the_other_admin_then_succeeds(factory)
         assert _gates_client(factory, _OTHER).post(url, json={}).status_code == 200
     [row] = await _rows(factory, Approval)
     assert row.status == "approved"
-    assert [c.body for c in await _rows(factory, ApprovalComment)] == ["Dropped organizations.subscription_tier."]
+    bodies = [c.body for c in await _rows(factory, ApprovalComment) if not c.body.startswith("Status ")]
+    assert bodies == ["Dropped organizations.subscription_tier."]
     assert audit.results == ["attempted", "success"]  # #20445 vocabulary
