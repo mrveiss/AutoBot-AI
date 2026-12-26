@@ -124,7 +124,7 @@ async def _send(name: str, provider) -> None:
     request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="m")
     try:
         await provider._chat_completion_impl(request)
-    except Exception:  # nosec B110 - the assertion is on what was sent
+    except Exception:  # nosec B110  # the assertion is on what was sent
         pass
 
 
