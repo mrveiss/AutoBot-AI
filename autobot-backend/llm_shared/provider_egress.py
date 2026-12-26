@@ -79,6 +79,27 @@ async def assert_provider_call_allowed(provider: Any) -> None:
         await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
 
 
+async def switch_refusal(registry: Any) -> str | None:
+    """Why *registry* had no provider to give, when the switch refuses some of its providers; None otherwise.
+
+    For a caller left without a provider: "none available" would send the user looking at keys and networks.
+    """
+    if not external_apis_disabled():
+        return None
+    refused = []
+    for name in sorted(str(entry["name"]) for entry in registry.list_providers()):
+        try:
+            await assert_provider_call_allowed(registry.get_provider_by_name(name))
+        except EgressBlockedError:
+            refused.append(name)
+    if not refused:
+        return None
+    return (
+        "No language model provider is available: AUTOBOT_DISABLE_EXTERNAL_APIS is on, "
+        f"so these external providers are not used: {', '.join(refused)}"
+    )
+
+
 def guard_health_check(check: Callable[..., Awaitable[bool]]) -> Callable[..., Awaitable[bool]]:
     """Wrap a provider's ``is_available``: a provider the switch refuses is not available, and is not asked."""
     if getattr(check, "_egress_guarded", False):

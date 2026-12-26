@@ -38,6 +38,7 @@ from .models import LLMRequest, LLMResponse
 from .optimization.rate_limiter import RateLimitError
 from .provider_auth import ProviderAuthError
 from .provider_degradation import AllCredentialsNeedReauthError, get_degradation_store
+from .provider_egress import switch_refusal
 from .provider_error_category import (
     ProviderErrorCategory,
     ProviderFailure,
@@ -492,7 +493,8 @@ class ModelFallbackCoordinator:
             # Not a rate limit: no fallback hop can help, and retrying is futile (#15022).
             return LLMResponse(content="", error=str(exc), model=request.model_name or "")
         if provider is None:
-            return LLMResponse(content="", error="All providers unavailable", model=request.model_name or "")
+            reason = await switch_refusal(registry) or "All providers unavailable"
+            return LLMResponse(content="", error=reason, model=request.model_name or "")
         if hop_guard is not None:
             await hop_guard(request.metadata.get("selected_provider") or provider.provider_name)
         # BaseProvider.chat_completion() raises RateLimitError when backoff exhausted.
