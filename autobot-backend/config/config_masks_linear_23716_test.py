@@ -6,8 +6,8 @@
 
 import pytest
 
+import config.config_masks as config_masks
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
-from services import config_masks
 
 _SIZE = 200
 

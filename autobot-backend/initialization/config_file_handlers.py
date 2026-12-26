@@ -11,8 +11,8 @@ The message holds the file name only; the path is in the log.
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from config.config_masks import MaskedValueError
 from config.loader import ConfigFileUnloadableError
-from services.config_masks import MaskedValueError
 
 
 def register_config_file_handlers(app: FastAPI) -> None:

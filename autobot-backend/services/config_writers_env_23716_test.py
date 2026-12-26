@@ -15,10 +15,10 @@ import pytest
 import yaml
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
+from config.config_masks import MaskedValueError
 from config.loader import ENV_VAR_MAPPINGS
 from config.manager import ConfigManager
 from services import config_merge, config_service
-from services.config_masks import MaskedValueError
 from services.config_rollback import apply_snapshot
 from services.config_service import ConfigService
 

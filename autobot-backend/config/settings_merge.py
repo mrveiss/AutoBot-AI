@@ -18,6 +18,7 @@ from typing import Any, Dict, Iterable, Set, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
+from config.config_masks import restore_masks
 from config.loader import deep_merge, require_loadable
 
 logger = logging.getLogger(__name__)
@@ -94,8 +95,6 @@ def replace_chosen(
     *held* is the file as it was and *view* what a read showed. A mask is put back from *view*, or the save is
     refused; where that leaves the value as shown, the file keeps what it held.
     """
-    from services.config_masks import restore_masks  # here: this module is on the logging-manager init path
-
     new, shown, kept, leaf = _at(data, path), _at(view, path), _at(held, path), path[-1]
     if new is _MISSING:
         return

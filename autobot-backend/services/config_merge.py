@@ -11,9 +11,9 @@ import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock
 from config import config_manager
+from config.config_masks import restore_masks
 from config.loader import deep_merge
 from config.settings_merge import apply_changes, edited_only, merge_into_settings_file
-from services.config_masks import restore_masks
 
 
 def _load_persisted_raw() -> Dict[str, Any]:

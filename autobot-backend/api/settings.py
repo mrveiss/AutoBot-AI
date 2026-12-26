@@ -45,9 +45,9 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from celery_app import celery_app
+from config.config_masks import keep_live_secrets
 from config.settings_merge import leaf_paths
 from services import telemetry_settings
-from services.config_masks import keep_live_secrets
 from services.config_revision_service import ConfigRevisionService
 from services.config_revision_service import compute_flat_diff as _compute_flat_diff
 from services.config_revision_service import compute_shown_diff
