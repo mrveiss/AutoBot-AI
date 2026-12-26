@@ -29,7 +29,7 @@ async def test_mcp_search_does_not_opt_out_of_the_serving_check(filters):
     ]
     mock_kb.ownership_manager = KnowledgeOwnership(None)  # #16665: results are scoped to the caller
 
-    with patch("api.knowledge_mcp.get_knowledge_base", return_value=mock_kb):
+    with patch("api.knowledge_mcp.get_knowledge_base_async", return_value=mock_kb):
         response = await mcp_search_knowledge_base(
             request=KnowledgeSearchRequest(query="redis", top_k=5, filters=filters),
             current_user={"user_id": "test-user"},

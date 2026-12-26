@@ -20415,15 +20415,15 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves get_knowledge_base dependency"""
         from api import knowledge_mcp
 
-        # Verify get_knowledge_base is defined
-        self.assertTrue(hasattr(knowledge_mcp, "get_knowledge_base"))
+        # Verify the canonical accessor is what the module uses (#18122)
+        self.assertTrue(hasattr(knowledge_mcp, "get_knowledge_base_async"))
 
         # Verify it's used in endpoints
         search_source = inspect.getsource(knowledge_mcp.mcp_search_knowledge_base)
-        self.assertIn("get_knowledge_base()", search_source)
+        self.assertIn("_live_knowledge_base()", search_source)
 
         stats_source = inspect.getsource(knowledge_mcp.mcp_get_knowledge_stats)
-        self.assertIn("get_knowledge_base()", stats_source)
+        self.assertIn("_live_knowledge_base()", stats_source)
 
     def test_batch_162_migration_preserves_pydantic_models(self):
         """Verify migration preserves Pydantic request models"""
@@ -20500,12 +20500,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves knowledge stats with optional details"""
         from api import knowledge_mcp
 
-        # Verify mcp_get_knowledge_stats includes conditional details
         stats_source = inspect.getsource(knowledge_mcp.mcp_get_knowledge_stats)
         self.assertIn("request.include_details", stats_source)
-        self.assertIn("total_documents", stats_source)
-        self.assertIn("vector_store_type", stats_source)
-        self.assertIn("embedding_model", stats_source)
+        helper_source = inspect.getsource(knowledge_mcp._knowledge_stats)  # #13569
+        self.assertIn("total_documents", helper_source)
+        self.assertIn("vector_store_type", helper_source)
+        self.assertIn("embedding_model", helper_source)
 
     def test_batch_162_migration_preserves_topic_summarization(self):
         """Verify migration preserves topic summarization with LLM fallback"""

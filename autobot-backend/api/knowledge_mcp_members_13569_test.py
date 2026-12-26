@@ -63,7 +63,7 @@ def _kb():
 
 @pytest.mark.asyncio
 async def test_the_stats_resource_is_json_of_values_that_exist() -> None:
-    with patch.object(knowledge_mcp, "get_knowledge_base", return_value=_kb()):
+    with patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=_kb()):
         response = await knowledge_mcp.read_kb_resource({"uri": "kb://stats"}, {"user_id": "u"})
 
     assert response["success"] is True
@@ -78,7 +78,7 @@ async def test_the_stats_resource_is_json_of_values_that_exist() -> None:
 @pytest.mark.asyncio
 async def test_detailed_stats_add_the_redis_values() -> None:
     request = knowledge_mcp.KnowledgeStatsRequest(include_details=True)
-    with patch.object(knowledge_mcp, "get_knowledge_base", return_value=_kb()):
+    with patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=_kb()):
         response = await knowledge_mcp.mcp_get_knowledge_stats(request, {"user_id": "u"})
 
     assert response["success"] is True

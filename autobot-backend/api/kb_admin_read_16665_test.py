@@ -70,7 +70,7 @@ async def test_a_bare_user_id_never_carries_the_admin_input(audit):
 
 @pytest.mark.asyncio
 async def test_mcp_search_gives_an_admin_every_fact_and_a_user_only_their_own(audit):
-    with patch.object(knowledge_mcp, "get_knowledge_base", return_value=FakeKB()):
+    with patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=FakeKB()):
         as_admin = await knowledge_mcp.mcp_search_knowledge_base(KnowledgeSearchRequest(query="q"), ADMIN)
         as_bob = await knowledge_mcp.mcp_search_knowledge_base(KnowledgeSearchRequest(query="q"), BOB)
 
@@ -147,7 +147,7 @@ def _mcp_reads():
 async def test_plain_mcp_read_tool_gives_an_admin_another_users_private_fact(tool, audit):
     read = _mcp_reads()[tool]
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=FakeKB()),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=FakeKB()),
         patch.object(knowledge_mcp, "_get_chat_ollama", return_value=None),
     ):
         as_admin, as_bob = text_of(await read(ADMIN)), text_of(await read(BOB))
@@ -161,7 +161,7 @@ async def test_prompt_feeding_mcp_tool_gives_an_admin_no_cross_user_fact(tool, a
     """Owner 2026-11-21: summarize and qa feed a prompt, so an admin reads by the normal rules (no bypass)."""
     read = _mcp_reads()[tool]
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=FakeKB()),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=FakeKB()),
         patch.object(knowledge_mcp, "_get_chat_ollama", return_value=None),
     ):
         as_admin = text_of(await read(ADMIN))

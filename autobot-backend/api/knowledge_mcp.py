@@ -28,7 +28,6 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.ownership_index import refuses_platform_wide
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine
@@ -49,7 +48,7 @@ from knowledge.schemas.mcp import (
 )
 from knowledge.search_filters import caller_principal, filter_for_caller, filter_for_user_id, scoped_reader
 from knowledge.write_scope import add_document_as
-from knowledge_base import KnowledgeBase
+from knowledge_factory import get_knowledge_base_async
 from services.kb_wipe_request import request_vector_flush
 from services.mcp_bridge_manifest import MCPBridgeManifest
 from type_defs.common import Metadata
@@ -66,9 +65,15 @@ MANIFEST = MCPBridgeManifest(
 logger = get_logger(__name__)
 router = APIRouter(tags=["knowledge_mcp", "mcp", "langchain"])
 
-# Issue #13026: KnowledgeBase.__init__() takes no parameters (config is read internally via SSOT config, same as
-# dependencies.provide_knowledge_base()) -- the config_manager= kwarg raised TypeError on every call.
-get_knowledge_base = lazy_singleton(KnowledgeBase)
+_KB_UNAVAILABLE = "Knowledge base not available"
+
+
+async def _live_knowledge_base():
+    """The one shared KnowledgeBase, or 503 when it could not be initialised (#18122)."""
+    kb = await get_knowledge_base_async()
+    if kb is None:
+        raise HTTPException(status_code=503, detail=_KB_UNAVAILABLE)
+    return kb
 
 
 def get_vectors_redis_client():
@@ -453,9 +458,8 @@ async def mcp_search_knowledge_base(
     Issue #744: Requires authenticated user. #16665: results are the caller's own visible facts.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
         # #13009/#18946: quarantined facts excluded; caller filter AND-ed in. #18820: KB.search withholds the rest.
         results = await kb.search(
             query=request.query,
@@ -503,8 +507,8 @@ async def mcp_add_to_knowledge_base(
     """MCP tool: add a document (#744); only admins set who owns or sees it -- platform-wide asks get 403 (#16663)."""
     if refuses_platform_wide(request.metadata, current_user.get("role")):  # before the try: it swallows errors
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         doc_id = await add_document_as(  # #19517: drops the caller's ownership, stamps their own id
             kb, current_user, content=request.content, metadata=request.metadata, source=request.source
         )
@@ -529,9 +533,8 @@ async def mcp_get_knowledge_stats(
 
     Issue #744: Requires authenticated user.
     """
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
         stats = await _knowledge_stats(kb, request.include_details)
 
         return {"success": True, "stats": stats}
@@ -556,8 +559,8 @@ async def mcp_summarize_knowledge_topic(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are summarised.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         topic = request.get("topic")
         max_length = request.get("max_length", 500)
 
@@ -619,8 +622,8 @@ async def mcp_vector_similarity_search(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts are returned.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         query = request.get("query")
         top_k = request.get("top_k", QueryDefaults.DEFAULT_TOP_K)
         threshold = request.get("threshold", 0.7)
@@ -673,8 +676,8 @@ async def mcp_langchain_qa_chain(
     Issue #744: Requires authenticated user. #16665: only the caller's visible facts reach the prompt.
     """
     caller_principal(current_user)  # 401 before the try below, which would swallow it
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         question = request.get("question")
         context_size = request.get("context_size", 3)
 
@@ -892,14 +895,14 @@ async def mcp_redis_vector_operations(
     Issue #744: Requires authenticated user. ``flush`` deletes nothing (#21048, #17038): it requests a knowledge
     wipe, for an admin user only, and the wipe runs after a human approves it.
     """
+    operation = request.get("operation")
+    params = request.get("params", {})
+    kb = None if operation == "flush" else await _live_knowledge_base()  # a wipe request needs no KB
     try:
-        operation = request.get("operation")
-        params = request.get("params", {})
         if operation == "flush":
             async with get_async_session_factory()() as session:  # only this branch needs the database
                 return await request_vector_flush(current_user, session)
 
-        kb = get_knowledge_base()
         vectors_client = get_vectors_redis_client()
 
         # Use dispatch table (Issue #315 - reduced depth)
@@ -949,11 +952,13 @@ async def get_mcp_schema(
 async def mcp_health():
     """Check if MCP bridge is healthy"""
     try:
-        kb = get_knowledge_base()
+        kb = await get_knowledge_base_async()
+        if kb is None:
+            return {"status": "unhealthy", "error": _KB_UNAVAILABLE}
         return {
             "status": "healthy",
-            "knowledge_base_initialized": kb is not None,
-            "vector_store_connected": kb.vector_store is not None if kb else False,
+            "knowledge_base_initialized": True,
+            "vector_store_connected": kb.vector_store is not None,
         }
     except Exception:
         logger.exception("Unexpected error")
@@ -985,8 +990,8 @@ async def list_kb_resources(
     - kb://doc/<ID> - specific document
     - kb://chunk/<ID> - specific chunk
     """
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
         resources = []
 
         # Get recent documents as resources
@@ -1052,9 +1057,8 @@ async def read_kb_resource(
     resource_type = parts[0]
     identifier = parts[1] if len(parts) > 1 else None
 
+    kb = await _live_knowledge_base()
     try:
-        kb = get_knowledge_base()
-
         if resource_type == "stats":
             # Return KB statistics as JSON
             content = json.dumps(await _knowledge_stats(kb))

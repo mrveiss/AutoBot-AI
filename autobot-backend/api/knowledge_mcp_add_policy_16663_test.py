@@ -25,7 +25,7 @@ async def _add(metadata: dict, role: str):
     kb = MagicMock()
     kb.add_document = AsyncMock(return_value="doc-1")
     request = SimpleNamespace(content="c", metadata=metadata, source="mcp")
-    with patch.object(mod, "get_knowledge_base", MagicMock(return_value=kb)):
+    with patch.object(mod, "get_knowledge_base_async", AsyncMock(return_value=kb)):
         response = await mod.mcp_add_to_knowledge_base(request, current_user={"user_id": "u1", "role": role})
     return response, kb
 
@@ -41,7 +41,7 @@ async def test_a_non_admin_asking_for_platform_wide_reach_gets_403(metadata):
     kb = MagicMock()
     kb.add_document = AsyncMock()
     request = SimpleNamespace(content="c", metadata=metadata, source="mcp")
-    with patch.object(mod, "get_knowledge_base", MagicMock(return_value=kb)):
+    with patch.object(mod, "get_knowledge_base_async", AsyncMock(return_value=kb)):
         with pytest.raises(HTTPException) as err:
             await mod.mcp_add_to_knowledge_base(request, current_user={"user_id": "u1", "role": "user"})
 
@@ -81,7 +81,7 @@ async def test_a_non_admin_cannot_file_a_fact_into_another_org_group_or_share():
     kb = MagicMock()
     kb.add_document = AsyncMock(side_effect=_store)
     request = SimpleNamespace(content="c", metadata=sent, source="mcp")
-    with patch.object(mod, "get_knowledge_base", MagicMock(return_value=kb)):
+    with patch.object(mod, "get_knowledge_base_async", AsyncMock(return_value=kb)):
         response = await mod.mcp_add_to_knowledge_base(request, current_user={"user_id": "u1", "role": "user"})
 
     assert response["success"] is True

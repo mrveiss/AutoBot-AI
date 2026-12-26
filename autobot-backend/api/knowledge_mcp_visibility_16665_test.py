@@ -28,7 +28,7 @@ BOB = {"user_id": "bob"}
 @pytest.fixture(autouse=True)
 def _kb():
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=FakeKB()),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=FakeKB()),
         patch.object(knowledge_mcp, "_get_chat_ollama", return_value=None),
     ):
         yield
@@ -108,7 +108,7 @@ QUARANTINE_ROUTES = [_search, _summarize, _vector, _qa, _read_doc, _read_chunk]
 
 async def _as(route, user, kb):
     with (
-        patch.object(knowledge_mcp, "get_knowledge_base", return_value=kb),
+        patch.object(knowledge_mcp, "get_knowledge_base_async", return_value=kb),
         patch("services.audit_logger.audit_log", new=AsyncMock(return_value=True)),
     ):
         return text_of(await route(user))

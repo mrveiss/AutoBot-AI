@@ -52,7 +52,7 @@ def world(monkeypatch):
     monkeypatch.setattr(request_mod, "plan_kb_wipe", plan)
     monkeypatch.setattr(request_mod, "propose_kb_wipe", propose)
     monkeypatch.setattr(knowledge, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
-    monkeypatch.setattr(knowledge_mcp, "get_knowledge_base", lambda: kb)
+    monkeypatch.setattr(knowledge_mcp, "get_knowledge_base_async", AsyncMock(return_value=kb))
     monkeypatch.setattr(knowledge_mcp, "get_vectors_redis_client", lambda: vectors)
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=MagicMock(name="session"))

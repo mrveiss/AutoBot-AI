@@ -345,7 +345,7 @@ async def test_a_knowledge_mcp_admin_read_whose_audit_fails_is_a_503_not_an_erro
 
     kb = _kb([PRIVATE_OF_B, OWN])
     kb.vector_store = object()  # the vector tool only searches when a store is attached
-    with patch.object(mcp, "get_knowledge_base", return_value=kb):
+    with patch.object(mcp, "get_knowledge_base_async", return_value=kb):
         with _Audit(AsyncMock(side_effect=RuntimeError("db down"))), pytest.raises(HTTPException) as refused:
             await _MCP_ADMIN_READS[tool](mcp)
         assert refused.value.status_code == 503
