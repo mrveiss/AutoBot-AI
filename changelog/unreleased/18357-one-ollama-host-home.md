@@ -5,4 +5,6 @@ issue: 18357
 ---
 The Ollama address clients dial now has one home, `config.ollama_url`. An installation that sets only `OLLAMA_HOST` (bare host, `host:port` or URL) is now honoured by the consumers that read it. `AUTOBOT_OLLAMA_URL`, which was read by nothing, now applies unless it is a shipped loopback default. Order: `AUTOBOT_OLLAMA_ENDPOINT`, `AUTOBOT_OLLAMA_URL`, `AUTOBOT_OLLAMA_HOST`, `OLLAMA_HOST`, loopback. A bind-all value (`0.0.0.0`, `::`) is never dialed, and credentials written in an address are dropped. `vm.ollama` and `port.ollama` describe an Ollama node, so a gateway URL (https or with a path) does not change them. The NPU client's embedding fallback uses the dialed URL under the outbound egress policy.
 
-Not changed here, so these do not follow a gateway URL: chat (`backend.llm.ollama.endpoint`), the overseer agent, the command explanation service, the config manager (`config/model_config.py`, `config/service_config.py`, `config/defaults.py`), the system validator and the native deployment check.
+The overseer agent, the command explanation service, the config manager and the system validator use that address too, and saving the settings no longer stores it as if someone had typed it.
+
+Not changed here, so these do not follow a gateway URL: chat (`llm_handler.py` and the chat API) and the native deployment check.

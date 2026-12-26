@@ -28,7 +28,7 @@ from autobot_shared.ssot_constants import RetryConfig
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
-from services.config_merge import merge_into_persisted
+from services.config_merge import keep_unedited_addresses, merge_into_persisted
 from services.config_repair_check import RepairCheck
 from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
@@ -537,6 +537,7 @@ class ConfigService:
                 # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
                 filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
                 ConfigService._keep_persisted_bind_host(filtered_config)
+                filtered_config = keep_unedited_addresses(filtered_config, ConfigService.get_full_config)
                 if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
                     filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
                 ConfigService._save_config_to_file(merge_into_persisted(filtered_config) if merge else filtered_config)

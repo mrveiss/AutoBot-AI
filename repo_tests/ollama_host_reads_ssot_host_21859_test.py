@@ -251,13 +251,8 @@ def test_only_the_ssot_homes_derive_the_ollama_host_from_the_environment():
 
 
 _PART_KEYS = frozenset({"vm.ollama", "port.ollama"})
-_LOCKED = "open PR #23820 holds the file; move to config.ollama_url once it is on main (#18357)"
 #: file -> (sites, why it may build the URL itself). Exact: a new site fails, and so does a stale entry.
 _REBUILDS = {
-    "autobot-backend/agents/overseer/command_explanation_service.py": (1, _LOCKED),
-    "autobot-backend/agents/overseer/overseer_agent.py": (1, _LOCKED),
-    "autobot-backend/config/model_config.py": (2, _LOCKED),
-    "autobot-backend/config/service_config.py": (1, _LOCKED),
     "autobot-backend/services/npu_client.py": (1, "a caller's own host or port overrides the SSOT URL"),
 }
 

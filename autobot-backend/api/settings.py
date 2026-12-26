@@ -588,8 +588,8 @@ async def sync_config(
     caller can display a confirmation to the user.
     """
     from config.loader import deep_merge
-    from config.settings_merge import merge_into_settings_file
     from constants.path_constants import PATH
+    from services.config_merge import merge_sync_into_settings
 
     if not request.settings:
         return ConfigSyncResponse(status="skipped", changed={}, unchanged_keys=0)
@@ -627,7 +627,7 @@ async def sync_config(
     merged_config = deep_merge(copy.deepcopy(before_config), request.settings)
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
-    await asyncio.to_thread(merge_into_settings_file, settings_file, request.settings)  # raw file, never the view above
+    await asyncio.to_thread(merge_sync_into_settings, settings_file, request.settings, before_config)  # raw file only
 
     # Invalidate the ConfigService cache so the next read picks up the new file.
     ConfigService.clear_cache()

@@ -48,6 +48,9 @@ AutoBot dials the first of these that names a usable address: `AUTOBOT_OLLAMA_EN
 - A port written in `OLLAMA_HOST` wins over a default `AUTOBOT_OLLAMA_PORT`; any other port there wins over it.
 - A bind-all value such as `0.0.0.0` is never dialed. Credentials in an address are not supported and are dropped.
 - `AUTOBOT_OLLAMA_HOST` is a host: a scheme, port or path written in it is not used.
+- In the backend's chat and config manager, a `backend.llm.ollama.endpoint` in `config.yaml` that is not one of the
+  unset forms still beats every environment variable above. A `backend.llm.ollama.gpu_endpoint` applies to its
+  `gpu_models`. When no variable names an address, the config manager uses `infrastructure.hosts.ollama`.
 
 The URL is what AutoBot dials. A few readers use the host and `AUTOBOT_OLLAMA_PORT` instead (the node): an endpoint
 or URL sets that host only when it is plain `http`, has no path and uses the node's port, and never sets the port.
