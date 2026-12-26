@@ -1071,7 +1071,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"

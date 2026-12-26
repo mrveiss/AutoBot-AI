@@ -8,7 +8,8 @@ Permission Matcher - Claude Code Style Permission System
 Provides glob-pattern matching for commands with precedence handling.
 Supports Allow/Ask/Deny rules with wildcard patterns.
 
-Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based)
+Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based). No mode skips a deny rule: the
+admin-only bypass modes skip the questions, not the refusals (#17852).
 
 DENY and ASK rules are tried against the line and against each command it runs, as
 parsed (``security.command_forms``, ``security.rule_patterns``). A line that cannot
@@ -245,16 +246,16 @@ class PermissionMatcher:
         """
         line = _Line.read(tool, command)
 
-        # Unknown base rules: no mode or allow rule may approve anything (#17852)
-        if self.unavailable_reason is None:
-            mode_result = self._check_mode_override(tool, line)
-            if mode_result is not None:
-                return mode_result, None
-
-        # Precedence: DENY > ASK > ALLOW > DEFAULT
+        # A refusal comes before any mode: bypass skips the questions, not the refusals (#17852)
         if rule := _first_match(self.deny_rules, tool, line):
             logger.debug(f"DENY rule matched: {rule.pattern}")
             return MatchResult.DENY, rule
+
+        # Unknown base rules: no mode or allow rule may approve anything (#17852)
+        if self.unavailable_reason is None:
+            mode_result = self._check_mode_override()
+            if mode_result is not None:
+                return mode_result, None
 
         if self.unavailable_reason is not None:
             description = f"Permission rules unavailable: {self.unavailable_reason}"
@@ -278,56 +279,21 @@ class PermissionMatcher:
         logger.debug(f"No rule matched for {tool}: {command[:50]}...")
         return MatchResult.DEFAULT, None
 
-    def _check_mode_override(self, tool: str, line: _Line) -> MatchResult | None:
+    def _check_mode_override(self) -> MatchResult | None:
         """
-        Check if permission mode overrides normal rule matching.
-
-        Args:
-            tool: Tool name
-            line: The command as the deny rules see it
+        What the mode answers for a command no deny rule refused.
 
         Returns:
-            MatchResult if mode override applies, None otherwise
+            ALLOW in an admin's BYPASS or DONT_ASK mode, otherwise None: the rules decide.
+            PLAN and ACCEPT_EDITS are read by the tools they concern, not here.
         """
-        # Admin-only modes require admin privileges
-        if config.permission.is_admin_only_mode(self.mode) and not self.is_admin:
+        if self.mode not in (PermissionMode.BYPASS, PermissionMode.DONT_ASK):
+            return None
+        if not self.is_admin:
             logger.warning(f"Non-admin user attempted to use admin-only mode: {self.mode.value}")
-            # Fall through to normal rule matching
             return None
-
-        # Mode-specific behavior
-        if self.mode == PermissionMode.BYPASS:
-            # bypassPermissions: Skip all permission checks (ADMIN ONLY)
-            if self.is_admin:
-                logger.debug("BYPASS mode: Auto-allowing all commands (admin)")
-                return MatchResult.ALLOW
-            # Non-admin can't use bypass mode
-            return None
-
-        if self.mode == PermissionMode.DONT_ASK:
-            # dontAsk: Auto-approve everything except DENY rules (ADMIN ONLY)
-            if self.is_admin:
-                # Still check deny rules
-                if rule := _first_match(self.deny_rules, tool, line):
-                    logger.debug(f"DONT_ASK mode: DENY rule still applies: {rule.pattern}")
-                    return MatchResult.DENY
-                logger.debug("DONT_ASK mode: Auto-allowing (admin, no deny rule)")
-                return MatchResult.ALLOW
-            return None
-
-        if self.mode == PermissionMode.PLAN:
-            # plan: All write operations require approval
-            # This is a hint to the system, not enforced here
-            # Write tools should check this mode and require approval
-            return None
-
-        if self.mode == PermissionMode.ACCEPT_EDITS:
-            # acceptEdits: Accept file edits without approval
-            # This affects Write/Edit tools, handled by those tools
-            return None
-
-        # DEFAULT mode - use normal rule matching
-        return None
+        logger.debug(f"{self.mode.value}: allowed without a question (admin, no deny rule)")
+        return MatchResult.ALLOW
 
     def add_rule(
         self,

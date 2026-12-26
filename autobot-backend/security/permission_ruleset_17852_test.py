@@ -328,3 +328,21 @@ def test_a_base_ask_rule_cannot_be_removed_but_an_added_one_can(base: Permission
 
     assert base.remove_rule("Bash", "extra *") is True
     assert base.match("Bash", "extra x")[0] == MatchResult.DEFAULT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, runs", [("reboot", 0), ("sudo reboot", 0), ("curl https://example.invalid/x", 1)])
+async def test_bypass_skips_the_questions_not_the_refusals(command: str, runs: int) -> None:
+    """``curl`` has an ask rule: the contrast, which runs without a question in bypass."""
+    asked = AsyncMock(return_value=False)
+    executor = SecureCommandExecutor(require_approval_callback=asked, use_docker_sandbox=False, is_admin=True)
+    ran = AsyncMock(return_value={"return_code": 0})
+    with (
+        patch.object(config.permission, "enabled", True),
+        patch.object(config.permission, "mode", PermissionMode.BYPASS),
+    ):
+        with patch.object(executor, "_execute_command", ran):
+            await executor.run_shell_command(command)
+
+    assert ran.await_count == runs
+    assert asked.await_count == 0

@@ -5,28 +5,20 @@
 """
 Permissions API - Claude Code-Style Permission System Management
 
-Provides REST API endpoints for managing the permission system:
-- Get/Set permission mode
-- List/Add/Remove permission rules
-- View/Clear project approval memory
-- Get permission system status
-
-This API enables frontend components to configure and manage
-the Claude Code-style permission system.
+Read-only views of the permission system, a command preview, and the approval memory.
+Rules and the mode are changed in the rules file and the service settings, followed by a
+restart: no route changes them, because the command executor builds its own matcher and
+would not see the change (#23919).
 
 Usage:
+    GET  /api/permissions/status        - Get system status
     GET  /api/permissions/mode          - Get current mode
-    PUT  /api/permissions/mode          - Set mode
     GET  /api/permissions/rules         - List all rules
-    POST /api/permissions/rules         - Add a new rule
-    DELETE /api/permissions/rules       - Remove a rule
+    POST /api/permissions/check         - What a command would get; runs nothing
     GET  /api/permissions/memory/{path} - Get project approvals
     DELETE /api/permissions/memory/{path} - Clear project approvals
-    GET  /api/permissions/status        - Get system status
 
-Every route requires an administrator, so admin status is never read from the request
-(#23919). The rules and mode changed here live in this process's shared matcher only: the
-command executor builds its own, so they do not apply to the commands it runs (#23919).
+Every route requires an administrator; admin status is never read from the request (#23919).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,13 +27,9 @@ from api.schemas_system import (
     ApprovalRecordResponse,
     CheckCommandRequest,
     CheckCommandResponse,
-    PermissionAddRuleRequest,
     PermissionClearApprovalsResponse,
     PermissionMemoryStatsResponse,
-    PermissionModeRequest,
     PermissionModeResponse,
-    PermissionRemoveRuleRequest,
-    PermissionRuleMutateResponse,
     PermissionRuleResponse,
     PermissionRulesResponse,
     PermissionStatusResponse,
@@ -51,7 +39,7 @@ from api.schemas_system import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
+from autobot_shared.ssot_config import config
 from services.approval_memory import get_approval_memory
 from services.permission_matcher import PermissionMatcher, get_permission_matcher
 
@@ -135,56 +123,6 @@ async def get_permission_mode(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.put("/mode", response_model=PermissionModeResponse)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="set_permission_mode",
-    error_code_prefix="PERMISSIONS",
-)
-async def set_permission_mode(
-    request: PermissionModeRequest,
-    admin_check: bool = Depends(check_admin_permission),
-):
-    """
-    Set permission mode.
-
-    Args:
-        request: New mode to set
-
-    Issue #744: Requires admin authentication.
-    """
-    try:
-        # Validate mode
-        try:
-            new_mode = PermissionMode(request.mode)
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid mode: {request.mode}. " f"Valid modes: {[m.value for m in PermissionMode]}",
-            )
-
-        matcher = _admin_matcher()
-        if not matcher.set_mode(new_mode):
-            raise HTTPException(
-                status_code=403,
-                detail="Failed to set mode - permission denied",
-            )
-
-        allowed_modes = [m.value for m in matcher.get_allowed_modes()]
-
-        return PermissionModeResponse(
-            mode=matcher.get_mode().value,
-            enabled=config.permission.enabled,
-            is_admin_only=config.permission.is_admin_only_mode(matcher.get_mode()),
-            allowed_modes=allowed_modes,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to set permission mode: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
 @router.get("/rules", response_model=PermissionRulesResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -232,91 +170,6 @@ async def get_permission_rules(admin_check: bool = Depends(check_admin_permissio
         )
     except Exception as e:
         logger.error(f"Failed to get permission rules: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.post("/rules", response_model=PermissionRuleMutateResponse)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="add_permission_rule",
-    error_code_prefix="PERMISSIONS",
-)
-async def add_permission_rule(
-    request: PermissionAddRuleRequest,
-    admin_check: bool = Depends(check_admin_permission),
-):
-    """
-    Add a new permission rule.
-
-    Note: Adding ALLOW rules requires admin privileges.
-
-    Issue #744: Requires admin authentication.
-    """
-    try:
-        # Validate action
-        try:
-            action = PermissionAction(request.action)
-        except ValueError:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid action: {request.action}. " f"Valid actions: {[a.value for a in PermissionAction]}",
-            )
-
-        matcher = _admin_matcher()
-
-        if not matcher.add_rule(
-            tool=request.tool,
-            pattern=request.pattern,
-            action=action,
-            description=request.description,
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Failed to add rule - permission denied (ALLOW rules require admin)",
-            )
-
-        return {
-            "status": "success",
-            "message": f"Added {action.value} rule: {request.tool}({request.pattern})",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to add permission rule: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
-
-
-@router.delete("/rules", response_model=PermissionRuleMutateResponse)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="remove_permission_rule",
-    error_code_prefix="PERMISSIONS",
-)
-async def remove_permission_rule(
-    request: PermissionRemoveRuleRequest, admin_check: bool = Depends(check_admin_permission)
-):
-    """
-    Remove a permission rule.
-
-    Issue #744: Requires admin authentication.
-    """
-    try:
-        matcher = _admin_matcher()
-
-        if not matcher.remove_rule(request.tool, request.pattern):
-            raise HTTPException(
-                status_code=404,
-                detail=f"Rule not found or protected: {request.tool}({request.pattern})",
-            )
-
-        return {
-            "status": "success",
-            "message": f"Removed rule: {request.tool}({request.pattern})",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to remove permission rule: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
