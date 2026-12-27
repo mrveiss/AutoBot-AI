@@ -78,11 +78,6 @@ class GenericProvider(SpeechProvider):
         logger.info("Generic provider transcription completed: %d segments", len(segments))
         return segments
 
-    @property
-    def is_configured(self) -> bool:
-        """It needs no key: configured when it can run, as the settings screen lists it (#23689)."""
-        return self.is_available()
-
     def is_available(self) -> bool:
         """Generic can run only when the engine has a recognizer (the SpeechRecognition library)."""
         return self.engine.recognizer is not None

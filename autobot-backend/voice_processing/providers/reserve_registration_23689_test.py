@@ -4,8 +4,6 @@
 # Author: mrveiss
 """Vosk and Sphinx are registry providers when this host has them, below Whisper (#23689)."""
 
-import pytest
-
 import config
 from voice_processing import providers
 from voice_processing.providers import SpeechProviderRegistry, registry_init, selection
@@ -46,7 +44,6 @@ def test_the_vosk_preference_still_puts_vosk_ahead_of_whisper(monkeypatch):
     assert chain == ["VoskProvider", "WhisperProvider", "SphinxProvider"]
 
 
-@pytest.mark.parametrize("provider_id", ["generic", "tilde"])
-def test_the_settings_screen_offers_every_external_engine_that_needs_no_cloud_class(monkeypatch, provider_id):
+def test_the_settings_screen_does_not_offer_generic(monkeypatch):
     monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
-    assert provider_id in {entry["id"] for entry in selection.list_available_providers()}
+    assert [entry["id"] for entry in selection.list_available_providers()] == ["tilde"]

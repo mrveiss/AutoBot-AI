@@ -5,8 +5,9 @@
 """Which speech model transcribes: the live-speech one, or another one (#23664, #20110).
 
 Recorded files may be configured to use a larger model. A language with a model of its own
-(``ssot_hf_models.LANGUAGE_SPEECH_MODELS``) uses it for recordings and live speech alike, when it is installed and
-fits in memory; otherwise the model that would have run transcribes, and the choice carries a note saying so.
+(``ssot_hf_models.LANGUAGE_SPEECH_MODELS``) uses it when it is installed and fits in memory, for live speech on a
+host without a graphics card only when that is switched on; otherwise the model that would have run transcribes, and
+the choice carries a note saying why. A model, once loaded, stays in memory (#20097).
 :func:`recorded_pipeline` is the one place a caller asks.
 """
 
@@ -21,9 +22,9 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import (
     ModelIntegrityError,
+    cached_snapshot,
     get_pinned_revision,
     load_verified,
-    pinned_weight_files,
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
@@ -41,15 +42,17 @@ logger = get_logger(__name__)
 NOTE_MEMORY = "insufficient_memory"
 NOTE_LOAD_FAILED = "load_failed"
 NOTE_UNKNOWN = "unknown_model"
-NOTE_LANGUAGE_MODEL = "language_model_unavailable"
-
-#: Files a load reads besides the pinned weights: without them the model is not installed.
-_SUPPORT_FILES = ("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json")
+NOTE_NOT_INSTALLED = "language_model_not_installed"
+NOTE_LIVE_CPU = "language_model_off_for_live"
+_LOCK_POLL_SECONDS = 1.0
 
 _loaded: dict[str, Any] = {}
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
-_locks: dict[str, threading.Lock] = {}  # one per model, so that one model's load never waits for another's
+_locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here
+#: Held over the free-memory check and the load of any of these larger models, so two cannot both pass the check.
+_memory_lock = threading.Lock()
+_warned: set[tuple[str, str]] = set()
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
 
 
@@ -88,93 +91,113 @@ def select_model() -> ModelChoice:
         return _choice(WHISPER_MODEL, NOTE_UNKNOWN)
     if time.monotonic() < _retry_at.get(wanted, 0.0):
         return _choice(WHISPER_MODEL, NOTE_LOAD_FAILED)
-    needed = env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB") or RECORDED_SPEECH_MODELS[wanted]
-    if wanted not in _loaded and free_memory_mb() < needed:
-        logger.warning("Not enough free memory for %s; using %s", wanted, WHISPER_MODEL)
-        return _choice(WHISPER_MODEL, NOTE_MEMORY)
     return _choice(wanted)
 
 
-def load_recorded(model_id: str) -> Any | None:
-    """The pinned, verified pipeline for *model_id*; ``None`` if it cannot load. BLOCKING.
+def load_recorded(model_id: str, needed_mb: int, *, local: bool = False) -> tuple[Any | None, str | None]:
+    """``(pipeline, None)``, pinned and verified, or ``(None, why)`` when it is not loaded. BLOCKING.
 
+    *needed_mb* is the free memory asked for before loading; *local*: the load downloads nothing.
     Raises ModelIntegrityError: a tampered model is never swapped for another silently.
     """
     if model_id in _integrity_errors:
         raise _integrity_errors[model_id]
     if (loaded := _loaded.get(model_id)) is not None:
-        return loaded  # no lock: another model's stalled load must not hold this one up
+        return loaded, None  # no lock: another model's stalled load must not hold this one up
     model_load.needs(model_id)
     with _locks.setdefault(model_id, threading.Lock()):
         if model_id in _integrity_errors:
             raise _integrity_errors[model_id]
-        if model_id not in _loaded:
-            try:
-                with model_load.loading(model_id):  # the same stall limit as the live-speech model (#23783)
-                    (_loaded[model_id],) = load_verified(
-                        model_id, lambda revision: build_speech_pipeline(model_id, revision)
-                    )
-            except ModelIntegrityError as exc:
-                _integrity_errors[model_id] = exc
-                raise
-            except Exception as exc:
-                logger.warning(
-                    "Could not load %s (retry in %.0fs): %s", model_id, WHISPER_LOAD_RETRY_SECONDS, type(exc).__name__
-                )
-                _retry_at[model_id] = time.monotonic() + WHISPER_LOAD_RETRY_SECONDS
-        return _loaded.get(model_id)
+        if model_id in _loaded:
+            return _loaded[model_id], None
+        if time.monotonic() < _retry_at.get(model_id, 0.0) or not _take_memory_lock():
+            return None, NOTE_LOAD_FAILED
+        try:
+            return _load_if_it_fits(model_id, needed_mb, local)
+        finally:
+            _memory_lock.release()
 
 
-def stalled_fallback() -> tuple[Any, ModelChoice] | None:
-    """The loaded live-speech model in place of a configured one whose load stalled; None when not so."""
-    wanted = env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL")
-    if not wanted or wanted == WHISPER_MODEL or not model_load.stalled({wanted}):
+def _take_memory_lock() -> bool:
+    """Wait for another larger model's load to end; False when a load has stalled, which may never end."""
+    while not _memory_lock.acquire(timeout=_LOCK_POLL_SECONDS):
+        if model_load.load_left_behind():
+            return False
+    return True
+
+
+def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | None, str | None]:
+    """The check and the load; the caller holds both locks."""
+    try:
+        if free_memory_mb() < needed_mb:
+            return None, NOTE_MEMORY
+        with model_load.loading(model_id, local=local):  # limited like the live-speech model (#23783)
+            (_loaded[model_id],) = load_verified(model_id, lambda revision: build_speech_pipeline(model_id, revision))
+    except ModelIntegrityError as exc:
+        _integrity_errors[model_id] = exc
+        raise
+    except Exception as exc:
+        logger.warning(
+            "Could not load %s (retry in %.0fs): %s", model_id, WHISPER_LOAD_RETRY_SECONDS, type(exc).__name__
+        )
+        _retry_at[model_id] = time.monotonic() + WHISPER_LOAD_RETRY_SECONDS
+        return None, NOTE_LOAD_FAILED
+    return _loaded[model_id], None
+
+
+def stalled_fallback(language: str = "") -> tuple[Any, ModelChoice] | None:
+    """The loaded live-speech model in place of a wanted one whose load stalled; None when not so."""
+    own = language_speech_model(language)
+    wanted = {env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL"), own.model_id if own else ""} - {"", WHISPER_MODEL}
+    if not model_load.stalled(wanted):
         return None
     live = loaded_whisper_pipeline()
     return None if live is None else (live, _choice(WHISPER_MODEL, NOTE_LOAD_FAILED))
 
 
 def installed(model_id: str) -> bool:
-    """True when the pinned revision of *model_id* is in the local model cache; downloads nothing."""
-    try:
-        from huggingface_hub import try_to_load_from_cache
-    except ImportError:
-        return False
-    revision = get_pinned_revision(model_id)
-    names = (*pinned_weight_files(model_id), *_SUPPORT_FILES)
-    return all(isinstance(try_to_load_from_cache(model_id, name, revision=revision), str) for name in names)
+    """True when every file a load of *model_id* needs is in the local model cache; downloads nothing."""
+    return cached_snapshot(model_id) is not None
 
 
-def _language_model_ready(model: LanguageSpeechModel) -> bool:
-    """True when a language's own model can be asked for now; the log says why when not."""
+def _language_pipeline(model: LanguageSpeechModel, recording: bool) -> tuple[Any | None, str | None]:
+    """A language's own ``(pipeline, None)``, or ``(None, why)`` it is not used now."""
     model_id = model.model_id
-    if model_id in _integrity_errors:
-        return True  # load_recorded raises it: a tampered model is never swapped for another silently
-    if model_load.stalled({model_id}) or time.monotonic() < _retry_at.get(model_id, 0.0):
-        return False
-    if model_id in _loaded:
-        return True
-    if not installed(model_id):
-        logger.warning("The speech model %s is not installed", model_id)
-        return False
-    estimate = model.min_free_gpu_mb if whisper_device_kwargs().get("device") else model.min_free_host_mb
-    if free_memory_mb() < (env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate):
-        logger.warning("Not enough free memory for %s", model_id)
-        return False
-    return True
+    on_gpu = bool(whisper_device_kwargs().get("device"))
+    if not (recording or on_gpu or env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU")):
+        return None, NOTE_LIVE_CPU
+    if model_load.stalled({model_id}):
+        return None, NOTE_LOAD_FAILED
+    if model_id not in _loaded and model_id not in _integrity_errors and not installed(model_id):
+        return None, NOTE_NOT_INSTALLED
+    estimate = model.min_free_gpu_mb if on_gpu else model.min_free_host_mb
+    return load_recorded(model_id, env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate, local=True)
 
 
-def recorded_pipeline(default_loader, language: str = "") -> tuple[Any | None, ModelChoice]:
-    """``(pipeline, choice)`` for speech in *language*; *default_loader* loads the live-speech model. BLOCKING."""
+def _warn_once(model_id: str, why: str) -> None:
+    """One line per process for each model and reason, not one per utterance."""
+    if (model_id, why) not in _warned:
+        _warned.add((model_id, why))
+        logger.warning("The speech model %s is not used (%s); another one transcribes", model_id, why)
+
+
+def recorded_pipeline(
+    default_loader, language: str = "", *, recording: bool | None = None
+) -> tuple[Any | None, ModelChoice]:
+    """``(pipeline, choice)`` for speech in *language*; *default_loader* loads the live-speech model. BLOCKING.
+
+    *recording*: whether this is a recorded file rather than live speech; None: :func:`for_recording`.
+    """
     own = language_speech_model(language)
     if own is None:
         return _configured_pipeline(default_loader)
-    if _language_model_ready(own) and (pipe := load_recorded(own.model_id)) is not None:
+    pipe, why = _language_pipeline(own, for_recording() if recording is None else recording)
+    if pipe is not None:
         logger.info("Transcribing %s speech with %s", language, own.model_id)
         return pipe, _choice(own.model_id)
+    _warn_once(own.model_id, why)
     pipe, choice = _configured_pipeline(default_loader)
-    logger.warning("Transcribing %s speech with %s, not its own model", language, choice.model_id)
-    return pipe, replace(choice, note=NOTE_LANGUAGE_MODEL)
+    return pipe, replace(choice, note=choice.note or why)
 
 
 def _configured_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
@@ -183,10 +206,12 @@ def _configured_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
         return fallback
     choice = select_model()
     if choice.model_id != WHISPER_MODEL:
-        pipe = load_recorded(choice.model_id)
+        needed = env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB") or RECORDED_SPEECH_MODELS[choice.model_id]
+        pipe, why = load_recorded(choice.model_id, needed)
         if pipe is not None:
             return pipe, choice
-        choice = _choice(WHISPER_MODEL, NOTE_LOAD_FAILED)
+        _warn_once(choice.model_id, why)
+        choice = _choice(WHISPER_MODEL, why)
     return default_loader(), choice
 
 

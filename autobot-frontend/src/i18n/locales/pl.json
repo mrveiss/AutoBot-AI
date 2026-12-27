@@ -4955,8 +4955,7 @@
       },
       "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
       "noiseTurns": "Wypowiedzi pominięte jako sam szum: {count}.",
-      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć.",
-      "languageModel": "Model mowy dla tego języka nie jest zainstalowany lub nie udało się go załadować, dlatego użyto {model}."
+      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
     },
     "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
     "overlap": "Nakładająca się mowa",

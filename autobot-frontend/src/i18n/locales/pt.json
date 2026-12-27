@@ -5322,8 +5322,7 @@
       },
       "failedTurns": "Intervenções não transcritas: {count}.",
       "noiseTurns": "Intervenções descartadas por serem apenas ruído: {count}.",
-      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado.",
-      "languageModel": "O modelo de fala deste idioma não está instalado ou não pôde ser carregado, por isso foi usado {model}."
+      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado."
     },
     "expectedSpeakers": "Número esperado de falantes (opcional)",
     "overlap": "Fala sobreposta",

@@ -23,7 +23,6 @@ from services.config_write_lock import locked_config_write
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
-from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
 
 logger = get_logger(__name__)
@@ -103,12 +102,12 @@ def set_active_asr_provider(provider_id: Optional[str]) -> None:
 
 
 def list_available_providers() -> List[Dict[str, Any]]:
-    """Return metadata for every provider the settings screen offers, configured or not: the clouds, Tilde, Generic.
+    """Return metadata for every provider the settings screen offers, configured or not: the clouds and Tilde.
 
     Each entry: {id, name, configured, languages}
     """
     result = []
-    for pid, cls in {**_PROVIDER_MAP, "tilde": TildeProvider, "generic": GenericProvider}.items():
+    for pid, cls in {**_PROVIDER_MAP, "tilde": TildeProvider}.items():
         instance = cls()
         result.append(
             {

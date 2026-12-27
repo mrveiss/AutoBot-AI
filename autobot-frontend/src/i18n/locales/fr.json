@@ -5613,8 +5613,7 @@
       },
       "failedTurns": "Prises de parole non transcrites : {count}.",
       "noiseTurns": "Prises de parole écartées comme bruit : {count}.",
-      "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être.",
-      "languageModel": "Le modèle vocal de cette langue n'est pas installé ou n'a pas pu être chargé ; {model} a donc été utilisé."
+      "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être."
     },
     "expectedSpeakers": "Nombre de locuteurs attendu (facultatif)",
     "overlap": "Paroles superposées",

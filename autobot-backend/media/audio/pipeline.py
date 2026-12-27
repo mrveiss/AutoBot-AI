@@ -282,10 +282,20 @@ def get_whisper_pipeline() -> Any | None:
 
 def build_speech_pipeline(model_id: str, revision: str) -> Any:
     """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
-    kwargs = whisper_device_kwargs()
-    if not kwargs and is_language_speech_model(model_id):  # stored as float16, which a CPU computes badly
-        kwargs = {"torch_dtype": "float32"}
-    return hf_pipeline("automatic-speech-recognition", model=model_id, revision=revision, **kwargs)
+    kwargs, model = whisper_device_kwargs(), model_id
+    if is_language_speech_model(model_id):
+        model = _local_copy(model_id)
+        kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+    return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
+
+
+def _local_copy(model_id: str) -> str:
+    """The cached directory of *model_id*: loading from it asks the hub nothing (#20110)."""
+    from autobot_shared.pinned_model_registry import cached_snapshot
+
+    if (folder := cached_snapshot(model_id)) is None:
+        raise FileNotFoundError(f"{model_id} is not completely in the model cache")
+    return folder
 
 
 def _attempt_load() -> None:
@@ -549,7 +559,7 @@ def _transcribe_file_blocking(path: str, language: str) -> str | None:
     """Load (first use) and run the pinned pipeline over *path*; None if it cannot load."""
     from media.audio.recorded_model import recorded_pipeline  # it imports this module
 
-    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language)
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language, recording=True)  # a file, not live speech
     if pipe is None:
         return None
     return transcribe_path(pipe, path, language=language, timestamps=True).text

@@ -111,3 +111,31 @@ register_env_var(
         range=(0, 1000000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU",
+        type=bool,
+        default=False,
+        description=(
+            "Whether live speech uses a language's own model on a host without a graphics card. Off: live speech "
+            "keeps the usual model there, because one inference lock serves everybody and the latency is not "
+            "measured. Recordings use the language's model either way (#20110)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LOCAL_MODEL_LOAD_SECONDS",
+        type=int,
+        default=1800,
+        description=(
+            "How long loading a speech model from the local cache may take before it is given up on. A download "
+            "is judged by AUTOBOT_WHISPER_LOAD_STALL_SECONDS instead (#20110)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)

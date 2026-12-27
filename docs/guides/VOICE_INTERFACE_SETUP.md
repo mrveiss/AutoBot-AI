@@ -39,13 +39,13 @@ Audio leaves the AutoBot host only for the selected speech provider. A stored ke
 default nothing falls back to an external service on its own.
 
 To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
-Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian) or Generic (Google's free web recognition). The choice applies to speech recognition that goes through the
+Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to speech recognition that goes through the
 speech provider registry (the transcriber and the server microphone). `POST /api/voice/transcribe` and knowledge-base
 audio always use the local Whisper model, whatever is selected. The choice is saved in
 the backend settings and survives a restart; with Docker Compose they are on the `backend_config` volume, which the
 worker reads too. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
-saved; it also accepts `generic`. `PATCH` with `{"provider": null}`
-chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked
+saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
+chooses none, which keeps audio on the host; on the page that is "Only on this computer". A cloud key stored after startup is picked
 up at the next restart.
 
 The chosen provider is the only way speech recognition leaves the host: no other external provider is tried, not
@@ -64,11 +64,21 @@ fetch it. Fetch it once on the backend host, as the service user and with the ba
 python -m autobot_shared.model_prefetch --language lv
 ```
 
-It is then used for speech in that language, recorded and live, when there is enough free memory
-(`AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB` overrides the estimate). Otherwise the usual model transcribes: a recording
-shows a notice, and the backend log names the model used. Live speech reaches it through `POST /api/voice/transcribe`
+It is then used when there is enough free memory (`AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB` overrides the estimate):
+
+| Speech | With a graphics card | Without one |
+| --- | --- | --- |
+| Recordings | the language's model | the language's model |
+| Live speech | the language's model | the usual model, unless `AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU` is on |
+
+It is off by default for live speech without a card because one lock serves every transcription and the latency there
+has not been measured. A loaded model stays in the backend's memory (#20097). It is loaded only from the local model
+cache, with no request to the model hub; a partly downloaded model counts as not installed.
+
+When another model transcribes instead, a recording shows a notice and the backend log says why, once per reason. The
+response of `POST /api/voice/transcribe` has no field for it. Live speech reaches the model through that route
 (hands-free mode, and browsers without speech recognition of their own). The other voice modes use the browser's
-recognition, which this setting does not change.
+recognition, which these settings do not change.
 
 ## API routes
 
