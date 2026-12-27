@@ -46,6 +46,9 @@
 
 - name: "nodejs | Install or upgrade"
   ansible.builtin.include_tasks: install.yml
+  args:
+    apply:
+      tags: [deps, nodejs]
   when: >-
     _nodejs_installed_major | int < nodejs_major_version | int
     or (_nodejs_installed_major | int == nodejs_major_version | int and _npm_check.rc != 0)

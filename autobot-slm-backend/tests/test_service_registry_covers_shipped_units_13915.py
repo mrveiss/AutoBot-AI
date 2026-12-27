@@ -20,6 +20,7 @@ one that **fails when a new copy appears** — here, when a role starts shipping
 service the registry does not know about.
 """
 
+import dataclasses
 import importlib.util
 import pathlib
 import re
@@ -46,7 +47,8 @@ def _load_orchestrator():
     return module
 
 
-_SERVICE_DEFINITIONS = _load_orchestrator()._SERVICE_DEFINITIONS
+_ORCHESTRATOR = _load_orchestrator()
+_SERVICE_DEFINITIONS = _ORCHESTRATOR._SERVICE_DEFINITIONS
 
 # Units that are deliberately **not** orchestrable singletons. Recorded here with
 # the reason rather than omitted, per the umbrella's second acceptance criterion —
@@ -58,6 +60,8 @@ _NOT_ORCHESTRABLE_SINGLETONS = {
     # A systemd template unit: instantiated per bridge (`autobot-mcp-bridge@x`),
     # so there is no single instance for a registry entry to describe.
     "autobot-mcp-bridge@": "systemd template unit, instantiated per bridge",
+    # #16025: the SLM agent runs as slm-agent; roles/slm_agent stops and removes a unit of this name (#917).
+    "autobot-agent": "unit of the standalone deploy-agent-config.yml, not of a node the SLM manages",
 }
 
 
@@ -188,3 +192,13 @@ def test_linked_services_take_port_and_health_path_from_the_shared_definition():
         assert _SERVICE_DEFINITIONS[slm_name].health_check_path == spec.health_path, slm_name
     assert _SERVICE_DEFINITIONS["redis"].default_port == SERVICE_DEFINITIONS["redis"].port
     assert _SERVICE_DEFINITIONS["ai-stack-service"].default_port == SERVICE_DEFINITIONS["ai-stack"].port
+
+
+def test_a_service_whose_unit_is_unknown_is_left_out_not_started_by_hand(monkeypatch):
+    """#16025: with no unit, start_service would run the definition's own start command instead."""
+    unknown = dataclasses.replace(_SERVICE_DEFINITIONS["backend"], systemd_service="")
+    monkeypatch.setitem(_SERVICE_DEFINITIONS, "backend", unknown)
+    registry = _ORCHESTRATOR.ServiceDefinitionRegistry.__new__(_ORCHESTRATOR.ServiceDefinitionRegistry)
+    services = registry._build_service_registry()
+    assert set(_SERVICE_DEFINITIONS) - set(services) == {"backend"}
+    assert "browser" in services  # it has never had a unit, which is not the same as an unknown one

@@ -13,8 +13,8 @@ import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showStreamNotice } from '@/utils/attachmentNotice'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
 import { keepUnansweredQuestions } from './stallQuestions'
-import { importLoadedSessions } from './loadedSessions'
-import { adoptCreatedSession } from './createdSession'
+import { clearForReload, importLoadedSessions } from './loadedSessions'
+import { adoptCreatedSession, companyMetadata } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
@@ -582,10 +582,10 @@ export class ChatController {
 
   // Enhanced session operations with error handling
   // #12685: optional metadata is forwarded to the backend as-is so callers
-  // (e.g. CeoChatView) can stamp first-class tenancy scoping (company_id,
-  // session_kind) on creation, instead of the title being the only signal —
-  // the fragility that let agent conversations leak into the general list.
-  async createNewSession(title?: string, metadata?: Record<string, unknown>, isCurrent: () => boolean = () => true): Promise<string> {
+  // (e.g. CeoChatView) can stamp company_id and session_kind on creation, instead of the title being the only
+  // signal, which let agent conversations leak into the general list. #24031: a caller that names nothing still
+  // starts the chat for the company whose page is open.
+  async createNewSession(title?: string, metadata = companyMetadata(this.chatStore.activeChatContext), isCurrent: () => boolean = () => true): Promise<string> {
     // MVA-164: Client-mint UUID before any API call (server-round-trip-first pattern)
     const sessionId = crypto.randomUUID()
     const surface = currentSurfaceKey() // #23167: the chat belongs to the surface that asked, whatever page it ends on
@@ -605,9 +605,9 @@ export class ChatController {
     return sessionId
   }
 
-  /** Reload the list; `keepOpen` reopens the open chat when the new list still has it (#21997). */
+  /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997). */
   async loadChatSessions(keepOpen = false): Promise<void> {
-    const seq = ++this._listSeq
+    const [seq, held] = [++this._listSeq, new Set(this.chatStore.sessions.map((s) => s.id))]
     try {
       const named = this.chatStore.activeChatContext?.company_id
       const sessions = await chatRepository.getChatList(named)
@@ -617,7 +617,7 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      this.chatStore.clearAllSessions() // clear first: no duplicates
+      clearForReload(this.chatStore, held) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)
@@ -647,7 +647,7 @@ export class ChatController {
       }
 
       logger.debug(`Loading messages for session: ${sessionId}`)
-
+      const openBefore = this.chatStore.currentSessionId
       // Update session with loaded messages
       const session = this.chatStore.sessions.find(s => s.id === sessionId)
       const loaded = await chatRepository.getChatMessages(sessionId)
@@ -675,8 +675,8 @@ export class ChatController {
           }
         }
 
-        // Only switch session if not already current
-        if (this.chatStore.currentSessionId !== sessionId) {
+        // Not if another chat was opened during the load: the person's newer choice stays (#24031)
+        if (openBefore !== sessionId && this.chatStore.currentSessionId === openBefore) {
           this.chatStore.switchToSession(sessionId)
         }
       } else {
@@ -991,13 +991,13 @@ export class ChatController {
    *
    * After receiving the backend session list, any local session that has real messages
    * and is absent from the backend is POSTed (created + messages saved) so it survives
-   * the subsequent syncSessionsWithBackend() call.
-   *
+   * the subsequent syncSessionsWithBackend() call. A chat that has a company or is `unlisted` came from
+   * the backend: pushing it would copy the conversation into a chat without the company (#24031).
    * @param backendSessionIds - Set of session IDs already present on the backend
    */
   async pushLocalOnlySessions(backendSessionIds: Set<string>): Promise<void> {
     const localOnly = this.chatStore.sessions.filter(
-      (s: ChatSession) => !backendSessionIds.has(s.id) && s.messages.length > 0
+      (s: ChatSession) => !backendSessionIds.has(s.id) && !s.companyId && !s.unlisted && s.messages.length > 0
     )
     if (localOnly.length === 0) return
 

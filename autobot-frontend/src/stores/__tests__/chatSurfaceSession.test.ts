@@ -66,6 +66,14 @@ describe('migration of the old shared key', () => {
   })
 })
 
+describe('the chat list kept in the browser', () => {
+  it('still knows after a page reload whose chat it is and that no list holds it (#24031)', () => {
+    const ceo = { id: 'ceo', title: 'CEO', messages: [{ id: 'm' }], companyId: 'c1', unlisted: true }
+    const { sessions } = chatStoreSerializer.deserialize(chatStoreSerializer.serialize({ sessions: [ceo] }))
+    expect(sessions[0]).toMatchObject({ id: 'ceo', messages: [], companyId: 'c1', unlisted: true })
+  })
+})
+
 describe('the store writes the open chat under the surface it is on', () => {
   it('personal chat -> personal key; CEO chat -> that company key; the keys do not mix', () => {
     const store = useChatStore()

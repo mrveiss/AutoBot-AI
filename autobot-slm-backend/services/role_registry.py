@@ -17,7 +17,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.fleet_constants import FLEET_AGENT_DIR
-from autobot_shared.ssot_config import config
 from models.database import Role, SyncType
 from services.deploy_artifacts import NODE_BASE_DIR, staged_frontend_publish
 from services.role_manifest_shape import default_roles_for
@@ -74,7 +73,6 @@ _SLM_ROLES = [
         "name": "slm-frontend",
         "display_name": "SLM Frontend",
         "sync_type": SyncType.COMPONENT.value,
-        "systemd_service": "nginx",
         "auto_restart": False,
         "post_sync_cmd": staged_frontend_publish(_BASE_DIR, "autobot-slm-frontend"),  # #15889, #10435, #22744
         "required": True,
@@ -282,13 +280,7 @@ _OPTIONAL_ROLES = [
         "name": "tts-worker",
         "display_name": "TTS Worker",
         "sync_type": SyncType.COMPONENT.value,
-        "source_paths": ["autobot-tts-worker/"],
-        "target_path": f"{_BASE_DIR}/autobot-tts-worker",
-        "systemd_service": "autobot-tts-worker",
         "auto_restart": True,
-        # #19325: was 8082, the Windows NPU worker's port; the TTS worker listens on port.tts (8083, #3431).
-        "health_check_port": config.port.tts,
-        "health_check_path": "/health",
         # #14275: the canonical filtered install, for the reason the npu-worker entry above states.
         "post_sync_cmd": _filtered_pip_install("autobot-tts-worker", "tts-worker"),
         "required": False,
@@ -327,13 +319,6 @@ _OPTIONAL_ROLES = [
         "name": "vnc",
         "display_name": "VNC Server",
         "sync_type": None,
-        "source_paths": [],
-        # /usr/bin/Xtigervnc is the TigerVNC binary installed by tigervnc-standalone-server.
-        # Providing a non-empty target_path lets role_detector.py skip its early-exit
-        # guard (which checks only target_path) and activate path-existence + systemd
-        # checks — mirrors the postgres fix in #9853 (#9965).
-        "target_path": "/usr/bin/Xtigervnc",
-        "systemd_service": "vnc-server",  # #19076 review: the unit roles/vnc installs (vnc_service_name)
         "auto_restart": False,
         "required": False,
         "degraded_without": ["Remote desktop access — headed browser mode unavailable"],
@@ -349,8 +334,6 @@ _INFRA_ROLES = [
         "name": "docker",
         "display_name": "Docker",
         "sync_type": SyncType.COMPONENT.value,
-        "source_paths": [],
-        "target_path": "",
         "auto_restart": False,
         "required": False,
         "degraded_without": [],

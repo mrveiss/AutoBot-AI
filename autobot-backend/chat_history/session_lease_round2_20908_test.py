@@ -278,6 +278,7 @@ async def test_the_delete_route_reports_a_file_the_manager_could_not_remove(tmp_
     nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
     monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
     monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
+    monkeypatch.setattr(conversation_delete_audit, "_mark_attachments", AsyncMock(return_value=[]))
     with AuditDouble().patch():
         result = await data_storage.delete_conversation("x1", MagicMock(), None)
     assert result["success"] is False and result["errors"] == ["Error deleting chat file", CHAT_KEPT]

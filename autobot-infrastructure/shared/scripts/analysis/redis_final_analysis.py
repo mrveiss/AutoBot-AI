@@ -17,10 +17,10 @@ from typing import Any, Dict, List, Tuple
 from autobot_shared.paths import project_root
 
 sys.path.insert(0, str(project_root()))
-from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.redis_client import require_redis_client
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+from autobot_shared.ssot_config import config
 
 # The sibling helper module lives beside this script; put its directory on the path so the import
 # resolves when the file is imported (pytest, tooling) as well as when it is run.
@@ -187,12 +187,12 @@ def _configure_llamaindex_settings(fixes_attempted):
 
     llm = Ollama(
         model="gemma3:270m",
-        base_url=ServiceURLs.OLLAMA_LOCAL,
+        base_url=config.ollama_url,
         request_timeout=10.0,
     )
     embed_model = OllamaEmbedding(
         model_name="nomic-embed-text:latest",
-        base_url=ServiceURLs.OLLAMA_LOCAL,
+        base_url=config.ollama_url,
     )
 
     Settings.llm = llm
@@ -411,7 +411,7 @@ class AutoBotVectorStoreAnalysis:
 
             embeddings = OllamaEmbeddings(
                 model="nomic-embed-text:latest",
-                base_url=ServiceURLs.OLLAMA_LOCAL,
+                base_url=config.ollama_url,
             )
             fixes_attempted.append("Initialized Ollama embeddings")
 
@@ -664,7 +664,7 @@ class AutoBotVectorStoreAnalysis:
 
             embeddings = OllamaEmbeddings(
                 model="nomic-embed-text:latest",
-                base_url=ServiceURLs.OLLAMA_LOCAL,
+                base_url=config.ollama_url,
             )
             vector_store = RedisVectorStore(
                 embeddings=embeddings,

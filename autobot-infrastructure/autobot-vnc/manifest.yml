@@ -1,0 +1,75 @@
+role: autobot-vnc
+description: "Remote desktop — TigerVNC with a browser client (noVNC)"
+version: "1.0.0"
+
+deploy:
+  source: autobot-vnc/
+  # The TigerVNC binary of tigervnc-standalone-server: the path the role detector probes (#9965). It is outside the
+  # install root, so releasing the role never removes it.
+  destination: /usr/bin/Xtigervnc
+  sync: false   # #16025: provisioned from packages, no repo code of its own to rsync
+  sync_target: /usr/bin/Xtigervnc
+  shared: false
+  infrastructure: true
+
+system_dependencies:
+  - tigervnc-standalone-server
+  - tigervnc-common
+  - tigervnc-tools
+  - x11vnc
+  - websockify
+  - xfce4
+  - xfce4-terminal
+  - dbus-x11
+
+services:
+  - name: vnc-server
+    type: systemd
+    start_order: 1
+    user: autobot-vnc
+  - name: vnc-websockify
+    type: systemd
+    optional: true   # only with websockify_enabled, so the role is complete without it
+    start_order: 2
+    user: autobot-vnc
+
+ports:
+  - port: 6080
+    protocol: https
+    public: false
+    loopback_only: false
+    description: "Browser client (websockify)"
+  - port: 5901
+    protocol: tcp
+    public: false
+    loopback_only: true
+    description: "VNC display, reached through websockify"
+
+# #22032: the health check of each SLM registry role this manifest serves; `checked: false` is an explicit none.
+role_health:
+  vnc:
+    checked: false
+
+secrets:
+  own: []
+  shared: []
+
+tls:
+  auto_rotate: false   # websockify serves the node certificate; its own role renews it
+
+service_account: autobot-vnc
+
+system_updates:
+  policy: security
+  reboot_strategy: scheduled
+
+coexistence:
+  compatible_with:
+    - autobot-slm-agent
+    - autobot-shared
+  conflicts_with: []
+  warns_with: []
+
+depends_on: []
+
+ansible_role: vnc

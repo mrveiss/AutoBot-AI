@@ -209,7 +209,7 @@ watch(
     <!-- Connection status banner -->
     <div
       v-if="!isConnected"
-      class="mb-3 px-3 py-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-2"
+      class="mb-3 px-3 py-2 rounded bg-red-500/10 border border-red-500/20 text-autobot-error text-xs flex items-center gap-2"
       role="alert"
     >
       <i class="bi bi-exclamation-triangle" />
@@ -318,7 +318,7 @@ watch(
                 </button>
                 <hr class="border-autobot-border">
                 <button
-                  class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-red-400"
+                  class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
                   role="menuitem"
                   @click="removeParticipant(virtualItem.data.userId)"
                 >
