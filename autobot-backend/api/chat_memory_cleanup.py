@@ -29,6 +29,14 @@ logger = get_logger(__name__)
 CHAT_KEPT = "The chat could not be deleted and is still there, but its saved memory is already gone. Try again."
 
 
+class MemoryCleanupRefused(HTTPException):
+    """The 503 that keeps a chat; *cleanup* is what had left the memory stores by then, for the audit row (#21988)."""
+
+    def __init__(self, detail: str, cleanup: dict) -> None:
+        super().__init__(status_code=503, detail=detail)
+        self.cleanup = cleanup
+
+
 async def _delete_verbatim(session_id: str) -> int:
     from memory.verbatim_store import get_verbatim_store
 
@@ -76,7 +84,7 @@ async def purge_memory_before_delete(manager, session_id: str) -> dict | None:
     errors = [result[key] for key in ("verbatim_error", "past_questions_error") if result[key]]
     if errors:
         detail = f"The chat was not deleted: {' and '.join(errors)}. Try deleting it again."
-        raise HTTPException(status_code=503, detail=detail)
+        raise MemoryCleanupRefused(detail, result)
     return result
 
 
@@ -97,7 +105,7 @@ async def memory_purged_for_delete(manager, session_id: str) -> AsyncIterator[di
             if before is None or not await _chat_is_stored(manager, session_id):
                 raise
             logger.error("Session %s kept after its memory was deleted (%s)", session_id, type(exc).__name__)
-            raise HTTPException(status_code=503, detail=CHAT_KEPT) from exc
+            raise MemoryCleanupRefused(CHAT_KEPT, before) from exc
 
 
 async def kept_chat_errors(manager, session_id: str, before: dict | None) -> list[str]:

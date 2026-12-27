@@ -8,6 +8,7 @@ Turns and questions are written through the real stores and removed through the 
 route; only the Chroma collections are in memory and Redis is a set of tombstones.
 """
 
+import asyncio
 import json
 import sys
 import uuid
@@ -254,6 +255,25 @@ async def test_a_memory_store_that_stops_the_data_storage_delete_is_on_its_outco
     assert refused.value.status_code == 503 and (world.chats / f"{SID}_chat.json").exists()
     assert world.trail.results == ["attempted", "error"]
     assert world.trail.events[1].metadata["failure"] == "memory_not_deleted"
+    cleanup = world.trail.details[1]["memory_cleanup"]  # the other store was cleared, and the row says so
+    assert cleanup["past_questions_deleted"] == 1 and cleanup["verbatim_error"]
+    assert "my secret" not in str(cleanup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [asyncio.CancelledError, RuntimeError])
+async def test_a_delete_that_stops_after_the_files_are_gone_records_what_was_removed(world, monkeypatch, stop):
+    await _chat(world, SID)
+    monkeypatch.setattr(conversation_delete_audit, "purge_memory_after_delete", AsyncMock(side_effect=stop()))
+
+    with pytest.raises((asyncio.CancelledError, HTTPException, RuntimeError)):
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert world.trail.results == ["attempted", "error"]
+    assert world.trail.events[1].metadata["failure"] == stop.__name__
+    done = world.trail.details[1]
+    assert f"{SID}_chat.json" in done["files_deleted"]
+    assert done["memory_cleanup"]["verbatim_turns_deleted"] == done["memory_cleanup"]["past_questions_deleted"] == 1
 
 
 @pytest.mark.asyncio

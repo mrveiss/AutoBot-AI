@@ -14,9 +14,15 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
-from api.chat_memory_cleanup import CHAT_KEPT, kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
+from api.chat_memory_cleanup import (
+    CHAT_KEPT,
+    MemoryCleanupRefused,
+    kept_chat_errors,
+    memory_purged_for_delete,
+    purge_memory_after_delete,
+)
 from api.quarantine_read_audit import request_actor
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
@@ -48,8 +54,8 @@ async def _owner_of(manager: Any, conversation_id: str) -> str | None:
         return OWNER_UNREADABLE
 
 
-async def _delete_files(manager: Any, conversation_id: str) -> tuple[list[str], list[str]]:
-    """``(files removed, errors)`` of the one locked delete.
+async def _delete_files(manager: Any, conversation_id: str, done: dict[str, Any]) -> list[str]:
+    """The errors of the one locked delete; the files it removed go to *done*, also when it raises or is cancelled.
 
     #20862: the session files go through delete_session, which takes the session lease and is fenced like a
     save, so a delete cannot race a write and be undone by it.
@@ -67,16 +73,23 @@ async def _delete_files(manager: Any, conversation_id: str) -> tuple[list[str], 
     except Exception:
         logger.exception("Unexpected error deleting conversation files")
         errors.append("Error deleting chat file")
-    return [n for n in present if not validate_relative_path(n, chats_dir).exists()], errors
+    finally:
+        done["files_deleted"] = [n for n in present if not validate_relative_path(n, chats_dir).exists()]
+    return errors
 
 
-async def _delete_chat(manager: Any, conversation_id: str) -> tuple[list[str], list[str], dict]:
-    """``(files removed, errors, what happened to the saved memory)``: memory first, under the session lease."""
+async def _delete_chat(manager: Any, conversation_id: str, done: dict[str, Any]) -> list[str]:
+    """Memory first, then the files, under the session lease; returns the errors.
+
+    *done* is filled step by step, so the outcome row of a delete that stops halfway holds what was removed.
+    """
     async with memory_purged_for_delete(manager, conversation_id) as memory_before:
-        files, errors = await _delete_files(manager, conversation_id)
+        if memory_before is not None:
+            done["memory_cleanup"] = memory_before
+        errors = await _delete_files(manager, conversation_id, done)
     errors += await kept_chat_errors(manager, conversation_id, memory_before)
-    memory = await purge_memory_after_delete(conversation_id, memory_before)
-    return files, errors, memory
+    done["memory_cleanup"] = await purge_memory_after_delete(conversation_id, memory_before)
+    return errors
 
 
 async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, done: dict[str, Any]) -> None:
@@ -85,11 +98,13 @@ async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None
     await asyncio.shield(fire_and_forget(write, name="chat delete outcome"))
 
 
-def _failure_of(exc: BaseException) -> str:
-    """A fixed reason when the memory cleanup stopped the delete, else the exception's type; never its message."""
-    if not isinstance(exc, HTTPException):
-        return type(exc).__name__
-    return "chat_kept_without_memory" if exc.detail == CHAT_KEPT else "memory_not_deleted"
+async def _record_stopped(attempt: AuditEvent, exc: BaseException, done: dict[str, Any]) -> None:
+    """The outcome of a delete that raised or was cancelled: a fixed reason or the type, never the message."""
+    failure = type(exc).__name__
+    if isinstance(exc, MemoryCleanupRefused):
+        failure = "chat_kept_without_memory" if exc.detail == CHAT_KEPT else "memory_not_deleted"
+        done["memory_cleanup"] = exc.cleanup  # one store may have been cleared before the other failed
+    await _record_outcome(attempt, ERROR, failure, done)
 
 
 async def audited_conversation_delete(
@@ -111,13 +126,14 @@ async def audited_conversation_delete(
     )
     if attempt is None:
         raise attempt_unrecorded()
+    done: dict[str, Any] = {"files_deleted": []}
     try:
-        files, errors, memory = await _delete_chat(manager, conversation_id)
+        errors = await _delete_chat(manager, conversation_id, done)
     except (Exception, asyncio.CancelledError) as exc:
-        await _record_outcome(attempt, ERROR, _failure_of(exc), {"files_deleted": []})
+        await _record_stopped(attempt, exc, done)
         raise
+    files, memory = done["files_deleted"], done["memory_cleanup"]
     memory_errors = [error for key, error in memory.items() if key.endswith("_error") and error]
     failure = "files_remain" if errors else "memory_remains" if memory_errors else None if files else "not_found"
-    done = {"files_deleted": files, "memory_cleanup": memory}
     await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, done)
     return files, errors + memory_errors, memory
