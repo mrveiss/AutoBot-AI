@@ -198,7 +198,7 @@ async def test_loading_a_refused_manifest_answers_409_with_the_reason(disk, monk
         await routes.load_plugin(plugin_name="parent", config=None, admin_check=True)
 
     assert refused.value.status_code == 409
-    assert "'level' is not valid" in refused.value.detail
+    assert "level: Input should be 'module', 'extension' or 'plugin'" in refused.value.detail
 
 
 @pytest.mark.asyncio

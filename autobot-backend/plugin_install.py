@@ -24,12 +24,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, UploadFile, status
-from pydantic import ValidationError
 
 import archive_safety as _arch
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import hardened_clone_args, strict_git_env
 from autobot_shared.plugin_sdk.base import PluginManifest, base_version_refusal
+from autobot_shared.plugin_sdk.manifest_reading import manifest_fault
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from security.upload_filename_policy import ZIP_EXTENSIONS, is_safe_file
@@ -42,8 +42,6 @@ _GIT_URL_SCHEMES = {"http", "https"}
 _GIT_REF_PATTERN = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/\-]{1,128}$")
 _MAX_UPLOAD_BYTES = _arch.MAX_UPLOAD_BYTES  # 512 MB hard cap on the raw upload
 _GIT_CLONE_TIMEOUT_SECONDS = 120
-_MAX_MANIFEST_ERRORS = 10  # in one answer
-_MAX_FIELD_PATH = 80  # characters; a path can hold a key the manifest chose
 
 # Per-plugin install lock prevents two concurrent installs of the same name
 # from racing past the directory-existence check (TOCTOU).
@@ -105,17 +103,6 @@ def _sanitize_plugin_name(name: str) -> str:
     return name
 
 
-def _manifest_fault(exc: Exception) -> str:
-    """What the caller is told is wrong with a manifest: positions, field paths and rules, no exception text."""
-    if isinstance(exc, json.JSONDecodeError):
-        return f"plugin.json is not valid JSON (line {exc.lineno}, column {exc.colno})"
-    if not isinstance(exc, ValidationError):
-        return "plugin.json could not be read as a manifest"
-    errors = exc.errors(include_url=False, include_input=False, include_context=False)[:_MAX_MANIFEST_ERRORS]
-    named = [(".".join(str(part) for part in e["loc"]) or "manifest", e["msg"]) for e in errors]
-    return "Invalid plugin manifest: " + "; ".join(f"{path[:_MAX_FIELD_PATH]}: {msg}" for path, msg in named)
-
-
 def _read_manifest(plugin_root: Path) -> PluginManifest:
     manifest_path = plugin_root / "plugin.json"
     if not manifest_path.is_file():
@@ -129,7 +116,7 @@ def _read_manifest(plugin_root: Path) -> PluginManifest:
         manifest = PluginManifest(**data)
     except Exception as exc:
         logger.warning("Plugin manifest refused at install", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_manifest_fault(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=manifest_fault(exc)) from exc
     if reason := base_version_refusal(manifest.base_version):  # #23843: never installed to be refused later
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Plugin {manifest.name} {reason}")
     return manifest

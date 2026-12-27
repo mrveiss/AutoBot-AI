@@ -13,18 +13,22 @@ from pydantic import ValidationError
 
 from .base import BASE_PACKAGE, is_package_name
 
+_MAX_ERRORS = 10  # in one answer
+_MAX_FIELD_PATH = 80  # characters; a path can hold a key the manifest chose
 
-def _why(error: Exception) -> str:
+
+def manifest_fault(error: Exception) -> str:
+    """What is wrong with a manifest, for discovery and install alike: positions, field paths and rules.
+
+    The manifest's validators have fixed messages, so no value the file holds is repeated.
+    """
     if isinstance(error, json.JSONDecodeError):
-        return "has a plugin.json that is not valid JSON"
+        return f"plugin.json is not valid JSON (line {error.lineno}, column {error.colno})"
     if not isinstance(error, ValidationError):
-        return "has a plugin.json that could not be read"
-    parts = []
-    for item in error.errors():
-        field = ".".join(str(part) for part in item["loc"])[:80]
-        # A rule about two fields has no location; its message is the SDK's own text, never the file's.
-        parts.append(f"'{field}' is not valid" if field else str(item.get("ctx", {}).get("error", "not valid")))
-    return f"has an invalid plugin.json: {'; '.join(parts)}"
+        return "plugin.json could not be read as a manifest"
+    errors = error.errors(include_url=False, include_input=False, include_context=False)[:_MAX_ERRORS]
+    named = [(".".join(str(part) for part in e["loc"]) or "manifest", e["msg"]) for e in errors]
+    return "Invalid plugin manifest: " + "; ".join(f"{path[:_MAX_FIELD_PATH]}: {msg}" for path, msg in named)
 
 
 def refusal_entry(data: Any, directory_name: str, error: Exception) -> Dict[str, str]:
@@ -35,4 +39,4 @@ def refusal_entry(data: Any, directory_name: str, error: Exception) -> Dict[str,
     name = declared.get("name")
     if not (isinstance(name, str) and is_package_name(name) and name != BASE_PACKAGE):
         name = directory_name
-    return {name: _why(error)}
+    return {name: manifest_fault(error)}
