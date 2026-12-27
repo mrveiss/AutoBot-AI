@@ -7,6 +7,7 @@ Usage:
     python scripts/compile_changelog.py --version v1.2.0
     python scripts/compile_changelog.py --version v1.2.0 --dry-run
     python scripts/compile_changelog.py --version v1.2.0 --cliff-notes RELEASE_NOTES.md
+    python scripts/compile_changelog.py --check
 
 Fragment files live in changelog/unreleased/*.md (exclude TEMPLATE.md).
 Each fragment has YAML frontmatter:
@@ -17,6 +18,10 @@ Each fragment has YAML frontmatter:
     pr: 1235
     ---
     Description of the change.
+
+A fragment without that frontmatter, or with another type, is refused by name (#23992):
+it used to be left out of the release notes without a word. ``--check`` only looks for
+such fragments; the pre-commit gate runs it on every pull request.
 
 On release the compiled file is written to changelog/{version}.md and
 fragments are moved to changelog/{version}/fragments/ for reference.
@@ -51,6 +56,10 @@ GITHUB_REPO = "mrveiss/AutoBot-AI"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from autobot_shared.frontmatter import split_frontmatter  # noqa: E402
+
+
+class FragmentError(ValueError):
+    """One or more changelog fragments that cannot be compiled (#23992)."""
 
 
 def parse_fragment(path: Path) -> dict | None:
@@ -99,33 +108,43 @@ def fragment_line(f: dict) -> str:
     return "- " + "".join(parts)
 
 
-def compile_fragments(version: str, cliff_notes: Path | None, dry_run: bool) -> str:
-    fragments = []
-    for path in sorted(UNRELEASED_DIR.glob("*.md")):
-        if path.name in ("TEMPLATE.md",):
-            continue
-        frag = parse_fragment(path)
-        if frag:
-            fragments.append(frag)
+def fragment_paths(directory: Path) -> list[Path]:
+    """Every fragment file in *directory*, without the template."""
+    return [path for path in sorted(directory.glob("*.md")) if path.name != "TEMPLATE.md"]
 
-    today = date.today().isoformat()
-    lines = [f"## [{version}] - {today}", ""]
 
+def load_fragments(directory: Path) -> list[dict]:
+    """The parsed fragments of *directory*; raises :class:`FragmentError` naming every file that would be dropped."""
+    fragments, problems = [], []
+    for path in fragment_paths(directory):
+        fragment = parse_fragment(path)
+        if fragment is None:
+            problems.append(f"{path.name}: no frontmatter between two '---' lines")
+        elif fragment["type"] not in TYPE_ORDER:
+            problems.append(f"{path.name}: unknown type '{fragment['type']}'")
+        else:
+            fragments.append(fragment)
+    if problems:
+        listed = "\n".join(f"  {problem}" for problem in problems)
+        raise FragmentError(f"changelog fragments that cannot be compiled:\n{listed}\nallowed: {', '.join(TYPE_ORDER)}")
+    return fragments
+
+
+def highlight_lines(fragments: list[dict]) -> list[str]:
+    """The release notes' Highlights section, one group per type in ``TYPE_ORDER``."""
+    lines = ["### Highlights", ""]
+    for type_key in TYPE_ORDER:
+        group = [fragment_line(f) for f in fragments if f["type"] == type_key]
+        if group:
+            lines += [f"#### {TYPE_LABELS[type_key]}", "", *group, ""]
+    return lines
+
+
+def compile_fragments(version: str, cliff_notes: Path | None) -> str:
+    fragments = load_fragments(UNRELEASED_DIR)
+    lines = [f"## [{version}] - {date.today().isoformat()}", ""]
     if fragments:
-        lines.append("### Highlights")
-        lines.append("")
-        by_type: dict[str, list] = {}
-        for f in fragments:
-            by_type.setdefault(f["type"], []).append(f)
-
-        for type_key in TYPE_ORDER:
-            if type_key not in by_type:
-                continue
-            lines.append(f"#### {TYPE_LABELS.get(type_key, type_key.title())}")
-            lines.append("")
-            for f in by_type[type_key]:
-                lines.append(fragment_line(f))
-            lines.append("")
+        lines += highlight_lines(fragments)
 
     if cliff_notes and cliff_notes.exists():
         lines.append("### Commit Log")
@@ -139,40 +158,49 @@ def compile_fragments(version: str, cliff_notes: Path | None, dry_run: bool) -> 
     return "\n".join(lines)
 
 
-def main() -> None:
+def archive_fragments(tag: str) -> None:
+    """Move the compiled fragments to ``changelog/<tag>/fragments/``."""
+    paths = fragment_paths(UNRELEASED_DIR)
+    if not paths:
+        return
+    archive = CHANGELOG_DIR / tag / "fragments"
+    archive.mkdir(parents=True, exist_ok=True)
+    for path in paths:
+        shutil.move(str(path), str(archive / path.name))
+    print(f"Archived {len(paths)} fragment(s) to {archive}")
+
+
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compile changelog fragments into a release file.")
-    parser.add_argument("--version", required=True, help="Release version, e.g. v1.2.0")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--version", help="Release version, e.g. v1.2.0")
+    mode.add_argument("--check", action="store_true", help="Only check that every fragment can be compiled")
     parser.add_argument("--cliff-notes", type=Path, help="Path to git-cliff --latest output file")
     parser.add_argument("--dry-run", action="store_true", help="Print output without writing files")
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    version = args.version.lstrip("v")
-    tag = f"v{version}"
 
-    content = compile_fragments(tag, args.cliff_notes, args.dry_run)
+def run(args: argparse.Namespace) -> None:
+    if args.check:
+        print(f"{len(load_fragments(UNRELEASED_DIR))} changelog fragment(s) can be compiled")
+        return
+    tag = f"v{args.version.lstrip('v')}"
+    content = compile_fragments(tag, args.cliff_notes)
     output_path = CHANGELOG_DIR / f"{tag}.md"
-
     if args.dry_run:
         print(content)
         print(f"\n[dry-run] Would write: {output_path}", file=sys.stderr)
         return
-
     output_path.write_text(content + "\n", encoding="utf-8")
     print(f"Written: {output_path}")
+    archive_fragments(tag)
 
-    # Archive used fragments (skip TEMPLATE.md)
-    fragments_archive = CHANGELOG_DIR / tag / "fragments"
-    moved = []
-    for path in sorted(UNRELEASED_DIR.glob("*.md")):
-        if path.name == "TEMPLATE.md":
-            continue
-        if parse_fragment(path):
-            fragments_archive.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(path), str(fragments_archive / path.name))
-            moved.append(path.name)
 
-    if moved:
-        print(f"Archived {len(moved)} fragment(s) to {fragments_archive}")
+def main() -> None:
+    try:
+        run(parse_args())
+    except FragmentError as exc:
+        sys.exit(f"error: {exc}")
 
 
 if __name__ == "__main__":

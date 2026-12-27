@@ -1,5 +1,5 @@
 ---
-type: fixed
+type: fix
 scope: chat
 issue: 23175
 ---
