@@ -13,6 +13,9 @@ from typing import Any, Dict
 #: Marks a document stored under a name of its own, which a later version of it is stored under again.
 OWN_COPY = "own_copy"
 
+#: The ``source`` of what a watched folder stores.
+WATCH_SOURCE = "watch_folder"
+
 
 def is_own_copy(metadata: Dict[str, Any]) -> bool:
     """True for a named document, a connected source, and every chunk (``chunk_count``) of a document."""

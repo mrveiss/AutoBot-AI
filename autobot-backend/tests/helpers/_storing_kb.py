@@ -85,14 +85,15 @@ class StoringFakeKB(FactsFakeKB):
             return [fact_id for fact_id, row in self.rows.items() if row["metadata"].get("unique_key") == key]
 
         async def hashes(fact_ids):
-            return {fact_id: self.rows[fact_id]["content_hash"] for fact_id in fact_ids if fact_id in self.rows}
+            held = {fact_id: self.rows[fact_id] for fact_id in fact_ids if fact_id in self.rows}
+            return {fact_id: (row["content_hash"], row["metadata"]) for fact_id, row in held.items()}
 
         async def of_file(folder_id, file_path):
             place = {"folder_id": folder_id, "file_path": file_path}
             return [(i, row["metadata"]) for i, row in self.rows.items() if place.items() <= row["metadata"].items()]
 
         with (
-            patch.object(fact_store, "content_hashes", hashes),
+            patch.object(fact_store, "digests_and_metadata", hashes),
             patch.object(fact_store, "facts_of_watched_file", of_file),
             patch.object(fact_store, "persist_fact", persist),
             patch.object(fact_store, "load_fact", load),

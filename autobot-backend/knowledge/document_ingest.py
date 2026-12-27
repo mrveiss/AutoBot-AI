@@ -183,9 +183,15 @@ async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], in
     return await _chunks_to_skip(kb, doc_id, record, stored), stored, record.get("first_fact_id")
 
 
-async def _identical_document(kb, chunks: List[str], metadata: Dict[str, Any]) -> str | None:
+async def stopped_part_way(kb, doc_id: str, digest: str) -> bool:
+    """Whether the last ingest of *doc_id* was of the text with *digest* and did not store all of it."""
+    record = await read_ingest_record(kb, doc_id)
+    return record.get("content_digest") == digest and record.get("status") != OperationOutcome.SUCCESS.value
+
+
+async def _identical_document(kb, chunks: List[str], metadata: Dict[str, Any], digest: str) -> tuple[str, bool] | None:
     try:
-        return await kb.identical_document(chunks, metadata)
+        return await kb.identical_document(chunks, metadata, digest)
     except Exception as exc:  # then it is stored a second time, which loses nothing
         logger.warning("Could not look for an identical document: %s", type(exc).__name__)
         return None
@@ -218,8 +224,10 @@ async def _ingest_chunks(
 ) -> Dict[str, Any]:
     total = len(chunks)
     fact_ids, interrupted_at, first_id = [], None, None
-    if doc_id is None and (identical := await _identical_document(kb, chunks, metadata)):
-        doc_id = identical  # each chunk then finds itself
+    if doc_id is None and (identical := await _identical_document(kb, chunks, metadata, digest)):
+        doc_id, unfinished = identical  # each stored chunk then finds itself, and the rest is added
+        if unfinished:
+            _, interrupted_at, _ = await _plan(kb, doc_id, digest, total)
     elif doc_id is None:
         doc_id = str(uuid.uuid4())
     else:

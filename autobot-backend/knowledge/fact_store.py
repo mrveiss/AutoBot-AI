@@ -180,13 +180,13 @@ async def facts_for_content_hash(digest: str) -> list[tuple[str, Dict[str, Any]]
         return [(fact_id, dict(metadata or {})) for fact_id, metadata in found.all()]
 
 
-async def content_hashes(fact_ids: Sequence[str]) -> Dict[str, str | None]:
-    """The recorded text digest of each of *fact_ids* that has a row (#24057)."""
-    columns = select(KnowledgeFact.id, KnowledgeFact.content_hash)
+async def digests_and_metadata(fact_ids: Sequence[str]) -> Dict[str, tuple[str | None, Dict[str, Any]]]:
+    """``(recorded text digest, metadata)`` of each of *fact_ids* that has a row (#24057)."""
+    columns = select(KnowledgeFact.id, KnowledgeFact.content_hash, KnowledgeFact.metadata_json)
     factory = get_async_session_factory()
     async with factory() as session:
         found = await session.execute(columns.where(KnowledgeFact.id.in_(list(fact_ids))))
-        return {fact_id: digest for fact_id, digest in found.all()}
+        return {fact_id: (digest, dict(metadata or {})) for fact_id, digest, metadata in found.all()}
 
 
 async def facts_of_watched_file(folder_id: str, file_path: str) -> list[tuple[str, Dict[str, Any]]]:

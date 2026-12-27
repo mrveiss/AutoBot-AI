@@ -90,9 +90,9 @@ class FactProjectionMixin:
     async def _replacing(self, fact_id: str, replaced: tuple | None, new_metadata: Dict[str, Any]) -> AsyncIterator:
         """Withdraw what the write inside replaces; when that write fails or is cut off, the earlier text comes back.
 
-        The earlier row is then still there but its vector is gone, so the fact is queued for the reconciler, which
-        embeds what is stored (#24057). It is queued only then: queued beforehand, the reconciler could write the
-        earlier vector again just before the new one, which ChromaDB would then leave out.
+        What is stored is then projected again, and the fact is queued for the reconciler, which embeds it (#24057).
+        It is queued only then: queued beforehand, the reconciler could write the earlier vector again just before
+        the new one, which ChromaDB would then leave out.
         """
         if replaced is None:
             yield
@@ -101,12 +101,19 @@ class FactProjectionMixin:
             await self._withdraw_replaced(fact_id, replaced, new_metadata)
             yield
         except BaseException:  # a time limit cancels the write
-            await self._queue_for_vectorization(fact_id)
+            await self._serve_what_is_stored(fact_id)
             raise
 
-    async def _queue_for_vectorization(self, fact_id: str) -> None:
+    async def _serve_what_is_stored(self, fact_id: str) -> None:
+        """Bring search back in line with the row, whichever text it holds. Never raises."""
         from background_vectorization import PENDING_SET_KEY
+        from knowledge import fact_store
 
+        try:
+            if (row := await fact_store.load_fact(fact_id)) is not None:
+                await self._project_fact_to_redis(fact_id, row["content"], row["metadata"])
+        except Exception as exc:
+            logger.warning("Could not project fact %s again: %s", fact_id, type(exc).__name__)
         try:
             await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
         except Exception as exc:  # the reconciler's full scan still finds it

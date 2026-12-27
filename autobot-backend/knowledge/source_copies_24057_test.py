@@ -15,6 +15,7 @@ import knowledge.document_ingest as ingest_module
 from background_vectorization import PENDING_SET_KEY
 from knowledge import fact_store
 from knowledge.document_ingest import chunk_fact_id
+from knowledge.source_copies import WATCH_SOURCE
 from knowledge.write_scope import caller_write_scope
 from tests.helpers._searchable_kb import searchable_kb
 
@@ -111,17 +112,17 @@ async def test_a_deleted_document_pushed_again_is_stored_although_its_record_say
 
 @pytest.mark.asyncio
 async def test_an_entry_from_before_files_had_names_is_taken_over(kb) -> None:
-    place = {"folder_id": "f1", "file_path": "/watched/report.txt"}
+    place = {"folder_id": "f1", "file_path": "/watched/report.txt", "source": WATCH_SOURCE}
     old = await kb.store_fact(SHARED, dict(place))
-    assert await kb.document_of_watched_file("f1", "/watched/other.txt") is None
+    assert await kb.document_of_watched_file("f1", "/watched/other.txt", "new") == "new"
 
-    known = await kb.document_of_watched_file(place["folder_id"], place["file_path"])
+    known = await kb.document_of_watched_file(place["folder_id"], place["file_path"], "new")
     assert known == old["fact_id"]
     await _push(kb, SHARED, doc_id=known, **place)
     assert kb.found == [SHARED], "the same text is not stored a second time"
     await _push(kb, B, C, doc_id=known, **place)
     assert kb.found == sorted([B, C])
-    assert await kb.document_of_watched_file(place["folder_id"], place["file_path"]) == known
+    assert await kb.document_of_watched_file(place["folder_id"], place["file_path"], "new") == known
 
 
 @pytest.mark.asyncio
@@ -150,3 +151,78 @@ async def test_a_failed_replacement_keeps_the_earlier_text_and_queues_it_for_sea
 
     assert kb.rows["one"]["content"] == SHARED
     assert kb.redis_client.sets[PENDING_SET_KEY] == {"one"}
+
+
+@pytest.mark.asyncio
+async def test_a_long_text_pushed_again_without_an_id_goes_on_where_it_stopped(kb) -> None:
+    """Else a text that takes longer than one time budget is never stored whole, and each try leaves a part."""
+    store, tries = kb._add_document_internal, []
+
+    async def stops_at_the_last(text, metadata, fact_id):
+        tries.append(text)
+        if text == C and tries.count(C) == 1:
+            raise asyncio.TimeoutError
+        return await store(text, metadata, fact_id)
+
+    with patch.object(kb, "_add_document_internal", stops_at_the_last):
+        first = await _push(kb, SHARED, B, C)
+        assert (first["status"], first["chunks_stored"]) == ("partial", 2)
+        again = await _push(kb, SHARED, B, C)
+    assert (again["status"], again["document_id"]) == ("success", first["document_id"])
+    assert kb.found == sorted([SHARED, B, C])
+
+
+@pytest.mark.asyncio
+async def test_the_rest_of_another_text_is_not_added_to_a_part(kb) -> None:
+    first = await _push(kb, SHARED, B)
+    await kb.delete_fact(chunk_fact_id(first["document_id"], 1))
+    other = await _push(kb, SHARED, C)
+    assert other["document_id"] != first["document_id"]
+    assert kb.found == sorted([SHARED, SHARED, C])
+
+
+@pytest.mark.asyncio
+async def test_a_chunk_that_became_private_is_not_overwritten_by_another_person(kb) -> None:
+    with caller_write_scope("alice", None, "user"):
+        first = await _push(kb, SHARED, B, visibility="system")
+    ids = first["fact_ids"]
+    kb.rows[ids[0]]["metadata"]["visibility"] = "system"
+    kb.rows[ids[1]]["metadata"]["visibility"] = "private"
+    with caller_write_scope("bob", None, "user"):
+        other = await _push(kb, SHARED, B)
+    assert other["document_id"] != first["document_id"]
+    assert kb.rows[ids[1]]["metadata"]["owner_id"] == "alice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theirs", [{"owner_id": "alice"}, {"visibility": "private"}, {"source": "note"}])
+async def test_an_entry_that_belongs_to_a_person_is_not_taken_over_by_a_file(kb, theirs) -> None:
+    place = {"folder_id": "f1", "file_path": "/watched/report.txt", "source": WATCH_SOURCE}
+    await kb.store_fact(SHARED, {**place, **theirs}, "earlier")
+    assert await kb.document_of_watched_file("f1", "/watched/report.txt", "new") == "new"
+
+    assert await kb.document_of_watched_file("f1", "/watched/report.txt", "earlier") not in ("earlier", "new")
+
+
+@pytest.mark.asyncio
+async def test_a_watched_document_with_one_private_part_is_left_alone_and_the_file_keeps_its_new_one(kb) -> None:
+    place = {"folder_id": "f1", "file_path": "/watched/report.txt", "source": WATCH_SOURCE}
+    await _push(kb, SHARED, B, doc_id="new", **place)
+    kb.rows[chunk_fact_id("new", 1)]["metadata"]["visibility"] = "private"
+
+    moved_to = await kb.document_of_watched_file("f1", "/watched/report.txt", "new")
+    await _push(kb, C, doc_id=moved_to, **place)
+    assert moved_to != "new" and kb.found == sorted([SHARED, B, C])
+    assert await kb.document_of_watched_file("f1", "/watched/report.txt", "new") == moved_to
+
+
+@pytest.mark.asyncio
+async def test_another_persons_unfinished_document_is_not_continued(kb) -> None:
+    with caller_write_scope("alice", None, "user"):
+        first = await _push(kb, SHARED, B)
+    for row in kb.rows.values():
+        row["metadata"]["visibility"] = "system"  # readable by everyone
+    kb.redis_client.hset(ingest_module._record_key(first["document_id"]), {"status": "partial", "chunks_stored": 1})
+    with caller_write_scope("bob", None, "user"):
+        await _push(kb, SHARED, B)
+    assert kb.rows[chunk_fact_id(first["document_id"], 1)]["metadata"]["owner_id"] == "alice"

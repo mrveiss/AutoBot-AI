@@ -41,8 +41,8 @@ class _KB:
         self.listed.append((limit, offset))
         return self._pages[len(self.listed) - 1]
 
-    async def document_of_watched_file(self, folder_id, file_path):
-        return None
+    async def document_of_watched_file(self, folder_id, file_path, new_id):
+        return new_id
 
     async def add_document(self, content, metadata=None, doc_id=None):
         self.added.append(metadata)

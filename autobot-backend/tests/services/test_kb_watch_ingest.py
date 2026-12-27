@@ -65,8 +65,8 @@ class StrictKnowledgeBase:
             "has_more": offset + limit < len(self._collections),
         }
 
-    async def document_of_watched_file(self, folder_id, file_path):
-        return self.known.get((folder_id, file_path))
+    async def document_of_watched_file(self, folder_id, file_path, new_id):
+        return self.known.get((folder_id, file_path), new_id)
 
     async def add_document(self, content, metadata=None, doc_id=None):
         self.calls.append({"content": content, "metadata": metadata, "doc_id": doc_id})

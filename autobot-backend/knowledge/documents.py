@@ -11,16 +11,26 @@ and file operations.
 
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.ingestion_visibility import is_unowned
+from knowledge.ownership import VisibilityLevel
 from knowledge.quarantine import EXPORT_AUDIT_ACTOR, read_every_fact
+from knowledge.source_copies import WATCH_SOURCE
+from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
     pass
 
 logger = get_logger(__name__)
+
+
+def _is_nobodys(metadata: Dict[str, Any]) -> bool:
+    """True for a fact that no person, group or organisation owns and that is not private."""
+    return is_unowned(metadata) and metadata.get("visibility") in (None, "", VisibilityLevel.SYSTEM)
 
 
 class DocumentsMixin:
@@ -82,34 +92,56 @@ class DocumentsMixin:
             logger.error("Document addition failed: %s", e)
             return {"status": "error", "message": "Document operation failed"}
 
-    async def identical_document(self, chunks: List[str], metadata: Dict[str, Any]) -> str | None:
-        """The id of a document of exactly these *chunks*, stored without an id of its own (#24057).
+    async def identical_document(
+        self, chunks: List[str], metadata: Dict[str, Any], digest: str
+    ) -> tuple[str, bool] | None:
+        """``(id, unfinished)`` of a document of exactly these *chunks*, stored without an id of its own (#24057).
 
-        Only one that may answer this write (#18122). A document stored before named ones were marked counts as well.
+        Only one whose every chunk may answer this write (#18122): the write goes over them. One that is not whole
+        counts when it is the writer's own and its ingest record says it stopped part-way through this text (by its
+        *digest*), so pushing a long text again goes on with it. A document stored before named ones were marked
+        counts as well.
         """
         from knowledge import fact_store  # lazy: pulls SQLAlchemy in
-        from knowledge.document_ingest import chunk_fact_id
+        from knowledge.document_ingest import chunk_fact_id, stopped_part_way
         from knowledge.source_copies import OWN_COPY
 
+        writer = (guard_caller_metadata(dict(metadata)) or {}).get("owner_id")
         digests = [fact_store.content_hash(chunk) for chunk in chunks]
         for fact_id, stored in await fact_store.facts_for_content_hash(digests[0]):
             if stored.get(OWN_COPY) or stored.get("chunk_index") != 0 or stored.get("chunk_count") != len(chunks):
                 continue
             ids = [chunk_fact_id(fact_id, index) for index in range(len(chunks))]
-            held = await fact_store.content_hashes(ids)
-            if [held.get(i) for i in ids] == digests and await self._answers_write(fact_id, stored, metadata):
-                return fact_id
+            held = await fact_store.digests_and_metadata(ids)
+            if any(i in held and held[i][0] != expected for i, expected in zip(ids, digests)):
+                continue
+            own = all(about.get("owner_id") == writer for _digest, about in held.values())
+            unfinished = own and await stopped_part_way(self, fact_id, digest)
+            if len(held) < len(ids) and not unfinished:
+                continue
+            if all([await self._answers_write(i, about, metadata) for i, (_digest, about) in held.items()]):
+                return fact_id, unfinished
         return None
 
-    async def document_of_watched_file(self, folder_id: str, file_path: str) -> str | None:
-        """The id of the document last stored from a file of a watched folder, whatever id it was given (#24057)."""
+    async def document_of_watched_file(self, folder_id: str, file_path: str, new_id: str) -> str:
+        """The id to store a watched file's text under: that of its last document, else *new_id* (#24057).
+
+        Never a document of which any part belongs to a person by now, or that a person wrote with the same keys: the
+        file's text would replace theirs. When that is the one under *new_id*, the file gets another id.
+        """
         from knowledge import fact_store  # lazy: pulls SQLAlchemy in
 
-        stored = await fact_store.facts_of_watched_file(folder_id, file_path)
-        if not stored:
-            return None
-        fact_id, metadata = max(stored, key=lambda fact: str(fact[1].get("timestamp") or ""))
-        return metadata.get("document_id") or fact_id
+        documents: Dict[str, List[Dict[str, Any]]] = {}
+        for fact_id, about in await fact_store.facts_of_watched_file(folder_id, file_path):
+            documents.setdefault(about.get("document_id") or fact_id, []).append(about)
+        last_stored = {
+            document: max(str(about.get("timestamp") or "") for about in parts)
+            for document, parts in documents.items()
+            if all(about.get("source") == WATCH_SOURCE and _is_nobodys(about) for about in parts)
+        }
+        if last_stored:
+            return max(last_stored, key=last_stored.__getitem__)
+        return str(uuid.uuid4()) if new_id in documents else new_id
 
     async def stored_chunk_count(self, doc_id: str) -> int:
         """How many chunks the document stored under *doc_id* says it has; 0 when there is none in chunks (#24057)."""
