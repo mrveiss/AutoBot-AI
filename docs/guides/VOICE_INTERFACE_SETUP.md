@@ -45,7 +45,7 @@ audio always use the local Whisper model, whatever is selected. The choice is sa
 the backend settings and survives a restart; with Docker Compose they are on the `backend_config` volume, which the
 worker reads too. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
 saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
-chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked
+chooses none, which keeps audio on the host; on the page that is "Only on this computer". A cloud key stored after startup is picked
 up at the next restart.
 
 The chosen provider is the only way speech recognition leaves the host: no other external provider is tried, not
@@ -53,6 +53,39 @@ even when the chosen one and the local engines fail.
 
 Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
 (#23703).
+
+## Speech models for single languages
+
+A language can have a speech model of its own (`autobot_shared/ssot_hf_models.py`, `LANGUAGE_SPEECH_MODELS`). Today
+that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). Install does not
+fetch it. Fetch it once on the backend host, as the service user and with the backend's `HF_HOME`:
+
+```bash
+python -m autobot_shared.model_prefetch --language lv
+```
+
+It is then used when there is enough free memory (`AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB` overrides the estimate):
+
+| Speech | With a graphics card | Without one |
+| --- | --- | --- |
+| Recordings | the language's model | the language's model |
+| Live speech | the language's model | the usual model, unless `AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU` is on |
+
+It is off by default for live speech without a card because one lock serves every transcription and the latency there
+has not been measured. A loaded model stays in the backend's memory (#20097). It is loaded only from the local model
+cache, with no request to the model hub; a partly downloaded model counts as not installed.
+
+While the model is loading, a live utterance waits for it for at most
+`AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS` (30), counted from the start of the load, then the usual
+model transcribes that utterance. It does not fall
+back at once because for such a language the usual model is close to useless, so a short wait gives a better answer.
+The load goes on in one thread of its own, waiting utterances hold no worker thread, and a later utterance uses the
+model once it is there. Recordings wait for the load.
+
+When another model transcribes instead, a recording shows a notice and the backend log says why, once per reason. The
+response of `POST /api/voice/transcribe` has no field for it. Live speech reaches the model through that route
+(hands-free mode, and browsers without speech recognition of their own). The other voice modes use the browser's
+recognition, which these settings do not change.
 
 ## API routes
 
@@ -69,11 +102,16 @@ The `voice_interface` section of `config/config.yaml`, read by `VoiceInterface`:
 voice_interface:
   stt_language: "en"
   preferred_stt: ""          # "vosk": see the note below
+  vosk_model_path: ""        # empty: AUTOBOT_VOSK_MODEL_PATH
   preferred_tts: "pyttsx3"   # "gtts" allows the reserve Google voice
 ```
 
-`preferred_stt: vosk` tries the local Vosk model first, but only in the reserve method `listen_with_fallback`, which no
-API route calls. `POST /api/voice/listen` always uses the provider registry.
+Vosk and Sphinx are providers in the registry when this host has their packages (and, for Vosk, its model). They come
+after Whisper. `preferred_stt: vosk` puts Vosk ahead of Whisper for `stt_language`. The registry reads these settings at
+start.
+
+`preferred_tts: coqui` or `gtts` puts that engine ahead of the usual playback in `speak_with_fallback`; without it, that
+method speaks as `speak_text` does.
 
 `preferred_stt: google` no longer has an effect and logs a warning at start.
 

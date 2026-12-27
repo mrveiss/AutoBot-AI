@@ -382,8 +382,6 @@ export class KnowledgeController {
         this.knowledgeStore.setDocuments(documents)
         listStatus.loaded(response.truncated)
         if (response.truncated) logger.warn('Knowledge entries list truncated; more entries exist on the server')
-
-        void this.refreshStats() // a second read: the entries are shown whatever becomes of it (#22501)
       } else {
         listStatus.failed() // an unsuccessful read leaves the list stale, as a thrown one does
       }
@@ -394,6 +392,8 @@ export class KnowledgeController {
       this.appStore.setGlobalError(i18n.global.t('knowledge.entries.loadFailed', { error: errorMessage }))
     } finally {
       this.knowledgeStore.isLoading = false
+      // Neither read waits for the other (#22501); the counts are read also when the entries could not be.
+      void this.refreshStats()
     }
   }
 

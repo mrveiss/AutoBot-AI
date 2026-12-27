@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping, Tuple
 
 from autobot_shared.ai_lines import DECLARED_CATEGORIES_KEY, declared_categories_of
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -22,7 +23,7 @@ async def emit_tool_call_hook(session_id, tool_calls: List[Dict[str, Any]]) -> N
             await registry.call_hook(
                 Hook.ON_TOOL_CALL.value,
                 tool_name=call.get("name", ""),
-                args=call.get("params", {}),
+                args=mask_typed(call.get("name", ""), call.get("params", {})).params,  # #24000
                 session_id=session_id,
             )
     except Exception as _hook_exc:  # noqa: BLE001

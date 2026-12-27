@@ -1,0 +1,29 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/** #20110: a recording says which model transcribed it, and why it was not the wanted one. */
+import { describe, it, expect } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
+import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
+import type { Recording } from '@/composables/transcriber/useTranscriberApi'
+
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en }, missingWarn: false, fallbackWarn: false })
+
+function notices(note: string) {
+  const recording = { speech_model: 'base-model', speech_model_note: note } as Recording
+  return mount(RecordingNotices, { props: { recording }, global: { plugins: [i18n] } }).text()
+}
+
+describe('RecordingNotices.vue speech model notes', () => {
+  it('says the language model is not installed', () => {
+    const expected = en.transcriber.notices.languageModelNotInstalled.replace('{model}', 'base-model')
+    expect(notices('language_model_not_installed')).toBe(expected)
+  })
+
+  it.each(['insufficient_memory', 'load_failed'])('keeps the smaller-model text for %s', (note) => {
+    expect(notices(note)).toBe(en.transcriber.notices.smallerModel.replace('{model}', 'base-model'))
+  })
+})

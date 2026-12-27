@@ -39,10 +39,7 @@
     </div>
 
     <!-- BUG1: visible empty/error state instead of fabricated sample data -->
-    <div v-if="loaded && agents.length === 0" class="agents-empty-state">
-      <Icon :name="error ? 'exclamation-triangle' : 'pause-circle'" class="empty-icon" />
-      <p>{{ error ? t('visualizations.agentActivity.loadError') : t('visualizations.agentActivity.noAgents') }}</p>
-    </div>
+    <AgentActivityEmptyState v-if="loaded && agents.length === 0" :failure="failure" />
 
     <!-- Grid View -->
     <div v-else-if="viewMode === 'grid'" class="agents-grid">
@@ -202,6 +199,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
+import AgentActivityEmptyState from './AgentActivityEmptyState.vue'
 import { formatDuration } from '@/utils/formatHelpers'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -237,7 +235,7 @@ const emit = defineEmits<{
 // State
 const viewMode = ref<'grid' | 'timeline'>('grid')
 const { isExpanded: isAgentExpanded, expand: expandAgent, collapseAll: collapseAllAgents } = useExpansion<string>()
-const { agents, recentEvents, error, loaded, fetchAgents, fetchEvents } = useAgentActivityData()
+const { agents, recentEvents, failure, loaded, refresh, poll } = useAgentActivityData()
 
 // Computed
 const activeAgentCount = computed(() => {
@@ -290,12 +288,12 @@ function pauseAgent(agent: ActivityAgent) {
 // never re-fetched — the feed froze on the first load. Now each tick re-fetches
 // recent tasks + agent status; the composable handles sort + sample fallback.
 const { start: _startRefresh, stop: _stopRefresh } = usePollingJob(
-  async () => { await Promise.all([fetchAgents(), fetchEvents()]); return null },
+  async () => { await poll(); return null },
   { intervalMs: props.refreshInterval || 0, maxAttempts: Number.MAX_SAFE_INTEGER }
 )
 
 onMounted(async () => {
-  await Promise.all([fetchAgents(), fetchEvents()])
+  await refresh()
 
   if (props.refreshInterval > 0) {
     _startRefresh('')
@@ -308,7 +306,7 @@ onUnmounted(() => {
 
 // Expose
 defineExpose({
-  refresh: () => Promise.all([fetchAgents(), fetchEvents()]),
+  refresh,
   getCssVar
 })
 </script>
@@ -318,24 +316,6 @@ defineExpose({
  * Issue #704: Migrated to design tokens
  * All hardcoded colors replaced with CSS custom properties from design-tokens.css
  */
-
-/* BUG1: empty/error state for the agent activity widget */
-.agents-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-8) var(--spacing-4);
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.agents-empty-state .empty-icon {
-  width: var(--spacing-8);
-  height: var(--spacing-8);
-  opacity: 0.7;
-}
 
 .agent-activity-viz {
   background: var(--bg-secondary-alpha);

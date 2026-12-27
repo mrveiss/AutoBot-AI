@@ -69,6 +69,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: resolve
+    apply:
+      tags: [always]
   tags: ['always']
 
 - name: Update Python packages with security fixes

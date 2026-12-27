@@ -17,6 +17,9 @@
 # which reports and leaves the directory alone if it turns out to hold data/.
 - name: "SLM Agent | Clean: legacy agent dirs"
   ansible.builtin.include_tasks: ../../_shared/tasks/remove_component_dir.yml
+  args:
+    apply:
+      tags: [clean]
   loop:
     - "{{ autobot.base_dir }}/agent"
     - "{{ autobot.base_dir }}/slm-agent"
@@ -46,6 +49,9 @@
 
 - name: "SLM Agent | Clean: pre-#1129 flat install at /opt/slm-agent"
   ansible.builtin.include_tasks: ../../_shared/tasks/remove_component_dir.yml
+  args:
+    apply:
+      tags: [clean]
   vars:
     caller_role: "SLM Agent"
     remove_dir_path: /opt/slm-agent

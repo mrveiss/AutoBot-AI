@@ -21,12 +21,11 @@ from media.audio.pipeline import (
     TranscriptionEngineHung,
     WhisperTranscription,
     get_whisper_pipeline,
-    run_inference,
     transcribe_path,
     whisper_dependency_failed,
     whisper_loadable,
 )
-from media.audio.recorded_model import for_recording, note_used, recorded_pipeline
+from media.audio.recorded_model import for_recording, note_used, recorded_pipeline, run_live_inference
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination, peak_window_rms
 from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
@@ -128,11 +127,11 @@ class WhisperProvider(SpeechProvider):
         ``asyncio.wait_for`` can time out instead of being stuck behind them.
         """
         hint = "" if language == AUTO_LANGUAGE else (language or "")  # #22302: auto = no hint, Whisper detects
-        return await run_inference(self._transcribe_blocking, audio_path, hint)
+        return await run_live_inference(hint, self._transcribe_blocking, audio_path, hint)
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""
-        pipe, choice = recorded_pipeline(get_whisper_pipeline)
+        pipe, choice = recorded_pipeline(get_whisper_pipeline, language)
         if pipe is None and whisper_dependency_failed():
             raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:

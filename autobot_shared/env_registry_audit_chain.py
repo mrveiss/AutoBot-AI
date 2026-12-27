@@ -37,3 +37,85 @@ register_env_var(
         range=(1, 100000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds between scheduled verifications of the audit_logs rows written since the last clean one (#22005). "
+            "Values below 60 are raised to 60; read by autobot-backend/utils/celery_schedules.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_CHAIN_FULL_VERIFY_SCHEDULE",
+        type=str,
+        default="50 2 * * *",
+        description=(
+            "5-field cron ('m h dom mon dow') for the verification of the whole audit_logs chain (#22005), the only "
+            "one that re-reads rows already verified. Default daily at 02:50 UTC; a malformed value falls back to "
+            "03:00 UTC with a warning."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Seconds between publications of the audit chain head outside the table (#22005). Rows removed before "
+            "their head was published cannot be detected. That is normally one interval; after the first start or a "
+            "loss of the Redis state it lasts until the next verification publishes a head again. Values below 10 "
+            "are raised to 10; read by autobot-backend/utils/celery_schedules.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_CHAIN_KEY_PREFIX",
+        type=str,
+        default="audit_chain",
+        description=(
+            "Redis key prefix of the published audit chain head, checkpoint, last result and counters (#22005). "
+            "Changing it leaves the old head behind: the next verification reports it as rebuilt; read by "
+            "autobot-backend/services/audit/chain_head.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_CHAIN_SCRAPE_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Longest a metrics scrape waits for the audit chain state in Redis before leaving those series out "
+            "(#22005). Values below 0.1 are raised to 0.1; read by autobot-backend/services/audit/chain_watch.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_VERIFY_MAX_FINDINGS",
+        type=int,
+        default=200,
+        description=(
+            "Findings one audit chain verification lists (#22005); past it they are counted by kind only. "
+            "Values below 1 are raised to 1; read by autobot-backend/services/audit/integrity.py."
+        ),
+        component="security",
+    )
+)

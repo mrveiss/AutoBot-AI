@@ -36,6 +36,9 @@
 
 - name: "SLM | Detect co-located mode before rendering the site config (#3013)"
   ansible.builtin.include_tasks: colocated_frontend_detect.yml
+  args:
+    apply:
+      tags: [slm, frontend, nginx]
   tags: ['slm', 'frontend', 'nginx']
 
 - name: "SLM | Deploy nginx configuration"

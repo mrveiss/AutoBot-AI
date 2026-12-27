@@ -85,6 +85,9 @@
 # RAG outage.
 - name: "ChromaDB | Read the shared auth token from slm-secrets.env (#12513)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/read_chromadb_auth_token.yml
+  args:
+    apply:
+      tags: [redis, chromadb]
   tags: ['redis', 'chromadb']
 
 - name: "ChromaDB | Adopt the SLM-managed auth token when present (#12513)"
@@ -101,10 +104,16 @@
 # carries no authn keys when no token is configured.
 - name: "ChromaDB | Render the server-authn env file the unit reads (#12513)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/write_chromadb_authn_env.yml
+  args:
+    apply:
+      tags: [redis, chromadb]
   tags: ['redis', 'chromadb']
 
 - name: "ChromaDB | Move the persist directory to the db stack (#13870)"
   ansible.builtin.include_tasks: chromadb_data_migration.yml
+  args:
+    apply:
+      tags: [redis, chromadb]
   when: chromadb_service_owner == 'redis'
   tags: ['redis', 'chromadb']
 

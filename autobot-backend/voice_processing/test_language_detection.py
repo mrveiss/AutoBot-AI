@@ -202,11 +202,15 @@ class TestRouting:
         import voice_processing.providers.registry_init as registry_init
         from voice_processing.providers import SpeechProviderRegistry, selection
         from voice_processing.providers.lv.late_provider import LateProvider
+        from voice_processing.providers.sphinx_provider import SphinxProvider
+        from voice_processing.providers.vosk_provider import VoskProvider
         from voice_processing.providers.whisper_provider import WhisperProvider
 
         fresh = SpeechProviderRegistry()
         monkeypatch.setattr(providers_pkg, "_registry", fresh)
         monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
+        for reserve in (VoskProvider, SphinxProvider):  # whatever this host has installed (#23689)
+            monkeypatch.setattr(reserve, "is_available", lambda _self: False)
         registry_init.initialize_providers()
         kinds = [type(provider) for provider in fresh.get_all_providers("lv")]
         # Tilde and Generic are external and nobody chose them (#18233); Whisper is the local fallback.

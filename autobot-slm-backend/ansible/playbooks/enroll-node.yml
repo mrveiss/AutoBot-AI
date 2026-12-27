@@ -217,6 +217,9 @@
     - name: "Phase 1.5 - Service Authentication Keys"
       ansible.builtin.include_role:
         name: service_auth
+        apply:
+          # #20782: not `keys`, which the role gives to its key step only; the rest turns enforcement on
+          tags: [service_auth]
       vars:
         service_auth_enabled: true
       tags: ['service_auth', 'keys']

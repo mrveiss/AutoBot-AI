@@ -320,11 +320,11 @@ class MCPDispatcher:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
         """
         from chat_workflow.cot_events import emit_tool_call, emit_tool_result
+        from chat_workflow.typed_values import scrub_result
 
         await self._ensure_cache_fresh()
 
-        # #14523: _would_deny now decides, replacing the retired _ADMIN_ONLY_TOOLS
-        # substring blocklist — see the class docstring for the coverage proof.
+        # #14523: _would_deny decides; see the class docstring for the coverage proof.
         verdict = self._would_deny(tool_name, role)
         self._log_rbac_shadow(tool_name, role, verdict)
         if verdict is not None:
@@ -341,7 +341,6 @@ class MCPDispatcher:
         bridge = tool.get("bridge", "unknown")
         endpoint = tool.get("endpoint", "")
 
-        # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
         result = await self._call_bridge(
             tool_name,
@@ -353,6 +352,7 @@ class MCPDispatcher:
             session_id=session_id,
             person_approved=person_approved,
         )
+        result = scrub_result(tool_name, arguments, result)  # #24000: a result may repeat a typed password
         emit_tool_result(
             tool_name,
             result.get("result", ""),

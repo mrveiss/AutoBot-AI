@@ -42,6 +42,13 @@ describe('SystemStatusNotification details (#16253)', () => {
     expect(html).toContain(tone)
   })
 
+  it('shows a state it does not know as sent, also one every object inherits (#21933)', () => {
+    const wrapper = mountWith('constructor')
+    expect(wrapper.text()).toContain('constructor')
+    expect(wrapper.text()).not.toContain('ui.systemStatus.states')
+    expect(wrapper.find('dd').classes()).toContain('text-autobot-text-secondary')
+  })
+
   it('uses no palette steps for its colours', () => {
     expect(mountWith('critical').html()).not.toMatch(/\b(text|bg|border)-(red|green|yellow|blue)-\d{2,3}\b/)
   })
