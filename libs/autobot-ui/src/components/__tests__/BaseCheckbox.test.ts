@@ -127,6 +127,13 @@ describe('BaseCheckbox', () => {
     expect(css).toMatch(/\[data-slot="checkbox-input"\]:disabled \{\s*opacity: 1;/)
   })
 
+  it('a ticked invalid box shows its edge apart from the fill, also where both have one colour', () => {
+    const css = checkboxSource.split('<style scoped>')[1]
+    const rule = css.match(/\[aria-invalid="true"\]:checked,\s*[^{]*\[aria-invalid="true"\]:indeterminate \{([^}]*)\}/)?.[1]
+    expect(rule).toContain('background-clip: content-box;')
+    expect(rule).toContain('padding: 1px;')
+  })
+
   it('uses tokens only: no shadow and no literal colour', () => {
     const css = checkboxSource.split('<style scoped>')[1]
     expect(css).not.toMatch(/box-shadow(?!: none)/)

@@ -154,7 +154,7 @@ describe('NotificationsSettings', () => {
     await wrapper.find('button:not([role="switch"])').trigger('click') // Save; the switches are buttons too
     await flushPromises()
 
-    const writes = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit).method === 'PUT')
+    const writes = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit).method === 'POST') // none is stored yet
     const urls = writes.map((c) => String(c[0]))
     expect(urls).toContain('/api/settings/node_health_alerts')
     expect(urls).toContain('/api/settings/security_alerts')

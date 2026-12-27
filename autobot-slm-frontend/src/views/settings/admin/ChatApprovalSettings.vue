@@ -15,7 +15,8 @@
 import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useSlmJsonSetting } from '@/composables/useSlmJsonSetting'
+import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
+import { useSlmJsonSetting, type SlmJsonSetting } from '@/composables/useSlmJsonSetting'
 import {
   APPROVAL_CATEGORIES,
   AUTO_APPROVE_ATTACHMENT_KEY,
@@ -57,21 +58,24 @@ function setRelaxed(category: ApprovalCategory, on: boolean): void {
   relaxed.value = on ? APPROVAL_CATEGORIES.filter((c) => c === category || rest.includes(c)) : rest
 }
 
-async function persist(run: () => Promise<boolean>): Promise<void> {
+async function persist(setting: SlmJsonSetting<unknown>, payload: unknown, description: string): Promise<void> {
   error.value = null
   try {
-    if (!(await run())) error.value = t('settings.chatApprovalSettings.failedToSave')
+    const ok = await setting.save(payload, description)
+    if (!ok && !setting.conflict.value) error.value = t('settings.chatApprovalSettings.failedToSave')
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.chatApprovalSettings.failedToSave')
   }
 }
 
 const saveRelaxed = () =>
-  persist(() => relaxedSetting.save(relaxed.value, 'Chat approval categories an administrator has relaxed'))
+  persist(relaxedSetting, relaxed.value, 'Chat approval categories an administrator has relaxed')
 
 const saveAutoApprove = () =>
-  persist(() =>
-    autoSetting.save({ enabled: autoApprove.value }, 'Auto-approve tool calls in chats that used an attached file'),
+  persist(
+    autoSetting,
+    { enabled: autoApprove.value },
+    'Auto-approve tool calls in chats that used an attached file',
   )
 
 function setAutoApprove(on: boolean): void {
@@ -90,6 +94,7 @@ onMounted(load)
       <h2 class="text-lg font-semibold text-(--aui-color-text) mb-2">{{ $t('settings.chatApprovalSettings.relaxedTitle') }}</h2>
       <p class="text-sm text-(--aui-color-text-muted) mb-6">{{ $t('settings.chatApprovalSettings.relaxedHelp') }}</p>
 
+      <SettingConflictAlert v-if="relaxedSetting.conflict.value" class="mb-4" @reload="load" />
       <BaseAlert
         v-if="relaxedSetting.saved.value"
         variant="success"
@@ -127,6 +132,7 @@ onMounted(load)
         data-test="auto-approve-risk"
         :message="$t('settings.chatApprovalSettings.autoApproveRisk')"
       />
+      <SettingConflictAlert v-if="autoSetting.conflict.value" class="mb-4" @reload="load" />
       <BaseAlert
         v-if="autoSetting.saved.value"
         variant="success"

@@ -85,6 +85,15 @@ def publish_version(response: Response, version: str) -> None:
     response.headers[ETAG_HEADER] = format_etag(version)
 
 
+def refuse_versioned_write_to_missing_row(request: Request) -> None:
+    """409 for a write whose ``If-Match`` names a row that no longer exists: it was deleted since the read (#22424).
+
+    Creating it again would undo the deletion the caller has not seen.
+    """
+    if expected_version(request) is not None:
+        raise HTTPException(status_code=409, detail=stale_version_detail(""))
+
+
 async def require_current_row_version(db: Any, row: Any, request: Request, version_of: Callable[[Any], str]) -> None:
     """With ``If-Match``: lock the row so a concurrent writer waits, then refuse a stale version.
 

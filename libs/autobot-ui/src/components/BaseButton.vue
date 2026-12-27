@@ -33,6 +33,8 @@ const props = withDefaults(
     disabled?: boolean
     loading?: boolean
     block?: boolean
+    /** A label that does not fit ends in an ellipsis instead of making the button wider. Icons go in `icon-left`. */
+    truncate?: boolean
   }>(),
   {
     variant: 'primary',
@@ -42,6 +44,7 @@ const props = withDefaults(
     disabled: false,
     loading: false,
     block: false,
+    truncate: false,
   },
 )
 
@@ -81,7 +84,7 @@ function blockInertClick(event: MouseEvent): void {
     @click="blockInertClick"
     v-bind="boundAttrs"
     data-slot="button"
-    :class="['aui-btn', `aui-btn--${variant}`, `aui-btn--${size}`, { 'aui-btn--block': block, 'aui-btn--loading': loading }]"
+    :class="['aui-btn', `aui-btn--${variant}`, `aui-btn--${size}`, { 'aui-btn--block': block, 'aui-btn--truncate': truncate, 'aui-btn--loading': loading }]"
   >
     <span v-if="loading" data-slot="button-spinner" class="aui-btn__spinner" aria-hidden="true" />
     <slot v-else name="icon-left" />
@@ -142,6 +145,18 @@ function blockInertClick(event: MouseEvent): void {
 
 .aui-btn--block {
   width: 100%;
+}
+.aui-btn--truncate {
+  min-width: 0;
+  max-width: 100%;
+}
+.aui-btn--truncate [data-slot="button-label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
 }
 
 /* ---- variants (semantic tokens only) ---- */
@@ -217,8 +232,7 @@ function blockInertClick(event: MouseEvent): void {
 .aui-btn--link {
   background-color: transparent;
   color: var(--aui-color-primary);
-  padding-left: 0;
-  padding-right: 0;
+  padding-inline: 0;
   text-decoration: none;
 }
 .aui-btn--link:hover:not(:disabled):not([aria-disabled='true']) {

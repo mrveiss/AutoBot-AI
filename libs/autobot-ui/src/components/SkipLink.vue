@@ -37,7 +37,7 @@ function skip(event: MouseEvent): void {
 .aui-skip-link {
   position: absolute;
   top: 0;
-  left: var(--aui-space-2);
+  inset-inline-start: var(--aui-space-2);
   z-index: var(--aui-z-skip-link);
   transform: translateY(-200%);
   padding: var(--aui-space-2) var(--aui-space-4);
