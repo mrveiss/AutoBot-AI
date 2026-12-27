@@ -9,7 +9,7 @@ The base never imports a module. A package states what it provides in its own di
 lookup in whichever process asks (API, worker, script), so nothing has to be wired at startup and no import
 order matters. A declaration may name only modules inside its own package, and counts only when every
 directory from the source root down to that package is a Python package. Directories that hold data rather
-than code, and symlinked directories, are never looked in.
+than code are never looked in, and a symlinked directory is never read from.
 
 Two ways a point can be empty, and a caller that guards something must refuse in both:
 
@@ -25,6 +25,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -92,22 +93,70 @@ class ConnectionPoints:
 
     def _declaration_files(self, directory: Path, *, depth: int) -> Iterator[Path]:
         """The declaration files of the packages at most *depth* levels below *directory*."""
+        for child, linked in self._subdirectories(directory):
+            if linked:
+                self._refuse_link(child, depth)
+                continue
+            declaration = child / DECLARATION_FILE
+            if not self._is_file(child / "__init__.py"):
+                if self._is_file(declaration):
+                    logger.warning("Ignoring %s: its directory is not a Python package", declaration)
+                continue
+            if self._is_file(declaration):
+                yield declaration
+            if depth > 1:
+                yield from self._declaration_files(child, depth=depth - 1)
+
+    def _subdirectories(self, directory: Path) -> list[tuple[Path, bool]]:
+        """``(directory, is a symlink)`` for those that may hold code; none when it cannot be listed (logged)."""
         try:
             with os.scandir(directory) as entries:
-                names = sorted(entry.name for entry in entries if entry.is_dir(follow_symlinks=False))
-            for child in (directory / name for name in names if name not in _DATA_DIRECTORIES):
-                declaration = child / DECLARATION_FILE
-                if not (child / "__init__.py").is_file():
-                    if declaration.is_file():
-                        logger.warning("Ignoring %s: its directory is not a Python package", declaration)
-                    continue
-                if declaration.is_file():
-                    yield declaration
-                if depth > 1:
-                    yield from self._declaration_files(child, depth=depth - 1)
+                return sorted(
+                    (directory / entry.name, entry.is_symlink())
+                    for entry in entries
+                    if entry.name not in _DATA_DIRECTORIES and entry.is_dir()
+                )
         except OSError:
-            logger.warning("Cannot look for connection point declarations in %s", directory, exc_info=True)
+            self._cannot_tell("list", directory)
+            return []
+
+    def _is_file(self, path: Path) -> bool:
+        """Whether *path* is a file. Only "not found" is a no: any other error leaves absence unknown (logged)."""
+        try:
+            return stat.S_ISREG(os.stat(path).st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            self._cannot_tell("check", path)
+            return False
+
+    def _cannot_tell(self, action: str, path: Path) -> None:
+        logger.warning("Cannot %s %s for connection point declarations", action, path, exc_info=True)
+        self._unreadable = True
+
+    def _refuse_link(self, link: Path, depth: int) -> None:
+        """A symlinked directory is never read. One that holds a declaration leaves absence unknown (logged)."""
+        target = link.resolve()
+        if target == self._root or self._read_by_name(target):
+            return  # an alias of a directory read under its own name, like the backend's link to itself
+        folders = [link]
+        if depth > 1:
+            folders += [child for child, _linked in self._subdirectories(link)]
+        if any([self._is_file(folder / DECLARATION_FILE) for folder in folders]):
+            logger.warning("Ignoring the declarations behind the symlinked directory %s", link)
             self._unreadable = True
+
+    def _read_by_name(self, target: Path) -> bool:
+        """Whether the walk reaches *target* itself: a package chain under the root, within its depth."""
+        if not target.is_relative_to(self._root):
+            return False
+        parts = target.relative_to(self._root).parts
+        chain = [self._root.joinpath(*parts[: level + 1]) for level in range(len(parts))]
+        return (
+            0 < len(parts) <= 2
+            and not _DATA_DIRECTORIES.intersection(parts)
+            and all(self._is_file(folder / "__init__.py") for folder in chain)
+        )
 
     def _read(self, path: Path, targets: dict[str, str]) -> str:
         """Add one package's declarations to *targets*; the package's name."""

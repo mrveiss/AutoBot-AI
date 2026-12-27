@@ -159,14 +159,27 @@ async def test_a_pause_that_cannot_run_is_not_reported_done(no_provider) -> None
         await pause_flooding_agent(threat)
 
 
+def _write_only_under(tmp_path, monkeypatch) -> None:
+    """Point the fresh interpreter's data, logs and home at *tmp_path*; it inherits this environment."""
+    for name in ("AUTOBOT_DATA_DIR", "AUTOBOT_LOGS_DIR", "HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+
+
 # A fresh interpreter, so nothing imported earlier hides a dependency. The finder makes both modules
 # unimportable; "absent" also removes their declarations, "broken" leaves them in place. Sockets are
 # refused: loading and these steps must need no service.
 _BLOCK_THE_MODULES = textwrap.dedent("""
     import asyncio
     import importlib.abc
+    import os
     import socket
     import sys
+    from pathlib import Path
+
+    import autobot_shared.runtime_data_paths as runtime_data_paths
+
+    # Stores that default to the project's own data folder move with the temporary one.
+    runtime_data_paths.REDIRECT = Path(os.environ["AUTOBOT_DATA_DIR"])
 
     def _no_network(*args, **kwargs):
         raise OSError("this test opens no connection")
@@ -193,6 +206,7 @@ _LOAD_AND_ANSWER = textwrap.dedent("""
     import api.chat
     import api.knowledge
     import chat_workflow.manager
+    import uuid
     from api.knowledge_graph_sections import _fold_codebases
     from chat_workflow.llm_handler import LLMHandlerMixin
     from chat_workflow.tool_handler import module_tool_schemas
@@ -209,13 +223,54 @@ _LOAD_AND_ANSWER = textwrap.dedent("""
         await _fold_codebases(built, type("Body", (), {"offset": 0})(), {}, Viewer("user", None, ()))
         assert built["nodes"] == []
 
+    async def query_knowledge():
+        # one query through the search endpoint and the real KnowledgeBase.search, over a fake store
+        import knowledge
+        from api import knowledge_search
+        from knowledge.ownership import KnowledgeOwnership
+        from knowledge.search import SearchMixin
+
+        class FakeStore(SearchMixin):
+            vector_store = object()
+            ownership_manager = KnowledgeOwnership(None)  # the real read check; a system fact needs no index
+
+            def ensure_initialized(self):
+                pass
+
+            def redis_ready(self):
+                return False
+
+            async def get_stats(self):
+                return {"total_facts": 1}
+
+            async def basic_vector_search(self, query, top_k, filters=None):
+                metadata = {"fact_id": "f1", "visibility": "system"}
+                return [{"content": "the stored fact", "metadata": metadata, "score": 0.9}]
+
+        store = FakeStore()
+
+        async def the_store(*args, **kwargs):
+            return store
+
+        knowledge_search.get_or_create_knowledge_base = the_store
+        knowledge.get_knowledge_base = the_store  # the vector engine asks for the knowledge base itself
+
+        request = knowledge_search.SearchRequest(query="stored fact")
+        user = {"user_id": str(uuid.uuid4()), "username": "someone", "role": "user"}
+        found = await knowledge_search.search(request, type("Req", (), {"app": None})(), user)
+        print("FOUND", found)
+        assert "the stored fact" in str(found)
+
     asyncio.run(answer())
+    asyncio.run(query_knowledge())
     print("LOADED", sorted(m for m in sys.modules if m.split(".")[0] == "llc"))
     """)
 
 
 @pytest.mark.parametrize("state", ["absent", "broken"])
-def test_chat_and_knowledge_load_and_answer_without_the_modules(state) -> None:
+def test_chat_and_knowledge_load_and_answer_without_the_modules(state, tmp_path, monkeypatch) -> None:
+    _write_only_under(tmp_path, monkeypatch)
+
     result = run_fresh(f"STATE = {state!r}\n{_BLOCK_THE_MODULES}{_LOAD_AND_ANSWER}", timeout=240)
 
     assert result.returncode == 0, result.stderr[-4000:]
@@ -300,8 +355,7 @@ _ONE_TURN = textwrap.dedent("""
 
 
 def test_chat_answers_and_runs_a_read_tool_without_the_modules(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("AUTOBOT_DATA_DIR", str(tmp_path))  # the turn writes its own stores
-    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_only_under(tmp_path, monkeypatch)
 
     result = run_fresh(f"{_BLOCK_THE_MODULES}{_ONE_TURN}", timeout=300)
 

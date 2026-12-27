@@ -54,9 +54,10 @@ package fills: it declares what it provides in its own directory (`connection_po
 asks for the point by name (`autobot-backend/module_connections.py`). With nothing filling a point the
 base does without the feature, and a guard refuses: a missing package never means "allowed".
 The base does not yet meet this everywhere. `tools/lint/check_layer_boundaries.py` checks static imports
-against the rule, and the ones that remain are listed in `repo_tests/layer_boundaries_baseline.txt`, which
-only shrinks. The check does not see a module named in a string or looked up at run time, tests, or code
-outside `autobot-backend/` and `autobot_shared/`.
+of Company OS, Codebase Analytics and their services only; no other package is checked. The imports that
+remain are listed in `repo_tests/layer_boundaries_baseline.txt`, which only shrinks. The check does not see
+a module named in a string or looked up at run time, tests, or code outside `autobot-backend/` and
+`autobot_shared/`.
 
 ### What belongs to the base
 

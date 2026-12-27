@@ -126,4 +126,45 @@ def test_a_folder_that_cannot_be_listed_is_unreadable(tmp_path, monkeypatch, cap
     monkeypatch.setattr(os, "scandir", _refuse)
 
     assert ConnectionPoints(tmp_path).declared("any.point")
-    assert "Cannot look for connection point declarations" in caplog.text
+    assert "Cannot list" in caplog.text
+
+
+@pytest.mark.parametrize("behind", ["outside", "data"])
+def test_a_symlinked_directory_holding_a_declaration_is_unknown_not_absent(tmp_path, caplog, behind) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    real = tmp_path if behind == "outside" else root / "data"
+    real.mkdir(exist_ok=True)
+    _package(real, {"a.point": f"{PACKAGE}:VALUE"})
+    (root / "linked").symlink_to(real / PACKAGE, target_is_directory=True)
+    points = ConnectionPoints(root)
+
+    assert points.declared("a.point") and points.provider("a.point") is None
+    assert "behind the symlinked directory" in caplog.text
+
+
+def test_a_link_to_a_directory_already_read_is_silent(tmp_path, caplog) -> None:
+    _package(tmp_path, {"a.point": f"{PACKAGE}:VALUE"})
+    (tmp_path / "self").symlink_to(".", target_is_directory=True)
+    (tmp_path / "again").symlink_to(PACKAGE, target_is_directory=True)
+    points = ConnectionPoints(tmp_path)
+
+    assert points.declared("a.point") and not points.declared("other.point")
+    assert "symlinked" not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["__init__.py", "connection_points.json"])
+def test_a_file_that_cannot_be_checked_is_unknown_not_absent(tmp_path, monkeypatch, caplog, name) -> None:
+    """The error is raised here rather than by a file mode, so the test holds when run as root."""
+    _package(tmp_path, {"a.point": f"{PACKAGE}:VALUE"})
+    real_stat = os.stat
+
+    def _refuse_one(path, *args, **kwargs):
+        if str(path).endswith(f"{PACKAGE}{os.sep}{name}"):
+            raise PermissionError("no access")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", _refuse_one)
+
+    assert ConnectionPoints(tmp_path).declared("other.point")
+    assert "Cannot check" in caplog.text
