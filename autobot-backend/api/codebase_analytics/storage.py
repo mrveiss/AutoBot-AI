@@ -13,6 +13,7 @@ import re
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.runtime_data_paths import chromadb_data_dir
 from knowledge.backends import get_async_default_client, get_default_client
+from knowledge.index_embedding_space import CODE_GRAPH_COLLECTION
 
 logger = get_logger(__name__)
 
@@ -178,7 +179,6 @@ class InMemoryStorage:
 #: subsystem's next re-index destroys the graph, and the impact endpoint then
 #: answers "nothing is affected" with `indexed: true` — a confident wrong answer
 #: whose correctness depends on who re-indexed last.
-CODE_GRAPH_COLLECTION = "autobot_code_graph"
 _CODE_GRAPH_DESCRIPTION = "Code graph: resolved call nodes and edges (record_type=node|edge)"
 
 

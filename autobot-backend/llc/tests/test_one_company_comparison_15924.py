@@ -33,7 +33,7 @@ _BY_HAND = {
     "api/boards.py": 7,
     "api/findings.py": 1,
     "api/goals.py": 1,
-    "api/sprints.py": 20,
+    "api/sprints.py": 15,
     "api/work_item_comments.py": 1,
     "api/work_item_relations_routes.py": 1,
     "api/work_items.py": 24,

@@ -85,7 +85,7 @@ async def test_handle_llc_tool_dispatches_company_scoped():
     tool_call = {"name": "create_task", "params": {"title": "X", "priority": "high"}}
     exec_results: list = []
     with patch(
-        "chat_workflow.tool_handler.dispatch_llc_tool",
+        "llc.agent_tools.dispatch_llc_tool",
         new=AsyncMock(return_value={"status": "success", "entity_type": "work_item", "entity_id": "wi-1"}),
     ) as disp:
         msgs = [msg async for msg in m._handle_llc_tool("create_task", tool_call, exec_results, ctx, role="operator")]

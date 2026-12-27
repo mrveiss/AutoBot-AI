@@ -417,7 +417,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/services.py": 1011,
     "autobot-slm-backend/api/setup_wizard.py": 1325,
     "autobot-slm-backend/api/stateful.py": 680,
-    "autobot-slm-backend/api/tls.py": 989,
+    "autobot-slm-backend/api/tls.py": 925,  # #23971: deployment is services/certificate_deployment.py (was 989)
     "autobot-slm-backend/api/updates.py": 1107,
     "autobot-slm-backend/main.py": 720,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1137,

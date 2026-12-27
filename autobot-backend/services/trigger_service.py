@@ -794,7 +794,7 @@ class TriggerService:
                     self._webhook_secrets[trigger_id] = secret
                 return secret
         except Exception as exc:
-            logger.warning("_get_webhook_secret failed for %s: %s", trigger_id, exc)
+            logger.warning("_get_webhook_secret failed for %s: %s", trigger_id, type(exc).__name__)
         return None
 
     # ------------------------------------------------------------------

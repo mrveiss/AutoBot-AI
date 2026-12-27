@@ -33,7 +33,6 @@ _BY_ID_ALONE = {
     "label_service.py::get",
     "review_gate.py::get_policy_by_id",
     "routine_service.py::get",
-    "slm_policy.py::fetch_slm_policy_json",
     "sprint_planning.py::load_sprint",
 }
 

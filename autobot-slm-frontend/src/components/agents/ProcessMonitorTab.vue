@@ -365,15 +365,15 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 </template>
 
 <style scoped>
-.controls-bar { display: flex; align-items: flex-end; gap: var(--spacing-3); margin-bottom: var(--spacing-5); background: white; padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex-wrap: wrap; }
+.controls-bar { display: flex; align-items: flex-end; gap: var(--spacing-3); margin-bottom: var(--spacing-5); background: var(--bg-secondary); padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); flex-wrap: wrap; }
 .control-group { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .control-group label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .control-group input, .control-group select { padding: var(--spacing-2) var(--spacing-3); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); font-size: var(--text-sm); min-width: 160px; }
-.spawn-form-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-bottom: var(--spacing-5); }
+.spawn-form-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-bottom: var(--spacing-5); }
 .spawn-form-panel h4 { font-size: var(--text-base); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .spawn-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--spacing-3); margin-bottom: var(--spacing-4); }
 .spawn-actions { display: flex; gap: var(--spacing-2); }
-.process-table-wrapper { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow: hidden; }
+.process-table-wrapper { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow: hidden; }
 .process-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .process-table th { text-align: left; padding: var(--spacing-3) var(--spacing-4); background: var(--surface2); color: var(--text-secondary); font-weight: 600; font-size: var(--text-xs); text-transform: uppercase; border-bottom: 1px solid var(--border); }
 .process-table td { padding: var(--spacing-3) var(--spacing-4); border-bottom: 1px solid var(--bg-tertiary); color: var(--text-primary); }
@@ -391,7 +391,7 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 .badge-pulse { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 .kill-confirm { display: flex; gap: var(--spacing-1); align-items: center; }
-.log-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-top: var(--spacing-5); }
+.log-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); margin-top: var(--spacing-5); }
 .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--spacing-3); }
 .log-header h4 { font-size: var(--text-base); font-weight: 600; margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: var(--spacing-2); }
 .log-actions { display: flex; gap: var(--spacing-2); }

@@ -15,7 +15,7 @@ tested, and is not called.
 This guard reads ``lifespan.py`` and ``background_workers.py`` by path and
 asserts the chain, which is the part a static test *can* prove and the part that
 quietly breaks. It deliberately does not import them: ``lifespan.py`` pulls in
-``llc.scheduler.base``, which refuses to import below Python 3.11, so an
+the poll-loop scheduler, which refuses to import below Python 3.11, so an
 importing test cannot run on a 3.10 checkout at all -- and a guard that cannot
 run where people work is a guard that only fails in CI.
 

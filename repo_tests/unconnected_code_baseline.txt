@@ -88,7 +88,6 @@ module:autobot-backend/utils/common.py	#10603
 module:autobot-backend/utils/database_helpers.py	#10603
 module:autobot-backend/utils/database_pool.py	#10603
 module:autobot-backend/utils/experiment_tracker.py	#10603
-module:autobot-backend/utils/kb_validation.py	#10603
 module:autobot-backend/utils/llm_stream_processor.py	#10603
 module:autobot-backend/utils/monitoring_alerts.py	#10603
 module:autobot-backend/utils/ollama_connection_pool.py	#10603
@@ -1069,7 +1068,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context	#20970
 route:autobot-backend/api/llm_optimization.py:GET /config	#20970
 route:autobot-backend/api/llm_optimization.py:GET /models/available	#20970
 route:autobot-backend/api/llm_providers.py:GET /providers	#20970
-route:autobot-backend/api/llm_providers.py:POST /switch	#20970
 route:autobot-backend/api/log_forwarding.py:GET /destination-types	#20974
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts	#20974
 route:autobot-backend/api/logs.py:GET /list	#20974
