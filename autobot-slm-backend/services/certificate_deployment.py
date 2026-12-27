@@ -5,16 +5,16 @@
 """Put a stored TLS certificate on its node (#23971)."""
 
 import asyncio
-import logging
 import re
 import tempfile
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from autobot_shared.env_utils import env_float
+from autobot_shared.logging_manager import get_logger
 from services.code_tree_lock import TREE_BUSY_EXIT
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: A deployment runs inside the request, so it must end.
 DEPLOY_TIMEOUT_S = env_float("SLM_CERTIFICATE_DEPLOY_TIMEOUT_S", 300)
