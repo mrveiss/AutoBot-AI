@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Tuple
 
 from autobot_shared import env_utils
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import BackupStatus
 
@@ -151,7 +152,7 @@ async def _remove_staged(service: "BackupService", node: "Node", staging_dir: st
         )
         await service._run_command(cmd, timeout=REMOVE_TIMEOUT_S)
     except Exception as exc:
-        logger.warning("Could not remove staged secrets snapshot on node %s: %s", node.node_id, exc)
+        logger.warning("Could not remove staged secrets snapshot on node %s: %s", node.node_id, safe_log_text(exc))
 
 
 async def _remote_sha256(service: "BackupService", node: "Node", path: str) -> str | None:
@@ -234,8 +235,8 @@ async def execute_secrets_backup(
     except asyncio.TimeoutError:
         return await service._fail_backup(db, backup, "Secrets backup timed out")
     except Exception as exc:
-        logger.error("Secrets backup %s failed: %s", backup_id, exc)
-        return await service._fail_backup(db, backup, f"Secrets backup failed: {exc}")
+        logger.error("Secrets backup %s failed: %s", backup_id, safe_log_text(exc))
+        return await service._fail_backup(db, backup, f"Secrets backup failed: {safe_log_text(exc)}")
     finally:
         if staging:
             await _remove_staged(service, node, staging)

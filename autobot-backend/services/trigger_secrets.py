@@ -75,7 +75,7 @@ def _get_encryption_service():
 
             _encryption_service = EncryptionService()
         except Exception as exc:
-            logger.error("EncryptionService unavailable: %s", exc)
+            logger.error("EncryptionService unavailable: %s", type(exc).__name__)
     return _encryption_service
 
 
