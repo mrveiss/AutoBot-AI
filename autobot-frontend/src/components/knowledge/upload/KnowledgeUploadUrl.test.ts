@@ -30,7 +30,7 @@ it('keeps the address of a page stored in part, and clears it once the page is s
 
   await address.setValue('https://example.invalid/page')
   await add({ status: 'partial', chunks_stored: 3, chunks_total: 9, reused_parts: 0 })
-  expect(feedback.noticeMessage.value).toContain('Only 3 of 9 parts are stored')
+  expect(feedback.noticeMessage.value).toContain('at least 3 of 9 parts')
   expect([feedback.successMessage.value, feedback.progress.show]).toEqual(['', false])
   expect(address.element.value).toBe('https://example.invalid/page')
 

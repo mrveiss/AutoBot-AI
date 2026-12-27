@@ -26,6 +26,7 @@ const feedback = {
   showSuccess: vi.fn((_message: string, after?: () => void) => after?.()),
   showNotice: vi.fn((_message: string, after?: () => void) => after?.()),
   startProgress: vi.fn(), completeProgress: vi.fn(), hideProgress: vi.fn(), progress: { percentage: 0, status: '' },
+  noticeMessage: { value: '' },
   isSubmitting: { value: false },
 } as unknown as UploadFeedback
 
@@ -34,6 +35,7 @@ const pick = (files: File[]) => ({ target: { files, value: '' } }) as unknown as
 
 describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)', () => {
   const IN_PART = { status: 'partial', chunks_stored: 3, chunks_total: 9, reused_parts: 0 }
+  const STORED_IN_PART = 'knowledge.upload.storedInPart knowledge.upload.transcribeAgain'
   const isSummary = (key: string) => [`knowledge.upload.${key}`, expect.any(Function)]
 
   async function uploadedWith(...results: object[]) {
@@ -52,7 +54,7 @@ describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)'
 
   it('keeps a file stored in part with its fields, and sends it again', async () => {
     const files = await uploadedWith(IN_PART, { status: 'success', chunks_stored: 9, chunks_total: 9, reused_parts: 3 })
-    expect(rows(files)).toEqual([['partial', 'knowledge.upload.storedInPart']])
+    expect(rows(files)).toEqual([['partial', STORED_IN_PART]])
     expect(files.waitingCount.value).toBe(1)
     expect(files.fileEntry.category).toBe('Talks')
     expect(feedback.showSuccess).not.toHaveBeenCalled()
@@ -65,9 +67,29 @@ describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)'
     expect(vi.mocked(feedback.showSuccess).mock.lastCall).toEqual(isSummary('uploadSummaryAll'))
   })
 
+  it('keeps what is known about a file when the next try fails', async () => {
+    const files = await uploadedWith(IN_PART)
+    uploadInChunks.mockRejectedValueOnce(new Error('offline'))
+    await files.uploadFiles()
+    expect(rows(files)).toEqual([['failed', STORED_IN_PART]])
+    expect(files.waitingCount.value).toBe(1)
+  })
+
+  it('takes its notice along when the files are cleared, and leaves another form\'s', async () => {
+    const files = await uploadedWith(IN_PART)
+    feedback.noticeMessage.value = 'about a text'
+    files.clearAllFiles()
+    expect(feedback.noticeMessage.value).toBe('about a text')
+
+    const again = await uploadedWith(IN_PART)
+    feedback.noticeMessage.value = 'knowledge.upload.uploadSummaryInPart'
+    again.clearAllFiles()
+    expect(feedback.noticeMessage.value).toBe('')
+  })
+
   it('says so when a repeat stored nothing new', async () => {
     const files = await uploadedWith({ ...IN_PART, reused_parts: 3 })
-    expect(rows(files)).toEqual([['partial', 'knowledge.upload.nothingNewStored']])
+    expect(rows(files)).toEqual([['partial', 'knowledge.upload.nothingNewStored knowledge.upload.transcribeAgain']])
   })
 
   it('does not count a file that was there already as uploaded, and does not send it again', async () => {

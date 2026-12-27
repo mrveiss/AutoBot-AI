@@ -10,13 +10,16 @@ import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadF
 
 type Translate = ReturnType<typeof useI18n>['t']
 
+/** What helps when only some parts are stored; a recording is transcribed from the start for that. */
+export type StoreTheRest = 'addAgain' | 'uploadAgain' | 'transcribeAgain'
+
 /** Null when the content is stored whole and this request added at least a part of it. */
-export function storedNote(answer: StoredParts | undefined, t: Translate): string | null {
+export function storedNote(answer: StoredParts | undefined, t: Translate, remedy: StoreTheRest = 'addAgain'): string | null {
   if (answer?.status === 'duplicate') return t('knowledge.upload.alreadyStored')
   if (answer?.status !== 'partial') return null
   const { chunks_stored: stored = 0, chunks_total: total = 0, reused_parts: reused = 0 } = answer
   const key = reused === stored ? 'nothingNewStored' : 'storedInPart'
-  return t(`knowledge.upload.${key}`, { stored, total })
+  return `${t(`knowledge.upload.${key}`, { stored, total })} ${t(`knowledge.upload.${remedy}`)}`
 }
 
 /** Tells the person what became of a text or a page; false when it has to stay in the form. */

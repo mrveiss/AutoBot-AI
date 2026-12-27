@@ -414,6 +414,22 @@ describe('KnowledgeUpload — file upload section', () => {
     expect(wrapper.find('.file-item.completed').exists()).toBe(true)
   })
 
+  // #24026: a small file that was stored only in part looked like any uploaded one.
+  it('marks a file as "partial", not "completed", when only some of its parts are stored', async () => {
+    controllerMock.addFileDocument.mockResolvedValue({ status: 'partial', chunks_stored: 3, chunks_total: 9, reused_parts: 0 })
+    const wrapper = mountKnowledgeUpload(controllerMock, progressMock)
+
+    await selectFiles(wrapper, [new File(['data'], 'report.json', { type: 'application/json' })])
+
+    await wrapper.find('.upload-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.file-item.partial').exists()).toBe(true)
+    expect(wrapper.find('.file-item.completed').exists()).toBe(false)
+    expect(wrapper.find('.base-alert[data-variant="warning"]').text()).toBe('knowledge.upload.uploadSummaryInPart')
+    expect(wrapper.find('.upload-btn').exists()).toBe(true)
+  })
+
   // #19713: a recording is not read into memory and posted whole; it goes to the resumable route as a transcript.
   it('sends a media file to the resumable route as a transcript, never through addFileDocument', async () => {
     chunkedStarts.length = 0

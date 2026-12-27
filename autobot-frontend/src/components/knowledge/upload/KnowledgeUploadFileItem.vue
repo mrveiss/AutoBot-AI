@@ -38,13 +38,13 @@
     </div>
 
     <BaseProgress v-if="item.status === 'uploading'" :value="item.progress" :label="item.file.name" size="sm" />
-    <p v-if="item.storedNote" class="file-stored-note m-0 flex items-center gap-2 text-sm" :class="item.status === 'partial' ? 'text-[var(--warn-fg)]' : 'text-[var(--muted)]'">
-      <Icon :name="item.status === 'partial' ? 'exclamation-triangle' : 'info-circle'" aria-hidden="true" />{{ item.storedNote }}
+    <p v-if="item.storedNote && item.status !== 'uploading'" class="file-stored-note m-0 flex items-center gap-2 text-sm" :class="item.status === 'completed' ? 'text-[var(--muted)]' : 'text-[var(--warn-fg)]'">
+      <Icon :name="item.status === 'completed' ? 'info-circle' : 'exclamation-triangle'" aria-hidden="true" />{{ item.storedNote }}
     </p>
     <p v-else-if="item.status === 'completed'" class="file-status success m-0 flex items-center gap-2 text-sm text-[var(--ok-fg)]">
       <Icon name="check-circle" aria-hidden="true" />{{ $t('knowledge.upload.uploadedSuccessfully') }}
     </p>
-    <p v-if="item.status === 'completed' && item.noSpeech" class="file-no-speech m-0 flex items-center gap-2 text-sm text-[var(--muted)]">
+    <p v-if="item.noSpeech && item.status !== 'uploading'" class="file-no-speech m-0 flex items-center gap-2 text-sm text-[var(--muted)]">
       <Icon name="info-circle" aria-hidden="true" />{{ $t('knowledge.upload.noSpeechRanges', { ranges: item.noSpeech }) }}
     </p>
     <p v-if="item.status === 'failed'" class="file-status error m-0 flex items-center gap-2 text-sm text-[var(--bad-fg)]">

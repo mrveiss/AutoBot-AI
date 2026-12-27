@@ -31,9 +31,20 @@ describe('KnowledgeUploadFileItem', () => {
     expect(render(null).find('.file-no-speech').exists()).toBe(false)
   })
 
+  it('shows the ranges of a recording that is stored only in part as well (#24026)', () => {
+    const row = render('12:30-13:00', { status: 'partial', storedNote: 'Only a part of it is stored.' })
+    expect(row.find('.file-no-speech').text()).toContain('12:30-13:00')
+  })
+
+  it('still says that a part is stored when the next try fails (#24026)', () => {
+    const row = render(null, { status: 'failed', errorMessage: 'Timed out', storedNote: 'Only a part of it is stored.' })
+    expect(row.find('.file-stored-note').text()).toBe('Only a part of it is stored.')
+    expect(row.find('.file-status.error').text()).toBe('Timed out')
+  })
+
   it.each(['partial', 'completed'] as const)('says why a %s file is not simply uploaded (#24026)', (status) => {
-    const row = render(null, { status, storedNote: 'Only 3 of 9 parts are stored.' })
-    expect(row.find('.file-stored-note').text()).toBe('Only 3 of 9 parts are stored.')
+    const row = render(null, { status, storedNote: 'Only a part of it is stored.' })
+    expect(row.find('.file-stored-note').text()).toBe('Only a part of it is stored.')
     expect(row.find('.file-status.success').exists()).toBe(false)
   })
 })

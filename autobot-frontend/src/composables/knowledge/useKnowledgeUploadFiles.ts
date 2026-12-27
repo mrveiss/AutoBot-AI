@@ -58,6 +58,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   const isDragging = ref(false)
   const dragValid = ref(true)
   const dragCounter = ref(0)
+  let notice = '' // what the last upload of files said, as the forms share one notice
 
   /** A completed file stays listed only for what it has to say about itself; it is not sent again. */
   const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
@@ -155,15 +156,22 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     }
   }
 
+  /** A notice about these files goes with the last of them that it is about. */
+  function dropNotice(): void {
+    if (feedback.noticeMessage.value === notice && !selectedFiles.value.some((f) => f.storedNote)) feedback.noticeMessage.value = ''
+  }
+
   function removeFile(index: number): void {
     const item = selectedFiles.value[index]
     if (item && isExpanded(item.id)) collapseAll()
     if (item) void chunked.cancelUpload(item.file)
     selectedFiles.value.splice(index, 1)
+    dropNotice()
   }
 
   function clearAllFiles(): void {
     selectedFiles.value = []
+    dropNotice()
     collapseAll()
     if (fileInput.value) fileInput.value.value = ''
   }
@@ -176,7 +184,8 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
 
   // ---- upload ----
   async function uploadOne(item: UploadFileItem, tags: string[]): Promise<void> {
-    Object.assign(item, { status: 'uploading', progress: 0, noSpeech: null, storedNote: null })
+    item.status = 'uploading'
+    item.progress = 0
     try {
       let answer: StoredParts | undefined
       const category = fileEntry.category || item.suggestedCategory || 'Uploads'
@@ -189,7 +198,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
         answer = await controller.addFileDocument(item.file, category, tags, false)
       }
       item.progress = 100
-      item.storedNote = storedNote(answer, t)
+      item.storedNote = storedNote(answer, t, target === 'transcript' ? 'transcribeAgain' : 'uploadAgain')
       item.status = answer?.status === 'partial' ? 'partial' : 'completed'
     } catch (error: unknown) {
       item.status = 'failed'
@@ -244,6 +253,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
       const summary = summaryOf(batch)
       const noted = batch.some((f) => f.storedNote !== null)
       feedback.completeProgress(noted ? summary : t('knowledge.upload.uploadComplete'))
+      notice = noted ? summary : ''
       if (noted) feedback.showNotice(summary, settle)
       else feedback.showSuccess(summary, settle)
     } catch (error: unknown) {

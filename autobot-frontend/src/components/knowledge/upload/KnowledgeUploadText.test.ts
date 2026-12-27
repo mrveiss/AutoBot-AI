@@ -101,10 +101,10 @@ describe('KnowledgeUploadText', () => {
       return [feedback.noticeMessage.value, feedback.successMessage.value, wrapper.find('textarea').element.value]
     }
     expect(await add()).toEqual([
-      "Only 3 of 9 parts are stored, so the rest can't be found yet. Add it again to store the rest.", '', 'long',
+      'Only a part of it is stored so far: at least 3 of 9 parts. Add it again to store the rest.', '', 'long',
     ])
     expect(await add()).toEqual([
-      'Nothing new was stored this time. 3 of 9 parts are stored. Add it again to store the rest.', '', 'long',
+      'Nothing new was stored this time. At least 3 of 9 parts are stored. Add it again to store the rest.', '', 'long',
     ])
     const [notice, success, text] = await add()
     expect([notice, text]).toEqual(['', ''])

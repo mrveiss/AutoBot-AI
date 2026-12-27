@@ -45,6 +45,11 @@ async def test_partial_is_returned_with_its_chunk_count() -> None:
         ({"status": "duplicate", "fact_id": "d1"}, (1, 1, 1), "duplicate"),
         (_split("success", 3, 3, reused=1), (3, 3, 1), "success"),
         (_split("success", 3, 3, reused=3), (3, 3, 3), "duplicate"),
+        (
+            _split("success", 3, 3, reused=0) | {"fact_ids": ["a", "b", "a"], "duplicate_chunks": [(2, "a")]},
+            (3, 3, 0),
+            "success",
+        ),
         (_split("partial", 2, 3, reused=2), (3, 2, 2), "partial"),
         (_split("partial", 2, 3, reused=1), (3, 2, 1), "partial"),
     ],
