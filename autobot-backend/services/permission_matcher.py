@@ -13,7 +13,8 @@ admin-only bypass modes skip the questions, not the refusals (#17852).
 
 DENY and ASK rules are tried against the line and against each command it runs, as
 parsed (``security.command_forms``, ``security.rule_patterns``). A line that cannot
-be read is ASK in every mode. An ALLOW rule only covers a line holding a single command.
+be read is ASK in every mode. An ALLOW rule only covers a line that runs a single command and
+writes no file.
 With no readable base ruleset every line is ASK (#17852, #23920).
 
 The command executor consults these rules; other execution paths do not yet (#13589).
@@ -132,6 +133,11 @@ class _Line:
         if as_text and any(rule.matches(tool, form) for form in self.forms):
             return True
         return pattern_names_a_command(rule.pattern, self.parsed)
+
+    def is_one_plain_command(self) -> bool:
+        """All an allow rule may cover: one command, with none inside or behind it, that writes no file."""
+        commands = self.parsed.commands
+        return len(commands) <= 1 and not any(command.writes for command in commands)
 
 
 def _first_match(rules: List[PermissionRule], tool: str, line: _Line) -> PermissionRule | None:
@@ -266,8 +272,8 @@ class PermissionMatcher:
             logger.debug(f"ASK rule matched: {rule.pattern}")
             return MatchResult.ASK, rule
 
-        # An allow rule names one command; it must not carry a second one through.
-        single = len(command_segments(command)) <= 1
+        # An allow rule names one command; it must not carry a second one or a written file through.
+        single = len(command_segments(command)) <= 1 and line.is_one_plain_command()
         if single and (rule := next((r for r in self.allow_rules if r.matches(tool, command)), None)):
             logger.debug(f"ALLOW rule matched: {rule.pattern}")
             return MatchResult.ALLOW, rule

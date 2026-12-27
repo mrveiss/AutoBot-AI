@@ -258,6 +258,16 @@ def test_an_allow_rule_does_not_carry_a_second_command(base: PermissionMatcher) 
     assert base.match("Bash", "ls -la; whoami")[0] == MatchResult.DEFAULT
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["ls $(whoami)", 'ls "$(whoami)"', "ls `whoami`", "ls <(whoami)", "ls -la > listing.txt", "ls -la >> listing.txt"],
+)
+def test_an_allow_rule_covers_no_command_inside_and_no_written_file(base: PermissionMatcher, command: str) -> None:
+    base.add_rule("Bash", "ls *", PermissionAction.ALLOW)
+
+    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+
+
 # -- no ruleset is not "no rules" ---------------------------------------------
 
 
