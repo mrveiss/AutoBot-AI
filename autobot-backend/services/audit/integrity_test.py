@@ -12,6 +12,7 @@ The lock and sequence allocation are covered by the PostgreSQL test in ``tests/m
 import asyncio
 import contextlib
 import json
+import runpy
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,7 +26,7 @@ from sqlalchemy.types import JSON
 from autobot_shared import audit_chain as chain
 from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.audit_chain_anchor import GENESIS_KIND, AuditChainAnchor
-from services.audit import integrity
+from services.audit import integrity, integrity_command
 
 KEY = b"k" * 32
 WHEN = datetime(2026, 11, 22, 9, 0, 0, tzinfo=timezone.utc)
@@ -280,9 +281,18 @@ def _file_db(tmp_path, monkeypatch) -> str:
 
 def test_the_cli_exits_zero_and_prints_the_report_for_a_clean_chain(tmp_path, monkeypatch, capsys) -> None:
     _file_db(tmp_path, monkeypatch)
-    assert integrity.main([]) == 0
+    assert integrity_command.main([]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is True and report["rows_checked"] == 5 and report["findings"] == []
+
+
+def test_the_documented_module_still_runs_the_command(monkeypatch) -> None:
+    """``python -m services.audit.integrity`` may not turn into a silent exit 0: that means "the chain verifies"."""
+    calls = []
+    monkeypatch.setattr(integrity_command, "main", lambda: calls.append(1) or 1)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(integrity.__file__, run_name="__main__")
+    assert calls == [1] and stopped.value.code == 1
 
 
 def test_the_cli_exits_non_zero_and_names_the_tampered_row(tmp_path, monkeypatch, capsys) -> None:
@@ -295,7 +305,7 @@ def test_the_cli_exits_non_zero_and_names_the_tampered_row(tmp_path, monkeypatch
         await engine.dispose()
 
     asyncio.run(_tamper())
-    assert integrity.main(["--from-seq", "1"]) == 1
+    assert integrity_command.main(["--from-seq", "1"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is False
     assert report["findings"] == [{"kind": "modified_row", "seq": 3, "detail": report["findings"][0]["detail"]}]

@@ -379,7 +379,7 @@ async def verify_chain(from_seq: int | None = None, published: Published | None 
 
 
 def report_summary(report: IntegrityReport) -> dict[str, Any]:
-    """*report* as plain JSON-able data: the one shape the API and the CLI both emit."""
+    """*report* as plain JSON-able data: the one shape the API and the command (``integrity_command``) both emit."""
     return {
         "ok": report.ok,
         "checked_at": report.checked_at.isoformat(),
@@ -397,19 +397,8 @@ def report_summary(report: IntegrityReport) -> dict[str, Any]:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI: ``python -m services.audit.integrity [--from-seq N]``; exit 0 when the chain verifies, 1 when not."""
-    import argparse  # noqa: PLC0415
-    import asyncio  # noqa: PLC0415
-    import json  # noqa: PLC0415
-    import sys  # noqa: PLC0415
-
-    parser = argparse.ArgumentParser(description="Verify the audit_logs hash chain (#17219)")
-    parser.add_argument("--from-seq", type=int, default=None, help="verify from this chain_seq (default: the genesis)")
-    report = asyncio.run(verify_chain(parser.parse_args(argv).from_seq))
-    sys.stdout.write(json.dumps(report_summary(report), indent=2) + "\n")
-    return 0 if report.ok else 1
-
-
 if __name__ == "__main__":
+    # The documented command. The argument parsing and the event loop live in a module that no Celery task imports.
+    from services.audit.integrity_command import main
+
     raise SystemExit(main())
