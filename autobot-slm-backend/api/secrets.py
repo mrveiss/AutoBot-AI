@@ -207,13 +207,15 @@ async def _store(
     """Write *value* to the SLM vault and commit; the vault is the only place a write lands (#22630).
 
     *create_only* (a create) never replaces an entry a concurrent create wrote after the caller's check: 409.
+    An update that loses to a concurrent write is a 409 with its own code: the caller saves again.
     """
     fields = {"category": category, "description": description, "create_only": create_only}
     try:
         await slm_vault.set_secret(db, key, value, secret_type=SECRET_TYPE, actor=actor, **fields)
-    except (slm_vault.SlmVaultEntryExists, slm_vault.SlmVaultConflict) as exc:  # a concurrent create won
+    except (slm_vault.SlmVaultEntryExists, slm_vault.SlmVaultConflict) as exc:  # a concurrent write won
         await db.rollback()
-        raise _refused(status.HTTP_409_CONFLICT, "secret_exists", [key]) from exc
+        code = "secret_exists" if create_only else "secret_changed_meanwhile"
+        raise _refused(status.HTTP_409_CONFLICT, code, [key]) from exc
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc

@@ -419,6 +419,23 @@ def test_a_create_that_loses_a_concurrent_race_is_a_409_and_rolled_back(vault_ro
 
     assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
     assert race.await_args.kwargs["create_only"] is True
+    assert refused.value.detail["code"] == "secret_exists"
+
+
+def test_an_update_that_loses_a_concurrent_race_says_so(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    race = AsyncMock(side_effect=vault_routes.module.SlmVaultConflict("a concurrent write won"))
+    monkeypatch.setattr(vault_routes.module, "set_secret", race)
+    db = FakeAsyncSession()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="other-value-0123"), db, _ADMIN))
+
+    assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
+    assert refused.value.detail["code"] == "secret_changed_meanwhile"
 
 
 class _Refused(Exception):
