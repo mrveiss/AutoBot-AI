@@ -20,6 +20,8 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ssot_constants import QueryDefaults
+
 from ..models.enums import ActivityEventType, RoutineStatus
 from ..models.routine import LLCRoutine, LLCRoutineRun
 from .actor import audit, resolve_actor
@@ -121,7 +123,7 @@ class RoutineService(LLCServiceBase):
         session: AsyncSession,
         company_id: Optional[uuid.UUID] = None,
         status: Optional[RoutineStatus] = None,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> list[LLCRoutine]:
         stmt = select(LLCRoutine).limit(limit).offset(offset)
@@ -213,7 +215,7 @@ class RoutineService(LLCServiceBase):
         self,
         session: AsyncSession,
         routine_id: uuid.UUID,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> list[LLCRoutineRun]:
         stmt = (
