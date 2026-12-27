@@ -220,7 +220,7 @@ async def test_ingest_all_pending_calls_ingest_for_each(ingestor, mock_session):
     mock_scalars.scalars.return_value.all.return_value = products
     mock_session.execute.return_value = mock_scalars
 
-    with patch.object(ingestor, "ingest", new=AsyncMock(return_value=True)) as mock_ingest:
+    with patch.object(ingestor, "ingest", autospec=True, return_value=True) as mock_ingest:
         count = await ingestor.ingest_all_pending(
             mock_session,
             work_item_id=str(item_id),
@@ -230,7 +230,7 @@ async def test_ingest_all_pending_calls_ingest_for_each(ingestor, mock_session):
         )
 
     assert count == 2
-    assert mock_ingest.call_count == 2
+    assert [call.kwargs["company_id"] for call in mock_ingest.await_args_list] == [_COMPANY, _COMPANY]
 
 
 @pytest.mark.asyncio
@@ -332,3 +332,20 @@ async def test_ingest_has_no_unguarded_form(ingestor, mock_session):
             work_item_identifier="MVA-999",
         )
     mock_session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("company", [None, ""])
+async def test_ingest_stores_nothing_for_an_empty_company(ingestor, mock_session, company):
+    """The guard lets a missing company pass, so ``ingest`` stops before it (#15989)."""
+    _answer_product_then_project(mock_session, _make_product(content_text="text"), company_id=_COMPANY)
+    with patch("llc.kb.artifact_ingestor.kb_chroma_client", new=AsyncMock()) as client:
+        stored = await ingestor.ingest(
+            mock_session,
+            work_product_id=str(uuid.uuid4()),
+            project_id=str(uuid.uuid4()),
+            work_item_identifier="MVA-999",
+            company_id=company,
+        )
+    assert stored is False
+    client.assert_not_awaited()

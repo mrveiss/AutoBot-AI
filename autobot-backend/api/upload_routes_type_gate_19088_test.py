@@ -17,6 +17,7 @@ import plugin_install
 from api import chat_knowledge, multimodal, voice
 from autobot_shared.security import upload_filename_policy as policy
 from llc.api import agent_api, work_items
+from llc.tests._own_item_get import own_item_get
 from transcriber.routes import recordings
 
 
@@ -104,10 +105,9 @@ async def test_agent_attachment_refuses_a_bad_name(name, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body(monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(
+        work_items, "_service", lambda: SimpleNamespace(get=own_item_get(SimpleNamespace(company_id="org")))
+    )
     upload = FakeUpload("notes.txt")
 
     async def read(size=-1):
@@ -129,10 +129,9 @@ async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", BAD)
 async def test_work_item_attachment_refuses_a_bad_name(name, monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(
+        work_items, "_service", lambda: SimpleNamespace(get=own_item_get(SimpleNamespace(company_id="org")))
+    )
     ctx = SimpleNamespace(org_id="org")
     await _refused(
         work_items.upload_attachment(

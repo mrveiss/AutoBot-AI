@@ -132,7 +132,7 @@ class ArtifactIngestor:
             completed_at: When the work item was completed (used as metadata).
 
         Returns:
-            True if indexed successfully; False if skipped (binary/no project).
+            True if indexed successfully; False if skipped (binary/no project/no company).
 
         Raises:
             HTTPException: If requester's company is a child of the project's company (GH#8598).
@@ -147,9 +147,9 @@ class ArtifactIngestor:
             logger.warning("ArtifactIngestor: work product %s not found", work_product_id)
             return False
 
-        if not project_id:
+        if not project_id or not company_id:
             logger.info(
-                "ArtifactIngestor: work product %s has no project — skipping KB index",
+                "ArtifactIngestor: work product %s has no project or no company — skipping KB index",
                 work_product_id,
             )
             return False

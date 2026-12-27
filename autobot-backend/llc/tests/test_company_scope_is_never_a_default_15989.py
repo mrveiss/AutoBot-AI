@@ -28,28 +28,30 @@ _LLC = Path(__file__).resolve().parent.parent
 #: ``parent_org_id`` is a value a caller sets (``None`` moves a company to the top), not the scope it works in.
 _COMPANY = re.compile(r"^(?!parent_|new_parent_)(\w+_)?(company|org|organization|tenant)_id$")
 
-#: ``file::function`` -> why leaving the company out is safe. Only for a parameter that HAS a default.
+#: ``file::function(parameter)`` -> why leaving the company out is safe. Only for a parameter that HAS a default.
 _DEFAULT_ALLOWED = {
-    "services/portability.py::preview_import": "no target company: the import makes a new one, nothing is read",
-    "services/portability.py::execute_import": "no target company: the import makes a new one, nothing is read",
+    "services/portability.py::preview_import(target_company_id)": "the import makes a new company, none is read",
+    "services/portability.py::execute_import(target_company_id)": "the import makes a new company, none is read",
 }
 
-#: ``file::function`` -> what an explicit ``None`` means. The parameter has no default.
+#: ``file::function(parameter)`` -> what an explicit ``None`` means. The parameter has no default.
 _NONE_HAS_A_MEANING = {
-    "agent_tools.py::dispatch_llc_tool": "a chat without a company: the tool is refused",
-    "kb/diary_writer.py::write_from_run": "a run without a work item: there is no owner to guard against",
-    "kb/diary_writer.py::_write_patterns": "a run without a work item: the pattern names no company",
-    "kb/write_guard.py::assert_not_writing_to_ancestor_kb": "no company on one side: neither is the other's ancestor",
-    "scheduler/dispatch_gate.py::_pause_flag_reason": "an agent without a company: only its own pause applies",
-    "services/portability.py::_refuse_agents_into_gated_company": "the import makes a new company",
-    "services/portability.py::_resolve_or_create_company": "the import makes a new company",
-    "services/routine_service.py::list": "every company: the one scheduler runs the routines of all",
-    "services/template.py::publish": "a template that no company owns",
-    "services/template.py::list_templates": "only public templates",
-    "services/template.py::get": "only a public template",
-    "services/template.py::_check_access": "only a public template",
-    "services/template.py::_build_list_filters": "only public templates",
-    "services/workspace_lease.py::live_lease_count": "every company: the pool has one cap for all",
+    "agent_tools.py::dispatch_llc_tool(company_id)": "a chat without a company: the tool is refused",
+    "kb/diary_writer.py::write_from_run(company_id)": "an agent without a company: no work item's run",
+    "scheduler/routine_scheduler.py::on_run_complete(company_id)": "an agent without a company: as write_from_run",
+    "kb/diary_writer.py::_write_patterns(company_id)": "an agent without a company: the learner skips",
+    "kb/write_guard.py::assert_not_writing_to_ancestor_kb(requester_org_id)": "no company: no ancestor",
+    "kb/write_guard.py::assert_not_writing_to_ancestor_kb(target_org_id)": "no company: no ancestor",
+    "scheduler/dispatch_gate.py::_pause_flag_reason(company_id)": "no company: only the agent's own pause",
+    "services/portability.py::_refuse_agents_into_gated_company(target_company_id)": "the import makes a new company",
+    "services/portability.py::_resolve_or_create_company(target_company_id)": "the import makes a new company",
+    "services/routine_service.py::list(company_id)": "every company: the one scheduler runs them all",
+    "services/template.py::publish(company_id)": "a template that no company owns",
+    "services/template.py::list_templates(requesting_company_id)": "only public templates",
+    "services/template.py::get(requesting_company_id)": "only a public template",
+    "services/template.py::_check_access(requesting_company_id)": "only a public template",
+    "services/template.py::_build_list_filters(company_id)": "only public templates",
+    "services/workspace_lease.py::live_lease_count(company_id)": "every company: the pool has one cap for all",
 }
 
 
@@ -62,7 +64,7 @@ def _sources() -> Iterator[tuple[str, str]]:
 
 
 def _company_params(source: str) -> Iterator[tuple[str, bool, bool]]:
-    """``(function, has a default, accepts None)`` for each company parameter."""
+    """``(function(parameter), has a default, accepts None)`` for each company parameter."""
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -72,7 +74,7 @@ def _company_params(source: str) -> Iterator[tuple[str, bool, bool]]:
         for param, default in [*zip(positional, defaults), *zip(a.kwonlyargs, a.kw_defaults)]:
             if _COMPANY.search(param.arg):
                 kind = ast.unparse(param.annotation) if param.annotation else ""
-                yield node.name, default is not None, bool(re.search(r"\bOptional\b|\bNone\b", kind))
+                yield f"{node.name}({param.arg})", default is not None, bool(re.search(r"\bOptional\b|\bNone\b", kind))
 
 
 def _found() -> tuple[set[str], set[str], int]:
@@ -99,11 +101,11 @@ def test_the_scan_tells_a_default_from_a_required_none() -> None:
         "def f(s, company_name=None, parent_org_id=None): ...\n"
     )
     assert list(_company_params(source)) == [
-        ("a", True, False),
-        ("b", True, True),
-        ("c", False, True),
-        ("d", False, False),
-        ("e", True, False),
+        ("a(company_id)", True, False),
+        ("b(target_company_id)", True, True),
+        ("c(company_id)", False, True),
+        ("d(company_id)", False, False),
+        ("e(org_id)", True, False),
     ]
 
 
@@ -146,7 +148,7 @@ def _calls_without_company(source: str) -> list[str]:
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in needs):
             continue
-        given = len(node.args) > needs[node.func.attr] or any(k.arg in ("company_id", None) for k in node.keywords)
+        given = len(node.args) > needs[node.func.attr] or any(k.arg == "company_id" for k in node.keywords)
         if ast.unparse(node.func.value) in names and not given:
             found.append(f"{node.func.attr}:{node.lineno}")
     return found
@@ -162,9 +164,10 @@ def test_a_route_that_leaves_the_company_out_is_found() -> None:
         "    svc = get_work_item_service()\n"
         "    await svc.transition_status(session, i, status)\n"
         "    await svc.transition_to_done(session, i, 'co')\n"
+        "    await svc.update(session, i, **changes)\n"
         "    return await other.get(session, i)\n"
     )
-    assert _calls_without_company(route) == ["get:4", "transition_status:7"]
+    assert _calls_without_company(route) == ["get:4", "transition_status:7", "update:9"]
 
 
 def test_every_call_to_the_work_item_service_names_a_company() -> None:

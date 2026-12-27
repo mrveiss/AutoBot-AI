@@ -125,7 +125,6 @@ async def test_write_from_run_calls_diary_and_patterns() -> None:
             run_id="run-1",
             agent_id="agent-A",
             status="succeeded",
-            work_item_id="item-1",
             context_snapshot={"title": "Do something"},
             company_id=None,
         )
@@ -346,13 +345,19 @@ async def test_on_run_complete_calls_writer_for_terminal_status() -> None:
     async def fake_write_from_run(self_inst, **kw):
         calls.append(kw)
 
-    with patch.object(AgentDiaryKbWriter, "write_from_run", fake_write_from_run):
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    with (
+        patch.object(AgentDiaryKbWriter, "write_from_run", fake_write_from_run),
+        patch("user_management.database.get_async_session_factory", return_value=lambda: session),
+    ):
         await scheduler.on_run_complete(
             run_id="run-1",
             agent_id="agent-A",
             status="succeeded",
             work_item_id="item-1",
             context_snapshot={"title": "Task A"},
+            company_id="the-agents-company",
         )
 
     assert len(calls) == 1
@@ -362,8 +367,8 @@ async def test_on_run_complete_calls_writer_for_terminal_status() -> None:
         "status": "succeeded",
         "work_item_id": "item-1",
         "context_snapshot": {"title": "Task A"},
-        "company_id": None,
-        "session": None,
+        "company_id": "the-agents-company",
+        "session": session,
     }
 
 
@@ -378,7 +383,7 @@ async def test_on_run_complete_ignores_cancelled_status() -> None:
         calls.append(kw)
 
     with patch.object(AgentDiaryKbWriter, "write_from_run", fake_write_from_run):
-        await scheduler.on_run_complete(run_id="run-x", agent_id="agent-A", status="cancelled")
+        await scheduler.on_run_complete(run_id="run-x", agent_id="agent-A", status="cancelled", company_id=None)
 
     assert calls == []
 
@@ -392,9 +397,14 @@ async def test_on_run_complete_swallows_writer_exception() -> None:
     async def failing_write(self_inst, **kw):
         raise RuntimeError("writer failed")
 
-    with patch.object(AgentDiaryKbWriter, "write_from_run", failing_write):
+    session = AsyncMock()
+    with (
+        patch.object(AgentDiaryKbWriter, "write_from_run", failing_write),
+        patch("user_management.database.get_async_session_factory", return_value=lambda: session),
+    ):
         # Must not raise
-        await scheduler.on_run_complete(run_id="run-err", agent_id="agent-A", status="failed")
+        await scheduler.on_run_complete(run_id="run-err", agent_id="agent-A", status="failed", company_id=None)
+    session.__aenter__.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
@@ -429,27 +439,49 @@ async def test_write_from_run_enforces_write_guard_on_ancestor_work_item() -> No
         assert exc_info.value.status_code == 403
 
 
+def _session_finding(work_item) -> AsyncMock:
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = work_item
+    return AsyncMock(execute=AsyncMock(return_value=result))
+
+
 @pytest.mark.asyncio
-async def test_write_from_run_skips_guard_when_no_company_id() -> None:
-    """Verify write_from_run() does not call guard if company_id is not provided."""
-    from unittest.mock import AsyncMock, patch
-
+@pytest.mark.parametrize(
+    ("company_id", "session"),
+    [
+        (None, _session_finding(MagicMock())),
+        ("the-agents-company", None),
+        ("the-agents-company", _session_finding(None)),
+    ],
+    ids=["no company", "no session", "no such work item"],
+)
+async def test_a_work_item_without_a_known_owner_writes_nothing(company_id, session) -> None:
+    """An owner that cannot be established is a refusal (#15989)."""
     writer = AgentDiaryKbWriter()
+    with (
+        patch.object(writer, "_write_diary_entry", new=AsyncMock()) as diary,
+        patch.object(writer, "_write_patterns", new=AsyncMock()) as patterns,
+    ):
+        await writer.write_from_run(
+            run_id="run-1",
+            agent_id="agent-A",
+            status="succeeded",
+            work_item_id="6f1c1c1e-0000-4000-8000-000000000001",
+            company_id=company_id,
+            session=session,
+        )
+    diary.assert_not_awaited()
+    patterns.assert_not_awaited()
 
-    with patch.object(writer, "_write_diary_entry", new=AsyncMock()):
-        with patch.object(writer, "_write_patterns", new=AsyncMock()):
-            with patch.object(writer, "_check_write_guard", new=AsyncMock()) as mock_guard:
-                await writer.write_from_run(
-                    run_id="run-1",
-                    agent_id="agent-A",
-                    status="succeeded",
-                    work_item_id="work-item-id",
-                    company_id=None,  # No company_id, guard should not be called
-                    session=None,
-                )
 
-                # Guard should not be called if company_id is None
-                mock_guard.assert_not_called()
+@pytest.mark.asyncio
+async def test_a_company_named_in_the_snapshot_is_not_the_patterns_scope() -> None:
+    learner = AsyncMock()
+    learner.learn_from_outcomes = AsyncMock(return_value=None)
+    snap = {"outcomes": [{"score": 0.5}], "tenant_id": "other-company", "company_id": "other-company"}
+    with patch.dict(sys.modules, _make_tpl_modules(learner)):
+        await AgentDiaryKbWriter()._write_patterns("run-1", "agent-A", "succeeded", snap, company_id=None)
+    assert learner.learn_from_outcomes.await_args.kwargs["tenant_id"] == ""
 
 
 @pytest.mark.asyncio
@@ -473,7 +505,7 @@ async def test_check_write_guard_queries_work_item_company() -> None:
     mock_session.execute.return_value = mock_result
 
     with patch("llc.kb.diary_writer.assert_not_writing_to_ancestor_kb", new=AsyncMock()) as mock_guard:
-        await writer._check_write_guard(work_item_id, company_id, mock_session)
+        assert await writer._check_write_guard(work_item_id, company_id, mock_session) is True
 
         # Guard should be called with the correct parameters
         mock_guard.assert_awaited_once_with(
