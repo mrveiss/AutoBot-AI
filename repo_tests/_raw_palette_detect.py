@@ -54,10 +54,11 @@ _PREFIXES = (
 RAW_PALETTE_CLASS = re.compile(rf"(?<![\w-])(?:{_PREFIXES})-(?:{_PALETTES})-\d{{2,3}}(?:/\d{{1,3}})?(?![\w-])")
 #: White itself, however a declaration or an arbitrary-value utility spells it.
 _WHITE = r"(?:white|#fff(?:fff)?|var\(\s*--color-white\s*\))"
-#: White as a surface: `bg-white` in any spelling (`dark:bg-white`, `bg-white/10`, `.bg-white`), `bg-[#fff]`, or a
-#: `background` declaration that names white. White as a text colour is not a surface.
+#: White as a surface: `bg-white` in any spelling (`dark:bg-white`, `bg-white/10`, `.bg-white`), `bg-[#fff]`,
+#: `bg-(--color-white)`, or a `background` declaration that names white. White as a text colour is not a surface.
 WHITE_SURFACE = re.compile(
     r"(?<![\w-])(?:bg-white(?:/(?:\d{1,3}|\[[^\]\s]+\]))?"
+    r"|bg-\(--color-white\)"
     rf"|bg-\[{_WHITE}\]|background(?:-color)?:\s*{_WHITE})(?![\w-])",
     re.IGNORECASE,
 )
