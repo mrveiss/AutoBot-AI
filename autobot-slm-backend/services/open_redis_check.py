@@ -162,14 +162,14 @@ class NodeRedisPorts(NamedTuple):
 
     node_id: str
     host: str
-    reported: set[int]
+    at_node: set[int]
     elsewhere: set[int]
     in_events: set[int]
 
     def in_order(self) -> list[int]:
         """Every port to ask; the ones known to be Redis first, because the time may end before the last."""
         return sorted(
-            self.reported | self.in_events,
+            self.at_node | self.in_events,
             key=lambda port: (port not in self.in_events, port not in _known_ports(), port),
         )
 
@@ -210,17 +210,17 @@ def _reachable_redis(node_id: str, reported: list | None, is_public_address: Cal
 
 
 def _target(node: Node, in_events: set[int], is_public_address: Callable[[str], bool]) -> NodeRedisPorts:
-    reported: set[int] = set()
+    at_node: set[int] = set()
     elsewhere: set[int] = set()
     for entry in _reachable_redis(node.node_id, node.listening_ports, is_public_address):
-        (reported if _is_answered_at(entry["address"], node.ip_address) else elsewhere).add(entry["port"])
+        (at_node if _is_answered_at(entry["address"], node.ip_address) else elsewhere).add(entry["port"])
     if elsewhere:
         logger.warning(
             "Redis check: node %s reports Redis on an address that is not the node's own here; not asked, ports %s",
             node.node_id,
             sorted(elsewhere),
         )
-    return NodeRedisPorts(node.node_id, node.ip_address, reported, elsewhere, in_events)
+    return NodeRedisPorts(node.node_id, node.ip_address, at_node, elsewhere, in_events)
 
 
 async def _look(target: NodeRedisPorts, findings: list[Finding]) -> None:
@@ -230,7 +230,7 @@ async def _look(target: NodeRedisPorts, findings: list[Finding]) -> None:
             is_open = await answers_without_password(target.host, port)
         except ConnectionRefusedError:
             # reported as reachable and yet refused: a firewall that lets others through, or an old report
-            is_open = None if port in target.reported else False
+            is_open = None if port in target.at_node else False
         if is_open is None:
             logger.warning("Redis on node %s port %s did not answer the check", target.node_id, port)
         elif not is_open and port in target.elsewhere:
@@ -262,7 +262,7 @@ async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> lis
     wanted = []
     for node in nodes:
         target = _target(node, in_events.get(node.node_id, set()), is_public_address)
-        if not target.reported | target.in_events:
+        if not target.at_node | target.in_events:
             continue
         if not is_public_address(node.ip_address):
             # asked from the machine itself, where protected mode allows everything
