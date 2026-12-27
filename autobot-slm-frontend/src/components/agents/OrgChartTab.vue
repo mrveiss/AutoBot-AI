@@ -264,7 +264,7 @@ onMounted(fetchTree)
 
 <style scoped>
 .org-layout { display: grid; grid-template-columns: 380px 1fr; gap: var(--spacing-6); }
-.tree-panel, .detail-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); }
+.tree-panel, .detail-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); }
 .tree-panel h3, .detail-panel h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .tree-list { max-height: 600px; overflow-y: auto; }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }

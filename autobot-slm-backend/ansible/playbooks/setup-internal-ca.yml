@@ -80,9 +80,9 @@
   gather_facts: false
   become: true
   vars:
-    ca_dir: /etc/autobot/ca
-    ca_key: /etc/autobot/ca/ca-key.pem
-    ca_cert: /etc/autobot/ca/ca-cert.pem
+    ca_dir: &fleet_ca_dir "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
+    ca_key: "{{ ca_dir }}/ca-key.pem"
+    ca_cert: "{{ ca_dir }}/ca-cert.pem"
     ca_days: "{{ _ca_days | default(3650) }}"
     ca_subject: "/CN=AutoBot-CA/O=AutoBot/OU=Fleet/C=US"
 
@@ -116,8 +116,9 @@
   become: true
   serial: 1
   vars:
-    ca_cert: /etc/autobot/ca/ca-cert.pem
-    ca_key: /etc/autobot/ca/ca-key.pem
+    ca_dir: *fleet_ca_dir
+    ca_cert: "{{ ca_dir }}/ca-cert.pem"
+    ca_key: "{{ ca_dir }}/ca-key.pem"
     # #19366: the one spelling in this file; later plays alias it.
     cert_dir: &node_cert_dir "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
     node_cert: "{{ cert_dir }}/server-cert.pem"
@@ -354,11 +355,12 @@
   tags: ['distribute_ca']
   vars:
     cert_dir: *node_cert_dir
+    ca_dir: *fleet_ca_dir
 
   tasks:
     - name: "CA Dist | Fetch CA cert from SLM"
       ansible.builtin.slurp:
-        src: /etc/autobot/ca/ca-cert.pem
+        src: "{{ ca_dir }}/ca-cert.pem"
       register: _ca_cert_b64
       delegate_to: "{{ slm_manager_inventory_host }}"
 
@@ -393,6 +395,7 @@
   gather_facts: false
   vars:
     cert_dir: *node_cert_dir
+    ca_dir: *fleet_ca_dir
 
   tasks:
     - name: "Summary | Display result"
@@ -404,8 +407,8 @@
           - "╚═══════════════════════════════════════════════════════════════╝"
           - ""
           - "CA location  : {{ slm_manager_inventory_host }} ({{ slm_host | default(hostvars[slm_manager_inventory_host]['ansible_host'] | default('127.0.0.1')) }})"
-          - "CA key       : /etc/autobot/ca/ca-key.pem  (root:root 0600)"
-          - "CA cert      : /etc/autobot/ca/ca-cert.pem (root:root 0644)"
+          - "CA key       : {{ ca_dir }}/ca-key.pem  (root:root 0600)"
+          - "CA cert      : {{ ca_dir }}/ca-cert.pem (root:root 0644)"
           - ""
           - "Node certs   : {{ cert_dir }}/server-cert.pem (all fleet nodes)"
           - "Node keys    : {{ cert_dir }}/server-key.pem  (root:root 0600)"

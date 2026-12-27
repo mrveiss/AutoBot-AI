@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Governed subagent delegation runner (GH#11207, GH#11266)."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -125,7 +126,10 @@ async def test_internal_engine_governs_and_bounds_depth():
 
     import chat_workflow
 
-    fake_mgr = type("M", (), {"_execute_llm_continuation_loop": staticmethod(_fake_loop)})()
+    fake_mgr = SimpleNamespace(
+        _execute_llm_continuation_loop=_fake_loop,
+        _resolve_ollama_endpoint=AsyncMock(return_value="http://llm.example.test/api/generate"),
+    )
     with patch.object(chat_workflow, "get_chat_workflow_manager", return_value=fake_mgr):
         out = await delegation._run_internal_subagent("do the thing", "research_agent", 1)
 
@@ -234,7 +238,6 @@ async def test_run_delegated_subtask_logs_parent_agent_id(caplog):
 async def test_run_delegated_subtask_logs_the_parent_runs_agent_id(caplog):
     """#16950: the delegate handler passes the parent run; its agent_id must still reach the log."""
     import logging
-    from types import SimpleNamespace
 
     parent = SimpleNamespace(agent_context=SimpleNamespace(agent_id="the_parent"))
     engine = AsyncMock(return_value="result")
@@ -262,7 +265,6 @@ async def test_run_delegated_subtask_logs_root_when_no_parent(caplog):
 @pytest.mark.asyncio
 async def test_delegate_tool_per_turn_limit_blocks_excess():
     """After MAX_DELEGATIONS_PER_TURN calls the next one is rejected with an error."""
-    from types import SimpleNamespace
 
     mixin = _mixin()
     # Fabricate a minimal ctx with context dict already at limit.
@@ -281,7 +283,6 @@ async def test_delegate_tool_per_turn_limit_blocks_excess():
 @pytest.mark.asyncio
 async def test_delegate_tool_per_turn_counter_increments():
     """Each successful delegation increments delegations_this_turn on ctx."""
-    from types import SimpleNamespace
 
     mixin = _mixin()
     ctx = SimpleNamespace(context={"delegations_this_turn": 0}, agent_context=None)
@@ -297,7 +298,6 @@ async def test_delegate_tool_per_turn_counter_increments():
 @pytest.mark.asyncio
 async def test_delegate_tool_passes_parent_agent_id_to_runner():
     """The parent run, and so its agent_id, must reach run_delegated_subtask."""
-    from types import SimpleNamespace
 
     mixin = _mixin()
     agent_ctx = SimpleNamespace(agent_id="the_parent")
