@@ -409,7 +409,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         except Exception as exc:
             logger.warning("BM25 stats refresh scheduling failed: %s", exc)
 
-    async def _find_duplicate(self, content: str, threshold: float = 0.92) -> Dict[str, Any] | None:
+    async def _find_duplicate(self, content: str, threshold: float = 0.92, answers=None) -> Dict[str, Any] | None:
         """Check ChromaDB for near-duplicate content before inserting.
 
         Issue #3788: Semantic similarity guard for individual fact writes.
@@ -421,6 +421,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         Args:
             content: Candidate fact text to check.
             threshold: Minimum similarity score to consider a duplicate (0.5-1.0).
+            answers: Awaitable predicate on a hit's metadata: whether that fact may answer this write (#18122).
 
         Returns:
             Metadata dict of the existing fact if a near-duplicate is found,
@@ -435,7 +436,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             results = await asyncio.to_thread(
                 chroma_collection.query,
                 query_embeddings=[embedding],
-                n_results=3,
+                n_results=3 if answers is None else 10,  # hits this writer may not be answered by are skipped
                 where=and_where(without_quarantine(), SUPERSEDED_WHERE),  # neither quarantined nor superseded (#22617)
                 include=["metadatas", "distances"],
             )
@@ -447,6 +448,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 if similarity >= threshold:
                     meta = metadatas[i] if i < len(metadatas) else {}
                     meta.setdefault("id", ids[i] if i < len(ids) else "?")
+                    if answers is not None and not await answers(meta):
+                        continue
                     logger.debug(
                         "_find_duplicate: similarity=%.4f >= threshold=%.4f, id=%s",
                         similarity,
@@ -456,65 +459,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                     return meta
         except Exception as exc:
             logger.debug("_find_duplicate: query failed, skipping check: %s", exc)
-        return None
-
-    async def _check_for_duplicates(
-        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
-    ) -> Dict[str, Any] | None:
-        """
-        Check for duplicate facts by unique_key, content hash, or semantic similarity.
-
-        Issue #281: Extracted helper for duplicate detection.
-        Issue #3788: Added semantic similarity check via ChromaDB.
-
-        Args:
-            content: Fact content text (redacted -- what will actually be stored/embedded;
-                used for the semantic-similarity check, which should compare against what
-                stored embeddings actually represent)
-            metadata: Fact metadata dict
-            hash_content: What the exact-hash duplicate check hashes, if different from
-                `content` (#13708 round 4) -- the caller's raw, pre-redaction submission,
-                so two different secrets that both redact to the same placeholder don't
-                collide into a false "duplicate". Defaults to `content` when not given.
-
-        Returns:
-            Duplicate result dict if found, None otherwise
-        """
-        # Check for duplicates using unique_key if provided
-        if "unique_key" in metadata:
-            existing = await self._find_fact_by_unique_key(metadata["unique_key"])
-            if existing:
-                logger.info("Duplicate detected via unique_key: %s", metadata["unique_key"])
-                return {
-                    "status": "duplicate",
-                    "fact_id": existing["fact_id"],
-                    "message": "Fact already exists with this unique key",
-                }
-
-        # Check for content duplicates (exact hash match)
-        existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
-        if existing_id:
-            logger.info("Duplicate content detected: %s", existing_id)
-            await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
-            return {
-                "status": "duplicate",
-                "fact_id": existing_id,
-                "message": "Fact with identical content already exists",
-            }
-
-        # Issue #3788: Semantic similarity check against ChromaDB
-        from autobot_shared.ssot_config import config as _cfg
-
-        existing_meta = await self._find_duplicate(content, threshold=_cfg.cache.l2.kb_dedup_threshold)
-        if existing_meta:
-            dup_id = existing_meta.get("fact_id") or existing_meta.get("id", "?")
-            logger.info("Near-duplicate fact detected via semantic check: %s", dup_id)
-            return {
-                "status": "duplicate",
-                "fact_id": dup_id,
-                "message": "Near-duplicate fact already exists (semantic similarity)",
-            }
-
         return None
 
     async def _project_fact_to_redis(

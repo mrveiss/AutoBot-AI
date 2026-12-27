@@ -6,6 +6,7 @@ Configuration Manager - YAML Configuration Handling
 Issue #640: Added re-pairing functionality to reset worker pairing with master.
 """
 
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -171,6 +172,21 @@ class ConfigManager:
         """Get path to bootstrap cache file"""
         return self.config_dir / ".bootstrap_cache"
 
+    def get_pairing_status_file(self) -> Path:
+        """Get path to the file the service writes when the main host pairs it (#16658)"""
+        return self.config_dir / ".pairing_status"
+
+    def _paired_main_host(self) -> str:
+        """The host that paired this worker; empty when none did or the file is unreadable"""
+        try:
+            status = json.loads(self.get_pairing_status_file().read_text(encoding="utf-8"))
+            return str(status.get("main_host") or "")
+        except FileNotFoundError:
+            return ""
+        except (OSError, ValueError, AttributeError) as e:
+            logger.warning(f"Failed to read pairing status: {e}")
+            return ""
+
     def get_current_worker_id(self) -> str | None:
         """Get current worker ID if paired"""
         worker_id_file = self.get_worker_id_file()
@@ -182,13 +198,17 @@ class ConfigManager:
         return None
 
     def get_pairing_status(self) -> Dict[str, Any]:
-        """Get current pairing status"""
+        """Get current pairing status
+
+        A worker is paired when it has an id or a pairing file. The configured backend host does not
+        decide it: pairing never writes that setting, and an environment variable can replace it.
+        """
         worker_id = self.get_current_worker_id()
         config = self.load_config()
-        backend_host = config.get("backend", {}).get("host", "")
+        backend_host = self._paired_main_host() or config.get("backend", {}).get("host") or ""
 
         return {
-            "paired": bool(worker_id and backend_host),
+            "paired": bool(worker_id) or self.get_pairing_status_file().exists(),
             "worker_id": worker_id,
             "backend_host": backend_host,
             "backend_port": config.get("backend", {}).get("port", 8001),
@@ -222,6 +242,16 @@ class ConfigManager:
             except Exception as e:
                 result["errors"].append(f"Failed to remove worker ID file: {e}")
                 logger.error(f"Failed to remove worker ID file: {e}")
+
+        # The service refuses another main host while this file names one
+        try:
+            self.get_pairing_status_file().unlink()
+            result["cleared"].append("Pairing status")
+        except FileNotFoundError:
+            logger.debug("No pairing status to clear")
+        except OSError as e:
+            result["errors"].append(f"Failed to remove pairing status: {e}")
+            logger.error(f"Failed to remove pairing status: {e}")
 
         # 2. Remove bootstrap cache if exists
         bootstrap_cache = self.get_bootstrap_cache_file()

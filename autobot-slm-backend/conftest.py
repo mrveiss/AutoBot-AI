@@ -125,12 +125,15 @@ for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
 _REAL_SERVICE_MODULES = (
+    "code_tree_lock",  # #14570: ansible_utils and playbook_executor import it, so it loads first
     # #22211: code_sync's update paths run through it; a MagicMock here cannot be awaited.
     "pending_role_resume",
     "pending_role_provisioning",
     "ssh_utils",
     "deploy_artifacts",
     "ansible_extra_vars",  # #19005: inventory_builder imports it, so it loads first
+    "certificate_deployment",  # #23971: its own test runs it, and api/tls.py imports it
+    "certificate_renewal",  # #23965: api/tls.py tests an error against its exception class
     "inventory_files",  # #22262: inventory_builder re-exports its write_temp_* helpers, so it loads first
     "inventory_builder",
     "a2a_card_fetcher",

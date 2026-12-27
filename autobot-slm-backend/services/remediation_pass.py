@@ -16,7 +16,8 @@ the budget plus one restart:
 * nodes: budget + ``AUTOBOT_REMEDIATION_PLAYBOOK_TIMEOUT_S`` + ``AUTOBOT_REMEDIATION_HEARTBEAT_WAIT_S``
 * services: budget + ``AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S``
 
-plus the code sync before that one playbook, whose git commands have their own timeouts. The two
+plus the code sync before that one playbook, whose git commands have their own timeouts, or a few seconds
+of waiting when another run has the checkout (``TIMED_RUN_WAIT_S`` in ``code_tree_lock``). The two
 duties run back to back, so the other checks can wait for the sum: 390 s + 300 s at the defaults. The
 number of nodes or services does not appear in it.
 """

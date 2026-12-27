@@ -73,6 +73,15 @@ async function mountLogViewer() {
   return { wrapper, vm }
 }
 
+describe('FleetToolsTab log viewer — the node list', () => {
+  it('offers only the nodes the fleet registry holds (#22149)', async () => {
+    const { wrapper } = await mountLogViewer()
+
+    const offered = wrapper.find('select').findAll('option').map((o) => o.attributes('value'))
+    expect(offered).toEqual(['', NODE_ID])
+  })
+})
+
 describe('FleetToolsTab log viewer — a failed fetch is not an empty journal', () => {
   it('shows the failure instead of "No logs available" when the fetch is cut short', async () => {
     h.getServiceLogs.mockRejectedValue(new Error(GATEWAY_TIMEOUT_MESSAGE))

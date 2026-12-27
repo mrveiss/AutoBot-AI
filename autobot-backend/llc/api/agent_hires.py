@@ -152,7 +152,7 @@ class AgentHireRead(BaseModel):
 #: one-minute wake unless it says otherwise.
 #:
 #: Why a default at all. The scheduler's gate is ``heartbeat_enabled = true AND
-#: heartbeat_cron IS NOT NULL`` (``heartbeat_scheduler.py:220-221``), and this
+#: heartbeat_cron IS NOT NULL`` (``_load_enabled_agents`` in ``heartbeat_scheduler.py``), and this
 #: field defaulted to ``None``. So an agent hired with ``heartbeat_enabled=true``
 #: and no cron was never scheduled: the flag said yes and the column the
 #: scheduler actually reads said nothing. Two columns, one of them invisible in
@@ -167,11 +167,10 @@ class AgentHireRead(BaseModel):
 #:
 #: ``heartbeat_enabled`` deliberately stays ``False``: opting every hired agent
 #: into a cadence is option A from the ruling, which was rejected.
-#: ``AUTOBOT_`` prefixed deliberately, against 12 ``LLC_*`` config reads already
-#: on main (``llc/config/__init__.py``, three schedulers, the stalled-run sweep,
-#: and three in ``heartbeat_scheduler.py`` itself). That family is invisible to
+#: ``AUTOBOT_`` prefixed deliberately, against the ``LLC_*`` config reads already
+#: on main (``llc/config/__init__.py`` and several modules of ``llc/scheduler``). That family is invisible to
 #: the registry's prefix-keyed sweep, which is a real gap -- filed separately
-#: rather than fixed here, because renaming twelve live variables is not this
+#: rather than fixed here, because renaming those live variables is not this
 #: change. A new one joins the visible set.
 _FALLBACK_HEARTBEAT_CRON = "* * * * *"
 

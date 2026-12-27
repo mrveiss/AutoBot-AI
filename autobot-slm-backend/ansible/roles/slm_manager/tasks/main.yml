@@ -144,14 +144,13 @@
 
 # #16020: the shared task has no restart handler of its own -- it also
 # serves backend and Redis, neither of which restart the same way. Reuses
-# the shared task's own registered vars (the exact condition it used to
-# decide whether to (re)generate) rather than re-deriving the check, so
+# the shared task's own decision rather than re-deriving the check, so
 # nginx keeps restarting on a cert rotation as it did before consolidation.
 # The key-permission step this replaced is redundant, not dropped:
 # generate_self_signed_cert.yml already leaves the key at 0600 root:root.
 - name: "SLM | Flag a cert rotation for the restart handler"
   ansible.builtin.set_fact:
-    _slm_cert_rotated: "{{ not autobot_node_cert_stat.stat.exists or (autobot_node_cert_valid.rc | default(1)) != 0 }}"
+    _slm_cert_rotated: "{{ autobot_node_cert_make | bool }}"
   changed_when: _slm_cert_rotated
   notify: restart nginx
   tags: ['slm', 'tls']

@@ -35,6 +35,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from services.mcp_approval_grant import grant_headers, grant_refusal
+from services.mcp_bridge_body import bridge_body
 
 logger = get_logger(__name__)
 
@@ -449,13 +450,13 @@ class MCPDispatcher:
         session_id: str | None,
         ok: bool,
     ) -> dict:
-        """Headers of the in-process bridge request (#23347): the verified caller's short-lived run JWT, so the
-        bridge's ``get_current_user`` resolves the chat user (no credential was sent before), plus the signed
-        single-use grant for a person-approved call to a bridge that redeems one."""
+        """Body (#18122) and headers (#23347) of the in-process bridge request: the caller's short-lived run JWT,
+        so the bridge's ``get_current_user`` resolves the chat user, plus the signed single-use grant for a
+        person-approved call to a bridge that redeems one."""
         headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
         if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role):
             headers["Authorization"] = f"Bearer {jwt}"
-        return {"headers": headers} if headers else {}
+        return {"json": bridge_body(bridge, arguments), **({"headers": headers} if headers else {})}
 
     async def _call_bridge(
         self,
@@ -508,7 +509,6 @@ class MCPDispatcher:
             http_client = get_http_client()
             async with await http_client.post(  # #18355: registry endpoints are relative; resolved here
                 self._resolve_bridge_url(endpoint),
-                json={"arguments": arguments},
                 timeout=aiohttp.ClientTimeout(total=30),
                 guard_egress=EGRESS_POLICY,
                 **self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved),

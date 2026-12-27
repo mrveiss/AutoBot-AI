@@ -98,14 +98,12 @@ class Node(Base):
 
     @property
     def ansible_target(self) -> str:
-        """Best identifier for Ansible --limit targeting (#1814).
+        """The node's name in the setup wizard's own inventory (#1814), and nowhere else.
 
-        Falls back to node_id, not ip_address: the dynamic registry
-        inventory (services/inventory_builder.py, #10109) keys every host
-        by node_id and registers no IP alias, so `--limit <ip>` matches no
-        hosts and ansible aborts with "no hosts to target" (#11717). node_id
-        is guaranteed to resolve there; ansible_name still wins first for
-        nodes that carry a human-assigned static-inventory name.
+        Any other run uses the inventory made from the node registry (services/inventory_builder.py,
+        #10109), which lists nodes by ``node_id``: limit such a run to that. Most nodes have an
+        ``ansible_name``, from their host name, and it matches no host there (#23972); nor does the
+        IP address (#11717).
         """
         return self.ansible_name or self.node_id
 

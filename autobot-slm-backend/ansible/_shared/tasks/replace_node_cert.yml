@@ -1,0 +1,110 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Shared: a certificate from the fleet CA for a node that has one AutoBot signed itself (#23858).
+#
+# The private key stays as it is, the old certificate is copied aside, and a certificate from anywhere
+# else is left alone. _shared/files/node_cert.sh decides and does it; this file carries the public
+# parts between the node and the SLM manager, which holds the CA key.
+#
+# A step that fails here does not fail the update: the old certificate stays in use and
+# `node_cert_report` says why. nginx is reloaded, and refusing the new certificate puts the old one
+# back. A service that reads the files itself takes the new one when it next restarts; the key is the
+# same, so both work until then.
+#
+# Inputs: node_cert_dir, and node_cert_names_rows: the inventory names that share this
+# machine. A certificate that is already on a node is replaced by the builtin update only (owner's decision on
+# #23858); provisioning includes this file for a certificate it has just made.
+
+- name: "Certificate | Move this node to a certificate from the fleet CA"
+  vars:
+    node_cert_ca_dir: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
+    # From the rows, not from the one that runs: a limited run must ask for the same name.
+    node_cn: "autobot-{{ node_cert_names_rows | first | lower | replace(' ', '-') }}"
+    # A node does not choose its own names: its facts count only on the machine that holds the CA key.
+    node_cert_names_trust_facts: >-
+      {{ inventory_hostname == slm_manager_inventory_host or slm_manager_inventory_host in node_cert_names_rows }}
+    # The script's answer is a line of its own; the connection may add others.
+    node_cert_verdict: >-
+      {{ _node_cert_state.stdout_lines | default([]) | select('match', '^(replace|keep|skip)') | first | default('') }}
+    node_cert_outcome: >-
+      {{ _node_cert_installed.stdout_lines | default([]) | select('match', '^replaced') | first | default('') }}
+  block:
+    - name: "Certificate | Make sure the fleet CA exists"
+      ansible.builtin.include_tasks: ensure_fleet_ca.yml
+      vars:
+        ca_dir: "{{ node_cert_ca_dir }}"
+
+    - name: "Certificate | Read the CA certificate"
+      ansible.builtin.slurp:
+        src: "{{ node_cert_ca_dir }}/ca-cert.pem"
+      register: _fleet_ca
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+
+    - name: "Certificate | Resolve the names it must carry"
+      ansible.builtin.include_tasks: node_cert_names.yml
+
+    - name: "Certificate | Look at the one in use"
+      ansible.builtin.script: ../files/node_cert.sh state
+      environment:
+        NODE_CERT_DIR: "{{ node_cert_dir }}"
+        NODE_CERT_SAN: "{{ autobot_node_cert_san }}"
+        NODE_CERT_CA: "{{ _fleet_ca.content | b64decode }}"
+      register: _node_cert_state
+      changed_when: false
+      become: true
+
+    - name: "Certificate | Request one for the node's own key"
+      ansible.builtin.script: ../files/node_cert.sh request
+      environment:
+        NODE_CERT_DIR: "{{ node_cert_dir }}"
+        NODE_CERT_CN: "{{ node_cn }}"
+      register: _node_cert_request
+      changed_when: false
+      become: true
+      when: node_cert_verdict is match('replace')
+
+    - name: "Certificate | Sign it on the SLM manager"
+      ansible.builtin.script: ../files/node_cert.sh sign
+      environment:
+        NODE_CERT_CA_DIR: "{{ node_cert_ca_dir }}"
+        NODE_CERT_CN: "{{ node_cn }}"
+        NODE_CERT_SAN: "{{ autobot_node_cert_san }}"
+        NODE_CERT_CSR: "{{ _node_cert_request.stdout | default('') }}"
+      register: _node_cert_signed
+      changed_when: false
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+      when: node_cert_verdict is match('replace')
+
+    - name: "Certificate | Check it and put it in place"
+      ansible.builtin.script: ../files/node_cert.sh install
+      environment:
+        NODE_CERT_DIR: "{{ node_cert_dir }}"
+        NODE_CERT_SAN: "{{ autobot_node_cert_san }}"
+        NODE_CERT_CA: "{{ _fleet_ca.content | b64decode }}"
+        NODE_CERT_NEW: "{{ _node_cert_signed.stdout | default('') }}"
+      register: _node_cert_installed
+      changed_when: true
+      become: true
+      when: node_cert_verdict is match('replace')
+
+    - name: "Certificate | Report what was done"
+      ansible.builtin.set_fact:
+        node_cert_report: >-
+          {{ inventory_hostname }}:
+          {{ node_cert_outcome or (node_cert_verdict | regex_replace('^skip', 'left alone,') | regex_replace('^keep$', 'up to date')) }}
+  rescue:
+    - name: "Certificate | Report that the old one stays in use"
+      ansible.builtin.set_fact:
+        node_cert_report: >-
+          {{ inventory_hostname }}: NOT REPLACED, the old certificate stays in use:
+          {{ ansible_failed_result.stdout_lines | default([]) | select('match', '^failed: ') | first
+             | default(ansible_failed_result.msg | default('no reason given', true)) }}
+
+    - name: "Certificate | Say so now"
+      ansible.builtin.debug:
+        msg: "{{ node_cert_report }}"

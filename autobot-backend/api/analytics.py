@@ -60,6 +60,7 @@ from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
+from autobot_shared.tls import get_internal_tls_context
 from constants.threshold_constants import TimingConstants
 from services.root_cause_analyzer import RootCauseAnalyzer
 from tasks.analytics_tasks import run_dashboard_analysis
@@ -178,23 +179,30 @@ async def _check_service(client, service_name: str, service_url: str) -> Tuple[s
         start_time = time.time()
         await assert_egress_policy(f"{service_url}/health")  # SSOT origins; httpx does not follow redirects
         response = await client.get(f"{service_url}/health")
-        response_time = time.time() - start_time
         return service_name, {
             "status": "healthy" if response.status_code == 200 else "unhealthy",
-            "response_time": response_time,
+            "response_time": time.time() - start_time,
             "status_code": response.status_code,
         }
-    except Exception:
-        return service_name, {"status": "unreachable", "error": "Internal server error"}
+    except Exception as exc:
+        logger.warning("Detailed health: %s did not answer: %s: %s", service_name, type(exc).__name__, exc)
+        return service_name, {"status": "unreachable", "error": type(exc).__name__}  # never str(exc) (#22947)
+
+
+async def _reach_service(service_name: str, service_url: str) -> Tuple[str, Dict[str, Any]]:
+    """:func:`_check_service` over a client that trusts the installation's own CA for an https URL (#23691)."""
+    try:
+        https = service_url.startswith("https:")
+        tls = get_internal_tls_context(service_url, config.misc.tls_ca_path) if https else True
+        async with httpx.AsyncClient(timeout=5.0, verify=tls) as client:
+            return await _check_service(client, service_name, service_url)
+    except Exception as exc:  # an unusable CA file, before there is a request to fail
+        logger.warning("Detailed health: no client for %s: %s: %s", service_name, type(exc).__name__, exc)
+        return service_name, {"status": "unreachable", "error": type(exc).__name__}
 
 
 def _check_resource_alerts(system_resources: Dict) -> List[Dict[str, Any]]:
-    """Generate resource alerts based on thresholds (Issue #398: extracted).
-
-    Issue #596: Fixed key names to match local_hardware_monitor.get_system_resources() output.
-    - CPU key: usage_percent (not percent_overall)
-    - Memory key: usage_percent (not percent)
-    """
+    """Alerts by threshold (#398), on the keys ``local_hardware_monitor.get_system_resources()`` returns (#596)."""
     alerts = []
 
     # Issue #596: Use .get() with defaults to prevent KeyError
@@ -254,18 +262,9 @@ async def get_detailed_system_health(current_user: Dict = Depends(get_current_us
         detailed_health["analytics_health"]["redis_connectivity"][db_name] = status
 
     services = {n: u for n, u in {"ollama": config.ollama_url, "frontend": try_frontend_url(config)}.items() if u}
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        service_results = await asyncio.gather(
-            *[_check_service(client, name, url) for name, url in services.items()],
-            return_exceptions=True,
-        )
-        for result in service_results:
-            if isinstance(result, Exception):
-                continue
-            service_name, status = result
-            detailed_health["service_connectivity"][service_name] = status
-        detailed_health["service_connectivity"]["redis"] = "checked_via_redis"
+    reached = await asyncio.gather(*[_reach_service(n, u) for n, u in services.items()], return_exceptions=True)
+    detailed_health["service_connectivity"] = dict(r for r in reached if not isinstance(r, Exception))
+    detailed_health["service_connectivity"]["redis"] = "checked_via_redis"
 
     # Resource alerts using helper (Issue #430: await async)
     system_resources = await local_hardware_monitor.get_system_resources()
