@@ -103,7 +103,10 @@ def _anchors() -> list[tuple[str, str, int]]:
 #:
 #: 162 -> 172 (#23706): +10 lines for one new boundary, untrusted content into the model (section 8).
 #: No other section grew: 162 / 7 numbered boundaries = 23.1 lines each before, 172 / 8 = 21.5 after.
-_MAX_LINES = 172
+#:
+#: 172 -> 175 (#16562): +3 lines for one new boundary, what a browser may connect to (Cross-cutting, "Browser egress").
+#: No prose elsewhere grew.
+_MAX_LINES = 175
 
 
 def test_document_exists_and_is_short_enough_to_read_every_review():

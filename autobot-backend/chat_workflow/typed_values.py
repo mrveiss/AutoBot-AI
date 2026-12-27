@@ -34,6 +34,11 @@ _TARGET_KEYS = frozenset(
 _BINARY_KEYS = frozenset({"image", "screenshot"})
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _NOT_WORD_RE = re.compile(r"[^A-Za-z0-9]+")
+#: A selector's condition on what the element is NOT, or on what it contains, does not describe the element.
+_CONDITION_RE = re.compile(r":(?:not|has)\([^)]*\)")
+_OUTSIDE_BRACKETS = r"(?![^\[]*\])"
+_LIST_RE = re.compile("," + _OUTSIDE_BRACKETS)
+_COMBINATOR_RE = re.compile(r"[\s>+~]+" + _OUTSIDE_BRACKETS)
 #: In FREE text (descriptions, errors, results, prose) a shorter value is left alone, because replacing it would garble
 #: the text. In the typing call's own value parameter it is masked whatever its length.
 MIN_FREE_TEXT_VALUE_CHARS = 4
@@ -55,7 +60,7 @@ class TypedValues:
 
 
 def _is_typing_tool(name: str) -> bool:
-    return bool(_TYPING_VERBS.intersection(re.split(r"[^a-z]+", str(name).lower())))
+    return bool(_TYPING_VERBS.intersection(_NOT_WORD_RE.split(_CAMEL_RE.sub(" ", str(name)).lower())))
 
 
 def _names_password(text: str) -> bool:
@@ -63,20 +68,31 @@ def _names_password(text: str) -> bool:
     return any(word.lower() in PASSWORD_FIELD_WORDS for word in words)
 
 
+def _subject(selector: str) -> str:
+    """The part of one *selector* that describes the element itself: not its ancestors, not a condition."""
+    return _COMBINATOR_RE.split(_CONDITION_RE.sub("", selector).strip())[-1]
+
+
 def _judge(key: str, text: str) -> str:
     """``password``, ``ordinary``, ``mixed`` (a selector list naming both) or ``unknown`` for one target parameter."""
     if key != "selector":
         return "password" if _names_password(text) else "ordinary" if text.strip() else "unknown"
-    named = [_names_password(part) for part in text.split(",") if part.strip()]
+    subjects = [_subject(part) for part in _LIST_RE.split(text) if part.strip()]
+    named = [_names_password(subject) for subject in subjects]
     if any(named):
         return "password" if all(named) else "mixed"
-    return "ordinary" if any(mark in text for mark in "#.[") else "unknown"
+    return "ordinary" if any(mark in subject for subject in subjects for mark in "#.[") else "unknown"
 
 
 def _verdict(targets: List[tuple]) -> str:
-    """``hide``, ``note`` or ``show`` for a value typed into what *targets* describe."""
+    """``hide``, ``note`` or ``show`` for a value typed into what *targets* describe.
+
+    A selector is what the browser acts on. Words beside it (a label, a type) cannot hide a value it does not call a
+    password field: the person sees the value, with the note.
+    """
     judged = {_judge(key, text) for key, text in targets}
-    if "mixed" in judged:
+    selected = {_judge(key, text) for key, text in targets if key == "selector"}
+    if "mixed" in judged or ("password" in judged and selected and "password" not in selected):
         return "note"
     if "password" in judged:
         return "hide"

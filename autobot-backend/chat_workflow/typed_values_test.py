@@ -33,7 +33,8 @@ def _call(params: dict[str, Any], name: str = "fill", **extra: Any) -> dict[str,
         {"selector": "input[type=password]", "value": _TYPED},
         {"selector": "#loginPassword", "value": _TYPED},
         {"selector": "input#user-pwd", "value": _TYPED},
-        {"selector": "#f1", "label": "Enter your password", "value": _TYPED},
+        {"selector": "form.login > [aria-label='Enter your password']", "value": _TYPED},
+        {"index": 4, "name": "Password", "value": _TYPED},
         {"fields": [{"name": "user", "value": "ann"}, {"name": "password", "value": _TYPED}]},
         {"fields": {"#password": _TYPED}},
         {"selector": "#pw", "content": _TYPED},
@@ -54,7 +55,18 @@ def test_no_text_of_the_card_or_its_stored_message_holds_the_password(params):
 
 
 @pytest.mark.parametrize(
-    "selector", ["input#search", "#max_tokens", "#author", "#key", "#tokenizer_name", "#passport", "#spinner"]
+    "selector",
+    [
+        "input#search",
+        "#max_tokens",
+        "#author",
+        "#key",
+        "#tokenizer_name",
+        "#passport",
+        "#spinner",
+        "#note:not(.password)",
+        ".pin .note",
+    ],
 )
 def test_an_ordinary_value_stays_readable(selector):
     card = approval_card(_STATE, [_call({"selector": selector, "value": "weather in Riga"})])
@@ -71,6 +83,9 @@ def test_an_ordinary_value_stays_readable(selector):
         ("fill", {"selector": "input", "value": "ann"}),
         ("fill", {"selector": "#password, #search", "value": "ann"}),
         ("fill", {"selector": "#search", "data": "ann"}),
+        ("fill", {"selector": "#search", "type": "password", "value": "ann"}),
+        ("fill", {"selector": "input", "label": "password", "value": "ann"}),
+        ("fillForm", {"selector": "input", "value": "ann"}),
         ("type_text", {"text": "ann"}),
     ],
 )

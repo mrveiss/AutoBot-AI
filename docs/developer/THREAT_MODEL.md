@@ -87,7 +87,7 @@ response, a log line, an issue, a PR comment — is already redacted.
 - Every `ConnectorCredentialStore` read takes `owner_id` and passes `_require_owner`; a new
   method that skips it grants cross-tenant credential read.
 - Nothing reaches a log, HTTP error body, or outward artifact without
-  [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:328) / `redact_mapping` (:338)) or
+  [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:330) / `redact_mapping` (:340)) or
   [`security/redaction.py`](../../autobot_shared/security/redaction.py) (`redact_cloud_identifiers` (:67) / `redact_provider_error` (:81)).
   Exception text counts; a boto3 `ClientError` carries the account number in an ARN (#15324).
 - Keys come from SSOT config, never a literal. A default value for an encryption key is a
@@ -154,11 +154,9 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
   `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
-- **Browser egress:** every browser connects only through
-  [`autobot_shared/browser/egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which judges each connection
-  at the address it dials; a launch goes through `egress_launch.py` (worker: `egress-guard.js`), and no proxy means no
-  page. Public pages reach public addresses only. A context the backend asks for reaches loopback and private addresses
-  only, never public ones. Link-local and cloud metadata addresses are refused in both.
+- **Browser egress:** every browser launch goes through [`egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which
+  judges each connection at the address it dials; no proxy, no page. A public context reaches public addresses only, an internal
+  one loopback and private addresses only; link-local and cloud metadata addresses are refused in both.
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`
