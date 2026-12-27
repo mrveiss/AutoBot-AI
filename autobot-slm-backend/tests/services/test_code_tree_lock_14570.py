@@ -22,20 +22,17 @@ from pathlib import Path
 import pytest
 import yaml
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.eventually import eventually
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from autobot_shared.subprocess_reap import kill_and_reap
 from services import code_tree_lock as tree
 
 _SLM = Path(__file__).resolve().parents[2]
 _SCRIPT = _SLM / "scripts" / "sync_code_tree.sh"
-_GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 
 
 def _git(repo: Path, *args: str) -> str:
-    cmd = ["git", *_GIT_ID, "-C", str(repo), *args]
-    done = subprocess.run(cmd, capture_output=True, text=True, env=scrubbed_git_env())
-    assert done.returncode == 0, done.stderr
-    return done.stdout.strip()
+    return git(repo, *args).stdout.strip()
 
 
 def _commit(repo: Path, text: str) -> str:
@@ -48,9 +45,7 @@ def _commit(repo: Path, text: str) -> str:
 @pytest.fixture()
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """``code_source``, cloned from an origin that is one commit ahead of it."""
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    _git(origin, "init", "-q", "-b", "main")
+    origin = make_repo(tmp_path / "origin")
     _commit(origin, "one")
     root = tmp_path / "install" / "code_source"
     root.parent.mkdir()
@@ -61,6 +56,22 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(tree, "UPDATE_WAIT_S", 20)
     monkeypatch.setattr(tree, "READER_WAIT_S", 20)
     return root
+
+
+@pytest.fixture()
+def refused(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Who found a lock taken, in order: a run in this list is waiting, however slow the machine is."""
+    names: list[str] = []
+    real = tree._try
+
+    def _try(fd: int, mode: int, purpose: str) -> bool:
+        got = real(fd, mode, purpose)
+        if not got:
+            names.append(purpose)
+        return got
+
+    monkeypatch.setattr(tree, "_try", _try)
+    return names
 
 
 def _ansible(root: Path) -> Path:
@@ -156,7 +167,7 @@ async def test_a_sync_that_is_cut_short_is_not_recorded_as_done(checkout):
 
 
 @pytest.mark.asyncio
-async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(checkout):
+async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(checkout, refused):
     order: list[str] = []
 
     async def _run(name: str, **kwargs) -> None:
@@ -166,16 +177,16 @@ async def test_a_self_update_waits_for_the_current_run_and_holds_new_ones_back(c
 
     async with _use(checkout, _Sync(checkout), "restart.yml"):
         update = asyncio.create_task(_run("update", must_sync=True))
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "update" in refused, watch=update)
         later = asyncio.create_task(_run("later"))
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "later" in refused, watch=later)
         assert order == [], "neither may start while the first run uses the checkout"
     await asyncio.gather(update, later)
     assert order == ["update", "later"]
 
 
 @pytest.mark.asyncio
-async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout):
+async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout, refused):
     """It is the first step of an update of everything."""
     order: list[str] = []
 
@@ -189,9 +200,9 @@ async def test_a_code_pull_waiting_for_a_run_holds_new_ones_back_too(checkout):
 
     async with _use(checkout, _Sync(checkout), "restart.yml"):
         pull = asyncio.create_task(_pull())
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "code pull" in refused, watch=pull)
         later = asyncio.create_task(_run())
-        await asyncio.sleep(0.2)
+        await eventually(lambda: "later.yml" in refused, watch=later)
         assert order == []
     await asyncio.gather(pull, later)
     assert order == ["pull", "later"]
@@ -291,12 +302,13 @@ def test_what_a_run_leaves_behind_does_not_keep_the_lock(checkout, tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_stopped_run_keeps_the_lock_until_the_playbook_has_really_ended(checkout):
-    """The playbook here ignores SIGTERM, as ansible does for a moment while it finishes."""
-    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", "trap '' TERM; echo up; sleep 60"])
+    """The playbook here goes on after SIGTERM, as ansible does for a moment while it finishes."""
+    script = "trap 'echo asked to stop' TERM; echo up; while :; do sleep 0.1; done"
+    argv = tree.reader_argv(_ansible(checkout), ["sh", "-c", script])
     run = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE, start_new_session=True)
     await run.stdout.readline()
     stop = asyncio.create_task(kill_and_reap(run, process_group=True, terminate_first=True, grace=1))
-    await asyncio.sleep(0.4)
+    assert await asyncio.wait_for(run.stdout.readline(), timeout=10) == b"asked to stop\n"
     assert not _free(checkout), "the playbook is still running"
     await stop
     assert _has_ended(run.pid) and _free_within(checkout, 5)
@@ -333,7 +345,7 @@ def test_a_deployed_copy_without_git_needs_no_lock(tmp_path):
 
 
 def _sync_script(root: Path, *state: str, wait: str = "20", ref: str = "main") -> subprocess.CompletedProcess:
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": wait}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": wait}
     return subprocess.run(["bash", str(_SCRIPT), str(root), ref, *state], capture_output=True, text=True, env=env)
 
 
@@ -385,7 +397,7 @@ def _hand_started(root: Path, folder: Path, calls: int = 1):
     playbook = folder / "ansible-playbook"
     sync = f"bash {_SCRIPT} {root} main >&2; echo rc=$?\n"
     playbook.write_text(sync * calls + "read -r _\n", encoding="utf-8")
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "5"}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "5"}
     pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
     run = subprocess.Popen(["bash", str(playbook)], **pipes, text=True, env=env)
     try:
@@ -435,7 +447,7 @@ def test_a_sync_step_inside_a_run_that_holds_the_checkout_does_not_wait_for_itse
     playbook.write_text(f"#!/bin/bash\nbash {_SCRIPT} {checkout} main\necho rc=$?\n", encoding="utf-8")
     playbook.chmod(0o755)
     tree.record_sync(checkout, None)  # as after any sync by the SLM
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
     argv = tree.reader_argv(_ansible(checkout), [str(playbook)])
     done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=30)
     assert "rc=0" in done.stdout.splitlines(), done.stderr
