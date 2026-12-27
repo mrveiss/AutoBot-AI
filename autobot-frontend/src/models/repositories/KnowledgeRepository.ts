@@ -26,7 +26,6 @@ import type {
   CreateConnectorRequest,
   UpdateConnectorRequest,
   KnowledgeStatsBasic,
-  KnowledgeCategoriesResponse,
   KnowledgeCategoryEntry as ApiKnowledgeCategoryEntry,
   DetailedKnowledgeStats as ApiDetailedKnowledgeStats
 } from '@/types/api-contract'
@@ -412,8 +411,7 @@ export class KnowledgeRepository extends ApiRepository {
    * `top_categories` that the backend never emits.
    */
   async getDetailedKnowledgeStats(): Promise<DetailedKnowledgeStats> {
-    const response = await this.get<DetailedKnowledgeStats>(`${getApiBase()}/knowledge_base/detailed_stats`, { skipCache: true })
-    const data = response?.data
+    const data = await apiClient.call('get', '/api/knowledge_base/detailed_stats', { maxRetries: 1 })
     return {
       status: data?.status ?? 'unknown',
       basic_stats: data?.basic_stats ?? {
@@ -446,12 +444,12 @@ export class KnowledgeRepository extends ApiRepository {
    * Issue #5215: backend returns `{categories: KnowledgeCategoryEntry[], total}`;
    * the previous declaration promised `string[]`. We unwrap the envelope so
    * callers receive real `{name, count, id}` rows. `degraded` (#22356): the counts could not
-   * be read, or there was no usable answer. Never cached: it is re-read after every change.
+   * be read, or there was no usable answer. The client caches nothing: this is re-read after a change.
    */
   async getCategories(): Promise<{ rows: KnowledgeCategoryEntry[]; degraded: boolean }> {
-    const response = await this.get<KnowledgeCategoriesResponse>(`${getApiBase()}/knowledge_base/categories`, { skipCache: true })
-    const list = response?.data?.categories
-    return Array.isArray(list) ? { rows: list, degraded: response.data.degraded ?? true } : { rows: [], degraded: true }
+    const data = await apiClient.call('get', '/api/knowledge_base/categories', { maxRetries: 1 })
+    const list = data?.categories
+    return Array.isArray(list) ? { rows: list, degraded: data.degraded ?? true } : { rows: [], degraded: true }
   }
 
   /**
