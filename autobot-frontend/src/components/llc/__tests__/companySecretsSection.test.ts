@@ -4,8 +4,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-const { store, loaded } = vi.hoisted(() => ({ store: { selectedCompanyId: '' }, loaded: vi.fn() }))
+const { store, features, loaded } = vi.hoisted(() => ({
+  store: { selectedCompanyId: '' },
+  features: { companyOsEnabled: true },
+  loaded: vi.fn(),
+}))
 vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => store }))
+vi.mock('@/stores/useRuntimeFeaturesStore', () => ({ useRuntimeFeaturesStore: () => features }))
 vi.mock('@/views/WorkflowBuilderView.vue', () => ({ default: { render: () => null } }))
 vi.mock('../CompanySecrets.vue', () => {
   loaded()
@@ -22,6 +27,7 @@ const ADDRESS = '/secrets?view=company&company=c1'
 describe('the company section of the Secrets page', () => {
   beforeEach(() => {
     store.selectedCompanyId = ''
+    features.companyOsEnabled = true
   })
 
   it('is registered once by the Company OS routes, and not loaded before it is opened', () => {
@@ -40,6 +46,8 @@ describe('the company section of the Secrets page', () => {
     expect(tabQuery()).toBeNull()
     store.selectedCompanyId = 'c2'
     expect(tabQuery()).toEqual({ company: 'c2' })
+    features.companyOsEnabled = false
+    expect(tabQuery()).toBeNull()
   })
 
   it('is where the former company address leads', async () => {
@@ -53,5 +61,7 @@ describe('the company section of the Secrets page', () => {
     await router.push('/llc/companies/c1/secrets')
     expect(router.currentRoute.value.fullPath).toBe(ADDRESS)
     expect(router.resolve(companySecretsLink('c1')).fullPath).toBe(ADDRESS)
+    await router.push('/llc/companies/undefined/secrets') // a link built without a company: the section asks for one
+    expect(router.currentRoute.value.query).toEqual({ view: 'company', company: '' })
   })
 })

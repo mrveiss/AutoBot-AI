@@ -17,7 +17,7 @@
           <option v-if="!listed" :value="companyId" :disabled="!companyId">{{ companyId || t('llc.secrets.chooseCompany') }}</option>
           <option v-for="company in companyStore.companies" :key="company.id" :value="company.id">{{ company.name }}</option>
         </select>
-        <BaseButton v-if="companyId && (isLoading || loadError || secrets.length)" variant="primary" data-testid="new-secret" @click="openCreate">
+        <BaseButton v-if="companyId && !loadError && (isLoading || secrets.length)" variant="primary" data-testid="new-secret" @click="openCreate">
           <Icon name="plus" size="sm" />
           {{ t('llc.secrets.newSecret') }}
         </BaseButton>
@@ -141,6 +141,8 @@ const actionError = ref('')
 const revoking = ref<Set<string>>(new Set())
 // The dialog belongs to the app: without this it would stay open, and still revoke, after the section is left.
 let askingToRevoke = false
+// What ends after the section is left says nothing any more, above all not which company is the selected one.
+let sectionLeft = false
 
 const editorOpen = ref(false)
 const rotateName = ref<string | null>(null)
@@ -191,13 +193,13 @@ function switchCompany(event: Event): void {
 }
 
 async function loadSecrets(): Promise<void> {
-  if (!props.companyId) return
+  if (!props.companyId || sectionLeft) return
   const request = listRequest.begin()
   isLoading.value = true
   loadError.value = ''
   try {
     const found = (await listCompanySecrets()) ?? []
-    if (!listRequest.isCurrent(request)) return
+    if (sectionLeft || !listRequest.isCurrent(request)) return
     secrets.value = found
     // The page's tab leads to the selected company, so the one that opened becomes it.
     companyStore.selectCompany(props.companyId)
@@ -271,6 +273,7 @@ onMounted(() => {
   if (!companyStore.hasCompanies) void companyStore.fetchCompanies()
 })
 onBeforeUnmount(() => {
+  sectionLeft = true
   if (askingToRevoke) answerConfirm(false)
 })
 </script>

@@ -6,6 +6,7 @@
  */
 import { defineAsyncComponent } from 'vue'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
+import { useRuntimeFeaturesStore } from '@/stores/useRuntimeFeaturesStore'
 import { queryText } from '@/utils/secretsDeepLink'
 import { addSecretsSection } from '@/utils/secretsSections'
 
@@ -17,7 +18,8 @@ addSecretsSection({
   component: defineAsyncComponent(() => import('./CompanySecrets.vue')),
   props: (query) => ({ companyId: queryText(query.company) }),
   tabQuery: () => {
-    const company = useLlcCompanyStore().selectedCompanyId
+    // A company stays selected in the browser when the server has Company OS switched off.
+    const company = useRuntimeFeaturesStore().companyOsEnabled && useLlcCompanyStore().selectedCompanyId
     return company ? { company } : null
   },
 })

@@ -10,6 +10,7 @@
  */
 import type { RouteRecordRaw } from 'vue-router'
 import { companySecretsLink } from '@/components/llc/companySecretsSection'
+import { companyIdFromParams } from '@/router/llcGuards'
 import WorkflowBuilderView from '@/views/WorkflowBuilderView.vue'
 
 /** The approvals page without a company (#20917): the person's waiting approvals, from any page. */
@@ -98,7 +99,7 @@ export const llcCompanyChildren: RouteRecordRaw[] = [
   { path: 'settings', name: 'llc-company-settings', component: () => import('@/views/llc/CompanySettingsView.vue'), props: true, meta: { title: 'Company settings', requiresAuth: true } },
   // #21909: company secrets are a section of /secrets, the one place secrets are managed; saved links land there.
   // The import above also registers that section.
-  { path: 'secrets', name: 'llc-company-secrets', redirect: (to) => companySecretsLink(String(to.params.companyId)), meta: { hideInNav: true } },
+  { path: 'secrets', name: 'llc-company-secrets', redirect: (to) => companySecretsLink(companyIdFromParams(to.params)), meta: { hideInNav: true } },
   // GH#10750 (B3): in-layout variants of the formerly top-level dashboard/
   // goals/org-chart views so the LlcSidebar stays mounted on navigation.
   // The views resolve the active company from :companyId via

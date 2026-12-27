@@ -156,6 +156,29 @@ describe('CompanySecrets', () => {
     expect(wrapper.text()).not.toContain('OLDER')
   })
 
+  it('selects no company once it is left, not even when a revoke ends later', async () => {
+    let answerRead!: (rows: unknown) => void
+    get.mockReturnValueOnce(new Promise((resolve) => (answerRead = resolve)))
+    const reading = await mountSection()
+    reading.unmount()
+    answerRead([row('LATE')])
+    await flushPromises()
+    expect(store.selectCompany).not.toHaveBeenCalled()
+
+    const revoking = await mountSection()
+    store.selectCompany.mockClear()
+    get.mockClear()
+    let answerRevoke!: (answer: unknown) => void
+    del.mockReturnValueOnce(new Promise((resolve) => (answerRevoke = resolve)))
+    await revoking.get('[data-testid="revoke-secret"]').trigger('click')
+    await flushPromises()
+    revoking.unmount()
+    answerRevoke({})
+    await flushPromises()
+    expect(get).not.toHaveBeenCalled()
+    expect(store.selectCompany).not.toHaveBeenCalled()
+  })
+
   it('takes its question back when it is left before the answer', async () => {
     const wrapper = await mountSection()
     confirm.mockReturnValueOnce(new Promise(() => {}))

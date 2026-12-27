@@ -20,6 +20,9 @@ vi.mock('@/utils/SecretsApiClient', () => ({
   },
 }))
 
+const user = vi.hoisted(() => ({ isAdmin: false }))
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => user }))
+
 vi.mock('@/config/ssot-config', () => ({
   getBackendUrl: () => 'http://localhost:8001',
 }))
@@ -195,5 +198,17 @@ describe('HostSelectionDialog host without a username (E7, #22191)', () => {
     expect(text).not.toContain('root@10.0.0.3')
     expect(wrapper.html()).toContain('/secrets')
     wrapper.unmount()
+  })
+})
+
+describe('HostSelectionDialog without hosts (#21909)', () => {
+  it.each([true, false])('offers "Add host" to an administrator only (administrator: %s)', async (isAdmin) => {
+    user.isAdmin = isAdmin
+    vi.mocked(global.fetch).mockResolvedValue({ ok: true, json: async () => ({ hosts: [] }) } as unknown as Response)
+    const wrapper = mountDialog()
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('None')
+    expect(wrapper.find('.add-host-link').exists()).toBe(isAdmin)
   })
 })
