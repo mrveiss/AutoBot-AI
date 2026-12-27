@@ -877,7 +877,7 @@
       "modelsLoaded": "Models Loaded",
       "queueDepth": "Queue Depth",
       "utilization": "Utilization",
-      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory | Max {value1} concurrent"
+      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory · Max {value1} concurrent"
     },
     "nPUPerformanceMetrics": {
       "avgLatencyMs": "Avg Latency (ms)",
@@ -4364,7 +4364,8 @@
       "startServiceFailed": "Failed to start service",
       "stopServiceFailed": "Failed to stop service",
       "restartServiceFailed": "Failed to restart service",
-      "fetchLogsFailed": "Failed to fetch logs"
+      "fetchLogsFailed": "Failed to fetch logs",
+      "noNodeSelected": "No node selected"
     }
   },
   "toolsView": {

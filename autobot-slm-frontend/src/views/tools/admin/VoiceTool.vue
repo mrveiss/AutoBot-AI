@@ -417,12 +417,12 @@ onUnmounted(() => {
               @click="settings.autoListen = !settings.autoListen"
               :class="[
                 'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-                settings.autoListen ? 'bg-autobot-primary' : 'bg-autobot-bg-active'
+                settings.autoListen ? 'bg-autobot-primary' : 'bg-autobot-border-strong'
               ]"
             >
               <span
                 :class="[
-                  'inline-block h-4 w-4 transform rounded-full bg-white transition-transform',
+                  'inline-block h-4 w-4 transform rounded-full bg-autobot-bg-secondary transition-transform',
                   settings.autoListen ? 'translate-x-6' : 'translate-x-1'
                 ]"
               />
