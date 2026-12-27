@@ -17,7 +17,7 @@ the only thing wrong was the interpreter.
 the wrong half of the trade: it made this module go GREEN on precisely the
 interpreter where the production masked-cancel guard was inert, so the strongest
 evidence that the guard works disappeared exactly when the guard did not.
-``llc.scheduler.base`` now refuses to import below the floor with a message
+``autobot_shared.poll_loop_scheduler`` now refuses to import below the floor with a message
 naming the requirement, so a sub-floor interpreter fails loudly at import here
 and at startup in production, and this module asserts the capability instead of
 skipping on it.  CI runs 3.14 and the platform floor is 3.14
@@ -31,7 +31,11 @@ import logging
 import pytest
 
 from autobot_shared.eventually import eventually
-from llc.scheduler.base import PENDING_CANCELLATION_REQUIREMENT, SUPPORTS_PENDING_CANCELLATION, PollLoopScheduler
+from autobot_shared.poll_loop_scheduler import (
+    PENDING_CANCELLATION_REQUIREMENT,
+    SUPPORTS_PENDING_CANCELLATION,
+    PollLoopScheduler,
+)
 
 # #13369: assert the capability, never skip on it. base.py now refuses to import
 # below the floor, so reaching this line at all proves cancelling() exists — but

@@ -261,9 +261,10 @@ const STATE_TONE: Record<string, string> = {
   degraded: 'text-autobot-pill-warn-fg',
   critical: 'text-autobot-error',
 }
-const stateTone = (state: string): string => STATE_TONE[state] ?? 'text-autobot-text-secondary'
+const knownState = (state: string): boolean => Object.hasOwn(STATE_TONE, state)
+const stateTone = (state: string): string => (knownState(state) ? STATE_TONE[state] : 'text-autobot-text-secondary')
 const stateLabel = (state: string): string =>
-  state in STATE_TONE || state === 'unknown' ? t(`ui.systemStatus.states.${state}`) : state
+  knownState(state) || state === 'unknown' ? t(`ui.systemStatus.states.${state}`) : state
 
 // Severity colours are the theme's status pill pairs (#16253): each text/background pair is
 // AA in every theme, which the plain state colours were not as text on a light card.

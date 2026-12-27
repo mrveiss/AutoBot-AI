@@ -37,6 +37,15 @@ const NO_RAW_TRANSPORT = [
   },
 ]
 
+// #21933: `key in obj` also matches what every object inherits, so a key from the server named "constructor" or
+// "toString" passes for a known one. A literal on the left (`'code' in error`) narrows a type and stays allowed.
+const OWN_KEYS_ONLY = [
+  {
+    selector: "BinaryExpression[operator='in'][left.type!='Literal'][left.type!='PrivateIdentifier']",
+    message: '`key in obj` also matches inherited names such as "constructor". Use Object.hasOwn(obj, key) (#21933).',
+  },
+]
+
 const BASE_RESTRICTED_SYNTAX = [
   {
     selector: "Literal[value=/^(https?:\\/\\/)?172\\.16\\.168\\.[0-9]+/]",
@@ -145,7 +154,7 @@ export default defineConfigWithVueTs(
       // never fire on a real `fetch`/`rawRequest` Response `.json()`, nor on
       // legitimate `.data` of Pinia state, refs, chart configs, or event
       // payloads, nor on the two-statement `payload.data` pattern.
-      'no-restricted-syntax': ['error', ...NO_RAW_TRANSPORT, ...BASE_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': ['error', ...NO_RAW_TRANSPORT, ...BASE_RESTRICTED_SYNTAX, ...OWN_KEYS_ONLY],
       // Issue #7085: forbid console.* in production code — use createLogger from @/utils/debugUtils instead.
       // Note: you cannot suppress this rule with eslint-disable-next-line — reportUnusedDisableDirectives blocks that too.
       'no-console': 'error',
@@ -165,6 +174,7 @@ export default defineConfigWithVueTs(
       // Scoped to VExpressionContainer inside VAttribute (template attribute expressions only).
       'vue/no-restricted-syntax': [
         'error',
+        ...OWN_KEYS_ONLY,
         {
           selector: "VAttribute[directive=true] > VExpressionContainer > Literal[value='small']",
           message: "Deprecated size token 'small' — use 'sm' (MVA-192).",
@@ -185,19 +195,23 @@ export default defineConfigWithVueTs(
     },
   },
   {
-    // Tests stub and call fetch directly; fetchWithAuth.ts is the bridge slice 3 of #12363 retires; service workers
-    // run in their own context with no access to the app's client; build/check scripts run in Node.
+    // fetchWithAuth.ts is the bridge slice 3 of #12363 retires; service workers run in their own context with no
+    // access to the app's client.
     name: 'app/raw-transport-owners',
     files: [
       'src/utils/fetchWithAuth.ts',
-      '**/*.test.ts',
-      '**/*.spec.ts',
-      '**/__tests__/**',
       'public/service-worker.ts',
       'public/service-worker.js',
       'public/sw-cache-bust.js',
-      'scripts/**/*.{ts,js,mjs,mts}',
     ],
+    rules: {
+      'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX, ...OWN_KEYS_ONLY],
+    },
+  },
+  {
+    // Tests stub and call fetch directly, build/check scripts run in Node, and both look keys up in their own tables.
+    name: 'app/tests-and-scripts',
+    files: ['**/*.test.ts', '**/*.spec.ts', '**/__tests__/**', 'scripts/**/*.{ts,js,mjs,mts}'],
     rules: {
       'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX],
     },

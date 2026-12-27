@@ -310,7 +310,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   // Stats actions
   async function refreshStats() {
     try {
-      isLoading.value = true
       stats.value = await ApiClient.get<KnowledgeStats>(`${getApiBase()}/knowledge_base/stats`)
     } catch (error) {
       logger.error('Failed to refresh stats:', error)
@@ -320,8 +319,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
         ...stats.value,
         status: 'error'
       }
-    } finally {
-      isLoading.value = false
     }
   }
 
@@ -332,10 +329,11 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   /**
    * The one way documents enter the store: a server read (#17530). The list is a projection of
    * the knowledge base, never accumulated locally, so ids and content are always the server's.
+   * A removal goes through it too.
+   * The category counts are the server's as well (`readCategories`); the list can be cut, so it never recounts them.
    */
   function setDocuments(serverDocuments: KnowledgeDocument[]) {
     documents.value = serverDocuments
-    categories.value.forEach(category => updateCategoryCount(category.name))
   }
 
   function updateDocument(documentId: string, updates: Partial<KnowledgeDocument>) {
@@ -357,17 +355,10 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   }
 
   function deleteDocument(documentId: string) {
-    const docIndex = documents.value.findIndex(doc => doc.id === documentId)
-    if (docIndex !== -1) {
-      const category = documents.value[docIndex].category
-      documents.value.splice(docIndex, 1)
-      updateCategoryCount(category, -1)
-
-      // Clear selection if deleted document was selected
-      if (selectedDocument.value?.id === documentId) {
-        selectedDocument.value = null
-      }
-    }
+    const deleted = documents.value.find(doc => doc.id === documentId)
+    if (!deleted) return
+    bulkDeleteDocuments([documentId])
+    updateCategoryCount(deleted.category, -1)
   }
 
   function selectDocument(document: KnowledgeDocument) {
@@ -655,33 +646,16 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
     searching.value = searching_state
   }
 
-  // Helper function to update category document counts
-  function updateCategoryCount(categoryName: string, delta = 0) {
+  /** Moves a count the server gave by a change made here, until the categories are read again. */
+  function updateCategoryCount(categoryName: string, delta: number) {
     const category = categories.value.find(cat => cat.name === categoryName)
-    if (category) {
-      if (delta === 0) {
-        // Recalculate from scratch
-        category.documentCount = documents.value.filter(doc => doc.category === categoryName).length
-      } else {
-        category.documentCount += delta
-      }
-    }
+    if (category) category.documentCount = Math.max(0, category.documentCount + delta)
   }
 
   // Batch operations
+  /** Takes the rows away and leaves the counts: after an approved delete the server's may already be without them. */
   function bulkDeleteDocuments(documentIds: string[]) {
-    const categories = new Set<string>()
-
-    documentIds.forEach(id => {
-      const docIndex = documents.value.findIndex(doc => doc.id === id)
-      if (docIndex !== -1) {
-        categories.add(documents.value[docIndex].category)
-        documents.value.splice(docIndex, 1)
-      }
-    })
-
-    // Update category counts
-    categories.forEach(category => updateCategoryCount(category))
+    setDocuments(documents.value.filter(doc => !documentIds.includes(doc.id)))
 
     // Clear selection if any deleted document was selected
     if (selectedDocument.value && documentIds.includes(selectedDocument.value.id)) {

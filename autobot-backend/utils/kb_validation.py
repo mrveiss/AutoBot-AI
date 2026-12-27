@@ -13,14 +13,41 @@ Pattern: Always validate KB exists before use, provide clear error messages.
 """
 
 from functools import wraps
-from typing import Callable
+from typing import Callable, NoReturn
 
 from fastapi import HTTPException, Request
+from redis.exceptions import RedisError
 
 from autobot_shared.logging_manager import get_logger
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
+
+#: The errors that mean the store could not be read. Anything else is a defect in our code: it stays a 500, and must
+#: not raise the alert that tells an operator to check Redis (#23994).
+KB_READ_ERRORS = (RedisError, OSError, TimeoutError)
+
+
+def raise_kb_unavailable(endpoint: str, read_error: Exception | None = None) -> NoReturn:
+    """Count and raise a 503: the KB is not initialised, or ``read_error`` stopped the read (#5407).
+
+    Never answer with an empty 200 instead: a client cannot tell that from an empty knowledge base (#23994).
+    """
+    from knowledge.metrics import autobot_kb_degradation_total
+
+    reason = "redis_down" if read_error else "kb_uninit"
+    autobot_kb_degradation_total.labels(endpoint=endpoint, reason=reason).inc()
+    logger.error("Knowledge base not available for %s (%s): %s", endpoint, reason, read_error or "not initialised")
+    problem = "could not be read" if read_error else "failed to initialize"
+    raise HTTPException(
+        status_code=503,
+        detail={
+            "error": "Knowledge base unavailable",
+            "message": f"The knowledge base {problem}. Please check server logs or contact administrator.",
+            "operation": endpoint,
+            "code": "KB_READ_FAILED" if read_error else "KB_INIT_FAILED",
+        },
+    ) from read_error
 
 
 async def ensure_knowledge_base(req: Request, operation: str = "operation"):
@@ -47,19 +74,7 @@ async def ensure_knowledge_base(req: Request, operation: str = "operation"):
     kb = await get_or_create_knowledge_base(req.app)
 
     if kb is None:
-        logger.error(f"Knowledge base not available for {operation}. " "Check logs for initialization errors.")
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "Knowledge base unavailable",
-                "message": (
-                    "The knowledge base service failed to initialize. "
-                    "Please check server logs or contact administrator."
-                ),
-                "operation": operation,
-                "code": "KB_INIT_FAILED",
-            },
-        )
+        raise_kb_unavailable(operation)
 
     return kb
 

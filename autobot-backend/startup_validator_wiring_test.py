@@ -6,7 +6,7 @@
 
 ``StartupValidator`` declared the platform's Python floor and had **zero callers
 repo-wide** — the one guard meant to catch a sub-floor interpreter never ran.
-That floor is load-bearing: ``llc/scheduler/base.py`` calls
+That floor is load-bearing: ``autobot_shared/poll_loop_scheduler.py`` calls
 ``asyncio.Task.cancelling()`` with no fallback, so below it every LLC poll loop
 dies after one tick with an ``AttributeError`` nothing retrieves (#13727).
 

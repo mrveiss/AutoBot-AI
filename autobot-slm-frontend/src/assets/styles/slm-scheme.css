@@ -417,24 +417,16 @@
 /* ===== Shared token names (the contract with the user frontend) =====
    Identical mapping to autobot-frontend css/themes/refined-map.css: the
    existing semantic names resolve to the Refined name of the active theme. */
-/* Table metrics the kit adapter reads (#14778), in every theme. */
+/* Table settings the kit adapter reads (#14778), in every theme. Row, cell and head sizes follow the
+   layout density: libs/autobot-ui/src/tokens/density.css (#22008). */
 :root[data-app='slm'] {
   --tbl-font-size: 13px;
-  --tbl-row-h: 44px;
-  --tbl-cell-px: 16px;
-  --tbl-cell-py: 10px;
-  --tbl-head-h: 36px;
   --tbl-head-font: 600 11.5px/1.2 var(--font-sans);
   --tbl-head-case: uppercase;
   --tbl-head-ls: .05em;
   --tbl-check-col-w: 44px;
   --tbl-min-col: 96px;
   --tbl-num: tabular-nums;
-}
-
-/* Card padding the kit adapter reads (#17564): the 1.25rem the kit card always used, as a token. */
-:root[data-app='slm'] {
-  --card-padding: var(--spacing-5);
 }
 
 /* Width of the section navigation (kit SectionShell), as in the main app and the mockup (#14778). */

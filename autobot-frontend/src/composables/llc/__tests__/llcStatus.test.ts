@@ -48,6 +48,8 @@ describe('runStatusToAgentStatus', () => {
     ['running', 'active'],
     ['failed', 'error'],
     ['timeout', 'error'],
+    ['timed_out', 'error'],
+    ['stalled', 'error'],
     ['interrupted', 'error'],
     ['completed', 'idle'],
     [null, 'idle'],
@@ -59,6 +61,7 @@ describe('runStatusToAgentStatus', () => {
 describe('runStatusToRunDisplayStatus', () => {
   it.each([
     ['completed', 'done'],
+    ['succeeded', 'done'],
     ['running', 'running'],
     ['failed', 'failed'],
     ['timeout', 'failed'],

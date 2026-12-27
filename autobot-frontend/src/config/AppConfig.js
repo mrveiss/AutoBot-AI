@@ -11,6 +11,7 @@ import { HttpError, getEnvPositiveInt } from '@autobot/ui';
 import ServiceDiscovery from './ServiceDiscovery.js';
 import { INTERNAL_SERVICE_PROTOCOL, NetworkConstants } from '../constants/network.ts';
 import { createLogger } from '@/utils/debugUtils';
+import { silenceLimit } from '@/utils/silenceLimit';
 import { getApiBase, getApiTimeout, getConfig, PORT_DEFAULTS } from '@/config/ssot-config';
 
 const logger = createLogger('AppConfig');
@@ -316,22 +317,20 @@ export class AppConfigService {
       cache: 'no-store'
     };
 
-    // Add timeout handling
-    const controller = new AbortController();
+    // The limit covers the headers and, for the caller, a body that stalls (#23996)
     const timeout = options.timeout || this.config.api.timeout;
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
-    fetchOptions.signal = controller.signal;
+    const silence = silenceLimit(timeout);
+    fetchOptions.signal = silence.signal;
 
     try {
       this.log(`API Request: ${options.method || 'GET'} ${url}`);
       // eslint-disable-next-line no-restricted-syntax -- bootstrap fetch, runs before any client exists
-      const response = await fetch(url, fetchOptions);
-      clearTimeout(timeoutId);
+      const response = silence.follow(await fetch(url, fetchOptions));
 
       this.log(`API Response: ${response.status} ${response.statusText}`);
       return response;
     } catch (error) {
-      clearTimeout(timeoutId);
+      silence.stop();
 
       // Enhanced error logging and categorization
       if (error.name === 'AbortError') {

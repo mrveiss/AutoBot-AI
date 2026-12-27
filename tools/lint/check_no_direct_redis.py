@@ -32,6 +32,14 @@ WHAT IS A CONSTRUCTION
     extracted body that does not parse (for example a `${VAR}` expanded inside the code).
     `redis-cli` is not a construction and is not counted.
 
+AWAITING THE SYNCHRONOUS CLIENT (#23954)
+    `await get_redis_client(...)` without a literal `async_client=True` (keyword, or first positional)
+    awaits a sync client and raises `TypeError`; so does awaiting a `get_*_redis()` helper. There is no
+    baseline: every such call fails. Only names bound by an import of `autobot_shared.redis_client` count,
+    so another function of the same name (the NPU worker's own `get_redis_client`) is left alone.
+    Not seen: a factory re-exported through a third module, a sync client awaited on a later line, Python
+    embedded in shell, and the exempt and test paths below.
+
 UNPARSEABLE
     A `.py` file that does not parse cannot be judged. `count_sites` raises `CannotParse`; `main`
     prints `<path>: cannot parse (line N)` and returns 1 -- it fails closed, with no traceback.
@@ -54,6 +62,7 @@ import sys
 from pathlib import Path
 
 from tools.lint._comment_syntax import code_lines
+from tools.lint._parse_cache import parse
 
 #: `python[3[.x]] [-flags] -c '<code>'` / `"<code>"`; the body may span lines.
 _PY_DASH_C = re.compile(
@@ -152,7 +161,7 @@ def _dotted(func: ast.AST) -> list[str] | None:
 
 def python_sites(source: str) -> list[int]:
     """Line numbers of direct Redis client constructions in `source`."""
-    tree = ast.parse(source)
+    tree = parse(source)
     bound = _bindings(tree)
     lines: list[int] = []
     for node in ast.walk(tree):
@@ -163,6 +172,66 @@ def python_sites(source: str) -> list[int]:
         if full[0] in CLIENT_ROOTS and full[-1] in CLIENT_NAMES:
             lines.append(node.lineno)
     return lines
+
+
+CANONICAL_MODULE = "autobot_shared.redis_client"
+#: Sync unless told otherwise: the factory itself, then its per-database helpers (#23954).
+SYNC_HELPERS = frozenset(
+    {"get_knowledge_base_redis", "get_prompts_redis", "get_agents_redis", "get_metrics_redis", "get_main_redis"}
+)
+
+
+def _canonical_bindings(tree: ast.AST) -> dict[str, str]:
+    """Local name -> dotted path for every import that can reach the canonical Redis module."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == CANONICAL_MODULE:
+                    bound[a.asname or "autobot_shared"] = a.name if a.asname else "autobot_shared"
+        elif isinstance(node, ast.ImportFrom) and node.module in ("autobot_shared", CANONICAL_MODULE):
+            for a in node.names:
+                bound[a.asname or a.name] = f"{node.module}.{a.name}"
+    return bound
+
+
+def _asks_for_async(call: ast.Call, factory: str) -> bool:
+    given = [k.value for k in call.keywords if k.arg == "async_client"]
+    if factory == "get_redis_client":
+        given += call.args[:1]
+    return any(isinstance(value, ast.Constant) and value.value is True for value in given)
+
+
+def awaited_sync_sites(source: str) -> list[int]:
+    """Line numbers of `await` on a canonical factory call that returns a synchronous client."""
+    tree = parse(source)
+    bound = _canonical_bindings(tree)
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        call = node.value if isinstance(node, ast.Await) else None
+        parts = _dotted(call.func) if isinstance(call, ast.Call) else None
+        if not parts or parts[0] not in bound:
+            continue
+        module, _, factory = ".".join(bound[parts[0]].split(".") + parts[1:]).rpartition(".")
+        if module != CANONICAL_MODULE or factory not in SYNC_HELPERS | {"get_redis_client"}:
+            continue
+        if not _asks_for_async(call, factory):
+            lines.append(node.lineno)
+    return sorted(lines)
+
+
+def awaited_sync_problems(root: Path, rels: list[str]) -> list[str]:
+    """One finding per awaited synchronous client in the `.py` files of *rels*."""
+    out: list[str] = []
+    for rel in rels:
+        source = (root / rel).read_text(encoding="utf-8") if rel.endswith(".py") else ""
+        if "redis_client" not in source:
+            continue
+        try:
+            out.extend(f"AWAITED SYNC CLIENT {rel}:{line}" for line in awaited_sync_sites(source))
+        except SyntaxError as exc:
+            raise CannotParse(rel, exc.lineno) from exc
+    return out
 
 
 def _embedded_python(text: str) -> list[tuple[int, str]]:
@@ -255,17 +324,22 @@ def _report(problems: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    """Judge the given repo-relative files against the baseline; 1 on a NEW/GREW/STALE finding."""
+    """Judge the given repo-relative files; 1 on a baseline finding or an awaited synchronous client."""
     from repo_tests.redis_direct_constructor_baseline_18553 import BASELINE
 
     root = Path.cwd()
     rels = sorted({a for a in argv if in_scope(a) and (root / a).is_file()})
     try:
         live = count_sites(root, rels)
+        awaited = awaited_sync_problems(root, rels)
     except CannotParse as exc:
         print(f"  {exc}")  # noqa: print
         return 1
-    return _report(verdict_problems(live, BASELINE, frozenset(rels)))
+    for line in awaited:
+        print(f"  {line}")  # noqa: print
+    if awaited:
+        print("#23954: await `get_async_redis_client(...)`; `get_redis_client` returns a sync client.")  # noqa: print
+    return max(_report(verdict_problems(live, BASELINE, frozenset(rels))), int(bool(awaited)))
 
 
 if __name__ == "__main__":

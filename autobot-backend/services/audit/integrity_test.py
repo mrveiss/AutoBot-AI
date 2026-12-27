@@ -12,12 +12,14 @@ The lock and sequence allocation are covered by the PostgreSQL test in ``tests/m
 import asyncio
 import contextlib
 import json
+import runpy
 import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import Column, MetaData, Table, Uuid, delete, insert, update
+from sqlalchemy import Column, MetaData, Table, Uuid, delete, insert, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.types import JSON
@@ -25,7 +27,7 @@ from sqlalchemy.types import JSON
 from autobot_shared import audit_chain as chain
 from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.audit_chain_anchor import GENESIS_KIND, AuditChainAnchor
-from services.audit import integrity
+from services.audit import chain_head, integrity, integrity_command
 
 KEY = b"k" * 32
 WHEN = datetime(2026, 11, 22, 9, 0, 0, tzinfo=timezone.utc)
@@ -46,17 +48,17 @@ def _sqlite_metadata() -> MetaData:
     return metadata
 
 
-def _values(seq: int, prev_hash: str) -> dict:
+def _values(seq: int, prev_hash: str, action: str = "auth.login", details: dict | None = None) -> dict:
     row = AuditLog(
         id=uuid.UUID(int=(0xABCD << 96) | seq),  # a hex letter: an all-digit id would take SQLite's NUMERIC affinity
         chain_seq=seq,
         created_at=WHEN + timedelta(seconds=seq),
         category="security",
         actor="alice",
-        action="auth.login",
+        action=action,
         resource_type="user",
         outcome="success",
-        details={"n": seq},
+        details=details or {"n": seq},
     )
     row.prev_hash = prev_hash
     row.row_hash, row.row_mac = chain.seal_row(row, prev_hash, KEY)
@@ -105,8 +107,8 @@ async def chained(monkeypatch):
             yield session
 
     monkeypatch.setattr(integrity, "db_session_context", _context)
+    monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
     monkeypatch.setattr(integrity, "chain_key", lambda: (KEY, "kid"))
-    monkeypatch.setattr(integrity, "_last_report", None)
     yield sessions, hashes
     await engine.dispose()
 
@@ -218,8 +220,7 @@ async def test_before_the_first_chained_insert_there_is_nothing_to_verify(chaine
 
 
 @pytest.mark.asyncio
-async def test_the_summary_shape_and_the_remembered_result(chained) -> None:
-    assert integrity.last_report() is None
+async def test_the_summary_shape(chained) -> None:
     report = await integrity.verify_chain()
     summary = integrity.report_summary(report)
     assert set(summary) == {
@@ -232,9 +233,12 @@ async def test_the_summary_shape_and_the_remembered_result(chained) -> None:
         "pre_chain_count",
         "unchained_count",
         "from_seq",
+        "tail_check",
+        "mark_rebuilt_at",
+        "finding_counts",
         "findings",
     }
-    assert integrity.last_report() is report and summary["findings"] == []
+    assert summary["findings"] == []
 
 
 @pytest.mark.asyncio
@@ -271,15 +275,31 @@ def _file_db(tmp_path, monkeypatch) -> str:
             await engine.dispose()
 
     monkeypatch.setattr(integrity, "db_session_context", _context)
+    monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
     monkeypatch.setattr(integrity, "chain_key", lambda: (KEY, "kid"))
     return url
 
 
 def test_the_cli_exits_zero_and_prints_the_report_for_a_clean_chain(tmp_path, monkeypatch, capsys) -> None:
     _file_db(tmp_path, monkeypatch)
-    assert integrity.main([]) == 0
+    assert integrity_command.main([]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is True and report["rows_checked"] == 5 and report["findings"] == []
+
+
+def test_the_documented_command_exits_with_the_result(tmp_path, monkeypatch, capsys) -> None:
+    _file_db(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.argv", ["integrity_command", "--from-seq", "2"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(integrity_command.__file__, run_name="__main__")
+    assert stopped.value.code == 0 and json.loads(capsys.readouterr().out)["from_seq"] == 2
+
+
+def test_the_command_of_before_names_the_new_one_and_fails() -> None:
+    """``python -m services.audit.integrity`` may not turn into a silent exit 0: that means "the chain verifies"."""
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(integrity.__file__, run_name="__main__")
+    assert "services.audit.integrity_command" in stopped.value.code
 
 
 def test_the_cli_exits_non_zero_and_names_the_tampered_row(tmp_path, monkeypatch, capsys) -> None:
@@ -292,10 +312,31 @@ def test_the_cli_exits_non_zero_and_names_the_tampered_row(tmp_path, monkeypatch
         await engine.dispose()
 
     asyncio.run(_tamper())
-    assert integrity.main(["--from-seq", "1"]) == 1
+    assert integrity_command.main(["--from-seq", "1"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["ok"] is False
     assert report["findings"] == [{"kind": "modified_row", "seq": 3, "detail": report["findings"][0]["detail"]}]
+
+
+def test_the_cli_reports_a_break_that_only_the_audit_log_still_names(tmp_path, monkeypatch, capsys) -> None:
+    """Without the published head the rows verify on their own; the failure event is what says a row was cut off."""
+    url = _file_db(tmp_path, monkeypatch)
+    cut = {"kind": chain.TAIL_TRUNCATED, "seq": 6, "detail": "cut", "at": WHEN.isoformat()}
+
+    async def _record_failure() -> None:
+        engine = create_async_engine(url)  # canonical: ignore py-adhoc-db-engine
+        async with engine.begin() as conn:
+            head = (await conn.execute(select(_AUDIT.c.row_hash).where(_AUDIT.c.chain_seq == 5))).scalar_one()
+            failed = _values(6, head, action="audit.integrity_failed", details={"breaks": [cut]})
+            await conn.execute(insert(_AUDIT).values(**failed))
+        await engine.dispose()
+
+    assert integrity_command.main([]) == 0, "control: the chain is clean before"
+    capsys.readouterr()
+    asyncio.run(_record_failure())
+    assert integrity_command.main([]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["rows_checked"] == 6 and report["finding_counts"] == {chain.TAIL_TRUNCATED: 1}
 
 
 @pytest.mark.asyncio

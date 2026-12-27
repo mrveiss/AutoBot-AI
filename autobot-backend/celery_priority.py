@@ -29,6 +29,8 @@ PRIORITY_TASK_ROUTES = {
     "workers.audit_testgaps": {"priority": PRIORITY_CRITICAL},
     "workers.audit_dead_code": {"priority": PRIORITY_CRITICAL},
     "workers.audit_claims": {"priority": PRIORITY_CRITICAL},
+    "tasks.verify_audit_chain": {"priority": PRIORITY_CRITICAL},  # #22005
+    "tasks.publish_audit_chain_head": {"priority": PRIORITY_CRITICAL},  # #22005
     # Normal — memory consolidation (#11263 attaches its beat entry).
     "memory.consolidate_trajectories": {"priority": PRIORITY_NORMAL},
     "memory.consolidate_facts": {"priority": PRIORITY_NORMAL},  # A3 (#12554)

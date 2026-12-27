@@ -18,7 +18,7 @@ from fastapi import FastAPI
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from llc.scheduler.base import PollLoopScheduler
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 
 logger = get_logger(__name__)
 

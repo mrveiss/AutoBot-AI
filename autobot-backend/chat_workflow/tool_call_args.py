@@ -14,7 +14,6 @@ raw tool-call markup is never persisted as the final answer.
 from __future__ import annotations
 
 import ast
-import html
 import json
 import re
 from dataclasses import dataclass
@@ -38,6 +37,7 @@ from chat_workflow.tool_call_grammar import (
     TOOL_CALL_PATTERN,
     TOOL_CALL_TRUNCATED_OPENING_RE,
     call_opening_re,
+    decode_reply,
     normalize_tool_call_brackets,
     strip_unparsed_tool_tags,
 )
@@ -93,6 +93,8 @@ def parse_tool_args(raw: str) -> dict:
         first_error = json.JSONDecodeError("tool args must be a JSON object", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     except json.JSONDecodeError as err:
         first_error = err
+    except ValueError:  # a number past the interpreter's digit limit
+        first_error = json.JSONDecodeError("number too long", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     except RecursionError:  # a deeply nested blob is unparseable, not a crash
         first_error = json.JSONDecodeError("nesting too deep", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     try:
@@ -177,7 +179,7 @@ def _param_failures(matches: list[re.Match]) -> list[str]:
 
 def is_deferred_plan(text: str, iteration: int) -> bool:
     """True for a first-iteration ``[PLANNING]`` + TOOL_CALL reply, whose call ``tool_handler`` defers (#716)."""
-    lowered = normalize_tool_call_brackets(html.unescape(text or "")).lower()  # a failover reply may be `[TOOL_CALL`
+    lowered = normalize_tool_call_brackets(decode_reply(text or "")).lower()  # a failover reply may be `[TOOL_CALL`
     return iteration == 1 and "[planning]" in lowered and "<tool_call" in lowered
 
 

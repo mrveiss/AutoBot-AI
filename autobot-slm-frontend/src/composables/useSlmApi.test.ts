@@ -221,6 +221,16 @@ describe('useSlmApi — migrated onto slmApiClient (#12420 Phase 2 batch 5)', ()
       expect(put[1].body).toEqual({ value: 'v', description: 'desc' })
     })
 
+    it('decides by the status: a refusal whose detail is a code object still falls back to PUT (#21900)', async () => {
+      mockRaw
+        .mockResolvedValueOnce(errorResponse(409, { detail: { code: 'secret_exists', message: 'Conflict' } }))
+        .mockResolvedValueOnce(jsonResponse({}, 204))
+
+      await useSlmApi().upsertSecret('API_KEY', 'v')
+
+      expect(mockRaw.mock.calls.map((c) => (c as RawCall)[1].method)).toEqual(['POST', 'PUT'])
+    })
+
     it('re-throws non-409 errors from the initial POST (no PUT fallback)', async () => {
       mockRaw.mockResolvedValueOnce(errorResponse(500, { detail: 'boom' }))
 

@@ -35,7 +35,7 @@ export type ApplySecretsResult = components['schemas']['ApplySecretsResponse']
 /**
  * `GET /secrets/dependent-roles`. Derived since #13139 gave the endpoint a
  * `response_model` (`autobot-slm-backend/api/secrets.py`, returning
- * `DependentRolesResponse(mapping=_SECRET_TO_DEPENDENT_ROLES)`), replacing the
+ * `DependentRolesResponse(mapping=_DEPENDENT_ROLES_BY_KEY)`), replacing the
  * hand-declared shape this file used to carry.
  */
 export type DependentRolesResponse = components['schemas']['DependentRolesResponse']

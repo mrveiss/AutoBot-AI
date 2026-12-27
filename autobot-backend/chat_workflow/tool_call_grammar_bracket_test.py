@@ -15,8 +15,11 @@ ate ``[the docs](url)`` would be a worse defect than the leak it fixed.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from chat_workflow.tool_call_args import parse_tool_args
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_PATTERN,
     normalize_tool_call_brackets,
@@ -51,6 +54,23 @@ def test_a_square_call_parses_after_normalising_and_keeps_its_json_intact() -> N
 def test_a_mixed_bracket_call_parses() -> None:
     mixed = '[TOOL_CALL name="run" params="{}">do it</TOOL_CALL>'
     assert TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(mixed)) is not None
+
+
+@pytest.mark.parametrize("close", ["']", "'>"])
+def test_a_quoted_bracket_inside_params_is_not_the_end_of_the_tag(close: str) -> None:
+    """`']` in a selector stays; the real terminator of either shape is found after it."""
+    params = """{"selector":"input[type='password']","value":"x"}"""
+    raw = f'[TOOL_CALL name="fill" params=\'{params}{close}Fill[/TOOL_CALL]'
+
+    match = TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(raw))
+
+    assert match is not None and match.group(3) == params
+
+
+def test_a_complete_call_does_not_change_the_text_after_it() -> None:
+    call = '<TOOL_CALL name="run" params=\'{"a":1}\'>do it</TOOL_CALL>'
+    text = f"{call} then read d['a'] and {call}"
+    assert normalize_tool_call_brackets(text) == text
 
 
 def test_normalising_is_idempotent_on_angle_brackets() -> None:
@@ -124,3 +144,35 @@ def test_a_well_formed_square_call_is_left_for_the_parser_not_stripped() -> None
     the tool still never runs.
     """
     assert "TOOL_CALL" in strip_unparsed_tool_tags(SQUARE_WITH_JSON_LIST)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        """"{"text":"<TOOL_CALL params='x'"}\"""",
+        """'{"text":"<span data-json='{}'></span>"}'""",
+    ],
+)
+def test_marks_inside_a_json_string_do_not_end_the_tag(params: str) -> None:
+    raw = f'[TOOL_CALL name="respond" params={params}]explain[/TOOL_CALL]'
+
+    match = TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(raw))
+
+    assert match is not None
+    assert match.group(3) == params[1:-1]
+    assert match.group(4) == "explain"
+
+
+def test_many_unfinished_openings_are_left_as_written() -> None:
+    raw = '[TOOL_CALL name="run" params=\'{"a":"' * 2000
+
+    assert normalize_tool_call_brackets(raw) == raw.replace("[TOOL_CALL", "<TOOL_CALL")
+
+
+def test_a_number_too_long_to_read_is_params_that_do_not_parse() -> None:
+    params = '{"n":' + "9" * 5000 + "}"
+    raw = f"[TOOL_CALL name=\"run\" params='{params}']go[/TOOL_CALL]"
+
+    assert TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(raw)).group(3) == params
+    with pytest.raises(json.JSONDecodeError):
+        parse_tool_args(params)

@@ -29,6 +29,7 @@ import { useTlsSettings } from './security/useTlsSettings'
 import { useI18n } from 'vue-i18n'
 import { useCertificateRenewal } from '@/composables/useCertificateRenewal'
 import { securityEventText } from '@/utils/securityEventText'
+import { isKnownSeverity, severityDot } from '@/utils/securitySeverity'
 import type {
   SecurityEventResponse,
   SecurityOverviewResponse,
@@ -164,15 +165,8 @@ const {
   enableOnSelected: enableTlsOnSelectedServices,
 } = useTlsSettings()
 
-const severityColors: Record<string, string> = {
-  low: 'bg-autobot-primary',
-  medium: 'bg-autobot-dot-warn',
-  high: 'bg-autobot-primary',
-  critical: 'bg-autobot-dot-bad',
-}
-
 // A known severity reads in the UI language in labels; an unknown one shows as sent.
-const severityName = (severity: string) => (severity in severityColors ? t(`securityView.${severity}`) : severity)
+const severityName = (severity: string) => (isKnownSeverity(severity) ? t(`securityView.${severity}`) : severity)
 
 // API calls
 async function fetchOverview() {
@@ -528,7 +522,7 @@ const scoreColor = computed(() => {
             >
               <div class="flex items-center gap-3">
                 <div
-                  :class="['w-2 h-2 rounded-full', severityColors[event.severity] || 'bg-autobot-text-tertiary']"
+                  :class="['w-2 h-2 rounded-full', severityDot(event.severity)]"
                   role="img"
                   :aria-label="$t('securityView.severityLabel', { severity: severityName(event.severity) })"
                 ></div>
@@ -713,7 +707,7 @@ const scoreColor = computed(() => {
             <div class="flex items-start justify-between">
               <div class="flex items-start gap-3">
                 <div
-                  :class="['w-3 h-3 mt-1 rounded-full', severityColors[event.severity]]"
+                  :class="['w-3 h-3 mt-1 rounded-full', severityDot(event.severity)]"
                   role="img"
                   :aria-label="$t('securityView.severityLabel', { severity: severityName(event.severity) })"
                 ></div>
