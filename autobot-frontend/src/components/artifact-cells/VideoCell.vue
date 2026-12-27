@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseSpinner, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { computed, ref } from 'vue'
 
@@ -124,7 +124,7 @@ const isGenerating = computed<boolean>(
 
 const providerLabel = computed<string>(() => {
   const map: Record<string, string> = { runway: 'Runway ML', sora: 'Sora', kling: 'Kling AI' }
-  return map[provider.value] ?? provider.value
+  return ownValue(map, provider.value, provider.value)
 })
 
 const downloadName = computed<string>(() => `generated-video.${guessExt(videoUrl.value)}`)

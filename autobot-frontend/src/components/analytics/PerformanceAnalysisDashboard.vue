@@ -351,7 +351,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import apiClient from '@/utils/ApiClient'
@@ -487,7 +487,7 @@ function getImpactIcon(impact: string): string {
     medium: '🟡',
     low: '🟢'
   }
-  return icons[impact] || '⚪'
+  return ownValue(icons, impact, '⚪')
 }
 
 function getCategoryIcon(category: string): string {

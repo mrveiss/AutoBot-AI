@@ -49,7 +49,7 @@ describe("fe-table-lookup-fallback (#24005)", () => {
   });
 
   it("covers both apps and the kit, and leaves tests out", async () => {
-    for (const file of ["autobot-frontend/src/views/X.vue", "autobot-slm-frontend/src/X.vue", "libs/autobot-ui/src/x.ts"]) {
+    for (const file of ["autobot-frontend/src/components/X.vue", "autobot-slm-frontend/src/X.vue", "libs/autobot-ui/src/x.ts"]) {
       expect(ruleAppliesTo(rule, file)).toBe(true);
     }
     expect(await rule.check("autobot-frontend/src/utils/x.test.ts")).toEqual([]);
@@ -59,7 +59,7 @@ describe("fe-table-lookup-fallback (#24005)", () => {
 describe("the whole tree (#24005)", () => {
   it("is clean, with no list of exceptions", async () => {
     const files = await collectTargetFiles([rule]);
-    expect(files.length).toBeGreaterThan(500);
+    expect(files.length).toBeGreaterThan(1000);
     expect(await runRules([rule], files)).toEqual([]);
   });
 });

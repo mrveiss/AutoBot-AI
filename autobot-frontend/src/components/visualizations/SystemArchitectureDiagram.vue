@@ -509,7 +509,7 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 
-import { saveTextFile } from '@autobot/ui'
+import { saveTextFile, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
@@ -1031,7 +1031,7 @@ function getConnectionColor(type: string): string {
     data: getCssVar('--color-success', '#10b981'),
     event: getCssVar('--color-warning', '#f59e0b')
   }
-  return colors[type] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, type, getCssVar('--text-muted', '#475569'))
 }
 
 /**
@@ -1044,7 +1044,7 @@ function getStatusColor(status: string): string {
     error: getCssVar('--color-error', '#ef4444'),
     unknown: getCssVar('--text-muted', '#475569')
   }
-  return colors[status] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, status, getCssVar('--text-muted', '#475569'))
 }
 
 /**
@@ -1058,7 +1058,7 @@ function getComponentCategoryColor(category: string): string {
     ai: getCssVar('--chart-purple', '#8b5cf6'),
     infrastructure: getCssVar('--color-primary', '#6366f1')
   }
-  return colors[category] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, category, getCssVar('--text-muted', '#475569'))
 }
 
 function formatMetric(metric: string | undefined): string {

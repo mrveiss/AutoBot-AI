@@ -565,7 +565,7 @@ import {
   snapToGrid,
   nextGridline,
 } from './canvasNode';
-import { useFocusTrap, useFocusRestore, useInitialFocus } from '@autobot/ui';
+import { useFocusTrap, useFocusRestore, useInitialFocus, ownValue } from '@autobot/ui';
 import type { CanvasNode, CanvasNodeType, CanvasTab } from './canvasNode';
 import { safeAreaInsets } from '@/utils/safeAreaInsets';
 import {
@@ -735,7 +735,7 @@ function nodeKindLabel(node: CanvasNode): string {
     if (facts) return ruleLabel(matchRule(OWNER_RULES, facts));
   }
   if (node.type === 'org-group') return t('llc.orgChart.canvasGroupKind');
-  return (nodeLabels.value as Record<string, string | undefined>)[node.type] ?? '';
+  return ownValue(nodeLabels.value, node.type, '');
 }
 
 /** The "state" component of a node's accessible name — '' when the node carries none. */
@@ -1512,7 +1512,7 @@ function addVisionNode(type: WorkflowNode['type']) {
     id: genId(),
     type,
     position: { x: 100 + props.nodes.length * 40, y: 100 + props.nodes.length * 30 },
-    data: defaultData[type] || {},
+    data: ownValue(defaultData, type, {}),
     connections: [],
   };
   emit('node-added', node);

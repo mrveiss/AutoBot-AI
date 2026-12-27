@@ -129,6 +129,7 @@ import { computed } from 'vue';
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 import { useI18n } from 'vue-i18n';
 import type { OrchestrationStatus, StrategyInfo, ActiveWorkflow } from '@/composables/useWorkflowBuilder';
+import { ownValue } from '@autobot/ui';
 
 const { t } = useI18n();
 
@@ -169,7 +170,7 @@ function getStrategyIcon(strategy: string): IconName {
     collaborative: 'users',
     adaptive: 'random'
   };
-  return icons[strategy] || 'cog';
+  return ownValue(icons, strategy, 'cog');
 }
 </script>
 

@@ -93,6 +93,7 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
+import { ownValue } from '@autobot/ui'
 
 
 interface Category {
@@ -165,7 +166,7 @@ const showDocsSelected = computed(() => {
 })
 
 const getCategoryIcon = (categoryId: string): IconName => {
-  return categoryIcons[categoryId] || categoryIcons.general
+  return ownValue(categoryIcons, categoryId, categoryIcons.general)
 }
 
 const isSelected = (categoryId: string): boolean => {

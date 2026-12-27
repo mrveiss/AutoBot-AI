@@ -164,7 +164,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, ownValue } from '@autobot/ui'
 /**
  * WorkflowNotificationConfig -- the one per-workflow notification form (#3139).
  *
@@ -247,7 +247,7 @@ function channelLabel(ch: NotificationChannel): string {
     in_app: t('workflow.notifications.channelInApp'),
     telegram: t('workflow.notifications.channelTelegram'),
   };
-  return map[ch] ?? ch;
+  return ownValue(map, ch, ch);
 }
 
 function eventLabel(ev: NotificationEvent): string {
@@ -258,7 +258,7 @@ function eventLabel(ev: NotificationEvent): string {
     approval_needed: t('workflow.notifications.eventApprovalNeeded'),
     service_failed: t('workflow.notifications.eventServiceFailed'),
   };
-  return map[ev] ?? ev;
+  return ownValue(map, ev, ev);
 }
 
 async function handleWorkflowChange(workflowId: string): Promise<void> {

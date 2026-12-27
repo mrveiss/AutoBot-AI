@@ -191,7 +191,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, watch, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, formatRelativeTime } from '@autobot/ui'
+import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, formatRelativeTime, ownValue } from '@autobot/ui'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useAnalyticsSourceManagement } from '@/composables/analytics/useAnalyticsSourceManagement'
 import { createLogger } from '@/utils/debugUtils'
@@ -372,7 +372,7 @@ function getStatusIcon(status: string): IconName {
     ready: 'check-circle',
     error: 'exclamation-circle'
   }
-  return icons[status] ?? 'question-circle'
+  return ownValue(icons, status, 'question-circle')
 }
 
 function getAccessIcon(access: string): IconName {
@@ -381,7 +381,7 @@ function getAccessIcon(access: string): IconName {
     shared: 'users',
     public: 'globe'
   }
-  return icons[access] ?? 'lock'
+  return ownValue(icons, access, 'lock')
 }
 
 function formatSyncedAt(isoString: string): string {

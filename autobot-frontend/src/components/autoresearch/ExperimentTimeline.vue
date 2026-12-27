@@ -6,6 +6,7 @@ import { computed } from 'vue'
 import type { Experiment } from '@/composables/useAutoResearch'
 import ApprovalCard from './ApprovalCard.vue'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import { ownValue } from '@autobot/ui'
 
 const props = defineProps<{
   experiments: Experiment[]
@@ -55,7 +56,7 @@ function getApproval(experimentId: string) {
       <div class="mb-2 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <span
-            :class="stateColors[exp.state] ?? 'bg-neutral-400'"
+            :class="ownValue(stateColors, exp.state, 'bg-neutral-400')"
             class="inline-block h-2 w-2 rounded-full"
           ></span>
           <span class="text-sm font-medium capitalize">{{ exp.state }}</span>

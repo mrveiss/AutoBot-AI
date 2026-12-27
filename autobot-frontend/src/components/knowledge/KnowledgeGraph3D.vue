@@ -37,6 +37,7 @@ import SpriteText from 'three-spritetext'
 import * as THREE from 'three'
 import { getCssVar } from '@/composables/useCssVars'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('KnowledgeGraph3D')
 
@@ -134,7 +135,7 @@ function getNodeColor(type: string): string {
     implementation: getCssVar('--chart-cyan', '#06b6d4'),
     chat_session: getCssVar('--chart-blue', '#3b82f6')
   }
-  return colorMap[type] || getCssVar('--text-tertiary', '#6b7280')
+  return ownValue(colorMap, type, getCssVar('--text-tertiary', '#6b7280'))
 }
 
 // ============================================================================

@@ -10,17 +10,7 @@ export const ISSUE = "#24005";
 //: A text rule: it knows a table by its declaration in the same file, or by an UPPER_CASE name. Not covered: a
 //: table reached through a chain the file does not declare, and a lookup whose fallback stands in another statement.
 export const SEVERITY = "block";
-//: The components of the main app follow in the second part of #24005.
-export const TARGETS = [
-  "autobot-frontend/src/composables",
-  "autobot-frontend/src/config",
-  "autobot-frontend/src/constants",
-  "autobot-frontend/src/models",
-  "autobot-frontend/src/utils",
-  "autobot-frontend/src/views",
-  "autobot-slm-frontend/src",
-  "libs/autobot-ui/src",
-];
+export const TARGETS = ["autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src"];
 export const EXTENSIONS = [".vue", ".ts", ".js"];
 export const DESCRIPTION =
   "`table[key] ?? fallback` on a plain table -- for a key such as \"constructor\" it finds what every object inherits and skips the fallback";

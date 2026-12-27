@@ -346,7 +346,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { BaseModal, createRecencyFormatter } from '@autobot/ui'
+import { BaseModal, createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useNotificationBus } from '@/composables/useNotificationBus'
@@ -490,7 +490,7 @@ const chartSegments = useGroupingMemo(
 
     const counts: Record<string, number> = {}
     issues.value.forEach(issue => {
-      counts[issue.category] = (counts[issue.category] || 0) + 1
+      counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
 
     const total = issues.value.length || 1
@@ -502,7 +502,7 @@ const chartSegments = useGroupingMemo(
       const dashLength = circumference * percentage
       const segment = {
         category,
-        color: categoryColors[category] || '#6b7280',
+        color: ownValue(categoryColors, category, '#6b7280'),
         dashArray: `${dashLength} ${circumference - dashLength}`,
         offset: currentOffset
       }
@@ -527,13 +527,13 @@ const legendItems = useGroupingMemo(
 
     const counts: Record<string, number> = {}
     issues.value.forEach(issue => {
-      counts[issue.category] = (counts[issue.category] || 0) + 1
+      counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
 
     return Object.entries(counts).map(([category, count]) => ({
       category,
       label: getCategoryName(category),
-      color: categoryColors[category] || '#6b7280',
+      color: ownValue(categoryColors, category, '#6b7280'),
       count
     }))
   },
@@ -584,7 +584,7 @@ function getSeverityIcon(severity: string): string {
     medium: '🟡',
     low: '🟢'
   }
-  return icons[severity] || '⚪'
+  return ownValue(icons, severity, '⚪')
 }
 
 function selectIssue(issue: ReviewIssue) {
