@@ -10,7 +10,7 @@ import cardSource from '../BaseCard.vue?raw'
 import tableSource from '../BaseTable.vue?raw'
 import BaseCard from '../BaseCard.vue'
 import BaseTable from '../BaseTable.vue'
-import { resolveToken, type Density } from './densityResolve'
+import { px, resolveToken, type Density } from './densityResolve'
 
 const SCOPES: Density[] = ['compact', 'comfortable', 'spacious']
 
@@ -23,7 +23,6 @@ function ruleValue(source: string, slot: string, prop: string): string {
   return decl[1].trim()
 }
 
-const px = (v: string): number => (v.endsWith('rem') ? parseFloat(v) * 16 : parseFloat(v))
 const tokenOf = (value: string): string => value.match(/var\((--[\w-]+)\)/)![1]
 const sizes = (token: string) => SCOPES.map((s) => px(resolveToken(token, s)))
 

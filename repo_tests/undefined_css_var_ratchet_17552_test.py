@@ -48,9 +48,12 @@ from repo_tests._undefined_css_var_baseline import TOTAL_SITES, UNDEFINED_CSS_VA
 _SCANNED_SUFFIXES = {".css", ".scss", ".vue", ".ts", ".js"}
 _FRONTEND = Path("autobot-frontend/src")
 #: The shared kit's token sheets. `autobot-frontend/src/assets/global-styles.ts`
-#: imports both, so what they declare renders in the app even though the files
-#: sit outside the scanned tree (train-85f: `--aui-space-4` read as undefined).
-_IMPORTED_TOKENS = (Path("libs/autobot-ui/src/tokens/contract.css"), Path("libs/autobot-ui/src/tokens/adapter.css"))
+#: imports the contract and the adapter, and the adapter imports the density file, so
+#: what they declare renders in the app even though the files sit outside the scanned
+#: tree (train-85f: `--aui-space-4` read as undefined).
+_IMPORTED_TOKENS = tuple(
+    Path("libs/autobot-ui/src/tokens") / name for name in ("contract.css", "density.css", "adapter.css")
+)
 
 _DECLARATION = re.compile(r"(--[A-Za-z0-9_-]+)\s*:")
 #: The capture group after the name is the comma that introduces a fallback.

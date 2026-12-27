@@ -312,13 +312,8 @@
   --spacing-neg-40px: -40px;
   --spacing-neg-0-5: -0.5rem;
 
-  /* Semantic spacing aliases */
-  --spacing-xs: var(--spacing-1);
-  --spacing-sm: var(--spacing-2);
-  --spacing-md: var(--spacing-4);
-  --spacing-lg: var(--spacing-6);
-  --spacing-xl: var(--spacing-8);
-  --spacing-2xl: var(--spacing-12);
+  /* --spacing-xs to --spacing-2xl follow the layout density:
+     libs/autobot-ui/src/tokens/density.css (#22007). */
 
   /* ============================================
    * TYPOGRAPHY
@@ -504,7 +499,7 @@
   --card-border: rgba(71, 85, 105, 0.5);
   --card-shadow: var(--shadow-md);
   --card-radius: var(--radius-lg);
-  --card-padding: var(--spacing-4);
+  --card-padding-steps: 4; /* spacing units; the kit's density.css derives --card-padding */
   /* Palette primitives (formerly vue-notus.css, #14785). --red-500 and
      --orange-500 are the default palette; the ember variant restates them
      behind [data-theme-variant="ember"] (themes/ember.css, #18161). */
@@ -538,12 +533,6 @@
   --orange-500: #ff7849;
   --yellow-500: #eab308;
   --yellow-50: #fefce8;
-
-  /* Density tokens (#17564). Comfortable values; themes/preferences.css
-     redefines them per density scope ([data-layout-density]). */
-  --spacing-unit: 0.25rem;
-  --table-row-height: var(--tbl-row-h);
-  --table-cell-py: var(--tbl-cell-py);
 
   /* Buttons */
   --btn-height-sm: 32px;
@@ -1297,8 +1286,9 @@
   --opdetail-success-soft: #bbf7d0;        /* resume-button border and hover fill */
 
   /* Base values moved here from styles/theme.css, themes/dark.css and themes/accents.css (#14785): one base declaration site per token name. */
-  --content-padding-x: 1rem;
-  --content-padding-y: 1.5rem;
+  /* Page edges in spacing units; the kit's density.css derives --content-padding-x/y (#22007). */
+  --content-padding-x-steps: 4;
+  --content-padding-y-steps: 6;
   --scrollbar-thumb-radius: 4px;
   --transition-fast: 0.15s ease;
   --transition-normal: 0.2s ease;
@@ -1480,10 +1470,7 @@
 
   /* Table */
   --tbl-font-size: 13px;
-  --tbl-row-h: 44px;
-  --tbl-cell-px: 16px;
-  --tbl-cell-py: 10px;
-  --tbl-head-h: 36px;
+  /* Row, cell and head sizes follow the layout density: the kit's density.css (#22007). */
   --tbl-head-bg: var(--surface2);
   --tbl-head-fg: var(--muted);
   --tbl-head-font: 600 11.5px/1.2 'IBM Plex Sans',system-ui,sans-serif;
