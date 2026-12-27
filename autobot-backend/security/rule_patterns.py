@@ -128,8 +128,9 @@ def _within(path: str, folder: str) -> bool:
 def _installation() -> str:
     """The folder that holds the components, "" when it is not configured as a real folder."""
     base = _absolute(str(config.path.base_dir))
-    if posixpath.basename(base) == _BACKEND_COMPONENT:
-        base = posixpath.dirname(base)
+    parent = posixpath.dirname(base)
+    if posixpath.basename(base) == _BACKEND_COMPONENT and posixpath.dirname(parent) != "/home":
+        base = parent
     return "" if base == "/" else base
 
 
@@ -151,9 +152,19 @@ def _may_be_kept_entry(part: str) -> bool:
     return _may_be_a_dot_entry(part) and any(c in part for c in _GLOB_CHARS + "{")
 
 
+def _in_a_workspace(path: str) -> bool:
+    """Strictly inside a scratch root that is spelled out, with nothing after it that may lead back out."""
+    for root in scratch_roots():
+        if path.startswith(root + "/"):
+            below = path[len(root) + 1 :]
+            hidden = any(part.startswith(".") and any(c in part for c in _GLOB_CHARS) for part in below.split("/"))
+            return not hidden and not any(c in below for c in "{$`")
+    return False
+
+
 def _in_the_installation(path: str) -> bool:
     """An ``.env*`` or ``.git`` of the installation, its data directory or a component's, or anything under them."""
-    if any(_within(path, root) and path != root for root in scratch_roots()):
+    if _in_a_workspace(path):
         return False
     base, data = _installation(), _data_folder()
     if data and _within(path, data):

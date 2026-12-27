@@ -103,6 +103,11 @@ def test_ordinary_files_of_the_installation_move(monkeypatch, command: str) -> N
         ("mv /apps/inst/docs/data/a /tmp/a", False),
         ("mv /state/app/workspaces /tmp/w", True),  # all the workspaces
         ("mv /state/app/workspaces/* /tmp/w", True),
+        ("mv /state/app/work* /tmp/w", True),
+        ("mv /state/app/*/x /tmp/x", True),  # a glob is not a workspace spelled out
+        ("mv /tmp/x /state/app/*/x", True),
+        ("mv /state/app/workspaces/{..,}/keys /tmp/k", True),  # may lead back out
+        ("mv /state/app/workspaces/co/s1/*.csv /tmp/", False),
         ("mv /state/app/keys /tmp/k", True),  # the data directory outside the installation
         ("mv /apps/inst/autobot-backend/data/x /tmp/x", True),  # a component's own data
         ("mv /apps/inst/autobot-backend/da* /tmp", True),
