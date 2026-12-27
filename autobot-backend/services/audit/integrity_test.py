@@ -286,13 +286,19 @@ def test_the_cli_exits_zero_and_prints_the_report_for_a_clean_chain(tmp_path, mo
     assert report["ok"] is True and report["rows_checked"] == 5 and report["findings"] == []
 
 
-def test_the_documented_module_still_runs_the_command(monkeypatch) -> None:
+def test_the_documented_command_exits_with_the_result(tmp_path, monkeypatch, capsys) -> None:
+    _file_db(tmp_path, monkeypatch)
+    monkeypatch.setattr("sys.argv", ["integrity_command", "--from-seq", "2"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(integrity_command.__file__, run_name="__main__")
+    assert stopped.value.code == 0 and json.loads(capsys.readouterr().out)["from_seq"] == 2
+
+
+def test_the_command_of_before_names_the_new_one_and_fails() -> None:
     """``python -m services.audit.integrity`` may not turn into a silent exit 0: that means "the chain verifies"."""
-    calls = []
-    monkeypatch.setattr(integrity_command, "main", lambda: calls.append(1) or 1)
     with pytest.raises(SystemExit) as stopped:
         runpy.run_path(integrity.__file__, run_name="__main__")
-    assert calls == [1] and stopped.value.code == 1
+    assert "services.audit.integrity_command" in stopped.value.code
 
 
 def test_the_cli_exits_non_zero_and_names_the_tampered_row(tmp_path, monkeypatch, capsys) -> None:

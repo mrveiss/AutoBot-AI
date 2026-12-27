@@ -398,7 +398,5 @@ def report_summary(report: IntegrityReport) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    # The documented command. The argument parsing and the event loop live in a module that no Celery task imports.
-    from services.audit.integrity_command import main
-
-    raise SystemExit(main())
+    # The command until #22005. An exit 0 would read as "the chain verifies", so it names the new one and exits 1.
+    raise SystemExit("moved: run python -m services.audit.integrity_command")

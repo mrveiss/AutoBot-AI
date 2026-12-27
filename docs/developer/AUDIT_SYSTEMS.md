@@ -51,7 +51,7 @@ listener on `AuditLog`) and the verifier (`services/audit/integrity.py`) both us
 | Covered columns | `id`, `chain_seq`, `created_at`, `category`, `actor`, `action`, `resource_type`, `resource_ref`, `resource_id`, `outcome`, `details`, `ip_address`, `user_agent`, `session_id`, `org_ref`. Not `user_id`/`org_id`: deleting a user or organisation sets them to NULL and must not fail verification |
 | Start | the genesis anchor (`audit_chain_anchors`) is written by the first chained insert and records how many rows predate the chain; those rows are pre-chain (`chain_seq IS NULL`), never rewritten and never reported as faults |
 
-Verification: `POST /api/audit/integrity/verify` (admin, human only) and `python -m services.audit.integrity`
+Verification: `POST /api/audit/integrity/verify` (admin, human only) and `python -m services.audit.integrity_command`
 (exit 1 on a finding) run `integrity.verify_chain`, in one REPEATABLE READ snapshot. `GET /api/audit/integrity`
 (admin) is a **status read, not a check**: it returns the current head and the last recorded result of any
 process, which can be older than the table, so it never replaces a run. A run reports, with the sequence where found: a
