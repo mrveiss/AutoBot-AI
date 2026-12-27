@@ -40,8 +40,9 @@ async def test_a_long_text_goes_on_until_all_of_it_is_stored() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_text_that_stops_advancing_is_refused_with_its_count() -> None:
-    kb = MagicMock(add_document=AsyncMock(side_effect=[_part(3), _part(5), _part(5)]))
+@pytest.mark.parametrize("last", [_part(5), {"status": "error", "message": "store down"}])
+async def test_a_text_that_stops_advancing_is_refused_with_its_count(last) -> None:
+    kb = MagicMock(add_document=AsyncMock(side_effect=[_part(3), _part(5), last]))
     with pytest.raises(UploadRejection) as exc:
         await mod._store_fact_in_kb(kb, "t", {})
     assert exc.value.detail_code == UploadRejectionCode.INGEST_INCOMPLETE.value

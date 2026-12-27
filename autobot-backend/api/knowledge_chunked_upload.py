@@ -191,7 +191,7 @@ async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSessi
 
 def _failure_code(exc: Exception) -> str:
     """Stored and shown to the person, so it's a code, never an exception's text."""
-    code = getattr(exc, "code", None)
+    code = getattr(exc, "code", None) or getattr(exc, "detail_code", None)  # the latter: an UploadRejection
     if code is not None:
         return str(getattr(code, "value", code))
     if isinstance(exc, uploads.UploadRejected):

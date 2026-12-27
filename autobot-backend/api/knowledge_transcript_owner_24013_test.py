@@ -133,4 +133,4 @@ async def test_a_transcript_stored_in_part_is_not_reported_as_stored() -> None:
     ):
         await chunked._hand_over(kb, _request(), session, ALICE)
     done.assert_not_called()
-    failed.assert_called_once_with(session, "upload.handoff_failed")
+    failed.assert_called_once_with(session, "upload.ingest_incomplete")

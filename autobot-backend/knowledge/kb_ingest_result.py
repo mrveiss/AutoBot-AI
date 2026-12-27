@@ -47,16 +47,24 @@ async def ingest_whole_in_kb(kb, content: str, metadata: dict) -> dict:
     result = await ingest_in_kb(kb, content, metadata)
     while result.get("status") == "partial":
         stored, total = result.get("chunks_stored") or 0, result.get("chunks_total")
-        result = await ingest_in_kb(kb, content, metadata, doc_id=result.get("document_id") or result["fact_id"])
+        doc_id = result.get("document_id") or result["fact_id"]
+        try:
+            result = await ingest_in_kb(kb, content, metadata, doc_id=doc_id)
+        except UploadRejection as exc:  # its "nothing was saved" is not true here: the earlier parts are
+            raise _incomplete(stored, total) from exc
         if result.get("status") == "partial" and (result.get("chunks_stored") or 0) <= stored:
-            raise UploadRejection(
-                UploadRejectionCode.INGEST_INCOMPLETE,
-                f"Only {stored} of {total} parts could be stored.",
-                status_code=500,
-                stored=stored,
-                total=total,
-            )
+            raise _incomplete(stored, total)
     return result
+
+
+def _incomplete(stored: int, total: int | None) -> UploadRejection:
+    return UploadRejection(
+        UploadRejectionCode.INGEST_INCOMPLETE,
+        f"Only {stored} of {total} parts could be stored.",
+        status_code=500,
+        stored=stored,
+        total=total,
+    )
 
 
 def stored_fact_ids(result: dict) -> list[str]:
