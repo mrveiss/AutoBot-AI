@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 from api.audit import check_admin_permission, refuse_service_principal, router
 from autobot_shared.audit_chain import Finding
 from autobot_shared.audit_chain_writer import ChainKeyUnavailable
-from services.audit.integrity import IntegrityReport
+from services.audit.chain_watch import StartBeyondHead
+from services.audit.integrity import IntegrityReport, report_summary
 
 
 def _routes() -> dict[str, APIRoute]:
@@ -61,7 +62,7 @@ def _head(seq: int = 3, last=None):
     with (
         patch("api.audit.db_session_context", return_value=session_cm),
         patch("api.audit.current_head", AsyncMock(return_value=(seq, "h" * 64))),
-        patch("api.audit.last_report", return_value=last),
+        patch("api.audit.last_result", AsyncMock(return_value=report_summary(last) if last else None)),
     ):
         yield
 
@@ -77,13 +78,13 @@ def test_the_run_route_is_admin_gated_and_refuses_the_service_principal() -> Non
 
 @pytest.mark.parametrize(("method", "path"), [("get", "/api/audit/integrity"), ("post", "/api/audit/integrity/verify")])
 def test_a_non_admin_is_refused_on_both_routes(method: str, path: str) -> None:
-    with patch("api.audit.verify_chain", AsyncMock()) as verify:
+    with patch("api.audit.verify_now", AsyncMock()) as verify:
         assert getattr(_client(admin=False), method)(path).status_code == 403
     verify.assert_not_awaited()
 
 
 def test_the_service_key_cannot_run_a_verification() -> None:
-    with patch("api.audit.verify_chain", AsyncMock()) as verify:
+    with patch("api.audit.verify_now", AsyncMock()) as verify:
         assert _client(service=True).post("/api/audit/integrity/verify").status_code == 403
     verify.assert_not_awaited()
 
@@ -102,7 +103,7 @@ def test_the_read_route_returns_the_last_result() -> None:
 
 def test_the_run_route_reports_findings_and_never_locks_anything_out() -> None:
     failed = _report([Finding("removed_row", 3, "gap")])
-    with patch("api.audit.verify_chain", AsyncMock(return_value=failed)) as verify:
+    with patch("api.audit.verify_now", AsyncMock(return_value=failed)) as verify:
         response = _client().post("/api/audit/integrity/verify", json={"from_seq": 2})
     verify.assert_awaited_once_with(2)
     assert response.status_code == 200 and response.json()["findings"] == [
@@ -111,27 +112,33 @@ def test_the_run_route_reports_findings_and_never_locks_anything_out() -> None:
 
 
 def test_the_run_route_answers_503_when_the_chain_key_is_unavailable() -> None:
-    with patch("api.audit.verify_chain", AsyncMock(side_effect=ChainKeyUnavailable("secret detail"))):
+    with patch("api.audit.verify_now", AsyncMock(side_effect=ChainKeyUnavailable("secret detail"))):
         response = _client().post("/api/audit/integrity/verify")
     assert response.status_code == 503
     assert response.json()["detail"] == "The audit chain key is unavailable"
 
 
+def test_a_start_past_the_end_of_the_chain_is_the_callers_mistake() -> None:
+    with patch("api.audit.verify_now", AsyncMock(side_effect=StartBeyondHead("ends at 3"))):
+        response = _client().post("/api/audit/integrity/verify", json={"from_seq": 99})
+    assert response.status_code == 422 and response.json()["detail"] == "from_seq is past the end of the audit chain"
+
+
 def test_the_run_route_defaults_to_the_genesis() -> None:
-    with patch("api.audit.verify_chain", AsyncMock(return_value=_report())) as verify:
+    with patch("api.audit.verify_now", AsyncMock(return_value=_report())) as verify:
         assert _client().post("/api/audit/integrity/verify").status_code == 200
     verify.assert_awaited_once_with(None)
 
 
 @pytest.mark.parametrize("bad", [0, -1, 2**62 + 1])
 def test_from_seq_outside_its_bounds_is_refused_before_any_work(bad: int) -> None:
-    with patch("api.audit.verify_chain", AsyncMock()) as verify:
+    with patch("api.audit.verify_now", AsyncMock()) as verify:
         assert _client().post("/api/audit/integrity/verify", json={"from_seq": bad}).status_code == 422
     verify.assert_not_awaited()
 
 
 def test_from_seq_at_its_bounds_is_accepted() -> None:
-    with patch("api.audit.verify_chain", AsyncMock(return_value=_report())):
+    with patch("api.audit.verify_now", AsyncMock(return_value=_report())):
         for ok in (1, 2**62):
             assert _client().post("/api/audit/integrity/verify", json={"from_seq": ok}).status_code == 200
 
@@ -141,10 +148,10 @@ async def test_a_second_verification_while_one_runs_is_refused_and_the_lock_is_r
     import api.audit as audit_api
 
     async with audit_api._verify_in_flight:
-        with patch("api.audit.verify_chain", AsyncMock()) as verify:
+        with patch("api.audit.verify_now", AsyncMock()) as verify:
             response = _client().post("/api/audit/integrity/verify")
         verify.assert_not_awaited()
     assert response.status_code == 409
-    with patch("api.audit.verify_chain", AsyncMock(return_value=_report())):
+    with patch("api.audit.verify_now", AsyncMock(return_value=_report())):
         assert _client().post("/api/audit/integrity/verify").status_code == 200
     assert not audit_api._verify_in_flight.locked()

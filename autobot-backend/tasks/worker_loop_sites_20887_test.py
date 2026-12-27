@@ -29,6 +29,8 @@ SITES: list[tuple[str, str, str, dict[str, Any]]] = [
     ("tasks.credential_reconcile", "reconcile_credentials", "_run", {}),
     ("tasks.mobile_device_tasks", "cleanup_stale_mobile_devices", "_cleanup_stale_devices_async", {}),
     ("tasks.transcriber_tasks", "transcribe_recording", "_run_pipeline", {"recording_id": 1}),
+    ("tasks.audit_chain", "verify_audit_chain", "_async_verify", {}),
+    ("tasks.audit_chain", "publish_audit_chain_head", "_async_publish", {}),
     ("tasks.audit_log_retention", "cleanup_expired_audit_logs", "_async_cleanup_expired_audit_logs", {}),
     ("tasks.chat_retention", "cleanup_expired_chats", "_async_cleanup_expired_chats", {}),
     ("tasks.knowledge_retention", "cleanup_expired_kb_entries", "_async_cleanup_expired_kb_entries", {}),
