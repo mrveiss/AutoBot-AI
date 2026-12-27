@@ -30,6 +30,7 @@ from intent_classifier import apply_topic_guidance
 from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
+from module_connections import CHAT_TOOL_PROMPT, connections
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
 
 from .interpretation_empty import log_interpretation_length, response_text, warn_if_empty
@@ -486,12 +487,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     @staticmethod
     def _get_llc_tool_prompt() -> str:
         """Board/company tool teaching for the CEO-chat path (#11501 T2)."""
-        try:
-            from llc.agent_tools import LLC_TOOL_PROMPT
-
-            return LLC_TOOL_PROMPT
-        except Exception:  # noqa: BLE001 — LLC optional; never break general chat
-            return ""
+        return connections.provider(CHAT_TOOL_PROMPT) or ""
 
     @staticmethod
     def _get_compose_tool_prompt() -> str:

@@ -84,6 +84,7 @@ from chat_workflow.tool_dispatch_guards import (
     is_held_message,
     is_registered_tool,
     llc_scope_error,
+    module_tool_schemas,
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
@@ -94,7 +95,7 @@ from chat_workflow.web_search_results import (
     page_text_fallback,
     parse_search_entries,
 )
-from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
+from module_connections import CHAT_TOOL_DISPATCH, CHAT_TOOL_ERROR, connections
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
@@ -530,7 +531,7 @@ _BUILTIN_TOOL_SCHEMAS: dict[str, dict] = {
     # #11501: LLC board/CEO-chat work-object tools (create_task, update_goal,
     # request_approval, record_decision). Company-scoped; dispatched to the
     # existing llc/services. Merged below so they validate like any built-in.
-    **LLC_TOOL_SCHEMAS,
+    **module_tool_schemas(),
 }
 
 # GH#11568: compose tool — sandboxed Python script with injectable RPC shims.
@@ -2493,7 +2494,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         #14491: every LLC tool mutates company-scoped work objects (``dispatch_llc_tool`` has no RBAC check of
         its own), so ``Permission.WORKFLOW_CREATE`` -- the permission this system already uses for "create/mutate
         a unit of work", held by admin/operator/editor, withheld from analyst/user/readonly -- is declared at
-        BEFORE_TOOL_EXECUTE. Denial returns before ``dispatch_llc_tool`` is ever awaited.
+        BEFORE_TOOL_EXECUTE. Denial returns before the dispatch is ever awaited.
         """
         params = tool_call.get("params", {}) or {}
         _cctx = ctx.context if ctx is not None and ctx.context else {}
@@ -2514,7 +2515,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return
 
         try:
-            result = await dispatch_llc_tool(tool_name, params, company_id, user_id)
+            result = await connections.require(CHAT_TOOL_DISPATCH)(tool_name, params, company_id, user_id)
             # #14284: `output` must stay a str — the offload adapter
             # (spill_execution_results) type-guards on str before it looks at a
             # key, so a raw dict here silently defeated it. Serialise at the
@@ -2529,7 +2530,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
                 content=summary,
                 metadata={"tool": tool_name, "status": "success", "result": result},
             )
-        except LLCToolError as exc:
+        except connections.provider(CHAT_TOOL_ERROR) or () as exc:
             execution_results.append({"tool": tool_name, "status": "error", "error": str(exc)})
             yield WorkflowMessage(
                 type="error",
@@ -3086,7 +3087,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         # to the existing llc/services. Handled here (not via _builtin_route)
         # because the handler needs ctx.context["company_id"], which the uniform
         # route does not receive.
-        if tool_name in LLC_TOOL_NAMES:
+        if tool_name in module_tool_schemas():
             if ctx is not None:
                 ctx.consecutive_invalid_tool_calls = 0
             validation_msg = _schema_error_message(tool_name, tool_call, execution_results)

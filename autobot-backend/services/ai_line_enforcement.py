@@ -61,7 +61,7 @@ from autobot_shared.tool_catalogue import (
     canonical_tool_name,
     valid_approval_categories,
 )
-from llc.services.ai_lines import stored_line
+from module_connections import COMPANY_AI_LINE, connections
 from services.audit_logger import audit_log
 from services.command_line_risk import is_read_only_call as _is_read_only_command
 from services.command_line_risk import lift_by_learned_rule
@@ -117,6 +117,7 @@ async def _stored(scope: Optional[LineScope], key: str) -> tuple[Optional[AiLine
     if scope is None:
         return None, False
     try:
+        stored_line = connections.require(COMPANY_AI_LINE)  # none: the store is unavailable (#23842)
         async with get_async_session_factory()() as session:
             return await stored_line(session, scope.id, key, scope.kind), False
     except Exception as exc:  # noqa: BLE001 - fail closed

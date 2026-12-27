@@ -19,6 +19,10 @@ class ManifestContract(Protocol):
     Plugins (PluginManifest), skills (manifest dict wrapper), and extensions
     (ExtensionManifest) all satisfy this protocol structurally — no changes to
     their inheritance chains are required.
+
+    ``kind="extension"`` is the stored value of a *hook middleware* (an in-process ``Extension`` hook
+    class), kept for existing manifests. It is not the "extension" package level of
+    ``docs/architecture/PLATFORM_MODEL.md`` (#23840).
     """
 
     name: str

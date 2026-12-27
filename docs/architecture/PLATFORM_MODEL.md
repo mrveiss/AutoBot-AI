@@ -30,9 +30,67 @@ mental picture every other doc builds on.
 
 ---
 
+## Four levels: base, module, extension, plugin
+
+AutoBot is a small, reusable **base**, and everything else is an installable package on top of it.
+
+| Level | Meaning | Example |
+|-------|---------|---------|
+| **Base** | Always present, reusable, knows nothing about what sits on top | Chat |
+| **Module** | A large capability that extends the base | Company OS |
+| **Extension** | A smaller module that belongs to exactly one parent package | Transcriber, under Knowledge |
+| **Plugin** | Adds one function at a defined connection point | An image generation provider |
+
+"Extension" means only this level. The in-process classes that hook into the request lifecycle
+(subclasses of `Extension` in `autobot-backend/middleware/`, built-ins in `middleware/builtin/`) are
+called **hook middleware**. Their manifests still carry the older stored value `"kind": "extension"`, and
+the class is still named `Extension`; neither name says which level a package is.
+
+### The dependency rule
+
+**Dependencies point only towards the base. The base never imports a module**, extension or plugin. A
+package may import the base. The base reaches a package only through a named **connection point** that the
+package fills: it declares what it provides in its own directory (`connection_points.json`), and the base
+asks for the point by name (`autobot-backend/module_connections.py`). With nothing filling a point the
+base does without the feature, and a guard refuses: a missing package never means "allowed".
+`tools/lint/check_layer_boundaries.py` enforces the rule.
+
+### What belongs to the base
+
+- **SLM** (Service Lifecycle Manager). It is installed first and works without Chat or Knowledge.
+- **Chat**, including streaming, tool calling and the small agent runner with the agent registry and its
+  tool limits.
+- **Knowledge base**: retrieval, documents and the knowledge graph.
+- **The shared foundation**: login and access control, settings, secrets, storage, events, model access
+  (the LLM gateway and provider routing) and the package loader (`autobot_shared/plugin_sdk/`).
+
+### Local inference is optional
+
+Running models on your own hardware is **not** part of the base. An install may use only cloud providers
+and carry no local models; no base feature may require one. Splitting local inference into its own
+package is tracked in [#23846](https://github.com/mrveiss/AutoBot-AI/issues/23846).
+
+### Where today's packages sit
+
+This is the level each one belongs to. Where the code does not yet have the boundary, the last column says so.
+
+| Package | Level | Today |
+|---------|-------|-------|
+| SLM (`autobot-slm-backend/`, `autobot-slm-frontend/`) | Base | Separate service |
+| Chat (`autobot-backend/chat_workflow/`, `chat_history/`) | Base | Loads without any module |
+| Knowledge (`autobot-backend/knowledge/`) | Base | Loads without any module |
+| Foundation (`autobot_shared/`, `user_management/`, `security/`, `llm_shared/`, `events/`) | Base | |
+| Company OS (`autobot-backend/llc/`) | Module | Parts of `api/` and `services/` still import it ([#23849](https://github.com/mrveiss/AutoBot-AI/issues/23849)) |
+| Codebase Analytics (`autobot-backend/api/codebase_analytics/`) | Module | Parts of `api/` and `services/` still import it ([#23860](https://github.com/mrveiss/AutoBot-AI/issues/23860)) |
+| Larger workflow features (planners, graph and workflow executors in `orchestration/`) | Module | Not yet split out; the agent registry stays in the base ([#23841](https://github.com/mrveiss/AutoBot-AI/issues/23841)) |
+| Transcriber (`autobot-backend/transcriber/`) | Extension of Knowledge | Not yet packaged as one ([#23848](https://github.com/mrveiss/AutoBot-AI/issues/23848)) |
+| Packages in `plugins/core-plugins/` | Plugin | `telemetry-prompt-middleware` there describes a hook middleware |
+
+---
+
 ## Three Layers
 
-AutoBot is best understood as three layers, bottom to top:
+The same platform seen from the operator's side. The bottom two layers together are the base:
 
 ```mermaid
 graph TB
@@ -55,8 +113,8 @@ graph TB
         Gov["Auth, RBAC, governance"]
     end
 
-    Modules --> SLM
-    SLM --> Core
+    Modules --> Core
+    SLM -->|deploys and runs| Core
 ```
 
 ### 1. Platform Core — small, solid, yours
@@ -71,8 +129,8 @@ so everything built on top can rely on it:
   that runs on the core.
 - **LLM gateway** — one place to plug in whichever model you trust, with provider
   routing and automatic fallback when a model hits a rate limit or quota.
-- **Local inference** — run models on your own hardware (CPU, GPU, or NPU) at zero
-  marginal cost per request.
+- **Local inference (optional)** — where installed, run models on your own hardware (CPU, GPU, or
+  NPU) at zero marginal cost per request. A cloud-only install carries none.
 - **Hooks and plugins** — the extension points modules attach to.
 - **Auth, RBAC, and governance** — review gates, budgets, and access control that
   every layer above inherits.
@@ -109,12 +167,13 @@ it is built on the platform's bones and **inherits** what the core already provi
 
 - **Institutional memory** — the RAG knowledge base and knowledge graph, so a module's
   agents start with organizational context instead of a blank slate.
-- **Local inference at zero marginal cost** — every model call runs on hardware you own.
+- **Model access** — the same LLM gateway: cloud providers, or models on your own hardware where local
+  inference is installed.
 - **Hooks** — the same extension points the core exposes.
 - **Governance** — review gates, budgets, and RBAC enforced by the core.
 
 Because modules inherit these primitives, they are small relative to what they deliver:
-the hard parts (memory, inference, governance, lifecycle) already live in the platform.
+the hard parts (memory, model access, governance, lifecycle) already live in the platform.
 
 Modules that ship with or for AutoBot include:
 
@@ -141,7 +200,7 @@ of inherited platform primitives:
 | Company OS needs… | …inherited from the platform core |
 |------------|-----------------------------------|
 | Agents that remember across runs | Knowledge base + knowledge graph (institutional memory) |
-| Affordable 24/7 autonomous execution | Local inference at zero marginal cost |
+| Affordable 24/7 autonomous execution | The LLM gateway, with local inference where installed |
 | Wiring agents into scheduled work | Hooks |
 | Budget caps and approval gates | Governance (RBAC, review gates, budgets) |
 
@@ -157,7 +216,7 @@ See **[Company OS](../llc/_index.md)** for the module overview and the
 - **Operability.** The SLM means private AI is something you can deploy and *keep
   running*, not just stand up once.
 - **Leverage.** Modules deliver large outcomes with little code because the platform
-  already carries memory, inference, and governance.
+  already carries memory, model access, and governance.
 - **Ownership, end to end.** Core, management layer, and modules all run on
   infrastructure you control. Your data. Your AI.
 
@@ -205,5 +264,6 @@ what's still a gap.
 - [Distributed Architecture](DISTRIBUTED_ARCHITECTURE.md) — multi-node deployment
 - [SSOT Configuration](SSOT_CONFIGURATION_ARCHITECTURE.md) — single source of truth
 - [Company OS](../llc/_index.md) — the flagship module
+- [Umbrella: modular framework](https://github.com/mrveiss/AutoBot-AI/issues/23839) — the work towards these boundaries
 - [EU AI Act, NIS2 & Governance Fit](EU_AI_GOVERNANCE.md) — governance architecture vs. EU AI Act, NIS2 and ISO obligations
 - [Glossary](../GLOSSARY.md) — terminology, including SLM and Company OS

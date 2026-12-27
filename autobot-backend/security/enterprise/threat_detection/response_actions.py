@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from module_connections import SECURITY_AGENT_CONTROLS, SECURITY_AGENT_NOT_FOUND, connections
 
 logger = get_logger(__name__)
 
@@ -75,7 +76,8 @@ async def pause_flooding_agent(threat: Any) -> None:
         _log_unattributed_pause(threat.event_id, company_id)
         return
     # Imported here: the engine is built inside the audit write path; the company-controls graph is heavy.
-    from llc.services.controls_service import AgentNotFoundError, ControlsService
+    controls = connections.require(SECURITY_AGENT_CONTROLS)  # none: the action reports failed (#23842)
+    agent_not_found = connections.require(SECURITY_AGENT_NOT_FOUND)
     from user_management.database import get_async_session_factory
 
     reason = _PAUSE_REASON.format(
@@ -83,8 +85,8 @@ async def pause_flooding_agent(threat: Any) -> None:
     )
     async with get_async_session_factory()() as session:
         try:
-            paused = await ControlsService().auto_pause_agent(session, str(company_id), str(agent_id), reason)
-        except AgentNotFoundError:
+            paused = await controls().auto_pause_agent(session, str(company_id), str(agent_id), reason)
+        except agent_not_found:
             # The pause is company-scoped: no such agent in THIS company (a mismatched or unknown pairing).
             logger.warning(
                 "pause_agent refused for threat %s: agent %s is not in company %s",
