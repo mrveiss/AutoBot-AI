@@ -24,6 +24,14 @@ CAPABILITY_AUDIT_SCHEDULE = env_str("AUTOBOT_CAPABILITY_AUDIT_SCHEDULE", "40 3 *
 #: Seconds between live service-health probes (#22273; registered in env_registry_llc).
 SERVICE_HEALTH_PROBE_INTERVAL_SECONDS = env_int_clamped("AUTOBOT_SERVICE_HEALTH_PROBE_INTERVAL_SECONDS", 60, min_v=10)
 
+# The audit hash chain (#22005; registered in env_registry_audit_chain).
+#: Seconds between verifications of the rows written since the last clean one.
+AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS = env_int_clamped("AUTOBOT_AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS", 3600, min_v=60)
+#: Cron for the full verification, the only one that re-reads rows already verified.
+AUDIT_CHAIN_FULL_VERIFY_SCHEDULE = env_str("AUTOBOT_AUDIT_CHAIN_FULL_VERIFY_SCHEDULE", "50 2 * * *")
+#: Seconds between publications of the chain's head.
+AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS = env_int_clamped("AUTOBOT_AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS", 60, min_v=10)
+
 
 _FALLBACK_CRON_FIELDS = ["0", "3", "*", "*", "*"]
 

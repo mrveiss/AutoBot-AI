@@ -58,7 +58,15 @@ elsewhere in the same buffer are unaffected.
 
 from __future__ import annotations
 
+import html
+import json
 import re
+from functools import partial
+from typing import Optional
+
+# #23295: the opening that counts as an attempted call; shared with the guards on outside text (#23751).
+from autobot_shared.tool_call_syntax import TOOL_CALL_ATTEMPT_OPENING_RE
+from chat_workflow.text_spelling import Edit, Spelling, apply_edits
 
 # Issue #380 / #11693: cosmetic normalizers — collapse an accidental space
 # in the tag spelling (`<TOOL_ CALL` / `</TOOL_ CALL>`) before parsing.
@@ -81,11 +89,6 @@ TOOL_CALL_COMPLETE_RE = re.compile(r"</\s*tool_?\s*call\b\s*>?", re.IGNORECASE)
 # `</toolbox` from matching here.
 TOOL_CALL_BARE_CLOSE_RE = re.compile(r"</\s*tool\b", re.IGNORECASE)
 TOOL_CALL_OPENING_RE = re.compile(r"<\s*tool_?\s*call\b[^>]*>", re.IGNORECASE)
-# #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes or a self-closing slash, or
-# a payload follows it (JSON, a nested element, a fence or `fn(`). `call_opening_re` also counts one with a closer.
-TOOL_CALL_ATTEMPT_OPENING_RE = re.compile(
-    r"<\s*tool_?\s*call\b(?:(?!\s*>)[^>]*>|\s*>(?=\s*(?:[{\[<]|```|[\w.]+\()))", re.IGNORECASE
-)
 # #21843: generation cut off inside the opening tag (no `>` before the end of the text). Anchored to the end and to
 # a first attribute (`name=`, `tool=`) so prose that merely mentions the tag is not mistaken for a truncated call.
 TOOL_CALL_TRUNCATED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\s+[\w-]+\s*=[^>]*\Z", re.IGNORECASE)
@@ -128,9 +131,94 @@ TOOL_CALL_PATTERN = re.compile(
 # idempotent), both of which are asserted in tool_call_grammar_bracket_test.py.
 TOOL_CALL_SQUARE_CLOSE_RE = re.compile(r"\[\s*/\s*tool_?\s*call\b\s*[\]>]?", re.IGNORECASE)
 TOOL_CALL_SQUARE_OPEN_RE = re.compile(r"\[(?=\s*tool_?\s*call\b)", re.IGNORECASE)
-TOOL_CALL_SQUARE_OPEN_TERM_RE = re.compile(
-    r"(<\s*tool_?\s*call\b[^\]>]*?params=([\"'])(?:.+?)\2\s*)\]",
-    re.IGNORECASE | re.DOTALL,
+TOOL_CALL_PARAMS_RE = re.compile(r"<\s*tool_?\s*call\b[^\]<>]*?params=([\"'])", re.IGNORECASE)
+#: Per params quote: what closes the tag right after a JSON object.
+_AFTER_OBJECT = {q: re.compile(rf"\s*{q}\s*([\]>])") for q in "\"'"}
+#: Per params quote, for params that are not valid JSON: the end of the tag after a ``}``, else after any quote.
+#: A ``']`` inside the object (``input[type='password']``) has no ``}`` before it, so it is not the end.
+_TAG_ENDS = {q: (re.compile(rf"\}}\s*{q}\s*([\]>])"), re.compile(rf"{q}\s*([\]>])")) for q in "\"'"}
+_BLANK_RE = re.compile(r"\s*")
+_JSON = json.JSONDecoder(strict=False)  # the parser of the params takes raw newlines inside strings too
+_FIRST_WINDOW = 512
+_CUT_MARGIN = 16  # an error this close to a window's end may only be the window's doing
+#: Characters all JSON reads of one text may look at: a multiple of its length, so hostile text stays linear.
+_READS_PER_CHAR = 8
+_READS_FLOOR = 4096
+
+
+class _ObjectReader:
+    """Finds where the JSON object opening a tag's params ends, reading a window that grows only as needed."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.budget = _READS_PER_CHAR * len(text) + _READS_FLOOR
+
+    def end_of_object(self, start: int) -> Optional[int]:
+        """The position after the object at *start*, or ``None`` when there is no valid one or no budget left."""
+        begin = _BLANK_RE.match(self.text, start).end()
+        if not self.text.startswith("{", begin):
+            return None
+        size = _FIRST_WINDOW
+        while self.budget > 0:
+            window = self.text[begin : begin + size]
+            self.budget -= len(window)
+            try:
+                return begin + _JSON.raw_decode(window)[1]
+            except json.JSONDecodeError as err:
+                near_end = err.msg.startswith("Unterminated") or err.pos >= len(window) - _CUT_MARGIN
+                if not (near_end and begin + size < len(self.text)):
+                    return None
+            except (ValueError, RecursionError):  # a number past the interpreter's digit limit is a ValueError
+                return None
+            size *= 4
+        return None
+
+
+def decode_reply(text: str) -> str:
+    """The entity decoding a reply gets before its calls are parsed: execution and masking share this one."""
+    return html.unescape(text)
+
+
+def _sub_edits(pattern: re.Pattern, new: str, text: str) -> list[Edit]:
+    return [(match.start(), match.end(), new) for match in pattern.finditer(text)]
+
+
+def _square_tag_edits(text: str) -> list[Edit]:
+    """The `]` that ends each opening tag, as `>`.
+
+    Params that are a JSON object end where the object does, whatever their strings hold. Other params are
+    searched for the end, each tag only up to the next one.
+    """
+    tags = list(TOOL_CALL_PARAMS_RE.finditer(text))
+    reader = _ObjectReader(text)
+    edits: list[Edit] = []
+    past = 0
+    for tag, following in zip(tags, [*(t.start() for t in tags[1:]), len(text)]):
+        if tag.start() < past:  # an opening written inside the previous tag's params
+            continue
+        quote = tag.group(1)
+        stop = reader.end_of_object(tag.end())
+        end = None if stop is None else _AFTER_OBJECT[quote].match(text, stop)
+        if end:
+            past = end.end()
+        else:
+            after_object, after_quote = _TAG_ENDS[quote]
+            end = after_object.search(text, tag.end(), following) or after_quote.search(text, tag.end(), following)
+        if end and end.group(1) == "]":
+            edits.append((end.start(1), end.end(1), ">"))
+    return edits
+
+
+#: The rewrites of each normalisation, in order: the one list the plain and the position-keeping readings share.
+_BRACKET_PASSES = (
+    partial(_sub_edits, TOOL_CALL_SQUARE_CLOSE_RE, "</TOOL_CALL>"),
+    partial(_sub_edits, TOOL_CALL_SQUARE_OPEN_RE, "<"),
+    _square_tag_edits,
+)
+_TEXT_PASSES = (
+    partial(_sub_edits, TOOL_CALL_OPEN_RE, "<TOOL_CALL"),
+    partial(_sub_edits, TOOL_CALL_CLOSE_RE, "</TOOL_CALL>"),
+    *_BRACKET_PASSES,
 )
 
 
@@ -145,9 +233,17 @@ def normalize_tool_call_text(text: str) -> str:
     """
     if not text:
         return text
-    text = TOOL_CALL_OPEN_RE.sub("<TOOL_CALL", text)
-    text = TOOL_CALL_CLOSE_RE.sub("</TOOL_CALL>", text)
-    return normalize_tool_call_brackets(text)
+    for edits_of in _TEXT_PASSES:
+        text = apply_edits(text, edits_of(text))
+    return text
+
+
+def respelled(text: str) -> Spelling:
+    """:func:`normalize_tool_call_text` of *text* that keeps where each character was written."""
+    reading = Spelling.of(text)
+    for edits_of in _TEXT_PASSES:
+        reading = reading.rewrite(edits_of(reading.text))
+    return reading
 
 
 def normalize_tool_call_brackets(text: str) -> str:
@@ -159,9 +255,9 @@ def normalize_tool_call_brackets(text: str) -> str:
     """
     if not text:
         return text
-    text = TOOL_CALL_SQUARE_CLOSE_RE.sub("</TOOL_CALL>", text)
-    text = TOOL_CALL_SQUARE_OPEN_RE.sub("<", text)
-    return TOOL_CALL_SQUARE_OPEN_TERM_RE.sub(r"\1>", text)
+    for edits_of in _BRACKET_PASSES:
+        text = apply_edits(text, edits_of(text))
+    return text
 
 
 def call_opening_re(text: str) -> re.Pattern:

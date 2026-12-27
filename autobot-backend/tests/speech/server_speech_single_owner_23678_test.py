@@ -366,3 +366,17 @@ def test_startup_runs_it_once_as_its_own_step():
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "register_speech_providers"
     ]
     assert callers == ["initialize_critical_services"]
+
+
+@pytest.mark.parametrize(
+    ("preferred", "order"),
+    [
+        ("pyttsx3", ["pyttsx3"]),
+        ("unknown", ["pyttsx3"]),
+        ("coqui", ["coqui", "pyttsx3"]),
+        ("gtts", ["gtts", "pyttsx3"]),
+    ],
+)
+def test_speak_with_fallback_adds_a_reserve_engine_only_when_the_setting_names_it(interface, preferred, order):
+    interface.preferred_tts = preferred
+    assert [name for name, _ in interface._get_tts_backend_priority()] == order

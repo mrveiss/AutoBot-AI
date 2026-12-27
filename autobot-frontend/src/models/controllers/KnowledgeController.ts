@@ -20,7 +20,7 @@ import type {
   AddFileOptions
 } from '@/models/repositories/KnowledgeRepository'
 import type { KnowledgeDocument, SearchResult, SearchFilters } from '@/stores/useKnowledgeStore'
-import { generateCategoryId } from '@/utils/ChatIdGenerator'
+import { readCategories } from './knowledgeCategories'
 import { entryToDocument } from './knowledgeDocumentMapping'
 import { createLogger } from '@/utils/debugUtils'
 import { wordTokenList } from '@/utils/wordTokens'
@@ -183,9 +183,7 @@ export class KnowledgeController {
       await knowledgeRepository.updateDocument(documentId, updates)
       this.knowledgeStore.updateDocument(documentId, updates)
 
-      if (updates.category) {
-        await this.refreshStats()
-      }
+      if (updates.category) void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -200,7 +198,7 @@ export class KnowledgeController {
       await knowledgeRepository.deleteDocument(documentId)
       this.knowledgeStore.deleteDocument(documentId)
 
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -217,7 +215,7 @@ export class KnowledgeController {
         title: i18n.global.t('knowledge.entries.deleteTitle'), message, severity: 'info' }),
       fail: message => this.appStore.setGlobalError(message),
       dropRows: ids => this.knowledgeStore.bulkDeleteDocuments(ids),
-      resync: async () => { await this.loadAllDocuments(); await this.refreshStats() },
+      resync: () => this.loadAllDocuments(),
     })
   }
 
@@ -245,7 +243,7 @@ export class KnowledgeController {
         this.appStore.setGlobalError(`${failed.length} of ${documentIds.length} updates failed`)
       }
 
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -320,25 +318,9 @@ export class KnowledgeController {
   }
 
   // Category operations
-  async loadCategories(): Promise<void> {
-    try {
-      // Issue #5215: switch to /api/knowledge_base/categories — the stats
-      // endpoint returns category names as a bare string list with no
-      // document_count, so populating cards from `stats.categories.map(cat =>
-      // cat.document_count)` was yielding undefined everywhere.
-      const categoryRows = await knowledgeRepository.getCategories()
-
-      this.knowledgeStore.categories = categoryRows.map(cat => ({
-        id: cat.id ?? generateCategoryId(),
-        name: cat.name,
-        description: `Documents related to ${cat.name}`,
-        documentCount: cat.count ?? 0,
-        updatedAt: new Date()
-      }))
-
-    } catch (error: unknown) {
-      logger.warn('Failed to load categories:', error)
-    }
+  /** Never rejects and may be left unawaited: a failed read is recorded in `useKnowledgeListStatus`. */
+  loadCategories(): Promise<void> {
+    return readCategories()
   }
 
   addCategory(name: string, description?: string): void {
@@ -362,23 +344,9 @@ export class KnowledgeController {
   }
 
   // Statistics and maintenance
-  async refreshStats(): Promise<void> {
-    try {
-      // Issue #5215: the stats/basic endpoint doesn't provide per-category
-      // counts, so refreshing category totals has to go through the dedicated
-      // /categories endpoint which actually returns {name, count, id} rows.
-      const categoryRows = await knowledgeRepository.getCategories()
-
-      categoryRows.forEach(catStat => {
-        const category = this.knowledgeStore.categories.find(c => c.name === catStat.name)
-        if (category) {
-          category.documentCount = catStat.count ?? 0
-        }
-      })
-
-    } catch (error) {
-      logger.warn('Failed to refresh stats:', error)
-    }
+  /** The category names and counts, read from the server. Never rejects, see `loadCategories`. */
+  refreshStats(): Promise<void> {
+    return this.loadCategories()
   }
 
   // Load all documents. Reads never overlap: a call made while one is in flight queues ONE
@@ -414,8 +382,6 @@ export class KnowledgeController {
         this.knowledgeStore.setDocuments(documents)
         listStatus.loaded(response.truncated)
         if (response.truncated) logger.warn('Knowledge entries list truncated; more entries exist on the server')
-
-        await this.refreshStats()
       } else {
         listStatus.failed() // an unsuccessful read leaves the list stale, as a thrown one does
       }
@@ -426,6 +392,8 @@ export class KnowledgeController {
       this.appStore.setGlobalError(i18n.global.t('knowledge.entries.loadFailed', { error: errorMessage }))
     } finally {
       this.knowledgeStore.isLoading = false
+      // Neither read waits for the other (#22501); the counts are read also when the entries could not be.
+      void this.refreshStats()
     }
   }
 
@@ -454,7 +422,7 @@ export class KnowledgeController {
     try {
 
       await knowledgeRepository.cleanupKnowledge()
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -468,7 +436,7 @@ export class KnowledgeController {
     try {
 
       await knowledgeRepository.reindexKnowledgeBase()
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'

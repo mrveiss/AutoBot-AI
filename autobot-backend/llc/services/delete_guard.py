@@ -22,6 +22,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from llc.company_scope import belongs_to_company
 from llc.models.board import LLCBoard
 from llc.models.sprint import LLCSprint
 from llc.models.work_item import LLCWorkItem
@@ -55,7 +56,7 @@ async def load_in_org(
     elif lock == "delete":
         stmt = stmt.with_for_update()
     row = (await session.execute(stmt)).scalar_one_or_none()
-    if row is None or str(row.company_id) != str(org_id):
+    if not belongs_to_company(row, org_id):
         raise HTTPException(status_code=404, detail=f"{name} not found")
     return row
 

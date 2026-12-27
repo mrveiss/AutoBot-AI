@@ -8,7 +8,7 @@ Permission Matcher - Claude Code Style Permission System
 Provides glob-pattern matching for commands with precedence handling.
 Supports Allow/Ask/Deny rules with wildcard patterns.
 
-Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based). No mode skips a deny rule: the
+Precedence: DENY > ASK > ALLOW > NO_RULE_MATCHED (risk-based). No mode skips a deny rule: the
 admin-only bypass modes skip the questions, not the refusals (#17852).
 
 DENY and ASK rules are tried against the line and against each command it runs, as
@@ -44,7 +44,7 @@ Usage:
     elif result == MatchResult.DENY:
         # Block the command
         pass
-    elif result == MatchResult.DEFAULT:
+    elif result == MatchResult.NO_RULE_MATCHED:
         # Fall back to risk-based assessment
         pass
 """
@@ -72,7 +72,7 @@ class MatchResult(Enum):
     ALLOW = PermissionAction.ALLOW.value  # Auto-approve without prompting (#19730)
     ASK = PermissionAction.ASK.value  # Always prompt for approval
     DENY = PermissionAction.DENY.value  # Block completely
-    DEFAULT = "default"  # Fall back to risk-based assessment
+    NO_RULE_MATCHED = "default"  # Fall back to risk-based assessment
 
 
 @dataclass
@@ -153,7 +153,7 @@ class PermissionMatcher:
     Claude Code-style permission system that matches commands against
     allow/ask/deny rules with proper precedence.
 
-    Precedence order: DENY > ASK > ALLOW > DEFAULT
+    Precedence order: DENY > ASK > ALLOW > NO_RULE_MATCHED
 
     Attributes:
         allow_rules: List of rules that auto-approve commands
@@ -236,7 +236,7 @@ class PermissionMatcher:
         """
         Match a command against permission rules.
 
-        Applies precedence: DENY > ASK > ALLOW > DEFAULT
+        Applies precedence: DENY > ASK > ALLOW > NO_RULE_MATCHED
 
         Args:
             tool: Tool name (e.g., "Bash", "Read", "Write")
@@ -280,9 +280,9 @@ class PermissionMatcher:
             logger.debug("ALLOW rule matched: %s", rule.description)
             return MatchResult.ALLOW, rule
 
-        # No rule matched - use DEFAULT (risk-based)
+        # No rule matched - use NO_RULE_MATCHED (risk-based)
         logger.debug("No rule matched for %s", tool)
-        return MatchResult.DEFAULT, None
+        return MatchResult.NO_RULE_MATCHED, None
 
     def _check_mode_override(self) -> MatchResult | None:
         """

@@ -107,7 +107,7 @@ def test_an_ask_rule_names_the_bare_and_the_prefixed_form(base: PermissionMatche
     ],
 )
 def test_contrast_no_rule_names_it(base: PermissionMatcher, command: str) -> None:
-    assert _verdict(base, command) == MatchResult.DEFAULT
+    assert _verdict(base, command) == MatchResult.NO_RULE_MATCHED
 
 
 @pytest.mark.parametrize(
@@ -136,7 +136,7 @@ def test_an_unreadable_line_keeps_a_deny(base: PermissionMatcher) -> None:
 def test_the_session_workspaces_are_scratch_too(tmp_path, base: PermissionMatcher) -> None:
     root = "/srv/autobot-workspaces"
     with patch.object(config.path, "workspaces_dir", root):
-        assert _verdict(base, f"rm -rf {root}/company/session/dist") == MatchResult.DEFAULT
+        assert _verdict(base, f"rm -rf {root}/company/session/dist") == MatchResult.NO_RULE_MATCHED
         assert _verdict(base, f"rm -rf {root}") == MatchResult.DENY
     assert _verdict(base, f"rm -rf {root}/company/session/dist") == MatchResult.DENY
 
@@ -147,7 +147,7 @@ def test_a_link_out_of_the_temporary_folder_is_followed(tmp_path, base: Permissi
     with patch("security.rule_patterns._TEMPORARY_ROOTS", (str(tmp_path),)):
         assert _verdict(base, f"rm -rf {link}/ssl") == MatchResult.DENY
         assert _verdict(base, f"rm -rf {link}/") == MatchResult.DENY
-        assert _verdict(base, f"rm -rf {link}") == MatchResult.DEFAULT
+        assert _verdict(base, f"rm -rf {link}") == MatchResult.NO_RULE_MATCHED
 
 
 @pytest.mark.parametrize(
@@ -202,7 +202,7 @@ def test_a_reviewed_bypass_is_denied(base: PermissionMatcher, command: str) -> N
     ],
 )
 def test_contrast_a_reviewed_false_refusal_is_gone(base: PermissionMatcher, command: str) -> None:
-    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+    assert base.match("Bash", command)[0] == MatchResult.NO_RULE_MATCHED
 
 
 @pytest.mark.parametrize("command", ["rm -rf /tmp/a\0b", "watch -d reboot", "parallel ::: reboot", "su -c"])
@@ -254,4 +254,4 @@ def test_a_redirected_subshell_or_everything_here_is_denied(base: PermissionMatc
     ["(ls) 2>&1", "case $a in x) ls;; esac", "case $a in x) >out;; esac", "rm -rf ./*.log", "rm -rf ./build*"],
 )
 def test_contrast_a_label_or_some_of_the_files_is_not_denied(base: PermissionMatcher, command: str) -> None:
-    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+    assert base.match("Bash", command)[0] == MatchResult.NO_RULE_MATCHED

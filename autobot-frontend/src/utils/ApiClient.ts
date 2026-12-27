@@ -6,7 +6,8 @@ import appConfig from '@/config/AppConfig.js';
 import { createLogger } from '@/utils/debugUtils';
 import { getApiBase, getBackendUrl } from '@/config/ssot-config';
 import { getRequestCompanyId } from '@/utils/orgContext';
-import { clearStoredAuth, readStoredAuthToken } from '@/utils/authToken';
+import { readStoredAuthToken } from '@/utils/authToken';
+import { forgetRejectedSession } from '@/utils/rejectedSession';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
 
@@ -247,11 +248,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       return;
     }
     logger.warn('401 Unauthorized, clearing auth:', endpoint);
-    clearStoredAuth();
-    // Also clear Pinia store to prevent stale isAuthenticated blocking login redirect (#972)
-    import('@/stores/useUserStore').then(({ useUserStore }) => {
-      try { useUserStore().logout(); } catch { /* ignore if store unavailable */ }
-    });
+    forgetRejectedSession();
     if (
       typeof window !== 'undefined' &&
       !window.location.pathname.includes('/login')

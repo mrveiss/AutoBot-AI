@@ -88,7 +88,6 @@ def mock_session():
 class TestEnableCoworking:
     async def test_sets_coworker_fields_agent(self, service, mock_session):
         agent_co_id = str(uuid.uuid4())
-        company_id = str(uuid.uuid4())
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
 
@@ -96,7 +95,7 @@ class TestEnableCoworking:
             mock_session,
             str(item.id),
             co_worker_type="agent",
-            company_id=company_id,
+            company_id=str(item.company_id),
             co_worker_agent_id=agent_co_id,
             caller_role="admin",
         )
@@ -115,7 +114,7 @@ class TestEnableCoworking:
             mock_session,
             str(item.id),
             co_worker_type="user",
-            company_id=str(uuid.uuid4()),
+            company_id=str(item.company_id),
             co_worker_user_id=str(uuid.uuid4()),
             caller_role="owner",
         )
@@ -132,14 +131,13 @@ class TestEnableCoworking:
                 mock_session,
                 str(item.id),
                 co_worker_type="contact",  # not an actor kind that can co-work
-                company_id=str(uuid.uuid4()),
+                company_id=str(item.company_id),
                 co_worker_user_id=str(uuid.uuid4()),
                 caller_role="owner",
             )
 
     async def test_sets_coworker_fields_human(self, service, mock_session):
         user_co_id = str(uuid.uuid4())
-        company_id = str(uuid.uuid4())
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
 
@@ -147,7 +145,7 @@ class TestEnableCoworking:
             mock_session,
             str(item.id),
             co_worker_type="human",
-            company_id=company_id,
+            company_id=str(item.company_id),
             co_worker_user_id=user_co_id,
             caller_role="owner",
         )
@@ -193,7 +191,7 @@ class TestEnableCoworking:
             mock_session,
             str(item.id),
             co_worker_type="agent",
-            company_id=str(uuid.uuid4()),
+            company_id=str(item.company_id),
             co_worker_agent_id=agent_co_id,
             caller_role="lead",
         )
@@ -234,7 +232,6 @@ class TestEnableCoworking:
 
     async def test_activity_log_called_on_set(self, service, mock_session):
         agent_co_id = str(uuid.uuid4())
-        company_id = str(uuid.uuid4())
         item = _make_item()
         mock_session._db_result.scalar_one_or_none.return_value = item
 
@@ -246,7 +243,7 @@ class TestEnableCoworking:
             mock_session,
             str(item.id),
             co_worker_type="agent",
-            company_id=company_id,
+            company_id=str(item.company_id),
             co_worker_agent_id=agent_co_id,
             caller_role="admin",
         )
@@ -270,7 +267,7 @@ class TestDisableCoworking:
         result = await service.disable_coworking(
             mock_session,
             str(item.id),
-            company_id=str(uuid.uuid4()),
+            company_id=str(item.company_id),
             caller_role="admin",
         )
 
@@ -311,7 +308,7 @@ class TestDisableCoworking:
         await service.disable_coworking(
             mock_session,
             str(item.id),
-            company_id=str(uuid.uuid4()),
+            company_id=str(item.company_id),
             caller_role="admin",
         )
 
@@ -365,7 +362,6 @@ class TestCoworkerSubtaskInvariant:
         but co-workers can call create() with parent_id without needing to hold
         that checkout. create() does not validate parent checkout state.
         """
-        company_id = str(uuid.uuid4())
         parent_id = str(uuid.uuid4())
         parent_item = _make_item(
             id=uuid.UUID(parent_id),
@@ -383,7 +379,7 @@ class TestCoworkerSubtaskInvariant:
         with patch.object(service, "get", new=AsyncMock(return_value=parent_item)):  # #18978: parent is looked up
             subtask = await service.create(
                 mock_session,
-                company_id=company_id,
+                company_id=str(uuid.uuid4()),
                 type=WorkItemType.SUBTASK,
                 title="Subtask by co-worker",
                 project_id=str(PROJECT_ID),

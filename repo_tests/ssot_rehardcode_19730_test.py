@@ -16,10 +16,9 @@ a subscript, and one a blank setting falls back to: ``x.name or literal``, ``x.n
 NOT seen: a literal under a name the SSOT does not use (``l1_size`` for ``cache_l1_size``), an environment
 variable's own default (``os.getenv("AUTOBOT_X", "3")``), and a default inside a longer expression.
 
-``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept. The names in
-``DISTINCT`` can be renamed, and #19730 stays open until they are. A recorded argument is a call keyword,
-parameter default or fallback whose value means something different from the SSOT setting of the same name.
-Neither holds a copy of an SSOT value that waits to be fixed.
+``DISTINCT_ARGUMENTS`` holds the matches that are a different concept: a call keyword, parameter default or
+fallback whose value means something different from the SSOT setting of the same name. It holds no copy of an
+SSOT value that waits to be fixed.
 """
 
 from __future__ import annotations
@@ -51,47 +50,8 @@ SSOT = frozenset(
 )
 _TEST_PATH = re.compile(r"(^|/)(tests?|testing|fixtures)/|_test\.py$|(^|/)test_[^/]*\.py$")
 
-DISTINCT: dict[str, tuple[int, str]] = {
-    "autobot-backend/llc/models/enums.py::CLOSED='closed'": (1, "a sprint status, not a circuit-breaker state"),
-    "autobot-backend/llc/models/enums.py::PLAN='plan'": (1, "a work product type, not a permission mode"),
-    "autobot-backend/config/settings.py::cache_ttl=300": (
-        1,
-        "config-file cache TTL (CONFIG_CACHE_TTL), not the LLM cache TTL",
-    ),
-    "autobot-backend/security/session_posture.py::DEFAULT='default'": (
-        1,
-        "a session ownership posture, not a permission mode",
-    ),
-    "autobot-backend/services/gateway/types.py::CLOSED='closed'": (
-        1,
-        "a gateway session status, not a circuit-breaker state",
-    ),
-    "autobot-backend/services/permission_matcher.py::DEFAULT='default'": (
-        1,
-        "MatchResult 'no rule matched', not a permission mode",
-    ),
-    "autobot-backend/skills/models.py::HTTP='http'": (
-        1,
-        "a skill-repo source kind (git/local/http/mcp), not a network protocol",
-    ),
-    "autobot-backend/type_defs/common.py::DEFAULT='default'": (1, "a chat message type, not a permission mode"),
-    "autobot-slm-backend/models/manifest.py::retries=3": (
-        1,
-        "a manifest health-probe failure count, not an operation retry budget",
-    ),
-    "autobot-backend/llc/kb/ac_suggester.py::_DEFAULT_CACHE_TTL=300": (
-        1,
-        "the AC suggester's own cache, with its own AUTOBOT_AC_SUGGESTER_CACHE_TTL; not the LLM cache TTL",
-    ),
-    "autobot-backend/services/topic_retrieval_cache.py::_DEFAULT_SIMILARITY_THRESHOLD=0.7": (
-        1,
-        "topic text similarity; the SSOT match is ComputerVisionThresholds.SIMILARITY_THRESHOLD",
-    ),
-    "autobot-backend/services/workflow_automation/safety_limits.py::DEFAULT_MAX_CONCURRENT=3": (
-        1,
-        "a per-execution quota (ConcurrentWorkflowLimiter), not the scheduler's run slots (WorkflowConfig)",
-    ),
-}
+#: Empty since every name that only looked like an SSOT setting was renamed. Rename a new one; do not record it.
+DISTINCT: dict[str, tuple[int, str]] = {}
 
 _VENDOR = "names the vendor this code talks to, not the configured default provider"
 _COMMAND = "one command's limit; the subprocess settings are 5, 30, 300 and 600 s, none of this length"

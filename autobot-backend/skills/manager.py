@@ -248,7 +248,7 @@ class SkillManager:
             importer = ExternalSkillImporter()
             if repo.repo_type == RepoType.GIT:
                 packages = await importer.import_git_repo(repo.url, repo_id=repo_id)
-            elif repo.repo_type == RepoType.HTTP:
+            elif repo.repo_type == RepoType.HTTP_CATALOG:
                 catalog_entries = await importer.import_http_catalog(repo.url)
                 packages = []
                 for entry in catalog_entries:

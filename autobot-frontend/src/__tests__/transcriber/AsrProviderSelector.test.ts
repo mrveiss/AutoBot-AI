@@ -45,7 +45,7 @@ describe('AsrProviderSelector.vue', () => {
 
     expect(listAsrProviders).toHaveBeenCalledTimes(1)
     const options = wrapper.findAll('#asr-provider-select option')
-    // Includes the disabled placeholder option + 3 providers.
+    // Includes the "only on this computer" option + 3 providers.
     expect(options).toHaveLength(4)
     expect(wrapper.text()).toContain('Deepgram')
     expect(wrapper.text()).toContain('AssemblyAI')
@@ -98,6 +98,27 @@ describe('AsrProviderSelector.vue', () => {
     // Optimistic update reverted to the previously selected provider.
     expect((wrapper.find('#asr-provider-select').element as HTMLSelectElement).value).toBe('deepgram')
     expect(wrapper.text()).toContain('save failed')
+  })
+
+  it('goes back to local speech by sending null', async () => {
+    const wrapper = mountSelector()
+    await flushPromises()
+
+    await wrapper.find('#asr-provider-select').setValue('')
+    await flushPromises()
+
+    expect(setAsrProvider).toHaveBeenCalledWith(null)
+    expect((wrapper.find('#asr-provider-select').element as HTMLSelectElement).value).toBe('')
+  })
+
+  it('names an active provider that is not in the list and says audio leaves this computer', async () => {
+    listAsrProviders.mockResolvedValue({ selected: 'generic', providers: PROVIDERS })
+    const wrapper = mountSelector()
+    await flushPromises()
+
+    const select = wrapper.find('#asr-provider-select').element as HTMLSelectElement
+    expect(select.value).toBe('generic')
+    expect(wrapper.find('option[value="generic"]').text()).toBe('generic is active: audio leaves this computer')
   })
 
   it('shows an empty state when no providers are returned', async () => {

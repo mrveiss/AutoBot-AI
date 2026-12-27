@@ -9,6 +9,7 @@
 <template>
   <div class="knowledge-upload flex flex-col gap-4">
     <p class="m-0 text-[var(--muted)]">{{ $t('knowledge.upload.description') }}</p>
+    <BaseAlert v-if="listStatus.categoriesDegraded" variant="warning">{{ $t('knowledge.entries.categoriesDegraded') }}</BaseAlert>
 
     <div class="grid grid-cols-[repeat(auto-fit,minmax(22rem,1fr))] items-start gap-4">
       <KnowledgeUploadText :feedback="feedback" />
@@ -29,10 +30,12 @@
 <script setup lang="ts">
 import { BaseAlert, BaseCard, BaseProgress } from '@autobot/ui'
 import { KNOWLEDGE_UPLOAD_ACCEPT } from '@/constants/knowledgeUpload'
+import { useKnowledgeListStatus } from '@/stores/useKnowledgeListStatus'
 import { useKnowledgeUploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 import KnowledgeUploadText from './upload/KnowledgeUploadText.vue'
 import KnowledgeUploadUrl from './upload/KnowledgeUploadUrl.vue'
 import KnowledgeUploadFiles from './upload/KnowledgeUploadFiles.vue'
 
 const feedback = useKnowledgeUploadFeedback()
+const listStatus = useKnowledgeListStatus()
 </script>

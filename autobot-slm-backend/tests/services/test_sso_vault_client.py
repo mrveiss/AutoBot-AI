@@ -68,9 +68,8 @@ _uvc_stub.vault_read = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_delete = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_list = AsyncMock()  # type: ignore[attr-defined]
 _uvc_stub.vault_create = AsyncMock()  # type: ignore[attr-defined]
-_uvc_stub.VaultClientError = type(
-    "VaultClientError", (Exception,), {}
-)  # a distinct class: an `except` on it must not catch every error
+# a distinct class: an `except` on it must not catch every error
+_uvc_stub.VaultClientError = type("VaultClientError", (Exception,), {})  # type: ignore[attr-defined]
 _uvc_stub.VaultSecretNotFound = Exception  # type: ignore[attr-defined]
 _uvc_stub.is_configured = lambda: False  # type: ignore[attr-defined]
 sys.modules["user_management.services.vault_client"] = _uvc_stub
@@ -374,6 +373,15 @@ class TestRotateKEK:
             await _sso_rotation_mod.rotate_kek(
                 session, provider_id=pid, field="client_secret", new_root_key_b64=_NEW_ROOT_KEY
             )
+
+    @pytest.mark.asyncio
+    async def test_a_vault_response_does_not_reach_the_rotation_error(self, monkeypatch):  # #21900
+        _install_vault(monkeypatch)
+        quoting = AsyncMock(side_effect=_uvc_stub.VaultClientError("HTTP 500: the response body"))
+        monkeypatch.setattr(_sso_rotation_mod, "_backend_vault_id", quoting)
+        rotation = {"provider_id": uuid.uuid4(), "field": "client_secret", "new_root_key_b64": _NEW_ROOT_KEY}
+        with pytest.raises(_sso_rotation_mod.SSORotationError, match=": VaultClientError$"):
+            await _sso_rotation_mod.rotate_kek(None, **rotation)
 
     @pytest.mark.asyncio
     async def test_rotate_kek_rewraps_an_slm_vault_entry_without_a_vault_id(self, monkeypatch):

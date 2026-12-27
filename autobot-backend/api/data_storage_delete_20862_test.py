@@ -4,26 +4,38 @@
 # Author: mrveiss
 """The admin delete-conversation route removes chat files through the locked delete (#20862)."""
 
+import asyncio
+import os
 import threading
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis.aioredis
 import pytest
+from fastapi import HTTPException
 
-from api import data_storage
+from api import conversation_delete_audit, data_storage
 from api.schemas_chat_memory import MemoryCleanupResult
 from chat_history import session_lease as lease_mod
 from chat_history.file_io import FileIOMixin
 from chat_history.security import SecurityMixin
 from chat_history.session import SessionMixin
 from chat_history.session_lease import SessionLeaseTimeout, StaleGenerationError
+from security.session_owner_errors import SessionOwnerUnreadable
 from testkit.async_bounds import bound_async_tests
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _HELD_FOR_MS = 60_000  # outlives the test wait
+_THREAD_WAIT_S = 5
+_REQUEST = SimpleNamespace(client=SimpleNamespace(host="198.51.100.7"))
 
 
 def _plant(path) -> None:
     path.write_text("log", encoding="utf-8")
+
+
+def _content(path) -> bytes:
+    return path.read_bytes()
 
 
 class _Manager(SessionMixin, SecurityMixin, FileIOMixin):
@@ -57,7 +69,16 @@ def route(tmp_path, monkeypatch):
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: manager)
     nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
     monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
+    monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
     return chats, manager
+
+
+@pytest.fixture(autouse=True)
+def trail():
+    """The durable audit writes of the route, in order."""
+    audit = AuditDouble()
+    with audit.patch():
+        yield audit
 
 
 async def test_the_route_deletes_the_chat_and_transcript_through_the_manager(route):
@@ -110,12 +131,166 @@ async def test_the_route_lets_a_stale_generation_reach_the_app_wide_handler(rout
         await data_storage.delete_conversation("c3", MagicMock(), None)
 
 
+# -- the audit rows of the admin override (#21988) -----------------------------------------------------------------
+
+
+async def test_a_delete_leaves_an_attempted_and_a_success_row_naming_who_what_and_whose(route, trail):
+    chats, manager = route
+    said = "the words of the chat"
+    await manager.save_session(
+        "c1", messages=[{"sender": "user", "text": said, "timestamp": "t"}], metadata={"owner": "bob"}
+    )
+    await data_storage.delete_conversation("c1", _REQUEST, None)
+    attempted, done = trail.events
+    assert trail.results == ["attempted", "success"] and done.metadata["attempt_id"] == attempted.id
+    for event in trail.events:
+        assert (event.action, event.actor_id, event.resource_id) == ("session.delete", "admin-1", "c1")
+        assert event.ip_address == "198.51.100.7" and event.metadata["details"]["owner"] == "bob"
+        assert said not in str(event.to_dict())
+    assert "files_deleted" not in attempted.metadata["details"]
+    assert done.metadata["details"]["files_deleted"] == ["c1_chat.json"]
+
+
+async def test_the_delete_is_refused_when_the_attempt_cannot_be_recorded(route, trail):
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    before = _content(chats / "c1_chat.json")
+    trail.written = unwritable_attempt
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.delete_conversation("c1", _REQUEST, None)
+    assert refused.value.status_code == 503 and _content(chats / "c1_chat.json") == before
+    assert trail.results == ["attempted"]
+
+
+async def test_a_file_that_stays_is_a_failed_row(route, trail, monkeypatch):
+    chats, manager = route
+    _plant(chats / "c1_chat.json")
+    monkeypatch.setattr(manager, "get_session_owner", AsyncMock(side_effect=SessionOwnerUnreadable("c1")))
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(return_value=False))
+    result = await data_storage.delete_conversation("c1", _REQUEST, None)
+    assert result["success"] is False and trail.results == ["attempted", "failed"]
+    assert trail.events[1].metadata["failure"] == "files_remain"
+    assert trail.events[1].metadata["details"]["owner"] == conversation_delete_audit.OWNER_UNREADABLE
+
+
+async def test_an_unknown_chat_is_a_404_and_a_failed_row(route, trail):
+    with pytest.raises(HTTPException) as missing:
+        await data_storage.delete_conversation("nope", _REQUEST, None)
+    assert missing.value.status_code == 404
+    assert trail.results == ["attempted", "failed"] and trail.events[1].metadata["failure"] == "not_found"
+
+
+async def test_a_delete_that_raises_is_an_error_row(route, trail, monkeypatch):
+    chats, manager = route
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(side_effect=StaleGenerationError("c3", 1, 2)))
+    with pytest.raises(StaleGenerationError):
+        await data_storage.delete_conversation("c3", _REQUEST, None)
+    assert trail.results == ["attempted", "error"] and trail.events[1].metadata["failure"] == "StaleGenerationError"
+
+
 def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):
     (tmp_path / "a_chat.json").write_text("12345", encoding="utf-8")
     (tmp_path / "a_chat.json.lock").write_text("", encoding="utf-8")
     assert data_storage.get_dir_size(tmp_path) == (5, 1)
     removed, _freed, _errors = data_storage._scan_and_remove_files(tmp_path, None, False)[:3]
     assert removed == 1 and (tmp_path / "a_chat.json.lock").exists()
+
+
+@pytest.mark.parametrize("category", ["chats", "./chats", "reports/../chats", "."])
+async def test_a_bulk_cleanup_cannot_reach_the_chats(route, trail, category):
+    """#21988: where the category folder is the chat store, it would remove every chat with no record and no lease."""
+    chats, _ = route
+    (chats.parent / "reports").mkdir()
+    _plant(chats / "c1_chat.json")
+    request = data_storage.StorageCleanupRequest(category=category, dry_run=False)
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.cleanup_category(request, None)
+    assert refused.value.status_code in (400, 403) and _content(chats / "c1_chat.json") == b"log"
+
+
+def _keep_chats_in(monkeypatch, directory) -> None:
+    settings = {"data": {"chats_directory": str(directory)}}
+    monkeypatch.setattr("chat_history.base.get_config_manager", lambda: settings)
+
+
+@pytest.mark.parametrize("kept_in", ["reports", "reports/of/chats"])
+async def test_a_bulk_cleanup_cannot_reach_chats_that_are_configured_to_be_elsewhere(route, monkeypatch, kept_in):
+    chats, _ = route
+    kept, other = chats.parent / kept_in, chats.parent / "security"
+    kept.mkdir(parents=True)
+    other.mkdir()
+    _plant(kept / "c1_chat.json")
+    _plant(other / "scan.json")
+    _keep_chats_in(monkeypatch, kept)
+    request = data_storage.StorageCleanupRequest(category="reports", dry_run=False)
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.cleanup_category(request, None)
+    assert refused.value.status_code == 403 and _content(kept / "c1_chat.json") == b"log"
+    request = data_storage.StorageCleanupRequest(category="security", dry_run=False)
+    assert (await data_storage.cleanup_category(request, None)).files_removed == 1  # control: others are cleaned
+    listed = {category.path: category for category in data_storage.get_storage_categories()}
+    assert (listed["reports"].can_cleanup, listed["security"].can_cleanup) == (False, True), "nor is it offered"
+
+
+async def test_the_backup_cleanup_cannot_remove_the_chat_directory(route, monkeypatch):
+    chats, _ = route
+    kept, old = chats.parent / "chats.backup", chats.parent / "reports.old"
+    for directory in (kept, old):
+        directory.mkdir()
+        _plant(directory / "c1_chat.json")
+    _keep_chats_in(monkeypatch, kept)
+    result = await data_storage.cleanup_old_backups(False, None)
+    assert [found["name"] for found in result["directories_found"]] == ["reports.old"]
+    assert _content(kept / "c1_chat.json") == b"log" and not old.exists()
+
+
+async def test_a_file_removed_while_the_delete_is_cancelled_is_on_the_outcome_row(route, trail, monkeypatch):
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    started, release, remove = threading.Event(), threading.Event(), os.remove
+
+    def _slow(path):
+        started.set()
+        release.wait(_THREAD_WAIT_S)
+        remove(path)
+
+    monkeypatch.setattr(os, "remove", _slow)
+    delete = asyncio.create_task(data_storage.delete_conversation("c1", _REQUEST, None))
+    assert await asyncio.to_thread(started.wait, _THREAD_WAIT_S)
+    delete.cancel()
+    for _turn in range(20):  # turns of the loop, not time: the thread is held until `release`
+        await asyncio.sleep(0)
+    assert not delete.done(), "it waits for the thread, which cannot be stopped"
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    assert trail.results == ["attempted", "error"] and not (chats / "c1_chat.json").exists()
+    assert trail.events[1].metadata["details"]["files_deleted"] == ["c1_chat.json"]
+
+
+async def test_a_cancelled_delete_still_writes_its_outcome(route, trail, monkeypatch):
+    _chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    started, release, written = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    write = conversation_delete_audit.record_control_outcome
+
+    async def _slow(*args):
+        started.set()
+        await release.wait()
+        try:
+            return await write(*args)
+        finally:
+            written.set()
+
+    monkeypatch.setattr(conversation_delete_audit, "record_control_outcome", _slow)
+    delete = asyncio.create_task(data_storage.delete_conversation("c1", _REQUEST, None))
+    await started.wait()
+    delete.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    release.set()
+    await written.wait()
+    assert trail.results == ["attempted", "success"]
 
 
 bound_async_tests(globals())  # no pytest-timeout in the repo: bound each test here

@@ -19,6 +19,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from monitoring.prometheus_metrics import get_metrics_manager
 from monitoring.prometheus_scrape_auth import require_scrape_token
+from services.audit.chain_watch import refresh_metrics as refresh_audit_chain_metrics
 
 router = APIRouter(dependencies=[Depends(require_scrape_token)])
 
@@ -38,6 +39,7 @@ async def metrics_endpoint():
     as a bearer credential.
     """
     metrics_manager = get_metrics_manager()
+    await refresh_audit_chain_metrics()  # written by a Celery worker, which nothing scrapes (#22005)
 
     # Generate metrics in Prometheus text format
     metrics_data = generate_latest(metrics_manager.registry)

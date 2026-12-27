@@ -96,18 +96,23 @@
         - "{{ autobot_dir }}/config"
         - "{{ autobot_dir }}/compose"
 
+    - name: Close the development port to everyone
+      ansible.builtin.include_tasks: ../roles/frontend/tasks/close_dev_port.yml
+      when: inventory_hostname_short == 'autobot-frontend'
+
     - name: Configure firewall for each service
       ufw:
         rule: allow
         # by name: each host defines only the ports of its own services
         port: "{{ lookup('vars', item.port) }}"
         proto: tcp
+        from_ip: "{{ item.src | default('any') }}"
         comment: "{{ item.name }}"
       loop: "{{ service_ports[inventory_hostname_short] | default([]) }}"
       vars:
         service_ports:
           'autobot-frontend':
-            - { name: 'Vue Frontend', port: frontend_port }
+            - { name: 'Vue Frontend', port: frontend_port, src: "{{ network_subnet }}" }  # #17849
             - { name: 'Nginx HTTP', port: nginx_http_port }
             - { name: 'Nginx HTTPS', port: frontend_tls_port }
           'autobot-database':

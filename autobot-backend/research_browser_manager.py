@@ -31,6 +31,7 @@ from typing import Any, Dict
 
 import aiofiles
 
+from autobot_shared.browser.egress_launch import EgressRefused, guarded_goto, guarded_launch_options, is_guarded_browser
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.url_safety import is_public_url_async
@@ -115,27 +116,22 @@ class ResearchBrowserSession:
         """
         Connect to existing browser via CDP or launch a new one.
 
-        Tries CDP connection first, falls back to launching new browser. Issue #620.
+        CDP first, only if that browser is behind the egress proxy (#16562); else launch one that is (#620).
         """
         try:
             self.browser = await self.playwright.chromium.connect_over_cdp(f"{ssot_config.chrome_cdp_url}/devtools")
-            logger.info(
-                "Connected to existing browser via CDP for session %s",
-                self.session_id,
-            )
+            if not await is_guarded_browser(self.browser):
+                await self.browser.close()
+                raise RuntimeError("attached browser is not behind the egress proxy")
+            logger.info("Connected to existing browser via CDP for session %s", self.session_id)
         except Exception:
             self.browser = await self.playwright.chromium.launch(
-                headless=headless,
-                args=browser_args,
+                headless=headless, **await guarded_launch_options(browser_args)
             )
             logger.info("Launched new browser for session %s", self.session_id)
 
     async def _create_browser_context(self, viewport: dict) -> None:
-        """
-        Create browser context and page with specified viewport.
-
-        Sets up context with viewport and user agent, creates initial page. Issue #620.
-        """
+        """Create the context and first page with *viewport* and the default user agent (#620)."""
         self.context = await self.browser.new_context(
             viewport=viewport,
             user_agent=SecurityConstants.DEFAULT_USER_AGENT,
@@ -269,7 +265,7 @@ class ResearchBrowserSession:
         try:
             self.current_url = url
             self.last_activity = datetime.now(tz=timezone.utc)
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            await guarded_goto(self.page, url, wait_until="domcontentloaded", timeout=30000)
 
             if wait_for_load:
                 await asyncio.sleep(TimingConstants.STANDARD_DELAY)
@@ -291,6 +287,8 @@ class ResearchBrowserSession:
                 "session_id": self.session_id,
             }
 
+        except EgressRefused as e:
+            return e.failure()
         except Exception as e:
             logger.error("Navigation failed for session %s: %s", self.session_id, e)
             return {"success": False, "error": "Navigation failed"}
@@ -575,7 +573,7 @@ class ResearchBrowserManager:
 
             # Try to navigate and immediately save MHTML
             try:
-                await session.page.goto(url, timeout=10000)
+                await guarded_goto(session.page, url, timeout=10000)
                 mhtml_path = await session.save_mhtml()
 
                 if mhtml_path:

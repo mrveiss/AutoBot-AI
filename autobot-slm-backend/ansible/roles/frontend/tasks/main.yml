@@ -345,6 +345,15 @@
   notify: reload firewall
   tags: ['frontend', 'firewall']
 
+- name: "Frontend | Close the development port"
+  ansible.builtin.include_tasks:
+    file: close_dev_port.yml
+    apply:
+      tags: ['frontend', 'firewall']
+  # never the rule of a port that nginx serves
+  when: frontend_port | int not in [nginx_http_port | int, frontend_tls_port | int]
+  tags: ['frontend', 'firewall']
+
 - name: "Frontend | Enable and start nginx"
   systemd:
     name: nginx

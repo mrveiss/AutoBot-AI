@@ -15,8 +15,8 @@ Three guards over ``autobot-slm-frontend``, each reading every source kind that 
 Scope (also written in ``DESIGN_SYSTEM.md``): the SLM side reads ``*.css``, the ``<style>`` blocks and inline
 ``style`` values of ``*.vue``, ``index.html``, and ``setProperty('--x')`` / ``{'--x': v}`` in ``*.ts`` and
 ``*.vue``. The shared side is only ``design-tokens.css``, ``tailwind.css`` and ``themes/*.css`` of the user
-frontend plus the kit's ``tokens/contract.css`` and ``tokens/adapter.css``: a name declared in some other
-component of the user frontend is not shared. Population floors fail when a source kind reads nothing.
+frontend plus the kit's ``tokens/contract.css``, ``tokens/density.css`` and ``tokens/adapter.css``: a name
+declared in some other component of the user frontend is not shared. Population floors fail when a source kind reads nothing.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def _slm_declarations() -> dict[str, set[str]]:
 def _shared_files() -> list:
     files = [_USER_CSS / "css" / "design-tokens.css", _USER_CSS / "tailwind.css"]
     files += sorted(p for p in (_USER_CSS / "css" / "themes").iterdir() if p.suffix == ".css")
-    files += [_KIT_TOKENS / "contract.css", _KIT_TOKENS / "adapter.css"]
+    files += [_KIT_TOKENS / "contract.css", _KIT_TOKENS / "density.css", _KIT_TOKENS / "adapter.css"]
     return files
 
 

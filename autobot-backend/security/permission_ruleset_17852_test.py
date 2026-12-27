@@ -220,7 +220,7 @@ def test_a_base_deny_cannot_be_removed_but_an_added_one_can(base: PermissionMatc
     base.add_rule("Bash", "true", PermissionAction.DENY)
 
     assert base.remove_rule("Bash", "true") is True
-    assert base.match("Bash", "true")[0] == MatchResult.DEFAULT
+    assert base.match("Bash", "true")[0] == MatchResult.NO_RULE_MATCHED
     assert base.remove_rule("Bash", "reboot") is True
     assert base.match("Bash", "reboot")[0] == MatchResult.DENY
 
@@ -244,7 +244,7 @@ def test_spacing_and_chaining_do_not_avoid_a_deny(base: PermissionMatcher, comma
 
 @pytest.mark.parametrize("command", ["echo 'a; reboot'", "ls -la", "echo reboot"])
 def test_contrast_a_command_that_runs_nothing_denied(base: PermissionMatcher, command: str) -> None:
-    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+    assert base.match("Bash", command)[0] == MatchResult.NO_RULE_MATCHED
 
 
 def test_an_ask_rule_reaches_a_chained_command(base: PermissionMatcher) -> None:
@@ -255,7 +255,7 @@ def test_an_allow_rule_does_not_carry_a_second_command(base: PermissionMatcher) 
     base.add_rule("Bash", "ls *", PermissionAction.ALLOW)
 
     assert base.match("Bash", "ls -la")[0] == MatchResult.ALLOW
-    assert base.match("Bash", "ls -la; whoami")[0] == MatchResult.DEFAULT
+    assert base.match("Bash", "ls -la; whoami")[0] == MatchResult.NO_RULE_MATCHED
 
 
 @pytest.mark.parametrize(
@@ -265,7 +265,7 @@ def test_an_allow_rule_does_not_carry_a_second_command(base: PermissionMatcher) 
 def test_an_allow_rule_covers_no_command_inside_and_no_written_file(base: PermissionMatcher, command: str) -> None:
     base.add_rule("Bash", "ls *", PermissionAction.ALLOW)
 
-    assert base.match("Bash", command)[0] == MatchResult.DEFAULT
+    assert base.match("Bash", command)[0] == MatchResult.NO_RULE_MATCHED
 
 
 # -- no ruleset is not "no rules" ---------------------------------------------
@@ -305,7 +305,7 @@ def test_contrast_an_explicitly_empty_ruleset_means_no_rules(tmp_path: Path) -> 
     matcher = _matcher(path)
 
     assert matcher.unavailable_reason is None
-    assert matcher.match("Bash", "ls")[0] == MatchResult.DEFAULT
+    assert matcher.match("Bash", "ls")[0] == MatchResult.NO_RULE_MATCHED
 
 
 # -- an ask is for a person ------------------------------------------------
@@ -337,7 +337,7 @@ def test_a_base_ask_rule_cannot_be_removed_but_an_added_one_can(base: Permission
     base.add_rule("Bash", "extra *", PermissionAction.ASK)
 
     assert base.remove_rule("Bash", "extra *") is True
-    assert base.match("Bash", "extra x")[0] == MatchResult.DEFAULT
+    assert base.match("Bash", "extra x")[0] == MatchResult.NO_RULE_MATCHED
 
 
 @pytest.mark.asyncio
