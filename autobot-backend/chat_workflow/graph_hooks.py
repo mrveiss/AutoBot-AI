@@ -66,7 +66,10 @@ async def _emit_agent_execute_hook(session_id, iteration) -> None:
 async def fail_model_pass(
     exc: Exception, messages: List[Dict[str, Any]], stream_cb, step: Tuple[str, float], session_id, iteration: int
 ) -> Dict[str, Any]:
-    """The state of a pass whose model call failed: the error is shown, and ``persist_conversation`` stores it."""
+    """The state of a pass whose model call failed: the error is shown, and ``persist_conversation`` stores it.
+
+    The state carries the shown text, not the exception's: a caller logs an exception that is not a refusal.
+    """
     from chat_workflow.cot_events import emit_step_complete
 
     error_msg = {"type": "error", "content": llm_failure_text(exc)}
@@ -75,4 +78,4 @@ async def fail_model_pass(
         stream_cb(error_msg)
     emit_step_complete(step[0], step[1], output_summary=error_msg["content"], session_id=session_id)
     await _emit_planned_agent_error_hooks(session_id, iteration, exc)
-    return {"error": str(exc), "workflow_messages": messages}
+    return {"error": error_msg["content"], "workflow_messages": messages}

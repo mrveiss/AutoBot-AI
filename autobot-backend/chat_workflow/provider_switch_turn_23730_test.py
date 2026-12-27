@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import aiohttp
 import pytest
 
 import chat_workflow
@@ -155,9 +156,18 @@ def test_a_resumed_or_continued_turn_posts_nothing(monkeypatch):
     http.post.assert_not_awaited()
 
 
-def test_a_refused_model_call_is_the_turn_s_error(monkeypatch):
-    refusal = ProviderTurnRefused("The language model provider was switched to openai.")
-    monkeypatch.setattr(graph, "_run_llm_iteration_plan", AsyncMock(side_effect=refusal))
+_REFUSED = "The language model provider was switched to openai."
+
+
+@pytest.mark.parametrize(
+    ("failure", "told"),
+    [
+        pytest.param(ProviderTurnRefused(_REFUSED), _REFUSED, id="a-refusal-gives-its-reason"),
+        pytest.param(aiohttp.ClientError("llm-host-9 said no"), "LLM error: Request failed", id="else-no-detail"),
+    ],
+)
+def test_a_failed_model_call_is_the_turn_s_error(monkeypatch, failure, told):
+    monkeypatch.setattr(graph, "_run_llm_iteration_plan", AsyncMock(side_effect=failure))
     streamed: list = []
     state = {"session_id": "s"}
 
@@ -165,8 +175,8 @@ def test_a_refused_model_call_is_the_turn_s_error(monkeypatch):
         graph._generate_response_planned(state, MagicMock(), MagicMock(), 1, [], streamed.append, "step", 0.0)
     )
 
-    assert result["error"] == str(refusal)
-    assert streamed == [{"type": "error", "content": str(refusal)}]
+    assert result["error"] == told
+    assert streamed == [{"type": "error", "content": told}]
 
 
 def _interpreter(monkeypatch) -> tuple[LLMHandlerMixin, SimpleNamespace]:
