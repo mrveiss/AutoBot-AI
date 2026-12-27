@@ -393,6 +393,38 @@ def test_planted_regression_a_fatal_cleanup_task_is_caught() -> None:
     assert _non_fatal_cleanup_task_names(synthetic) == ["planted fatal cleanup"]
 
 
+def _cleanups_without_a_warning(always_tasks: list[dict]) -> list[str]:
+    """Names of `always:` cleanup tasks whose failure nobody is told about (#16373).
+
+    `failed_when: false` hides it, so the result must be registered and read by
+    a `debug` task that prints a WARNING when the result carries a `msg` (what
+    a failed module returns; `is failed` is false under `failed_when: false`)."""
+    warnings = [
+        str(t) for t in always_tasks if "WARNING" in str(t.get("ansible.builtin.debug")) and ".msg is defined" in str(t)
+    ]
+    return [
+        str(t.get("name"))
+        for t in always_tasks
+        if "ansible.builtin.file" in t and not (t.get("register") and any(t["register"] in w for w in warnings))
+    ]
+
+
+def test_a_failed_cleanup_is_reported() -> None:
+    always = _shared_task()["always"]
+    assert sum("ansible.builtin.file" in t for t in always) == 2, "expected the two temp-file cleanups"
+    assert _cleanups_without_a_warning(always) == []
+
+
+def test_planted_regression_a_silent_cleanup_is_caught() -> None:
+    cleanup = {"name": "planted", "ansible.builtin.file": {"path": "/tmp/a", "state": "absent"}}
+    warning = {"ansible.builtin.debug": {"msg": "WARNING: {{ _sd_a.msg }}"}, "when": "_sd_a.msg is defined"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, warning]) == []
+    assert _cleanups_without_a_warning([cleanup, warning]) == ["planted"]
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_b"}, warning]) == ["planted"]
+    never_true = {**warning, "when": "_sd_a is failed"}
+    assert _cleanups_without_a_warning([{**cleanup, "register": "_sd_a"}, never_true]) == ["planted"]
+
+
 # --------------------------------------------------------------------------
 # finding 3: every use of `_sd_need_bootstrap` (a fact that can come back as
 # the truthy STRING "False") is filtered through `| bool`.

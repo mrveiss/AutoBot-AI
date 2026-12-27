@@ -29,15 +29,24 @@ Test 4: each include's own `sync_deletions_target_dir` must match where the
     }}/<name>.tar.gz`) names which loop item built it. AI Stack is the one
     site that loop does NOT build -- its own "[PRE-FLIGHT] Create AI Stack
     archive" task packs a different tree (also confirmed `--prefix`-free),
-    and its `unarchive` uses `--strip-components=4` to flatten straight into
-    `dest`, so `dest` alone IS the landing directory there; that branch is
-    unchanged from before. All 12 sites resolve statically -- none are
-    undeterminable.
+    and its `unarchive` uses `--strip-components=4`, which removes the four
+    directories of that path, so its files land in `dest` itself. The landing
+    directory is derived from the count and the packed path (#16373), so a
+    count that no longer fits the path fails. All 12 sites resolve
+    statically -- none are undeterminable.
 Test 5: no two includes with DIFFERENT `sync_deletions_source_dir` values
     may have equal or nested `sync_deletions_target_dir` values (segment-
     compared, so `/x/a` is never mistaken for a parent of `/x/ab`). Equal
     target + equal source stays allowed -- today's three `autobot_shared`
     passes, safe because the shared marker makes the later passes no-ops.
+
+Boundary (#16373): both tests cover the 12 includes in `update-all-nodes.yml`
+and nothing else. The four role includes (`roles/backend`, `roles/frontend`,
+`roles/slm_agent`, `roles/slm_manager`) are outside them: their targets are
+role variables (`backend_code_dir`, `frontend_install_dir`, `slm_agent_dir`,
+`slm_backend_dir`) that an inventory may override, so the real directory is
+not known from the repository. A role include that reaches another component's
+files is NOT caught here.
 """
 
 from __future__ import annotations
@@ -94,28 +103,57 @@ _AI_STACK_ARCHIVE_TASK_NAME = "[PRE-FLIGHT] Create AI Stack archive"
 _ARCHIVE_BASENAME_RE = re.compile(r"([^/{}]+)\.tar\.gz$")
 
 
-def _assert_no_archive_prefix_rewrite(task: dict) -> None:
-    """`git archive -- <path>` with no `--prefix` stores every entry UNDER
-    `<path>` itself -- the whole landing-dir derivation below assumes that.
-    A `--prefix` would rewrite the archive's top-level name, so catch it
-    here instead of silently deriving the wrong directory (#16310 round
-    13c)."""
-    cmd = str(task.get("shell", ""))
+_COMMAND_MODULES = ("shell", "ansible.builtin.shell", "command", "ansible.builtin.command")
+_JINJA_EXPRESSION_RE = re.compile(r"\{\{.*?\}\}")
+_GIT_ARCHIVE_RE = re.compile(r"\sarchive\s+(?P<tree>.*?)\s+--\s+(?P<paths>[^|>]+)")
+_ARCHIVE_OUTPUT_RE = re.compile(r">\s*\S.*?/([^/{}\s]+)\.tar\.gz\s*$")
+_STRIP_COMPONENTS_RE = re.compile(r"--strip-components=(\d+)$")
+
+
+def _command_text(task: dict) -> str:
+    """The command line *task* runs, under any spelling of the command modules.
+    A task without one fails: reading a missing key as "" would let every check
+    below pass with nothing checked (#16373)."""
+    for module in _COMMAND_MODULES:
+        args = task.get(module)
+        text = args.get("cmd") if isinstance(args, dict) else args
+        if text:
+            return str(text)
+    raise AssertionError(f"{task.get('name')}: no command found under any of {_COMMAND_MODULES}")
+
+
+def _archived_pathspec(task: dict) -> str:
+    """The `<path>` of the task's `git archive <tree> -- <path>`.
+
+    That form with no `--prefix` stores every entry UNDER `<path>` itself --
+    the whole landing-dir derivation below assumes that. A `--prefix` renames
+    the archive's top level (#16310 round 13c), and a `<ref>:<path>` tree
+    drops `<path>` without any prefix (#16373), so both fail here instead of
+    silently giving the wrong directory."""
+    cmd = _command_text(task)
     assert "--prefix" not in cmd, (
         f"{task.get('name')}: git archive command uses --prefix -- the landing-dir derivation below must be "
         "updated to account for the rewritten path, not assumed away"
     )
+    match = _GIT_ARCHIVE_RE.search(cmd)
+    assert match, f"{task.get('name')}: no `git archive <tree> -- <path>` found in {cmd!r}"
+    tree = _JINJA_EXPRESSION_RE.sub("REF", match["tree"])
+    assert ":" not in tree, (
+        f"{task.get('name')}: git archive packs the tree {match['tree']!r} -- the <ref>:<path> form drops <path> "
+        "from every entry, so the files would not land where the derivation below says"
+    )
+    return match["paths"].strip()
 
 
 def _archive_name_to_source_path(tasks: list[dict]) -> dict[str, str]:
     """name -> repo-relative path for every entry in Play 0's `git archive`
     loop, read from the playbook itself: the archive an unarchive task's
-    `src` basename names IS one of these loop items. Also confirms the AI
-    Stack archive task (built outside the loop) is `--prefix`-free, since
-    its landing dir is derived separately, via --strip-components."""
+    `src` basename names IS one of these loop items. The AI Stack archive is
+    built outside the loop, so its name and path come from its own command."""
     idx = _index_of(tasks, lambda t: _ARCHIVE_LOOP_TASK_NAME in str(t.get("name", "")))
     assert idx != -1, f"{_ARCHIVE_LOOP_TASK_NAME!r} task not found"
-    _assert_no_archive_prefix_rewrite(tasks[idx])
+    pathspec = _archived_pathspec(tasks[idx])
+    assert pathspec == "{{ item.path }}", f"{_ARCHIVE_LOOP_TASK_NAME!r} packs {pathspec!r}, not the loop item's path"
     mapping = {}
     for item in tasks[idx].get("loop") or []:
         assert (
@@ -125,7 +163,9 @@ def _archive_name_to_source_path(tasks: list[dict]) -> dict[str, str]:
 
     ai_stack_idx = _index_of(tasks, lambda t: _AI_STACK_ARCHIVE_TASK_NAME in str(t.get("name", "")))
     assert ai_stack_idx != -1, f"{_AI_STACK_ARCHIVE_TASK_NAME!r} task not found"
-    _assert_no_archive_prefix_rewrite(tasks[ai_stack_idx])
+    output = _ARCHIVE_OUTPUT_RE.search(_command_text(tasks[ai_stack_idx]).strip())
+    assert output, f"{_AI_STACK_ARCHIVE_TASK_NAME!r}: no <name>.tar.gz output in its command"
+    mapping[output.group(1)] = _archived_pathspec(tasks[ai_stack_idx])
     return mapping
 
 
@@ -137,16 +177,35 @@ def _archive_name_from_src(src: str) -> str:
     return match.group(1)
 
 
-def _archive_relative_landing_dir(dest: str, archive_path: str) -> str:
+def _archive_relative_landing_dir(dest: str, archive_path: str, stripped: int = 0) -> str:
     """Where `git archive -- <archive_path>` (no --prefix) lands once
     unarchived into a bare `dest`: entries sit under `archive_path` itself,
     so the landing directory is `dest` joined with `archive_path`, trailing
     slashes dropped on both sides. An archive may also carry root-level FILES
     (`autobot_shared/ .python-version`, #20942); those land beside the tree, not in
-    it, so the landing dir is the one directory (trailing-slash) token."""
+    it, so the landing dir is the one directory (trailing-slash) token.
+
+    *stripped* is tar's `--strip-components`: that many leading directories are
+    gone. Below the path's depth the rest still sits under `dest`; above it the
+    count eats into the tree's own directories, and nothing lands as a tree."""
     dirs = [tok for tok in archive_path.split() if tok.endswith("/")]
     assert len(dirs) == 1, f"archive path {archive_path!r} must name exactly one directory (plus optional files)"
-    return f"{_normalize_dir(dest)}/{dirs[0].strip('/')}"
+    segments = _path_segments(dirs[0])
+    assert stripped <= len(
+        segments
+    ), f"--strip-components={stripped} removes more than the {len(segments)} directories of {dirs[0]!r}"
+    return "/".join([_normalize_dir(dest), *segments[stripped:]])
+
+
+def _stripped_components(task: dict, args: dict) -> int:
+    """tar's `--strip-components` count, 0 without one. Any other option fails:
+    it may move the files too (`--transform`), and this module cannot tell."""
+    counts = [0]
+    for opt in args.get("extra_opts") or []:
+        match = _STRIP_COMPONENTS_RE.fullmatch(str(opt))
+        assert match, f"{task.get('name')}: extra_opts holds {opt!r}, which this derivation does not know"
+        counts.append(int(match.group(1)))
+    return counts[-1]
 
 
 def _sync_module_args(task: dict) -> tuple[str, dict]:
@@ -176,16 +235,12 @@ def _actual_sync_dest(task: dict, archive_paths: dict[str, str]) -> str:
     if module in ("synchronize", "copy"):
         return _normalize_dir(str(dest))
     assert module == "unarchive", f"{task.get('name')}: unrecognized sync module {module!r}"
-    extra_opts = args.get("extra_opts") or []
-    if any(re.match(r"--strip-components=\d+$", str(opt)) for opt in extra_opts):
-        # the archive is flattened directly into dest -- dest IS the landing dir (AI Stack).
-        return _normalize_dir(str(dest))
     archive_name = _archive_name_from_src(str(args.get("src") or ""))
     assert archive_name in archive_paths, (
         f"{task.get('name')}: archive {archive_name!r} is not in Play 0's archive loop -- add it there, or this "
         "derivation cannot resolve where it lands"
     )
-    return _archive_relative_landing_dir(str(dest), archive_paths[archive_name])
+    return _archive_relative_landing_dir(str(dest), archive_paths[archive_name], _stripped_components(task, args))
 
 
 def _assert_site_lands_at_target(
@@ -219,6 +274,83 @@ def test_unrecognized_archive_name_fails_loudly() -> None:
         _actual_sync_dest(task, {"widget": "widget-src/"})
 
 
+def _command_spellings(command: str) -> list[dict]:
+    """One archive task per way of writing its command: every module name, as plain text and with `cmd:`."""
+    return [{module: value} for module in _COMMAND_MODULES for value in (command, {"cmd": command})]
+
+
+@pytest.mark.parametrize("task", _command_spellings("git archive HEAD -- widget-src/ | gzip > out/widget.tar.gz"))
+def test_every_spelling_of_the_archive_command_is_read(task: dict) -> None:
+    assert _archived_pathspec(task) == "widget-src/"
+
+
+@pytest.mark.parametrize("task", _command_spellings("git archive HEAD --prefix=renamed/ -- widget-src/ | gzip > a"))
+def test_a_prefix_is_caught_under_every_spelling(task: dict) -> None:
+    """The check read only `shell`, so another spelling passed with nothing checked (#16373)."""
+    with pytest.raises(AssertionError, match="--prefix"):
+        _archived_pathspec(task)
+
+
+@pytest.mark.parametrize("task", [{"name": "Synthetic"}, {"shell": ""}, {"ansible.builtin.command": {"chdir": "/x"}}])
+def test_an_archive_task_without_a_command_fails_loudly(task: dict) -> None:
+    with pytest.raises(AssertionError, match="no command found"):
+        _archived_pathspec(task)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git archive HEAD:widget-src -- . | gzip > a",
+        "git archive {{ deploy_ref }}:{{ item.path }} -- . | gzip > a",
+    ],
+)
+def test_a_ref_and_path_tree_is_caught(command: str) -> None:
+    """`<ref>:<path>` flattens the paths without any `--prefix` (#16373)."""
+    with pytest.raises(AssertionError, match="<ref>:<path>"):
+        _archived_pathspec({"shell": command})
+
+
+def test_an_archive_without_a_pathspec_fails_loudly() -> None:
+    with pytest.raises(AssertionError, match="no `git archive"):
+        _archived_pathspec({"shell": "git archive HEAD:widget-src | gzip > a"})
+
+
+def test_the_ai_stack_archive_is_read_from_its_own_task() -> None:
+    paths = _archive_name_to_source_path(_flatten(_load_tasks(_UPDATE_ALL_PLAYBOOK)))
+    assert paths["ai-stack"] == "autobot-infrastructure/shared/docker/ai-stack/"
+
+
+@pytest.mark.parametrize(
+    "stripped, landing",
+    [(0, "/opt/autobot/w/a/b/c"), (2, "/opt/autobot/w/c"), (3, "/opt/autobot/w")],
+)
+def test_the_landing_dir_follows_the_strip_count(stripped: int, landing: str) -> None:
+    assert _archive_relative_landing_dir("/opt/autobot/w/", "a/b/c/", stripped) == landing
+
+
+@pytest.mark.parametrize("count, message", [(3, "does not match"), (5, "removes more than")])
+def test_planted_regression_a_strip_count_that_does_not_fit_the_path_is_caught(count: int, message: str) -> None:
+    """Any count used to be read as "dest is the landing directory" (#16373)."""
+    task = {
+        "name": "Synthetic | Deploy widget",
+        "unarchive": {
+            "src": "{{ deploy_tmp }}/widget.tar.gz",
+            "dest": "/opt/autobot/widget/",
+            "extra_opts": [f"--strip-components={count}"],
+        },
+    }
+    with pytest.raises(AssertionError, match=message):
+        _assert_site_lands_at_target(
+            task, {"widget": "a/b/c/widget/"}, "/opt/autobot/widget", "Widget (planted)", "Synthetic | Deploy widget"
+        )
+
+
+@pytest.mark.parametrize("option", ["--transform=s/a/b/", "--strip-components"])
+def test_an_unknown_unpack_option_fails_loudly(option: str) -> None:
+    with pytest.raises(AssertionError, match="does not know"):
+        _stripped_components({"name": "Synthetic"}, {"extra_opts": [option, "4"]})
+
+
 def test_archive_task_with_a_prefix_rewrite_fails_loudly() -> None:
     """A `git archive --prefix=...` would move the archive's own top-level
     name out from under `item.path` -- this derivation assumes there is
@@ -228,7 +360,7 @@ def test_archive_task_with_a_prefix_rewrite_fails_loudly() -> None:
         "shell": "git archive HEAD --prefix=renamed/ -- widget/ | gzip > out.tar.gz",
     }
     with pytest.raises(AssertionError, match="--prefix"):
-        _assert_no_archive_prefix_rewrite(task)
+        _archived_pathspec(task)
 
 
 def test_planted_regression_mismatched_landing_dir_is_caught() -> None:
