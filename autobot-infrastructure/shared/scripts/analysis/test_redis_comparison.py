@@ -33,6 +33,28 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
+class SearchIndexUnavailable(RuntimeError):
+    """The database cannot hold a search index, so the probe that needs one was not run."""
+
+
+def _require_indexable(database: str) -> None:
+    """Refuse a database Redis Search cannot index: FT.CREATE works in database 0 only."""
+    number = database_number(database)
+    if number != 0:
+        raise SearchIndexUnavailable(
+            f"the '{database}' database is number {number}, and Redis Search keeps indexes in database 0 only. "
+            "Test documents must not be written to database 0, which holds live data."
+        )
+
+
+def _log_failed_probe(name: str, exc: Exception) -> None:
+    """A probe that could not be run is not a failed one, and says so."""
+    if isinstance(exc, SearchIndexUnavailable):
+        logger.warning("%s probe NOT RUN, nothing was written: %s", name, exc)
+    else:
+        logger.error("❌ %s Redis test failed: %s", name, exc, exc_info=exc)
+
+
 async def test_redis_connection():
     """Test basic Redis connectivity"""
     logger.info("=== Testing Redis Connection ===")
@@ -66,6 +88,7 @@ async def test_llamaindex_redis():
     """Test LlamaIndex Redis integration with existing data"""
     logger.info("\n=== Testing LlamaIndex Redis Integration ===")
     try:
+        _require_indexable("knowledge")
         from llama_index.core import StorageContext, VectorStoreIndex
         from llama_index.embeddings.ollama import OllamaEmbedding
         from llama_index.vector_stores.redis import RedisVectorStore
@@ -111,10 +134,7 @@ async def test_llamaindex_redis():
         return True, len(response.source_nodes)
 
     except Exception as e:
-        logger.error(f"❌ LlamaIndex Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LlamaIndex", e)
         return False, 0
 
 
@@ -180,6 +200,7 @@ async def _test_existing_data_access(embeddings):
         return False, 0
 
     try:
+        _require_indexable("knowledge")
         existing_store = LangChainRedisStore(
             index_name="llama_index",
             embedding=embeddings,
@@ -207,6 +228,7 @@ async def test_langchain_redis():
     logger.info("\n=== Testing LangChain Redis Integration ===")
     arm = NOT_MEASURED
     try:
+        _require_indexable("prompts")  # before the store is built: building it creates the index
         # #14871: this probe's try body was an empty `pass`, so the import it
         # was meant to attempt had been stripped and `modern_langchain` was
         # unconditionally True. The script logged "Using new langchain-redis
@@ -264,10 +286,7 @@ async def test_langchain_redis():
         return True, len(results), arm
 
     except Exception as e:
-        logger.error(f"❌ LangChain Redis test failed: {e}")
-        import traceback
-
-        logger.error(traceback.format_exc())
+        _log_failed_probe("LangChain", e)
         return False, 0, arm
 
 
@@ -382,7 +401,7 @@ async def main():
         logger.warning(
             "The modern langchain-redis arm was NOT MEASURED - any LangChain "
             "number below came from the legacy langchain_community store. "
-            "Install it and re-run before drawing a conclusion: %s",
+            "The reason is logged above. If the package is missing, install it and re-run: %s",
             INSTALL_HINT,
         )
 

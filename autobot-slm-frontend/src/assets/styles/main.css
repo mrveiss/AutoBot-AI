@@ -205,18 +205,18 @@
   color: var(--text);
 }
 
-:root[data-theme='contrast'] select {
+:root[data-theme='contrast'] select:not([data-slot]) {
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
 }
 
-:root[data-theme='contrast'] table thead {
+:root[data-theme='contrast'] table:not([data-slot]) thead {
   background-color: var(--surface2) !important;
 }
 
-:root[data-theme='contrast'] table th,
-:root[data-theme='contrast'] table td {
+:root[data-theme='contrast'] table th:not([data-slot]),
+:root[data-theme='contrast'] table td:not([data-slot]) {
   color: var(--text) !important;
   border-color: var(--border) !important;
 }
@@ -250,20 +250,21 @@
   color: var(--text);
 }
 
-:root[data-theme='dark'] select,
-:root[data-theme='dark'] input,
-:root[data-theme='dark'] textarea {
+/* Plain controls only: a shared kit control takes its colours from its own tokens (#14778). */
+:root[data-theme='dark'] select:not([data-slot]),
+:root[data-theme='dark'] input:not([data-slot]),
+:root[data-theme='dark'] textarea:not([data-slot]) {
   background-color: var(--surface) !important;
   border-color: var(--border) !important;
   color: var(--text) !important;
 }
 
-:root[data-theme='dark'] table thead {
+:root[data-theme='dark'] table:not([data-slot]) thead {
   background-color: var(--surface2) !important;
 }
 
-:root[data-theme='dark'] table th,
-:root[data-theme='dark'] table td {
+:root[data-theme='dark'] table th:not([data-slot]),
+:root[data-theme='dark'] table td:not([data-slot]) {
   color: var(--text) !important;
   border-color: var(--border) !important;
 }

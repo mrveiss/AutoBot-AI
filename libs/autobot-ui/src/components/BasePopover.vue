@@ -10,7 +10,7 @@
   wrapper supplies the structure and the `--aui-*` styling. The kit holds no strings: `label`
   is the panel's accessible name, translated by the app.
 
-    props  : label, open (v-model, optional), size (sm | md | lg), side, align
+    props  : label, open (v-model, optional), size (sm | md | lg), side, align, dir
     slots  : `trigger` — one focusable element (receives the trigger behaviour);
              default — the panel content, scoped `{ close }`
     emits  : update:open
@@ -19,11 +19,13 @@
   scoped style does not reliably reach the inner positioned element. Every class is `aui-popover`.
 -->
 <script setup lang="ts">
+import { computed } from 'vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
+import { resolveDirection, type KitDirection } from '../utils/direction'
 
 export type PopoverSize = 'sm' | 'md' | 'lg'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     /** Accessible name of the panel (translated by the app). */
     label: string
@@ -31,11 +33,15 @@ withDefaults(
     size?: PopoverSize
     side?: 'top' | 'right' | 'bottom' | 'left'
     align?: 'start' | 'center' | 'end'
+    /** Reading direction; the document's when absent. */
+    dir?: KitDirection
   }>(),
-  { open: undefined, size: 'md', side: 'bottom', align: 'center' },
+  { open: undefined, size: 'md', side: 'bottom', align: 'center', dir: undefined },
 )
 
 const emit = defineEmits<{ 'update:open': [open: boolean] }>()
+
+const direction = computed(() => resolveDirection(props.dir))
 </script>
 
 <template>
@@ -50,6 +56,7 @@ const emit = defineEmits<{ 'update:open': [open: boolean] }>()
         :aria-label="label"
         :side="side"
         :align="align"
+        :dir="direction"
         :side-offset="8"
         :collision-padding="8"
       >
