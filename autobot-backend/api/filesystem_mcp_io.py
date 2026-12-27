@@ -20,16 +20,31 @@ from autobot_shared.generated_file_output import write_atomically
 from utils.io_executor import run_in_file_executor
 
 
+def _new_file_mode(status_path: str = "/proc/self/status") -> int:
+    """The mode this process's umask gives a new file.
+
+    Read from the kernel: ``os.umask`` can only be read by setting it, which races with every other thread.
+    Owner-only when it cannot be read, so that a new file is never more open than the service meant.
+    """
+    try:
+        with open(status_path, encoding="utf-8", errors="replace") as status:
+            umask = next(int(line.split()[1], 8) for line in status if line.startswith("Umask:"))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return 0o600
+    return 0o666 & ~umask
+
+
 def _replace_file(path: str, content: str) -> None:
     """Replace the file at the validated *path* in one step, so a stopped write never leaves half a file.
 
-    Mode, owner and group are kept. A target that is not a regular file, or that this process may not write,
+    An existing file keeps its mode, owner and group (not ACLs or extended attributes); a new one follows the
+    service's umask. A target that is not a regular file, or that this process may not write,
     is refused: a rename in a writable folder would otherwise get past the file's own permissions.
     """
     target = Path(path)
     if target.exists() and not (target.is_file() and os.access(target, os.W_OK)):
         raise PermissionError("target is not a writable regular file")
-    write_atomically(target, content, keep_owner=True)
+    write_atomically(target, content, keep_owner=True, new_mode=_new_file_mode())
 
 
 async def replace_file(path: str, content: str) -> None:

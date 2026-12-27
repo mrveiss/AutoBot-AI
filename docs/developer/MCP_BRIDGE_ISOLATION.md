@@ -23,7 +23,7 @@ bridge could stall or crash the entire backend.
          |          |
          |          v
          |    worker_entrypoint.py <bridge>
-         |    (rlimits: CPU, AS, NOFILE, NPROC)
+         |    (rlimits: AS, NOFILE, CPU per request)
          |    JSON-RPC over stdio
          |
          +--> IsolationMode.CONTAINER  -> docker/mcp-bridges.yml
@@ -57,12 +57,21 @@ bridge could stall or crash the entire backend.
 |---|---|---|
 | `MCP_ISOLATION_MODE` | `inprocess` | Global fallback when bridge has no explicit category |
 | `MCP_ISOLATION_MODE_<BRIDGE>` | - | Per-bridge override (bridge name upper-cased) |
-| `MCP_BRIDGE_CPU_LIMIT` | `30` | Default CPU seconds per worker (RLIMIT_CPU) |
+| `MCP_BRIDGE_CPU_LIMIT` | `30` | CPU seconds a worker may use per request (RLIMIT_CPU, renewed before each) |
+| `MCP_BRIDGE_EXTERNAL_CPU_LIMIT` | `3600` | CPU seconds an external MCP server's process may use over its life |
 | `MCP_BRIDGE_MEM_LIMIT_MB` | `512` | Default address-space cap per worker (RLIMIT_AS) |
 | `MCP_BRIDGE_NOFILE_LIMIT` | `256` | Default open-file cap per worker (RLIMIT_NOFILE) |
-| `MCP_BRIDGE_RESTART_MAX` | `5` | Worker restarts before circuit breaker trips |
+| `MCP_BRIDGE_RESTART_MAX` | `5` | Worker restarts within the fault window before the circuit breaker trips |
+| `AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S` | `600` | Faults further apart than this do not add up; a tripped bridge is tried again after it |
+| `AUTOBOT_MCP_ISOLATED_START_ALLOWANCE_S` | `60` | Extra wall time for a fresh worker's first request |
+| `AUTOBOT_MCP_ISOLATED_STOP_GRACE_S` | `3` | Seconds a stopping worker gets before SIGKILL |
 
 Per-bridge overrides: `MCP_BRIDGE_CPU_LIMIT_BROWSER_MCP=60`, etc.
+
+Bridge workers get no process limit (RLIMIT_NPROC): it counts every process and thread of the user, across
+containers without a user namespace, so a count taken by the worker can fall short and stop it from starting
+a thread. An external MCP server's command (`skills/sync/mcp_transport.py`) gets one: what its user runs at
+spawn plus 256, at least 64. Each request has a wall-time limit.
 
 ## Caller API
 
@@ -74,8 +83,7 @@ dispatcher unchanged from the caller perspective."
 ## Failure Modes
 
 - **Worker crash** -> auto-restart, counted against `restart_max`; after
-  the budget is exhausted the bridge is marked permanently failed and
-  subsequent dispatches return `success=False`.
+  the budget is exhausted the bridge is off until the fault window passes.
 - **Slow tool call** -> `asyncio.wait_for` timeout kills the worker
   (SIGKILL) and the next call respawns.
 - **Parse error on response** -> surfaced as transport error, same recovery

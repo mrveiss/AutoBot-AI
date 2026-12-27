@@ -102,7 +102,7 @@ class TestApplyRlimits:
 
     def test_sets_cpu_memory_and_nofile(self) -> None:
         with patch("resource.setrlimit") as mock_setrlimit:
-            apply_rlimits(cpu_seconds=30, memory_mb=512, nofile=256)
+            apply_rlimits(cpu_seconds=30, memory_mb=512, nofile=256, nproc=64)
 
         calls = {c.args[0]: c.args[1] for c in mock_setrlimit.call_args_list}
         import resource
@@ -122,7 +122,7 @@ class TestApplyRlimits:
         assert resource.RLIMIT_CPU not in limited
         assert resource.RLIMIT_AS not in limited
         assert resource.RLIMIT_NOFILE not in limited
-        assert resource.RLIMIT_NPROC in limited  # fork-bomb cap always applied
+        assert resource.RLIMIT_NPROC not in limited  # only asked for by an external command
 
     def test_nproc_failure_is_swallowed(self) -> None:
         """A platform that refuses RLIMIT_NPROC must not break the other limits."""
@@ -133,4 +133,4 @@ class TestApplyRlimits:
                 raise OSError("not permitted")
 
         with patch("resource.setrlimit", side_effect=_raise_on_nproc):
-            apply_rlimits(cpu_seconds=30, memory_mb=512, nofile=256)  # does not raise
+            apply_rlimits(cpu_seconds=30, memory_mb=512, nofile=256, nproc=64)  # does not raise

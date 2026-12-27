@@ -59,9 +59,7 @@ from services.mcp_isolation_config import (  # noqa: E402
     RESULT_TOO_LARGE_CODE,
     RPC_LINE_LIMIT_BYTES,
     apply_rlimits,
-    policy_for,
     renew_cpu_allowance,
-    worker_nproc_limit,
 )
 from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES  # noqa: E402
 
@@ -83,13 +81,12 @@ class ToolArgumentsError(Exception):
     """The arguments do not fit the tool's body model; the message names fields only."""
 
 
-def _apply_rlimits(bridge_module: str) -> None:
-    """Apply the CPU, memory, file and process limits (#3229)."""
+def _apply_rlimits() -> None:
+    """Apply the memory, file and CPU limits (#3229). No process limit: see ``external_nproc_limit`` (#22474)."""
     apply_rlimits(
         cpu_seconds=0,  # renewed per request instead, so it never adds up over the worker's life (#22474)
         memory_mb=int(config.mcp_worker_mem_mb or 0),
         nofile=int(config.mcp_worker_nofile or 0),
-        nproc=worker_nproc_limit(policy_for(bridge_module).nproc_headroom),
     )
     renew_cpu_allowance(int(config.mcp_worker_cpu_seconds or 0))
 
@@ -310,7 +307,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         logger.error("usage: worker_entrypoint.py <bridge_module>")
         sys.exit(2)
-    _apply_rlimits(sys.argv[1])
+    _apply_rlimits()
     run_or_schedule(_serve(sys.argv[1]))
 
 

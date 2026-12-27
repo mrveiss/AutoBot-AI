@@ -11,13 +11,15 @@ Nothing here depends on how many threads the user running the tests has: the pro
 import asyncio
 import os
 import resource
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
-from services.mcp_admin_access import recorded_call
+from services.mcp_admin_access import bridge_call_failure, recorded_call
+from services.mcp_bridge_workers.worker_entrypoint import _apply_rlimits
 from services.mcp_isolated_runtime import IsolatedBridgeClient
-from services.mcp_isolation_config import apply_rlimits, policy_for, renew_cpu_allowance, worker_nproc_limit
+from services.mcp_isolation_config import external_nproc_limit, policy_for, renew_cpu_allowance
 
 
 def _process(proc_root, pid: int, uid: int, threads: int) -> None:
@@ -26,21 +28,25 @@ def _process(proc_root, pid: int, uid: int, threads: int) -> None:
     (proc_root / str(pid) / "status").write_text(status, encoding="utf-8")
 
 
-def test_the_worker_limit_is_what_the_user_runs_plus_the_headroom(tmp_path) -> None:
+def test_an_external_commands_cap_is_what_the_user_runs_plus_the_headroom(tmp_path) -> None:
     _process(tmp_path, 1, os.getuid(), 500)
     _process(tmp_path, 2, os.getuid(), 31)
     _process(tmp_path, 3, os.getuid() + 1, 900)  # another user's: not counted
     (tmp_path / "4").mkdir()  # ended while being read
     (tmp_path / "self").mkdir()
 
-    assert worker_nproc_limit(256, str(tmp_path)) == 787
+    assert external_nproc_limit(str(tmp_path)) == 787
 
 
-def test_no_limit_is_guessed_when_the_processes_cannot_be_counted(tmp_path) -> None:
-    assert worker_nproc_limit(256, str(tmp_path / "missing")) == 0
+def test_the_cap_stays_64_when_the_processes_cannot_be_counted(tmp_path) -> None:
+    assert external_nproc_limit(str(tmp_path / "missing")) == 64
+
+
+def test_a_bridge_worker_sets_no_process_limit() -> None:
     with patch("resource.setrlimit") as setrlimit:
-        apply_rlimits(cpu_seconds=0, memory_mb=0, nofile=0, nproc=0)
-    setrlimit.assert_not_called()
+        _apply_rlimits()
+
+    assert resource.RLIMIT_NPROC not in {call.args[0] for call in setrlimit.call_args_list}
 
 
 def test_the_cpu_allowance_starts_from_what_the_process_has_used() -> None:
@@ -59,6 +65,21 @@ async def test_a_call_that_may_have_run_is_recorded_as_unknown() -> None:
         await recorded_call("user", "write_file", "filesystem_mcp", None, AsyncMock(return_value=lost))
 
     assert [call.args[3] for call in recorded.await_args_list] == ["admitted", "unknown"]
+
+
+@pytest.mark.parametrize(
+    ("error", "lost"),
+    [
+        (aiohttp.ServerDisconnectedError(), True),
+        (aiohttp.ClientOSError(104, "reset"), True),
+        (TimeoutError(), True),
+        (aiohttp.ConnectionTimeoutError(), False),
+        (aiohttp.ClientConnectorError(MagicMock(), OSError(111, "refused")), False),
+        (ValueError("not sent"), False),
+    ],
+)
+def test_only_a_request_that_may_have_been_sent_may_have_run(error: BaseException, lost: bool) -> None:
+    assert bridge_call_failure("git_mcp", error).get("may_have_run", False) is lost
 
 
 @pytest.mark.asyncio

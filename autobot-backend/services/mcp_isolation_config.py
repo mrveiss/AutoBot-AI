@@ -20,6 +20,7 @@ Environment variables (read lazily so tests can override):
 from __future__ import annotations
 
 import os
+import resource
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, List
@@ -48,7 +49,7 @@ class BridgePolicy:
     memory_mb: int
     nofile: int
     restart_max: int
-    nproc_headroom: int = 256
+    external_cpu_seconds: int = 3600  # over an external server's whole life, unlike a worker's per request
 
 
 #: The longest line, request or reply, either end of a worker's pipe takes. The filesystem bridge's largest file
@@ -56,6 +57,9 @@ class BridgePolicy:
 RPC_LINE_LIMIT_BYTES = 6 * 10 * 1024 * 1024 + 1024 * 1024
 #: JSON-RPC error code of a reply that replaces a result over that limit: the tool ran, its result is lost.
 RESULT_TOO_LARGE_CODE = -32002
+# An external server's process cap: never under the floor, else what its user runs at spawn plus the headroom.
+_NPROC_FLOOR = 64
+_NPROC_HEADROOM = 256
 
 # Per-bridge risk categorisation (#3229 issue table).
 _HIGH_RISK = frozenset({"filesystem_mcp", "browser_mcp", "vnc_mcp"})
@@ -120,9 +124,9 @@ def policy_for(bridge: str) -> BridgePolicy:
             env_int("MCP_BRIDGE_NOFILE_LIMIT", 256),
         ),
         restart_max=env_int("MCP_BRIDGE_RESTART_MAX", 5),
-        nproc_headroom=env_int(
-            f"MCP_BRIDGE_NPROC_HEADROOM_{upper}",
-            env_int("MCP_BRIDGE_NPROC_HEADROOM", 256),
+        external_cpu_seconds=env_int(
+            f"MCP_BRIDGE_EXTERNAL_CPU_LIMIT_{upper}",
+            env_int("MCP_BRIDGE_EXTERNAL_CPU_LIMIT", 3600),
         ),
     )
 
@@ -150,23 +154,23 @@ def _user_task_count(proc_root: str = "/proc") -> int | None:
     return total or None
 
 
-def worker_nproc_limit(headroom: int, proc_root: str = "/proc") -> int:
-    """RLIMIT_NPROC for a bridge worker: what its user runs now plus *headroom*; 0 (leave unset) if unknown.
+def external_nproc_limit(proc_root: str = "/proc") -> int:
+    """RLIMIT_NPROC for an external MCP server's command. Call it in the parent: it reads ``/proc`` and may log.
 
-    RLIMIT_NPROC does **not** count this process's children. It counts every process and thread of the real
-    user, and a fork or a new thread fails once that total reaches the limit. So a small fixed number stops a
-    normal user's worker from starting any thread. The margin is shared with whatever else the user starts
-    while the worker lives. ``/proc`` may show less than the kernel counts (another PID namespace with the
-    same user), and root is not limited at all. When the count cannot be read the limit is left unset, so
-    the system's own per-user limit applies: a guessed number could fail every file call.
+    RLIMIT_NPROC does **not** count a process's children. It counts every process and thread of the real user,
+    and a fork or a new thread fails once that total reaches the limit, so the cap is what the user runs now
+    plus a fixed headroom, and never under 64. ``/proc`` can show less than the kernel counts (the same user
+    in another PID namespace, such as a container without a user namespace). 64 when nothing can be read.
+
+    Our own bridge workers get no such limit for that reason: a count that falls short leaves a worker unable
+    to start a thread, they run only our code, and they are already bound by memory, CPU, open files and the
+    time each request may take.
     """
-    if headroom <= 0:
-        return 0
     running = _user_task_count(proc_root)
     if running is None:
-        logger.warning("mcp_isolation: cannot count the user's processes; no process limit set for the worker")
-        return 0
-    return running + headroom
+        logger.warning("mcp_isolation: cannot count the user's processes; keeping the process cap at 64")
+        return _NPROC_FLOOR
+    return max(_NPROC_FLOOR, running + _NPROC_HEADROOM)
 
 
 def renew_cpu_allowance(cpu_seconds: int) -> None:
@@ -178,8 +182,6 @@ def renew_cpu_allowance(cpu_seconds: int) -> None:
     """
     if cpu_seconds <= 0:
         return
-    import resource
-
     usage = resource.getrusage(resource.RUSAGE_SELF)
     soft = int(usage.ru_utime + usage.ru_stime) + 1 + cpu_seconds
     _, hard = resource.getrlimit(resource.RLIMIT_CPU)
@@ -188,18 +190,17 @@ def renew_cpu_allowance(cpu_seconds: int) -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
 
 
-def apply_rlimits(cpu_seconds: int, memory_mb: int, nofile: int, nproc: int = 64) -> None:
-    """Apply RLIMIT_CPU, RLIMIT_AS, RLIMIT_NOFILE, and a fork-bomb NPROC cap (#3229).
+def apply_rlimits(cpu_seconds: int, memory_mb: int, nofile: int, nproc: int = 0) -> None:
+    """Apply RLIMIT_CPU, RLIMIT_AS, RLIMIT_NOFILE and, when asked, an RLIMIT_NPROC cap (#3229).
 
-    *nproc* counts all processes and threads of the user, not this process's: the default 64 is the cap for
-    an external command; a bridge worker passes :func:`worker_nproc_limit`. A limit <= 0 is left unset.
+    *nproc* counts all processes and threads of the user, not this process's; only an external command gets
+    one (:func:`external_nproc_limit`). A limit <= 0 is left unset. Nothing here reads files or logs, so it
+    is safe between fork and exec.
 
     Call this in the process the limits should bind: self-applied at worker startup
     (services/mcp_bridge_workers/worker_entrypoint.py) or as a subprocess preexec_fn before an
     admin-configured external command is exec'd (skills/sync/mcp_transport.py's StdioTransport, #11542).
     """
-    import resource
-
     if cpu_seconds > 0:
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
     if memory_mb > 0:
@@ -211,4 +212,4 @@ def apply_rlimits(cpu_seconds: int, memory_mb: int, nofile: int, nproc: int = 64
         try:
             resource.setrlimit(resource.RLIMIT_NPROC, (nproc, nproc))
         except (ValueError, OSError):
-            logger.debug("mcp_isolation: the process limit could not be set", exc_info=True)
+            pass  # over the system's hard limit, which then applies; nothing may log after a fork

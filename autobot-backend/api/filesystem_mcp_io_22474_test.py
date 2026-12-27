@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from api.filesystem_mcp_io import read_batch, replace_file
+from api.filesystem_mcp_io import _new_file_mode, read_batch, replace_file
 
 
 @pytest.fixture
@@ -48,6 +48,21 @@ async def test_a_file_that_may_not_be_written_is_refused(target) -> None:
             await replace_file(str(target), "after")
     with pytest.raises(PermissionError):
         await replace_file(str(target.parent), "after")  # a folder is not a regular file
+
+
+@pytest.mark.asyncio
+async def test_a_new_file_follows_the_umask(tmp_path) -> None:
+    with patch("api.filesystem_mcp_io._new_file_mode", return_value=0o660):
+        await replace_file(str(tmp_path / "new.txt"), "x")
+
+    assert (tmp_path / "new.txt").stat().st_mode & 0o777 == 0o660
+
+
+def test_the_umask_is_read_without_setting_it(tmp_path) -> None:
+    (tmp_path / "status").write_text("Name:\tx\nUmask:\t0027\n", encoding="utf-8")
+
+    assert _new_file_mode(str(tmp_path / "status")) == 0o640
+    assert _new_file_mode(str(tmp_path / "missing")) == 0o600
 
 
 @pytest.fixture

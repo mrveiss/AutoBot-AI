@@ -36,7 +36,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import key_headers
 from autobot_shared.ssot_config import config
-from services.mcp_admin_access import record_admin_tool, recorded_call, role_for_dispatch
+from services.mcp_admin_access import bridge_call_failure, record_admin_tool, recorded_call, role_for_dispatch
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
@@ -488,7 +488,8 @@ class MCPDispatcher:
             sent = self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved)
             if in_process and "Authorization" not in sent.get("headers", {}):  # #22474: unmarked, it reads as a person
                 return {"success": False, "result": "no run token could be made for this call", "bridge": bridge}
-            limit = aiohttp.ClientTimeout(total=30)
+            # sock_connect: a connect that times out is told apart from a reply that does, as nothing ran (#22474)
+            limit = aiohttp.ClientTimeout(total=30, sock_connect=config.timeout.connect)
             pending = (
                 http_client.get(url, timeout=limit, guard_egress=EGRESS_POLICY, **sent)
                 if tool_name in GET_TOOLS
@@ -511,10 +512,6 @@ class MCPDispatcher:
                     "result": f"Bridge {bridge} returned {response.status}: {text[:200]}",
                     "bridge": bridge,
                 }
-        except TimeoutError:  # the route may still be running it (#22474)
-            logger.error("MCPDispatcher: %s via %s timed out", tool_name, bridge)
-            lost = "Bridge call timed out; the call may have run"
-            return {"success": False, "result": lost, "bridge": bridge, "may_have_run": True}
         except Exception as exc:
             logger.error(
                 "MCPDispatcher: error calling %s via %s: %s",
@@ -522,11 +519,7 @@ class MCPDispatcher:
                 bridge,
                 exc,
             )
-            return {
-                "success": False,
-                "result": f"Bridge call failed: {exc}",
-                "bridge": bridge,
-            }
+            return bridge_call_failure(bridge, exc)
 
     # ------------------------------------------------------------------
     # Tool definition export

@@ -134,7 +134,6 @@ class IsolatedBridgeClient:
         env["MCP_WORKER_MEM_MB"] = str(self._policy.memory_mb)
         env["MCP_WORKER_NOFILE"] = str(self._policy.nofile)
         env["MCP_WORKER_LOG_LEVEL"] = config.log_level
-        env["MCP_BRIDGE_NPROC_HEADROOM"] = str(self._policy.nproc_headroom)
         env.update(_resolved_paths_env(env.get("PYTHONPATH", "")))
         # #13265: without the signing secret the worker cannot verify the run JWT
         # it receives, and MCP_RUN_JWT_ENFORCE=1 would reject every isolated call.
