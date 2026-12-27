@@ -114,6 +114,8 @@ async def _write_event(report: IntegrityReport) -> None:
 def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
     """The event of a failed run. ``breaks`` and ``nothing_new`` are read back by ``integrity``."""
     mark = report.published.mark
+    # An event that was still due when its break was accepted is written all the same: it is the break's record.
+    named = report.findings or [finding for finding, _who in report.accepted_findings]
     return audit.AuditEvent(
         category=audit.AuditCategory.SECURITY,
         action=AuditAction.AUDIT_INTEGRITY_FAILED.value,
@@ -123,7 +125,7 @@ def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
         metadata={
             "findings": dict(report.finding_counts),
             "found_at": [[finding.kind, finding.seq] for finding in report.findings[:_EVENT_FINDINGS]],
-            "first_seq": min(finding.seq for finding in report.findings),
+            "first_seq": min((finding.seq for finding in named), default=report.head_seq),
             "head_seq": report.head_seq,
             "from_seq": report.from_seq,
             "nothing_new": report.nothing_new and not (mark and mark.event_due),

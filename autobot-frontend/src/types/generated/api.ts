@@ -452,6 +452,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/audit/integrity/acceptance-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_audit_acceptance_api_audit_integrity_acceptance_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -42116,6 +42132,50 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AuditAcceptanceRequest */
+        AuditAcceptanceRequest: {
+            /** Reason */
+            reason: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditAcceptanceResponse */
+        AuditAcceptanceResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Finding Count */
+            finding_count: number;
+            /** Not Acceptable Count */
+            not_acceptable_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AuditAcceptedFinding */
+        AuditAcceptedFinding: {
+            /** Kind */
+            kind: string;
+            /** Seq */
+            seq: number;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Reason */
+            reason: string;
+            /** Proposed By */
+            proposed_by: string;
+            /** Accepted By */
+            accepted_by: string;
+            /** Accepted At */
+            accepted_at: string;
+            /** Approval Id */
+            approval_id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** AuditCleanupData */
         AuditCleanupData: {
             /**
@@ -42230,6 +42290,12 @@ export interface components {
             mark_rebuilt_at?: string | null;
             /** Finding Counts */
             finding_counts: {
+                [key: string]: number;
+            };
+            /** Accepted Findings */
+            accepted_findings?: components["schemas"]["AuditAcceptedFinding"][];
+            /** Accepted Counts */
+            accepted_counts?: {
                 [key: string]: number;
             };
         } & {
@@ -83103,6 +83169,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditIntegrityReport"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_audit_acceptance_api_audit_integrity_acceptance_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditAcceptanceRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditAcceptanceResponse"];
                 };
             };
             422: {

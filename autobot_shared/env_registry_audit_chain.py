@@ -119,3 +119,29 @@ register_env_var(
         component="security",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_ACCEPT_MAX_FINDINGS",
+        type=int,
+        default=200,
+        description=(
+            "Open audit chain findings one acceptance can hold (#23983); with more, none can be proposed. "
+            "Values below 1 are raised to 1; read by autobot-backend/services/audit/integrity.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_ACCEPT_MAX_REASON_CHARS",
+        type=int,
+        default=1000,
+        description=(
+            "Longest reason an administrator can give for accepting audit chain findings (#23983). "
+            "Values below 1 are raised to 1; read by autobot-backend/api/schemas_audit.py."
+        ),
+        component="security",
+    )
+)

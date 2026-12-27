@@ -116,6 +116,7 @@ class AuditAction(str, Enum):
     ADMIN_ACTION = "admin.action"
     AUDIT_INTEGRITY_FAILED = "audit.integrity_failed"  # #22005: a verification of the audit chain found a fault
     AUDIT_GUARD_MISSING = "audit.guard_missing"  # #22004: a trigger that protects stored audit rows is not active
+    AUDIT_FINDINGS_ACCEPTED = "audit.findings_accepted"  # #23983: known audit chain findings were accepted
     VERIFIER_DEGRADED = "verifier.degraded"  # #21844: an action ran with no verifier reading
     CHAT_INVALID_TOOL_CALLS_ABORT = (
         "chat.invalid_tool_calls_abort"  # #22249: a turn stopped after repeated invalid tool calls

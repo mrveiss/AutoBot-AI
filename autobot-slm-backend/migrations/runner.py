@@ -109,6 +109,8 @@ MIGRATIONS = [
     "add_backend_copy_tombstones_table",
     # Issue #22004: triggers that refuse a change to a chained audit_logs row, once the guard is recorded.
     "add_audit_logs_guard",
+    # Issue #23983: the sealed content of an accepted set of audit chain findings.
+    "add_audit_chain_anchors_acceptance",
 ]
 
 

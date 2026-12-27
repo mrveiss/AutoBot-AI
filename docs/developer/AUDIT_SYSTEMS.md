@@ -84,8 +84,8 @@ Deleting the last rows leaves a chain that still verifies, so the head is also p
   that was lost gets them back from the 50 newest events, so emptying Redis does not turn a cut chain into a clean one.
   Every verification reads them that way, the command `python -m services.audit.integrity_command` included.
   An event the audit log refuses is written again by every publication until it is taken; the head says that one is due.
-* **A break has no way out yet.** Accepting a known fault through an approval, for example after a database restore, is
-  #23983. Until then the failure alert and the alert for no clean run stay on; silence them in the alert manager.
+* **The way out of a known fault is an acceptance** through an approval, see "Accepting known findings" below. Nothing
+  else takes a break off the record.
 * The checkpoint is compared like the head, so losing one of the two does not hide a cut tail. What each of them
   shows is a finding of its own; a fault that both see is reported once.
 * A lost head is made again from the table by the next verification, which is then a full one. It is reported as
@@ -129,8 +129,9 @@ One thing is refused also before that: a `guard` row while there is no genesis.
 * **What it does not stop:** the role that owns the tables can drop or disable a trigger or drop the table, and a
   superuser can do anything. The runtime role is most likely the owner today; splitting the two is the open part of
   #22004. The chain and its published head still show such a change.
-* **A damaged chain is not guarded.** While a full verification finds a fault, the guard does not switch on, also for a
-  fault that stays on record for good; each such run logs a warning saying so. Accepting a known fault is #23983.
+* **A damaged chain is not guarded.** While a full verification finds an open fault, the guard does not switch on;
+  each such run logs a warning saying so. Once the known faults are accepted (below), the next full verification
+  without another one switches it on.
 * **Inserts stay possible**, and a row that is in cannot be removed. Whoever can run SQL can still add a false row with
   made-up hashes. The verification reports it, but the writer numbers on from it, and with the highest possible
   `chain_seq` no further audit row can be written until the table's owner removes that row.
@@ -149,8 +150,44 @@ One thing is refused also before that: a `guard` row while there is no genesis.
   changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
 * **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump
   removes the database, or the triggers, first and creates them again after the rows. The guard is then as it was in
-  the backup. A backup older than the published head is reported as a cut tail (#23983). Loading **only the data** into
+  the backup. A backup older than the published head is reported as a cut tail, which can be accepted (below). Loading
+  **only the data** into
   a guarded database is refused at the first row from before the chain; restore the whole backup instead.
+
+### Accepting known findings (#23983)
+
+A changed row stays changed, and a break at the tail stays on record, so every later verification reports it again. An
+administrator can propose to accept what is known. `POST /api/audit/integrity/acceptance-requests` with a `reason`
+(a signed-in human admin, never the service key) verifies the whole chain and files the open findings in the approval
+queue. A second admin approves it; the proposer may only when there is no other admin. Nothing approves it by itself.
+On approval the chain is verified again. Every proposed finding must still be there in the same state, or nothing is
+accepted and the approval's comments say so. A finding that appeared meanwhile is not accepted and stays open.
+
+**Accept** a finding when you know what caused it and that nothing else is behind it, for example a cut tail after you
+restored the database from a backup yourself.
+
+**Do not accept** a change that nobody can explain. Investigate first: an acceptance switches the alarm for it off.
+
+What an acceptance does:
+
+* It adds one `audit_chain_anchors` row of kind `acceptance`: the findings, the reason, both people and the head at
+  that moment, sealed with the chain key. Its `seq` counts the acceptances. The outcome is also written as the audit
+  event `audit.findings_accepted`, with the reason.
+* Later reports list the finding under `accepted_findings`, with who, when and why. `ok`, `finding_counts`, the failure
+  alert and the database guard look at open findings only.
+* A finding matches only in the same state: for a row, its covered columns and stored chain fields; for a gap, the
+  missing numbers; for unchained rows, their count; for a break at the tail, what is on record; for the genesis, its
+  stored values. Another change, or a new fault elsewhere, fails again.
+
+What an acceptance does not do:
+
+* It changes, repairs or removes no `audit_logs` row, and takes no break off the record.
+* It cannot accept a missing genesis (`genesis_missing`), since nothing then says how many rows predate the chain,
+  nor a published head that does not verify (`published_head_invalid`), which the same run makes again anyway.
+* It is not open-ended: at most `AUTOBOT_AUDIT_ACCEPT_MAX_FINDINGS` (200) findings at once. With more, none can be
+  proposed, because nobody would see them all. Raise the limit only after looking into why there are so many.
+* It is not permanent against the role that owns the tables: before the guard is on, deleting the row makes its
+  findings open again. A row whose seal does not verify accepts nothing and is a finding (`acceptance_invalid`).
 
 Limits:
 
