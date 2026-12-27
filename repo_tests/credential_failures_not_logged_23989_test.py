@@ -27,6 +27,7 @@ from fastapi import HTTPException, status
 from repo_tests._paths import repo_root
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.security.failure_description import describe_failed_request, describe_failure, oauth_error_code
 from autobot_shared.security.redaction import safe_log_text
 from tools.lint import _parse_cache as parse_cache
@@ -41,6 +42,7 @@ _REAL = {
     "describe_failure": describe_failure,
     "oauth_error_code": oauth_error_code,
     "safe_log_text": safe_log_text,
+    "LOG_MASK": LOG_MASK,
     "logger": _LOG,
 }
 

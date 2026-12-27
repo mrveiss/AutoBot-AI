@@ -20,6 +20,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
 from services.gateway.egress_governor import egress_governor
@@ -108,7 +109,7 @@ class TelegramBotService:
         """
         answer = await response.text()
         for value in (self.bot_token, *sent):
-            answer = answer.replace(value, "***") if value else answer
+            answer = answer.replace(value, LOG_MASK) if value else answer
         logger.error("Telegram %s failed: %s - %s", action, response.status, safe_log_text(answer))
         return TelegramRequestFailed(response.status)
 
