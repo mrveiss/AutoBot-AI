@@ -6,6 +6,7 @@ check-locale-completeness.py
 
 Verifies that every key in en.json is present in all non-English locale files.
 Exits 1 if any locale is missing keys; exits 0 if all locales are complete.
+Also refuses a key with a dot in its name, in every file (#24010).
 
 Usage:
     python3 scripts/check-locale-completeness.py
@@ -69,6 +70,22 @@ def _collect_drift(en: dict, locale: dict, prefix: str = "") -> list[str]:
     return drift
 
 
+def _collect_dotted(locale: dict, prefix: str = "") -> list[str]:
+    """Keys with a dot in their name, such as a top-level ``"knowledge.stats.title"``.
+
+    vue-i18n reads ``knowledge.stats.title`` along the tree first and looks at the dotted key only when the
+    tree has none, so a text under a dotted key can be hidden by another one without a sign (#24010).
+    """
+    dotted = []
+    for k, v in locale.items():
+        path = f"{prefix}.{k}" if prefix else k
+        if "." in k:
+            dotted.append(path)
+        if isinstance(v, dict):
+            dotted.extend(_collect_dotted(v, path))
+    return dotted
+
+
 def _report(lang: str, label: str, keys: list[str]) -> None:
     print(
         f"{label} {len(keys)} key(s) in {lang}.json:", file=sys.stderr
@@ -87,6 +104,21 @@ def _load(lang: str) -> dict:
         return json.load(f)
 
 
+def _report_dotted(locales: dict[str, dict]) -> int:
+    """Report the dotted keys of every file and return how many there are."""
+    found = {lang: _collect_dotted(locale) for lang, locale in locales.items()}
+    for lang, keys in found.items():
+        if keys:
+            _report(lang, "DOTTED", keys)
+    total = sum(len(keys) for keys in found.values())
+    if total:
+        print(
+            f"\nFAIL: {total} key(s) with a dot in the name. Fix: put each text at its place in the tree.",
+            file=sys.stderr,
+        )  # noqa: print -- a checker's report IS its stdout
+    return total
+
+
 def main() -> int:
     """Strict by default (the SLM's generated locales must stay in parity, #14781).
 
@@ -95,10 +127,13 @@ def main() -> int:
     the untranslated ratchet pins how many there are. Orphans and shape drift still fail.
     """
     allow_missing = "--allow-missing" in sys.argv
-    en = _load("en")
+    locales = {lang: _load(lang) for lang in ("en", *NON_ENGLISH)}
+    if _report_dotted(locales):
+        return 1
+    en = locales["en"]
     failures = untranslated = 0
     for lang in NON_ENGLISH:
-        locale = _load(lang)
+        locale = locales[lang]
         missing, drift = _collect_missing(en, locale), _collect_drift(en, locale)
         if drift:
             failures += len(drift)
@@ -114,7 +149,11 @@ def main() -> int:
         print(
             f"\nFAIL: {failures} locale key problem(s).", file=sys.stderr
         )  # noqa: print -- a checker's report IS its stdout
-        hint = "remove keys en.json does not have" if allow_missing else "add the missing keys, or remove stale ones"
+        rebuild = (
+            "for the admin console run autobot-slm-frontend/scripts/gen-locales.sh, which rebuilds its files; "
+            "for the main app use --allow-missing"
+        )
+        hint = "remove keys en.json does not have" if allow_missing else rebuild
         print(f"Fix: {hint}.", file=sys.stderr)  # noqa: print -- a checker's report IS its stdout
         return 1
     if not quiet:

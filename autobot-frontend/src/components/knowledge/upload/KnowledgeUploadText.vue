@@ -34,7 +34,10 @@
         <BaseSelectMenu v-model="entry.accessLevel" :label="$t('knowledge.upload.accessLevel')" :options="accessOptions" />
         <BaseSelectMenu v-model="entry.visibility" :label="$t('knowledge.upload.visibility')" :options="visibilityOptions" />
       </div>
-      <p class="m-0 text-xs text-[var(--muted)]">{{ $t('knowledge.upload.accessHint') }} {{ $t('knowledge.upload.visibilityHint') }}</p>
+      <p class="m-0 text-xs text-[var(--muted)]">
+        <span class="block">{{ $t('knowledge.upload.accessHint') }}</span>
+        <span class="block">{{ $t('knowledge.upload.visibilityHint') }}</span>
+      </p>
 
       <BaseButton variant="primary" class="self-start" :disabled="!entry.content.trim() || feedback.isSubmitting.value" @click="submit">
         <Icon name="plus" aria-hidden="true" />{{ $t('knowledge.upload.addToKnowledgeBase') }}

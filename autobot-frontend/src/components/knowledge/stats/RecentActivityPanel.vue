@@ -1,8 +1,8 @@
 <template>
   <BaseCard scrollable variant="bordered" size="md">
     <div class="activity-header">
-      <h4>{{ $t('knowledge.stats.recentActivity') }}</h4>
-      <div class="feed-filter-chips" role="group" :aria-label="$t('knowledge.stats.recentActivity')">
+      <h4>{{ $t('knowledge.stats.recentActivity.title') }}</h4>
+      <div class="feed-filter-chips" role="group" :aria-label="$t('knowledge.stats.recentActivity.title')">
         <button
           v-for="chip in feedChips"
           :key="chip.value"

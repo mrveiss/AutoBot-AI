@@ -110,6 +110,10 @@ def test_a_key_a_locale_does_not_carry_is_counted_as_untranslated() -> None:
     assert _untranslated_keys(english, dict(english)) == [key], "present and identical must count"
     assert _untranslated_keys(english, {}) == [key], "absent must count — the runtime renders English either way"
     assert _untranslated_keys(english, {key: "Une phrase assez longue pour compter"}) == []
+    hint = {"upload.accessHint": "Controls who can use this knowledge"}
+    filler = {"upload.accessHint": "Access hint"}
+    assert _untranslated_keys(hint, filler) == ["upload.accessHint"], "the name of the key is no translation (#24010)"
+    assert _untranslated_keys({"perf.hotspots": "Performance Hotspots"}, {"perf.hotspots": "Hotspots"}) == []
     assert _untranslated_keys({key: "OK"}, {}) == [], "the length filter still applies to a missing key"
 
 

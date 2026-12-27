@@ -6,12 +6,14 @@
 
 ``--allow-missing`` (the main app): a key only in en.json falls back to English and passes.
 Stale orphans and object/string shape drift fail in both modes. Strict mode (the SLM's
-generated locales, #14781) still fails on a missing key.
+generated locales, #14781) still fails on a missing key. A key with a dot in its name fails in
+both modes and in en.json too: the tree hides it (#24010).
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,8 +30,8 @@ _EN = {"a": "A", "group": {"b": "B", "new": "N"}}
 _COMPLETE = {"a": "a*", "group": {"b": "b*", "new": "n*"}}
 
 
-def _run(tmp_path: Path, locale: dict, *flags: str) -> subprocess.CompletedProcess:
-    (tmp_path / "en.json").write_text(json.dumps(_EN), encoding="utf-8")
+def _run(tmp_path: Path, locale: dict, *flags: str, english: dict = _EN) -> subprocess.CompletedProcess:
+    (tmp_path / "en.json").write_text(json.dumps(english), encoding="utf-8")
     for lang in _LANGS:
         (tmp_path / f"{lang}.json").write_text(json.dumps(locale), encoding="utf-8")
     cmd = [sys.executable, str(_SCRIPT), "--locales", str(tmp_path), *flags]
@@ -60,6 +62,24 @@ def test_an_object_versus_string_mismatch_fails_in_both_modes(tmp_path, flags):
     mismatch = {"a": "a*", "group": "flattened"}
     result = _run(tmp_path, mismatch, *flags)
     assert result.returncode == 1 and "group (object vs string)" in result.stderr
+
+
+@pytest.mark.parametrize("flags", [(), ("--allow-missing",)], ids=["strict", "allow-missing"])
+def test_a_key_with_a_dot_in_its_name_fails_in_both_modes(tmp_path, flags):
+    in_english = _run(tmp_path, _COMPLETE, *flags, english={**_EN, "group.b": "The text no screen shows"})
+    assert in_english.returncode == 1 and "DOTTED 1 key(s) in en.json" in in_english.stderr
+    in_a_locale = _run(tmp_path, {**_COMPLETE, "group": {**_COMPLETE["group"], "c.d": "x"}}, *flags)
+    assert in_a_locale.returncode == 1 and "group.c.d" in in_a_locale.stderr
+
+
+def test_the_scripts_its_messages_name_exist(tmp_path):
+    """The advice for a failure named a script that was not there (#18860)."""
+    english_only = {"a": "a*", "group": {"b": "b*"}}
+    failed, passed = _run(tmp_path, english_only), _run(tmp_path, english_only, "--allow-missing")
+    for said in (failed.stderr, passed.stdout):
+        named = re.findall(r"[\w./-]+\.(?:py|mjs|sh)\b", said)
+        assert named, said
+        assert [path for path in named if not (repo_root() / path).is_file()] == []
 
 
 def test_the_main_app_runs_the_gate_with_allow_missing():
