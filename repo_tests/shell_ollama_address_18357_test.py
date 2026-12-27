@@ -17,8 +17,9 @@ import time
 from pathlib import Path
 
 import pytest
+from repo_tests._paths import repo_root
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = repo_root()
 _SHARED = _ROOT / "autobot-infrastructure" / "shared" / "scripts"
 _LIB = _SHARED / "lib" / "ssot-config.sh"
 _SCRIPTS = ("check-health.sh", "distributed-status.sh", "start-coordinator.sh")
