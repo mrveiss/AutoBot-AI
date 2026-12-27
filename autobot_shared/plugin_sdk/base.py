@@ -51,15 +51,19 @@ BASE_CONTRACT_VERSION = "1.0"
 _CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
+def version_refusal(wanted: str, offered: str, contract: str) -> str | None:
+    """Why *wanted* of *contract* is not served by *offered*: it needs the same major and no newer minor."""
+    if _CONTRACT_PATTERN.match(wanted):
+        major, minor = (int(part) for part in wanted.split("."))
+        own_major, own_minor = (int(part) for part in offered.split("."))
+        if major == own_major and minor <= own_minor:
+            return None
+    return f"needs {contract} version {wanted}, which this base ({offered}) does not support"
+
+
 def base_version_refusal(wanted: str | None) -> str | None:
-    """Why a package written for contract *wanted* cannot load: it needs the same major and no newer minor."""
-    if wanted is None:
-        return None
-    major, minor = (int(part) for part in wanted.split("."))
-    own_major, own_minor = (int(part) for part in BASE_CONTRACT_VERSION.split("."))
-    if major == own_major and minor <= own_minor:
-        return None
-    return f"needs base contract version {wanted}, which this base ({BASE_CONTRACT_VERSION}) does not support"
+    """Why a package written for base contract *wanted* cannot load; None states no version."""
+    return None if wanted is None else version_refusal(wanted, BASE_CONTRACT_VERSION, "base contract")
 
 
 def is_package_name(name: str) -> bool:
@@ -97,6 +101,22 @@ class PackageOwns(BaseModel):
         if len(set(trimmed)) != len(trimmed):
             raise ValueError("an owns entry is listed twice")
         return trimmed
+
+
+class ProvidedPoint(BaseModel):
+    """What fills one connection point, and the version of the point's contract it was written for (#23844)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str = Field(..., description="'dotted.module:attribute', inside the declaring package")
+    contract: str = Field(..., description="'MAJOR.MINOR' of the point's contract")
+
+    @field_validator("contract")
+    @classmethod
+    def _version(cls, value: str) -> str:
+        if not _CONTRACT_PATTERN.match(value):
+            raise ValueError("contract must be 'MAJOR.MINOR'")
+        return value
 
 
 class PluginLoadError(RuntimeError):
@@ -173,7 +193,7 @@ class PluginManifest(BaseModel):
     description: str = Field(..., description="Plugin description")
     kind: str = Field("plugin", description="Manifest kind — always 'plugin' for PluginManifest")
     author: str = Field(..., description="Plugin author")
-    entry_point: str = Field(..., description="Python module path (e.g., 'plugins.hello_plugin.main')")
+    entry_point: str = Field("", description="Python module path; empty only when `provides` is all there is")
     dependencies: List[str] = Field(default_factory=list, description="Required plugin names")
     python_dependencies: List[str] = Field(
         default_factory=list,
@@ -200,6 +220,7 @@ class PluginManifest(BaseModel):
     extends: str = Field(BASE_PACKAGE, description="Parent package name, or 'base'")
     base_version: str | None = Field(None, description="'MAJOR.MINOR' of the base contract it was written for")
     owns: PackageOwns = Field(default_factory=PackageOwns, description="What the package declares as its own")
+    provides: Dict[str, ProvidedPoint] = Field(default_factory=dict, description="Connection points it fills (#23844)")
 
     @field_validator("version")
     @classmethod
@@ -228,6 +249,13 @@ class PluginManifest(BaseModel):
         if v is not None and not _CONTRACT_PATTERN.match(v):
             raise ValueError("base_version must be 'MAJOR.MINOR'")
         return v
+
+    @model_validator(mode="after")
+    def validate_something_to_load(self) -> "PluginManifest":
+        """A package either has code the loader imports, or declares what it provides."""
+        if not self.entry_point and not self.provides:
+            raise ValueError("entry_point is required unless the package declares what it provides")
+        return self
 
     @model_validator(mode="after")
     def validate_parent(self) -> "PluginManifest":

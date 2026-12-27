@@ -160,6 +160,7 @@ async def _fetch_from_providers() -> Dict[str, Any]:
     import asyncio
 
     from llm_shared import get_provider_registry
+    from llm_shared.provider_ownership import held_names
 
     registry = get_provider_registry()
     providers_info = registry.list_providers()
@@ -170,7 +171,7 @@ async def _fetch_from_providers() -> Dict[str, Any]:
 
     async def _query_one(name: str) -> List[Dict[str, Any]]:
         try:
-            provider = registry._providers.get(name)
+            provider = None if name in held_names(registry) else registry._providers.get(name)
             if provider is None:
                 return []
             names = await provider.list_models()

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.credential_gated_registry import (
@@ -43,6 +44,7 @@ from autobot_shared.llm_provider_candidates import (
     describe_exhaustion,
 )
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_prefix
 from llm_shared.models import LLMRequest
 from prepared_facts import ProviderRuntimeFact
@@ -51,6 +53,7 @@ from .allowed_providers import only_allowed
 from .base_provider import BaseProvider
 from .npu_pipeline_dispatch import NpuPipelineDispatch
 from .provider_degradation import AllCredentialsNeedReauthError, get_degradation_store
+from .provider_ownership import ProviderOwnership
 
 logger = get_logger(__name__)
 
@@ -69,7 +72,7 @@ _HEALTH_CACHE_TTL = 30.0
 _NPU_POOL_PROVIDER_NAME = "npu_pool"
 
 
-class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider]):
+class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider]):
     """
     Manages the set of available LLM providers with fallback and per-conversation
     overrides.
@@ -87,6 +90,7 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
         self._health_cache: Dict[str, tuple[bool, float]] = {}
         self._health_lock = asyncio.Lock()
         self._initialized = False
+        self._init_ownership()
         self._provider_facts: Dict[str, ProviderRuntimeFact] = {}
         # Optional PipelineDispatcher wired in by set_npu_pipeline_dispatcher() (MVA-1099).
         self._npu_pipeline_dispatcher: Optional[Any] = None
@@ -106,12 +110,15 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
         name = provider.provider_name
         if not name:
             raise ValueError("Provider must set provider_name before registration.")
+        owner = self._claim_provider(name)
         self._store_entry(name, provider)
+        self._record_owner(name, owner)
         self._provider_facts[name] = ProviderRuntimeFact.build_at_startup(name, provider)
         logger.info("Registered provider: %s", name)
 
     def unregister(self, name: str) -> None:
         """Remove a provider from the registry."""
+        self._release_owner(name)
         if name in self._providers:
             del self._providers[name]
             self._health_cache.pop(name, None)
@@ -207,11 +214,13 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
 
         Returns a dict of {provider_name: is_available}.
         """
+        await self._refresh_ownership()
+        names = list(self.usable_providers())
         results = await asyncio.gather(
-            *[self._check_health_cached(n) for n in self._providers],
+            *[self._check_health_cached(n) for n in names],
             return_exceptions=False,
         )
-        return dict(zip(self._providers.keys(), results))
+        return dict(zip(names, results))
 
     # ------------------------------------------------------------------
     # Model parameter injection (#3257)
@@ -280,25 +289,22 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
             return None
 
     async def get_provider(self, name: str) -> BaseProvider | None:
-        """Return the named provider if registered and available, else None.
+        """The named provider if registered and available, else None.
 
         A run's own settings for *name* give a provider built from them, or None when they cannot build one.
         """
-        # Check for runtime credential override (GH#9037)
-        run_ctx = get_run_credentials()
-        if run_ctx:
-            runtime_creds = run_ctx.get_credentials(name)
-            if runtime_creds:
-                # Create ephemeral provider with runtime credentials
-                ephemeral = self._create_ephemeral_provider(name, runtime_creds)
-                if ephemeral:
-                    logger.debug(
-                        "Using ephemeral provider %s with runtime credentials",
-                        name,
-                    )
-                    return ephemeral
-                return None  # never the operator's provider for a run that brought its own (#22652)
+        run_ctx = get_run_credentials()  # runtime credential override (GH#9037)
+        runtime_creds = run_ctx.get_credentials(name) if run_ctx else None
+        if runtime_creds:
+            ephemeral = self._create_ephemeral_provider(name, runtime_creds)
+            if ephemeral:
+                logger.debug("Using ephemeral provider %s with runtime credentials", name)
+            return ephemeral or None  # never the operator's provider for a run that brought its own (#22652)
 
+        await self._refresh_ownership()
+        if why := self.held_reason(name):
+            logger.warning("Provider %s belongs to %s", name, why)
+            return None
         provider = self._providers.get(name)
         if provider is None:
             logger.debug("Provider not found: %s", name)
@@ -332,13 +338,20 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
 
     async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
         """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
-        return build_candidate_selection(
+        await self._refresh_ownership()
+        pinned = self._conversation_overrides.get(conversation_id) if conversation_id else None
+        org_preference = await self._resolve_org_provider(org_id)  # Issue #4451
+        selection = build_candidate_selection(
             explicit=provider_name,
-            conversation_preference=(self._conversation_overrides.get(conversation_id) if conversation_id else None),
-            org_preference=await self._resolve_org_provider(org_id),  # Issue #4451
+            conversation_preference=pinned,
+            org_preference=org_preference,
             chain=self._fallback_chain,
             registered=self._providers,
         )
+        chosen = provider_name or pinned or org_preference
+        if why := self.refusal_for(chosen):
+            logger.error("%s", why)
+        return replace(selection, candidates=self._offered(selection.candidates, chosen))
 
     async def operator_candidates(
         self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
@@ -443,11 +456,12 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
         This is the public accessor for ``_providers``; callers should use this
         instead of accessing the private attribute directly.
         """
-        return self._get_entry(name)
+        return None if self.held_reason(name) else self._get_entry(name)
 
     def get_provider_facts(self) -> Dict[str, ProviderRuntimeFact]:
         """Return a snapshot of pre-computed provider capability facts (#7370)."""
-        return dict(self._provider_facts)
+        held = self.held_names()
+        return {name: fact for name, fact in self._provider_facts.items() if name not in held}
 
     def list_providers(self) -> List[Dict[str, object]]:
         """Return a serialisable summary of registered providers."""
@@ -456,13 +470,13 @@ class ProviderRegistry(NpuPipelineDispatch, CredentialGatedRegistry[BaseProvider
                 "name": name,
                 "class": type(p).__name__,
             }
-            for name, p in self._providers.items()
+            for name, p in self.usable_providers().items()
         ]
 
     def get_stats(self) -> Dict[str, object]:
         """Aggregate stats across all registered providers."""
         return {
-            "providers": {n: p.get_stats() for n, p in self._providers.items()},
+            "providers": {n: p.get_stats() for n, p in self.usable_providers().items()},
             "fallback_chain": list(self._fallback_chain),
         }
 
@@ -488,7 +502,8 @@ def _populate_default_providers(registry: ProviderRegistry) -> None:
     from autobot_shared.llm_provider_order import apply_configured_order
     from llm_shared.providers.bootstrap import register_default_providers
 
-    registry.set_fallback_chain(apply_configured_order(register_default_providers(registry)))
+    with registering_for_host():  # the base's providers, whichever code asked for the registry first
+        registry.set_fallback_chain(apply_configured_order(register_default_providers(registry)))
 
 
 # ---------------------------------------------------------------------------

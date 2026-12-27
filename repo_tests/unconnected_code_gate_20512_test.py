@@ -308,7 +308,7 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
 #: A package's own declaration that its module fills a connection point (#23842).
-_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
+_DECLARED = {"autobot-backend/pkg/plugin.json": '{"provides": {"planted.point": {"target": "pkg.planted:VALUE"}}}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
 _TABLE = {"autobot-backend/database/schemas/planted.sql": "CREATE TABLE IF NOT EXISTS planted_jobs (id INTEGER);\n"}
@@ -384,7 +384,7 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a declaration by another package",
             _MODULE,
             {
-                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "autobot-backend/other/plugin.json": _DECLARED["autobot-backend/pkg/plugin.json"],
                 "scripts/use.py": 'P = "planted.point"\n',
             },
             "module:",

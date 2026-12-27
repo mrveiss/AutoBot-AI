@@ -1,0 +1,64 @@
+{
+  "name": "llc",
+  "version": "1.0.0",
+  "display_name": "Company OS",
+  "description": "Companies, their work items, goals and agents.",
+  "author": "mrveiss",
+  "level": "module",
+  "extends": "base",
+  "base_version": "1.0",
+  "provides": {
+    "chat.tool_schemas": {
+      "target": "llc.agent_tools:LLC_TOOL_SCHEMAS",
+      "contract": "1.0"
+    },
+    "chat.tool_prompt": {
+      "target": "llc.agent_tools:LLC_TOOL_PROMPT",
+      "contract": "1.0"
+    },
+    "chat.tool_dispatch": {
+      "target": "llc.agent_tools:dispatch_llc_tool",
+      "contract": "1.0"
+    },
+    "chat.tool_error": {
+      "target": "llc.agent_tools:LLCToolError",
+      "contract": "1.0"
+    },
+    "chat.membership_service": {
+      "target": "llc.services.membership_service:MembershipService",
+      "contract": "1.0"
+    },
+    "chat.work_item_service": {
+      "target": "llc.services.accessors:get_work_item_service",
+      "contract": "1.0"
+    },
+    "chat.goal_service": {
+      "target": "llc.services.goal:GoalService",
+      "contract": "1.0"
+    },
+    "company.member_check": {
+      "target": "llc.services.authz:is_company_member",
+      "contract": "1.0"
+    },
+    "company.member_companies": {
+      "target": "llc.services.successor:companies_in_join_order",
+      "contract": "1.0"
+    },
+    "company.successor": {
+      "target": "llc.services.successor:resolve_successor",
+      "contract": "1.0"
+    },
+    "company.ai_line": {
+      "target": "llc.services.ai_lines:stored_line",
+      "contract": "1.0"
+    },
+    "security.agent_controls": {
+      "target": "llc.services.controls_service:ControlsService",
+      "contract": "1.0"
+    },
+    "security.agent_not_found": {
+      "target": "llc.services.controls_service:AgentNotFoundError",
+      "contract": "1.0"
+    }
+  }
+}

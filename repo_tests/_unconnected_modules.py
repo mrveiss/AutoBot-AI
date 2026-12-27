@@ -22,7 +22,8 @@ WHAT A CALLER IS
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
   its path (``autobot-backend/a/b.py``, ``a/b.py``);
-* a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
+* a package's own ``plugin.json`` ``provides`` (#23842, #23844) that names a member of the module
+  (``"target": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
   asks for, or of another package's module, connects nothing: the loader refuses the second as well.
 
@@ -217,15 +218,16 @@ def _asked_for(tree: Tree, point: str) -> bool:
 
 
 def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
-    """Candidate names their own package's ``connection_points.json`` offers for a point the code asks for (#23842)."""
+    """Candidate names their own package's ``plugin.json`` ``provides`` for a point the code asks for (#23842)."""
     out = set()
     for rel in tree.select(f"/{DECLARATION_FILE}", under=BACKEND_ROOTS):
         package = ".".join(_package_parts(rel))
         try:
-            entries = dict(json.loads(tree.text(rel)))
+            entries = dict(dict(json.loads(tree.text(rel))).get("provides") or {})
         except (ValueError, TypeError):
             continue  # the loader refuses an unreadable file too, so it connects nothing
-        for point, target in entries.items():
+        for point, entry in entries.items():
+            target = entry.get("target") if isinstance(entry, dict) else None
             name = str(target).partition(":")[0]
             if name in wanted and name.startswith(f"{package}.") and _asked_for(tree, point):
                 out.add(name)

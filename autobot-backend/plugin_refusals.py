@@ -19,6 +19,7 @@ from autobot_shared.plugin_sdk.base import BASE_PACKAGE, BasePlugin, PluginManif
 from autobot_shared.plugin_sdk.lifecycle import enable_attributed
 from autobot_shared.plugin_sdk.package_claims import claim_holder, claim_refusals, claimants
 from autobot_shared.plugin_sdk.package_order import hold_reason, parent_active, plan_load_order, requirements
+from module_connections import connections
 
 logger = get_logger(__name__)
 
@@ -201,6 +202,7 @@ async def discovery_listing(loader: PluginLoader, store: Any) -> PluginDiscoverR
             logger.warning("Plugin enable state unreadable; shared claims are not judged: %r", exc)
             reasons.update(dict.fromkeys(shared, _CLAIM_UNCHECKED))
     reasons.update(refused)
+    reasons.update(connections.refusals())  # packages that only fill connection points (#23844)
     return PluginDiscoverResponse(
         discovered=[manifest.model_dump(mode="json") for manifest in manifests],
         count=len(manifests),
