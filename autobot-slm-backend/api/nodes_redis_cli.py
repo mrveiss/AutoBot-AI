@@ -43,6 +43,15 @@ router = APIRouter(tags=["nodes-execution"])
 _COMMAND_NAME = re.compile(r"[A-Za-z][\w.-]*")
 #: These print until they are stopped; the page waits for an end.
 _NEVER_END = frozenset({"MONITOR", "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "SYNC", "PSYNC"})
+#: These wait as long as their timeout says, and a timeout of 0 means for ever. Where it stands: its place among the
+#: arguments, or the word before it.
+_TIMEOUT_AT: dict[str, int | str] = {
+    **dict.fromkeys(("BLPOP", "BRPOP", "BZPOPMIN", "BZPOPMAX", "BLMOVE", "BRPOPLPUSH", "WAIT", "WAITAOF"), -1),
+    **dict.fromkeys(("BLMPOP", "BZMPOP"), 0),
+    **dict.fromkeys(("XREAD", "XREADGROUP"), "BLOCK"),
+}
+#: Every way Redis reads a timeout as 0, such as ``0.0``, ``-0`` and ``0x0``.
+_ZERO = re.compile(r"[+-]?(?:0x)?(?=\.*0)[0.]+(?:[ep][+-]?\d+)?", re.IGNORECASE)
 #: Formatted output marks an error reply, and quotes stored text, so the two differ. ``-e`` would need redis-cli 7.
 _FORMATTED = "--no-raw"
 #: ``redis-cli`` exits 0 on an error reply. ``INFO`` prints one without the mark: ``NOAUTH Authentication…``.
@@ -69,6 +78,14 @@ class NodeRedisCommandResponse(BaseModel):
     success: bool
 
 
+def _waits_for_ever(name: str, arguments: list[str]) -> bool:
+    """Whether the blocking command *name* has a timeout of 0 among its *arguments*."""
+    place = _TIMEOUT_AT.get(name)
+    if isinstance(place, str):
+        return any(word.upper() == place and _ZERO.fullmatch(after) for word, after in zip(arguments, arguments[1:]))
+    return place is not None and bool(arguments) and _ZERO.fullmatch(arguments[place]) is not None
+
+
 def _redis_command_words(command: str) -> list[str]:
     """The words of *command*; 400 when it is no Redis command.
 
@@ -85,9 +102,12 @@ def _redis_command_words(command: str) -> list[str]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only the option -n <database> is allowed before a command.")
     if not redis_words or not _COMMAND_NAME.fullmatch(redis_words[0]) or "\x00" in command:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter a Redis command, for example PING.")
-    if redis_words[0].upper() in _NEVER_END:
+    name = redis_words[0].upper()
+    if name in _NEVER_END:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{name} does not end, so it cannot run here.")
+    if _waits_for_ever(name, redis_words[1:]):
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"{redis_words[0].upper()} does not end, so it cannot run here."
+            status.HTTP_400_BAD_REQUEST, f"{name} with a timeout of 0 may never end. Give it a timeout."
         )
     return words
 

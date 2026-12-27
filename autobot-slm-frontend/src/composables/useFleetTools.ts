@@ -125,6 +125,9 @@ export function useFleetTools() {
         { command: shellCommand.value },
         REMOTE,
       )
+      if (!data.success) {
+        throw new Error([data.stdout, data.stderr].filter(Boolean).join('\n') || t('toolsView.commandExecutionFailed'))
+      }
       return t('toolsView.commandOutputResult', {
         output: data.stdout || t('toolsView.noOutput'),
         stderr: data.stderr ? `Stderr:\n${data.stderr}` : '',

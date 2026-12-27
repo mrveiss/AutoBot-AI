@@ -374,6 +374,27 @@ describe('ToolsView remote-exec transport', () => {
     expect(wrapper.text()).not.toContain('up 3 days')
   })
 
+  it('shows a shell command that failed as an error, with what it had printed', async () => {
+    const wrapper = await mountTools()
+    const vm = wrapper.vm as unknown as {
+      ansibleCommand: string
+      selectedNode: string
+      selectTool: (id: string) => void
+      runAnsibleCommand: () => Promise<void>
+    }
+    vm.selectTool('ansible-runner')
+    vm.selectedNode = 'node-a'
+    vm.ansibleCommand = 'sleep 999'
+    // The route answers 200 when the command timed out or exited with an error.
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'step 1', stderr: 'Command timed out', success: false }))
+    await vm.runAnsibleCommand()
+    await flushPromises()
+
+    const alert = wrapper.get('[role="alert"]').text()
+    expect(alert).toContain('step 1')
+    expect(alert).toContain('Command timed out')
+  })
+
   it('clears the session and redirects when an exec is rejected as unauthorised', async () => {
     sessionStorage.setItem(TOKEN_KEY, 'expired-token')
     const wrapper = await mountTools()

@@ -134,6 +134,41 @@ async def test_what_is_not_one_command_with_an_end_is_refused(world, command: st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "BLPOP key 0",
+        "-n 1 brpop a b 0.0",
+        "BZPOPMIN key 0",
+        "BZPOPMAX key -0",
+        "BLMOVE a b LEFT RIGHT 0",
+        "BRPOPLPUSH a b 0x0",
+        "BLMPOP 0 1 key LEFT",
+        "BZMPOP 0 1 key MIN",
+        "XREAD BLOCK 0 STREAMS s $",
+        "XREADGROUP GROUP g c COUNT 1 block 0 STREAMS s >",
+        "WAIT 1 0",
+        "WAITAOF 1 0 0",
+    ],
+)
+async def test_a_command_that_may_wait_for_ever_is_refused(world, command: str) -> None:
+    with pytest.raises(HTTPException) as refused:
+        await _run(command)
+    assert refused.value.status_code == 400
+    world.spawn.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    ["BLPOP key 5", "BLPOP 0 0.5", "BLMPOP 2 1 key LEFT", "XREAD COUNT 5 STREAMS s 0", "WAIT 0 100", "LINDEX key 0"],
+)
+async def test_a_command_with_an_end_runs_although_a_0_stands_elsewhere(world, command: str) -> None:
+    await _run(command)
+    world.spawn.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_the_audit_entry_names_the_command_without_its_arguments(world) -> None:
     await _run("-n 2 SET session-token abc")
     assert f"redis-cli -p {_PORT} SET" in world.audit.await_args.args
