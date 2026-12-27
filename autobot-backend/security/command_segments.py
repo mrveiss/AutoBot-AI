@@ -268,20 +268,31 @@ def _past_time(segment: str) -> str:
     return segment
 
 
-#: Nothing but redirections and a comment: what may follow the ``)`` that closes a subshell.
+_OPERATOR = r"(?:<<<|<<|<>|>>|>\||>&|<&|>|<)"
+_TARGET = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|[^\s<>&|()'"\\])+"""
+_REDIRECTION = rf"{_OPERATOR}\s*{_TARGET}"
+_FILE_NUMBER = r"(?:\d*|\{\w+\}|&)"
+#: Nothing but redirections and a comment: what may follow the ``)`` that closes a subshell. Digits right after a
+#: word belong to it (``>a2>b`` writes ``a2``), so every character is read one way and the time stays linear.
 _REDIRECTIONS_ONLY = re.compile(
-    r"""(?:\s*(?:\d*|&)(?:<<<|<<|<>|>>|>\||>&|<&|>|<)\s*(?:"[^"]*"|'[^']*'|[^\s<>&|()'"]+))+\s*(?:#.*)?"""
+    rf"\s*{_FILE_NUMBER}{_REDIRECTION}(?:(?:\s+{_FILE_NUMBER}|&)?{_REDIRECTION})*\s*(?:(?<=\s)#.*)?"
 )
 
 
 def _without_redirected_closers(segment: str) -> str:
     """``reboot) 2>&1`` -> ``reboot 2>&1``: the opener is elsewhere, so the ``)`` is not part of the command."""
-    while segment.count(")") > segment.count("("):
-        at = segment.rfind(")")
-        if not _REDIRECTIONS_ONLY.fullmatch(segment, at + 1):
+    kept: List[str] = []  # what follows each dropped ``)``, last first; each part is read once
+    end = len(segment)
+    for _ in range(segment.count(")") - segment.count("(")):
+        at = segment.rfind(")", 0, end)
+        after = segment[at + 1 : end]
+        if not (_REDIRECTIONS_ONLY.fullmatch(after) or (kept and not after.strip())):
             break
-        segment = segment[:at].rstrip() + " " + segment[at + 1 :].lstrip()
-    return segment
+        kept.append(after.strip())
+        end = at
+    if not kept:
+        return segment
+    return " ".join([segment[:end].rstrip(), *(part for part in reversed(kept) if part)])
 
 
 def _without_unbalanced_closers(segment: str) -> str:
