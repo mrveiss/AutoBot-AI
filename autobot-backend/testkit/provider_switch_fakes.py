@@ -80,6 +80,29 @@ def registry(*, down=(), errors=None, default_models=None) -> SimpleNamespace:
     )
 
 
+def empty_cache() -> SimpleNamespace:
+    """A response cache that can be awaited, finds nothing and keeps nothing."""
+
+    async def get(_key):
+        return None
+
+    async def put(_key, _value):
+        return None
+
+    return SimpleNamespace(generate_cache_key=lambda **_parts: "key", get=get, set=put)
+
+
+def llm_service(module, providers, **options):
+    """The real ``LLMService`` of *module* over the fake *providers*.
+
+    They say what answers them, so a low-temperature call asks the response cache; the conftest's stub of that
+    cache cannot be awaited.
+    """
+    service = module.LLMService(registry=providers, **options)
+    service._response_cache = empty_cache()
+    return service
+
+
 def chains(*entries: FallbackChain) -> FallbackChainManager:
     manager = FallbackChainManager.__new__(FallbackChainManager)
     manager._chains = {}

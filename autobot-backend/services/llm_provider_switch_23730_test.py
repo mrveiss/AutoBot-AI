@@ -17,6 +17,7 @@ from llm_shared.types import ProviderType
 from services import llm_default_route, llm_provider_switch
 from services.llm_provider_switch import SWITCH_KEY, SWITCH_NOT_SAVED, SWITCH_UNREADABLE, SharedSwitchStore
 from testkit.provider_switch_fakes import chains as _chains
+from testkit.provider_switch_fakes import llm_service as _llm_service
 from testkit.provider_switch_fakes import redis as _redis
 from testkit.provider_switch_fakes import registry as _registry
 from testkit.provider_switch_fakes import store as _store
@@ -33,7 +34,7 @@ def module(monkeypatch):
 
 
 def _service(module, registry, data, *, down=False):
-    return module.LLMService(registry=registry, switch_store=_store(_redis(data, down=down)))
+    return _llm_service(module, registry, switch_store=_store(_redis(data, down=down)))
 
 
 def _ask(service, **kwargs) -> LLMResponse:

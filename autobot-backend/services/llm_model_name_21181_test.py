@@ -17,7 +17,7 @@ import pytest
 from services.autoresearch.config import AutoResearchConfig
 from services.autoresearch.meta_agent import MetaAgent
 from services.knowledge.kb_synthesizer import KBSynthesizer
-from testkit.provider_switch_fakes import chains, registry
+from testkit.provider_switch_fakes import chains, llm_service, registry
 from testkit.real_llm_service import load_real_llm_service
 
 
@@ -27,7 +27,7 @@ def llm(monkeypatch):
     module = load_real_llm_service()
     monkeypatch.setattr(module, "get_fallback_chain_manager", lambda: chains())
     stub = registry()
-    return SimpleNamespace(service=module.LLMService(registry=stub), calls=stub.calls)
+    return SimpleNamespace(service=llm_service(module, stub), calls=stub.calls)
 
 
 def test_the_meta_agent_asks_for_its_configured_model(llm):
