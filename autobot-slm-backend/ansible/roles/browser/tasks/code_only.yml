@@ -34,6 +34,7 @@
     owner: root
     group: "{{ browser_group }}"
   diff: false  # the file carries secrets (#20941)
+  notify: restart playwright  # the unit loads this file; the updater's own restart comes before this render
   when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['browser', 'config']
 

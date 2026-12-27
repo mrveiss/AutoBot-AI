@@ -10,6 +10,8 @@
 # An address already in use is KEPT, also when it is not the fleet's Redis: what was written since stays in
 # the Redis in use, so the switch is a person's decision. The difference is reported. Only a file without an
 # address gets the one from services/fleet_redis.py. With several Redis nodes, or none, nothing is guessed.
+# The same when the inventory carries no `fleet_redis_*` facts at all, as the static one an update falls back to
+# when the node registry cannot be read: the address in use is kept.
 #
 # Parameters:
 #   redis_address_for    the service, for the report
@@ -25,9 +27,7 @@
   become: true  # #14693: a file that includes this may not rely on its caller
 
 - name: "Redis address | Keep the one {{ redis_address_for }} uses, or take the fleet's (#24030)"
-  when:
-    - redis_host is not defined
-    - fleet_redis_problem is defined
+  when: redis_host is not defined
   become: true
   block:
     # Prints only the address lines, because these files also hold secrets. No file: no output, rc 0.
@@ -63,7 +63,8 @@
           {%- endif -%}
           {%- endfor -%}
           {{ found.value }}
-        _redis_address_rule: "{{ '127.0.0.1' if fleet_redis_node == inventory_hostname else fleet_redis_host }}"
+        _redis_address_rule: >-
+          {{ '127.0.0.1' if fleet_redis_node | default('') == inventory_hostname else fleet_redis_host | default('') }}
 
     - name: "Redis address | Use it for {{ redis_address_for }} (#24030)"
       ansible.builtin.set_fact:
@@ -82,7 +83,7 @@
         # The Redis node's own address and loopback are the same Redis there.
         _same: >-
           {{ _redis_address_current == _redis_address_rule
-             or (fleet_redis_node == inventory_hostname
+             or (fleet_redis_node | default('') == inventory_hostname
                  and _redis_address_current in ['localhost', '::1', ansible_host | default('')]) }}
         _who: "{{ redis_address_for }} on {{ inventory_hostname }}"
         _finding: >-

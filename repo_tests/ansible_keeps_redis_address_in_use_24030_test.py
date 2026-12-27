@@ -120,7 +120,15 @@ def test_with_several_redis_nodes_nothing_is_guessed(tmp_path: Path) -> None:
     assert new["address"] == _DEFAULT and "no Redis address is known" in new["findings"][0]
 
 
+def test_without_fleet_facts_the_address_in_use_is_kept(tmp_path: Path) -> None:
+    """The static inventory an update falls back to when the node registry cannot be read has no such facts."""
+    used = _run(tmp_path, {}, _file(tmp_path, "REDIS_HOST=used.example.test\n"))
+    assert used == {"address": "used.example.test", "readable": True, "findings": []}
+    new = _run(tmp_path, {}, tmp_path / "absent.env")
+    assert new["address"] == _DEFAULT and "no Redis address is known" in new["findings"][0]
+
+
 def test_an_inventory_that_names_redis_host_decides_itself(tmp_path: Path) -> None:
-    """The setup wizard's and the static inventory: choosing the Redis there is the person's decision."""
+    """The setup wizard's and the production inventory: choosing the Redis there is the person's decision."""
     found = _run(tmp_path, {**_REMOTE, "redis_host": "chosen"}, _file(tmp_path, "REDIS_HOST=used.example.test\n"))
     assert found == {"address": _DEFAULT, "readable": True, "findings": []}

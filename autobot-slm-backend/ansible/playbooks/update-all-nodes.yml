@@ -449,7 +449,7 @@
         src: "{{ deploy_tmp }}/shared.tar.gz"
         dest: "{{ autobot.base_dir }}/"
       become: true
-      tags: [slm, shared]
+      tags: [slm, slm-backend, shared]  # slm-backend: its new code may import a module that is new in here
 
     # #15462: must land BEFORE the npm ci / build tasks below, which resolve
     # @autobot/ui and the plugins through symlinks into these directories.
@@ -2846,7 +2846,9 @@
 
     # #21343: where the credential re-alignment stands, from each node that reported it; the proposal
     # step records it and never fails the update.
+    # `always` on these reports and the summary: a run limited with --tags collects findings too (#24030).
     - name: "Collect the credential re-alignment reports (#21343)"
+      tags: [always]
       ansible.builtin.set_fact:
         internal_key_realign_lines: >-
           {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'internal_api_key_realign_report')
@@ -2856,6 +2858,7 @@
              | select('defined') | list }}
 
     - name: "Collect what happened to each node's certificate (#23858)"
+      tags: [always]
       ansible.builtin.set_fact:
         node_cert_lines: >-
           {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
@@ -2872,6 +2875,7 @@
               | flatten) | unique | list }}
 
     - name: Display update summary
+      tags: [always]
       debug:
         msg:
           - ""

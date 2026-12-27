@@ -42,6 +42,11 @@ def _flat(tasks) -> list[dict]:
     return found
 
 
+def _conditions(task: dict) -> set[str]:
+    when = task.get("when") or []
+    return {str(condition) for condition in (when if isinstance(when, list) else [when])}
+
+
 def _renders() -> list[tuple[str, str, dict, dict | None]]:
     """(file, template, render task, the last include of the shared task before it) in the whole tree."""
     found = []
@@ -65,6 +70,7 @@ def test_every_render_of_a_redis_address_asks_for_the_one_in_use_first() -> None
     assert {template for _file_name, template, _task, _kept in renders} == set(_TEMPLATES)
     for where, template, task, kept in renders:
         assert kept is not None, f"{where} renders {template} without {_KEEP.name} before it"
+        assert _conditions(kept) <= _conditions(task), f"{where}: the render runs where the check does not"
         assert kept["vars"]["redis_address_var"] == _TEMPLATES[template], where
         assert "redis_address_readable" in str(task.get("when")), f"{where} would overwrite an unreadable file"
         assert set(task.get("tags", [])) <= set(kept.get("tags", task.get("tags", []))), f"{where}: tags differ"
@@ -92,3 +98,11 @@ def test_the_update_summary_shows_the_findings() -> None:
     text = (_ANSIBLE / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8")
     assert "Redis address: {{ redis_address_lines" in text
     assert "'fleet_redis_problem'" in text and "'redis_address_findings'" in text
+
+
+def test_a_run_limited_with_tags_shows_the_findings_too() -> None:
+    plays = yaml.safe_load((_ANSIBLE / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8"))
+    tasks = [task for play in plays for task in _flat([play])]
+    shown = [task for task in tasks if "redis_address_lines" in str(task)]
+    assert len(shown) == 2, "one task collects the findings, one shows them"
+    assert all("always" in task.get("tags", []) for task in shown)
