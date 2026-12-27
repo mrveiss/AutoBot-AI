@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 from fastapi import HTTPException, Request, status
 
+from auth_service_opt_in import warn_if_key_without_session
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
@@ -167,4 +168,18 @@ async def admit_admin_run(request: Request) -> Optional[Dict[str, Any]]:
     user = {**principal, "username": principal["user_id"], "role": role}
     record_principal(request, user)
     request.state.admin_run_user = user
+    return user
+
+
+async def admin_gate_caller(
+    request: Request, signed_in: Callable[[Request], Awaitable[Optional[Dict[str, Any]]]]
+) -> Optional[Dict[str, Any]]:
+    """Whom ``check_admin_permission`` judges: the signed-in human, else the administrator a chat run acts for.
+
+    *signed_in* is the gate's own lookup (a pre-password-change JWT is 401 there). A service key sent with
+    neither is logged.
+    """
+    user = await signed_in(request) or await admit_admin_run(request)
+    if not user:
+        warn_if_key_without_session(request)
     return user
