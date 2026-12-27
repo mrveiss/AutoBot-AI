@@ -27,6 +27,7 @@ def _make_product(
     storage_path: Optional[str] = None,
     url: Optional[str] = None,
     kb_indexed: bool = False,
+    company_id: Optional[str] = None,
 ) -> LLCWorkProduct:
     p = MagicMock(spec=LLCWorkProduct)
     p.id = id or uuid.uuid4()
@@ -37,6 +38,7 @@ def _make_product(
     p.storage_path = storage_path
     p.url = url
     p.kb_indexed = kb_indexed
+    p.company_id = company_id or _COMPANY
     return p
 
 
@@ -275,7 +277,7 @@ async def test_ingest_enforces_write_guard_on_ancestor_collection(ingestor, mock
     company_id = "child-company-id"
     ancestor_company_id = "ancestor-company-id"
 
-    product = _make_product(id=product_id, content_text="test content")
+    product = _make_product(id=product_id, content_text="test content", company_id=company_id)
     project = MagicMock()
     project.company_id = ancestor_company_id
 
@@ -335,9 +337,9 @@ async def test_ingest_has_no_unguarded_form(ingestor, mock_session):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("company", [None, ""])
-async def test_ingest_stores_nothing_for_an_empty_company(ingestor, mock_session, company):
-    """The guard lets a missing company pass, so ``ingest`` stops before it (#15989)."""
+@pytest.mark.parametrize("company", [None, "", str(uuid.uuid4())], ids=["none", "empty", "another company"])
+async def test_ingest_stores_nothing_that_is_not_the_callers(ingestor, mock_session, company):
+    """The guard compares the caller with the project only, so ``ingest`` checks the product itself (#15989)."""
     _answer_product_then_project(mock_session, _make_product(content_text="text"), company_id=_COMPANY)
     with patch("llc.kb.artifact_ingestor.kb_chroma_client", new=AsyncMock()) as client:
         stored = await ingestor.ingest(

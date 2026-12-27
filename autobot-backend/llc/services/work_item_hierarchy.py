@@ -87,7 +87,7 @@ async def _fetch_parent(session: AsyncSession, get: ItemGetter, company_id: str,
 async def _assert_no_cycle(
     session: AsyncSession, get: ItemGetter, company_id: str, item_id: Optional[str], parent: LLCWorkItem
 ) -> None:
-    """Walk the parent chain up inside the company; refuse if it reaches the item, loops, or is too deep."""
+    """Walk the parent chain up; refuse if it reaches the item, loops, is too deep, or leaves the company."""
     seen = set()
     node: Optional[LLCWorkItem] = parent
     while node is not None:
@@ -96,7 +96,7 @@ async def _assert_no_cycle(
         if node.id in seen or len(seen) >= MAX_HIERARCHY_DEPTH:
             raise HierarchyViolation("parent chain is cyclic or deeper than the allowed depth")
         seen.add(node.id)
-        node = None if node.parent_id is None else await get(session, node.parent_id, company_id=company_id)
+        node = None if node.parent_id is None else await _fetch_parent(session, get, company_id, node.parent_id)
 
 
 async def _assert_project_in_company(session: AsyncSession, company_id: str, project_id: str) -> None:

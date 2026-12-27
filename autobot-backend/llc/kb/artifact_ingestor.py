@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from utils.file_types import TEXT_FILE_EXTENSIONS
 
+from ..company_scope import belongs_to_company
 from ..models.work_product import LLCWorkProduct
 from ..storage_root import company_confined_path, llc_local_storage_root
 from .collections import KbCollectionManager, kb_chroma_client, project_collection
@@ -132,7 +133,7 @@ class ArtifactIngestor:
             completed_at: When the work item was completed (used as metadata).
 
         Returns:
-            True if indexed successfully; False if skipped (binary/no project/no company).
+            True if indexed successfully; False if skipped (binary/no project/not this company's).
 
         Raises:
             HTTPException: If requester's company is a child of the project's company (GH#8598).
@@ -143,13 +144,13 @@ class ArtifactIngestor:
 
         result = await session.execute(select(LLCWorkProduct).where(LLCWorkProduct.id == uuid.UUID(work_product_id)))
         product = result.scalar_one_or_none()
-        if product is None:
+        if not belongs_to_company(product, company_id):  # nor for a caller without a company (#15989)
             logger.warning("ArtifactIngestor: work product %s not found", work_product_id)
             return False
 
-        if not project_id or not company_id:
+        if not project_id:
             logger.info(
-                "ArtifactIngestor: work product %s has no project or no company — skipping KB index",
+                "ArtifactIngestor: work product %s has no project — skipping KB index",
                 work_product_id,
             )
             return False

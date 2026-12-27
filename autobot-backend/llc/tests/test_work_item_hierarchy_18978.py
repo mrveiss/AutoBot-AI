@@ -208,6 +208,16 @@ async def test_a_parent_chain_that_already_loops_is_refused_not_walked_forever(s
         await _make(session, T.TASK, parent=a)
 
 
+async def test_a_chain_through_another_company_is_refused_not_taken_for_its_end(session):
+    """The loop closes behind the other company's row, where a walk inside the company cannot see it (#15989)."""
+    task = await _legacy(session, T.TASK, project_id=PROJECT)
+    foreign = await _legacy(session, T.PBI, parent_id=task.id, company=str(uuid.uuid4()))
+    pbi = await _legacy(session, T.PBI, parent_id=foreign.id, project_id=PROJECT)
+    with pytest.raises(HierarchyViolation, match="not found in this company"):
+        await WorkItemService().update(session, str(task.id), parent_id=str(pbi.id), company_id=COMPANY)
+    assert task.parent_id is None
+
+
 async def test_child_inherits_the_parents_project(session):
     epic = await _make(session, T.EPIC, project=PROJECT)
     pbi = await _make(session, T.PBI, parent=epic)

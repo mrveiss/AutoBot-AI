@@ -305,7 +305,7 @@ async def _relations_to_list(item: Any, session: AsyncSession) -> List[Dict[str,
             LLCWorkItem.identifier,
             LLCWorkItem.title,
             LLCWorkItem.status,
-        ).where(LLCWorkItem.id.in_(target_ids))
+        ).where(LLCWorkItem.id.in_(target_ids), LLCWorkItem.company_id == item.company_id)
     )
     targets = {row.id: row for row in result}
 

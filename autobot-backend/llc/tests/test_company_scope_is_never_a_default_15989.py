@@ -9,8 +9,9 @@ diff shows it (#13704, #15930, #15931). So outside the routes, where a default i
 parameter, no function in ``llc/`` gives a company parameter a default. Where "no company" has a meaning, the
 parameter is still required and the caller writes ``None``; those functions are listed with that meaning.
 
-What this does not see: a function whose ``None`` means something other than its line here says, and a call to the
-work item service through a name other than the ones :func:`_calls_without_company` knows.
+What this does not see: a function whose ``None`` means something other than its line here says; a second class in the
+same file with a method of a listed name; and a call to the work item service through a name other than the ones
+:func:`_calls_without_company` knows.
 """
 
 from __future__ import annotations
@@ -138,8 +139,9 @@ def _calls_without_company(source: str) -> list[str]:
     tree = ast.parse(source)
     names = {"get_work_item_service()", "WorkItemService()"}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and len(node.targets) == 1:
-            value, target = ast.unparse(node.value), ast.unparse(node.targets[0])
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value, target = ast.unparse(node.value), ast.unparse(targets[0])
             if value == "service_dep(WorkItemService)":
                 names.add(f"{target}()")
             elif value.startswith(("get_work_item_service(", "WorkItemService(")):
@@ -161,7 +163,7 @@ def test_a_route_that_leaves_the_company_out_is_found() -> None:
         "    await _service().get(session, i, company_id=str(ctx.org_id))\n"
         "    return await _service().get(session, i)\n"
         "async def move(session, i, status):\n"
-        "    svc = get_work_item_service()\n"
+        "    svc: WorkItemService = get_work_item_service()\n"
         "    await svc.transition_status(session, i, status)\n"
         "    await svc.transition_to_done(session, i, 'co')\n"
         "    await svc.update(session, i, **changes)\n"

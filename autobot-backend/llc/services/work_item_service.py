@@ -72,6 +72,7 @@ from .work_item_own_task import (
     claim_conflict_holder,
     drop_fence,
     fence_agent,
+    fence_refusal,
     is_own_task,
     other_checkout_holder,
     refuse_past_reviewer,
@@ -440,7 +441,7 @@ class WorkItemService(LLCServiceBase):
             if not acquired:
                 existing = await redis.get(redis_key)
                 if existing and fence_agent(existing) != agent_id:
-                    raise CheckoutConflict(f"Work item {work_item_id} already checked out by agent {existing}")
+                    raise await fence_refusal(self.get, session, work_item_id, company_id, existing)
 
         # DB-level lock
         try:
@@ -509,8 +510,7 @@ class WorkItemService(LLCServiceBase):
         """Atomically claim a work item for a human user.
 
         The fence stores ``user:{user_id}``, so its NX check excludes agent checkouts (``<agent>#<run>``).
-        Raises CheckoutConflict if the item is already held by anyone else.
-        Raises ValueError if the item is not found.
+        Raises CheckoutConflict if anyone else holds the item, ValueError if it is not found.
         """
         redis_key = f"llc:checkout:{work_item_id}"
         redis_value = f"user:{user_id}"
@@ -522,7 +522,7 @@ class WorkItemService(LLCServiceBase):
             if not acquired:
                 existing = await redis.get(redis_key)
                 if existing and existing != redis_value:
-                    raise CheckoutConflict(f"Work item {work_item_id} is already claimed (held by {existing})")
+                    raise await fence_refusal(self.get, session, work_item_id, company_id, existing)
 
         try:
             item = await self._load_locked(session, work_item_id, company_id)
