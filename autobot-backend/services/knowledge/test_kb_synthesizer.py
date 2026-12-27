@@ -10,12 +10,12 @@ Covers:
 - _index_documents(): ChromaDB upsert called with correct args
 - get_relevant_context(): returns formatted string from ChromaDB query results
 - _cluster_id(): stable, deterministic
-- _query_summaries(): empty results handled gracefully
-- get_kb_synthesizer(): singleton pattern
+- _query_summaries() handles empty results; get_kb_synthesizer() is a singleton
 """
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import types
@@ -267,7 +267,7 @@ async def test_index_documents_empty_noop() -> None:
 @pytest.mark.asyncio
 async def test_synthesize_docs_happy_path(tmp_path) -> None:
     f = tmp_path / "doc.md"
-    f.write_text("# Topic\nSome content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Topic\nSome content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Synthesized summary")
@@ -294,7 +294,7 @@ async def test_synthesize_docs_empty_paths() -> None:
 @pytest.mark.asyncio
 async def test_synthesize_docs_llm_error_is_swallowed(tmp_path) -> None:
     f = tmp_path / "doc.md"
-    f.write_text("content", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "content", encoding="utf-8")
 
     llm = MagicMock()
     llm.chat = AsyncMock(side_effect=RuntimeError("LLM down"))
@@ -311,7 +311,7 @@ async def test_synthesize_docs_llm_error_is_swallowed(tmp_path) -> None:
 async def test_synthesize_docs_calls_provenance_log_run(tmp_path) -> None:
     """After a successful synthesis, log_run must be called on the provenance log (#4656)."""
     f = tmp_path / "doc.md"
-    f.write_text("# Topic\nContent here.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Topic\nContent here.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Synthesized summary")
@@ -336,7 +336,7 @@ async def test_synthesize_docs_calls_provenance_log_run(tmp_path) -> None:
 async def test_synthesize_docs_provenance_log_not_called_on_llm_error(tmp_path) -> None:
     """When LLM fails, log_run must NOT be called (#4656)."""
     f = tmp_path / "doc.md"
-    f.write_text("content", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "content", encoding="utf-8")
 
     llm = MagicMock()
     llm.chat = AsyncMock(side_effect=RuntimeError("LLM down"))
@@ -461,7 +461,7 @@ def test_resolve_prompt_empty_template_falls_back_to_default() -> None:
 async def test_synthesize_docs_uses_collection_config_prompt(tmp_path) -> None:
     """Template with {documents} sends a single user message with docs substituted (Option A)."""
     f = tmp_path / "arch.md"
-    f.write_text("# Architecture\nSome details.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Architecture\nSome details.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Architecture synthesis")
@@ -488,7 +488,7 @@ async def test_synthesize_docs_uses_collection_config_prompt(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_synthesize_docs_no_config_uses_default_prompt(tmp_path) -> None:
     f = tmp_path / "doc.md"
-    f.write_text("# Topic\nSome content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Topic\nSome content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Generic synthesis")
@@ -513,7 +513,7 @@ async def test_synthesize_docs_no_config_uses_default_prompt(tmp_path) -> None:
 async def test_synthesize_cluster_with_documents_placeholder_single_user_message(tmp_path) -> None:
     """When template has {documents}, LLM receives a single user message with docs substituted."""
     f = tmp_path / "doc.md"
-    f.write_text("Important content here.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Important content here.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Synthesis result")
@@ -540,7 +540,7 @@ async def test_synthesize_cluster_with_documents_placeholder_single_user_message
 async def test_synthesize_cluster_without_documents_placeholder_two_message_format(tmp_path) -> None:
     """When template has no {documents}, LLM receives system + user two-message format."""
     f = tmp_path / "doc.md"
-    f.write_text("Some content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Some content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Synthesis result")
@@ -568,7 +568,7 @@ async def test_synthesize_cluster_without_documents_placeholder_two_message_form
 async def test_synthesize_cluster_documents_placeholder_substitutes_actual_content(tmp_path) -> None:
     """The substituted {documents} value contains the actual file content, not a literal."""
     f = tmp_path / "readme.md"
-    f.write_text("Redis caching layer docs.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Redis caching layer docs.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("done")
@@ -592,7 +592,7 @@ async def test_synthesize_cluster_documents_placeholder_substitutes_actual_conte
 async def test_synthesize_cluster_default_prompt_no_documents_placeholder(tmp_path) -> None:
     """Default (no collection_config) prompt has no {documents} — uses two-message format."""
     f = tmp_path / "doc.md"
-    f.write_text("Content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("result")
@@ -616,7 +616,7 @@ async def test_synthesize_cluster_default_prompt_no_documents_placeholder(tmp_pa
 async def test_synthesize_cluster_writes_to_synthesis_target(tmp_path) -> None:
     """When synthesis_target is set, _index_documents is called with that name."""
     f = tmp_path / "arch.md"
-    f.write_text("# Architecture", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Architecture", encoding="utf-8")
 
     target_col = _make_collection()
     default_col = _make_collection()
@@ -645,7 +645,7 @@ async def test_synthesize_cluster_writes_to_synthesis_target(tmp_path) -> None:
 async def test_synthesize_cluster_falls_back_to_default_when_no_target(tmp_path) -> None:
     """When synthesis_target is empty, output goes to the default collection."""
     f = tmp_path / "doc.md"
-    f.write_text("# Topic\nContent.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Topic\nContent.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Generic summary")
@@ -663,7 +663,7 @@ async def test_synthesize_cluster_falls_back_to_default_when_no_target(tmp_path)
 async def test_synthesize_cluster_falls_back_when_config_is_none(tmp_path) -> None:
     """When collection_config is None, output goes to the default collection."""
     f = tmp_path / "doc.md"
-    f.write_text("# Topic\nContent.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "# Topic\nContent.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Summary")
@@ -743,9 +743,9 @@ def _make_collection_config_with_model(
 
 @pytest.mark.asyncio
 async def test_synthesize_docs_passes_model_override_to_llm(tmp_path) -> None:
-    """When synthesis_model is set, llm.chat() receives model= kwarg."""
+    """When synthesis_model is set, llm.chat() receives model_name=."""
     f = tmp_path / "doc.md"
-    f.write_text("Architecture notes.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Architecture notes.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Summary")
@@ -761,14 +761,14 @@ async def test_synthesize_docs_passes_model_override_to_llm(tmp_path) -> None:
 
     llm.chat.assert_awaited_once()
     call_kwargs = llm.chat.call_args.kwargs
-    assert call_kwargs.get("model") == "claude-opus-4-6"
+    assert call_kwargs.get("model_name") == "claude-opus-4-6"
 
 
 @pytest.mark.asyncio
 async def test_synthesize_docs_no_model_override_omits_model_kwarg(tmp_path) -> None:
-    """When synthesis_model is None, llm.chat() is NOT passed a model= kwarg."""
+    """When synthesis_model is None, llm.chat() is NOT passed a model_name=."""
     f = tmp_path / "doc.md"
-    f.write_text("Some content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Some content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Summary")
@@ -781,14 +781,14 @@ async def test_synthesize_docs_no_model_override_omits_model_kwarg(tmp_path) -> 
 
     llm.chat.assert_awaited_once()
     call_kwargs = llm.chat.call_args.kwargs
-    assert "model" not in call_kwargs
+    assert "model_name" not in call_kwargs
 
 
 @pytest.mark.asyncio
 async def test_synthesize_docs_no_collection_config_omits_model_kwarg(tmp_path) -> None:
-    """When collection_config is None, llm.chat() is NOT passed a model= kwarg."""
+    """When collection_config is None, llm.chat() is NOT passed a model_name=."""
     f = tmp_path / "doc.md"
-    f.write_text("Content.", encoding="utf-8")
+    await asyncio.to_thread(f.write_text, "Content.", encoding="utf-8")
 
     col = _make_collection()
     llm = _make_llm("Summary")
@@ -799,4 +799,4 @@ async def test_synthesize_docs_no_collection_config_omits_model_kwarg(tmp_path) 
 
     llm.chat.assert_awaited_once()
     call_kwargs = llm.chat.call_args.kwargs
-    assert "model" not in call_kwargs
+    assert "model_name" not in call_kwargs
