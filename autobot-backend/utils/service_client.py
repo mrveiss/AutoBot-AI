@@ -434,7 +434,9 @@ async def create_service_client(service_id: str, redis_manager=None) -> ServiceH
         if not service_key:
             raise ValueError(f"Service key not found for: {service_id}")
 
-        return ServiceHTTPClient(service_id=service_id, service_key=service_key)
+        # The limit of the unsigned client this one replaces: a worker may take minutes to load a model.
+        limit = aiohttp.client.DEFAULT_TIMEOUT.total
+        return ServiceHTTPClient(service_id=service_id, service_key=service_key, timeout=limit)
     except ValueError:
         # Re-raise ValueError as-is (service key not found)
         raise

@@ -19,6 +19,7 @@ Issue #10666 B2: Migrated from services.memory.memory_manager.MemoryManager
 
 from unittest.mock import AsyncMock, create_autospec, patch
 
+import aiohttp
 import pytest
 
 from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS, OwnerScope
@@ -239,6 +240,7 @@ class TestServiceClientFromRedis:
         client = await create_service_client("main-backend")
 
         assert client.service_key == "k" * 64
+        assert client.timeout == aiohttp.client.DEFAULT_TIMEOUT.total  # a model load outlasts a normal request
         assert asked == ["main"]
         redis.get.assert_awaited_once_with("service:key:main-backend")
 
