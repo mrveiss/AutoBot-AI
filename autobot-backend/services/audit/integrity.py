@@ -13,8 +13,8 @@ the writer (``autobot_shared/audit_chain.py``).
 A removed tail row leaves a chain that still verifies, so the table is also compared with the head
 published in Redis (``chain_head``, #22005); ``tail_check`` says how that comparison went. Limits,
 stated: rows removed before their head was published, or before a lost head was made again, are not
-detectable, and the database does not yet refuse a change (#22004). A failed verification is a
-report, never a lockout: nothing here blocks an operation.
+detectable, and whoever owns the tables can take off the triggers that refuse a change (``db_guard``,
+#22004). A failed verification is a report, never a lockout: nothing here blocks an operation.
 """
 
 from __future__ import annotations

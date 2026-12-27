@@ -155,6 +155,9 @@
 # probe downstream is a single unconditional re-check right before the delete.
 - name: "{{ caller_role }} | Clean: legacy {{ dir_name }} dir"
   ansible.builtin.include_tasks: ../../_shared/tasks/remove_component_dir.yml
+  args:
+    apply:
+      tags: [clean]
   when: _legacy_safe_to_remove | bool
   vars:
     remove_dir_path: "{{ autobot.base_dir }}/{{ dir_name }}"

@@ -7,18 +7,28 @@
 
 - name: Gather fleet node information
   include_tasks: fleet_discovery.yml
+  args:
+    apply:
+      tags: [discovery, fleet, always]
   tags:
     - discovery
     - fleet
+    - always  # #20782: the other files here read fleet_nodes
 
 - name: Test connectivity to fleet nodes
   include_tasks: connectivity.yml
+  args:
+    apply:
+      tags: [connectivity, test]
   tags:
     - connectivity
     - test
 
 - name: Install Redis CLI tools
   include_tasks: redis_cli.yml
+  args:
+    apply:
+      tags: [redis, tools]
   when: redis_cli_install
   tags:
     - redis
@@ -26,6 +36,9 @@
 
 - name: Setup SSH keys for inter-node communication
   include_tasks: ssh_setup.yml
+  args:
+    apply:
+      tags: [ssh, security]
   when: ssh_setup_required
   tags:
     - ssh
@@ -33,18 +46,27 @@
 
 - name: Deploy distributed configuration
   include_tasks: config.yml
+  args:
+    apply:
+      tags: [config, distributed]
   tags:
     - config
     - distributed
 
 - name: Create service management scripts
   include_tasks: service_scripts.yml
+  args:
+    apply:
+      tags: [scripts, services]
   tags:
     - scripts
     - services
 
 - name: Setup health monitoring
   include_tasks: health_monitoring.yml
+  args:
+    apply:
+      tags: [monitoring, health]
   when: health_check_enabled
   tags:
     - monitoring
@@ -52,6 +74,9 @@
 
 - name: Configure backup collection
   include_tasks: backup_setup.yml
+  args:
+    apply:
+      tags: [backup, cron]
   when: backup_enabled
   tags:
     - backup
@@ -59,6 +84,8 @@
 
 - name: Verify distributed setup
   include_tasks: verify.yml
+  args:
+    apply:
+      tags: [verify]
   tags:
     - verify
-    - always

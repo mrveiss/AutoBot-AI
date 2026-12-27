@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { defineComponent, ref, nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createRouter, createMemoryHistory } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { useGlobalShortcuts } from '../useGlobalShortcuts'
+import { useChatStore } from '@/stores/useChatStore'
+import { companySessionKey, PERSONAL_SESSION_KEY } from '@/stores/chatSurfaceSession'
+import { navigateTo } from '@/test/utils/navigate'
+
+const h = vi.hoisted(() => ({ createNewSession: vi.fn() }))
+vi.mock('@/models/controllers', () => ({ useChatController: () => ({ createNewSession: h.createNewSession }) }))
 
 function makeKeyEvent(key: string, opts: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', {
@@ -23,13 +29,16 @@ describe('useGlobalShortcuts', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia())
+    h.createNewSession.mockImplementation(async () => useChatStore().createNewSession())
     router = createRouter({
-      history: createWebHashHistory(),
+      history: createMemoryHistory(),
       routes: [
         { path: '/', component: { template: '<div />' } },
-        { path: '/chat', component: { template: '<div />' } }
+        { path: '/chat', component: { template: '<div />' } },
+        { path: '/llc/companies/:companyId/ceo-chat', component: { template: '<div />' } }
       ]
     })
+    router.afterEach((to) => navigateTo(to.path)) // the surface rule reads the page's address
   })
 
   afterEach(() => {
@@ -96,8 +105,10 @@ describe('useGlobalShortcuts', () => {
     const pushSpy = vi.spyOn(router, 'push')
 
     document.dispatchEvent(makeKeyEvent('n', { ctrlKey: true }))
+    await flushPromises()
 
-    expect(createSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(h.createNewSession).toHaveBeenCalledTimes(1) // the controller's, which the server knows too (#24031)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
   })
 
@@ -122,8 +133,10 @@ describe('useGlobalShortcuts', () => {
 
     // the event comes from a text field: the shortcut is allowed there, unlike Ctrl+N
     wrapper.element.dispatchEvent(makeKeyEvent('O', mods))
+    await flushPromises()
 
-    expect(createSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(h.createNewSession).toHaveBeenCalledTimes(1) // the controller's, which the server knows too (#24031)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
     wrapper.unmount()
   })
@@ -150,6 +163,7 @@ describe('useGlobalShortcuts', () => {
     const pushSpy = vi.spyOn(router, 'push')
 
     document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
+    await flushPromises()
 
     expect(switchSpy).toHaveBeenCalledWith(sessionId)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
@@ -176,6 +190,7 @@ describe('useGlobalShortcuts', () => {
 
     // No sessions — shortcut should be a no-op
     document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
+    await flushPromises()
 
     expect(switchSpy).not.toHaveBeenCalled()
     expect(pushSpy).not.toHaveBeenCalled()
@@ -206,8 +221,78 @@ describe('useGlobalShortcuts', () => {
     const pushSpy = vi.spyOn(router, 'push')
 
     document.dispatchEvent(makeKeyEvent('9', { ctrlKey: true }))
+    await flushPromises()
 
     expect(switchSpy).toHaveBeenCalledTimes(1)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
+  })
+
+  describe("on a company's CEO page (#24031)", () => {
+    const Host = defineComponent({
+      setup() {
+        useGlobalShortcuts({ commandPaletteRef: ref(null) })
+        return {}
+      },
+      template: '<div />'
+    })
+
+    const onCeoPage = async () => {
+      localStorage.clear()
+      await router.push('/llc/companies/c1/ceo-chat')
+      const store = useChatStore()
+      const row = (id: string) => ({ id, title: id, messages: [], isActive: false })
+      store.importSession({ ...row('ceo-c1'), unlisted: true })
+      store.importSession(row('p1'))
+      store.currentSessionId = 'ceo-c1'
+      mount(Host, { global: { plugins: [router] } })
+      return store
+    }
+
+    afterEach(() => navigateTo('/'))
+
+    it('New chat is saved as the personal chat and leaves the company\'s alone', async () => {
+      const store = await onCeoPage()
+      document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
+      await flushPromises()
+      await vi.waitFor(() => expect(store.sessions).toHaveLength(3))
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+      expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe(store.currentSessionId)
+      expect(['ceo-c1', 'p1']).not.toContain(store.currentSessionId)
+    })
+
+    it("Ctrl+1 opens the first chat that /chat can show, not the company's", async () => {
+      const store = await onCeoPage()
+      document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
+      await flushPromises()
+      expect(store.currentSessionId).toBe('p1')
+      expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it('starts no chat when the page may not be left', async () => {
+      const store = await onCeoPage()
+      router.beforeEach(() => false)
+      document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
+      await flushPromises()
+      expect(h.createNewSession).not.toHaveBeenCalled()
+      expect(store.sessions).toHaveLength(2)
+      expect(store.currentSessionId).toBe('ceo-c1')
+    })
+  })
+
+  it('starts a new chat also when /chat is open already', async () => {
+    await router.push('/chat')
+    const store = useChatStore()
+    const Host = defineComponent({
+      setup() {
+        useGlobalShortcuts({ commandPaletteRef: ref(null) })
+        return {}
+      },
+      template: '<div />'
+    })
+    mount(Host, { global: { plugins: [router] } })
+    document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
+    await flushPromises()
+    await vi.waitFor(() => expect(store.sessions).toHaveLength(1))
   })
 })

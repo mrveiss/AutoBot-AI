@@ -110,7 +110,7 @@ ALLOWED_COMPONENTS = frozenset(
         # api/code_sync.py (_WORKER_COMPONENTS / _WORKER_COMPONENT_PIP /
         # _COMPONENT_SERVICES) traced to its actual ansible deploy task — notably
         # the restart target is NOT derivable from the component name for two of
-        # them (slm-agent -> autobot-agent, browser-worker -> autobot-playwright).
+        # them (autobot-slm-agent -> slm-agent, browser-worker -> autobot-playwright).
         "autobot-ai-stack",
         "autobot-npu-worker",
         "autobot-browser-worker",
