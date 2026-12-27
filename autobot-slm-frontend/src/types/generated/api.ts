@@ -8214,6 +8214,11 @@ export interface components {
              */
             api_key: string;
             /**
+             * Api Key Set
+             * @default false
+             */
+            api_key_set: boolean;
+            /**
              * Enabled
              * @default false
              */
@@ -8325,6 +8330,31 @@ export interface components {
             id: string;
             /** Needs Normalising */
             needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ListedSetting */
+        ListedSetting: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Value */
+            value?: string | null;
+            /** Value Type */
+            value_type: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
         } & {
             [key: string]: unknown;
         };
@@ -23322,7 +23352,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingResponse"][];
+                    "application/json": components["schemas"]["ListedSetting"][];
                 };
             };
         };

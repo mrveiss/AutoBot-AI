@@ -21,9 +21,31 @@ A comprehension or ``for`` over a tainted iterable taints its target (``for r in
 the carrier, not the loop body's calls.
 
 Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
-and only asserts inside a function are scanned (module- and class-scope asserts are not). More are listed in #23683.
-A configuration that applies to a test exempts it wherever it stands: order and ``with`` extent are not judged.
-A unittest base is known by a name ending ``TestCase``; an outer class fixture counts for a nested class overriding it.
+and only asserts inside a function are scanned (module- and class-scope asserts are not).
+
+Accepted limits (#23683). These can let a vacuous assert pass:
+
+- order and extent are not judged: a configuration after the assert, in a closed ``with`` block or in fixture
+  teardown still exempts the test;
+- conditional execution is not judged: a configuration or ``sys.modules`` pop under a branch that never runs counts,
+  and so does a module-level patcher object that is never started;
+- a class decorator exempts the whole class, including methods it does not wrap (helpers, subclass overrides);
+- an outer class's autouse fixture counts for a nested class that overrides it;
+- a pop is credited to the class holding the import, whoever calls it: a module-level test calling a method of
+  that class reaches the import with no pop, and the hit is still dropped;
+- a setup hook of a class the runner does not collect counts when no collected class runs that code;
+- a ``self.`` call resolves to the base class's helper when the base defines one, so an assert in the collected
+  subclass's override is not checked.
+
+These can flag a test that is in fact configured, or one that uses no stub:
+
+- a fixture from a directory ``conftest.py``, requested by its ``name=`` alias or fetched with
+  ``request.getfixturevalue`` is not seen;
+- a function reached without a direct call (callback, thread target, ``ex.submit``) is not followed;
+- a unittest base is known by a name ending ``TestCase``, so ``setUp`` on a class whose imported base is named
+  otherwise does not count;
+- for an import in a module helper, the fixture requests read are the helper's, not the calling test's;
+- a lambda parameter does not shadow a stubbed import of the same name.
 
 Displacement sighting (#23531 comment, not made worse here): a pop-and-reimport creates a SECOND copy of the
 module; the restore fixture puts the original back in ``sys.modules`` but the parent package attribute keeps

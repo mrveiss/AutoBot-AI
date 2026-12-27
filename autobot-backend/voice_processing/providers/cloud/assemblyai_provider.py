@@ -16,13 +16,18 @@ from typing import List, Optional
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
-from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
+from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider, service_address
 
 logger = get_logger(__name__)
 
-_BASE_URL = "https://api.assemblyai.com/v2"
 _POLL_INTERVAL = 3.0
 _POLL_TIMEOUT = 600.0
+
+
+def _api_request(method: str, path: str, **kwargs):
+    """A request to the configured service; public addresses only, as the key and the recording go there."""
+    url = f"{service_address('AUTOBOT_ASSEMBLYAI_BASE_URL').rstrip('/')}/{path}"
+    return get_http_client().tracked_request(method, url, timeout=_DEFAULT_TIMEOUT, guard_egress=False, **kwargs)
 
 
 def _timed_words(words: Optional[list]) -> Optional[List[dict]]:
@@ -54,9 +59,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
     async def _upload(self, audio_bytes: bytes, key: str) -> str:
         """Upload raw audio and return the AssemblyAI upload_url."""
         headers = {"authorization": key, "content-type": "application/octet-stream"}
-        async with get_http_client().tracked_request(
-            "POST", f"{_BASE_URL}/upload", headers=headers, data=audio_bytes, timeout=_DEFAULT_TIMEOUT
-        ) as resp:
+        async with _api_request("POST", "upload", headers=headers, data=audio_bytes) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI upload failed: {resp.status}")
             data = await resp.json()
@@ -67,9 +70,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
         payload: dict = {"audio_url": upload_url, "speaker_labels": True}
         if language:
             payload["language_code"] = language
-        async with get_http_client().tracked_request(
-            "POST", f"{_BASE_URL}/transcript", headers=self._headers(key), json=payload, timeout=_DEFAULT_TIMEOUT
-        ) as resp:
+        async with _api_request("POST", "transcript", headers=self._headers(key), json=payload) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI submit failed: {resp.status}")
             data = await resp.json()
@@ -79,9 +80,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
         """Poll until complete or timeout; return parsed segments."""
         elapsed = 0.0
         while elapsed < _POLL_TIMEOUT:
-            async with get_http_client().tracked_request(
-                "GET", f"{_BASE_URL}/transcript/{transcript_id}", headers=self._headers(key), timeout=_DEFAULT_TIMEOUT
-            ) as resp:
+            async with _api_request("GET", f"transcript/{transcript_id}", headers=self._headers(key)) as resp:
                 if resp.status != 200:
                     raise ProviderFailed(f"AssemblyAI poll failed: {resp.status}")
                 data = await resp.json()

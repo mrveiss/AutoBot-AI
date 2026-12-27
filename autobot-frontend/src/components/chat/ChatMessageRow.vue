@@ -2,17 +2,17 @@
   <div class="message-wrapper" :class="wrapperClass">
     <div class="message-header">
       <div class="message-ident">
-        <div class="message-avatar" :class="message.sender">
+        <div class="message-avatar" :class="shown.sender">
           <Icon :name="senderIcon" />
         </div>
         <div class="message-info">
           <span class="sender-name">
             {{ senderName }}
-            <span v-if="message.sender === 'assistant' && model" class="model-name">({{ model }})</span>
+            <span v-if="shown.sender === 'assistant' && model" class="model-name">({{ model }})</span>
           </span>
           <!-- MVA-1993: lightweight mode cost indicator -->
           <BaseBadge
-            v-if="message.sender === 'assistant' && message.metadata?.lightweight_mode_used"
+            v-if="shown.sender === 'assistant' && message.metadata?.lightweight_mode_used"
             variant="info"
             size="xs"
             :rounded="false"
@@ -22,7 +22,7 @@
             {{ $t('chat.lightweightMode') }}
           </BaseBadge>
           <!-- #11997: opt-in provider-fallback chip (off by default) -->
-          <ProviderFallbackChip v-if="message.sender === 'assistant'" :fallback-info="fallbackInfo" />
+          <ProviderFallbackChip v-if="shown.sender === 'assistant'" :fallback-info="fallbackInfo" />
           <!-- Issue #1310: visible type badge for typed messages -->
           <BaseBadge v-if="typeBadge" :variant="badgeVariant" size="xs" :rounded="false">
             <Icon :name="typeBadge.icon" />
@@ -34,7 +34,7 @@
 
       <div class="message-actions">
         <BaseButton
-          v-if="message.sender === 'user'"
+          v-if="shown.sender === 'user'"
           variant="ghost"
           size="xs"
           :aria-label="$t('chat.editMessage')"
@@ -44,6 +44,7 @@
           <Icon name="edit" />
         </BaseButton>
         <BaseButton
+          v-if="!isNotice"
           variant="ghost"
           size="xs"
           :aria-label="$t('chat.copyMessage')"
@@ -54,7 +55,7 @@
         </BaseButton>
         <!-- Issue #3245: save an assistant response as a persistent AI document -->
         <BaseButton
-          v-if="message.sender === 'assistant'"
+          v-if="shown.sender === 'assistant'"
           variant="ghost"
           size="xs"
           :disabled="isSavingDocument"
@@ -76,7 +77,7 @@
       </div>
     </div>
 
-    <div v-if="message.sender === 'user'" class="message-status-container">
+    <div v-if="shown.sender === 'user'" class="message-status-container">
       <MessageStatus
         :status="(message.status === 'error' ? 'failed' : message.status) || 'sent'"
         :show-text="true"
@@ -113,6 +114,7 @@ import {
 import { useAIDocument } from '@/composables/useAIDocument'
 import { formatTime } from '@/utils/formatHelpers'
 import { shownModel } from '@/utils/internalMessage'
+import { isNoticeType } from '@/utils/attachmentNotice'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const props = withDefaults(defineProps<{
@@ -148,9 +150,12 @@ async function saveAsDocument() {
   }
 }
 
-const wrapperClass = computed(() => getMessageWrapperClass(props.message))
-const senderIcon = computed(() => getSenderIcon(props.message.sender, messageTypeOf(props.message)))
-const senderName = computed(() => getSenderName(props.message.sender, t))
+// #17820: a notice reads as a system row, whatever sender it is stored under, and offers no reply actions
+const isNotice = computed(() => isNoticeType(props.message.type))
+const shown = computed(() => (isNotice.value ? { ...props.message, sender: 'system' as const } : props.message))
+const wrapperClass = computed(() => getMessageWrapperClass(shown.value))
+const senderIcon = computed(() => getSenderIcon(shown.value.sender, messageTypeOf(props.message)))
+const senderName = computed(() => getSenderName(shown.value.sender, t))
 const model = computed(() => shownModel(props.message.metadata))
 const typeBadge = computed(() => getMessageTypeBadge(props.message, t))
 /** thought, planning and sources read as info; debug as a warning; utility stays neutral. */

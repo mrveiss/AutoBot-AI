@@ -16,18 +16,25 @@
     <header class="browser-header">
       <h2 class="browser-title">{{ $t('llc.boards.title') }}</h2>
       <span class="browser-count">{{ $t('llc.boards.count', { count: boards.length }) }}</span>
-      <button type="button" class="btn btn-primary new-board-btn" @click="openCreate">
+      <BaseButton v-if="isLoading || error || boards.length" variant="primary" class="new-board-btn" @click="openCreate">
         {{ $t('llc.boards.newKanban') }}
-      </button>
+      </BaseButton>
     </header>
 
     <div v-if="isLoading" class="browser-state">{{ $t('llc.boards.loading') }}</div>
-    <div v-else-if="!boards.length" class="browser-state">
-      <p class="empty-text">{{ $t('llc.boards.empty') }}</p>
-      <button type="button" class="btn btn-primary" @click="openCreate">
-        {{ $t('llc.boards.newKanban') }}
-      </button>
-    </div>
+    <template v-else-if="error">
+      <BaseAlert variant="error" :message="$t('llc.boards.loadFailed')" data-testid="boards-load-error" />
+      <BaseButton variant="secondary" size="sm" class="boards-retry" @click="listBoards">{{ $t('llc.board.retry') }}</BaseButton>
+    </template>
+    <ListEmptyState
+      v-else-if="!boards.length"
+      icon="columns"
+      :title="$t('llc.boards.empty')"
+      :message="$t('llc.boards.emptyHint')"
+      :action-label="$t('llc.boards.newKanban')"
+      data-testid="boards-empty"
+      @action="openCreate"
+    />
 
     <div v-else class="card-grid">
       <button v-for="b in boards" :key="b.id" type="button" class="entity-card" @click="openBoard(b)">
@@ -64,17 +71,10 @@
       </form>
 
       <template #actions>
-        <button type="button" class="btn btn-ghost" @click="closeCreate">
-          {{ $t('common.cancel') }}
-        </button>
-        <button
-          type="button"
-          class="btn btn-primary"
-          :disabled="creating || !selectedProjectId"
-          @click="submitCreate"
-        >
+        <BaseButton variant="secondary" @click="closeCreate">{{ $t('common.cancel') }}</BaseButton>
+        <BaseButton variant="primary" :disabled="creating || !selectedProjectId" @click="submitCreate">
           {{ creating ? $t('llc.boards.creating') : $t('llc.boards.create') }}
-        </button>
+        </BaseButton>
       </template>
     </BaseModal>
   </div>
@@ -83,7 +83,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal } from '@autobot/ui'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useApiClient } from '@/plugins/api'
 import { useKanbanBoardsApi, type BoardSummary } from '@/composables/llc/useKanbanBoardsApi'
 import { createLogger } from '@/utils/debugUtils'
@@ -98,7 +99,7 @@ const logger = createLogger('BoardsView')
 const api = useApiClient()
 const route = useRoute()
 const router = useRouter()
-const { boards, isLoading, listBoards, createKanbanBoard } = useKanbanBoardsApi()
+const { boards, isLoading, error, listBoards, createKanbanBoard } = useKanbanBoardsApi()
 
 const companyId = computed(() => route.params.companyId as string)
 
@@ -191,17 +192,13 @@ onMounted(listBoards)
   margin-left: auto;
 }
 
-.browser-state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 2rem 0;
-  color: var(--text-secondary);
+.boards-retry {
+  margin-top: 0.75rem;
 }
 
-.empty-text {
-  margin: 0;
+.browser-state {
+  padding: 2rem 0;
+  color: var(--text-secondary);
 }
 
 .card-grid {
@@ -308,29 +305,5 @@ onMounted(listBoards)
   margin: 0;
   font-size: 0.8rem;
   color: var(--color-error);
-}
-
-.btn {
-  padding: 0.45rem 0.9rem;
-  border-radius: var(--radius-sm, 6px);
-  font-size: 0.85rem;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-
-.btn-ghost {
-  background: transparent;
-  border-color: var(--border-default);
-  color: var(--text-secondary);
-}
-
-.btn-primary {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 </style>
