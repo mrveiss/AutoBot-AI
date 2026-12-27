@@ -62,12 +62,13 @@ import { BaseAlert, BaseButton, BaseFormField, BaseModal, httpErrorText } from '
 import { useApiClient } from '@/plugins/api'
 import { useKanbanBoardsApi, type BoardSummary } from '@/composables/llc/useKanbanBoardsApi'
 import { useLatestRequest } from '@/composables/useLatestRequest'
+import type { components } from '@/types/generated/api'
 import { createLogger } from '@/utils/debugUtils'
 import { CONTROL_CLASS } from './controlClass'
 
-interface Option { id: string; name: string }
-interface SprintOption extends Option { status: string }
-interface OptionList<T extends Option> { items: T[]; state: 'idle' | 'loading' | 'ready' | 'failed' }
+type Project = components['schemas']['ProjectResponse']
+type Sprint = components['schemas']['SprintResponse']
+interface OptionList<T extends Project | Sprint> { items: T[]; state: 'idle' | 'loading' | 'ready' | 'failed' }
 
 /** A board shows the work still to do, so a sprint that is over is not offered. */
 const ENDED_SPRINT = new Set(['closed', 'cancelled'])
@@ -81,19 +82,19 @@ const logger = createLogger('BoardCreateModal')
 const api = useApiClient()
 const { createKanbanBoard, createSprintBoard } = useKanbanBoardsApi()
 
-const projects = reactive<OptionList<Option>>({ items: [], state: 'idle' })
-const sprints = reactive<OptionList<SprintOption>>({ items: [], state: 'idle' })
+const projects = reactive<OptionList<Project>>({ items: [], state: 'idle' })
+const sprints = reactive<OptionList<Sprint>>({ items: [], state: 'idle' })
 const projectId = ref('')
 const sprintId = ref('')
 const creating = ref(false)
 const createError = ref('')
 
 const targetId = computed(() => (props.kind === 'sprint' ? sprintId.value : projectId.value))
-const nameOf = (list: OptionList<Option>, id: string): string => list.items.find((o) => o.id === id)?.name ?? ''
+const nameOf = (options: (Project | Sprint)[], id: string): string => options.find((o) => o.id === id)?.name ?? ''
 /** Without a name the server calls every board of a kind the same, and the list cannot tell them apart. */
 const boardName = computed(() => {
-  const project = nameOf(projects, projectId.value)
-  return props.kind === 'sprint' ? `${nameOf(sprints, sprintId.value)} · ${project}` : `${project} Kanban`
+  const project = nameOf(projects.items, projectId.value)
+  return props.kind === 'sprint' ? `${nameOf(sprints.items, sprintId.value)} · ${project}` : `${project} Kanban`
 })
 const failedList = computed(() => {
   if (projects.state === 'failed') return { messageKey: 'llc.boards.projectsFailed', retry: loadProjects }
@@ -104,7 +105,7 @@ const failedList = computed(() => {
 async function loadProjects(): Promise<void> {
   projects.state = 'loading'
   try {
-    projects.items = (await api.get<Option[]>(`/api/llc/companies/${props.companyId}/projects`)) ?? []
+    projects.items = (await api.get<Project[]>(`/api/llc/companies/${props.companyId}/projects`)) ?? []
     projects.state = 'ready'
   } catch (err) {
     logger.error('Failed to load projects', err)
@@ -120,7 +121,7 @@ async function loadSprints(): Promise<void> {
   sprints.items = []
   sprints.state = 'loading'
   try {
-    const found = (await api.get<SprintOption[]>(`/api/llc/projects/${projectId.value}/sprints`)) ?? []
+    const found = (await api.get<Sprint[]>(`/api/llc/projects/${projectId.value}/sprints`)) ?? []
     if (!sprintRequest.isCurrent(token)) return
     sprints.items = found.filter((s) => !ENDED_SPRINT.has(s.status))
     sprints.state = 'ready'
