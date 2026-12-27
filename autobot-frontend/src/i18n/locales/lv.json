@@ -4974,7 +4974,8 @@
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
       "noiseTurns": "Posmi, kas atmesti kā troksnis: {count}.",
-      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
+      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot.",
+      "languageModel": "Šīs valodas runas modelis nav instalēts vai to neizdevās ielādēt, tāpēc tika izmantots {model}."
     },
     "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
     "overlap": "Runā vienlaikus",

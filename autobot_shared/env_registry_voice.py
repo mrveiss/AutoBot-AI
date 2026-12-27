@@ -96,3 +96,18 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB",
+        type=int,
+        default=0,
+        description=(
+            "Free memory required before loading a language's own speech model (ssot_hf_models."
+            "LANGUAGE_SPEECH_MODELS); 0: the model's own estimate. The model is used only when it is already in the "
+            "model cache: fetch it with 'python -m autobot_shared.model_prefetch --language <code>' (#20110)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)

@@ -6113,7 +6113,8 @@
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
       "noiseTurns": "Als reines Geräusch verworfene Beiträge: {count}.",
-      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
+      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war.",
+      "languageModel": "Das Sprachmodell für diese Sprache ist nicht installiert oder konnte nicht geladen werden, daher wurde {model} verwendet."
     },
     "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
     "overlap": "Überlappende Sprache",

@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterator
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.single_flight import SingleFlight
+from autobot_shared.ssot_hf_models import language_speech_model
 
 logger = get_logger(__name__)
 
@@ -143,8 +144,8 @@ async def load_speech_model() -> Any | None:
     return await _shared_load("whisper", pipeline.get_whisper_pipeline)
 
 
-async def load_model_for_recording() -> tuple[Any | None, Any]:
-    """``(pipeline, choice)`` with the recorded-file model when one is set and fits (#23664).
+async def load_model_for_recording(language: str = "") -> tuple[Any | None, Any]:
+    """``(pipeline, choice)`` with the model of *language* (#20110), else the recorded-file one (#23664).
 
     Under the same stall limit and the same errors as :func:`load_speech_model`.
     """
@@ -152,10 +153,11 @@ async def load_model_for_recording() -> tuple[Any | None, Any]:
 
     def load() -> tuple[Any | None, Any]:
         with recorded_model.tracking_models():  # only inside it does the recorded-file setting apply
-            return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline)
+            return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline, language)
 
+    own = language_speech_model(language)
     try:
-        return await _shared_load("recorded", load)
+        return await _shared_load("recorded" if own is None else f"recorded:{own.model_id}", load)
     except pipeline.SpeechModelStalledError:
         if fallback := recorded_model.stalled_fallback():
             return fallback  # noted on the recording as a failed load is

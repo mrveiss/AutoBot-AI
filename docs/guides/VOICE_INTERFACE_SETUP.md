@@ -39,12 +39,12 @@ Audio leaves the AutoBot host only for the selected speech provider. A stored ke
 default nothing falls back to an external service on its own.
 
 To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
-Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to speech recognition that goes through the
+Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian) or Generic (Google's free web recognition). The choice applies to speech recognition that goes through the
 speech provider registry (the transcriber and the server microphone). `POST /api/voice/transcribe` and knowledge-base
 audio always use the local Whisper model, whatever is selected. The choice is saved in
 the backend settings and survives a restart; with Docker Compose they are on the `backend_config` volume, which the
 worker reads too. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
-saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
+saved; it also accepts `generic`. `PATCH` with `{"provider": null}`
 chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked
 up at the next restart.
 
@@ -53,6 +53,22 @@ even when the chosen one and the local engines fail.
 
 Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
 (#23703).
+
+## Speech models for single languages
+
+A language can have a speech model of its own (`autobot_shared/ssot_hf_models.py`, `LANGUAGE_SPEECH_MODELS`). Today
+that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). Install does not
+fetch it. Fetch it once on the backend host, as the service user and with the backend's `HF_HOME`:
+
+```bash
+python -m autobot_shared.model_prefetch --language lv
+```
+
+It is then used for speech in that language, recorded and live, when there is enough free memory
+(`AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB` overrides the estimate). Otherwise the usual model transcribes: a recording
+shows a notice, and the backend log names the model used. Live speech reaches it through `POST /api/voice/transcribe`
+(hands-free mode, and browsers without speech recognition of their own). The other voice modes use the browser's
+recognition, which this setting does not change.
 
 ## API routes
 
@@ -69,11 +85,16 @@ The `voice_interface` section of `config/config.yaml`, read by `VoiceInterface`:
 voice_interface:
   stt_language: "en"
   preferred_stt: ""          # "vosk": see the note below
+  vosk_model_path: ""        # empty: AUTOBOT_VOSK_MODEL_PATH
   preferred_tts: "pyttsx3"   # "gtts" allows the reserve Google voice
 ```
 
-`preferred_stt: vosk` tries the local Vosk model first, but only in the reserve method `listen_with_fallback`, which no
-API route calls. `POST /api/voice/listen` always uses the provider registry.
+Vosk and Sphinx are providers in the registry when this host has their packages (and, for Vosk, its model). They come
+after Whisper. `preferred_stt: vosk` puts Vosk ahead of Whisper for `stt_language`. The registry reads these settings at
+start.
+
+`preferred_tts: coqui` or `gtts` puts that engine ahead of the usual playback in `speak_with_fallback`; without it, that
+method speaks as `speak_text` does.
 
 `preferred_stt: google` no longer has an effect and logs a warning at start.
 

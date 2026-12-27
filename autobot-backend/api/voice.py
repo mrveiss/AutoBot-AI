@@ -519,8 +519,9 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
 def _load_and_transcribe(audio_bytes: bytes, content_type: str, language: str) -> dict:
     """Load Whisper (first use) and transcribe. BLOCKING -- worker thread only (#17778)."""
     from media.audio.pipeline import get_whisper_pipeline  # noqa: PLC0415 -- see _whisper_sync
+    from media.audio.recorded_model import recorded_pipeline  # noqa: PLC0415
 
-    pipe = get_whisper_pipeline()
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language)  # the language's own model (#20110)
     if not pipe:
         raise TranscriptionFailed("Speech recognition is unavailable: the Whisper model could not be loaded", 503)
     return _whisper_sync(pipe, audio_bytes, content_type, language)

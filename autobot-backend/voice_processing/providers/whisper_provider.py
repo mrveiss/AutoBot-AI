@@ -132,7 +132,7 @@ class WhisperProvider(SpeechProvider):
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""
-        pipe, choice = recorded_pipeline(get_whisper_pipeline)
+        pipe, choice = recorded_pipeline(get_whisper_pipeline, language)
         if pipe is None and whisper_dependency_failed():
             raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:

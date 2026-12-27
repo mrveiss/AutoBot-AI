@@ -118,6 +118,15 @@ _REGISTRY: dict[str, PinnedModel] = {
             "model.safetensors": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
         },
     ),
+    # Bumped by: mrveiss, 2026-12-27, via the procedure in this module's docstring (#20110).
+    "AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19": PinnedModel(
+        repo_id="AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19",
+        revision="94d86513ea085c962af2bd689dd7d1122496e16d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "93a8b56a15d9e8688980f1eb11220733ee9b77b8b22cc4202667fe6dd3b3e16d",
+        },
+    ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
         revision="59a1ef6c1e5117b3f65523d1c6066825bcf315e3",

@@ -2,19 +2,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The model recorded files are transcribed with, which may be larger than the live-speech one (#23664)."""
+"""Which speech model transcribes: the live-speech one, or another one (#23664, #20110).
+
+Recorded files may be configured to use a larger model. A language with a model of its own
+(``ssot_hf_models.LANGUAGE_SPEECH_MODELS``) uses it for recordings and live speech alike, when it is installed and
+fits in memory; otherwise the model that would have run transcribes, and the choice carries a note saying so.
+:func:`recorded_pipeline` is the one place a caller asks.
+"""
 
 import contextlib
 import threading
 import time
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterator
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, load_verified
-from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS
+from autobot_shared.pinned_model_registry import (
+    ModelIntegrityError,
+    get_pinned_revision,
+    load_verified,
+    pinned_weight_files,
+)
+from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
 from media.audio import model_load
 from media.audio.pipeline import (
@@ -30,6 +41,10 @@ logger = get_logger(__name__)
 NOTE_MEMORY = "insufficient_memory"
 NOTE_LOAD_FAILED = "load_failed"
 NOTE_UNKNOWN = "unknown_model"
+NOTE_LANGUAGE_MODEL = "language_model_unavailable"
+
+#: Files a load reads besides the pinned weights: without them the model is not installed.
+_SUPPORT_FILES = ("config.json", "generation_config.json", "preprocessor_config.json", "tokenizer.json")
 
 _loaded: dict[str, Any] = {}
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
@@ -119,8 +134,51 @@ def stalled_fallback() -> tuple[Any, ModelChoice] | None:
     return None if live is None else (live, _choice(WHISPER_MODEL, NOTE_LOAD_FAILED))
 
 
-def recorded_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
-    """``(pipeline, choice)``; *default_loader* loads the live-speech model. BLOCKING."""
+def installed(model_id: str) -> bool:
+    """True when the pinned revision of *model_id* is in the local model cache; downloads nothing."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return False
+    revision = get_pinned_revision(model_id)
+    names = (*pinned_weight_files(model_id), *_SUPPORT_FILES)
+    return all(isinstance(try_to_load_from_cache(model_id, name, revision=revision), str) for name in names)
+
+
+def _language_model_ready(model: LanguageSpeechModel) -> bool:
+    """True when a language's own model can be asked for now; the log says why when not."""
+    model_id = model.model_id
+    if model_id in _integrity_errors:
+        return True  # load_recorded raises it: a tampered model is never swapped for another silently
+    if model_load.stalled({model_id}) or time.monotonic() < _retry_at.get(model_id, 0.0):
+        return False
+    if model_id in _loaded:
+        return True
+    if not installed(model_id):
+        logger.warning("The speech model %s is not installed", model_id)
+        return False
+    estimate = model.min_free_gpu_mb if whisper_device_kwargs().get("device") else model.min_free_host_mb
+    if free_memory_mb() < (env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate):
+        logger.warning("Not enough free memory for %s", model_id)
+        return False
+    return True
+
+
+def recorded_pipeline(default_loader, language: str = "") -> tuple[Any | None, ModelChoice]:
+    """``(pipeline, choice)`` for speech in *language*; *default_loader* loads the live-speech model. BLOCKING."""
+    own = language_speech_model(language)
+    if own is None:
+        return _configured_pipeline(default_loader)
+    if _language_model_ready(own) and (pipe := load_recorded(own.model_id)) is not None:
+        logger.info("Transcribing %s speech with %s", language, own.model_id)
+        return pipe, _choice(own.model_id)
+    pipe, choice = _configured_pipeline(default_loader)
+    logger.warning("Transcribing %s speech with %s, not its own model", language, choice.model_id)
+    return pipe, replace(choice, note=NOTE_LANGUAGE_MODEL)
+
+
+def _configured_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
+    """The model for speech in a language without its own: the configured recorded-file one, or the live one."""
     if for_recording() and (fallback := stalled_fallback()):
         return fallback
     choice = select_model()

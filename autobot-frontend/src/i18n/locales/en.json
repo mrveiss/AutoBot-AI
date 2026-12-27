@@ -11495,7 +11495,8 @@
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
-      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+      "smallerModel": "The smaller model {model} was used because the configured one could not be.",
+      "languageModel": "The speech model for this language is not installed or could not be loaded, so {model} was used."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
     "overlap": "Overlapping speech",
