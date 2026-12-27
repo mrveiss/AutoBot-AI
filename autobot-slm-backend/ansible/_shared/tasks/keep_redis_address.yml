@@ -70,12 +70,14 @@
         "{{ redis_address_var }}": "{{ _redis_address_current or _redis_address_rule }}"
       when:
         - redis_address_readable | bool
-        - (_redis_address_current or _redis_address_rule) | length > 0
+        - (_redis_address_current or _redis_address_rule or '') | length > 0
 
     - name: "Redis address | Note a finding for {{ redis_address_for }} (#24030)"
       ansible.builtin.set_fact:
         redis_address_findings: "{{ (redis_address_findings | default([]) + [_finding]) | unique }}"
-      when: _finding | length > 0
+      # No finding is the normal case. The template below then prints nothing, which ansible-core 2.22 gives as
+      # None and older versions as "", so its length cannot be asked directly.
+      when: _finding | default('', true) | length > 0
       vars:
         # The Redis node's own address and loopback are the same Redis there.
         _same: >-
