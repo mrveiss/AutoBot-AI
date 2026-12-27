@@ -62,7 +62,7 @@ def _handler(path: str, name: str, stand_ins: dict):
             type(used, (Exception,), {}) if used in caught else AsyncMock() if used in awaited else MagicMock()
         )
     scope.update({**_REAL, **stand_ins})
-    exec(compile(ast.Module([node], []), path, "exec"), scope)  # nosec B102 - the repository's own source
+    exec(compile(ast.Module([node], []), path, "exec"), scope)  # nosec B102  # the repository's own source
     return scope[name], scope
 
 
