@@ -11,7 +11,7 @@ import pytest
 
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionMode, config
-from secure_command_executor import SecureCommandExecutor
+from secure_command_executor import CommandRisk, SecureCommandExecutor, _check_argument_aware_risk
 from security.permission_ruleset import SOURCE_RULESET
 from services.permission_matcher import MatchResult, PermissionMatcher
 
@@ -255,3 +255,20 @@ def test_a_redirected_subshell_or_everything_here_is_denied(base: PermissionMatc
 )
 def test_contrast_a_label_or_some_of_the_files_is_not_denied(base: PermissionMatcher, command: str) -> None:
     assert base.match("Bash", command)[0] == MatchResult.NO_RULE_MATCHED
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        "builtin command",
+        "pkexec --user root",
+        "runuser -u svc --",
+        "strace -f -o out",
+        "systemd-run --scope -p A=b",
+        "unshare --map-root-user",
+    ],
+)
+def test_a_wrapper_added_to_the_table_reveals_the_container_command(wrapper: str) -> None:
+    risk = _check_argument_aware_risk(f"{wrapper} docker run --privileged alpine")
+    assert risk and risk[0] == CommandRisk.FORBIDDEN
+    assert not _check_argument_aware_risk(f"{wrapper} docker ps")

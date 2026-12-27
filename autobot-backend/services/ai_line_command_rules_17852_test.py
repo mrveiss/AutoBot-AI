@@ -30,6 +30,10 @@ DENIED = "mv /etc /tmp/kept"
 @pytest.fixture(autouse=True)
 def rules_on(monkeypatch):
     monkeypatch.setattr(config.permission, "enabled", True)
+    # Both outside the temporary folder, where the suite keeps its data: the move rule reads them.
+    monkeypatch.setattr(config.path, "base_dir", "/apps/inst")
+    monkeypatch.setattr(config.path, "data_dir", "/state/app")
+    monkeypatch.setattr(config.path, "workspaces_dir", "")
     monkeypatch.setattr(permission_matcher, "_matcher_instance", PermissionMatcher())
     monkeypatch.setattr(enforcement, "_stored", AsyncMock(return_value=(AiLine.AUTONOMOUS, False)))
     monkeypatch.setattr(enforcement, "gated_categories", AsyncMock(return_value=[]))
