@@ -14,7 +14,7 @@
     <BaseAlert v-else-if="figures === 'unread'" variant="warning">
       {{ $t('knowledge.stats.figuresUnread') }}
       <template #actions>
-        <BaseButton variant="secondary" size="sm" data-testid="figures-retry" @click="refreshStats">{{ $t('common.retry') }}</BaseButton>
+        <BaseButton variant="secondary" size="sm" :loading="isReading" @click="refreshStats">{{ $t('common.retry') }}</BaseButton>
       </template>
     </BaseAlert>
 
@@ -128,6 +128,7 @@ try {
 const listStatus = useKnowledgeListStatus()
 type Figures = 'pending' | 'read' | 'unread'
 const detailedStats = ref<Figures>('pending')
+const isReading = ref(false)
 const figures = computed<Figures>(() => (listStatus.categoriesDegraded ? 'unread' : detailedStats.value))
 const recentActivities = ref<Activity[]>([])
 const { message: errorMessage, show: showErrorNotification, clear: clearError } = useTransientError()
@@ -226,9 +227,10 @@ const generateRecentActivities = () => {
 }
 
 const refreshStats = async () => {
+  isReading.value = true
   try {
     if (controller && typeof controller.refreshStats === 'function') {
-      void controller.refreshStats() // never rejects; a failed read arrives as listStatus.categoriesDegraded
+      await controller.refreshStats() // the figures use the counts; a failed read arrives as categoriesDegraded
     } else {
       logger.warn('Controller refreshStats method not available')
     }
@@ -247,6 +249,8 @@ const refreshStats = async () => {
     logger.error('Failed to refresh stats:', error)
     const errorMsg = error instanceof Error ? error.message : String(error)
     showErrorNotification(`Failed to load statistics: ${errorMsg}`)
+  } finally {
+    isReading.value = false
   }
 }
 

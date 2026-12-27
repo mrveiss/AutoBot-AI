@@ -1,7 +1,8 @@
 <template>
   <div v-if="vectorStats" class="vector-chart-section">
     <h4><Icon name="chart-pie" /> {{ $t('knowledge.stats.vectorDistribution') }}</h4>
-    <BaseAlert v-if="countsUnread" variant="warning">{{ $t('knowledge.stats.figuresUnread') }}</BaseAlert>
+    <BaseAlert v-if="counts === 'unread'" variant="warning">{{ $t('knowledge.stats.figuresUnread') }}</BaseAlert>
+    <p v-else-if="counts === 'pending'" role="status">{{ $t('common.loading') }}</p>
     <div v-else class="vector-categories-chart">
       <div
         v-for="(category, idx) in vectorStats.categories"
@@ -57,11 +58,11 @@ const { vectorStats } = useVectorStats()
 // any other consumer observes the same `categoryFactCounts`.
 const { categoryFactCounts, refreshCategoryFacts } = useKnowledgeStats()
 
-const countsUnread = ref(false)
+const counts = ref<'pending' | 'read' | 'unread'>('pending')
 
 onMounted(async () => {
   const result = await refreshCategoryFacts()
-  countsUnread.value = result === null
+  counts.value = result === null ? 'unread' : 'read'
   if (result === null) {
     logger.warn('Failed to fetch category facts; distribution chart is not shown')
   }

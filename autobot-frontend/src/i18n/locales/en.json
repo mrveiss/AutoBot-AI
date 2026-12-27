@@ -4277,7 +4277,7 @@
       "uniqueTags": "Unique tags",
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
-      "figuresUnread": "Some figures of the knowledge base could not be read, so none are shown here. This does not mean that it is empty.",
+      "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",

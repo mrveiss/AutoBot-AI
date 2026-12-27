@@ -61,9 +61,17 @@ describe('knowledge figures that could not be read', () => {
     },
   )
 
-  it('shows neither while the first answer is pending', async () => {
-    controller.getDetailedStats.mockReturnValue(new Promise(() => undefined))
+  it.each(['refreshStats', 'getDetailedStats'] as const)('shows neither while %s is pending', async (read) => {
+    controller[read].mockReturnValue(new Promise(() => undefined))
     expect(await shown()).toEqual({ notice: false, figures: 0 })
+  })
+
+  it('draws no bars while the counts of the distribution are pending', async () => {
+    facts.refreshCategoryFacts.mockReturnValue(new Promise(() => undefined))
+    const wrapper = shallowMount(VectorStatsSection, { global })
+    await flushPromises()
+    expect(wrapper.find('.category-bar').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toBe('common.loading')
   })
 
   it('reads again on Retry and then shows the figures', async () => {
