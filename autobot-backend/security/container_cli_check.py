@@ -232,14 +232,20 @@ def _ordered(segment: str) -> Tuple[List[str], bool, FrozenSet[str]]:
     return rest + moved, _stdin_replaced(segment), literal
 
 
-#: From the first ``$((`` to the last ``))``: a ``<`` in between compares. Hiding too much only refuses more.
-_ARITHMETIC = re.compile(r"\$\(\(.*\)\)", re.DOTALL)
+def _without_arithmetic(text: str) -> str:
+    """``text`` without what stands from the first ``$((`` to the last ``))``: a ``<`` in there compares.
+
+    Hiding too much only refuses more. Plain searches, so the time does not grow with the number of openers.
+    """
+    start = text.find("$((")
+    end = text.rfind("))", start + 3) if start >= 0 else -1
+    return text if end < 0 else text[:start] + SUBSTITUTED + text[end + 2 :]
 
 
 def _stdin_replaced(segment: str) -> bool:
     """True when a redirection of ``segment`` itself, not of a substitution in it, replaces its standard input."""
     split = split_substitutions(segment)
-    text = _ARITHMETIC.sub(SUBSTITUTED, segment if split is None else split[0])
+    text = _without_arithmetic(segment if split is None else split[0])
     return split_redirections(split_or_fallback(text), quoted_redirect_words(text))[2]
 
 
