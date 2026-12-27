@@ -80,6 +80,12 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Ansible YAML and templates are a subset of tracked files; other trees grow independently of it.",
     ),
+    "ansible-collections-file-lists-used-24034": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Ansible YAML is a subset of all tracked YAML; workflow and compose YAML grow independently of the "
+        "ansible tree, so a share of all YAML sinks with nothing wrong.",
+    ),
     "ansible-apt-repo-budget-override-sweep": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
