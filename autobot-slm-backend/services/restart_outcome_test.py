@@ -14,6 +14,7 @@ from services import restart_outcome as ro
 
 _UP = ro.UnitReading("loaded", "active", "0")
 _STARTING = ro.UnitReading("loaded", "activating", "0")
+_STOPPED = ro.UnitReading("loaded", "inactive", "0")
 _FAILED = ro.UnitReading("loaded", "failed", "0")
 _ABSENT = ro.UnitReading("not-found", "inactive", "0")
 
@@ -66,6 +67,8 @@ def test_a_unit_that_fails_later_than_the_first_look_is_a_failure(systemd):
         ([_UP, ro.UnitReading("loaded", "active", "2")], "had to start it again"),
         ([None], "could not be read"),
         ([_UP, None], "could not be read"),
+        ([None, _UP], "could not be read"),
+        ([_UP, _STOPPED, _UP], "did not keep running"),
     ],
 )
 def test_anything_else_is_not_confirmed_and_not_a_failure(systemd, readings, why):
@@ -124,15 +127,18 @@ def test_a_restart_that_ends_us_is_no_success_for_a_caller_that_still_answers():
     assert ro.resolve_outcome("autobot_shared", [ro.OWN_RESTART_UNDER_WAY], True)[:2] == ("not_confirmed", False)
 
 
-def test_a_save_that_fails_does_not_stop_the_restart():
+def test_a_save_that_fails_stops_the_restart_and_is_said():
     async def _broken(_steps):
         raise RuntimeError("no database")
 
-    async def _go():
+    async def _go(steps):
         ro.on_own_restart(_broken)
-        await ro.announce_own_restart([])
+        return await ro.announce_own_restart(steps)
 
-    asyncio.run(_go())
+    steps = []
+    assert asyncio.run(_go(steps)) is False
+    assert ro.not_confirmed_services(steps) == ["the SLM backend"]
+    assert asyncio.run(ro.announce_own_restart([])) is True, "a resync without a job has nothing to save"
 
 
 def test_the_page_knows_the_status() -> None:

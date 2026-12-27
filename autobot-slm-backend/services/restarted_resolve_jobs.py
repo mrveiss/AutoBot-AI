@@ -10,7 +10,9 @@ reads it here to check the services and give the job its final state.
 
 from __future__ import annotations
 
-from typing import List, Tuple
+import asyncio
+import functools
+from typing import Any, Awaitable, Callable, List, Tuple
 
 from sqlalchemy import select
 
@@ -18,6 +20,21 @@ from models.database import ComponentSyncJob
 
 #: Message of a job whose next step ends this process; the next start finishes such a job instead of repeating it.
 OWN_RESTART_AHEAD = "restarting the SLM backend; the result follows"
+
+#: Held from a resync's first change until its check is over. Every resync may write ``autobot_shared``, and a second
+#: one of the same component would lose its files when the first rolls back, so they take turns, whatever they sync.
+RESOLVE_TURN = asyncio.Lock()
+
+
+def in_resolve_turn(job: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """*job*, started only once no other resync is under way."""
+
+    @functools.wraps(job)
+    async def _in_turn(*args: Any, **options: Any) -> None:
+        async with RESOLVE_TURN:
+            await job(*args, **options)
+
+    return _in_turn
 
 
 async def save_job_before_own_restart(job_id: str, deps_changed: bool, steps: List[str]) -> None:

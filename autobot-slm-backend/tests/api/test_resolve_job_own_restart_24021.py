@@ -42,6 +42,7 @@ def _world(row, **code_sync):
         "get_release_component_dir": MagicMock(return_value="/deployed/component"),
         "_check_resolve_deletion_guard": AsyncMock(return_value=True),
         "_ensure_autobot_shared_synced": AsyncMock(return_value=(True, "", [])),
+        "_snapshot_component": AsyncMock(return_value=None),
         "_rsync_component_local": AsyncMock(return_value=(True, "")),
         "_advance_node_version_if_fully_synced": AsyncMock(),
         "record_backend_start": AsyncMock(),
@@ -99,7 +100,7 @@ def test_a_restart_that_did_not_happen_is_not_a_success() -> None:
 def test_another_component_is_restarted_and_checked_before_its_job_is_over(last_step, status) -> None:
     row = _job(component="autobot-backend")
 
-    async def _steps(_component, _source, _deployed, restart=True):
+    async def _steps(_component, _source, _deployed, restart=True, snapshot=None):
         assert restart is True and row.completed_at is None
         return False, ["restart: autobot-backend", last_step], True
 
@@ -108,6 +109,59 @@ def test_another_component_is_restarted_and_checked_before_its_job_is_over(last_
 
     assert row.status == status
     assert row.completed_at is not None
+
+
+def test_the_copy_a_rollback_restores_is_taken_before_the_new_files_arrive() -> None:
+    order = MagicMock()
+    order.snapshot = AsyncMock(return_value="/snapshots/before")
+    order.rsync = AsyncMock(return_value=(True, ""))
+    order.steps = AsyncMock(return_value=(False, [], True))
+    world = dict(_snapshot_component=order.snapshot, _rsync_component_local=order.rsync)
+    with _world(_job(component="autobot-backend"), _run_post_sync_steps=order.steps, **world):
+        asyncio.run(cs._run_component_resolve_job("job-1", "autobot-backend"))
+
+    assert [call[0] for call in order.mock_calls] == ["snapshot", "rsync", "steps"]
+    assert order.steps.await_args.kwargs["snapshot"] == "/snapshots/before"
+
+
+def test_a_second_resync_waits_until_the_first_is_checked() -> None:
+    """Otherwise a rollback of the first would undo the files of the second."""
+    log: list[str] = []
+
+    async def _rsync(*_args, **_options):
+        log.append("rsync")
+        return True, ""
+
+    async def _steps(*_args, **_options):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        log.append("checked")
+        return False, [], True
+
+    async def _both() -> None:
+        jobs = (cs._run_component_resolve_job(job_id, "autobot-ai-stack") for job_id in ("job-1", "job-2"))
+        await asyncio.gather(*jobs)
+
+    with _world(_job(component="autobot-ai-stack"), _rsync_component_local=_rsync, _run_post_sync_steps=_steps):
+        asyncio.run(_both())
+
+    assert log == ["rsync", "checked"] * 2
+
+
+def test_without_a_saved_job_the_slm_backend_is_not_restarted() -> None:
+    """The next start would take the job for an interrupted one and run the update again."""
+    row = _job()
+    seen, systemctl = _systemctl(row, -15)
+    world = dict(
+        _run_post_sync_steps=AsyncMock(return_value=(False, ["pip: ok"], True)),
+        save_job_before_own_restart=AsyncMock(side_effect=RuntimeError("no database")),
+    )
+    with _world(row, **world), systemctl:
+        asyncio.run(cs._run_component_resolve_job("job-1", _SELF))
+
+    assert seen == []
+    assert (row.status, row.success) == ("not_confirmed", False)
+    assert "not restarted" in row.post_steps
 
 
 def test_a_failed_restart_of_another_service_is_not_a_success() -> None:
@@ -127,7 +181,6 @@ def test_the_shared_library_job_is_saved_before_our_own_restart_too(healthy) -> 
     seen, systemctl = _systemctl(row, -15)
     world = dict(
         _compute_deps_changed=AsyncMock(return_value=False),
-        _snapshot_component=AsyncMock(return_value=None),
         _ensure_autobot_shared_symlink=AsyncMock(),
         installed_units=AsyncMock(side_effect=lambda units, steps: units),
         _wait_component_healthy=AsyncMock(return_value=healthy),

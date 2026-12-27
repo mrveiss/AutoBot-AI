@@ -30,7 +30,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from typing import List
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -350,25 +350,24 @@ def test_post_sync_called_with_correct_args(stub_user):
     """_run_post_sync_steps receives the component, source_dir and deployed_dir (#9982)."""
     component = "autobot-backend"
     src_patch, dep_patch = _setup_dir_mocks(component)
-    rsync_patch = patch(
-        "api.code_sync._rsync_component_local",
-        return_value=(True, ""),
-    )
     captured: List[tuple] = []
+    order = MagicMock(snapshot=AsyncMock(return_value="/snapshots/before"), rsync=AsyncMock(return_value=(True, "")))
 
-    async def spy(comp, src, dep):
-        captured.append((comp, src, dep))
+    async def spy(comp, src, dep, snapshot):
+        captured.append((comp, src, dep, snapshot))
         return False, [], True
 
+    rsync_patch = patch("api.code_sync._rsync_component_local", order.rsync)
+    snapshot_patch = patch("api.code_sync._snapshot_component", order.snapshot)
     post_patch = patch("api.code_sync._run_post_sync_steps", side_effect=spy)
-    with src_patch, dep_patch, rsync_patch, post_patch:
-        req = DriftResolveRequest(component=component)
-        _run(resolve_drift(req, stub_user))
+    with src_patch, dep_patch, rsync_patch, snapshot_patch, post_patch:
+        _run(resolve_drift(DriftResolveRequest(component=component), stub_user))
 
     assert len(captured) == 1
-    assert captured[0][0] == component
-    assert component in captured[0][1]  # source_dir contains component name
-    assert component in captured[0][2]  # deployed_dir contains component name
+    assert (captured[0][0], captured[0][3]) == (component, "/snapshots/before"), "a rollback restores this snapshot"
+    assert component in captured[0][1] and component in captured[0][2]  # source_dir and deployed_dir name it
+    calls = [(call[0], call.args[0] if call[0] == "snapshot" else call.args[1]) for call in order.mock_calls]
+    assert calls[-2:] == [("snapshot", component), ("rsync", component)], "copied before the new files arrive"
 
 
 def test_python_backend_post_steps(stub_user):
@@ -560,6 +559,7 @@ def test_force_proceeds_without_previewing(stub_user):
         # assertion below is about the COMPONENT's own sync.
         patch.object(_CS, "_ensure_autobot_shared_synced", AsyncMock(return_value=(True, "", []))),
         patch.object(_CS, "_rsync_component_local", rsync_mock),
+        patch.object(_CS, "_snapshot_component", AsyncMock(return_value=None)),
         _noop_post_sync(),
         patch.object(_CS, "_advance_node_version_if_fully_synced", AsyncMock()),
     ):

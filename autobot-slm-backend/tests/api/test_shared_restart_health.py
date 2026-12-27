@@ -107,7 +107,6 @@ def _shared_branch_patches(**overrides):
     """Common patches for driving _run_post_sync_steps('autobot_shared', ...)."""
     mocks = {
         "_compute_deps_changed": AsyncMock(return_value=False),
-        "_snapshot_component": AsyncMock(return_value="/opt/autobot/snapshots/autobot_shared_X"),
         "_ensure_autobot_shared_symlink": AsyncMock(),
         "_restart_component_services": AsyncMock(),
         "_wait_component_healthy": AsyncMock(return_value=True),
@@ -120,13 +119,15 @@ def _shared_branch_patches(**overrides):
     return patchers, mocks
 
 
-def _run_shared_post_sync(mocks_overrides=None):
+def _run_shared_post_sync(mocks_overrides=None, snapshot="/opt/autobot/snapshots/autobot_shared_X"):
     patchers, mocks = _shared_branch_patches(**(mocks_overrides or {}))
     for p in patchers:
         p.start()
     try:
         deps_changed, steps, pip_ok = _run(
-            _run_post_sync_steps(_SHARED, "/opt/autobot/code_source/autobot_shared", "/opt/autobot/autobot_shared")
+            _run_post_sync_steps(
+                _SHARED, "/opt/autobot/code_source/autobot_shared", "/opt/autobot/autobot_shared", snapshot=snapshot
+            )
         )
         mocks["guard_after"] = cs._restart_is_pending()
     finally:
@@ -268,10 +269,10 @@ def test_rollback_without_snapshot_still_restarts() -> None:
 
     steps, pip_ok, mocks = _run_shared_post_sync(
         {
-            "_snapshot_component": AsyncMock(return_value=None),
             "_wait_component_healthy": AsyncMock(return_value=False),
             "_rollback_component": real_rollback,
-        }
+        },
+        snapshot=None,
     )
 
     assert pip_ok is False

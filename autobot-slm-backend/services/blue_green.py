@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
@@ -309,7 +310,7 @@ class BlueGreenService:
         # Stop services first
         stopped_services = []
         for role in roles:
-            services = self._get_role_services(role)
+            services = self._get_role_services(role, node, roles)
             for service in services:
                 if not _validate_service_name(service):
                     logger.warning("Invalid service name skipped: %s", service)
@@ -480,9 +481,12 @@ class BlueGreenService:
         memory_headroom = 100 - (node.memory_percent or 0)
         return (cpu_headroom + memory_headroom) / 2
 
-    def _get_role_services(self, role: str) -> List[str]:
-        """Units to stop with a role, from its manifest (#16025); raises ValueError when no manifest names it."""
-        return released_role_units(role)
+    def _get_role_services(self, role: str, node: Node, released: List[str]) -> List[str]:
+        """Units to stop with a role, from its manifest (#16025); raises ValueError when no manifest names it.
+
+        Not those that a role *node* keeps, i.e. one outside *released*, runs too.
+        """
+        return released_role_units(role, set(node.roles or []) - set(released))
 
     async def _cancel_deployment_tasks(self, bg_deployment_id: str) -> None:
         """Cancel any running deployment or monitoring tasks."""
@@ -1077,7 +1081,7 @@ class BlueGreenService:
     async def _stop_role_services(self, node: Node, roles: List[str]) -> None:
         """Stop all services associated with roles on a node."""
         for role in roles:
-            services = self._get_role_services(role)
+            services = self._get_role_services(role, node, roles)
             for service in services:
                 if not _validate_service_name(service):
                     logger.warning("Invalid service name skipped: %s", service)
@@ -1197,10 +1201,10 @@ class BlueGreenService:
         A copy an earlier release wrote names that release's units. It lists every role, so two purges at the same
         time write the same text.
         """
-        text = purge_playbook_text(released_units_by_role(VALID_ROLES))
+        text = purge_playbook_text(await asyncio.to_thread(released_units_by_role, VALID_ROLES))
         if path.exists() and await asyncio.to_thread(path.read_text, encoding="utf-8") == text:
             return
-        await asyncio.to_thread(path.write_text, text, encoding="utf-8")
+        await asyncio.to_thread(write_atomically, path, text)  # a purge that starts now reads the old or the new one
         logger.info("Wrote purge playbook: %s", path)
 
     async def _broadcast_deployment_event(self, bg_deployment_id: str, event_type: str, message: str) -> None:

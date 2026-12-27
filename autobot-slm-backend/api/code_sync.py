@@ -149,7 +149,13 @@ from services.restart_outcome import (
     unknown_unit_step,
     watch_units,
 )
-from services.restarted_resolve_jobs import OWN_RESTART_AHEAD, jobs_behind_own_restart, save_job_before_own_restart
+from services.restarted_resolve_jobs import (
+    OWN_RESTART_AHEAD,
+    RESOLVE_TURN,
+    in_resolve_turn,
+    jobs_behind_own_restart,
+    save_job_before_own_restart,
+)
 from services.schedule_executor import get_schedule_target_nodes
 from services.single_flight_cache import SingleFlightCache
 from services.slm_frontend_build import build_slm_frontend as _build_slm_frontend
@@ -409,6 +415,7 @@ async def _persist_resolve_job_exception(job_id: str, exc: Exception) -> None:
         logger.error("component resolve job %s: failed to persist error state: %s", job_id, inner)
 
 
+@in_resolve_turn
 async def _run_component_resolve_job(job_id: str, component: str, force: bool = False) -> None:
     """Background executor for an async component drift/resolve job (#11303).
 
@@ -465,6 +472,7 @@ async def _run_component_resolve_job(job_id: str, component: str, force: bool = 
             logger.error("component resolve job %s: %s", job_id, shared_msg)
             return
 
+        snapshot = await _snapshot_component(component)  # what a rollback restores, so before the rsync
         ok, msg = await _rsync_component_local(
             source_root, component, excludes, source_dir=source_dir, dest_dir=deployed_dir
         )
@@ -476,7 +484,7 @@ async def _run_component_resolve_job(job_id: str, component: str, force: bool = 
         on_own_restart(functools.partial(save_job_before_own_restart, job_id, False))
         restarts_only_us = component == _SELF_SERVICE_NAME
         deps_changed, post_steps, pip_ok = await _run_post_sync_steps(
-            component, source_dir, deployed_dir, restart=not restarts_only_us
+            component, source_dir, deployed_dir, restart=not restarts_only_us, snapshot=snapshot
         )
         if pip_ok and restarts_only_us:
             on_own_restart(functools.partial(save_job_before_own_restart, job_id, deps_changed))
@@ -1140,25 +1148,31 @@ async def resolve_drift(
         deployed_dir,
     )
 
-    guard_response = await _drift_resolve_check_deletion_guard(request, source_root, excludes, source_dir, deployed_dir)
-    if guard_response is not None:
-        return guard_response
+    async with RESOLVE_TURN:
+        guard_response = await _drift_resolve_check_deletion_guard(
+            request, source_root, excludes, source_dir, deployed_dir
+        )
+        if guard_response is not None:
+            return guard_response
 
-    shared_response = await _drift_resolve_check_shared_sync(request, source_dir, deployed_dir)
-    if shared_response is not None:
-        return shared_response
+        shared_response = await _drift_resolve_check_shared_sync(request, source_dir, deployed_dir)
+        if shared_response is not None:
+            return shared_response
 
-    rsync_response = await _drift_resolve_rsync_or_fail(request, source_root, excludes, source_dir, deployed_dir)
-    if rsync_response is not None:
-        return rsync_response
+        snapshot = await _snapshot_component(request.component)  # what a rollback restores, so before the rsync
+        rsync_response = await _drift_resolve_rsync_or_fail(request, source_root, excludes, source_dir, deployed_dir)
+        if rsync_response is not None:
+            return rsync_response
 
-    # --- Post-sync: install deps / rebuild / restart so synced code goes live (#9982) ---
-    deps_changed, post_steps, pip_ok = await _run_post_sync_steps(request.component, source_dir, deployed_dir)
+        # --- Post-sync: install deps / rebuild / restart so synced code goes live (#9982) ---
+        deps_changed, post_steps, pip_ok = await _run_post_sync_steps(
+            request.component, source_dir, deployed_dir, snapshot=snapshot
+        )
 
-    # #11512: the code is synced and nothing was rolled back, so advance the node's code_version
-    # marker (guarded: only when NO deployed component is still stale).
-    if pip_ok:
-        await _advance_node_version_if_fully_synced(request.component)
+        # #11512: the code is synced and nothing was rolled back, so advance the node's code_version
+        # marker (guarded: only when NO deployed component is still stale).
+        if pip_ok:
+            await _advance_node_version_if_fully_synced(request.component)
 
     _status, success, message = resolve_outcome(request.component, post_steps, pip_ok)  # #24021
     return DriftResolveResponse(
@@ -1197,13 +1211,7 @@ async def resolve_drift_async(
             status_code=409,
             detail="A service restart from a previous resolve is in flight — retry in a few seconds (#11437)",
         )
-    # #13913: a resolve is a delete-style rsync (#13851). Running one against a
-    # tree ansible is mid-write is destructive against files that are simply
-    # being copied, and the drift that prompted it is very likely phantom —
-    # 28 of 30 drifts in one measurement evaporated when the play finished.
-    # Unknown does NOT block: on a host where the unit cannot be queried this
-    # would otherwise disable remediation permanently, which is a worse
-    # failure than the pre-existing behaviour. It is logged instead.
+    # #13913: not over a running play, and unknown does not block; resolve_drift says why.
     await _reject_if_deploy_in_progress()
 
     from services.database import db_service
@@ -2276,8 +2284,8 @@ async def _restart_component_services(component: str, steps: List[str], services
     for service in services:
         steps.append(f"restart: {service}")
         returncode = None
-        if service == _SELF_SERVICE_NAME:
-            await announce_own_restart(steps)
+        if service == _SELF_SERVICE_NAME and not await announce_own_restart(steps):
+            continue
         try:
             proc = await asyncio.create_subprocess_exec(
                 "sudo",
@@ -2807,6 +2815,7 @@ async def _run_post_sync_steps(
     source_dir: str,
     deployed_dir: str,
     restart: bool = True,
+    snapshot: Optional[str] = None,
 ) -> Tuple[bool, List[str], bool]:
     """Run dep-install / rebuild / restart after a per-component rsync (#9982).
 
@@ -2815,9 +2824,8 @@ async def _run_post_sync_steps(
     the failure via success=False rather than silently returning success=True
     (#11322, #11351).
 
-    #11377: Captures a git snapshot BEFORE any mutation so that on failure the
-    deployed dir can be reverted.  Rollback is triggered when pip/alembic/build
-    fails or when the post-restart health poll (#11378) reports unhealthy.
+    #11377: *snapshot* is the deployed dir before the caller's rsync (None: no copy). A rollback puts it back, when
+    pip/alembic/build fails or when the post-restart health poll (#11378) reports unhealthy.
     The DB is NOT rolled back automatically — operators use the pg_dump (#11376).
 
     restart=False leaves the final restart to the caller: the async job path (#11303)
@@ -2842,9 +2850,6 @@ async def _run_post_sync_steps(
     # pre-rsync via the existing hash helper using deployed_dir as the reference).
     # For the response we report whether deps files existed and were touched.
     deps_changed = await _compute_deps_changed(component)
-
-    # #11377: snapshot the deployed dir BEFORE any mutation for rollback.
-    snapshot = await _snapshot_component(component)
 
     if component in _COMPONENT_PIP_PATHS:
         pip_ok = await _run_post_sync_backend_branch(component, source_dir, deployed_dir, snapshot, steps, restart)

@@ -116,21 +116,32 @@ def component_restart_table(self_unit: str) -> Tuple[Dict[str, List[str]], Dict[
     return table, gaps
 
 
-def released_role_units(role_name: str) -> List[str]:
+def _stopped_with(role_name: str, manifests: Dict[str, RoleManifest]) -> List[str]:
+    own = _own_units(_ROLE_ALIASES.get(role_name, role_name), manifests)
+    return [unit for unit in own if unit not in _HOST_UNITS] + _LEGACY_UNITS.get(role_name, [])
+
+
+def released_role_units(role_name: str, kept_roles: Iterable[str] = ()) -> List[str]:
     """The units to stop when a node releases ``role_name``: its own, then those an earlier release installed.
 
-    Raises ``RoleUnitsUnknownError`` when no manifest names the role.
+    A unit that one of ``kept_roles``, the roles the node keeps, also runs is left out: both LLM roles run the one
+    ``ollama``. Raises ``RoleUnitsUnknownError`` when no manifest names the released role.
     """
-    own = _own_units(_ROLE_ALIASES.get(role_name, role_name), get_manifest_loader().load_all())
-    return [unit for unit in own if unit not in _HOST_UNITS] + _LEGACY_UNITS.get(role_name, [])
+    manifests = get_manifest_loader().load_all()
+    units = _stopped_with(role_name, manifests)
+    kept = {
+        unit for role in kept_roles for unit in _known_units(_ROLE_ALIASES.get(role, role), manifests) if unit in units
+    }
+    return [unit for unit in units if unit not in kept]
 
 
 def released_units_by_role(role_names: Iterable[str]) -> Dict[str, List[str]]:
     """``released_role_units`` per role, for the purge playbook; a role with no usable manifest is left out (logged)."""
+    manifests = get_manifest_loader().load_all()
     found: Dict[str, List[str]] = {}
     for role in sorted(role_names):
         try:
-            found[role] = released_role_units(role)
+            found[role] = _stopped_with(role, manifests)
         except RoleUnitsUnknownError as exc:
             logger.error("The purge playbook cannot stop %s: %s", role, exc)
     return found

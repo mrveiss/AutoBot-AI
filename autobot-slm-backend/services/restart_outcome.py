@@ -118,8 +118,16 @@ async def installed_units(units: List[str], steps: List[str]) -> List[str]:
     return [unit for unit in units if unit not in absent]
 
 
-def _settled_step(unit: str, first: Optional[UnitReading], last: Optional[UnitReading], settle: float) -> str:
+def _stopped_in_between(readings: List[Optional[UnitReading]]) -> bool:
+    """Whether the unit was seen running and, later, not running."""
+    states = [reading.active for reading in readings if reading is not None]
+    since_up = states[states.index("active") :] if "active" in states else []
+    return any(state not in ("active", "reloading") for state in since_up)
+
+
+def _settled_step(unit: str, readings: List[Optional[UnitReading]], settle: float) -> str:
     """The step line for a unit that did not fail within *settle* seconds."""
+    first, last = readings[0], readings[-1]
     if last is not None and last.load == "not-found":
         return _absent_step(unit)
     if first is None or last is None:
@@ -128,23 +136,24 @@ def _settled_step(unit: str, first: Optional[UnitReading], last: Optional[UnitRe
         return not_confirmed_step(unit, f"unit is '{last.active}' after {settle:.0f}s")
     if last.restarts != first.restarts:
         return not_confirmed_step(unit, f"systemd had to start it again within {settle:.0f}s")
+    if _stopped_in_between(readings):
+        return not_confirmed_step(unit, f"it did not keep running for {settle:.0f}s")
     return f"health: {unit} still running after {settle:.0f}s"
 
 
 async def _watch_unit(unit: str, interval: float, settle: float) -> Tuple[bool, str]:
     """(False on a failed unit, step line): watch *unit* for the settle time."""
     interval = max(interval, _MIN_INTERVAL_S)
-    first = last = await read_unit(unit)
+    readings = [await read_unit(unit)]
     for _ in range(math.ceil(settle / interval)):
-        if last is not None and last.active == "failed":
+        if readings[-1] is not None and readings[-1].active == "failed":
             break
         await asyncio.sleep(interval)
-        last = await read_unit(unit)
-        first = first or last
-    if last is not None and last.active == "failed":
+        readings.append(await read_unit(unit))
+    if readings[-1] is not None and readings[-1].active == "failed":
         logger.error("health: %s unit failed after its restart", unit)
         return False, f"health: {unit} unit entered 'failed' state"
-    return True, _settled_step(unit, first, last, settle)
+    return True, _settled_step(unit, readings, settle)
 
 
 async def watch_units(units: List[str], steps: List[str], *, interval: float, settle: Optional[float] = None) -> bool:
@@ -171,15 +180,23 @@ def on_own_restart(save: Callable[[List[str]], Awaitable[None]]) -> None:
     _before_own_restart.set(save)
 
 
-async def announce_own_restart(steps: List[str]) -> None:
-    """Run the registered save. A save that fails is logged and the restart goes on, as it did without one."""
+async def announce_own_restart(steps: List[str]) -> bool:
+    """Run the registered save; False when the restart must not follow, because the save failed.
+
+    The next start would find an interrupted job and run the whole update a second time. The step log says so instead.
+    """
     save = _before_own_restart.get()
     if save is None:
-        return
+        return True
     try:
         await save(steps)
     except Exception:
         logger.exception("could not save the resolve job before the SLM backend restarts")
+        steps.append(
+            not_confirmed_step("the SLM backend", "not restarted, because this job's state could not be saved")
+        )
+        return False
+    return True
 
 
 def restart_step(unit: str, returncode: Optional[int], *, own: bool) -> Optional[str]:

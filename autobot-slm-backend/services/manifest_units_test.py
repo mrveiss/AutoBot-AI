@@ -136,6 +136,21 @@ def test_a_unit_another_role_also_uses_keeps_running():
     assert mu.released_role_units("postgres") == []
 
 
+@pytest.mark.parametrize(
+    ("released", "kept", "units"),
+    [
+        ("autobot-llm-cpu", {"autobot-llm-gpu"}, []),
+        ("autobot-llm-gpu", {"backend", "llm"}, []),
+        ("autobot-llm-cpu", {"backend"}, ["ollama"]),
+        ("browser-automation", {"browser-service"}, ["playwright-server", "browser-automation"]),
+        ("backend", {"celery", "no-such-role"}, ["autobot-backend", "autobot"]),
+    ],
+)
+def test_a_unit_a_kept_role_runs_too_is_not_stopped(released, kept, units):
+    """Both LLM roles run the one ollama of the node."""
+    assert mu.released_role_units(released, kept) == units
+
+
 def test_a_shared_unit_keeps_running_when_the_other_roles_manifest_is_gone(without):
     without("autobot-slm-frontend")
     without("autobot-slm-database")
@@ -163,6 +178,13 @@ def test_the_purge_playbook_carries_the_units_it_is_given():
     play = yaml.safe_load(purge_playbook_text(units))[0]
     assert play["vars"]["role_service_map"] == units
     assert json.dumps(units, sort_keys=True) in purge_playbook_text(units)
+
+
+def test_the_purge_template_holds_no_table_of_its_own():
+    """It is YAML inside a string, so the walk over dict literals below does not see one."""
+    play = yaml.safe_load(purge_playbook_text({}))[0]
+    assert set(play["vars"]) == {"purge_roles", "role_service_map", "role_data_dirs"}
+    assert play["vars"]["role_service_map"] == {}
 
 
 def _tree(rel: str) -> ast.Module:
