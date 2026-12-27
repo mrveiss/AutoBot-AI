@@ -30,12 +30,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import set_audit_chain_state
 from services.audit import audit, chain_head, db_guard, integrity
 from services.audit.chain_head import HeadMark, Published
+from services.audit.db_guard import ACTOR
 from services.audit.integrity import IntegrityReport
 from services.audit.taxonomy import AuditAction
 
 logger = get_logger(__name__)
 
-ACTOR = "system:audit_chain"
 #: Longest a metrics scrape waits for the published state.
 SCRAPE_TIMEOUT_SECONDS = env_float_clamped("AUTOBOT_AUDIT_CHAIN_SCRAPE_TIMEOUT_SECONDS", 2.0, min_v=0.1)
 #: Findings a failure event names by kind and sequence; the stored result lists more.
@@ -158,6 +158,8 @@ async def _run(from_seq: int | None, published: Published, *, covers_chain: bool
     await _publish_live(published, report.head_seq, report.head_hash)
     if not report.ok:
         await _record_failed(report, covers_chain=covers_chain)
+        if covers_chain and from_seq is None:
+            await db_guard.warn_if_off()
     elif covers_chain:
         await _record_ok(report, full=from_seq is None)
     return report

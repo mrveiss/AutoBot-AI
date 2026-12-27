@@ -43,6 +43,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     """No-op, on purpose: rolling back must not take the protection off stored audit records (#17038).
 
-    Code from before this revision runs unchanged beside the triggers: it writes only chained rows and
-    changes none.
+    Code of revision 140 runs unchanged beside the triggers: it writes only chained rows and changes none.
+    Code from before the hash chain (revision 122) does not: once the guard is on, its audit rows are refused.
     """

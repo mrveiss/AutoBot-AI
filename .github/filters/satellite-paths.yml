@@ -360,6 +360,7 @@ slm-postgres-copy:
   - 'docker/postgres/**'
   - 'docker-compose.yml'
   - 'repo_tests/slm_postgres_copy_20639_test.py'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: a guarded database is copied and restored
   - '.github/workflows/slm-postgres-copy.yml'
 ssot-coverage:
   - '**/*.py'

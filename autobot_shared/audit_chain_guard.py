@@ -14,12 +14,14 @@ instead of ``ALTER TABLE ... ENABLE TRIGGER`` needs no table lock and no ownersh
 records from which row on the guard has been in effect. Then:
 
 * ``audit_logs``: DELETE, TRUNCATE, an INSERT without ``chain_seq`` and every UPDATE are refused, except the
-  one the foreign keys make: ``user_id`` or ``org_id`` becoming NULL with every other column unchanged.
-* ``audit_chain_anchors``: UPDATE, DELETE and TRUNCATE are refused, so the guard cannot be switched off with
-  one DELETE. A new anchor can still be added.
+  one the foreign keys make: ``user_id`` or ``org_id`` becoming NULL with every other column unchanged. An
+  UPDATE that changes nothing passes too.
+* ``audit_chain_anchors``: UPDATE, DELETE, TRUNCATE and a second genesis are refused, so the guard cannot be
+  switched off with one DELETE. An anchor of another kind can still be added.
 
-It stops a mistaken or injected statement. It does not stop the role that owns the tables, which can drop or
-disable a trigger, nor a superuser; the hash chain is what makes such a change visible afterwards.
+It stops a mistaken or injected UPDATE, DELETE or TRUNCATE. It does not cover a change of the table itself
+(``ALTER TABLE``, ``DROP TABLE``), and it does not stop the role that owns the tables, which can drop or disable
+a trigger, nor a superuser; the hash chain is what makes such a change visible afterwards.
 
 Plain strings and no imports: the migration runners load this without the rest of the application.
 """
@@ -47,7 +49,8 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         IF guarded AND NEW.chain_seq IS NULL THEN
             RAISE EXCEPTION USING ERRCODE = 'insufficient_privilege',
-                MESSAGE = 'audit_logs: a row without a chain entry is refused';
+                MESSAGE = 'audit_logs: a row without a chain entry is refused',
+                HINT = 'See "Database guard" in docs/developer/AUDIT_SYSTEMS.md. Restore whole backups only.';
         END IF;
         RETURN NEW;
     END IF;
@@ -63,7 +66,8 @@ BEGIN
         RETURN OLD;
     END IF;
     RAISE EXCEPTION USING ERRCODE = 'insufficient_privilege',
-        MESSAGE = 'audit_logs: ' || TG_OP || ' is refused; stored audit rows are not changed or removed';
+        MESSAGE = 'audit_logs: ' || TG_OP || ' is refused; stored audit rows are not changed or removed',
+        HINT = 'See "Database guard" in docs/developer/AUDIT_SYSTEMS.md. Restore whole backups only.';
 END
 $guard$
 """
@@ -72,11 +76,17 @@ _ANCHORS_FUNCTION = """
 CREATE OR REPLACE FUNCTION public.audit_chain_anchors_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $guard$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.kind <> 'genesis' THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF EXISTS (SELECT 1 FROM public.audit_chain_anchors WHERE kind = 'guard') THEN
         RAISE EXCEPTION USING ERRCODE = 'insufficient_privilege',
-            MESSAGE = 'audit_chain_anchors: ' || TG_OP || ' is refused; the anchors of the audit chain are kept';
+            MESSAGE = 'audit_chain_anchors: ' || TG_OP || ' is refused; the anchors of the audit chain are kept',
+            HINT = 'See "Database guard" in docs/developer/AUDIT_SYSTEMS.md. Restore whole backups only.';
     END IF;
-    IF TG_OP = 'UPDATE' THEN
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
         RETURN NEW;
     END IF;
     RETURN OLD;
@@ -101,7 +111,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_trigger
                    WHERE tgrelid = to_regclass('public.audit_chain_anchors')
                    AND tgname = 'audit_chain_anchors_guard_rows') THEN
-        CREATE TRIGGER audit_chain_anchors_guard_rows BEFORE UPDATE OR DELETE ON public.audit_chain_anchors
+        CREATE TRIGGER audit_chain_anchors_guard_rows
+            BEFORE INSERT OR UPDATE OR DELETE ON public.audit_chain_anchors
             FOR EACH ROW EXECUTE FUNCTION public.audit_chain_anchors_guard();
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_trigger

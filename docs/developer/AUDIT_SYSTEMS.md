@@ -108,24 +108,37 @@ The chain shows a change afterwards; the guard makes the statement fail. Both da
 `autobot_shared/audit_chain_guard.py`, through Alembic revision `20261227_141` and the SLM migration
 `add_audit_logs_guard`. They refuse nothing until `audit_chain_anchors` holds a row of kind `guard`.
 `services/audit/db_guard.py` writes that row after the first clean verification of the whole chain whose tail
-matched: the daily run, or `POST /api/audit/integrity/verify`. The run that makes the published head for the first
-time does not count, so after an upgrade it takes a second full run.
+matched: the daily run, a run over new rows that had to become a full one, or `POST /api/audit/integrity/verify`. The
+run that makes the published head does not count, so where nothing was published before it takes a second full run.
 
 | Table | Refused once the guard is on | Still allowed |
 |---|---|---|
-| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq`, every other UPDATE | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
-| `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE | a new anchor |
+| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
+| `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE, a second genesis | an anchor of another kind |
 
 * **What it stops:** a mistaken, buggy or injected statement, also one that runs as the application's own role.
 * **What it does not stop:** the role that owns the tables can drop or disable a trigger or drop the table, and a
   superuser can do anything. The runtime role is most likely the owner today; splitting the two is the open part of
   #22004. The chain and its published head still show such a change.
-* Is it on? `SELECT seq, created_at FROM audit_chain_anchors WHERE kind = 'guard'`: `seq` is the last row that was
-  verified before. Each clean full run also checks the triggers and logs an error when one is missing or disabled.
-* Nothing in the application takes the guard off. A migration that would rewrite stored audit rows fails, as it
-  should (#17038); adding a nullable column works.
-* A restore of a full dump works, because PostgreSQL loads the rows before it creates the triggers. Loading only the
-  data into an existing schema can fail on the rows from before the chain.
+* **A damaged chain is not guarded.** While a full verification finds a fault, the guard does not switch on, also for a
+  fault that stays on record for good; each such run logs an error saying so. Accepting a known fault is #23983.
+* **Inserts stay possible**, and a row that is in cannot be removed. Whoever can run SQL can still add a false row with
+  a very high `chain_seq`: the verification reports it, but the writer numbers on from it.
+* **Is it on?** `SELECT seq, created_at FROM audit_chain_anchors WHERE kind = 'guard'`: `seq` is the last row that was
+  verified before.
+* **Lifting it.** Nothing in the application, no agent and no automatic step does. Only a person with the database role
+  that owns the tables, or a superuser, can: `ALTER TABLE audit_logs DISABLE TRIGGER <name>`, and `ENABLE` afterwards.
+  Rolling the migration back leaves the guard on, on purpose.
+* **Is lifting recorded?** Not by PostgreSQL. The next clean full verification that finds a trigger missing or disabled
+  records an `audit.guard_missing` event with its name, and so does every later one until it is back. Lifting the
+  guard and putting it back between two full runs leaves no event; a change to a chained row made meanwhile is still
+  found by the chain.
+* An `UPDATE` of stored audit rows in a migration fails, as it should (#17038). `ALTER TABLE` is **not** guarded: a
+  changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
+* **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump
+  removes the database, or the triggers, first and creates them again after the rows. The guard is then as it was in
+  the backup. A backup older than the published head is reported as a cut tail (#23983). Loading **only the data** into
+  a guarded database is refused at the first row from before the chain; restore the whole backup instead.
 
 Limits:
 

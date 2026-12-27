@@ -27,6 +27,7 @@ migrated = chain.migrated
 published = chain.published
 
 _BEFORE_GUARD = "20261226_140"
+_INSTALLED = "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE '%guard%'"
 _TEXT = "'changed'"
 #: A new value for every column the hash covers, as SQL.
 _HASHED = {
@@ -59,6 +60,8 @@ _OTHER_REFUSED = (
     "UPDATE audit_chain_anchors SET kind = 'off' WHERE kind = 'guard'",
     "DELETE FROM audit_chain_anchors WHERE kind = 'guard'",
     "TRUNCATE audit_chain_anchors",
+    "INSERT INTO audit_chain_anchors (kind, seq, hash, mac, key_id, pre_chain_count) "
+    "VALUES ('genesis', 1, 'x', 'x', 'x', 0)",
 )
 
 
@@ -162,12 +165,23 @@ async def test_only_a_clean_full_run_with_a_matching_tail_switches_the_guard_on(
     assert await _guard_rows(sessions) == [3], "the guard is recorded once"
 
 
-async def test_the_guard_is_not_recorded_while_a_trigger_is_missing(migrated, monkeypatch) -> None:
-    sessions, _ = migrated
+async def test_a_disabled_trigger_keeps_the_guard_off_and_is_recorded_once_it_was_on(published, monkeypatch) -> None:
+    sessions, events = published
     await chain._insert(sessions, 1)
-    await chain._exec(sessions, "ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_guard_truncate")
+    alter = "ALTER TABLE audit_logs {} TRIGGER audit_logs_guard_truncate"
+    await chain._exec(sessions, alter.format("DISABLE"))
     await _switch_on(sessions, monkeypatch)
     assert await _guard_rows(sessions) == []
+    events.assert_not_awaited()
+    await chain._exec(sessions, alter.format("ENABLE"))
+    await _switch_on(sessions, monkeypatch)
+    assert await _guard_rows(sessions) == [1]
+    await chain._exec(sessions, alter.format("DISABLE"))
+    await _switch_on(sessions, monkeypatch)
+    events.assert_awaited_once()
+    event = events.await_args.args[0]
+    assert event.action == "audit.guard_missing"
+    assert event.metadata == {"missing_or_disabled": ["audit_logs_guard_truncate"]}
 
 
 async def test_the_migration_changes_no_row_and_can_run_again(fresh_db_url, chain_env) -> None:
@@ -182,6 +196,22 @@ async def test_the_migration_changes_no_row_and_can_run_again(fresh_db_url, chai
     for statement in INSTALL_STATEMENTS:
         await chain._exec(sessions, statement)
     assert await chain._rows_with_versions(sessions) == before
-    installed = "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE '%guard%'"
-    assert await chain._scalar(sessions, installed) == len(TRIGGERS)
+    assert await chain._scalar(sessions, _INSTALLED) == len(TRIGGERS)
     await engine.dispose()
+
+
+async def test_a_rollback_leaves_the_guard_on_and_upgrading_again_works(migrated, fresh_db_url, monkeypatch) -> None:
+    from autobot_shared.audit_chain_guard import TRIGGERS
+
+    sessions, _ = migrated
+    await chain._insert(sessions, 2)
+    await _switch_on(sessions, monkeypatch)
+    before = await chain._rows_with_versions(sessions)
+    assert run_alembic(["downgrade", _BEFORE_GUARD], fresh_db_url).returncode == 0
+    await _assert_refused(sessions, "DELETE FROM audit_logs")
+    again = run_alembic(["upgrade", "head"], fresh_db_url)
+    assert again.returncode == 0, again.stderr
+    assert await chain._scalar(sessions, _INSTALLED) == len(TRIGGERS)
+    assert await _guard_rows(sessions) == [2]
+    await _assert_refused(sessions, "DELETE FROM audit_logs")
+    assert await chain._rows_with_versions(sessions) == before
