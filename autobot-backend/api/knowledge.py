@@ -689,9 +689,9 @@ async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
     return (await ingest_in_kb(kb, content, metadata))["fact_id"]
 
 
-async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> str:
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
     """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
-    user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
         fact_id = await _store_fact_in_kb(kb, content, owned)
@@ -1290,7 +1290,8 @@ async def _ingest_audio_source(
 
     from knowledge.connectors.models import ConnectorConfig
 
-    require_principal_id(get_auth_middleware().get_user_from_request(req))  # before hours of transcription
+    user = get_auth_middleware().get_user_from_request(req)  # once: the sign-in may end during the transcription
+    require_principal_id(user)
     # Build a transient connector config for a single source
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
@@ -1327,7 +1328,7 @@ async def _ingest_audio_source(
         **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
     }
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata)
+    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
     return AudioIngestResponse(
         success=True,

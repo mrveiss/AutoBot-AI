@@ -55,7 +55,7 @@ PATHS = {"audio": _by_link, "audio/upload": _by_upload, "uploads": _by_chunks}
 
 
 async def _send(path, user, stored: dict, transcribe: AsyncMock) -> None:
-    """Send a recording by *path* as *user*; what is stored goes into *stored*."""
+    """Send a recording by *path* as *user*, whose sign-in ends right after; what is stored goes into *stored*."""
 
     async def add_document(content, metadata):
         caller = current_caller_write()
@@ -64,7 +64,7 @@ async def _send(path, user, stored: dict, transcribe: AsyncMock) -> None:
 
     kb = MagicMock(add_document=add_document)
     middleware = MagicMock()
-    middleware.get_user_from_request.return_value = user
+    middleware.get_user_from_request.side_effect = [user, None, None]
     connector = MagicMock()
     connector.discover_sources = AsyncMock(return_value=[SimpleNamespace(source_id="s1")])
     with (
