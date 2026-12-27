@@ -8,12 +8,17 @@ Recorded files may be configured to use a larger model. A language with a model 
 (``ssot_hf_models.LANGUAGE_SPEECH_MODELS``) uses it when it is installed and fits in memory, for live speech on a
 host without a graphics card only when that is switched on; otherwise the model that would have run transcribes, and
 the choice carries a note saying why. A model, once loaded, stays in memory (#20097).
+
+Live speech does not wait out such a model's load: :func:`run_live_inference` waits a limited time without holding
+a thread, while one loader thread per model loads it.
 :func:`recorded_pipeline` is the one place a caller asks.
 """
 
+import asyncio
 import contextlib
 import threading
 import time
+from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Iterator
@@ -28,7 +33,7 @@ from autobot_shared.pinned_model_registry import (
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
-from media.audio import model_load
+from media.audio import model_load, pipeline
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -44,6 +49,7 @@ NOTE_LOAD_FAILED = "load_failed"
 NOTE_UNKNOWN = "unknown_model"
 NOTE_NOT_INSTALLED = "language_model_not_installed"
 NOTE_LIVE_CPU = "language_model_off_for_live"
+NOTE_LOADING = "language_model_loading"
 _LOCK_POLL_SECONDS = 1.0
 
 _loaded: dict[str, Any] = {}
@@ -53,6 +59,8 @@ _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model tha
 #: Held over the free-memory check and the load of any of these larger models, so two cannot both pass the check.
 _memory_lock = threading.Lock()
 _warned: set[tuple[str, str]] = set()
+_live_loads: dict[str, Future] = {}  # the last load started for live speech, per model
+_live_loads_lock = threading.Lock()
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
 
 
@@ -160,18 +168,74 @@ def installed(model_id: str) -> bool:
     return cached_snapshot(model_id) is not None
 
 
-def _language_pipeline(model: LanguageSpeechModel, recording: bool) -> tuple[Any | None, str | None]:
-    """A language's own ``(pipeline, None)``, or ``(None, why)`` it is not used now."""
+def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
+    """Why a language's own model is not asked for at all; None when it may be."""
     model_id = model.model_id
-    on_gpu = bool(whisper_device_kwargs().get("device"))
-    if not (recording or on_gpu or env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU")):
-        return None, NOTE_LIVE_CPU
+    if not (recording or whisper_device_kwargs().get("device") or env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU")):
+        return NOTE_LIVE_CPU
     if model_load.stalled({model_id}):
-        return None, NOTE_LOAD_FAILED
+        return NOTE_LOAD_FAILED
     if model_id not in _loaded and model_id not in _integrity_errors and not installed(model_id):
-        return None, NOTE_NOT_INSTALLED
+        return NOTE_NOT_INSTALLED
+    return None
+
+
+def _load_language_model(model: LanguageSpeechModel) -> tuple[Any | None, str | None]:
+    """:func:`load_recorded` for a language's own model: from the cache, with its own memory estimate. BLOCKING."""
+    on_gpu = bool(whisper_device_kwargs().get("device"))
     estimate = model.min_free_gpu_mb if on_gpu else model.min_free_host_mb
-    return load_recorded(model_id, env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate, local=True)
+    needed = env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate
+    return load_recorded(model.model_id, needed, local=True)
+
+
+def _background_load(model: LanguageSpeechModel, *, restart: bool) -> Future:
+    """The one running load of *model* for live speech; *restart*: start another when the last one has ended."""
+    with _live_loads_lock:
+        load = _live_loads.get(model.model_id)
+        if load is None or (restart and load.done()):
+            load = _live_loads[model.model_id] = Future()
+            # A daemon thread of its own: a load that never ends holds no pool thread and no shutdown.
+            threading.Thread(target=_load_for_live, args=(model, load), name="speech-model-loader", daemon=True).start()
+        return load
+
+
+def _load_for_live(model: LanguageSpeechModel, load: Future) -> None:
+    try:
+        why = _refusal(model, False)
+        load.set_result((None, why) if why else _load_language_model(model))
+    except BaseException as exc:  # handed to whoever waits; a tampered model is also remembered
+        load.set_exception(exc)
+
+
+async def wait_for_live_model(language: str) -> None:
+    """Before live speech in *language*: start its own model loading and wait a limited time, holding no thread."""
+    own = language_speech_model(language)
+    if own is None or for_recording() or own.model_id in _loaded:
+        return
+    load = asyncio.wrap_future(_background_load(own, restart=True))
+    load.add_done_callback(lambda ended: ended.cancelled() or ended.exception())
+    done, _ = await asyncio.wait([load], timeout=float(env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS")))
+    if not done:
+        await model_load.check_load_progress()  # a load that never ends is in time marked as stalled
+
+
+async def run_live_inference(language: str, func, *args) -> Any:
+    """``pipeline.run_inference`` for speech in *language*, after :func:`wait_for_live_model`."""
+    await wait_for_live_model(language)
+    return await pipeline.run_inference(func, *args)
+
+
+def _language_pipeline(model: LanguageSpeechModel, recording: bool) -> tuple[Any | None, str | None]:
+    """A language's own ``(pipeline, None)``, or ``(None, why)`` it is not used now.
+
+    A recording waits for the load; live speech never does here, having waited in :func:`wait_for_live_model`.
+    """
+    if why := _refusal(model, recording):
+        return None, why
+    if recording or model.model_id in _loaded or model.model_id in _integrity_errors:
+        return _load_language_model(model)
+    load = _background_load(model, restart=False)
+    return load.result() if load.done() else (None, NOTE_LOADING)
 
 
 def _warn_once(model_id: str, why: str) -> None:

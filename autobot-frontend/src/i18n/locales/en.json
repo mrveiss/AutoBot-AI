@@ -11450,6 +11450,7 @@
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
       "localOnly": "Only on this computer (no cloud provider)",
+      "unlistedActive": "{id} is active: audio leaves this computer",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",

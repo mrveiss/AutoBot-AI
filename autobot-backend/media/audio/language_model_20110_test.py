@@ -6,6 +6,7 @@
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,6 +29,8 @@ def host(monkeypatch):
     """The model is in the cache, memory is plentiful and nothing was loaded before."""
     monkeypatch.delenv("AUTOBOT_TRANSCRIBER_RECORDED_MODEL", raising=False)
     monkeypatch.delenv("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB", raising=False)
+    monkeypatch.delenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", raising=False)
+    monkeypatch.setattr(recorded_model, "_live_loads", {})
     monkeypatch.setattr(recorded_model, "installed", lambda _model_id: True)
     monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 10**6)
     monkeypatch.setattr(recorded_model, "whisper_device_kwargs", lambda: {"device": "cuda"})
@@ -58,14 +61,9 @@ def test_contrast_other_languages_have_no_model_of_their_own(code):
     assert language_speech_model(code) is None
 
 
-@pytest.mark.parametrize("recording", [False, True])
-def test_latvian_uses_its_own_model_live_and_for_recordings(host, recording):
-    live = MagicMock(side_effect=AssertionError("the live model was loaded"))
-    if recording:
-        with recorded_model.tracking_models():
-            pipe, choice = recorded_model.recorded_pipeline(live, "lv")
-    else:
-        pipe, choice = recorded_model.recorded_pipeline(live, "lv")
+def test_latvian_uses_its_own_model_for_recordings(host):
+    with recorded_model.tracking_models():
+        pipe, choice = recorded_model.recorded_pipeline(MagicMock(side_effect=AssertionError("live loaded")), "lv")
     assert (pipe, choice.model_id, choice.note) == ("latvian-pipe", _LATVIAN, None)
 
 
@@ -83,14 +81,14 @@ def test_without_the_model_or_the_memory_the_live_model_runs_and_the_note_says_w
     host, monkeypatch, name, value, note
 ):
     monkeypatch.setattr(recorded_model, name, lambda *_: value)
-    pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv")
+    pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv", recording=True)
     assert (pipe, choice.model_id, choice.note) == ("live-pipe", SPEECH_TO_TEXT_MODEL, note)
     host.assert_not_called()  # nothing is loaded, so nothing is downloaded
 
 
 def test_a_load_that_fails_falls_back_with_the_note(host):
     host.side_effect = OSError("no such file")
-    pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv")
+    pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv", recording=True)
     assert (pipe, choice.note) == ("live-pipe", "load_failed")
 
 
@@ -98,7 +96,7 @@ def test_a_tampered_model_is_refused_not_replaced(host):
     host.side_effect = ModelIntegrityError("digest")
     for _ in range(2):
         with pytest.raises(ModelIntegrityError):
-            recorded_model.recorded_pipeline(MagicMock(), "lv")
+            recorded_model.recorded_pipeline(MagicMock(), "lv", recording=True)
     assert host.call_count == 1
 
 
@@ -141,36 +139,61 @@ def test_without_a_complete_copy_the_language_model_is_never_asked_of_the_hub(mo
 def test_without_a_graphics_card_live_speech_uses_it_only_when_switched_on(host, monkeypatch, recording, switch, used):
     monkeypatch.setattr(recorded_model, "whisper_device_kwargs", dict)
     monkeypatch.setenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU", switch)
+    monkeypatch.setattr(recorded_model, "_loaded", {_LATVIAN: "latvian-pipe"})
     _pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv", recording=recording)
     assert (choice.model_id == _LATVIAN) is used
     assert choice.note == (None if used else "language_model_off_for_live")
 
 
-def _in_thread(language: str, results: list, **kwargs) -> threading.Thread:
-    def run() -> None:
-        results.append(recorded_model.recorded_pipeline(lambda: "live-pipe", language, **kwargs))
-
-    thread = threading.Thread(target=run, daemon=True)
+def _in_thread(run, name: str) -> threading.Thread:
+    thread = threading.Thread(target=run, name=name, daemon=True)
     thread.start()
     return thread
 
 
-def test_a_second_utterance_during_the_first_load_waits_for_the_model(host, monkeypatch):
+def _recording(language: str, results: list):
+    def run() -> None:
+        with recorded_model.tracking_models():
+            results.append(recorded_model.recorded_pipeline(lambda: "live-pipe", language))
+
+    return run
+
+
+def _reached(monkeypatch, owner, name: str, thread_name: str) -> threading.Event:
+    """Set when the thread *thread_name* calls ``owner.name``."""
+    reached, real = threading.Event(), getattr(owner, name)
+
+    def watched(*args):
+        if threading.current_thread().name == thread_name:
+            reached.set()
+        return real(*args)
+
+    monkeypatch.setattr(owner, name, watched)
+    return reached
+
+
+def _blocked_load(host, monkeypatch) -> tuple[threading.Event, threading.Event]:
+    """The load says when it has started, takes the free memory, and ends when told to."""
     loading, finish = threading.Event(), threading.Event()
 
     def slow_load(*_args):
-        monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 100)  # the model being loaded takes it
+        monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 100)
         loading.set()
-        assert finish.wait(5)
+        assert finish.wait(30)
         return ("latvian-pipe",)
 
     host.side_effect = slow_load
+    return loading, finish
+
+
+def test_a_second_recording_during_the_first_load_waits_for_the_model(host, monkeypatch):
+    loading, finish = _blocked_load(host, monkeypatch)
     results: list = []
-    first = _in_thread("lv", results)
+    first = _in_thread(_recording("lv", results), "first")
     assert loading.wait(5)
-    second = _in_thread("lv", results)
-    second.join(0.2)
-    assert second.is_alive(), "it did not wait for the load"
+    second_waits = _reached(monkeypatch, model_load, "needs", "second")  # the last step before the model's lock
+    second = _in_thread(_recording("lv", results), "second")
+    assert second_waits.wait(5)
     finish.set()
     first.join(5)
     second.join(5)
@@ -180,28 +203,14 @@ def test_a_second_utterance_during_the_first_load_waits_for_the_model(host, monk
 
 def test_two_larger_models_cannot_both_pass_the_memory_check(host, monkeypatch):
     monkeypatch.setenv("AUTOBOT_TRANSCRIBER_RECORDED_MODEL", "openai/whisper-small")
-    loading, finish = threading.Event(), threading.Event()
-
-    def slow_load(*_args):
-        loading.set()
-        assert finish.wait(5)
-        monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 100)
-        return ("latvian-pipe",)
-
-    host.side_effect = slow_load
+    loading, finish = _blocked_load(host, monkeypatch)
     latvian: list = []
     other: list = []
-    first = _in_thread("lv", latvian)
+    first = _in_thread(_recording("lv", latvian), "first")
     assert loading.wait(5)
-
-    def recording():
-        with recorded_model.tracking_models():
-            other.append(recorded_model.recorded_pipeline(lambda: "live-pipe", "en"))
-
-    second = threading.Thread(target=recording, daemon=True)
-    second.start()
-    second.join(0.2)
-    assert second.is_alive(), "it did not wait for the other model's load"
+    second_waits = _reached(monkeypatch, recorded_model, "_take_memory_lock", "second")
+    second = _in_thread(_recording("en", other), "second")
+    assert second_waits.wait(5)
     finish.set()
     first.join(5)
     second.join(5)
@@ -213,9 +222,82 @@ def test_a_stalled_load_of_another_model_does_not_hold_speech_up(host, monkeypat
     assert recorded_model._memory_lock.acquire(blocking=False)  # held by the load that never ends
     monkeypatch.setattr(model_load, "load_left_behind", lambda: True)
     results: list = []
-    _in_thread("lv", results).join(5)
+    _in_thread(_recording("lv", results), "first").join(5)
     assert [(pipe, choice.note) for pipe, choice in results] == [("live-pipe", "load_failed")]
     host.assert_not_called()
+
+
+def _live_choice():
+    pipe, choice = recorded_model.recorded_pipeline(lambda: "live-pipe", "lv")
+    return pipe, choice.note
+
+
+async def _live_utterance():
+    return await asyncio.wait_for(recorded_model.run_live_inference("lv", _live_choice), 10)
+
+
+def _loader_ended() -> None:
+    recorded_model._live_loads[_LATVIAN].result(timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_a_load_longer_than_the_limit_gives_the_usual_models_text_and_goes_on(host, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", "0")
+    _loading, finish = _blocked_load(host, monkeypatch)
+    try:
+        assert await _live_utterance() == ("live-pipe", "language_model_loading")
+    finally:
+        finish.set()
+    _loader_ended()
+    assert await _live_utterance() == ("latvian-pipe", None)
+    assert host.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_load_within_the_limit_gives_the_language_model(host):
+    assert await _live_utterance() == ("latvian-pipe", None)
+
+
+@pytest.mark.asyncio
+async def test_a_hung_load_ends_in_the_usual_models_text_not_in_a_503(host, monkeypatch):
+    from api import voice
+
+    monkeypatch.setenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", "0")
+    monkeypatch.setenv("AUTOBOT_STT_LOCAL_MODEL_LOAD_SECONDS", "0")  # hung: marked stalled at the first look
+    monkeypatch.setattr(pipeline, "get_whisper_pipeline", lambda: "live-pipe")
+    monkeypatch.setattr(voice, "_whisper_sync", lambda pipe, *_args: {"text": pipe})
+    loading, finish = _blocked_load(host, monkeypatch)
+    try:
+        for _utterance in range(2):
+            answer = await asyncio.wait_for(voice._transcribe_with_whisper(b"audio", "audio/wav", "lv"), 10)
+            assert answer == {"text": "live-pipe"}
+            assert loading.wait(5)
+    finally:
+        finish.set()
+
+
+@pytest.mark.asyncio
+async def test_waiting_utterances_start_one_load_and_hold_no_pool_thread(host, monkeypatch):
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+    loading, finish = _blocked_load(host, monkeypatch)
+    started, real = [], recorded_model._background_load
+
+    def watched(model, *, restart):
+        if restart:
+            started.append(model.model_id)
+        return real(model, restart=restart)
+
+    monkeypatch.setattr(recorded_model, "_background_load", watched)
+    utterances = [asyncio.ensure_future(_live_utterance()) for _ in range(2)]
+    try:
+        while len(started) < 2:  # both are now waiting for the load
+            await asyncio.sleep(0)
+        assert loading.wait(5)
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "other speech"), 5) == "other speech"
+    finally:
+        finish.set()
+    assert await asyncio.gather(*utterances) == [("latvian-pipe", None)] * 2
+    assert host.call_count == 1
 
 
 def test_a_stalled_language_model_gives_way_to_the_loaded_usual_one(host, monkeypatch):

@@ -75,6 +75,12 @@ It is off by default for live speech without a card because one lock serves ever
 has not been measured. A loaded model stays in the backend's memory (#20097). It is loaded only from the local model
 cache, with no request to the model hub; a partly downloaded model counts as not installed.
 
+While the model is loading, a live utterance waits for it for at most
+`AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS` (30), then the usual model transcribes that utterance. It does not fall
+back at once because for such a language the usual model is close to useless, so a short wait gives a better answer.
+The load goes on in one thread of its own, waiting utterances hold no worker thread, and a later utterance uses the
+model once it is there. Recordings wait for the load.
+
 When another model transcribes instead, a recording shows a notice and the backend log says why, once per reason. The
 response of `POST /api/voice/transcribe` has no field for it. Live speech reaches the model through that route
 (hands-free mode, and browsers without speech recognition of their own). The other voice modes use the browser's

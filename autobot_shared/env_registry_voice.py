@@ -139,3 +139,17 @@ register_env_var(
         range=(0, 1000000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "How long live speech waits for a language's own speech model while it loads, before the usual model "
+            "transcribes that utterance. The load goes on. Recordings wait for the load (#20110)."
+        ),
+        component="voice",
+        range=(0, 3600),
+    )
+)

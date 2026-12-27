@@ -111,6 +111,16 @@ describe('AsrProviderSelector.vue', () => {
     expect((wrapper.find('#asr-provider-select').element as HTMLSelectElement).value).toBe('')
   })
 
+  it('names an active provider that is not in the list and says audio leaves this computer', async () => {
+    listAsrProviders.mockResolvedValue({ selected: 'generic', providers: PROVIDERS })
+    const wrapper = mountSelector()
+    await flushPromises()
+
+    const select = wrapper.find('#asr-provider-select').element as HTMLSelectElement
+    expect(select.value).toBe('generic')
+    expect(wrapper.find('option[value="generic"]').text()).toBe('generic is active: audio leaves this computer')
+  })
+
   it('shows an empty state when no providers are returned', async () => {
     listAsrProviders.mockResolvedValue({ selected: null, providers: [] })
     const wrapper = mountSelector()

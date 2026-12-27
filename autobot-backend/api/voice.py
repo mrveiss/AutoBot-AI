@@ -536,12 +536,13 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
     from media.audio.chunked_transcription import SpeechModelNotLoadedError  # noqa: PLC0415 -- see _whisper_sync
     from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
     from media.audio.long_upload import transcribe_if_long  # noqa: PLC0415
-    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung  # noqa: PLC0415
+    from media.audio.recorded_model import run_live_inference  # noqa: PLC0415
 
     ct = content_type.split(";")[0].strip()
     try:
         pieced = await transcribe_if_long(audio_bytes, language)
-        return pieced or await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+        return pieced or await run_live_inference(language, _load_and_transcribe, audio_bytes, ct, language)
     except MediaLimitError as exc:
         raise TranscriptionFailed(str(exc), exc.status_code) from exc
     except (asyncio.TimeoutError, SpeechModelNotLoadedError) as exc:

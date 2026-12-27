@@ -111,7 +111,7 @@ onMounted(load)
       >
         <option value="">{{ t('transcriber.asr.localOnly') }}</option>
         <option v-if="selected && !providers.some((p) => p.id === selected)" :value="selected" disabled>
-          {{ t('transcriber.asr.selectPlaceholder') }}
+          {{ t('transcriber.asr.unlistedActive', { id: selected }) }}
         </option>
         <option
           v-for="p in providers"
