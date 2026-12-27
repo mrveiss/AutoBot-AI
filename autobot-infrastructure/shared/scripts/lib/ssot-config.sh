@@ -354,6 +354,14 @@ fi
 #    its inputs, so a script asks here; the precedence stays in autobot_shared.
 # ---------------------------------------------------------------------------
 
+# _autobot_repo_python ROOT -- the interpreter the checkout's own resolver accepts; non-zero in a tree without it.
+_autobot_repo_python() {
+    local resolver="$1/scripts/lib/hook-python.sh"
+    [ -r "${resolver}" ] || return 1
+    # shellcheck source=../../../../scripts/lib/hook-python.sh
+    (. "${resolver}" && resolve_repo_python --root "$1" --require dotenv --require pydantic_settings) 2>/dev/null
+}
+
 # autobot_ollama_url -- print the URL the backend reading PROJECT_ROOT/.env dials; no output and
 # non-zero when nothing can say. As in the backend, a variable the caller set outranks .env.
 # A child of this shell also sees what .env exported, with any ${...} already filled in, so it can answer where we cannot.
@@ -368,7 +376,8 @@ autobot_ollama_url() {
     fi
     # The extra line keeps the input non-empty: no .env means the defaults, not "unknown".
     text="${text}"$'\n'"${_AUTOBOT_OLLAMA_CALLER}SSOT_SHELL_QUERY=1"
-    for py in "${root}/autobot-backend/venv/bin/python" "${root}/venv/bin/python" "${root}/.venv/bin/python" python3; do
+    for py in "${root}/autobot-backend/venv/bin/python" "${root}/venv/bin/python" "${root}/.venv/bin/python" repo; do
+        [ "${py}" != repo ] || py="$(_autobot_repo_python "${root}")" || continue
         command -v "${py}" >/dev/null 2>&1 || continue
         url="$(cd / && printf '%s\n' "${text}" | PYTHONPATH="${root}" ${limit[@]+"${limit[@]}"} "${py}" -B -m autobot_shared.ssot_ollama_env_file 2>/dev/null)" || continue
         case "${url}" in

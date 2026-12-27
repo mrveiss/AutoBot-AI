@@ -122,9 +122,22 @@ def test_credentials_are_not_printed(tree):
     assert "hunter2" not in done.stdout + done.stderr
 
 
+def test_a_checkout_without_its_own_venv_asks_the_one_resolver(tree):
+    project = tree / "project"
+    (project / "venv" / "bin" / "python").unlink()
+    (project / "scripts" / "lib").mkdir(parents=True)
+    for name in ("scripts/lib/hook-python.sh", ".python-version"):
+        shutil.copy(_ROOT / name, project / name)
+    (tree / "active" / "bin").mkdir(parents=True)
+    _executable(tree / "active" / "bin" / "python", f'exec "{sys.executable}" "$@"')
+
+    answer = _ask(tree, "AUTOBOT_OLLAMA_HOST=llm-node\n", VIRTUAL_ENV=str(tree / "active"))
+
+    assert answer == (0, "http://llm-node:11434")
+
+
 def test_no_interpreter_that_can_answer_is_no_output(tree):
-    for path in (tree / "project" / "venv" / "bin" / "python", tree / "stubs" / "python3"):
-        _executable(path, "exit 1")
+    _executable(tree / "project" / "venv" / "bin" / "python", "exit 1")
 
     code, out = _ask(tree, "AUTOBOT_OLLAMA_HOST=llm-node\n")
 
