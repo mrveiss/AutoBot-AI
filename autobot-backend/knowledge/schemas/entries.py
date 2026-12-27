@@ -44,7 +44,7 @@ class KnowledgeEntriesResponse(BaseModel):
     yielded, so it may exceed ``limit`` (``limit`` is the SCAN count hint);
     ``next_cursor`` is a stringified integer;
     ``has_more`` flips to False when the SCAN cursor wraps to 0.
-    Error branches populate ``error`` instead of raising.
+    A knowledge base that is not initialised or cannot be read answers 503 (#23994).
     """
 
     model_config = ConfigDict(extra="allow")
@@ -53,7 +53,7 @@ class KnowledgeEntriesResponse(BaseModel):
     next_cursor: str = "0"
     count: int = 0
     has_more: bool = False
-    # Degraded-path fields: populated on error / KB-uninit, absent on success.
+    # Not set by the endpoint since #23994; kept because the published SDK declares them.
     message: str | None = None
     error: str | None = None
 
@@ -96,7 +96,7 @@ class FactsByCategoryResponse(BaseModel):
     offset: int = 0
     has_more: bool = False
     category_filter: str | None = None
-    # Error branch returns this + empty categories/total_facts.
+    # Not set by the endpoint since #23994: a failed read answers 503.
     error: str | None = None
 
 

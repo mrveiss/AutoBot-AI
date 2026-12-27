@@ -92,8 +92,8 @@ describe('man-page titles at each call site (#21037)', () => {
     // `_format_knowledge_entry` shape: the controller maps it into the store.
     const entry = { id: 'f1', content: 'GETTEXT(1)', title: RAW, source: 'man_page_parser', category: 'system_commands', type: 'man_page', metadata: FACT_META }
     apiCall.mockResolvedValue({ entries: [entry], next_cursor: '0', count: 1, has_more: false } as never)
-    // The controller re-reads the category counts after the entries; the table shows its loading row until that settles.
-    vi.spyOn(knowledgeRepository, 'get').mockResolvedValue({ data: { categories: [], total: 0 } } as never)
+    // The controller reads the categories after the entries, without holding the table (#22501).
+    vi.spyOn(knowledgeRepository, 'get').mockResolvedValue({ data: { categories: [], total: 0, degraded: false } } as never)
     const pinia = createPinia()
     const wrapper = mount(KnowledgeEntries, { global: { plugins: [pinia, i18n()] } })
     await flushPromises()

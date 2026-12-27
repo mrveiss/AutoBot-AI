@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Tuple
 
+from autobot_shared import kb_collection_prefixes as kb_prefixes
 from autobot_shared.logging_manager import get_logger
 from knowledge.backends.async_chromadb_adapter import _chroma_safe_name
 from knowledge.graph_bucket_visibility import (
@@ -38,11 +39,11 @@ from knowledge.graph_limits import (
 )
 from knowledge.index_embedding_space import (
     ACCELERATOR_COLLECTIONS,
+    CODE_GRAPH_COLLECTION,
     CODE_INDEX,
     PATTERN_INDEXES,
 )
 from knowledge.summary_visibility import resolve_sources
-from llc.kb.collections import KbCollectionManager
 from utils.chroma_paging import iter_collection_pages
 
 logger = get_logger(__name__)
@@ -57,30 +58,19 @@ class BucketSection:
     names: Tuple[str, ...] = ()
     prefixes: Tuple[str, ...] = ()
     access: str = OWNER  # who reads a record: PUBLIC (product docs/code), OWNER (per-user), TENANT_ADMIN
-    late_names: Tuple[Callable[[], str], ...] = ()  # names owned by another module, resolved on first use
 
     def matches(self, collection: str) -> bool:
         """True for the logical name or the ChromaDB-stored one (``:`` is stored as ``_``, #10743)."""
         stored = _chroma_safe_name(collection)
-        names = self.names + tuple(resolve() for resolve in self.late_names)
         return (
-            collection in names
-            or stored in {_chroma_safe_name(n) for n in names}
+            collection in self.names
+            or stored in {_chroma_safe_name(n) for n in self.names}
             or any(collection.startswith(p + ":") or stored.startswith(p + "_") for p in self.prefixes)
         )
 
 
-_P = KbCollectionManager
-
 CODE_SECTION_KEY = "code"  # the one section that also carries the per-codebase nodes (#20945)
 MEMORY_SECTION_KEY = "memory"
-
-
-def _code_graph_name() -> str:
-    """The code-graph collection's name from its one home (#17254); the router stack imports on first match."""
-    from api.codebase_analytics.storage import code_graph_collection_name  # noqa: PLC0415 -- heavy package init
-
-    return code_graph_collection_name()
 
 
 _MEMORY = (
@@ -98,8 +88,7 @@ BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
     BucketSection(
         CODE_SECTION_KEY,
         "Code analysis",
-        names=("autobot_code", CODE_INDEX, *PATTERN_INDEXES, "code_kb"),
-        late_names=(_code_graph_name,),
+        names=("autobot_code", CODE_INDEX, *PATTERN_INDEXES, "code_kb", CODE_GRAPH_COLLECTION),
         access=PUBLIC,
     ),
     BucketSection(
@@ -109,10 +98,15 @@ BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
     ),
     BucketSection("embeddings", "Media embeddings", names=tuple(ACCELERATOR_COLLECTIONS)),
     BucketSection("research", "Trajectories and research", names=_RESEARCH),
-    BucketSection("company", "Company buckets", prefixes=(_P.COMPANY_PREFIX,), access=TENANT_ADMIN),
-    BucketSection("project", "Project buckets", prefixes=(_P.PROJECT_PREFIX, _P.SPRINT_PREFIX), access=TENANT_ADMIN),
-    BucketSection("work_item", "Work item buckets", prefixes=(_P.WORK_ITEM_PREFIX,), access=TENANT_ADMIN),
-    BucketSection("agent", "Agent buckets", prefixes=(_P.AGENT_PREFIX,), access=TENANT_ADMIN),
+    BucketSection("company", "Company buckets", prefixes=(kb_prefixes.COMPANY_PREFIX,), access=TENANT_ADMIN),
+    BucketSection(
+        "project",
+        "Project buckets",
+        prefixes=(kb_prefixes.PROJECT_PREFIX, kb_prefixes.SPRINT_PREFIX),
+        access=TENANT_ADMIN,
+    ),
+    BucketSection("work_item", "Work item buckets", prefixes=(kb_prefixes.WORK_ITEM_PREFIX,), access=TENANT_ADMIN),
+    BucketSection("agent", "Agent buckets", prefixes=(kb_prefixes.AGENT_PREFIX,), access=TENANT_ADMIN),
 )
 
 # Covered by the Redis fact listing (facts section) or deliberately not sections.

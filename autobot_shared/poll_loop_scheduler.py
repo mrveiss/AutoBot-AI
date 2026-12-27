@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""PollLoopScheduler — shared poll-loop scaffolding for LLC schedulers (GH#9842).
+"""PollLoopScheduler — shared poll-loop scaffolding for schedulers (GH#9842).
+
+In ``autobot_shared`` since #23842: the base (LLM pricing) and Company OS both schedule with it.
 
 Provides start/stop/is_running lifecycle management and the ``_loop`` coroutine
 that drives periodic execution.  Subclasses implement only ``_tick()`` — the
@@ -91,7 +93,7 @@ PENDING_CANCELLATION_REQUIREMENT = (
 if not SUPPORTS_PENDING_CANCELLATION:  # pragma: no cover - unreachable at/above the 3.14 platform floor
     raise RuntimeError(
         f"{__name__} {PENDING_CANCELLATION_REQUIREMENT}, but this interpreter is "
-        f"Python {sys.version_info.major}.{sys.version_info.minor}. The LLC poll-loop "
+        f"Python {sys.version_info.major}.{sys.version_info.minor}. The poll-loop "
         "schedulers cannot honour a masked cancellation on it. Run AutoBot on the "
         "supported interpreter rather than disabling the guard."
     )
