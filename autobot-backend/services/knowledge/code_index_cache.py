@@ -13,11 +13,13 @@ build changed, merged under a cross-process lock into the file as it is now, and
 """
 
 import json
+import time
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
 from typing import Any
 
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where
 
@@ -29,6 +31,66 @@ CACHE_VERSION_KEY = "::extractor_version"
 # so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
 # second versioning mechanism. The prefix cannot collide with a relative path.
 SIGNATURE_KEY_PREFIX = "::sig::"
+# #23514: the embedding model a source's vectors are being written with, and whether a change of it is still being
+# worked through. Neither is a relative path, so neither collides with a file entry.
+MODEL_KEY_PREFIX = "::embed_model::"
+REEMBED_KEY_PREFIX = "::reembed::"
+
+# #23514: a directory run saves the cache after this many indexed files or this many seconds, not after each file.
+SAVE_EVERY_FILES = env_int_clamped("AUTOBOT_CODE_INDEX_CACHE_SAVE_FILES", 50, 1, 10000)
+SAVE_EVERY_SECONDS = env_int_clamped("AUTOBOT_CODE_INDEX_CACHE_SAVE_SECONDS", 30, 1, 3600)
+
+
+class SavePacer:
+    """How many indexed files are not saved yet, and whether it is time to save them."""
+
+    def __init__(self) -> None:
+        self.restart()
+
+    def restart(self) -> None:
+        self.pending, self._since = 0, time.monotonic()
+
+    def due(self) -> bool:
+        waited = time.monotonic() - self._since >= SAVE_EVERY_SECONDS
+        return self.pending >= SAVE_EVERY_FILES or (self.pending > 0 and waited)
+
+
+def _source_keys(entries: dict[str, str], source_id: str) -> list[str]:
+    """The file entries (hashes and fingerprints) of *source_id*."""
+    prefix = f"{source_id}{NODE_NAMESPACE_SEP}"
+    return [key for key in entries if key.removeprefix(SIGNATURE_KEY_PREFIX).startswith(prefix)]
+
+
+def mark_embedding_model(entries: dict[str, str], source_id: str, model: str, recorded: str, logger: Any) -> bool:
+    """Note *model* for *source_id*; a change from the last one drops its entries so every unit is embedded again.
+
+    *recorded* is the name the graph's provenance carries. With no name anywhere the stored vectors are taken to
+    be *model*'s. True when *entries* changed.
+    """
+    key = MODEL_KEY_PREFIX + source_id
+    previous = entries.get(key) or recorded or model
+    if not model or entries.get(key) == model:
+        return False
+    if previous != model:
+        message = "code_indexer: embedding model of source %s changed from %s to %s: full re-embed"
+        logger.warning(message, source_id, previous, model)
+        for stale in _source_keys(entries, source_id):
+            del entries[stale]
+        entries[REEMBED_KEY_PREFIX + source_id] = model
+    entries[key] = model
+    return True
+
+
+def is_reembedding(entries: dict[str, str], source_id: str) -> bool:
+    """True until a run has finished cleanly after a change of embedding model: no stored vector is reused."""
+    return REEMBED_KEY_PREFIX + source_id in entries
+
+
+def finish_reembedding(entries: dict[str, str], source_id: str, result: Any) -> bool:
+    """End the re-embed of *source_id* after a run with no failure; True when it was pending."""
+    if result.failed or result.errors:
+        return False
+    return entries.pop(REEMBED_KEY_PREFIX + source_id, None) is not None
 
 
 def _read_cache(path: Path) -> "tuple[dict[str, str], str]":
@@ -71,8 +133,7 @@ async def forget_emptied_source(
     A recreated or emptied collection must not be hidden by a cache that survived it (#23514). A read that fails
     proves nothing about the collection, so the entries stay.
     """
-    prefix = f"{source_id}{NODE_NAMESPACE_SEP}"
-    cached = [key for key in entries if key.removeprefix(SIGNATURE_KEY_PREFIX).startswith(prefix)]
+    cached = _source_keys(entries, source_id)
     if not cached:
         return False
     try:

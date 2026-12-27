@@ -4,10 +4,12 @@
 # Author: mrveiss
 """An absent fact leaves the pending set as ``missing``; a failed read never does (#21522)."""
 
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from api.knowledge_organization import _delete_expired_facts
 from background_vectorization import PENDING_SET_KEY, BackgroundVectorizer
 from knowledge.fact_delete import FactDeleteMixin
 
@@ -98,3 +100,13 @@ async def test_deleting_a_fact_removes_its_id_from_the_pending_set() -> None:
     await mixin._cleanup_fact_mappings("f1", "", {})
 
     mixin.redis_client.srem.assert_any_call(PENDING_SET_KEY, "f1")
+
+
+async def test_the_retention_cleanup_removes_the_id_of_a_fact_it_deletes() -> None:
+    kb = _kb([])
+    kb.redis().hgetall.return_value = {"metadata": '{"created_at": "2000-01-01T00:00:00+00:00"}'}
+    kb.ownership_manager.cleanup_ownership_indexes = AsyncMock()
+
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == 1
+
+    kb.redis().srem.assert_awaited_once_with(PENDING_SET_KEY, "f1")

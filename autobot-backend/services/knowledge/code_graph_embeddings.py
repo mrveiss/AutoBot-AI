@@ -18,6 +18,8 @@ from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_graph_records import _node_document, _node_metadata
+from services.knowledge.code_graph_scope import CALLER_KEY
+from utils.chroma_paging import EMBEDDING_PAGE_SIZE
 
 logger = get_logger(__name__)
 
@@ -33,18 +35,57 @@ class NodeVector:
     current: bool = False  # the stored record already equals what would be written: nothing to write
 
 
+def embedding_model_name(model: Any) -> str:
+    """The name of the embedding *model*, or "" when it does not say."""
+    name = getattr(model, "model_name", "")
+    return name if isinstance(name, str) else ""
+
+
 async def _stored_nodes(read: Callable[..., Awaitable[Any]], ids: list[str]) -> dict[str, tuple]:
-    """``{id: (document, metadata, vector)}`` of the *ids* the collection holds; empty when it cannot be read."""
-    try:
-        found = await read(ids=ids, include=["documents", "metadatas", "embeddings"])
-        vectors = found.get("embeddings")  # an array: never test its truth value
-        if vectors is None:
-            return {}
-        rows = zip(found.get("documents") or [], found.get("metadatas") or [], vectors)
-        return dict(zip(found.get("ids") or [], rows))
-    except Exception as exc:
-        logger.warning("code_indexer: stored embeddings could not be read, embedding again: %s", exc)
-        return {}
+    """``{id: (document, metadata, vector)}`` of the *ids* the collection holds, read in slices.
+
+    A slice that cannot be read is left out, so its units are embedded again.
+    """
+    stored: dict[str, tuple] = {}
+    for start in range(0, len(ids), EMBEDDING_PAGE_SIZE):
+        wanted = ids[start : start + EMBEDDING_PAGE_SIZE]
+        try:
+            found = await read(ids=wanted, include=["documents", "metadatas", "embeddings"])
+            vectors = found.get("embeddings")  # an array: never test its truth value
+            if vectors is None:
+                continue
+            rows = zip(found.get("documents") or [], found.get("metadatas") or [], vectors)
+            stored.update(zip(found.get("ids") or [], rows))
+        except Exception as exc:
+            logger.warning("code_indexer: stored embeddings could not be read, embedding again: %s", exc)
+    return stored
+
+
+async def _stored_edges(read: Callable[..., Awaitable[Any]], ids: list[str]) -> dict[str, tuple]:
+    """``{id: (document, metadata)}`` of the edge *ids* the collection holds, read in slices."""
+    stored: dict[str, tuple] = {}
+    for start in range(0, len(ids), EMBEDDING_PAGE_SIZE):
+        wanted = ids[start : start + EMBEDDING_PAGE_SIZE]
+        try:
+            found = await read(ids=wanted, include=["documents", "metadatas"])
+            rows = zip(found.get("documents") or [], found.get("metadatas") or [])
+            stored.update(zip(found.get("ids") or [], rows))
+        except Exception as exc:
+            logger.warning("code_indexer: stored edges could not be read, writing them again: %s", exc)
+    return stored
+
+
+async def edges_to_write(read: Callable[..., Awaitable[Any]], batch: tuple, kept: set[str]) -> tuple:
+    """*batch* (ids, embeddings, documents, metadatas) without the edges already stored exactly so.
+
+    Only an edge of a caller in *kept* (its vector was reused) can be left out: an edge carries its caller's
+    vector, so a caller that was embedded again has its edges written again.
+    """
+    ids, _embeddings, documents, metadatas = batch
+    candidates = [rid for rid, meta in zip(ids, metadatas) if meta[CALLER_KEY] in kept]
+    stored = await _stored_edges(read, candidates) if candidates else {}
+    keep = [i for i, rid in enumerate(ids) if stored.get(rid) != (documents[i], metadatas[i])]
+    return tuple([column[i] for i in keep] for column in batch)
 
 
 def _reuse(stored: "tuple | None", document: str, metadata: dict) -> "NodeVector | None":

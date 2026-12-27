@@ -63,6 +63,8 @@ class GraphProvenance:
     extractor_version: int = 0
     # #21316: JSON of the tree-sitter runtime + grammar versions that parsed the graph; "" = unknown.
     grammar_versions: str = ""
+    # #23514: the model that embedded the graph; "" = written before the name was recorded.
+    embedding_model: str = ""
     files_with_extractor: int = 0
     files_total: int = 0
     nodes: int = 0
