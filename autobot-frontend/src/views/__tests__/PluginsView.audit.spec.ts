@@ -27,6 +27,7 @@ vi.mock('@/composables/usePlugins', () => ({
   usePlugins: () => ({
     plugins: ref([]),
     discovered: ref([]),
+    refused: ref([{ name: 'child', reason: 'parent is missing' }]),
     loading: ref(false),
     error: ref(null),
     listPlugins: vi.fn().mockResolvedValue(undefined),
@@ -90,5 +91,16 @@ describe('PluginsView.vue — Audit Log tab (#11980)', () => {
     // Panel renders at page level, no plugin detail was opened.
     expect(wrapper.vm.selectedPlugin).toBeNull()
     expect(wrapper.find('[data-testid="audit-log"]').exists()).toBe(true)
+  })
+})
+
+describe('PluginsView.vue — refused plugins (#24007)', () => {
+  it('lists them on the discover tab, with their reasons', async () => {
+    const wrapper = mountView()
+    expect(wrapper.text()).not.toContain('parent is missing')
+
+    await wrapper.findAll('.tab-btn').at(1)!.trigger('click')
+
+    expect(wrapper.text()).toContain('child: parent is missing')
   })
 })

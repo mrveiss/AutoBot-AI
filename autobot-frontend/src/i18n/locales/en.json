@@ -7165,7 +7165,8 @@
       "saveFailed": "Failed to save configuration.",
       "marketplace": "Marketplace",
       "auditLog": "Audit log",
-      "trustTier": "Trust tier"
+      "trustTier": "Trust tier",
+      "refused": "Plugins that cannot be used"
     },
     "marketplace": {
       "title": "Plugin Marketplace",

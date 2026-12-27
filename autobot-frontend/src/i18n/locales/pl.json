@@ -3106,7 +3106,8 @@
         "install": "Instaluj",
         "installing": "Instalowanie…",
         "failed": "Instalacja nie powiodła się — sprawdź dane i spróbuj ponownie."
-      }
+      },
+      "refused": "Wtyczki, których nie można użyć"
     },
     "marketplace": {
       "sources": {

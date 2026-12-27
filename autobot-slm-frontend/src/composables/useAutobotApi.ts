@@ -746,15 +746,6 @@ export function useAutobotApi() {
     return [...allow, ...ask, ...deny]
   }
 
-  async function createPermissionRule(rule: PermissionRule): Promise<{ status: string; message: string }> {
-    const response = await client.post<{ status: string; message: string }>('/permissions/rules', rule)
-    return response
-  }
-
-  async function deletePermissionRule(rule: Pick<PermissionRule, 'tool' | 'pattern'>): Promise<void> {
-    await client.delete('/permissions/rules', { body: rule })
-  }
-
   // =============================================================================
   // Prompts API
   // =============================================================================
@@ -1711,8 +1702,6 @@ export function useAutobotApi() {
     restartNPUWorker,
     // Permissions
     getPermissionRules,
-    createPermissionRule,
-    deletePermissionRule,
     // Prompts
     getPromptTemplates,
     updatePromptTemplate,

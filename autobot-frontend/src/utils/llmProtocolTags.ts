@@ -37,6 +37,8 @@
  * consolidating the SPELLING does not quietly change what any caller strips.
  */
 
+import { closeSquareTags, collapseOpenTags } from './toolCallOpenTags'
+
 /** The bracket-marker families. Keep in sync with the backend — see the parity test. */
 export const PROTOCOL_BRACKET_TAGS = ['THOUGHT', 'PLANNING', 'DEBUG', 'SOURCES'] as const
 
@@ -71,9 +73,8 @@ const BRACKET_PARTIAL_ANYWHERE_RE = new RegExp(BRACKET_PARTIAL_BODY, 'gi')
  * with the rest of the sentence. Requiring `params=` before the first `]`/`>`
  * means a link label, however it is spelled, is never a call.
  */
-const SQUARE_OPEN_WITH_SIGNATURE_RE = /\[(?=\s*tool_?\s*call\b[^\]>]*\bparams\s*=)/gi
+const SQUARE_OPEN_WITH_SIGNATURE_RE = /\[(?=\s*tool_?\s*call\b[^\]>[]*\bparams\s*=)/gi
 const SQUARE_CLOSE_RE = /\[\s*\/\s*tool_?\s*call\b\s*[\]>]?/gi
-const SQUARE_OPEN_TERM_RE = /(<\s*tool_?\s*call\b[^\]>]*?params=(["'])(?:[\s\S]+?)\2\s*)\]/gi
 
 /**
  * A square tag that LOOKS like a tool call but cannot be parsed -- no `params`,
@@ -87,43 +88,62 @@ const SQUARE_OPEN_TERM_RE = /(<\s*tool_?\s*call\b[^\]>]*?params=(["'])(?:[\s\S]+
  * be prose or a link label, and leaving a visible token is the lesser harm
  * against deleting someone's text.
  */
-const SQUARE_UNPARSEABLE_RE = /\[\/?\s*tool_?\s*call\b[^\]\n]*=[^\]\n]*\]/gi
+const SQUARE_UNPARSEABLE_RE = /\[\/?\s*tool_?\s*call\b[^\]\n[=]*=[^\]\n[]*\]/gi
+
+/*
+ * What may follow the tag's name. A quoted value may hold `<`, `>` and brackets, but never another opening, and a
+ * bare `<` ends the tag: both keep these linear on repeated openings. An opening with params does not reach them as
+ * written, `collapseOpenTags` has made it a bare `<TOOL_CALL>` first.
+ */
+const QUOTED = String.raw`"(?:[^"<\n]|<(?!\/?\s*tool))*"|'(?:[^'<\n]|<(?!\/?\s*tool))*'`
+const TAG_BODY = String.raw`(?:=(?:${QUOTED})|=(?!${QUOTED})|[^<>\n=])*`
+const OPENING = String.raw`<\s*tool_?\s*call\b${TAG_BODY}>`
+const CLOSING = String.raw`<\/\s*tool_?\s*call\b${TAG_BODY}>`
 
 /** A complete angle tag. The `>` is REQUIRED -- see `ANGLE_UNTERMINATED_RE`. */
-const ANGLE_TAG_RE = /<\/?\s*tool_?\s*call\b[^>\n]*>/gi
+const ANGLE_TAG_RE = new RegExp(String.raw`<\/?\s*tool_?\s*call\b${TAG_BODY}>`, 'gi')
 
 /**
  * An angle tag whose `>` never arrived, which streaming produces. Bounded to the
  * REST OF THE LINE, never `[^>]*>?` across the whole input: with the terminator
  * optional, that pattern matched to end-of-string and deleted every remaining
- * sentence. Two inputs lost their tail to it before this was split out.
+ * sentence. Two inputs lost their tail to it before this was split out. It runs
+ * before single tags go, so a close removed later cannot leave a line to eat.
  */
-const ANGLE_UNTERMINATED_RE = /<\/?\s*tool_?\s*call\b[^>\n]*$/gim
+const ANGLE_UNTERMINATED_RE = new RegExp(String.raw`<\/?\s*tool_?\s*call\b${TAG_BODY}$`, 'gim')
 
 /** An opening tag with no matching close: in DISPLAY its contents must go too. */
-const ANGLE_UNCLOSED_BLOCK_RE = /<\s*tool_?\s*call\b[^>\n]*>[\s\S]*$/gi
-const ANGLE_BLOCK_RE = /<\s*tool_?\s*call\b[^>\n]*>[\s\S]*?<\/\s*tool_?\s*call\b[^>\n]*>/gi
+const ANGLE_UNCLOSED_BLOCK_RE = new RegExp(String.raw`${OPENING}[\s\S]*$`, 'gi')
+const ANGLE_BLOCK_RE = new RegExp(String.raw`${OPENING}[\s\S]*?${CLOSING}`, 'gi')
+const ANGLE_CLOSE_RE = new RegExp(CLOSING, 'gi')
+
+/** Matched pairs out, looking no further than the last close: openings after it would each scan to the end. */
+function removeBlocks(text: string): string {
+  const last = [...text.matchAll(ANGLE_CLOSE_RE)].pop()
+  if (!last) return text
+  const end = last.index + last[0].length
+  return text.slice(0, end).replace(ANGLE_BLOCK_RE, '') + text.slice(end)
+}
 
 /**
  * Square/mixed brackets normalised to the angle spelling, mirroring
  * `chat_workflow/tool_call_grammar.normalize_tool_call_brackets`.
  *
  * The open conversion requires the tool-call signature; the terminator is found
- * by anchoring on the closing QUOTE of `params=`, never the first `]`, which
+ * by reading the params object (`closeSquareTags`), never the first `]`, which
  * would cut `params='{"a":[1,2]}'` in half.
  */
 export function normalizeToolCallBrackets(text: string): string {
   if (!text) return text
-  return text
-    .replace(SQUARE_CLOSE_RE, '</TOOL_CALL>')
-    .replace(SQUARE_OPEN_WITH_SIGNATURE_RE, '<')
-    .replace(SQUARE_OPEN_TERM_RE, '$1>')
+  return closeSquareTags(
+    text.replace(SQUARE_CLOSE_RE, '</TOOL_CALL>').replace(SQUARE_OPEN_WITH_SIGNATURE_RE, '<'),
+  )
 }
 
 /**
  * Remove a tool call and the text inside it. For anything a user READS.
  *
- * Four passes, in this order, and none is redundant:
+ * Four passes follow the opening tags' collapse, in this order, and none is redundant:
  *   1. matched pairs, contents included;
  *   2. an OPENING tag with no close -- its contents are the model's args and
  *      must not render as prose. A streamed `<TOOL_CALL …>Searching for data`
@@ -133,12 +153,11 @@ export function normalizeToolCallBrackets(text: string): string {
  */
 export function stripToolCallBlocks(text: string): string {
   if (!text) return text
-  return normalizeToolCallBrackets(text)
-    .replace(ANGLE_BLOCK_RE, '')
+  return removeBlocks(collapseOpenTags(normalizeToolCallBrackets(text)))
     .replace(ANGLE_UNCLOSED_BLOCK_RE, '')
     .replace(SQUARE_UNPARSEABLE_RE, '')
-    .replace(ANGLE_TAG_RE, '')
     .replace(ANGLE_UNTERMINATED_RE, '')
+    .replace(ANGLE_TAG_RE, '')
 }
 
 /**
@@ -148,10 +167,10 @@ export function stripToolCallBlocks(text: string): string {
  */
 export function stripToolCallTags(text: string): string {
   if (!text) return text
-  return normalizeToolCallBrackets(text)
+  return collapseOpenTags(normalizeToolCallBrackets(text))
     .replace(SQUARE_UNPARSEABLE_RE, '')
-    .replace(ANGLE_TAG_RE, '')
     .replace(ANGLE_UNTERMINATED_RE, '')
+    .replace(ANGLE_TAG_RE, '')
 }
 
 /** Remove the bracket markers. `partialAnywhere` keeps a caller's existing reach. */

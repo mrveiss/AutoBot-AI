@@ -3970,7 +3970,8 @@
         "installing": "Wird installiert…",
         "failed": "Installation fehlgeschlagen — Eingaben prüfen und erneut versuchen."
       },
-      "marketplace": "Marktplatz"
+      "marketplace": "Marktplatz",
+      "refused": "Plugins, die nicht verwendet werden können"
     },
     "marketplace": {
       "sources": {

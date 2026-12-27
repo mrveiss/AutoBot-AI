@@ -164,6 +164,21 @@ describe('useAutobotApi endpoints moved off raw fetch (#13079)', () => {
     })
   })
 
+  describe('permission rules, read only (#24007)', () => {
+    it('GETs /permissions/rules and flattens the three groups', async () => {
+      const rule = { tool: 'Bash', pattern: 'ls *', action: 'allow', description: '' }
+      backendClient.get.mockResolvedValueOnce({ allow: [rule], ask: [], deny: [] })
+
+      await expect(useAutobotApi().getPermissionRules()).resolves.toEqual([rule])
+      expect(lastCall(backendClient.get)[0]).toBe('/permissions/rules')
+    })
+
+    it('offers no way to add or remove a rule', () => {
+      expect(useAutobotApi()).not.toHaveProperty('createPermissionRule')
+      expect(useAutobotApi()).not.toHaveProperty('deletePermissionRule')
+    })
+  })
+
   describe('RBAC and cache admin', () => {
     it('GETs /settings/rbac/status', async () => {
       await useAutobotApi().getRbacStatus()

@@ -1455,7 +1455,8 @@
       "edit": "تعديل",
       "save": "حفظ",
       "cancel": "إلغاء",
-      "marketplace": "السوق"
+      "marketplace": "السوق",
+      "refused": "إضافات لا يمكن استخدامها"
     },
     "marketplace": {
       "sources": {

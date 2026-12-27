@@ -174,3 +174,107 @@ describe('a longer word starting with a marker name survives (#18095 review)', (
     expect(stripBracketTags('truncated [/THO')).toBe('truncated ')
   })
 })
+
+describe('the end of a square tag is found by reading its params object (#24007)', () => {
+  const call = (params: string) => `[TOOL_CALL name="x" params='${params}']Running[/TOOL_CALL] done`
+
+  it.each([
+    ['a quote and a bracket inside a string', `{"s":"input[type=']'] here"}`],
+    ['a brace and a bracket inside a string', `{"s":"}']"}`],
+    ['nested arrays and an escaped quote', `{"a":[[1],[2]],"s":"\\"']"}`],
+    ['a raw newline inside a string', `{"s":"one\n']two"}`],
+  ])('reads past %s', (_name, params) => {
+    expect(normalizeToolCallBrackets(call(params))).toBe(
+      `<TOOL_CALL name="x" params='${params}'>Running</TOOL_CALL> done`,
+    )
+  })
+
+  it('still ends params that are not JSON at the brace and quote', () => {
+    expect(normalizeToolCallBrackets(call("{'s': 'a']'}"))).toBe(
+      `<TOOL_CALL name="x" params='{'s': 'a']'}'>Running</TOOL_CALL> done`,
+    )
+  })
+
+  it('handles each of several tags', () => {
+    const two = `${call('{"a":1}')} ${call('{"b":"]"}')}`
+    expect(stripToolCallBlocks(two)).toBe(' done  done')
+  })
+
+  it.each([
+    ['unclosed objects', `[TOOL_CALL name="x" params='{"a":"`],
+    ['openings with no params', '[TOOL_CALL name="x" '],
+    ['braces before long blanks', `[TOOL_CALL name="x" params='}${' '.repeat(50)}`],
+    ['square openings', '[TOOL_CALL '],
+    ['angle openings', '<TOOL_CALL name="x" '],
+    ['angle openings never closed', '<TOOL_CALL>'],
+    ['cut heads', '<tool_call name="a" '],
+    ['quoted values that hold openings', '"<tool_call a=" x '],
+  ])('stays fast on long input of %s', (_name, piece) => {
+    const long = piece.repeat(Math.ceil(60_000 / piece.length))
+    for (const run of [normalizeToolCallBrackets, stripToolCallBlocks, stripToolCallTags]) {
+      const started = performance.now()
+      run(long)
+      expect(performance.now() - started).toBeLessThan(2000)
+    }
+  })
+})
+
+describe('no params are shown or spoken, whatever lines and brackets they hold (#24007)', () => {
+  const body = 'Running[/TOOL_CALL] After.'
+  const params = `params='{\n  "cmd": "a > b"\n}'`
+
+  it.each([
+    ['square', `Before. [TOOL_CALL name="x" ${params}]${body}`],
+    ['angle', `Before. <TOOL_CALL name="x" ${params}>Running</TOOL_CALL> After.`],
+    ['a line break before params', `Before. [TOOL_CALL name="x"\n${params}]${body}`],
+  ])('in a complete %s call', (_name, reply) => {
+    expect(stripProtocolTagsForDisplay(reply)).toBe('Before.  After.')
+    expect(stripProtocolTagsForSpeech(reply)).toBe('Before. Running After.')
+  })
+
+  it('at every point of a streaming call', () => {
+    const reply = `Before. [TOOL_CALL name="x"\n${params}]${body}`
+    for (let size = 'Before. [TOOL_CALL name="'.length; size < reply.indexOf('Running'); size++) {
+      const soFar = reply.slice(0, size)
+      expect(stripProtocolTagsForDisplay(soFar), soFar).toBe('Before.')
+      expect(stripProtocolTagsForSpeech(soFar).trim(), soFar).toBe('Before.')
+    }
+  })
+
+  it('keeps prose that only mentions a tag', () => {
+    const prose = "Write <tool_call, then on the next line\nadd params='{}'> to finish."
+    expect(stripToolCallTags(prose)).toContain('to finish.')
+    expect(stripToolCallTags(prose)).toContain('add params=')
+  })
+})
+
+describe('reply text around a broken or quoted tag survives (#24007)', () => {
+  it.each([
+    ['an elided example', `Example: <TOOL_CALL name="x" params='{"a": ...\nand it continues.`],
+    ['prose on the line after an open brace', `Example: <TOOL_CALL name="x" params='{\nthen it continues.`],
+    ['a blank line after unfinished params', `Before. <TOOL_CALL name="x" params='{"a":1\n\nIt continues.`],
+  ])('keeps the text after %s', (_name, reply) => {
+    for (const strip of [stripProtocolTagsForDisplay, stripProtocolTagsForSpeech]) {
+      expect(strip(reply)).toContain('continues.')
+    }
+  })
+
+  it('takes only a tool name for a call cut before its params', () => {
+    const prose = 'Use [tool call name="search and then the rest of this line. More words.'
+    expect(stripProtocolTagsForDisplay(prose)).toBe(prose)
+  })
+
+  it.each([
+    `<TOOL_CALL name="x" description="a<b">R</TOOL_CALL>`,
+    `<TOOL_CALL name="a<b" params='{}'>R</TOOL_CALL>`,
+  ])('removes a tag whose quoted value holds a bracket: %s', call => {
+    expect(stripProtocolTagsForDisplay(`A. ${call} Z.`)).toBe('A.  Z.')
+    expect(stripProtocolTagsForSpeech(`A. ${call} Z.`)).toBe('A. R Z.')
+  })
+
+  it('keeps what follows a close after a broken opening', () => {
+    const reply = 'Example `<TOOL_CALL name="x" params=\'{"a":1` is wrong. Fix it. </TOOL_CALL> Then.'
+    expect(stripProtocolTagsForSpeech(reply)).toContain('Fix it.  Then.')
+    expect(stripProtocolTagsForDisplay(reply)).toContain('Then.')
+  })
+})

@@ -118,6 +118,14 @@
   </div>
 </template>
 
+<script lang="ts">
+/** Whether a config schema declares any field, so a caller can pick this form over raw JSON. */
+export function hasSchemaProperties(schema: Record<string, unknown>): boolean {
+  const props = schema.properties
+  return typeof props === 'object' && props !== null && Object.keys(props).length > 0
+}
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

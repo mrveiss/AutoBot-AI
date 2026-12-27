@@ -3114,7 +3114,8 @@
         "install": "Instalar",
         "installing": "Instalando…",
         "failed": "Instalação falhou — verifique os dados e tente novamente."
-      }
+      },
+      "refused": "Plugins que não podem ser usados"
     },
     "marketplace": {
       "sources": {

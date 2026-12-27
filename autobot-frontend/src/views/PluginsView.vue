@@ -248,6 +248,7 @@
 
       <!-- Discover Tab -->
       <div v-if="!isMarketplaceActive && activeTab === 'discover'">
+        <PluginRefusals :refused="refused" />
         <div v-if="loading" class="loading-state">
           <svg class="spinner" fill="none" viewBox="0 0 24 24">
             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
@@ -448,7 +449,8 @@ import PluginInstallModal from '@/components/plugins/PluginInstallModal.vue'
 import CapabilityApprovalDialog from '@/components/plugins/CapabilityApprovalDialog.vue'
 import CapabilityAuditLog from '@/components/plugins/CapabilityAuditLog.vue'
 import TrustTierBadge from '@/components/plugins/TrustTierBadge.vue'
-import SchemaForm, { type JsonSchema } from '@/components/plugins/SchemaForm.vue'
+import SchemaForm, { hasSchemaProperties, type JsonSchema } from '@/components/plugins/SchemaForm.vue'
+import PluginRefusals from '@/components/plugins/PluginRefusals.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -457,6 +459,7 @@ const isMarketplaceActive = computed(() => route.path.startsWith('/plugins/marke
 const {
   plugins,
   discovered,
+  refused,
   loading,
   error,
   listPlugins,
@@ -493,11 +496,6 @@ const configText = ref('')
 const configError = ref('')
 // Issue #11522: schema form reactive value
 const schemaFormValue = ref<Record<string, unknown>>({})
-
-function hasSchemaProperties(schema: Record<string, unknown>): boolean {
-  const props = (schema as JsonSchema).properties
-  return typeof props === 'object' && props !== null && Object.keys(props).length > 0
-}
 
 function onSchemaFormUpdate(value: Record<string, unknown>) {
   schemaFormValue.value = value
