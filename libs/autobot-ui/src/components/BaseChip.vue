@@ -50,7 +50,7 @@ function onClick(): void {
 
 <style scoped>
 [data-slot="chip"] {
-  /* multiples of the density unit, so the chip follows the layout density (#22007) */
+  /* multiples of the density unit, so the chip follows the layout density */
   --aui-chip-pad-y: var(--aui-density-unit);
   --aui-chip-pad-x: calc(var(--aui-density-unit) * 3);
   display: inline-flex;
