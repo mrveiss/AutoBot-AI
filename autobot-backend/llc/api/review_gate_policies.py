@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.http_refusal import fixed_refusal
 from llc.api._common import acting_user_id
+from llc.company_scope import belongs_to_company
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
@@ -62,7 +63,7 @@ async def _get_authorized_policy(
     """
     assert_company_access(ctx, company_id)
     policy = await svc.get_policy_by_id(session, str(policy_id))
-    if policy is None or str(policy.company_id) != str(company_id):
+    if not belongs_to_company(policy, company_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Policy {policy_id} not found")
     return policy
 

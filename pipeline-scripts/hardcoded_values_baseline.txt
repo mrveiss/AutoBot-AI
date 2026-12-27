@@ -296,7 +296,6 @@
 1|other|autobot-backend/llc/adapters/copilot_local_adapter.py|3600
 2|other|autobot-backend/llc/adapters/copilot_subscription_adapter.py|3600
 1|other|autobot-backend/llc/api/github_webhooks.py|https://github.com
-1|other|autobot-backend/llc/api/runs.py|100
 1|other|autobot-backend/llc/kb/ac_suggester.py|"system"
 1|other|autobot-backend/llc/kb/ac_suggester.py|"user"
 2|other|autobot-backend/llc/kb/handoff_brief.py|"system"
