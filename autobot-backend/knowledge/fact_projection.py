@@ -38,9 +38,11 @@ from typing import Any, Dict
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
+from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
+from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
 from knowledge.ingestion_visibility import is_unowned
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
 from knowledge.write_scope import current_caller_write
@@ -326,29 +328,77 @@ class FactProjectionMixin:
         rebuild. This is the direction that closes that window, and it runs at
         startup rather than living as a script nobody remembers to invoke.
 
-        Idempotent and safe to re-run: a fact whose row already exists is
-        skipped, so the second boot adopts nothing and costs one scan.
+        The guarantee: a fact that is Redis-only at boot N is durable when this
+        returns ``success`` in boot N, with no manual step. ``incomplete`` names how
+        many are not; they stay on Redis untouched and the next boot takes them up.
+
+        Idempotent and safe to re-run. A fact whose row already exists is skipped,
+        one query per ``AUTOBOT_FACT_SCAN_BATCH_SIZE`` facts (#15742), and what
+        failed is tried once more at the end: one slow query costs its batch a
+        second attempt, never the other batches.
         """
+        fact_ids = await self._projected_fact_ids()
+        adopted, already, failed = await self._adopt_missing(fact_ids)
+        if failed:
+            logger.warning("Adoption failed for %d facts; trying those once more", len(failed))
+            more, also_already, failed = await self._adopt_missing(failed)
+            adopted, already = adopted + more, already + also_already
+        if adopted:
+            logger.warning("Adopted %d Redis-only facts into knowledge_facts (#15663)", adopted)
+        if failed:
+            logger.error("%d facts could not be checked or adopted; the next start tries again", len(failed))
+        elif not adopted:
+            logger.info("No Redis-only facts to adopt; %d already durable", already)
+        status = "incomplete" if failed else "success"
+        return {"status": status, "adopted": adopted, "already_durable": already, "failed": len(failed)}
+
+    async def _projected_fact_ids(self) -> list[str]:
+        """The id of every ``fact:<id>`` hash. Raises when Redis cannot be read: unread is not "no facts"."""
+        prefix = FACT_KEY_PATTERN.rstrip("*")
+        scan = self.redis().scan_iter(match=FACT_KEY_PATTERN, count=FACT_SCAN_BATCH_SIZE)
+        keys = fact_keys_only([decode_redis_value(key) async for key in scan])
+        return list(dict.fromkeys(key.removeprefix(prefix) for key in keys))  # SCAN may return a key twice
+
+    async def _adopt_missing(self, fact_ids: list[str]) -> tuple[int, int, list[str]]:
+        """Adopt those of *fact_ids* without a durable row: ``(adopted, already durable, ids that failed)``."""
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        adopted, already = 0, 0
-        for fact_key in await self._scan_redis_keys_async("fact:*"):
-            fact_id = fact_key.split(":", 1)[1] if ":" in fact_key else fact_key
-            if await fact_store.load_fact(fact_id) is not None:
-                already += 1
+        adopted, already, failed = 0, 0, []
+        size = max(1, FACT_SCAN_BATCH_SIZE)
+        for start in range(0, len(fact_ids), size):
+            batch = fact_ids[start : start + size]
+            try:
+                durable = await fact_store.existing_fact_ids(batch)
+            except Exception as exc:  # noqa: BLE001 - this batch is retried and reported, the others still run
+                logger.warning("Could not check %d facts for a durable row: %r", len(batch), exc)
+                failed += batch
                 continue
-            current = await self._read_fact_for_write(fact_id)
-            if current is None:
-                continue
-            decoded, metadata = current
-            await fact_store.persist_fact(fact_id, decoded.get("content", ""), metadata)
-            adopted += 1
-        if adopted:
-            logger.warning("Adopted %d Redis-only facts into knowledge_facts (#15663)", adopted)
-        else:
-            logger.info("No Redis-only facts to adopt; %d already durable", already)
-        return {"status": "success", "adopted": adopted, "already_durable": already}
+            already += len(durable)
+            for fact_id in batch:
+                if fact_id in durable:
+                    continue
+                try:
+                    adopted += await self._adopt_one_fact(fact_id)
+                except Exception as exc:  # noqa: BLE001 - as above, for one fact
+                    logger.warning("Could not adopt fact %s: %r", fact_id, exc)
+                    failed.append(fact_id)
+        return adopted, already, failed
+
+    async def _adopt_one_fact(self, fact_id: str) -> bool:
+        """Write the row of one Redis-only fact. ``False`` when it has one by now, or is gone."""
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        # Asked again here: a write since the batch was checked must not be overwritten with the older hash.
+        if await fact_store.load_fact(fact_id) is not None:
+            return False
+        current = await self._read_fact_for_write(fact_id)
+        if current is None:
+            return False
+        decoded, metadata = current
+        await fact_store.persist_fact(fact_id, decoded.get("content", ""), metadata)
+        return True
 
     async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
         """Rebuild every Redis projection from the durable rows (#15663 rule 2).

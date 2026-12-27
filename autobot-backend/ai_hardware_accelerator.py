@@ -313,7 +313,7 @@ class AIHardwareAccelerator:
 
     async def _check_gpu_availability(self):
         """Check GPU availability (Issue #315 - refactored to reduce nesting)."""
-        torch = _get_torch()
+        torch = await asyncio.to_thread(_get_torch)  # #15742: the first import takes seconds
 
         self.device_status[HardwareDevice.GPU]["last_check"] = datetime.now(tz=timezone.utc)
 
@@ -648,7 +648,7 @@ class AIHardwareAccelerator:
         )
 
     async def _initialize_multimodal_models(self):
-        """Initialize multi-modal models for embeddings."""
+        """Load the multi-modal models in a thread: on the loop, every query waiting meanwhile timed out (#15742)."""
         torch = _get_torch()
 
         if not MULTIMODAL_MODELS_AVAILABLE:
@@ -659,9 +659,9 @@ class AIHardwareAccelerator:
         logger.info("Initializing multi-modal models on %s", device)
 
         try:
-            self._initialize_clip_model(device)
-            self._initialize_wav2vec_model(device)
-            self._initialize_projection_matrices(device)
+            await asyncio.to_thread(self._initialize_clip_model, device)
+            await asyncio.to_thread(self._initialize_wav2vec_model, device)
+            await asyncio.to_thread(self._initialize_projection_matrices, device)
             logger.info("Multi-modal models initialized successfully")
         except ModelIntegrityError as e:
             # #17124: a tampered cached model -- load_verified() never returned, so the
@@ -926,10 +926,10 @@ async def get_ai_accelerator() -> AIHardwareAccelerator:
     global _ai_accelerator
     if _ai_accelerator is None:
         async with _ai_accelerator_lock:
-            # Double-check after acquiring lock
             if _ai_accelerator is None:
-                _ai_accelerator = AIHardwareAccelerator()
-                await _ai_accelerator.initialize()
+                accelerator = AIHardwareAccelerator()
+                await accelerator.initialize()
+                _ai_accelerator = accelerator  # only now: a caller meanwhile waits, it never gets half the models
     return _ai_accelerator
 
 

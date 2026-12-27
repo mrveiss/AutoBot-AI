@@ -157,3 +157,37 @@ async def test_initialize_multimodal_models_swallows_integrity_error_but_leaves_
 
     assert accel.clip_model is None
     assert accel.clip_processor is None
+
+
+async def test_the_models_load_off_the_event_loop(aha_module):
+    """#15742: loading them on the loop held it for half a minute, and database queries waiting on it timed out."""
+    import threading
+
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    threads = []
+    names = ("_initialize_clip_model", "_initialize_wav2vec_model", "_initialize_projection_matrices")
+    for name in names:
+        setattr(accel, name, lambda _device: threads.append(threading.current_thread()))
+
+    with patch.object(aha_module, "_get_torch", return_value=MagicMock()):
+        await accel._initialize_multimodal_models()
+
+    assert len(threads) == len(names)
+    assert threading.current_thread() not in threads
+
+
+async def test_nobody_is_handed_the_accelerator_before_it_is_ready(aha_module, monkeypatch):
+    """The loop runs other callers while the models load, so the instance may be published only afterwards."""
+    published = []
+
+    class _Loading:
+        async def initialize(self):
+            published.append(aha_module._ai_accelerator)
+
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", _Loading)
+
+    accelerator = await aha_module.get_ai_accelerator()
+
+    assert published == [None]
+    assert aha_module._ai_accelerator is accelerator
