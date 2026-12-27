@@ -11458,6 +11458,8 @@
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
+      "localOnly": "Only on this computer (no cloud provider)",
+      "unlistedActive": "{id} is active: audio leaves this computer",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",
@@ -11506,7 +11508,8 @@
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
-      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+      "smallerModel": "The smaller model {model} was used because the configured one could not be.",
+      "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
     "overlap": "Overlapping speech",

@@ -53,7 +53,7 @@ _OWNERS = {
     "autobot-backend/voice_processing/speech_recognition.py": "the Generic provider's Google and Sphinx",
     "autobot-backend/voice_processing/providers/vosk_provider.py": "Vosk",
     # Found when the guard learnt model classes; both predate it and are not yet folded in (#23689).
-    "autobot-backend/multimodal_processor/processors/voice.py": "Wav2Vec2: embeddings and a second transcript",
+    "autobot-backend/multimodal_processor/processors/voice.py": "Wav2Vec2 audio embeddings",
     "autobot-backend/ai_hardware_accelerator.py": "Wav2Vec2 audio embeddings",
 }
 
