@@ -61,7 +61,7 @@ _SECRET_TO_ANSIBLE_VAR: dict[str, str] = {
 # conf template (autobot-slm.conf.j2), and slm_agent's systemd env file — no
 # single clean env-template+restart target, so rotating it still requires the
 # full role redeploy ("Migrate"/"Redeploy") path for now.
-_SECRET_TO_DEPENDENT_ROLES: dict[str, list[str]] = {
+_DEPENDENT_ROLES_BY_KEY: dict[str, list[str]] = {
     "hf_token": ["tts-worker"],
 }
 

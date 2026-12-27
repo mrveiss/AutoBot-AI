@@ -6,7 +6,7 @@
 Unit tests for the apply-secrets propagation path (#11719).
 
 Covers:
-- services.ansible_secrets._SECRET_TO_DEPENDENT_ROLES mapping (hf_token -> tts-worker)
+- services.ansible_secrets._DEPENDENT_ROLES_BY_KEY mapping (hf_token -> tts-worker)
 - api.secrets._find_node_ids_for_roles: filters Node.roles JSON column in Python
 - api.secrets.apply_secret: 422 when the key has no propagation mapping,
   404 when no node hosts a dependent role, success path runs the playbook
@@ -92,7 +92,7 @@ def _reset_fake_executor():
 
 
 # ---------------------------------------------------------------------------
-# _SECRET_TO_DEPENDENT_ROLES mapping (services/ansible_secrets.py)
+# _DEPENDENT_ROLES_BY_KEY mapping (services/ansible_secrets.py)
 # ---------------------------------------------------------------------------
 
 
@@ -102,10 +102,10 @@ def test_secret_to_dependent_roles_maps_hf_token_to_tts_worker():
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod._SECRET_TO_DEPENDENT_ROLES == {"hf_token": ["tts-worker"]}
+    assert mod._DEPENDENT_ROLES_BY_KEY == {"hf_token": ["tts-worker"]}
     # autobot_internal_api_key is deliberately excluded (#11719 — no single
     # clean env-template+restart target across backend/nginx/agent).
-    assert "autobot_internal_api_key" not in mod._SECRET_TO_DEPENDENT_ROLES
+    assert "autobot_internal_api_key" not in mod._DEPENDENT_ROLES_BY_KEY
 
 
 # ---------------------------------------------------------------------------

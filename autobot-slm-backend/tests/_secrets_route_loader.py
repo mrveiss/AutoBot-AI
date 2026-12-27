@@ -82,7 +82,7 @@ def _install_stubs() -> None:
     database.SystemSecret = MagicMock()
     database.NodeStatus = NodeStatus
     database.BackupServiceType = BackupServiceType
-    sys.modules["services.ansible_secrets"]._SECRET_TO_DEPENDENT_ROLES = {"hf_token": ["tts-worker"]}
+    sys.modules["services.ansible_secrets"]._DEPENDENT_ROLES_BY_KEY = {"hf_token": ["tts-worker"]}
 
 
 def _real_load_schemas() -> None:
