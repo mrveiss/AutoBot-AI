@@ -8,10 +8,10 @@ One SQL source for both databases: the backend's Alembic revision ``20261227_141
 ``migrations/add_audit_logs_guard.py`` run ``INSTALL_STATEMENTS``. A later change to this SQL reaches an
 installed database only through a new migration in each of them.
 
-Installing refuses nothing yet. The guard is in effect once ``audit_chain_anchors`` holds a row of kind
-``guard``, which ``services/audit/db_guard.py`` writes after a clean verification of the whole chain. A row
-instead of ``ALTER TABLE ... ENABLE TRIGGER`` needs no table lock and no ownership of the table, and it
-records from which row on the guard has been in effect. Then:
+Installing refuses nothing yet, apart from one rule of order (below). The guard is in effect once
+``audit_chain_anchors`` holds a row of kind ``guard``, which ``services/audit/db_guard.py`` writes after a
+clean verification of the whole chain. A row instead of ``ALTER TABLE ... ENABLE TRIGGER`` needs no table lock
+and no ownership of the table, and it records from which row on the guard has been in effect. Then:
 
 * ``audit_logs``: DELETE and TRUNCATE are refused, and an INSERT without ``chain_seq`` or with a ``row_hash`` or
   ``row_mac`` that is not a digest (the writer could not continue after such a row). So is every UPDATE that

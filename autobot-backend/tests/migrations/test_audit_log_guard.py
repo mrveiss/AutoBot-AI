@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from tests.migrations import test_audit_chain as chain
+import tests.migrations.test_audit_chain as chain
 from tests.migrations.conftest import requires_postgres, run_alembic
 
 pytestmark = [pytest.mark.migration_gate, requires_postgres]
@@ -76,7 +76,9 @@ async def _switch_on(sessions, monkeypatch):
     _use_sessions(sessions, monkeypatch)
     report = await chain._verify()
     assert report.ok
-    await db_guard.ensure_on(report)
+    before = await _guard_rows(sessions)
+    switched = await db_guard.ensure_on(report)
+    assert switched == (await _guard_rows(sessions) != before), "the second verification depends on this answer"
     return report
 
 

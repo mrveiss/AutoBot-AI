@@ -111,12 +111,12 @@ Deleting the last rows leaves a chain that still verifies, so the head is also p
 
 The chain shows a change afterwards; the guard makes the statement fail. Both databases get the same triggers from
 `autobot_shared/audit_chain_guard.py`, through Alembic revision `20261227_141` and the SLM migration
-`add_audit_logs_guard`. They refuse nothing until `audit_chain_anchors` holds a row of kind `guard`.
-`services/audit/db_guard.py` writes that row after the first clean verification of the whole chain whose tail
-matched: the daily run, a run over new rows that had to become a full one, or `POST /api/audit/integrity/verify`. The
-run that makes the published head does not count, so where nothing was published before it takes a second full run.
-Right after that the whole chain is verified once more: only from then on do the rows stay as they are, so that run
-judges what the guard keeps.
+`add_audit_logs_guard`. Apart from one rule of order (below), they refuse nothing until `audit_chain_anchors` holds a
+row of kind `guard`. `services/audit/db_guard.py` writes that row after the first clean verification of the whole
+chain whose tail matched: the daily run, a run over new rows that had to become a full one, or `POST
+/api/audit/integrity/verify`. The run that makes the published head does not count, so where nothing was published
+before it takes a second full run. Right after that the whole chain is verified once more: only from then on do the
+rows stay as they are, so that run judges what the guard keeps.
 
 | Table | Refused once the guard is on | Still allowed |
 |---|---|---|
