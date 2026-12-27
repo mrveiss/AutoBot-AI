@@ -861,7 +861,6 @@ async def cleanup_orphaned_facts(
     Returns:
         Report of orphans found and removed
     """
-    # First find orphans
     orphans_response = await find_orphaned_facts(req)
     orphaned_facts = orphans_response.get("orphaned_facts", [])
 
@@ -873,8 +872,6 @@ async def cleanup_orphaned_facts(
         }
 
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-
-    # Delete orphans if not dry run
     deleted_count = 0
     if not dry_run:
         logger.info("Deleting %s orphaned facts...", len(orphaned_facts))
@@ -883,11 +880,14 @@ async def cleanup_orphaned_facts(
 
         # Issue #361 - avoid blocking - delete orphans in thread pool
         def _delete_orphan_batches():
+            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
+
             count = 0
             batch_size = 100
             for i in range(0, len(fact_keys), batch_size):
                 batch = fact_keys[i : i + batch_size]
                 kb.redis_client.delete(*batch)
+                kb.redis_client.srem(PENDING_SET_KEY, *[key.removeprefix("fact:") for key in batch])  # #21522
                 count += len(batch)
             return count
 

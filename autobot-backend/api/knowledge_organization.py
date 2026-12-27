@@ -270,6 +270,7 @@ async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
     Helper for cleanup_organization_knowledge. Ref: #1088.
     """
     from autobot_shared.time_utils import parse_utc_iso
+    from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
 
     deleted_count = 0
     for fact_id in fact_ids:
@@ -293,6 +294,7 @@ async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
             if created_at < cutoff_date:
                 await kb.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
                 await kb.redis().delete(f"fact:{fact_id}")
+                await kb.redis().srem(PENDING_SET_KEY, fact_id)  # #21522: nothing left to vectorize
                 deleted_count += 1
         except (ValueError, TypeError):
             # Skip if date parsing fails
