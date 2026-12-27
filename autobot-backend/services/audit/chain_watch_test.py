@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from autobot_shared import audit_chain as chain
 from autobot_shared.monitoring.metrics import audit as audit_metrics
-from services.audit import audit, chain_head, chain_watch, integrity
+from services.audit import audit, chain_head, chain_watch, db_guard, integrity
 from services.audit.integrity import IntegrityReport
 
 KEY = b"k" * 32
@@ -105,6 +105,7 @@ def table(monkeypatch, redis) -> Table:
         monkeypatch.setattr(integrity, read, getattr(fake, read))
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
     monkeypatch.setattr(integrity, "_last_report", None)
+    monkeypatch.setattr(db_guard, "ensure_on", AsyncMock())
     fake.append(5)
     return fake
 
@@ -283,6 +284,28 @@ async def test_a_rebuilt_mark_is_not_counted_as_a_success(table, events) -> None
     assert set((await chain_head.read_state()).last_ok) == {chain_head.SCOPE_NEW_ROWS}
     await chain_watch.verify_scheduled(full=True)
     assert set((await chain_head.read_state()).last_ok) == {chain_head.SCOPE_NEW_ROWS, chain_head.SCOPE_FULL}
+
+
+@pytest.mark.asyncio
+async def test_only_a_full_run_that_counts_as_a_success_switches_the_guard_on(table, events) -> None:
+    """#22004: not the run that makes the mark, not one over new rows only, and never a failed one."""
+    await chain_watch.verify_scheduled()
+    await chain_watch.verify_scheduled()
+    db_guard.ensure_on.assert_not_awaited()
+    report = await chain_watch.verify_scheduled(full=True)
+    db_guard.ensure_on.assert_awaited_once_with(report)
+    _cut(table)
+    await chain_watch.verify_scheduled(full=True)
+    db_guard.ensure_on.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_guard_that_cannot_be_switched_on_does_not_fail_the_verification(monkeypatch) -> None:
+    def _no_database():
+        raise OSError("down")
+
+    monkeypatch.setattr(db_guard, "db_session_context", _no_database)
+    await db_guard.ensure_on(IntegrityReport(ok=True, checked_at=_START, head_seq=3, head_hash="a" * 64))
 
 
 @pytest.mark.asyncio

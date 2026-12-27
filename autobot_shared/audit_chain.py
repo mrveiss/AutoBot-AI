@@ -13,7 +13,7 @@ One serialization and one hash function, shared by the writer
 The chain detects a modified, removed or reordered row; the MAC stops a database-only
 attacker from recomputing the chain after an edit. On its own it cannot show truncation of the
 tail: ``services/audit/integrity`` compares it with a head published elsewhere (#22005). It does
-not stop a change (#22004).
+not stop a change: that is what the triggers of ``audit_chain_guard`` are for (#22004).
 
 ``user_id`` / ``org_id`` are NOT covered: they are foreign keys the database sets to NULL
 when the user or organisation is deleted, which would fail verification after a legitimate

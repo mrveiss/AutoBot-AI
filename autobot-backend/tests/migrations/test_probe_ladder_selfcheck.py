@@ -26,6 +26,7 @@ from migrations.baseline import (  # noqa: E402 — after the alembic import by 
     CONSTRAINT_MARKERS,
     INDEX_MARKERS,
     TIMESTAMPTZ_MARKERS,
+    TRIGGER_MARKERS,
     Artifacts,
     _script_directory,
     extract_artifacts,
@@ -85,6 +86,7 @@ def test_create_table_calls_are_all_literal():
                 or sc.revision in TIMESTAMPTZ_MARKERS
                 or sc.revision in INDEX_MARKERS
                 or sc.revision in CONSTRAINT_MARKERS
+                or sc.revision in TRIGGER_MARKERS
             )
             assert observable, (
                 f"{path.name}: add_column calls the ladder cannot extract AND "
@@ -132,6 +134,7 @@ def test_observability_coverage():
             and rev not in TIMESTAMPTZ_MARKERS
             and rev not in INDEX_MARKERS
             and rev not in CONSTRAINT_MARKERS
+            and rev not in TRIGGER_MARKERS
         )
     }
     allowed = {
@@ -232,3 +235,16 @@ def test_a_constraint_only_revision_is_absent_until_its_constraint_exists():
     assert applied_status(rev, artifacts, DbFacts(tables={table})) is False
     assert applied_status(rev, artifacts, DbFacts(tables={table}, constraints={(table, constraint)})) is True
     assert applied_status(rev, artifacts, DbFacts()) is None  # no secrets table: nothing to verify
+
+
+def test_a_trigger_only_revision_is_absent_until_its_triggers_exist():
+    """#22004: otherwise adoption stamps head over a database whose audit rows nothing protects."""
+    from autobot_shared.audit_chain_guard import TRIGGERS
+    from migrations.baseline import DbFacts, applied_status
+
+    rev, tables = "20261227_141", {"audit_logs", "audit_chain_anchors"}
+    assert TRIGGER_MARKERS[rev] == TRIGGERS
+    artifacts = extract_artifacts(_script_directory())
+    assert applied_status(rev, artifacts, DbFacts(tables=tables)) is False
+    assert applied_status(rev, artifacts, DbFacts(tables=tables, triggers=set(TRIGGERS))) is True
+    assert applied_status(rev, artifacts, DbFacts(tables=tables, triggers=set(TRIGGERS[:1]))) == "partial"

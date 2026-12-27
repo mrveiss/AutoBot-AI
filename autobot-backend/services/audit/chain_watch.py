@@ -28,7 +28,7 @@ from autobot_shared import audit_chain
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import set_audit_chain_state
-from services.audit import audit, chain_head, integrity
+from services.audit import audit, chain_head, db_guard, integrity
 from services.audit.chain_head import HeadMark, Published
 from services.audit.integrity import IntegrityReport
 from services.audit.taxonomy import AuditAction
@@ -136,7 +136,10 @@ async def _record_failed(report: IntegrityReport, *, covers_chain: bool) -> None
 
 
 async def _record_ok(report: IntegrityReport, *, full: bool) -> None:
-    """Store a clean run. Only one whose tail matched counts as a success; an unread tail is not stored at all."""
+    """Store a clean run. Only one whose tail matched counts as a success; an unread tail is not stored at all.
+
+    A full one that counts also puts the database guard into effect (#22004).
+    """
     if report.tail_check == integrity.TAIL_UNAVAILABLE:
         logger.warning("Audit chain: rows verified, but the tail could not be compared; result not stored")
         return
@@ -144,6 +147,8 @@ async def _record_ok(report: IntegrityReport, *, full: bool) -> None:
     scopes = [chain_head.SCOPE_NEW_ROWS, *([chain_head.SCOPE_FULL] if full else [])] if compared else []
     if not await _store_verified(report, scopes=scopes):
         logger.warning("Audit chain: clean result not stored; a failure was recorded meanwhile, or Redis failed")
+    elif full and compared:
+        await db_guard.ensure_on(report)
 
 
 async def _run(from_seq: int | None, published: Published, *, covers_chain: bool) -> IntegrityReport:
