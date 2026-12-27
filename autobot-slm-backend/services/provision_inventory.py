@@ -29,6 +29,7 @@ from autobot_shared.network_utils import is_local_ip
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Node
+from services.fleet_redis import fleet_redis_vars
 from services.inventory_builder import build_registry_inventory
 
 logger = get_logger(__name__)
@@ -69,6 +70,12 @@ def _target_hostvars(node_id: str, node: Any, target_roles: list[str], deps: lis
     return hostvars
 
 
+def _target_redis_vars(node_id: str, nodes: list[Any]) -> dict[str, str]:
+    """#24030: the fleet's Redis for a new node; the Redis node itself is named ``provision_target`` here."""
+    found = fleet_redis_vars(nodes)
+    return {**found, "fleet_redis_node": PROVISION_TARGET} if found["fleet_redis_node"] == node_id else found
+
+
 def build_provision_inventory(
     node_id: str, node: Any, target_roles: list[str], nodes: list[Any], local_ip_check: Any
 ) -> str:
@@ -95,9 +102,10 @@ def build_provision_inventory(
             "provision inventory for %s has no SLM manager host: tasks delegated to the SLM will be unreachable",
             node_id,
         )
+    target = {**_target_hostvars(node_id, node, target_roles, deps), **_target_redis_vars(node_id, nodes)}
     inventory = {
         "all": {
-            "hosts": {PROVISION_TARGET: _target_hostvars(node_id, node, target_roles, deps), **managers},
+            "hosts": {PROVISION_TARGET: target, **managers},
             "children": {SLM_MANAGER_GROUP: {"hosts": {name: None for name in managers}}},
         }
     }

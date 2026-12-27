@@ -52,6 +52,19 @@
     group: root
   tags: ['tts', 'config']
 
+- name: "TTS Worker | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['tts', 'config']
+  vars:
+    redis_address_for: TTS worker
+    redis_address_var: tts_redis_host
+    redis_address_files:
+      - "{{ tts_install_dir }}/.env"
+      - /etc/autobot/autobot-tts-worker.env
+  tags: ['tts', 'config']
+
 - name: "TTS Worker | Deploy /etc/autobot/autobot-tts-worker.env"
   ansible.builtin.template:
     src: tts-worker.env.j2
@@ -61,6 +74,7 @@
     group: "{{ tts_group }}"
   diff: false  # the file carries secrets (#20941)
   notify: restart tts-worker
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['tts', 'config']
 
 # ============================================================

@@ -15,9 +15,9 @@
 # It runs as root because install.sh leaves the secrets file 640 root:<service user>. The line is added
 # in place, so the file's owner and rights stay what they are.
 #
-# It must ask the Redis the backend asks. That is `redis_host`, or the one node with the redis role: the
-# updater's inventory names no `redis_host`, and the role's loopback default is another Redis, or none, when
-# Redis runs elsewhere. With no such node, or several, it is unknown: reported, and nothing is created.
+# It must ask the fleet's Redis: `redis_host`, or the node the updater's inventory names (#24030). The role's
+# loopback default is another Redis, or none, when Redis runs elsewhere. With no such node, or several, or when
+# the SLM still uses another Redis (#24030 keeps it), the right one is unknown: reported, and nothing is created.
 #
 # No failure here stops an update or an install; `slm_service_key_report` says what happened.
 ---
@@ -28,9 +28,17 @@
     - name: "SLM | Resolve the fleet's Redis for the signing key (#20750)"
       ansible.builtin.set_fact:
         _slm_signing_redis_host: >-
-          {{ slm_manager_redis_host if (redis_host is defined or groups['redis'] | default([]) == [inventory_hostname])
+          {{ (_slm_signing_redis_rule if slm_manager_redis_host in _slm_signing_redis_same else '')
+             if (redis_host is not defined and fleet_redis_node | default('') | length > 0)
+             else slm_manager_redis_host
+             if (redis_host is defined or groups['redis'] | default([]) == [inventory_hostname])
              else (hostvars[groups['redis'][0]]['ansible_host'] | default('')
                    if groups['redis'] | default([]) | length == 1 else '') }}
+      vars:
+        _slm_signing_redis_rule: "{{ '127.0.0.1' if fleet_redis_node == inventory_hostname else fleet_redis_host }}"
+        _slm_signing_redis_same: >-
+          {{ [_slm_signing_redis_rule]
+             + (['localhost', '::1', ansible_host | default('')] if fleet_redis_node == inventory_hostname else []) }}
       no_log: true
 
     - name: "SLM | Create, put back or renew the SLM's signing key (#20750)"
@@ -66,8 +74,8 @@
     - name: "SLM | Note that the fleet's Redis is unknown (#20750)"
       ansible.builtin.set_fact:
         slm_service_key_report: >-
-          FINDING #20750: this run's inventory does not name one Redis (no redis_host, and not exactly one node
-          with the redis role), so the SLM's signing key was neither checked nor created.
+          FINDING #20750: this run cannot tell which Redis is the right one (the inventory does not name one, or
+          the SLM uses another), so the SLM's signing key was neither checked nor created.
       no_log: true
       when: _slm_signing_redis_host | length == 0
 

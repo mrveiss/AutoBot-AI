@@ -54,6 +54,7 @@ from autobot_shared.role_group_ownership import declared_and_detected, withhold_
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.ansible_extra_vars import port_vars
+from services.fleet_redis import fleet_redis_vars
 from services.inventory_files import _write_inventory_file, write_temp_extra_vars, write_temp_inventory  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -321,13 +322,7 @@ def _declared_roles(node: Any) -> list[str]:
     deliberately-union facts (role_tts_worker_active and friends, see the
     #9965 comment on the ``node_roles`` hostvar below) still need it.
     """
-    seen: set[str] = set()
-    result: list[str] = []
-    for r in list(node.roles or []):
-        if r not in seen:
-            seen.add(r)
-            result.append(r)
-    return result
+    return list(dict.fromkeys(node.roles or []))
 
 
 # Groups whose plays DEPLOY a component's tree onto the host. Detection must
@@ -562,7 +557,7 @@ def build_registry_inventory(nodes: list[Any], local_ip_check: Any) -> dict:
 
     return {
         "all": {
-            "vars": {**_ALL_VARS, **port_vars(config)},  # #21400
+            "vars": {**_ALL_VARS, **port_vars(config), **fleet_redis_vars(nodes)},  # #21400, #24030
             "hosts": host_section,
             "children": groups,
         }

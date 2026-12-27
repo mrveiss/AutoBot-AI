@@ -22,7 +22,11 @@ backend_log_dir: /var/log/autobot
 backend_data_dir: /var/lib/autobot
 backend_host: "0.0.0.0"
 backend_port: 8001
-backend_redis_host: "{{ hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1') }}"
+# #24030: the updater's inventory names the Redis node. The `database` group also holds the SLM and any postgres
+# node, so its first host is only used for an inventory that does not name it.
+backend_redis_host: >-
+  {{ (('' if fleet_redis_node == inventory_hostname else fleet_redis_host) or '127.0.0.1')
+     if fleet_redis_problem is defined else (hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1')) }}
 backend_redis_password: ""
 backend_cors_origins: "http://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},https://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},http://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }},https://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }}"
 backend_llm_provider: "ollama"
