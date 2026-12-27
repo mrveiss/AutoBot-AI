@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
+from autobot_shared.browser.egress_launch import guarded_launch_options
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
@@ -288,11 +289,10 @@ class WebResearcher:
     async def initialize(self):
         """Initialize browser automation."""
         if not PLAYWRIGHT_AVAILABLE:
-            raise RuntimeError("Playwright not available. " "Run: pip install playwright && playwright install")
+            raise RuntimeError("Playwright not available. Run: pip install playwright && playwright install")
         playwright = await async_playwright().start()
         self.browser = await playwright.chromium.launch(
-            headless=self.config.get("headless", True),
-            args=self._get_browser_args(),
+            **await guarded_launch_options(self._get_browser_args(), headless=self.config.get("headless", True))
         )
         await self._create_context()
 

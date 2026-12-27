@@ -2014,37 +2014,6 @@
         - browser_playwright_install.rc | default(0) != 0
       tags: [browser, browser-worker, deps]
 
-    - name: "[PLAY 2] Browser | Restart service"
-      ansible.builtin.include_tasks:
-        file: ../_shared/tasks/restart_unit.yml
-        apply:
-          tags: [browser, browser-worker, restart]
-      vars:
-        restart_unit_name: autobot-playwright
-        restart_unit_tolerate_failure: true
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
-    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
-    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
-    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
-    # failed PLAY 2 every single run — the terminal blocker that also swallowed
-    # other components' handlers.
-    #
-    # `| default(9001)` because role defaults are NOT in scope in a playbook
-    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
-    - name: "[PLAY 2] Browser | Wait for service to be ready"
-      wait_for:
-        host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
-        timeout: 60
-        delay: 5
-      delegate_to: localhost
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
     # ----- AI Stack (LangChain/LlamaIndex agent router + ChromaDB) -----
     # Ported from the retired top-level update-all-nodes.yml (#11424) so the
     # aiml node keeps receiving code updates through the canonical entrypoint.
@@ -2135,6 +2104,39 @@
         sync_deletions_owner: autobot
       when: "'backend' not in group_names"
       tags: [shared]
+
+    # #16562: the browser worker runs autobot_shared code (its egress proxy), so it restarts only after the
+    # shared package above has landed; restarting earlier would keep the previous address rules loaded.
+    - name: "[PLAY 2] Browser | Restart service"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/restart_unit.yml
+        apply:
+          tags: [browser, browser-worker, restart]
+      vars:
+        restart_unit_name: autobot-playwright
+        restart_unit_tolerate_failure: true
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
+
+    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
+    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
+    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
+    # failed PLAY 2 every single run — the terminal blocker that also swallowed
+    # other components' handlers.
+    #
+    # `| default(9001)` because role defaults are NOT in scope in a playbook
+    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
+    - name: "[PLAY 2] Browser | Wait for service to be ready"
+      wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
+        timeout: 60
+        delay: 5
+      delegate_to: localhost
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
 
     # #11480: redeploy the slm-agent (code + agent-secrets.env + restart) on
     # remote nodes too. block/rescue keeps a single node's agent failure from

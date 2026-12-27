@@ -131,4 +131,34 @@ class SessionStore {
   }
 }
 
-module.exports = { SessionStore, DEFAULT_SESSION_ID, DEFAULT_IDLE_TIMEOUT_MS };
+/**
+ * Which of a session's two browser contexts a request works in (#16562).
+ *
+ * `access` is set by the backend, never by the page or the model: absent means untrusted and always
+ * the public context; `internal` opens a non-public address; `operator` may act on the context the
+ * session's last navigation used. The two contexts live in separate stores and share nothing.
+ */
+class SessionViews {
+  constructor() {
+    this._internal = new Set(); // sessions whose last navigation used the internal context
+  }
+
+  /** True when a non-navigating request with this access works in the internal context. */
+  internalFor(sessionId, access) {
+    return (access === 'operator' || access === 'internal') && this._internal.has(sessionId);
+  }
+
+  /** Record a navigation and return whether it uses the internal context. */
+  navigate(sessionId, access) {
+    const internal = access === 'internal';
+    if (internal) this._internal.add(sessionId);
+    else this._internal.delete(sessionId);
+    return internal;
+  }
+
+  forget(sessionId) {
+    this._internal.delete(sessionId);
+  }
+}
+
+module.exports = { SessionStore, SessionViews, DEFAULT_SESSION_ID, DEFAULT_IDLE_TIMEOUT_MS };

@@ -198,3 +198,23 @@ async def classify_url(url: str) -> UrlDecision:
 async def is_url_allowed(url: str) -> bool:
     """Boolean face of :func:`classify_url`, kept for existing call sites."""
     return (await classify_url(url)).allowed
+
+
+#: Sent to the browser worker only for a trusted caller (#16562). ``operator`` may act on the page an internal
+#: navigation left open; ``internal`` opens a non-public address, in a context kept apart from untrusted ones.
+ACCESS_OPERATOR = "operator"
+ACCESS_INTERNAL = "internal"
+
+
+async def browser_access(params: object, internal_ok: bool) -> dict[str, str]:
+    """The ``access`` entry of a worker payload: empty unless the backend itself vouches for the caller.
+
+    A public address is opened in the public context even for an operator, so a public page never runs where
+    internal addresses are reachable.
+    """
+    if not internal_ok:
+        return {}
+    url = params.get("url") if isinstance(params, dict) else None
+    if url and not await is_public_url_async(str(url)):
+        return {"access": ACCESS_INTERNAL}
+    return {"access": ACCESS_OPERATOR}

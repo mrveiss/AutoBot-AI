@@ -154,6 +154,10 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
   `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
+- **Browser egress:** every browser connects only through
+  [`autobot_shared/browser/egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which judges each connection
+  at the address it dials; a launch goes through `egress_launch.py` (worker: `egress-guard.js`), and no proxy means no
+  page. Internal addresses are reachable only in a context the backend asks for; link-local and metadata never.
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`
