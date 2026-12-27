@@ -46,8 +46,8 @@
         <template #icon-left><Icon name="stop" size="sm" aria-hidden="true" /></template>
         {{ $t('chat.stopGenerating') }}
       </BaseButton>
-      <span v-if="failed" class="text-[var(--aui-color-error)]" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
-      <span v-if="voiceRecording" class="inline-flex items-center gap-1 text-[var(--aui-color-error)]" role="status">
+      <span v-if="failed" class="text-[var(--aui-color-error-text)]" role="status" data-testid="stop-failed">{{ $t('chat.input.stopFailed') }}</span>
+      <span v-if="voiceRecording" class="inline-flex items-center gap-1 text-[var(--aui-color-error-text)]" role="status">
         <Icon name="circle" size="xs" class="animate-pulse fill-current motion-reduce:animate-none" />
         {{ $t('chat.input.recording') }}
       </span>

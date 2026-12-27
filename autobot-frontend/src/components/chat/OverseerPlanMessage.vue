@@ -159,7 +159,7 @@ const getStepIcon = (step: { step_number: number }): IconName => STEP_ICONS[getS
 .step-preview.running { border-color: var(--aui-color-info); }
 .step-preview.running .step-desc { color: var(--aui-color-text); font-weight: var(--aui-font-weight-semibold); }
 .step-preview.completed .step-status-icon { color: var(--aui-color-success); }
-.step-preview.failed .step-status-icon { color: var(--aui-color-error); }
+.step-preview.failed .step-status-icon { color: var(--aui-color-error-text); }
 .step-preview.running .step-status-icon { color: var(--aui-color-info); }
 .step-preview.pending .step-status-icon { color: var(--aui-color-text-muted); }
 .step-status-icon { font-size: var(--aui-text-lg); }

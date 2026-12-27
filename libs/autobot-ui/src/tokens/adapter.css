@@ -49,6 +49,8 @@
   --aui-color-error: var(--color-error);
   --aui-color-error-contrast: var(--text-on-error);
   --aui-color-error-solid: var(--color-error-solid);
+  --aui-color-error-text: var(--alert-text);
+  --aui-color-error-border: var(--bar-alert);
   --aui-color-info: var(--color-info);
   --aui-color-info-contrast: var(--text-on-info);
   --aui-color-info-solid: var(--color-info-solid);

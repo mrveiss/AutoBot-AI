@@ -104,7 +104,7 @@ async def test_switch_provider_on_the_singleton_is_visible_to_chat(chat_module):
 
     assert result["success"] is True
     assert chat.get_llm_service() is singleton
-    assert chat.get_llm_service()._active_provider == "openai"
+    assert (await chat.get_llm_service().get_active_provider())["active_provider"] == "openai"
 
 
 @pytest.mark.asyncio

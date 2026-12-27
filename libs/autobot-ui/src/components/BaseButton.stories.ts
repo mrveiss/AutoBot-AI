@@ -23,6 +23,7 @@ const meta = {
     disabled: { control: 'boolean' },
     loading: { control: 'boolean' },
     block: { control: 'boolean' },
+    truncate: { control: 'boolean' },
   },
   args: { variant: 'primary', size: 'md' },
   render: (args) => ({
@@ -84,6 +85,16 @@ export const Loading: Story = {
 export const Disabled: Story = { args: { disabled: true } }
 
 export const Block: Story = { args: { block: true } }
+
+/** #22362: a long label ends in an ellipsis inside a narrow parent. */
+export const Truncate: Story = {
+  args: { variant: 'ghost', truncate: true },
+  render: (args) => ({
+    components: { BaseButton },
+    setup: () => ({ args }),
+    template: '<div style="width: 10rem"><BaseButton v-bind="args">a-file-name-that-does-not-fit.config.json</BaseButton></div>',
+  }),
+}
 
 export const Link: Story = {
   render: () => ({

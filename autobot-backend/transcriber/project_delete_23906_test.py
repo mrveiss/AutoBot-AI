@@ -39,6 +39,10 @@ def _write(path: Path) -> None:
     path.write_bytes(b"audio")
 
 
+def _contents(folder: Path) -> list[bytes]:
+    return [path.read_bytes() for path in folder.iterdir()]
+
+
 async def _recording(store, name: str) -> Path:
     path = store.uploads / name
     _write(path)
@@ -240,3 +244,88 @@ async def test_the_worker_ends_quietly_when_the_recording_was_deleted_meanwhile(
     monkeypatch.setattr("transcriber.orchestrator.get_transcriber_orchestrator", lambda: orchestrator)
     assert await transcriber_tasks._run_pipeline(7) == {"recording_id": 7, "status": "deleted"}
     process.assert_awaited_once_with(7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("committed", [False, True], ids=["before the insert", "after the insert"])
+async def test_an_upload_cancelled_as_its_project_is_deleted_leaves_no_file(store, committed):
+    insert, reached, release, done = store.db.create_recording, asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def racing(*args, **kwargs):
+        try:
+            if committed:
+                rid = await insert(*args, **kwargs)
+            await _delete(store)
+            reached.set()
+            await release.wait()  # the request is cancelled while the row is not yet settled
+            return rid if committed else await insert(*args, **kwargs)
+        finally:
+            done.set()
+
+    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[b"audio", b""]))
+    with patch.object(store.db, "create_recording", racing):
+        call = recordings.upload_recording(
+            store.project_id, store.request, file=upload, db=store.db, expected_speakers=None
+        )
+        uploading = asyncio.ensure_future(call)
+        await asyncio.wait_for(reached.wait(), 5)
+        uploading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await uploading
+        release.set()
+        await asyncio.wait_for(done.wait(), 5)
+    assert list(store.uploads.iterdir()) == [] and await store.db.files_to_remove() == []
+
+
+@pytest.mark.asyncio
+async def test_a_file_still_being_uploaded_is_not_removed_by_another_delete(store):
+    seen = []
+
+    async def read(_size):
+        if not seen:
+            await handover_run.remove_audio(store.db, [])
+            await asyncio.to_thread(handover_run.remove_abandoned_parts, store.uploads)
+            seen.extend(path.name for path in store.uploads.iterdir())
+            return b"audio"
+        return b""
+
+    upload = SimpleNamespace(filename="talk.wav", read=read)
+    with patch.object(recordings, "enqueue_transcription", AsyncMock()):
+        await recordings.upload_recording(
+            store.project_id, store.request, file=upload, db=store.db, expected_speakers=None
+        )
+    assert len(seen) == 1 and seen[0].endswith(".part")
+    assert _contents(store.uploads) == [b"audio"]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_cancelled_once_its_row_exists_is_still_queued(store):
+    insert, reached, release, queued = store.db.create_recording, asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_insert(*args, **kwargs):
+        rid = await insert(*args, **kwargs)
+        reached.set()
+        await release.wait()
+        return rid
+
+    async def enqueue(_db, recording_id, _run_id):
+        row = await store.db.get_recording(recording_id)
+        assert row["expected_speakers"] == 3
+        queued.set()
+
+    upload = SimpleNamespace(filename="talk.wav", read=AsyncMock(side_effect=[b"audio", b""]))
+    with (
+        patch.object(store.db, "create_recording", slow_insert),
+        patch.object(recordings, "enqueue_transcription", enqueue),
+    ):
+        call = recordings.upload_recording(
+            store.project_id, store.request, file=upload, db=store.db, expected_speakers=3
+        )
+        uploading = asyncio.ensure_future(call)
+        await asyncio.wait_for(reached.wait(), 5)
+        uploading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await uploading
+        release.set()
+        await asyncio.wait_for(queued.wait(), 5)
+    assert _contents(store.uploads) == [b"audio"]
