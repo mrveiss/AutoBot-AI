@@ -18,7 +18,7 @@
       {{ answerText ? $t('chat.stallQuestion.answered', { answer: answerText }) : $t('chat.stallQuestion.stopped') }}
     </p>
     <form v-else @submit.prevent="send(draft.trim())">
-      <p v-if="failure" class="m-0 text-[var(--aui-color-error)]" role="alert">{{ $t(FAILURE_KEYS[failure]) }}</p>
+      <p v-if="failure" class="m-0 text-[var(--aui-color-error-text)]" role="alert">{{ $t(FAILURE_KEYS[failure]) }}</p>
       <BaseInput v-model="draft" :label="$t('chat.stallQuestion.answerLabel')" :placeholder="$t('chat.stallQuestion.placeholder')" />
       <div class="mt-2 flex gap-2">
         <BaseButton type="submit" variant="primary" size="sm" :disabled="submitting || !draft.trim()">

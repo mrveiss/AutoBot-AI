@@ -229,7 +229,7 @@ const copyCommand = () => {
 .step-status.explaining { color: var(--aui-color-info); }
 .step-status.waiting_explanation { color: var(--aui-color-warning); }
 .step-status.completed { color: var(--aui-color-success); }
-.step-status.failed { color: var(--aui-color-error); }
+.step-status.failed { color: var(--aui-color-error-text); }
 .step-time { display: flex; align-items: center; gap: var(--aui-space-1); color: var(--aui-color-text-muted); font-size: var(--aui-text-xs); }
 .step-description { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-4); color: var(--aui-color-text-muted); }
 .step-description :deep(svg) { color: var(--aui-color-primary); }
@@ -260,7 +260,7 @@ const copyCommand = () => {
 .security-notes,
 .step-error { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-start: var(--aui-space-2); padding: var(--aui-space-2) var(--aui-space-3); border-radius: var(--aui-radius-md); font-size: var(--aui-text-sm); }
 .security-notes { background: color-mix(in srgb, var(--aui-color-warning) 12%, transparent); color: var(--aui-color-warning); }
-.step-error { margin-block-start: var(--aui-space-3); background: color-mix(in srgb, var(--aui-color-error) 12%, transparent); color: var(--aui-color-error); }
+.step-error { margin-block-start: var(--aui-space-3); background: color-mix(in srgb, var(--aui-color-error) 12%, transparent); color: var(--aui-color-error-text); }
 .next-steps { margin-block-start: var(--aui-space-3); }
 .next-steps-header { display: flex; align-items: center; gap: var(--aui-space-2); color: var(--aui-color-info); font-size: var(--aui-text-sm); }
 .next-steps ul { margin-inline-start: var(--aui-space-4); color: var(--aui-color-text-muted); font-size: var(--aui-text-sm); list-style: disc inside; }
@@ -277,6 +277,6 @@ const copyCommand = () => {
 .output-header { display: flex; align-items: center; gap: var(--aui-space-2); padding: var(--aui-space-2) var(--aui-space-3); border-block-end: 1px solid var(--aui-color-border); background: var(--aui-color-surface-raised); }
 .output-header :deep(svg) { color: var(--aui-color-success); }
 .return-code { margin-inline-start: auto; padding: 0 var(--aui-space-2); border-radius: var(--aui-radius-sm); background: color-mix(in srgb, var(--aui-color-success) 15%, transparent); color: var(--aui-color-success); font-size: var(--aui-text-xs); }
-.return-code.error { background: color-mix(in srgb, var(--aui-color-error) 15%, transparent); color: var(--aui-color-error); }
+.return-code.error { background: color-mix(in srgb, var(--aui-color-error) 15%, transparent); color: var(--aui-color-error-text); }
 .output-text { max-block-size: 24rem; margin: 0; padding: var(--aui-space-3); overflow: auto; font-family: var(--aui-font-mono); font-size: var(--aui-text-sm); white-space: pre-wrap; }
 </style>
