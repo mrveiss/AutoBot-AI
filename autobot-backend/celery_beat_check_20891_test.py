@@ -21,9 +21,15 @@ from testkit.isolated_child import isolated_child_env
 
 _ALARM = "Beat-scheduled tasks are NOT registered"
 
-#: Every record the module logs, whatever handler the logging setup gives it.
+#: Start of both scripts: write nothing into the repository, and keep every record the module logs.
 _COLLECT = """
 import logging
+import os
+from pathlib import Path
+
+from testkit.isolated_child import DATA_DIR_ENV, redirect_child_data_roots
+
+redirect_child_data_roots(Path(os.environ[DATA_DIR_ENV]))  # before any application module loads (#22259)
 
 class _Collect(logging.Handler):
     lines = []

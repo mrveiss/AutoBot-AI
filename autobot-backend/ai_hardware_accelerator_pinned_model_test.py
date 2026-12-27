@@ -205,19 +205,20 @@ async def test_a_torch_that_does_not_import_leaves_the_gpu_unavailable_and_raise
     assert accel.device_status[gpu]["available"] is False
 
 
+@pytest.mark.parametrize("gpu", [True, False])
 @pytest.mark.parametrize("load, model", [("clip", "CLIPModel"), ("wav2vec", "Wav2Vec2Model")])
-def test_a_model_is_halved_after_loading_never_while_loading(aha_module, load, model):
+def test_a_model_is_halved_after_loading_never_while_loading(aha_module, load, model, gpu):
     """from_pretrained(dtype) sets torch's default for the whole process until it returns, other threads too."""
     accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
-    torch = MagicMock(cuda=MagicMock(is_available=lambda: True))
+    torch = MagicMock(cuda=MagicMock(is_available=lambda: gpu))
 
     with (
         patch.object(aha_module, "_get_torch", return_value=torch),
         patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="deadbeef" * 5),
         patch("autobot_shared.pinned_model_registry.verify_cached_model"),
     ):
-        getattr(accel, f"_initialize_{load}_model")(device="cuda")
+        getattr(accel, f"_initialize_{load}_model")(device="its-device")
 
     from_pretrained = getattr(aha_module, model).from_pretrained
     assert from_pretrained.call_args.kwargs["torch_dtype"] is torch.float32
-    from_pretrained.return_value.to.assert_called_once_with("cuda", torch.float16)
+    from_pretrained.return_value.to.assert_called_once_with("its-device", torch.float16 if gpu else torch.float32)
