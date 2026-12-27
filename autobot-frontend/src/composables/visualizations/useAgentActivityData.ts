@@ -22,7 +22,7 @@ import { backoffDelay, isHttpError, RequestTimeoutError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
-import { getAuthToken } from '@/utils/fetchWithAuth'
+import { readStoredAuthToken } from '@/utils/authToken'
 import { forgetRejectedSession } from '@/utils/rejectedSession'
 import type { components } from '@/types/generated/api'
 
@@ -213,7 +213,7 @@ function failureOf(e: unknown): AgentLoadFailure {
 
 /** After a 401 for the token *sent*: forget it, unless the person has signed in again since. */
 function forgetIfRejected(e: unknown, sent: string | null): void {
-  if (sent && isHttpError(e) && e.status === 401 && getAuthToken() === sent) forgetRejectedSession()
+  if (sent && isHttpError(e) && e.status === 401 && readStoredAuthToken() === sent) forgetRejectedSession()
 }
 
 // ── Composable ────────────────────────────────────────────────────────────────
@@ -257,7 +257,7 @@ export function useAgentActivityData() {
   async function readAgents(): Promise<void> {
     clearTimeout(retryTimer)
     let answered = false
-    const sent = getAuthToken()
+    const sent = readStoredAuthToken()
     try {
       const data: AgentStatusListResponse = await apiClient.get(
         `${getApiBase()}/agents/status`,
@@ -279,7 +279,7 @@ export function useAgentActivityData() {
   }
 
   async function fetchEvents(): Promise<void> {
-    const sent = getAuthToken()
+    const sent = readStoredAuthToken()
     try {
       // Issue #552: Fixed path - backend uses /api/analytics/agents/tasks/recent
       // (analytics_agents.py has prefix="/agents" and is included into analytics.py router)
@@ -324,7 +324,7 @@ export function useAgentActivityData() {
 
   /** One turn of the widget's own polling: not before the person has signed in again, and no agents while the retry asks. */
   async function poll(): Promise<void> {
-    if (failure.value === 'session' && !getAuthToken()) return
+    if (failure.value === 'session' && !readStoredAuthToken()) return
     const retrying = failure.value === 'server' || failure.value === 'network'
     await (retrying ? fetchEvents() : refresh())
   }
