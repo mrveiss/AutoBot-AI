@@ -8,7 +8,8 @@ The system-admin override stays, so every use of it is on the tamper-evident tra
 committed before anything is removed (no row, no delete), and an outcome row linked to it follows. The chat's saved
 memory goes inside the same two rows (#23894), and so do its attachments (#24033): they are marked as deleted, as by
 a user's own delete, and their content waits for an approval (#17038, #20234). The rows name the actor, the chat, its
-owner, the files removed and how many attachments and memory rows went, never what the chat said.
+owner, the files removed and how many attachments and memory rows went, never what the chat said. An empty
+``attachments_deleted`` says that the attachments were not marked; deleting the chat again marks them.
 """
 
 import asyncio
@@ -27,7 +28,7 @@ from api.chat_memory_cleanup import (
     purge_memory_after_delete,
 )
 from api.quarantine_read_audit import request_actor
-from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.async_compat import finish_through_cancel, fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.session_lease import SessionLeaseError
@@ -85,11 +86,15 @@ async def _delete_files(manager: Any, conversation_id: str, done: dict[str, Any]
 
 async def _mark_attachments(request: Request, conversation_id: str, done: dict[str, Any]) -> list[str]:
     """Mark the chat's attachments as deleted; the error when that failed."""
-    try:
-        attachments = getattr(request.app.state, "conversation_file_manager", None)
+    attachments = getattr(request.app.state, "conversation_file_manager", None)
+
+    async def mark() -> None:  # sets the count itself, so that a cancel cannot come between the two
         if attachments is None:
             raise RuntimeError("no conversation file manager")
         done["attachments_deleted"] = await attachments.delete_session_files(conversation_id)
+
+    try:
+        await finish_through_cancel(mark(), name="chat attachments")
     except Exception:
         logger.exception("The attachments of a deleted chat could not be marked as deleted")
         return [ATTACHMENTS_REMAIN]
@@ -145,7 +150,7 @@ async def audited_conversation_delete(
     )
     if attempt is None:
         raise attempt_unrecorded()
-    done: dict[str, Any] = {"files_deleted": [], "attachments_deleted": 0}
+    done: dict[str, Any] = {"files_deleted": [], "attachments_deleted": None}
     try:
         errors = await _delete_chat(request, manager, conversation_id, done)
     except (Exception, asyncio.CancelledError) as exc:
@@ -158,4 +163,4 @@ async def audited_conversation_delete(
     found = files or done["attachments_deleted"]
     failure = kept if errors else remains if memory_errors else None if found else "not_found"
     await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, done)
-    return files, errors + memory_errors, memory, done["attachments_deleted"]
+    return files, errors + memory_errors, memory, done["attachments_deleted"] or 0

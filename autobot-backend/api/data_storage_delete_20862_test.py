@@ -231,6 +231,36 @@ async def test_the_attachments_of_a_chat_that_is_gone_can_still_be_deleted(route
     assert trail.results == ["attempted", "success"] and trail.details[1]["attachments_deleted"] == 1
 
 
+async def test_a_cancel_waits_for_the_attachments_and_the_row_counts_them(route, trail):
+    """#24033: the chat is gone by then, so a row that left them out would hide what was removed."""
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    started, go_on = asyncio.Event(), asyncio.Event()
+
+    async def mark(_conversation_id):
+        started.set()
+        await go_on.wait()
+        return 2
+
+    request = _request(marked=0)
+    request.app.state.conversation_file_manager.delete_session_files = mark
+    delete = asyncio.create_task(data_storage.delete_conversation("c1", request, None))
+    await started.wait()
+    delete.cancel()
+    go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    assert trail.results == ["attempted", "error"] and trail.details[1]["attachments_deleted"] == 2
+
+
+async def test_a_delete_that_stops_before_the_attachments_says_they_are_not_marked(route, trail, monkeypatch):
+    _chats, manager = route
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(side_effect=StaleGenerationError("c1", 1, 2)))
+    with pytest.raises(StaleGenerationError):
+        await data_storage.delete_conversation("c1", _request(marked=2), None)
+    assert trail.details[1]["attachments_deleted"] is None
+
+
 async def test_a_chat_that_stays_keeps_its_attachments(route, trail, monkeypatch):
     chats, manager = route
     _plant(chats / "c1_chat.json")

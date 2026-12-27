@@ -390,7 +390,7 @@ def _remove_backup_dirs(sizes: dict[Path, tuple[int, int]], done: Removal) -> No
     for directory, (size, files) in sizes.items():
         try:
             shutil.rmtree(directory)
-        finally:  # one that stopped halfway has removed something too
+        finally:  # one that stopped halfway has removed something too; what cannot be listed counts as removed
             size_left, files_left = get_dir_size(directory)
             done.bytes_freed += size - size_left
             done.files_removed += files - files_left

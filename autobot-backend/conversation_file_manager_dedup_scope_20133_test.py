@@ -73,7 +73,7 @@ async def test_a_file_that_two_sessions_use_goes_with_the_last_of_them(manager):
         await connection.close()
     deleted = "SELECT is_deleted FROM conversation_files WHERE file_id = ?"
 
-    assert await manager.delete_session_files("session-a") == 1
+    assert await manager.delete_session_files("session-a") == 2  # its own file, and its link to the shared one
     assert (await _count(manager, deleted, (own,)), await _count(manager, deleted, (shared,))) == (1, 0)
     assert await manager.delete_session_files("session-b") == 1
     assert await _count(manager, deleted, (shared,)) == 1
