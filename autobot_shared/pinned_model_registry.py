@@ -75,6 +75,8 @@ class PinnedModel:
     revision: str
     weight_digests: dict[str, str] = field(default_factory=dict)
     no_weight_files: bool = False
+    #: Files a load reads besides the weights; set for a model loaded strictly from the cache (#20110).
+    load_files: tuple[str, ...] = ()
 
 
 # Bumped by: mrveiss, 2026-09-17, via the procedure in this module's docstring.
@@ -117,6 +119,27 @@ _REGISTRY: dict[str, PinnedModel] = {
             # pragma: allowlist nextline secret
             "model.safetensors": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
         },
+    ),
+    # Bumped by: mrveiss, 2026-12-27, via the procedure in this module's docstring (#20110).
+    "AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19": PinnedModel(
+        repo_id="AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19",
+        revision="94d86513ea085c962af2bd689dd7d1122496e16d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "93a8b56a15d9e8688980f1eb11220733ee9b77b8b22cc4202667fe6dd3b3e16d",
+        },
+        load_files=(
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "merges.txt",
+            "normalizer.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "vocab.json",
+        ),
     ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
@@ -252,6 +275,23 @@ def pinned_weight_files(repo_id: str) -> tuple[str, ...]:
     """The weight filenames *repo_id* is pinned with, so a pre-fetch downloads those and not every format (#19869)."""
     get_pinned_revision(repo_id)  # the one KeyError, for an unregistered id
     return tuple(_REGISTRY[repo_id].weight_digests)
+
+
+def cached_snapshot(repo_id: str) -> str | None:
+    """The local directory holding every weight and load file of *repo_id* at its pin, else None; no network.
+
+    A partly downloaded model is None: the hub puts a file in the snapshot only once it is complete.
+    """
+    try:
+        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415 -- optional/heavy at import time
+    except ImportError:
+        return None
+    revision = get_pinned_revision(repo_id)
+    names = (*_REGISTRY[repo_id].weight_digests, *_REGISTRY[repo_id].load_files)
+    paths = [try_to_load_from_cache(repo_id, name, revision=revision) for name in names]
+    if not paths or not all(isinstance(path, str) for path in paths):
+        return None
+    return str(Path(paths[0]).parent)
 
 
 def pinned_revision_kwargs(model_ref: str) -> dict[str, str]:

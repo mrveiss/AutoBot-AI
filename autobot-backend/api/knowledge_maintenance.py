@@ -417,8 +417,7 @@ def _build_stats_summary(stats: dict) -> dict:
 
 
 def _build_quality_summary(quality: dict) -> dict:
-    """
-    Build quality summary dict from raw quality metrics. Issue #620.
+    """Build quality summary dict from raw quality metrics. Issue #620.
 
     Args:
         quality: Raw data quality metrics
@@ -431,6 +430,7 @@ def _build_quality_summary(quality: dict) -> dict:
         "dimensions": {dim: data.get("score", 0) for dim, data in quality.get("dimensions", {}).items()},
         "critical_issues": quality.get("summary", {}).get("critical_issues", 0),
         "warnings": quality.get("summary", {}).get("warnings", 0),
+        "private_without_owner": quality.get("summary", {}).get("private_without_owner", {}).get("total", 0),
     }
 
 

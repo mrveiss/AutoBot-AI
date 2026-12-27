@@ -19,9 +19,10 @@ not the address a client calls, so ``config.vm.ollama`` is not its replacement. 
 ``_ssot_config`` and uses ``config`` for a ``SlmLLMConfig`` instance, so the detector (which follows the SSOT import
 only) does not see it; a control below pins that shape.
 
-Also refused (#18357): a second DERIVATION of the host from the environment, that is, reading ``OLLAMA_HOST`` or
-``AUTOBOT_OLLAMA_HOST`` or declaring a settings field with either as its alias, anywhere but the homes in
-``_HOMES``. NOT detected: a variable name held in a constant.
+Also refused (#18357): a second DERIVATION of the address from the environment, that is, reading one of
+``_HOST_VARIABLES``, declaring a settings field with it as its alias, or holding it as a VALUE in a dict (a
+name-to-variable table, which something then reads), anywhere but the homes in ``_HOMES``. NOT detected: a
+variable name held in a constant, or as a dict key.
 
 And a URL rebuilt from the parts: an f-string holding ``://`` that formats ``vm.ollama`` or ``port.ollama``
 (an attribute, a ``get_host``/``get_port``/registry lookup, or a local name bound from one). It drops the scheme
@@ -51,11 +52,13 @@ SKIP_PARTS = {"node_modules", "tests", "__pycache__", ".venv", "venv"}
 #: Measured: 3754 of 7131 tracked ``.py`` under ROOTS are scanned (0.53); 0.45 leaves room for a shift into tests. A
 #: relative floor, because an exact pin goes stale on every merge of main (#19676).
 MIN_FRACTION = 0.45
-_HOST_VARIABLES = frozenset({"OLLAMA_HOST", "AUTOBOT_OLLAMA_HOST"})
+_HOST_VARIABLES = frozenset(
+    {"OLLAMA_HOST", "AUTOBOT_OLLAMA_HOST", "OLLAMA_URL", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_ENDPOINT"}
+)
 #: The only places that may name them, each with exactly the declarations it holds (#18357).
 _HOMES = {
-    "autobot_shared/ssot_config.py": ["AUTOBOT_OLLAMA_HOST"],
-    "autobot_shared/ssot_ollama_host.py": ["OLLAMA_HOST"],
+    "autobot_shared/ssot_config.py": ["AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_HOST"],
+    "autobot_shared/ssot_ollama_host.py": ["AUTOBOT_OLLAMA_URL", "OLLAMA_HOST", "OLLAMA_URL"],
 }
 
 
@@ -194,7 +197,9 @@ def _first_argument(node: ast.Call, keyword: str) -> list[ast.expr]:
 
 
 def _named_by(node: ast.AST) -> list[ast.expr]:
-    """The expressions *node* uses as an environment variable name: an env read, or a field alias."""
+    """The expressions *node* uses as an environment variable name: an env read, a field alias, or a dict value."""
+    if isinstance(node, ast.Dict):
+        return list(node.values)
     if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
         return [node.slice] if _called_name(node.value).endswith("environ") else []
     if isinstance(node, ast.keyword) and node.arg in ("alias", "validation_alias"):
@@ -230,6 +235,11 @@ def host_derivations(tree: ast.AST) -> list[str]:
         'import os\nh = os.getenv(key="OLLAMA_HOST")',
         'import os\nh = os.environ.get(key="AUTOBOT_OLLAMA_HOST")',
         'h = env_str(name="OLLAMA_HOST", default="")',
+        'import os\nh = os.getenv("OLLAMA_URL")',
+        'import os\nh = os.getenv("AUTOBOT_OLLAMA_URL")',
+        'h = env_str("AUTOBOT_OLLAMA_ENDPOINT")',
+        # the row services/slm_client.py held: a service name mapped to the variable it then read
+        'ENV_VAR_MAP = {"redis": "REDIS_URL", "ollama": "OLLAMA_URL"}',
     ],
 )
 def test_the_detector_sees_a_second_derivation(source):
@@ -244,6 +254,7 @@ def test_the_detector_sees_a_second_derivation(source):
         'import os\nos.environ.setdefault("OLLAMA_HOST", "x")',
         'required = ["OLLAMA_HOST"]',
         'h = settings.get("OLLAMA_HOST")',
+        'names = {"OLLAMA_URL": ["backend", "llm"]}',
         'import os\nh = os.getenv(key="OLLAMA_MODELS")',
         'import os\nh = os.getenv(default="OLLAMA_HOST")',
     ],

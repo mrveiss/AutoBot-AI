@@ -89,7 +89,8 @@ fi
 # Start Playwright service
 if docker ps -a --format '{{.Names}}' | grep -q '^autobot-playwright$'; then
     echo "🔄 Starting Playwright service..."
-    docker start autobot-playwright || {
+    # #16562: compose, not `docker start`, so an older container is recreated with the egress proxy.
+    docker compose -f "$(dirname "${BASH_SOURCE[0]}")/../../docker/compose/docker-compose.playwright.yml" up -d || {
         echo -e "${YELLOW}⚠️  Failed to start Playwright container.${NC}"
     }
 else

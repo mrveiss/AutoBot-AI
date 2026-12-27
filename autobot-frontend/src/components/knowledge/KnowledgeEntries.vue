@@ -15,11 +15,18 @@
       <template #panel-connectors><ConnectorManager /></template>
       <template #panel-manage>
         <div class="flex flex-col gap-4">
-          <BaseAlert v-if="listStatus.stale" variant="warning">{{ $t('knowledge.entries.listStale') }}</BaseAlert>
+          <BaseAlert v-if="listUnread" variant="warning">
+            {{ $t('knowledge.entries.listUnread') }}
+            <template #actions>
+              <BaseButton variant="secondary" size="sm" @click="controller.loadAllDocuments()">{{ $t('common.retry') }}</BaseButton>
+            </template>
+          </BaseAlert>
+          <BaseAlert v-else-if="listStatus.read && listStatus.stale" variant="warning">{{ $t('knowledge.entries.listStale') }}</BaseAlert>
           <BaseAlert v-if="listStatus.truncated" variant="warning">{{ $t('knowledge.entries.listTruncated') }}</BaseAlert>
           <BaseAlert v-if="listStatus.categoriesDegraded" variant="warning">{{ $t('knowledge.entries.categoriesDegraded') }}</BaseAlert>
 
           <KnowledgeEntriesFilters
+            v-if="!listUnread"
             v-model:search="list.searchQuery.value"
             v-model:category="list.filterCategory.value"
             v-model:type="list.filterType.value"
@@ -29,6 +36,7 @@
           />
 
           <BulkActionsToolbar
+            v-if="!listUnread"
             :selected-count="selection.selectedCount.value"
             :total-count="list.filteredDocuments.value.length"
             :page-count="list.paginatedEntries.value.length"
@@ -45,6 +53,7 @@
           />
 
           <KnowledgeEntriesTable
+            v-if="!listUnread"
             v-model:page="list.currentPage.value"
             :documents="list.filteredDocuments.value"
             :loading="store.isLoading"
@@ -93,7 +102,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseTabs } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseTabs } from '@autobot/ui'
 import type { TabItem } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { IconName } from '@/components/ui/Icon.vue'
@@ -128,6 +137,8 @@ const { confirm } = useConfirmDialog()
 const store = useKnowledgeStore()
 const listStatus = useKnowledgeListStatus()
 const controller = useKnowledgeController()
+// The first read failed: an empty table would say that the knowledge base is empty (#23994).
+const listUnread = computed(() => listStatus.stale && !listStatus.read && !store.isLoading)
 const route = useRoute()
 
 // The tab starts from ?tab= so /knowledge/manage?tab=watchFolders (the redirect target of the retired

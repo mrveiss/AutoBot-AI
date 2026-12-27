@@ -97,6 +97,49 @@ describe('the category read of the knowledge screens', () => {
     expect(useKnowledgeListStatus().categoriesDegraded).toBe(false)
   })
 
+  it('settles an overtaken read only when the later one is shown', async () => {
+    let finishSecond!: (reply: ReturnType<typeof answer>) => void
+    repository.getCategories.mockResolvedValueOnce(answer(1))
+    repository.getCategories.mockReturnValueOnce(new Promise((resolve) => (finishSecond = resolve)))
+    let settled = false
+    const first = controller.loadCategories().then(() => (settled = true))
+    void controller.loadCategories()
+    await flushPromises()
+    expect(settled).toBe(false)
+    finishSecond(answer(7))
+    await first
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(7)
+  })
+
+  it('keeps the counts of the server when the entries arrive', async () => {
+    repository.getCategories.mockResolvedValueOnce(answer(9))
+    await controller.loadCategories()
+    repository.getCategories.mockReturnValue(never)
+    await controller.loadAllDocuments()
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(9)
+    useKnowledgeStore().deleteDocument('e1')
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(8)
+    useKnowledgeStore().categories[0].documentCount = 0
+    await controller.loadAllDocuments()
+    useKnowledgeStore().deleteDocument('e1')
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(0)
+  })
+
+  it('takes the counts after an approved delete from the server, also when the entries cannot be read', async () => {
+    await controller.loadAllDocuments()
+    repository.getCategories.mockResolvedValueOnce(answer(9)) // read after the delete ran, before its event came
+    await controller.loadCategories()
+    useKnowledgeStore().bulkDeleteDocuments(['e1', 'not-listed'])
+    expect(useKnowledgeStore().documents).toEqual([])
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(9)
+
+    repository.getAllEntries.mockRejectedValueOnce(new Error('down'))
+    repository.getCategories.mockResolvedValueOnce(answer(7))
+    await controller.loadAllDocuments()
+    await flushPromises()
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(7)
+  })
+
   it('a pending /stats read does not put the entries table into its loading state', async () => {
     get.mockReturnValue(never)
     void useKnowledgeStore().refreshStats()

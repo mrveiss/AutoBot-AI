@@ -90,7 +90,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/enterprise_features.py": 696,
     "autobot-backend/api/files.py": 1218,
     "autobot-backend/api/filesystem_mcp.py": 1952,
-    "autobot-backend/api/git_mcp.py": 1336,
+    "autobot-backend/api/git_mcp.py": 1316,
     "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3190,
@@ -225,7 +225,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/knowledge/search_components/retrieval_learner.py": 724,
     "autobot-backend/knowledge/search_quality.py": 925,
     "autobot-backend/knowledge/search_quality_test.py": 667,
-    "autobot-backend/knowledge/stats.py": 984,
+    "autobot-backend/knowledge/stats.py": 976,
     "autobot-backend/knowledge/suggestions.py": 678,
     "autobot-backend/knowledge/tags.py": 655,
     "autobot-backend/knowledge_sync_incremental.py": 857,
@@ -236,7 +236,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/api/work_items.py": 1251,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
     "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 770,  # #21433: adapter dispatch moved out
     "autobot-backend/llc/services/template.py": 636,
-    "autobot-backend/llc/services/work_item_service.py": 961,  # #18978: -19; #20102, #20930: code moved out
+    "autobot-backend/llc/services/work_item_service.py": 946,  # #16000: 961 -> 946, one locked load
     "autobot-backend/llc/tests/conftest.py": 832,
     "autobot-backend/llc/tests/test_autobot_agent_adapter.py": 663,
     "autobot-backend/llc/tests/test_heartbeat_scheduler.py": 1006,

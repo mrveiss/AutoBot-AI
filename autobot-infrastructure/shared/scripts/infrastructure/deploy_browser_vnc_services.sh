@@ -12,6 +12,13 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
+# #16562: this script copies the worker files into a home directory, with no worker venv and no
+# autobot_shared, and the worker now loads no page without both. Stop before touching the node.
+echo "ERROR: this script can no longer deploy the browser worker: it installs neither the worker venv nor" >&2
+echo "       autobot_shared, and the worker loads no page without them. Deploy it with the Ansible browser" >&2
+echo "       role (autobot-slm-backend/ansible/setup-browser-worker.yml), or through the SLM updater." >&2
+exit 1
+
 BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 BROWSER_USER="${AUTOBOT_SSH_USER:-autobot}"
