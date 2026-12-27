@@ -629,7 +629,7 @@ function getNodeName(nodeId: string | null): string {
                   <button
                     v-if="window.status !== 'active'"
                     @click="deleteWindow(window.window_id)"
-                    class="text-autobot-error hover:text-autobot-pill-bad-fg"
+                    class="text-autobot-error hover:underline"
                     :title="$t('maintenanceView.deleteWindow')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

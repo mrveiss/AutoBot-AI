@@ -53,6 +53,7 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional
 
+from autobot_shared.slm_service_key import service_key, signed_headers
 from autobot_shared.tls import tls_verify_enabled
 
 #: Explicit node base URL. Overrides the caller's identity-authority default.
@@ -69,10 +70,14 @@ TIMEOUT_ENV = "AUTOBOT_NODE_PROXY_TIMEOUT_SECONDS"
 #: takes the configurable form.
 DEFAULT_TIMEOUT_SECONDS = 15.0
 
+#: The backend's service-to-service routes; its middleware admits them only with a signature (#20750).
+SIGNED_PATH_PREFIX = "/api/internal/"
+
 #: Header the node's internal-auth dependency reads.
 INTERNAL_KEY_HEADER = "X-Internal-API-Key"
 
 REASON_KEY_NOT_CONFIGURED = "internal_api_key_not_configured"
+REASON_SIGNING_KEY_MISSING = "service_signing_key_missing"
 REASON_URL_NOT_CONFIGURED = "node_url_not_configured"
 REASON_TIMEOUT = "node_timeout"
 REASON_UNREACHABLE = "node_unreachable"
@@ -155,6 +160,19 @@ def internal_headers(content_type: Optional[str] = None) -> Dict[str, str]:
     if content_type:
         headers["Content-Type"] = content_type
     return headers
+
+
+def can_call_internal_routes() -> bool:
+    """Whether both credentials ``/api/internal/...`` asks for are configured: the internal key and the signing key."""
+    return bool(internal_api_key() and service_key())
+
+
+def signed_internal_headers(method: str, path: str, content_type: Optional[str] = None) -> Dict[str, str]:
+    """:func:`internal_headers` plus this request's signature, which the backend requires on ``/api/internal/...``.
+
+    Raises ``SigningKeyMissing`` when there is no key: such a request is refused here, never sent unsigned (#20750).
+    """
+    return {**internal_headers(content_type), **signed_headers(method, path)}
 
 
 def node_client(**overrides: Any) -> Any:

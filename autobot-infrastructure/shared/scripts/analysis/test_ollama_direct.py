@@ -18,15 +18,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.ollama_urls import ollama_chat_url  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 
 
 async def test_ollama_direct():
     """Test Ollama directly with aiohttp"""
     print("🤖 Testing Ollama directly with aiohttp...")
 
-    url = ollama_chat_url(ServiceURLs.OLLAMA_LOCAL)
+    url = ollama_chat_url(config.ollama_url)
 
     data = {
         "model": "artifish/llama3.2-uncensored:latest",
@@ -62,7 +62,7 @@ async def test_complex_request():
     """Test with the complex request AutoBot makes"""
     print("\n🔍 Testing complex AutoBot request...")
 
-    url = ollama_chat_url(ServiceURLs.OLLAMA_LOCAL)
+    url = ollama_chat_url(config.ollama_url)
 
     data = {
         "model": "artifish/llama3.2-uncensored:latest",

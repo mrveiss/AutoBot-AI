@@ -7,6 +7,9 @@
 
 - name: Backup Redis database
   include_tasks: backup.yml
+  args:
+    apply:
+      tags: [access_control, backup]
   when: redis_backup_before_changes
   tags:
     - access_control
@@ -14,12 +17,18 @@
 
 - name: Configure access control policies
   include_tasks: policies.yml
+  args:
+    apply:
+      tags: [access_control, policies]
   tags:
     - access_control
     - policies
 
 - name: Setup audit logging
   include_tasks: audit_logging.yml
+  args:
+    apply:
+      tags: [access_control, audit]
   when: enable_audit_logging
   tags:
     - access_control
@@ -27,6 +36,9 @@
 
 - name: Configure session ownership
   include_tasks: session_ownership.yml
+  args:
+    apply:
+      tags: [access_control, sessions]
   when: enable_session_validation
   tags:
     - access_control
@@ -34,6 +46,9 @@
 
 - name: Provision access control enforcement mode
   include_tasks: enforcement_mode.yml
+  args:
+    apply:
+      tags: [access_control, sessions, enforcement]
   tags:
     - access_control
     - sessions
@@ -41,6 +56,9 @@
 
 - name: Execute rollout phase
   include_tasks: rollout.yml
+  args:
+    apply:
+      tags: [access_control, rollout]
   when: rollout_phase is defined and rollout_phase > 0
   tags:
     - access_control
@@ -48,6 +66,9 @@
 
 - name: Setup access monitoring
   include_tasks: monitoring.yml
+  args:
+    apply:
+      tags: [access_control, monitoring]
   when: enable_access_monitoring
   tags:
     - access_control
@@ -55,6 +76,9 @@
 
 - name: Run validation tests
   include_tasks: validation.yml
+  args:
+    apply:
+      tags: [access_control, validation, verify]
   when: run_validation_tests
   tags:
     - access_control
@@ -63,6 +87,9 @@
 
 - name: Create management scripts
   include_tasks: scripts.yml
+  args:
+    apply:
+      tags: [access_control, scripts]
   tags:
     - access_control
     - scripts
