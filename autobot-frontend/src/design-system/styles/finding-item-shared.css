@@ -8,7 +8,7 @@
  */
 
 .finding-item {
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   padding: var(--spacing-3-5) var(--spacing-4);
   margin-bottom: var(--spacing-2-5);
@@ -17,31 +17,26 @@
 }
 
 .finding-item:last-child { margin-bottom: var(--spacing-0); }
-.finding-item:hover { background: rgba(15, 23, 42, 0.8); }
+.finding-item:hover { background: var(--bg-tertiary); }
 
 .finding-item.severity-critical {
   border-left-color: var(--color-error);
-  background: rgba(239, 68, 68, 0.08);
 }
 
 .finding-item.severity-high {
   border-left-color: var(--chart-orange);
-  background: rgba(249, 115, 22, 0.08);
 }
 
 .finding-item.severity-medium {
   border-left-color: var(--color-warning);
-  background: rgba(234, 179, 8, 0.08);
 }
 
 .finding-item.severity-low {
   border-left-color: var(--chart-green);
-  background: rgba(34, 197, 94, 0.08);
 }
 
 .finding-item.severity-info {
   border-left-color: var(--chart-blue);
-  background: rgba(59, 130, 246, 0.08);
 }
 
 .finding-header {
@@ -62,28 +57,28 @@
 }
 
 .finding-severity.severity-critical {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .finding-severity.severity-high {
-  background: rgba(249, 115, 22, 0.3);
-  color: var(--chart-orange-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .finding-severity.severity-medium {
-  background: rgba(234, 179, 8, 0.3);
-  color: var(--color-warning-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .finding-severity.severity-low {
-  background: rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
 }
 
 .finding-severity.severity-info {
-  background: rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .finding-type {
@@ -95,10 +90,10 @@
 /* The scanners do not send a finding category yet (#23712). */
 .finding-category {
   padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(71, 85, 105, 0.5);
+  background: var(--idle-bg);
   border-radius: var(--radius-default);
   font-size: 0.75em;
-  color: var(--text-muted);
+  color: var(--idle-fg);
 }
 
 .finding-description {
@@ -121,23 +116,23 @@
 
 /* The scanners do not send a function name yet (#23712). */
 .finding-location .function-name {
-  color: var(--chart-indigo-light);
+  color: var(--info-fg);
   font-style: italic;
 }
 
 .finding-recommendation {
   margin-top: var(--spacing-2-5);
   padding: var(--spacing-2-5) var(--spacing-3);
-  background: rgba(34, 197, 94, 0.1);
+  background: var(--ok-bg);
   border-radius: var(--radius-md);
   border-left: 3px solid var(--chart-green);
-  color: var(--color-success-light);
+  color: var(--ok-fg);
   font-size: 0.85em;
   line-height: 1.4;
 }
 
 .finding-recommendation .icon {
-  color: var(--chart-green);
+  color: inherit;
   margin-right: var(--spacing-1-5);
 }
 

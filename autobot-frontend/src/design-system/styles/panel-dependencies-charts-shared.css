@@ -15,34 +15,29 @@
 
 .charts-error i {
   font-size: 32px;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .charts-error {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .summary-stat {
-  background: rgba(51, 65, 85, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
   text-align: center;
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   transition: all var(--duration-200) var(--ease-out);
 }
 
 .summary-stat:hover {
-  background: rgba(51, 65, 85, 0.7);
-  border-color: rgba(59, 130, 246, 0.5);
+  background: var(--bg-tertiary);
+  border-color: var(--info-fg);
 }
 
 .summary-stat.race-highlight {
-  background: rgba(249, 115, 22, 0.2);
-  border-color: rgba(249, 115, 22, 0.5);
-}
-
-.summary-stat.race-highlight:hover {
-  background: rgba(249, 115, 22, 0.3);
+  border-color: var(--dot-warn);
 }
 
 .summary-value {
@@ -53,7 +48,7 @@
 }
 
 .summary-stat.race-highlight .summary-value {
-  color: var(--chart-orange);
+  color: var(--warn-fg);
 }
 
 .summary-label {
@@ -92,7 +87,7 @@
   align-items: center;
   margin-bottom: var(--spacing-5);
   padding-bottom: var(--spacing-3);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.5);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .dependency-section .section-header h3 {
@@ -117,8 +112,7 @@
 
 /* Circular Dependencies Warning */
 .circular-deps-warning {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  border: 1px solid var(--dot-bad);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
 }
@@ -128,12 +122,12 @@
   align-items: center;
   gap: var(--spacing-2);
   font-weight: 600;
-  color: var(--color-error-light);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-3);
 }
 
 .circular-deps-warning .warning-header i {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .circular-deps-list {
@@ -147,7 +141,7 @@
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-2) var(--spacing-3);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-default);
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.85rem;
@@ -160,10 +154,10 @@
 
 /* External Dependencies Table */
 .external-deps-table {
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .external-deps-table h4 {
@@ -191,13 +185,13 @@
   justify-content: space-between;
   align-items: center;
   padding: var(--spacing-2) var(--spacing-3);
-  background: rgba(51, 65, 85, 0.4);
+  background: var(--bg-card);
   border-radius: var(--radius-default);
   transition: background var(--duration-200) var(--ease-out);
 }
 
 .dep-row:hover {
-  background: rgba(51, 65, 85, 0.6);
+  background: var(--bg-tertiary);
 }
 
 .dep-name {
@@ -208,8 +202,8 @@
 
 .dep-count {
   font-size: 0.8rem;
-  color: var(--text-muted);
-  background: rgba(59, 130, 246, 0.2);
+  color: var(--info-fg);
+  background: var(--info-bg);
   padding: var(--spacing-0-5) var(--spacing-2);
   border-radius: var(--radius-default);
 }
@@ -218,9 +212,9 @@
 .import-tree-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
 }
 
 .import-tree-section .section-header {
@@ -249,14 +243,19 @@
   align-items: center;
   gap: var(--spacing-2-5);
   padding: var(--spacing-3);
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--bad-bg);
+  border: var(--pill-b);
   border-radius: var(--radius-lg);
-  color: var(--color-error-light);
+  color: var(--bad-fg);
 }
 
 .import-tree-section .section-error i {
-  color: var(--color-error);
+  color: inherit;
+}
+
+.import-tree-section .section-error button,
+.import-tree-section .section-error button:hover {
+  color: inherit;
 }
 
 .import-tree-content {
@@ -267,9 +266,9 @@
 .call-graph-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
 }
 
 .call-graph-section .section-header {
@@ -298,14 +297,19 @@
   align-items: center;
   gap: var(--spacing-2-5);
   padding: var(--spacing-3);
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--bad-bg);
+  border: var(--pill-b);
   border-radius: var(--radius-lg);
-  color: var(--color-error-light);
+  color: var(--bad-fg);
 }
 
 .call-graph-section .section-error i {
-  color: var(--color-error);
+  color: inherit;
+}
+
+.call-graph-section .section-error button,
+.call-graph-section .section-error button:hover {
+  color: inherit;
 }
 
 .call-graph-content {

@@ -185,7 +185,7 @@ function initGraph(): void {
       const sprite = new SpriteText(n.name)
       sprite.color = getCssVar('--text-primary', '#e2e8f0')
       sprite.textHeight = 5
-      sprite.backgroundColor = 'rgba(15, 23, 42, 0.75)'
+      sprite.backgroundColor = getCssVar('--bg-card', '#1e293b')
       sprite.padding = 2
       sprite.borderRadius = 3
       // SpriteText extends THREE.Sprite — position is inherited from Object3D

@@ -229,6 +229,17 @@
     --text-link: #60a5fa;
     --text-link-hover: #93c5fd;
     --alert-text: #f5a48c;
+    /* Status pairs of the dark theme (#24014): without them the light ones stand on these surfaces. */
+    --ok-bg: #163a28;
+    --ok-fg: #8ee0b2;
+    --warn-bg: #3d3016;
+    --warn-fg: #f2cf7a;
+    --bad-bg: #45231b;
+    --bad-fg: #f7a893;
+    --idle-bg: #26324a;
+    --idle-fg: #c3cbdb;
+    --info-bg: #173748;
+    --info-fg: #8fd0ea;
 
     --border-default: #475569;
     --border-subtle: rgba(71, 85, 105, 0.5);

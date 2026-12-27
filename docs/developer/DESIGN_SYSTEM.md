@@ -176,6 +176,14 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
 `--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
 
+Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
+#24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
+the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
+and info words are `--ok-fg`, `--warn-fg` and `--info-fg`, on their own pill or straight on a surface; the contrast
+script measures both in every theme. `ds-analysis-panel-unstyled` (`rules/ds_analysis_panel_unstyled.mjs`, #24015)
+refuses a component under `components/analytics` that uses a class of `analysis-panel-shared.css` without loading it
+or styling the class itself.
+
 A token redefined inside a component's `<style>` is not on this list on purpose: #17567 measured
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).

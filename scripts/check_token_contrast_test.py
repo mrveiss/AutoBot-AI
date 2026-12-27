@@ -336,10 +336,11 @@ class TestErrorWords:
 
     SURFACES = " ".join(f"{name}: #ffffff;" for name in contrast.ERROR_SURFACES)
     PILL = "--bad-bg: #000000; --bad-fg: #ffffff; --color-error: #ef4444;"
+    WORDS = " ".join(f"--{status}-bg: #ffffff; --{status}-fg: #1f2937;" for status in contrast.STATUS_WORDS)
 
     def _failures(self, tmp_path, declarations):
         path = tmp_path / "fx.css"
-        path.write_text(f":root {{ {self.PILL} {self.SURFACES} {declarations} }}", encoding="utf-8")
+        path.write_text(f":root {{ {self.PILL} {self.SURFACES} {self.WORDS} {declarations} }}", encoding="utf-8")
         return contrast.check_error_text([contrast.ThemeSpec("fx", [(path, ":root", "")])])[1]
 
     def test_the_readable_colour_passes(self, tmp_path):
@@ -360,6 +361,21 @@ class TestErrorWords:
         failures = self._failures(tmp_path, "--alert-text: #9a3412; --bg-card: #1e293b;")
 
         assert any("--bg-card = " in f for f in failures)
+
+    @pytest.mark.parametrize("status", contrast.STATUS_WORDS)
+    def test_a_status_word_must_read_outside_its_pill_too(self, tmp_path, status):
+        """#24014: light on its own dark pill, and lost on the white page around it."""
+        words = f"--alert-text: #9a3412; --{status}-bg: #111827; --{status}-fg: #d1fae5;"
+
+        failures = self._failures(tmp_path, words)
+
+        assert len(failures) == len(contrast.ERROR_SURFACES)
+        assert all(f.startswith(f"fx: --{status}-fg on --bg-") for f in failures)
+
+    def test_a_status_pair_a_theme_does_not_repaint_is_reported(self, tmp_path):
+        failures = self._failures(tmp_path, "--alert-text: #9a3412; --info-fg: var(--nowhere);")
+
+        assert any("cannot evaluate --info-fg on --info-bg" in f for f in failures)
 
     def test_words_on_the_dark_bar_have_a_colour_of_their_own(self, tmp_path):
         bar = "--alert-text: #9a3412; --slm-bar: #0b2e2b;"

@@ -927,7 +927,7 @@ onUnmounted(() => {
 <style scoped>
 /* Issue #704: Uses CSS design tokens via getCssVar() helper */
 .codebase-analytics {
-  padding: var(--spacing-5);
+  padding: clamp(var(--spacing-3), 2.6vw, var(--spacing-5));
   background: var(--bg-primary);
   color: var(--text-primary);
   /* #10750 C2: fill scrolling parent; drop inner overflow to avoid double scroll */

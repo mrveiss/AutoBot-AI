@@ -252,7 +252,7 @@ const getEfficiencyClass = (score: number): string => {
 
 .card-header-content h3 {
   margin: var(--spacing-0);
-  color: var(--color-info);
+  color: var(--text-primary);
   font-size: var(--text-base);
   display: flex;
   align-items: center;
@@ -268,7 +268,7 @@ const getEfficiencyClass = (score: number): string => {
 }
 
 .refresh-indicator.active {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .refresh-indicator .icon {
@@ -287,8 +287,8 @@ const getEfficiencyClass = (score: number): string => {
 }
 
 .refresh-btn:hover {
-  color: var(--color-info);
-  background: var(--color-info-bg);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
 }
 
 .metrics-grid {
@@ -313,12 +313,12 @@ const getEfficiencyClass = (score: number): string => {
 .pattern-value {
   font-size: var(--text-xl);
   font-weight: var(--font-bold);
-  color: var(--color-info);
+  color: var(--text-primary);
 }
 
-.health-good { color: var(--color-success); }
-.health-warning { color: var(--color-warning); }
-.health-critical { color: var(--color-error); }
+.health-good { color: var(--ok-fg); }
+.health-warning { color: var(--warn-fg); }
+.health-critical { color: var(--alert-text); }
 
 .communication-metrics {
   display: flex;
@@ -338,20 +338,20 @@ const getEfficiencyClass = (score: number): string => {
   border-radius: var(--radius-lg);
 }
 
-.quality-excellent { background: var(--color-success-bg); }
-.quality-good { background: var(--color-info-bg); }
-.quality-fair { background: var(--color-warning-bg); }
-.quality-poor { background: var(--color-error-bg); }
+.quality-excellent { background: var(--ok-bg); color: var(--ok-fg); }
+.quality-good { background: var(--info-bg); color: var(--info-fg); }
+.quality-fair { background: var(--warn-bg); color: var(--warn-fg); }
+.quality-poor { background: var(--bad-bg); color: var(--bad-fg); }
 
 .score-value {
   font-size: var(--text-3xl);
   font-weight: var(--font-bold);
-  color: var(--text-on-primary);
+  color: inherit;
 }
 
 .score-label {
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: inherit;
 }
 
 .quality-details,
@@ -376,7 +376,7 @@ const getEfficiencyClass = (score: number): string => {
 
 .quality-value,
 .performance-value {
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-weight: var(--font-semibold);
 }
 
@@ -392,25 +392,25 @@ const getEfficiencyClass = (score: number): string => {
   border-radius: var(--radius-lg);
 }
 
-.efficiency-high { background: var(--color-success-bg); }
-.efficiency-medium { background: var(--color-warning-bg); }
-.efficiency-low { background: var(--color-error-bg); }
+.efficiency-high { background: var(--ok-bg); color: var(--ok-fg); }
+.efficiency-medium { background: var(--warn-bg); color: var(--warn-fg); }
+.efficiency-low { background: var(--bad-bg); color: var(--bad-fg); }
 
 .gauge-value {
   font-size: var(--text-3xl);
   font-weight: var(--font-bold);
-  color: var(--text-on-primary);
+  color: inherit;
 }
 
 .gauge-label {
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: inherit;
 }
 
 .btn-link {
   background: transparent;
-  border: 1px solid var(--color-info-border);
-  color: var(--color-info);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   padding: var(--spacing-1-5) var(--spacing-3);
   border-radius: var(--radius-default);
   cursor: pointer;
@@ -418,6 +418,6 @@ const getEfficiencyClass = (score: number): string => {
 }
 
 .btn-link:hover {
-  background: var(--color-info-bg);
+  background: var(--bg-tertiary);
 }
 </style>
