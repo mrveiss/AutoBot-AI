@@ -447,9 +447,10 @@ async def published(migrated, monkeypatch):
 
     import fakeredis
 
-    from services.audit import audit, chain_head
+    from services.audit import audit, chain_head, db_guard
 
     sessions, _ = migrated
+    monkeypatch.setattr(db_guard, "db_session_context", sessions.begin)
 
     async def _write_row(event) -> bool:
         await _insert(sessions, action=event.action, actor=event.actor_id, details=event.metadata)

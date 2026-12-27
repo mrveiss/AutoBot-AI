@@ -97,17 +97,19 @@ async def _report_missing(was_on: bool, missing: list[str]) -> None:
         await audit.record(_missing_event(missing))
 
 
-async def check_after_failure() -> None:
-    """After a full verification that failed: report a lifted trigger, or that the guard is still off."""
+async def check() -> None:
+    """After a full verification that does not switch the guard on: report a lifted trigger, or that it is off."""
     try:
         async with db_session_context() as session:
+            if session.get_bind().dialect.name != "postgresql":
+                return
             was_on, missing = await _is_on(session), await _missing_triggers(session)
         await _report_missing(was_on, missing)
-    except Exception as exc:  # noqa: BLE001 -- the failed verification is already recorded; this only adds to it
+    except Exception as exc:  # noqa: BLE001 -- the verification has its own result; this only adds to it
         logger.error("Audit log guard: could not be checked: %s", type(exc).__name__)
         return
     if not was_on:
-        logger.error("Audit log guard: NOT on, and it stays off until a verification of the whole chain is clean")
+        logger.warning("Audit log guard: not on; it takes a clean check of the whole chain whose tail matched")
 
 
 async def ensure_on(report: IntegrityReport) -> None:

@@ -13,9 +13,10 @@ Installing refuses nothing yet. The guard is in effect once ``audit_chain_anchor
 instead of ``ALTER TABLE ... ENABLE TRIGGER`` needs no table lock and no ownership of the table, and it
 records from which row on the guard has been in effect. Then:
 
-* ``audit_logs``: DELETE, TRUNCATE and an INSERT without ``chain_seq``, ``row_hash`` or ``row_mac`` are refused (the
-  writer could not continue after such a row). So is every UPDATE that changes something, except the one the
-  foreign keys make: ``user_id`` or ``org_id`` becoming NULL with every other column unchanged.
+* ``audit_logs``: DELETE and TRUNCATE are refused, and an INSERT without ``chain_seq`` or with a ``row_hash`` or
+  ``row_mac`` that is not a digest (the writer could not continue after such a row). So is every UPDATE that
+  changes something, except the one the foreign keys make: ``user_id`` or ``org_id`` becoming NULL with every
+  other column unchanged.
 * ``audit_chain_anchors``: UPDATE, DELETE, TRUNCATE and a second genesis are refused, so the guard cannot be
   switched off with one DELETE. An anchor of another kind can still be added.
 
@@ -47,7 +48,11 @@ DECLARE
     guarded boolean := EXISTS (SELECT 1 FROM public.audit_chain_anchors WHERE kind = 'guard');
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF guarded AND (NEW.chain_seq IS NULL OR NEW.row_hash IS NULL OR NEW.row_mac IS NULL) THEN
+        IF guarded AND (
+            NEW.chain_seq IS NULL
+            OR COALESCE(NEW.row_hash, '') !~ '^[0-9a-f]{64}$'
+            OR COALESCE(NEW.row_mac, '') !~ '^[0-9a-f]{64}$'
+        ) THEN
             RAISE EXCEPTION USING ERRCODE = 'insufficient_privilege',
                 MESSAGE = 'audit_logs: a row without a chain entry is refused',
                 HINT = 'See "Database guard" in docs/developer/AUDIT_SYSTEMS.md. Restore whole backups only.';

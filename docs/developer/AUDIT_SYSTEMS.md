@@ -113,7 +113,7 @@ run that makes the published head does not count, so where nothing was published
 
 | Table | Refused once the guard is on | Still allowed |
 |---|---|---|
-| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq`, `row_hash` or `row_mac`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
+| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq` or without well-formed digests in `row_hash` and `row_mac`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
 | `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE, a second genesis | an anchor of another kind |
 
 * **What it stops:** a mistaken, buggy or injected statement, also one that runs as the application's own role.
@@ -121,7 +121,7 @@ run that makes the published head does not count, so where nothing was published
   superuser can do anything. The runtime role is most likely the owner today; splitting the two is the open part of
   #22004. The chain and its published head still show such a change.
 * **A damaged chain is not guarded.** While a full verification finds a fault, the guard does not switch on, also for a
-  fault that stays on record for good; each such run logs an error saying so. Accepting a known fault is #23983.
+  fault that stays on record for good; each such run logs a warning saying so. Accepting a known fault is #23983.
 * **Inserts stay possible**, and a row that is in cannot be removed. Whoever can run SQL can still add a false row with
   made-up hashes. The verification reports it, but the writer numbers on from it, and with the highest possible
   `chain_seq` no further audit row can be written until the table's owner removes that row.
@@ -133,8 +133,9 @@ run that makes the published head does not count, so where nothing was published
   on, on purpose.
 * **Is lifting recorded?** Not by PostgreSQL. Every full verification, clean or not, looks for the triggers. When the
   guard was put into effect and one is missing or disabled, it records an `audit.guard_missing` event with the name,
-  each time until it is back. Two things leave no event: lifting the guard and putting it back between two full runs,
-  and replacing a trigger's function. A change to a chained row made meanwhile is still found by the chain.
+  each time until it is back. Three things leave no event: lifting the guard and putting it back between two full
+  runs, replacing a trigger's function, and removing the `guard` row after lifting the trigger that protects it. A
+  change to a chained row made meanwhile is still found by the chain.
 * An `UPDATE` of stored audit rows in a migration fails, as it should (#17038). `ALTER TABLE` is **not** guarded: a
   changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
 * **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump

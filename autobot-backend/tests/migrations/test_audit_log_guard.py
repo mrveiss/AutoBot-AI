@@ -59,6 +59,8 @@ _OTHER_REFUSED = (
     "VALUES (gen_random_uuid(), 'sneaky', 'x', 'success', '{}')",
     "INSERT INTO audit_logs (id, action, resource_type, outcome, details, chain_seq) "
     "VALUES (gen_random_uuid(), 'sneaky', 'x', 'success', '{}', 1000)",
+    "INSERT INTO audit_logs (id, action, resource_type, outcome, details, chain_seq, row_hash, row_mac) "
+    "VALUES (gen_random_uuid(), 'sneaky', 'x', 'success', '{}', 1000, 'no digest', repeat('0', 64))",
     "UPDATE audit_chain_anchors SET kind = 'off' WHERE kind = 'guard'",
     "DELETE FROM audit_chain_anchors WHERE kind = 'guard'",
     "TRUNCATE audit_chain_anchors",
@@ -182,8 +184,8 @@ async def test_a_disabled_trigger_keeps_the_guard_off_and_is_recorded_once_it_wa
     assert await _guard_rows(sessions) == [1]
     await chain._exec(sessions, alter.format("DISABLE"))
     await _switch_on(sessions, monkeypatch)
-    await db_guard.check_after_failure()
-    assert events.await_count == 2, "a clean and a failed full run both look"
+    await db_guard.check()
+    assert events.await_count == 2, "a full run looks whether or not it counts as a success"
     for call in events.await_args_list:
         assert call.args[0].action == "audit.guard_missing"
         assert call.args[0].metadata == {"missing_or_disabled": ["audit_logs_guard_truncate"]}

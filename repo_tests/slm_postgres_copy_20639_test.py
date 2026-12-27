@@ -203,12 +203,13 @@ def test_a_custom_slm_role_exists_afterwards_and_can_read_the_copy(clusters) -> 
     assert new.sql("autobot_slm", "SET ROLE slm_app; SELECT v FROM t") == "node-1"
 
 
+_DIGEST = "repeat('0', 64)"
 #: A database with one row from before the chain and two chained ones, and the guard on.
 _GUARDED = (
     "CREATE TABLE audit_logs (chain_seq bigint, actor text, row_hash text, row_mac text, user_id uuid, org_id uuid)",
     "CREATE TABLE audit_chain_anchors (kind text, seq bigint)",
     *INSTALL_STATEMENTS,
-    "INSERT INTO audit_logs VALUES (NULL, 'old'), (1, 'a', 'h', 'm'), (2, 'b', 'h', 'm')",
+    f"INSERT INTO audit_logs SELECT v.*, {_DIGEST}, {_DIGEST} FROM (VALUES (NULL, 'old'), (1, 'a'), (2, 'b')) v",
     "INSERT INTO audit_chain_anchors VALUES ('genesis', 0), ('guard', 2)",
 )
 
@@ -240,7 +241,7 @@ def test_a_guarded_audit_log_is_copied_also_over_a_guarded_partial_copy(clusters
     _guard(old)
     new.sql("postgres", "CREATE DATABASE slm_users")
     _guard(new)
-    new.sql("slm_users", "INSERT INTO audit_logs VALUES (3, 'only in the partial copy', 'h', 'm')")
+    new.sql("slm_users", f"INSERT INTO audit_logs VALUES (3, 'only in the partial copy', {_DIGEST}, {_DIGEST})")
     done = _copy(old, new, old.data)
     assert done.returncode == 0, done.stderr
     _assert_guarded(new)
@@ -252,7 +253,7 @@ def test_a_backup_is_restored_over_a_guarded_audit_log(clusters) -> None:
     _seed_old(old)
     _guard(old)
     dump = _client(old, "pg_dumpall", "--clean", "--if-exists").stdout
-    old.sql("slm_users", "INSERT INTO audit_logs VALUES (3, 'after the backup', 'h', 'm')")
+    old.sql("slm_users", f"INSERT INTO audit_logs VALUES (3, 'after the backup', {_DIGEST}, {_DIGEST})")
     errors = [
         line for line in _client(old, "psql", "-X", "postgres", stdin=dump).stderr.splitlines() if "ERROR" in line
     ]

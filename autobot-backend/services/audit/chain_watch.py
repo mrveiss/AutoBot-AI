@@ -135,20 +135,20 @@ async def _record_failed(report: IntegrityReport, *, covers_chain: bool) -> None
     await audit.record(_failure_event(report))
 
 
-async def _record_ok(report: IntegrityReport, *, full: bool) -> None:
-    """Store a clean run. Only one whose tail matched counts as a success; an unread tail is not stored at all.
+async def _record_ok(report: IntegrityReport, *, full: bool) -> bool:
+    """Store a clean run, and say whether it is stored as a success.
 
-    A full one that counts also puts the database guard into effect (#22004).
+    Only a run whose tail matched counts as one; an unread tail is not stored at all.
     """
     if report.tail_check == integrity.TAIL_UNAVAILABLE:
         logger.warning("Audit chain: rows verified, but the tail could not be compared; result not stored")
-        return
+        return False
     compared = report.tail_check in (integrity.TAIL_MATCHED, integrity.TAIL_NOT_STARTED)
     scopes = [chain_head.SCOPE_NEW_ROWS, *([chain_head.SCOPE_FULL] if full else [])] if compared else []
     if not await _store_verified(report, scopes=scopes):
         logger.warning("Audit chain: clean result not stored; a failure was recorded meanwhile, or Redis failed")
-    elif full and compared:
-        await db_guard.ensure_on(report)
+        return False
+    return compared
 
 
 async def _run(from_seq: int | None, published: Published, *, covers_chain: bool) -> IntegrityReport:
@@ -156,12 +156,13 @@ async def _run(from_seq: int | None, published: Published, *, covers_chain: bool
     report = await integrity.verify_chain(from_seq, published)
     await _settle_mark(report)
     await _publish_live(published, report.head_seq, report.head_hash)
+    full, succeeded = covers_chain and from_seq is None, False
     if not report.ok:
         await _record_failed(report, covers_chain=covers_chain)
-        if covers_chain and from_seq is None:
-            await db_guard.check_after_failure()
     elif covers_chain:
-        await _record_ok(report, full=from_seq is None)
+        succeeded = await _record_ok(report, full=full)
+    if full:  # a success puts the database guard into effect (#22004); every other full run looks after it
+        await (db_guard.ensure_on(report) if succeeded else db_guard.check())
     return report
 
 

@@ -526,7 +526,7 @@ jobs:
           allowed = [str(s) for s in statements if not refused(s)]
           assert not allowed, f"::error::the guard let these through: {allowed}"
 
-          run(logs.insert().values(**row, chain_seq=3, row_hash="0", row_mac="0"))
+          run(logs.insert().values(**row, chain_seq=3, row_hash="0" * 64, row_mac="0" * 64))
           run(users.delete().where(users.c.id == user_id))
           run(orgs.delete().where(orgs.c.id == org_id))
           linked = select(func.count()).where(logs.c.user_id.is_not(None) | logs.c.org_id.is_not(None))
