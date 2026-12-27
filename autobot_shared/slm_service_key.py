@@ -143,12 +143,17 @@ def _reserve_line(handle: BinaryIO, raw: bytes) -> int:
 
 
 def _set_if_absent(redis: Any, name: str, key: str, ttl: int) -> str:
-    """What Redis holds after a write that never overwrites; ``""`` when it cannot be told."""
-    try:
-        _ask(redis.set, name, key, nx=True, ex=ttl)
+    """What Redis holds after a write that never overwrites; ``""`` when it cannot be told.
+
+    A confirmed write needs no second look: a failing read would leave our own key in Redis only. A lost
+    write, or one whose answer never came, is read back.
+    """
+    with contextlib.suppress(_RedisUnreadable):
+        if _ask(redis.set, name, key, nx=True, ex=ttl):
+            return key
+    with contextlib.suppress(_RedisUnreadable):
         return _stored_key(redis, name)
-    except _RedisUnreadable:
-        return ""
+    return ""
 
 
 def _create(handle: BinaryIO, raw: bytes, redis: Any, name: str, ttl: int) -> str:

@@ -156,6 +156,33 @@ def test_redis_failing_at_the_write_leaves_the_file_as_it_was(tmp_path: Path, mo
     assert path.read_text(encoding="utf-8") == _BASE
 
 
+def test_a_confirmed_write_is_kept_without_reading_redis_again(tmp_path: Path, monkeypatch) -> None:
+    """Otherwise a read failing right after it left this run's own key in Redis only, for a person to repair."""
+    path, redis = _file(tmp_path), _Redis()
+    write = redis.set
+
+    def write_then_go_down(*args, **options):
+        redis.down = True
+        return write(*args, **options)
+
+    monkeypatch.setattr(redis, "set", write_then_go_down)
+    assert _ensure(path, redis) == subject.CREATED
+    assert _key_of(path) == redis.stored != ""
+
+
+def test_a_write_whose_answer_was_lost_is_read_back(tmp_path: Path, monkeypatch) -> None:
+    path, redis = _file(tmp_path), _Redis()
+    write = redis.set
+
+    def write_and_lose_the_answer(*args, **options):
+        write(*args, **options)
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(redis, "set", write_and_lose_the_answer)
+    assert _ensure(path, redis) == subject.CREATED
+    assert _key_of(path) == redis.stored != ""
+
+
 @pytest.mark.parametrize("won", ["c" * 20, "c" * 90])
 def test_another_writers_key_of_any_length_ends_the_file_cleanly(tmp_path: Path, won: str) -> None:
     path, redis = _file(tmp_path), _Redis()
