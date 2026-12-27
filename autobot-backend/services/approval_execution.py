@@ -116,6 +116,7 @@ _ADMIN_ONLY: set[str] = set()
 
 #: ``("action" | "resume", name)`` -> the package that registered it (#23844). It outlives the package: the name stays
 #: that package's, and an approval naming it stays frozen, until the base registers the name itself.
+#: This, and the limits it stands for, last for the process: one that never loaded the package has none of them.
 _PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
 
 
@@ -127,7 +128,9 @@ def _claim_name(kind: str, name: str, *, taken: bool) -> None:
     """
     owner, key = current_plugin(), (kind, name)
     if owner is None:
-        _PACKAGE_OWNERS.pop(key, None)
+        if _PACKAGE_OWNERS.pop(key, None) is not None and kind == "action":
+            _DECLINED_HANDLERS.pop(name, None)  # the package's own, which the base's registration may not replace
+            _DECISION_REVIEWS.pop(name, None)
         return
     holder = _PACKAGE_OWNERS.get(key)
     if holder != owner and (holder is not None or taken):

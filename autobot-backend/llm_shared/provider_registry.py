@@ -43,6 +43,7 @@ from autobot_shared.llm_provider_candidates import (
     describe_exclusions,
     describe_exhaustion,
 )
+from autobot_shared.llm_provider_names import former_provider_name
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_attribution import registering_for_host
 from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_prefix
@@ -271,7 +272,8 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         """
         from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-        provider_class = ephemeral_provider_classes().get(provider_name)
+        classes = ephemeral_provider_classes()  # one is still listed under the name it had before a rename
+        provider_class = classes.get(provider_name) or classes.get(former_provider_name(provider_name))
         if provider_class is None:
             logger.warning("Unknown provider for ephemeral instantiation: %s", provider_name)
             return None
@@ -293,6 +295,7 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
 
         A run's own settings for *name* give a provider built from them, or None when they cannot build one.
         """
+        name = self.current_name(name)
         run_ctx = get_run_credentials()  # runtime credential override (GH#9037)
         runtime_creds = run_ctx.get_credentials(name) if run_ctx else None
         if runtime_creds:
@@ -339,8 +342,9 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
     async def _candidate_selection(self, provider_name: str | None, conversation_id: str | None, org_id: str | None):
         """The candidates in priority order (rules in autobot_shared/llm_provider_candidates.py)."""
         await self._refresh_ownership()
-        pinned = self._conversation_overrides.get(conversation_id) if conversation_id else None
-        org_preference = await self._resolve_org_provider(org_id)  # Issue #4451
+        provider_name = self.current_name(provider_name)
+        pinned = self.current_name(self._conversation_overrides.get(conversation_id)) if conversation_id else None
+        org_preference = self.current_name(await self._resolve_org_provider(org_id))  # Issue #4451
         selection = build_candidate_selection(
             explicit=provider_name,
             conversation_preference=pinned,
@@ -348,10 +352,13 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
             chain=self._fallback_chain,
             registered=self._providers,
         )
-        chosen = provider_name or pinned or org_preference
-        if why := self.refusal_for(chosen):
+        # A provider the request or conversation named is refused when it cannot be given; an organisation's
+        # preference only when a package holds it (#17223 decides the rest).
+        named = provider_name or pinned
+        why = self.refusal_for(named or (org_preference if self.held_reason(org_preference) else None))
+        if why:
             logger.error("%s", why)
-        return replace(selection, candidates=self._offered(selection.candidates, chosen))
+        return replace(selection, candidates=[] if why else self._offered(selection.candidates))
 
     async def operator_candidates(
         self, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
@@ -510,13 +517,22 @@ def _populate_default_providers(registry: ProviderRegistry) -> None:
 # Singleton accessor
 # ---------------------------------------------------------------------------
 
+
 # Process-level ProviderRegistry singleton: the first caller triggers lazy
 # initialisation of default providers from the SSOT config. Population
 # failures are logged, never raised (see gated_registry_singleton, #11664).
+def _skip_unregistered_hops(registry: ProviderRegistry) -> None:
+    """The shipped fallback chains skip what the process's registry cannot reach (#23844)."""
+    from llm_shared.fallback_chain import get_fallback_chain_manager
+
+    get_fallback_chain_manager().skip_unregistered(registry.can_reach)
+
+
 get_provider_registry = gated_registry_singleton(
     ProviderRegistry,
     _populate_default_providers,
     log=logger,
+    post_populate=_skip_unregistered_hops,
 )
 
 

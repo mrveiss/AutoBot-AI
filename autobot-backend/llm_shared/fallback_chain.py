@@ -19,8 +19,9 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from typing import Dict, List, NamedTuple, Optional
+from typing import Callable, Dict, List, NamedTuple, Optional
 
+from autobot_shared.llm_provider_names import current_provider_name
 from autobot_shared.llm_provider_order import ORDER_ENV_VAR, provider_is_permitted
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
@@ -174,6 +175,7 @@ class FallbackChainManager:
 
     def __init__(self) -> None:
         self._chains: Dict[str, FallbackChain] = {}
+        self._reachable: Optional[Callable[[str], bool]] = None
         self._load_default_chains()
         self._load_env_chains()
 
@@ -296,8 +298,9 @@ class FallbackChainManager:
             part = part.strip()
             if ":" in part:
                 provider, model = part.split(":", 1)
-                fallback_providers.append(provider.strip())
-                fallback_models.append(_canonical_model(model.strip(), source, provider.strip()))
+                provider = current_provider_name(provider.strip())
+                fallback_providers.append(provider)
+                fallback_models.append(_canonical_model(model.strip(), source, provider))
             else:
                 fallback_providers.append(None)  # type: ignore[arg-type]
                 fallback_models.append(_canonical_model(part, source))
@@ -318,6 +321,15 @@ class FallbackChainManager:
     def get_chain(self, model: str) -> Optional[FallbackChain]:
         """Get fallback chain for a model."""
         return self._chains.get(model.lower())
+
+    def skip_unregistered(self, reachable: Callable[[str], bool]) -> None:
+        """Skip a shipped chain's hop to a provider *reachable* says no to; an operator's hops are kept (#23844)."""
+        self._reachable = reachable
+
+    def _may_hop(self, chain: FallbackChain, provider: str) -> bool:
+        if not provider_is_permitted(provider):
+            return False
+        return chain.operator_configured or self._reachable is None or self._reachable(provider)
 
     def _first_permitted(self, chain: FallbackChain, current: str) -> Optional[FallbackHop]:
         """Advance through *chain* from *current* to the first permitted hop.
@@ -343,14 +355,10 @@ class FallbackChainManager:
             if model in seen:
                 return None
             seen.add(model)
-            if provider is None or provider_is_permitted(provider):
+            if provider is None or self._may_hop(chain, provider):
                 return FallbackHop(model, provider, chain.operator_configured)
-            logger.debug(
-                "Fallback hop %s via %s skipped: %s holds that provider out of the chain",
-                model,
-                provider,
-                ORDER_ENV_VAR,
-            )
+            why = "not registered, or held out of the chain by " + ORDER_ENV_VAR
+            logger.debug("Fallback hop %s via %s skipped: %s", model, provider, why)
 
     def get_next_fallback(
         self, current_model: str, current_provider: Optional[str] = None

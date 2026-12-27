@@ -115,3 +115,15 @@ async def test_declining_after_the_unload_is_recorded(monkeypatch):
 
     assert [action for action, _ in recorded] == [f"declined:{ACTION}"]
     assert "not loaded" in recorded[0][1]
+
+
+def test_the_base_taking_over_a_name_drops_the_packages_declined_handler_and_review():
+    async def review(approval, session):
+        return False
+
+    _register(PACKAGE, on_declined=_handler, review=review)
+
+    ae.register_post_approval_action(ACTION, _handler, proposed_by="base.module")
+
+    assert ACTION not in ae._DECLINED_HANDLERS
+    assert ACTION not in ae._DECISION_REVIEWS

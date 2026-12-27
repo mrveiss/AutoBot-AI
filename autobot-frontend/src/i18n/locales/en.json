@@ -380,7 +380,9 @@
       "send": "Compare",
       "streaming": "Streaming…",
       "done": "Done",
-      "error": "Error"
+      "error": "Error",
+      "unavailable": "unavailable",
+      "modelFromProvider": "{model} ({provider})"
     },
     "input": {
       "retryUpload": "Retry upload",

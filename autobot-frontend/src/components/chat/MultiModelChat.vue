@@ -15,9 +15,12 @@
             type="checkbox"
             :value="model"
             v-model="selectedModels"
-            :aria-label="model"
+            :aria-label="modelLabel(model)"
           />
-          <span class="multi-model-chat__model-name">{{ model }}</span>
+          <span class="multi-model-chat__model-name">{{ modelLabel(model) }}</span>
+          <span v-if="isUnavailable(model)" class="multi-model-chat__model-unavailable">
+            {{ $t('chat.compare.unavailable') }}
+          </span>
           <span
             v-if="contextWindowLabel[model]"
             class="multi-model-chat__model-ctx"
@@ -67,7 +70,7 @@
         }"
       >
         <div class="multi-model-chat__response-header">
-          <span class="multi-model-chat__response-model">{{ model }}</span>
+          <span class="multi-model-chat__response-model">{{ modelLabel(model) }}</span>
           <span
             v-if="state.error"
             class="multi-model-chat__response-badge multi-model-chat__response-badge--error"
@@ -100,22 +103,22 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed } from 'vue'
 import { useMultiModelCompare } from '@/composables/useMultiModelCompare'
 // GH#8990: show per-model context window in picker
-import { useModelPicker } from '@/composables/useModelPicker'
+import { modelSpec, useModelPicker } from '@/composables/useModelPicker'
 
 const { responses, selectedModels, isComparing, compare, reset } = useMultiModelCompare()
 // #10755/#10718: source the model list from the live /api/models endpoint (no
 // hardcoded defaults) and seed the selection once it loads — shared wiring.
-const { models: llmModels, availableModels } = useModelPicker(selectedModels)
+const { models: llmModels, availableModels, modelLabel, isUnavailable } = useModelPicker(selectedModels)
 
 const promptText = ref('')
 
-// Map model name → formatted context window label (GH#8990)
+// Map model spec → formatted context window label (GH#8990)
 const contextWindowLabel = computed(() => {
   const map: Record<string, string> = {}
   for (const m of llmModels.value) {
     if (!m.context_window) continue
     const cw = m.context_window
-    map[m.name] = cw >= 1_000_000
+    map[modelSpec(m)] = cw >= 1_000_000
       ? `${(cw / 1_000_000).toFixed(1)}M`
       : cw >= 1_000
       ? `${Math.round(cw / 1_000)}k`
@@ -176,6 +179,11 @@ defineExpose({ reset })
 .multi-model-chat__model-name {
   font-family: ui-monospace, monospace;
   font-size: var(--text-xs);
+}
+
+.multi-model-chat__model-unavailable {
+  font-size: var(--text-xs);
+  color: var(--color-error);
 }
 
 .multi-model-chat__model-ctx {

@@ -52,7 +52,7 @@ from llm_shared.tiered_routing.base_strategy import RoutingStrategy
 from llm_shared.tiered_routing.registry import get_active_router
 from llm_shared.types import LLMType
 from services.chat_budget_gate import chat_budget_refusal, enforce_chat_budget
-from services.llm_default_route import DefaultRoute, active_provider, default_route
+from services.llm_default_route import DefaultRoute, active_provider, default_route, stream_failure
 from services.llm_fallback_chain import (
     StreamRetry,
     apply_rate_limit_fallback,
@@ -335,7 +335,7 @@ class LLMService(LLMResponseCacheMixin):
             provider, failure = await route.resolve(self._registry, current_provider_name, conversation_id)
             if provider is None:
                 self._error_count += 1
-                raise RuntimeError(failure or "No available LLM provider for streaming request")
+                raise stream_failure(failure or "No available LLM provider for streaming request")
 
             request.model_name = current_model
             attempt_key = track_attempt(

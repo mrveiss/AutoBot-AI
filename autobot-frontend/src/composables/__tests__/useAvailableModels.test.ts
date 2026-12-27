@@ -4,11 +4,18 @@
 // Author: mrveiss
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { defineComponent, h, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
 
 const call = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({ default: { call: (...a: unknown[]) => call(...a) } }))
 
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: (_key: string, p: { model: string; provider: string }) => `${p.model} (${p.provider})` }),
+}))
+
 import { useAvailableModels } from '../useAvailableModels'
+import { useModelPicker } from '../useModelPicker'
 
 function deferred<T>() {
   let resolve!: (v: T) => void
@@ -72,5 +79,53 @@ describe('useAvailableModels retry (#23175)', () => {
     d.reject(new Error('second'))
     await Promise.all([a, b])
     expect(m.error.value).toBe('second')
+  })
+})
+
+describe('useModelPicker names the provider of each model (#23844)', () => {
+  const listed = [
+    { name: 'llama3:8b', provider: 'ollama', available: true },
+    { name: 'google/gemma-2-9b-it', provider: 'openrouter', available: true },
+    { name: 'gpt-4', provider: 'openai', available: true },
+    { name: 'gpt-4', provider: 'custom_openai', available: true },
+  ]
+
+  beforeEach(() => {
+    call.mockReset()
+    call.mockResolvedValue({ models: listed, providers_queried: [], providers_errored: [] })
+  })
+
+  async function pick(saved: string[]) {
+    const selected = ref<string[]>(saved)
+    let picker!: ReturnType<typeof useModelPicker>
+    mount(
+      defineComponent({
+        setup() {
+          picker = useModelPicker(selected)
+          return () => h('div')
+        },
+      }),
+    )
+    await flushPromises()
+    return { selected, picker }
+  }
+
+  it('seeds the selection with provider/model specs', async () => {
+    const { selected } = await pick([])
+    expect(selected.value).toContain('openrouter/google/gemma-2-9b-it')
+    expect(selected.value).toContain('ollama/llama3:8b')
+  })
+
+  it('maps a saved bare name through the list and keeps an unlisted one as unavailable', async () => {
+    const { selected, picker } = await pick(['llama3:8b', 'google/gemma-2-9b-it', 'gone:1b'])
+    expect(selected.value).toEqual(['ollama/llama3:8b', 'openrouter/google/gemma-2-9b-it', 'gone:1b'])
+    expect(picker.isUnavailable('gone:1b')).toBe(true)
+    expect(picker.isUnavailable('ollama/llama3:8b')).toBe(false)
+  })
+
+  it('shows the provider only where two providers list the same name', async () => {
+    const { picker } = await pick([])
+    expect(picker.modelLabel('ollama/llama3:8b')).toBe('llama3:8b')
+    expect(picker.modelLabel('openai/gpt-4')).toBe('gpt-4 (openai)')
   })
 })

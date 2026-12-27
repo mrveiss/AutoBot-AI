@@ -82,13 +82,13 @@ async def assert_provider_call_allowed(provider: Any) -> None:
 async def switch_refusal(
     registry: Any, provider_name: str | None = None, conversation_id: str | None = None, model_name: str | None = None
 ) -> str | None:
-    """Why *registry* had no provider to give, when a reason is known: the chosen provider belongs to a package
-    that is not enabled (#23844), or the switch refuses one this request could use. None otherwise.
+    """Why *registry* had no provider to give, when a reason is known: the chosen provider is not registered or
+    belongs to a package that is not enabled (#23844), or the switch refuses one this request could use.
 
     For a caller left without a provider, with the arguments it asked for one: "none available" would send the user
     looking at keys and networks. A registered provider that the request could not have used is not a reason.
     """
-    if (why := _held_refusal(registry, provider_name, conversation_id)) is not None:
+    if (why := _chosen_refusal(registry, provider_name, conversation_id)) is not None:
         return why
     if not external_apis_disabled():
         return None
@@ -106,7 +106,7 @@ async def switch_refusal(
     )
 
 
-def _held_refusal(registry: Any, provider_name: str | None, conversation_id: str | None) -> str | None:
+def _chosen_refusal(registry: Any, provider_name: str | None, conversation_id: str | None) -> str | None:
     chosen = provider_name
     if not chosen and conversation_id:
         pinned = getattr(registry, "get_conversation_provider_name", None)

@@ -70,11 +70,15 @@ async def _get_compare_interface() -> object:
 
 
 def _parse_provider_model(spec: str) -> tuple[str, str]:
-    """Split 'provider/model' → (provider, model).  Plain strings become (spec, '')."""
-    if "/" in spec:
-        provider, _, model = spec.partition("/")
-        return provider.strip(), model.strip()
-    return spec.strip(), ""
+    """(provider, model) of a spec. The part before '/' is a provider only when it is a provider's name; else the
+    whole spec is the model, as the pages send it (``name:tag``, ``hf.co/...``), and it names no provider."""
+    from llm_shared import get_provider_registry
+    from llm_shared.provider_ownership import names_a_provider
+
+    head, _, model = spec.strip().partition("/")
+    if names_a_provider(get_provider_registry(), head.strip()):
+        return head.strip(), model.strip()
+    return "", spec.strip()
 
 
 def _build_compare_request(model_spec: str, messages: List[Dict], user_id: str | None):
