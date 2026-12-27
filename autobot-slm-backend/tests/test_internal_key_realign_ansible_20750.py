@@ -119,6 +119,7 @@ def _run(
         "internal_api_key_loaded_file": str(env_file),
         "internal_api_key_backend_url": backend.url,
         "slm_node_id": "node-b",
+        "autobot": {"base_dir": str(_REPO)},  # group_vars/all.yml in a real run; default() evaluates it always
         "slm_service_key_python": sys.executable,
         "slm_service_key_pythonpath": str(_REPO),
         "autobot_restart_services": restart,

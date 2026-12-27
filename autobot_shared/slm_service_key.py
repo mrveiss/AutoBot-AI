@@ -52,6 +52,9 @@ FILE_NOT_PRIVATE = "file_not_private"
 #: Characters of a key this module creates: 256 bits in hex.
 _KEY_LENGTH = 64
 
+#: A comment as long as the line of such a key: it holds the place in the file while Redis is asked.
+_RESERVED_LINE = b"#" * (len(SERVICE_KEY_ENV) + 1 + _KEY_LENGTH) + b"\n"
+
 _NOTHING_CHANGED = "Nothing was changed; replacing a stored key needs a person's approval (#17038)."
 
 #: What the update summary says for each outcome. Fixed texts: none can carry a value.
@@ -138,8 +141,26 @@ def _reserve_line(handle: BinaryIO, raw: bytes) -> int:
     or a read-only file fails here, while neither side has a key, and not after Redis got one.
     """
     lead = b"" if not raw or raw.endswith(b"\n") else b"\n"
-    _write_at(handle, len(raw), lead + b"#" * (len(SERVICE_KEY_ENV) + 1 + _KEY_LENGTH) + b"\n")
+    _write_at(handle, len(raw), lead + _RESERVED_LINE)
     return len(raw) + len(lead)
+
+
+def _from(handle: BinaryIO, offset: int) -> bytes:
+    """What the file holds from *offset* on now: not through *handle*'s buffer, which misses other writers."""
+    return os.pread(handle.fileno(), os.fstat(handle.fileno()).st_size, offset)
+
+
+def _fill_line(handle: BinaryIO, line_at: int, line: bytes) -> None:
+    """Put *line* where the reserved comment stands; whatever another program added after it meanwhile stays."""
+    rest, spare = _from(handle, line_at), len(_RESERVED_LINE) - len(line)
+    if rest == _RESERVED_LINE:
+        _write_at(handle, line_at, line)
+        handle.truncate(line_at + len(line))  # another writer's key may be shorter than the reserved line
+    elif rest.startswith(_RESERVED_LINE) and spare >= 0:
+        _write_at(handle, line_at, line + (b"#" * (spare - 1) + b"\n" if spare else b""))
+    else:
+        lead = b"" if rest.endswith(b"\n") else b"\n"
+        _write_at(handle, line_at + len(rest), lead + line)
 
 
 def _set_if_absent(redis: Any, name: str, key: str, ttl: int) -> str:
@@ -161,10 +182,10 @@ def _create(handle: BinaryIO, raw: bytes, redis: Any, name: str, ttl: int) -> st
     line_at = _reserve_line(handle, raw)
     stored = _set_if_absent(redis, name, secrets.token_hex(_KEY_LENGTH // 2), ttl)
     if not stored:
-        handle.truncate(len(raw))  # without the reserved line, as it was
+        if _from(handle, line_at) == _RESERVED_LINE:  # else something was added since, and the comment stays
+            handle.truncate(len(raw))
         return REDIS_UNREADABLE
-    _write_at(handle, line_at, f"{SERVICE_KEY_ENV}={stored}\n".encode("utf-8"))
-    handle.truncate()  # another writer's key may be shorter than the reserved line
+    _fill_line(handle, line_at, f"{SERVICE_KEY_ENV}={stored}\n".encode("utf-8"))
     return CREATED
 
 
@@ -233,7 +254,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _arguments(argv)
     try:
         # What the SLM's unit loads: its Redis login and service id, on top of what the caller set.
-        os.environ.update(parse_env_file(args.secrets_file))
+        values = parse_env_file(args.secrets_file)
+        os.environ.update(values)
+        if _key_in(values):  # also from an `export` line, which `ensure` counts as a key
+            os.environ[SERVICE_KEY_ENV] = _key_in(values)
     except EnvFileUnreadable:
         if args.command == "sign":
             return 1

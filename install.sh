@@ -657,7 +657,7 @@ INVENTORY
         autobot_internal_api_key=$(grep -oP '^AUTOBOT_INTERNAL_API_KEY=\K.+' "${SECRETS_FILE}" 2>/dev/null | head -1 || true); autobot_internal_api_key=${autobot_internal_api_key:-$(openssl rand -hex 32)}  # #10200: the SLM's canonical key (#20750); a reinstall keeps it
         # Issue #2758: detect the primary outbound IP so SLM_EXTERNAL_URL is set, not left to the Python fallback.
         local_ip="$(detect_local_ip)"; detect_network
-        local slm_service_key; slm_service_key=$(grep -oP '^SLM_SERVICE_KEY=\K.+' "${SECRETS_FILE}" 2>/dev/null | tail -1 || true)  # #20750: a reinstall keeps it, Redis holds its pair
+        local slm_service_key; slm_service_key=$(grep -oP '^(export )?SLM_SERVICE_KEY=\K.+' "${SECRETS_FILE}" 2>/dev/null | tail -1 || true)  # #20750: a reinstall keeps it, Redis holds its pair
         (umask 077; cat > "${SECRETS_FILE}") << EOF  # created 0600, never briefly world-readable under the tree's 022
 SLM_SECRET_KEY=${secret_key}
 SLM_ENCRYPTION_KEY=${encryption_key}

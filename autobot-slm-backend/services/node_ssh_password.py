@@ -30,6 +30,7 @@ from autobot_shared.slm_credential_actions import (
     claim_path,
     is_split_without_tls,
 )
+from autobot_shared.slm_service_key import SigningKeyMissing
 from config import settings
 from models.database import Node
 from services.node_ssh_key_probe import key_auth_and_sudo_work
@@ -81,9 +82,15 @@ async def propose_password_deletion(node: Node) -> bool:
                 url, json=body, headers=node_proxy.signed_internal_headers("POST", PROPOSAL_PATH)
             )
         response.raise_for_status()
-    except (httpx.HTTPError, EgressBlockedError) as exc:  # enrollment has committed: this never raises out
+    except (
+        httpx.HTTPError,
+        EgressBlockedError,
+        SigningKeyMissing,
+    ) as exc:  # enrollment has committed: this never raises out
         if isinstance(exc, EgressBlockedError):
             reason = "the backend's address is refused by the egress policy"
+        elif isinstance(exc, SigningKeyMissing):  # gone since the check above; the request was not sent
+            reason = "the signing key is unset"
         elif isinstance(exc, httpx.HTTPStatusError):
             reason = f"backend answered HTTP {exc.response.status_code}"
         else:
@@ -126,6 +133,8 @@ async def _claim_approval(approval_id: uuid.UUID, node_id: str) -> None:
                 json={"action": SSH_PASSWORD_DELETE.name, "node_id": node_id},
                 headers=node_proxy.signed_internal_headers("POST", path),
             )
+    except SigningKeyMissing as exc:  # gone since the check above; the request was not sent
+        raise DeletionRefused(503, "the backend cannot be asked to verify the approval") from exc
     except EgressBlockedError as exc:
         raise DeletionRefused(503, "the backend's address is refused by the egress policy") from exc
     except httpx.HTTPError as exc:

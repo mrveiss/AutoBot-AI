@@ -42,6 +42,7 @@ _load("models.schemas_node_ssh_password", "models/schemas_node_ssh_password.py")
 route = _load("node_ssh_password_internal_under_20046_test", "api/node_ssh_password_internal.py")
 csrf = _load("security_headers_under_20046_test", "middleware/security_headers.py")  # the REAL CSRF guard
 ssh = sys.modules["services.node_ssh_password"]  # the very module the route imported, so patches reach both
+approvals = _load("slm_approval_client_under_20046_test", "services/slm_approval_client.py")
 assert not isinstance(ssh.delete_stored_password, MagicMock), "services.node_ssh_password is a stub"
 for _name in [n for n in sys.modules if n not in _BEFORE]:
     del sys.modules[_name]
@@ -515,6 +516,25 @@ async def test_a_refused_backend_address_never_raises_out_of_the_proposal(_egres
         assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
     client.post.assert_not_called()
     assert "egress policy" in str(error.call_args)
+
+
+async def test_a_signing_key_that_goes_missing_before_the_request_is_a_plain_refusal(
+    _egress_checked, monkeypatch, caplog
+) -> None:
+    """#20750: the key can go between the check and the signing; no caller sees the bare exception, nothing is sent."""
+    client = _Client(_ok())
+    _configure(monkeypatch, client)
+    monkeypatch.setattr(approvals, "assert_egress_policy", _egress_checked)
+    monkeypatch.setattr(ssh.node_proxy, "signed_internal_headers", MagicMock(side_effect=ssh.SigningKeyMissing()))
+    with caplog.at_level("ERROR"):
+        assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
+    assert "signing key" in caplog.text
+    with pytest.raises(ssh.DeletionRefused) as deletion:
+        await ssh._claim_approval(_APPROVAL, "node-a")
+    with pytest.raises(approvals.ApprovalRefused) as approval:
+        await approvals.post_to_queue("/api/internal/x", {})
+    assert (deletion.value.status_code, approval.value.status_code) == (503, 503)
+    client.post.assert_not_awaited()
 
 
 # --- through the REAL CSRF middleware (#20046): the backend's DELETE carries only the internal key ---

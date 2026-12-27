@@ -10,7 +10,9 @@ layer. Only Redis is faked, holding the key as the SLM's ensure step stores it.
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI, Header, HTTPException
@@ -20,6 +22,7 @@ from autobot_shared import node_proxy
 from autobot_shared.service_signing import service_key_name
 from autobot_shared.slm_credential_actions import PROPOSAL_PATH
 from middleware import service_auth_enforcement as enforcement
+from middleware import service_auth_logging as logging_only
 from security import service_auth
 
 _SIGNING, _INTERNAL = "c" * 64, "internal-sample"  # pragma: allowlist secret -- fixture values
@@ -90,3 +93,21 @@ def test_the_signature_does_not_replace_the_routes_own_key_check(client: TestCli
 
 def test_the_signed_prefix_is_one_the_middleware_enforces() -> None:
     assert enforcement.requires_service_auth(node_proxy.SIGNED_PATH_PREFIX)
+
+
+@pytest.mark.parametrize("module", [enforcement, logging_only], ids=["enforcement-off", "logging-only"])
+@pytest.mark.parametrize("signature, shown", [("e" * 64, "present"), (None, "missing")])
+def test_a_failed_check_logs_whether_there_was_a_signature_and_no_part_of_it(
+    monkeypatch, module, signature, shown
+) -> None:
+    refusal, logger = HTTPException(status_code=401, detail="Invalid signature"), MagicMock()
+    monkeypatch.setattr(module, "validate_service_auth", AsyncMock(side_effect=refusal))
+    monkeypatch.setattr(module, "logger", logger)
+    request = MagicMock(method="POST", headers={"X-Service-Signature": signature} if signature else {})
+    if module is enforcement:
+        asyncio.run(enforcement._log_only_auth_on_path(request, PROPOSAL_PATH))
+    else:
+        asyncio.run(logging_only.ServiceAuthLoggingMiddleware(MagicMock())._log_auth_result(request))
+    call = logger.warning.call_args
+    assert call.kwargs["headers"]["X-Service-Signature"] == shown
+    assert "eeee" not in str(call)

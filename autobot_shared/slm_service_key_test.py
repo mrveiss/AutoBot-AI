@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -197,6 +200,59 @@ def test_two_runs_end_with_one_key(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8").count("SLM_SERVICE_KEY=") == 1
 
 
+def test_two_runs_at_the_same_moment_end_with_one_key(tmp_path: Path, monkeypatch) -> None:
+    path, redis, start = _file(tmp_path), _Redis(), threading.Barrier(2)
+    read = redis.get
+
+    def slow_read(name: str):
+        answer = read(name)
+        time.sleep(0.05)  # without the file's lock both runs would find nothing here
+        return answer
+
+    monkeypatch.setattr(redis, "get", slow_read)
+
+    def run() -> str:
+        start.wait(timeout=10)
+        return _ensure(path, redis)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = [turn.result(timeout=30) for turn in [pool.submit(run), pool.submit(run)]]
+    assert sorted(outcomes) == [subject.CREATED, subject.RENEWED]
+    assert len(redis.writes) == 1 and _key_of(path) == redis.stored
+    assert path.read_text(encoding="utf-8").count("SLM_SERVICE_KEY=") == 1
+
+
+@pytest.mark.parametrize("won", [None, "c" * 20, "c" * 90], ids=["our-key", "shorter-key", "longer-key"])
+def test_a_setting_another_program_adds_meanwhile_stays(tmp_path: Path, monkeypatch, won) -> None:
+    path, redis = _file(tmp_path), _Redis()
+    redis.appears = won
+    write = redis.set
+
+    def write_while_the_file_grows(*args, **options):
+        with path.open("a", encoding="utf-8") as other:
+            other.write("ADDED_MEANWHILE=yes\n")
+        return write(*args, **options)
+
+    monkeypatch.setattr(redis, "set", write_while_the_file_grows)
+    assert _ensure(path, redis) == subject.CREATED
+    values = subject.parse_env_file(path)
+    assert (values["SLM_HOST"], values["ADDED_MEANWHILE"]) == ("sample", "yes")
+    assert values["SLM_SERVICE_KEY"] == redis.stored != ""
+
+
+def test_a_setting_added_before_redis_fails_stays_too(tmp_path: Path, monkeypatch) -> None:
+    path, redis = _file(tmp_path), _Redis()
+
+    def refuse_while_the_file_grows(*_args, **_options):
+        with path.open("a", encoding="utf-8") as other:
+            other.write("ADDED_MEANWHILE=yes\n")
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(redis, "set", refuse_while_the_file_grows)
+    assert _ensure(path, redis) == subject.REDIS_UNREADABLE
+    assert subject.parse_env_file(path) == {"SLM_HOST": "sample", "ADDED_MEANWHILE": "yes"}
+
+
 def test_a_side_that_cannot_be_read_creates_nothing(tmp_path: Path, monkeypatch) -> None:
     path, redis = _file(tmp_path), _Redis()
     assert _ensure(path, None) == subject.REDIS_UNREADABLE
@@ -265,6 +321,15 @@ def test_a_key_created_while_the_slm_runs_is_found_in_its_secrets_file(_no_key, 
     headers = subject.signed_headers("post", "/api/internal/x")
     expected = sign_request("slm-backend", redis.stored, "POST", "/api/internal/x", int(headers["X-Service-Timestamp"]))
     assert headers == expected
+
+
+def test_the_sign_command_takes_the_key_of_an_export_line(_no_key, tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    path = _file(tmp_path)
+    path.write_text(f"export SLM_SERVICE_KEY={_OURS}\n", encoding="utf-8")
+    assert subject.main(["--secrets-file", str(path), "sign", "POST", "/p"]) == 0
+    headers = json.loads(capsys.readouterr().out)
+    assert headers == sign_request("slm-backend", _OURS, "POST", "/p", int(headers["X-Service-Timestamp"]))
 
 
 def test_the_sign_command_prints_headers_or_fails_with_nothing_on_stdout(_no_key, tmp_path, monkeypatch, capsys):
