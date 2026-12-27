@@ -20,6 +20,7 @@ import sys
 import types
 from unittest.mock import MagicMock
 
+import autobot_shared.http_refusal  # noqa: F401 -- real before the stubs, so the route answers with the real texts
 from autobot_shared.paths import project_root
 
 # The real enums (a dependency-free module models.database re-exports), so models/schemas.py builds
@@ -81,7 +82,7 @@ def _install_stubs() -> None:
     database.SystemSecret = MagicMock()
     database.NodeStatus = NodeStatus
     database.BackupServiceType = BackupServiceType
-    sys.modules["services.ansible_secrets"]._SECRET_TO_DEPENDENT_ROLES = {"hf_token": ["tts-worker"]}
+    sys.modules["services.ansible_secrets"]._DEPENDENT_ROLES_BY_KEY = {"hf_token": ["tts-worker"]}
 
 
 def _real_load_schemas() -> None:

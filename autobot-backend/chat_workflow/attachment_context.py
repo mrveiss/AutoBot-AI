@@ -460,7 +460,7 @@ async def deliver_notices(session_id: str, llm_params: Dict[str, Any], stream_ca
 
 
 async def persist_notices(session_id: str, notices: list) -> None:
-    """Append *notices* to the session's chat history as system entries, after the user's message (#21006)."""
+    """Append *notices*, each under its own type, to the chat history as system entries (#21006, #17820)."""
     if not notices:
         return
     from chat_history import ChatHistoryManager
@@ -468,15 +468,19 @@ async def persist_notices(session_id: str, notices: list) -> None:
 
     try:
         chat_mgr = ChatHistoryManager()
-        batch = [chat_mgr._build_message_dict("system", n.content, NOTICE_TYPE, n.metadata, None) for n in notices]
+        batch = [
+            # message_id: the one it was streamed under, so a reload does not show the notice twice (#17820)
+            chat_mgr._build_message_dict("system", n.content, n.type, n.metadata, None, message_id=n.id)
+            for n in notices
+        ]
         stored = await chat_mgr.add_messages_batch(session_id, batch)
     except SessionLeaseError:
         raise  # #20862: a turn that lost its session lease must stop, not carry on unrecorded
     except Exception as exc:  # noqa: BLE001 - an ordinary store failure must not break the live stream
-        logger.error("Failed to persist attachment notices for session %s: %s", session_id, exc, exc_info=True)
+        logger.error("Failed to persist chat notices for session %s: %s", session_id, exc, exc_info=True)
         return
     if not stored:  # add_messages_batch reports an ordinary failed save as False, having logged only its own line
-        logger.error("Attachment notices not stored for session %s: a reload will not show them", session_id)
+        logger.error("Chat notices not stored for session %s: a reload will not show them", session_id)
 
 
 def attachment_notice_messages(llm_params: Dict[str, Any]) -> list:

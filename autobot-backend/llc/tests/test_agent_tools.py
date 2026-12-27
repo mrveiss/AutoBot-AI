@@ -53,16 +53,17 @@ def test_four_tools_registered():
         assert schema["type"] == "object" and "properties" in schema
 
 
-def test_schemas_merged_into_builtin_validation():
+def test_module_schemas_are_validated_like_builtins():
     # #11501: LLC schemas must be validated like any built-in tool. Importing
     # chat_workflow pulls the full chat pipeline (heavy); skip where that chain
     # isn't importable in this env — it runs in CI where deps are present.
     try:
-        from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS
+        from chat_workflow.tool_handler import _validate_builtin_tool_arguments
     except Exception as exc:  # noqa: BLE001 — env-dependent import chain
         pytest.skip(f"chat_workflow not importable here: {exc}")
-    for name in LLC_TOOL_NAMES:
-        assert name in _BUILTIN_TOOL_SCHEMAS
+    for name, schema in LLC_TOOL_SCHEMAS.items():
+        if schema.get("required"):
+            assert _validate_builtin_tool_arguments(name, {"params": {}}) is not None
 
 
 # ---------------------------------------------------------------------------

@@ -186,7 +186,7 @@ async def test_execute_close_happy_path() -> None:
         decided_by=decided_by,
     )
 
-    assert closed.status == SprintStatus.CLOSED.value
+    assert closed.status == SprintStatus.SPRINT_CLOSED.value
     assert closed.actual_points == 13
     assert closed.pending_close_approval_id is None
     mock_summarizer.summarize_and_merge.assert_not_called()  # post-commit step, see summarize_closed_sprint (#8214)
@@ -293,7 +293,7 @@ async def test_rollover_items_auto_rollover_true() -> None:
         approval_id=approval_id,
         decided_by=decided_by,
     )
-    assert closed.status == SprintStatus.CLOSED.value
+    assert closed.status == SprintStatus.SPRINT_CLOSED.value
 
 
 @pytest.mark.asyncio

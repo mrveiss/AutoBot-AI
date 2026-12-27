@@ -7733,6 +7733,10 @@
       "abstained": "Abstained",
       "viewLogs": "View Logs",
       "loadError": "Unable to load agent activity right now.",
+      "sessionExpired": "Your session has expired. Sign in again to see agent activity.",
+      "signIn": "Sign in",
+      "serviceUnavailable": "The service is unavailable right now. Trying again…",
+      "offline": "You seem to be offline. Trying again…",
       "noAgents": "No active agents.",
       "statusNotReported": "Status not reported",
       "notReported": "Not reported",
@@ -8934,6 +8938,7 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
     },

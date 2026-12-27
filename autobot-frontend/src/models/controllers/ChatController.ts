@@ -633,7 +633,8 @@ export class ChatController {
     }
   }
 
-  async loadChatMessages(sessionId: string): Promise<void> {
+  /** A failure is shown to the person; a `background` one is thrown, so that the poller backs off (#23996). */
+  async loadChatMessages(sessionId: string, { background = false } = {}): Promise<void> {
     try {
       // Issue #680: skip while streaming or pending approval (polling data may be stale)
       if (this.chatStore.isTyping) {
@@ -654,14 +655,12 @@ export class ChatController {
       const messages = session ? keepUnansweredQuestions(session.messages, loaded) : loaded
       if (session) {
         // Issue #1371: Never replace local messages with empty/fewer backend messages: the poller can get []
-        // on transient API errors or before the backend has persisted the streaming response.
+        // before the backend has persisted the streaming response.
         const held = withoutContextSummary(session.messages) // #23911: the page's own summary is not history
         if (messages.length === 0 && held.length > 0) {
           logger.debug('Skipping update - backend returned empty but local has messages')
         } else if (messages.length < held.length) {
-          logger.debug(
-            `Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`
-          )
+          logger.debug(`Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`)
         } else {
           // Only update if message count or last message content changed
           const lastExisting = held[held.length - 1]
@@ -688,6 +687,7 @@ export class ChatController {
 
     } catch (error: unknown) {
       logger.error('Failed to load messages:', error)
+      if (background) throw error
       this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadMessagesFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
     }
   }

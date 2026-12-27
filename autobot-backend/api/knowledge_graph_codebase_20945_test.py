@@ -7,8 +7,8 @@
 import pytest
 from fastapi import HTTPException
 
-from api import knowledge_graph_codebase as cb
 from api.codebase_analytics import call_graph_summary as store
+from api.codebase_analytics import knowledge_graph_nodes as cb
 from api.codebase_analytics.endpoints.call_graph import CALL_GRAPH_CACHE_TTL
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
 from api.knowledge_graph_sections import bucket_sections_for_graph
