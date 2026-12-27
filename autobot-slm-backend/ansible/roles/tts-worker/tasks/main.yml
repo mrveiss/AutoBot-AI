@@ -206,8 +206,8 @@
     state: latest
   become_user: "{{ tts_user }}"
   environment:
-    PIP_DEFAULT_TIMEOUT: "120"
-  timeout: 120  # Issue #2835: prevent indefinite hang on network issues
+    PIP_DEFAULT_TIMEOUT: "{{ tts_pip_upgrade_timeout }}"
+  timeout: "{{ tts_pip_upgrade_timeout }}"  # Issue #2835: prevent indefinite hang on network issues
   tags: ['tts', 'venv']
 
 # The requirements this role installs outside the shared-constraint pip task are READ from
@@ -225,7 +225,7 @@
     # #16641: see "TTS Worker | Upgrade pip in venv" above.
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
     state: present
-    extra_args: "--index-url https://download.pytorch.org/whl/cpu --timeout 300"
+    extra_args: "--index-url {{ tts_torch_cpu_index_url }} --timeout 300"
   become_user: "{{ tts_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "300"
