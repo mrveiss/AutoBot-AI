@@ -15,16 +15,15 @@ Two things are derived, and they are not the same:
 
 Precedence, first one that names a dialable address wins:
 
-1. ``AUTOBOT_OLLAMA_ENDPOINT``, then 2. ``AUTOBOT_OLLAMA_URL``, then ``OLLAMA_URL``. Scheme optional,
-   ``http``/``https`` only, a trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's
-   default and a bare host takes ``AUTOBOT_OLLAMA_PORT``.
+1. ``AUTOBOT_OLLAMA_ENDPOINT``, then 2. ``AUTOBOT_OLLAMA_URL``. Scheme optional, ``http``/``https`` only, a
+   trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's default and a bare host takes
+   ``AUTOBOT_OLLAMA_PORT``.
 3. ``AUTOBOT_OLLAMA_HOST`` (with ``AUTOBOT_OLLAMA_PORT``); only the host is read from it.
-4. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
+4. ``OLLAMA_URL``, a legacy name, read like 1 and 2. It ranks below an explicit AutoBot host.
+5. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
    a bare host, ``host:port``, ``:port`` or a URL. A port it names (or its URL scheme implies) wins over a
    default ``AUTOBOT_OLLAMA_PORT``; any other ``AUTOBOT_OLLAMA_PORT`` wins over it.
-5. Loopback.
-
-``OLLAMA_URL`` is a legacy name, read so an installation that sets only it keeps working.
+6. Loopback.
 
 A bind-all address (``0.0.0.0``, ``::``) is never dialed. In ``OLLAMA_HOST`` its port is still used, because a
 server bound on all interfaces is reachable on loopback at that port. Credentials written in an address are not
@@ -201,14 +200,15 @@ def _legacy_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
 
 
 def _configured_node(config: AutoBotConfig, default_port: int) -> OllamaTarget:
-    """The node ``AUTOBOT_OLLAMA_HOST`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
+    """The node ``AUTOBOT_OLLAMA_HOST``, ``OLLAMA_URL`` or ``OLLAMA_HOST`` names, and the URL that value dials."""
     written, port = config.vm.ollama, config.port.ollama
     # a blank variable is not in the set, so an explicit loopback and no choice stay apart
     chosen = written != _DEFAULT_HOST or "ollama" in config.vm.model_fields_set
     host = _primary_host(written) if chosen else None
     if host:
         return OllamaTarget(_render("http", host, port), host, port)
-    return _legacy_node(config, default_port)
+    node = _legacy_node(config, default_port)
+    return _over_node(config, "OLLAMA_URL", config.ollama_inputs.legacy_url, node, default_port) or node
 
 
 def _named_address(name: str, value: str, node_port: int, default_port: int) -> tuple[str, OllamaAddress] | None:
@@ -245,6 +245,18 @@ def dial_address(url: str) -> tuple[str, int]:
     return parsed.host.strip("[]"), parsed.port
 
 
+def _over_node(
+    config: AutoBotConfig, name: str, value: str, node: OllamaTarget, default_port: int
+) -> OllamaTarget | None:
+    """The target when the address setting *name* wins over *node*; ``None`` when it names nothing dialable."""
+    named = _named_address(name, value, config.port.ollama, default_port)
+    if not named:
+        return None
+    url, address = named
+    is_node = _is_plain(address) and (address.port or config.port.ollama) == node.port
+    return OllamaTarget(url, address.host if is_node and address.host else node.host, node.port)
+
+
 def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     """The URL to dial and the node, by the contract in the module docstring."""
     default_port = int(type(config.port).model_fields["ollama"].default)
@@ -252,13 +264,9 @@ def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     for name, value in (
         ("AUTOBOT_OLLAMA_ENDPOINT", config.llm.ollama_endpoint),
         ("AUTOBOT_OLLAMA_URL", config.ollama_inputs.client_url),
-        ("OLLAMA_URL", config.ollama_inputs.legacy_url),
     ):
-        named = _named_address(name, value, config.port.ollama, default_port)
-        if named:
-            url, address = named
-            is_node = _is_plain(address) and (address.port or config.port.ollama) == node.port
-            return OllamaTarget(url, address.host if is_node and address.host else node.host, node.port)
+        if target := _over_node(config, name, value, node, default_port):
+            return target
     return node
 
 
