@@ -628,7 +628,7 @@ function _handleResolveDriftTransientError(): boolean {
   return true
 }
 
-/** Job reached a terminal status ('completed'/'failed') — stop polling and report. */
+/** Job reached a terminal status (any but 'running'/'queued') — stop polling and report. */
 async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Promise<void> {
   _stopResolveDriftPoll()
   isResolvingDrift.value = false
@@ -637,11 +637,11 @@ async function _handleResolveDriftTerminal(result: ComponentSyncJobStatus): Prom
     await handleCheckDrift()
     return
   }
-  // #13851: a refusal is not a failure — nothing ran and the host is untouched,
-  // whereas 'failed' means the run started and its outcome is unknown. It is
-  // also the one terminal state with a next step, so surfacing it as a plain
-  // error would leave the operator with no way forward inside the GUI, which is
-  // the only sanctioned updater.
+  // #24021: the code is synced, only a service did not answer. Before setError: the check clears the message.
+  if (result.status === 'not_confirmed') await handleCheckDrift()
+  // #13851: a refusal is not a failure — nothing ran and the host is untouched, whereas 'failed' means the
+  // run started and its outcome is unknown. It is also the one terminal state with a next step, so a plain
+  // error would leave the operator with no way forward inside the GUI, the only sanctioned updater.
   resolveDriftBlocked.value = result.status === RESOLVE_STATUS_BLOCKED
   blockedDeletions.value = resolveDriftBlocked.value ? result.post_steps || [] : []
   codeSync.setError(result.message || t('codeSyncView.driftResolveJobFailed'))
