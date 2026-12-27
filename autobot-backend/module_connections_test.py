@@ -326,6 +326,10 @@ _ONE_TURN = textwrap.dedent("""
 
     http_module.get_http_client = lambda: Model()
 
+    from services import llm_provider_switch
+
+    llm_provider_switch._SHARED = llm_provider_switch.LocalSwitchStore()  # no switch set; it lives in Redis (#23730)
+
     from langgraph.checkpoint.memory import MemorySaver
 
     from autobot_shared.ai_lines import VERIFIED_USER_KEY
