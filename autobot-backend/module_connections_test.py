@@ -176,10 +176,12 @@ _BLOCK_THE_MODULES = textwrap.dedent("""
     import sys
     from pathlib import Path
 
-    import autobot_shared.runtime_data_paths as runtime_data_paths
+    from testkit.isolated_child import redirect_child_data_roots
 
-    # Stores that default to the project's own data folder move with the temporary one.
-    runtime_data_paths.REDIRECT = Path(os.environ["AUTOBOT_DATA_DIR"])
+    # Before any application module loads: both kinds of data root, then the folder that relative paths
+    # ("data/chats") start from. The import roots are absolute, so imports still work.
+    redirect_child_data_roots(Path(os.environ["AUTOBOT_DATA_DIR"]))
+    os.chdir(os.environ["AUTOBOT_DATA_DIR"])
 
     def _no_network(*args, **kwargs):
         raise OSError("this test opens no connection")
