@@ -24,7 +24,7 @@ status: current
 
 AutoBot is not a SaaS subscription and not a single application. It is a **platform**:
 a stable core that does a few things well, the operational machinery to run private
-AI on your own hardware, and an extension surface where larger capabilities are
+AI on your own hardware, and named connection points where larger capabilities are
 installed as modules. This document is the canonical description of that model — the
 mental picture every other doc builds on.
 
@@ -53,7 +53,10 @@ package may import the base. The base reaches a package only through a named **c
 package fills: it declares what it provides in its own directory (`connection_points.json`), and the base
 asks for the point by name (`autobot-backend/module_connections.py`). With nothing filling a point the
 base does without the feature, and a guard refuses: a missing package never means "allowed".
-`tools/lint/check_layer_boundaries.py` enforces the rule.
+The base does not yet meet this everywhere. `tools/lint/check_layer_boundaries.py` checks static imports
+against the rule, and the ones that remain are listed in `repo_tests/layer_boundaries_baseline.txt`, which
+only shrinks. The check does not see a module named in a string or looked up at run time, tests, or code
+outside `autobot-backend/` and `autobot_shared/`.
 
 ### What belongs to the base
 
@@ -66,9 +69,9 @@ base does without the feature, and a guard refuses: a missing package never mean
 
 ### Local inference is optional
 
-Running models on your own hardware is **not** part of the base. An install may use only cloud providers
-and carry no local models; no base feature may require one. Splitting local inference into its own
-package is tracked in [#23846](https://github.com/mrveiss/AutoBot-AI/issues/23846).
+Running models on your own hardware is **not** part of the base. An install may use only cloud providers,
+and no base feature may require a local model. Local inference is not yet a separate package, so such an
+install still carries its libraries; the split is tracked in [#23846](https://github.com/mrveiss/AutoBot-AI/issues/23846).
 
 ### Where today's packages sit
 
@@ -77,11 +80,11 @@ This is the level each one belongs to. Where the code does not yet have the boun
 | Package | Level | Today |
 |---------|-------|-------|
 | SLM (`autobot-slm-backend/`, `autobot-slm-frontend/`) | Base | Separate service |
-| Chat (`autobot-backend/chat_workflow/`, `chat_history/`) | Base | Loads without any module |
+| Chat (`autobot-backend/chat_workflow/`, `chat_history/`) | Base | Loads and answers without any module; its shell command tool still needs Company OS ([#23849](https://github.com/mrveiss/AutoBot-AI/issues/23849)) |
 | Knowledge (`autobot-backend/knowledge/`) | Base | Loads without any module |
 | Foundation (`autobot_shared/`, `user_management/`, `security/`, `llm_shared/`, `events/`) | Base | |
-| Company OS (`autobot-backend/llc/`) | Module | Parts of `api/` and `services/` still import it ([#23849](https://github.com/mrveiss/AutoBot-AI/issues/23849)) |
-| Codebase Analytics (`autobot-backend/api/codebase_analytics/`) | Module | Parts of `api/` and `services/` still import it ([#23860](https://github.com/mrveiss/AutoBot-AI/issues/23860)) |
+| Company OS (`autobot-backend/llc/`) | Module | `api/`, `services/`, `initialization/` and a few other files still import it ([#23849](https://github.com/mrveiss/AutoBot-AI/issues/23849)) |
+| Codebase Analytics (`autobot-backend/api/codebase_analytics/`) | Module | `api/`, `services/`, `initialization/`, `tasks/` and a few other files still import it ([#23860](https://github.com/mrveiss/AutoBot-AI/issues/23860)) |
 | Larger workflow features (planners, graph and workflow executors in `orchestration/`) | Module | Not yet split out; the agent registry stays in the base ([#23841](https://github.com/mrveiss/AutoBot-AI/issues/23841)) |
 | Transcriber (`autobot-backend/transcriber/`) | Extension of Knowledge | Not yet packaged as one ([#23848](https://github.com/mrveiss/AutoBot-AI/issues/23848)) |
 | Packages in `plugins/core-plugins/` | Plugin | `telemetry-prompt-middleware` there describes a hook middleware |
@@ -97,7 +100,6 @@ graph TB
     subgraph Modules["Modules — installable capabilities"]
         CompanyOS["Company OS<br/>(autonomous agent-company)"]
         Analytics["Codebase Analytics"]
-        Transcriber["Transcriber"]
         More["…your modules"]
     end
     subgraph SLM["Management Layer — Service Lifecycle Manager (SLM)"]
@@ -130,8 +132,8 @@ so everything built on top can rely on it:
 - **LLM gateway** — one place to plug in whichever model you trust, with provider
   routing and automatic fallback when a model hits a rate limit or quota.
 - **Local inference (optional)** — where installed, run models on your own hardware (CPU, GPU, or
-  NPU) at zero marginal cost per request. A cloud-only install carries none.
-- **Hooks and plugins** — the extension points modules attach to.
+  NPU) at zero marginal cost per request. A cloud-only install needs no local model.
+- **Connection points, hooks and plugins** — where installed packages attach.
 - **Auth, RBAC, and governance** — review gates, budgets, and access control that
   every layer above inherits.
 
@@ -169,7 +171,7 @@ it is built on the platform's bones and **inherits** what the core already provi
   agents start with organizational context instead of a blank slate.
 - **Model access** — the same LLM gateway: cloud providers, or models on your own hardware where local
   inference is installed.
-- **Hooks** — the same extension points the core exposes.
+- **Hooks** — the same hooks the core exposes.
 - **Governance** — review gates, budgets, and RBAC enforced by the core.
 
 Because modules inherit these primitives, they are small relative to what they deliver:
@@ -181,7 +183,9 @@ Modules that ship with or for AutoBot include:
 |--------|--------------|
 | **[Company OS](../llc/_index.md)** | An autonomous *agent-company* — agents, goals, backlog, heartbeat scheduling, and board governance |
 | **Codebase Analytics** | Code structure analysis, risk detection, and dependency insights — all on your own hardware |
-| **Transcriber** | A general-purpose audio transcription module: projects, recordings, local transcription, and export |
+
+The Transcriber (general-purpose audio transcription: projects, recordings, local transcription, and export) is
+not a module but an extension of the Knowledge base.
 
 See the [Capability Catalog](../features/CATALOG.md) for the full picture of what each
 module and the core provide.
@@ -233,7 +237,7 @@ See **[Company OS](../llc/_index.md)** for the module overview and the
   rebuilding them, so a new capability stays small.
 - **What.** A self-hosted AI platform you install on your own hardware: chat, a private
   RAG knowledge base, a fleet-management dashboard, and installable modules — AutoBot
-  Company OS, Codebase Analytics, Transcriber. Apache-2.0, no subscription.
+  Company OS and Codebase Analytics — with the Transcriber as an extension of Knowledge. Apache-2.0, no subscription.
 
 ---
 

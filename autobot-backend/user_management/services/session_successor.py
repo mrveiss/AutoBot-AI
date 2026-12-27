@@ -109,6 +109,7 @@ async def member_companies(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UU
     Then the sessions go to the admin fallback, or the removal is refused when there is no admin.
     """
     if not connections.declared(COMPANY_MEMBER_COMPANIES):
+        logger.warning("No installed module lists a user's companies; none is considered for their chat sessions")
         return []
     return await _company_provider(COMPANY_MEMBER_COMPANIES)(db, user_id)
 

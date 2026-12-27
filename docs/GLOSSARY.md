@@ -157,7 +157,7 @@ AutoBot's flagship [module](#module): an autonomous *agent-company* you install 
 AI models that generate text responses (run locally or via a provider). AutoBot routes all of them through one LLM gateway with provider fallback. **Note:** an LLM is *not* the SLM — see [Service Lifecycle Manager (SLM)](#service-lifecycle-manager-slm).
 
 ### Local Inference
-Running model inference on hardware you own (CPU, GPU, or NPU) instead of a remote API, at **zero marginal cost per request**. Optional: a cloud-only install carries none.
+Running model inference on hardware you own (CPU, GPU, or NPU) instead of a remote API, at **zero marginal cost per request**. Optional: a cloud-only install needs no local model.
 
 ### Long-Running Operations
 Tasks that exceed normal request timeouts. Managed by the async task framework with progress tracking.

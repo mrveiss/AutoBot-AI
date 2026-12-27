@@ -5,6 +5,7 @@
 """Connection points (#23842): absent, broken and misdeclared packages all yield no provider."""
 
 import json
+import os
 
 import pytest
 
@@ -90,3 +91,39 @@ def test_a_directory_that_is_not_a_package_declares_nothing(tmp_path) -> None:
     _package(tmp_path, {"a.point": f"{PACKAGE}:VALUE"}, marker=False)
 
     assert not ConnectionPoints(tmp_path).declared("a.point")
+
+
+@pytest.mark.parametrize("folder", ["data/planted", "uploads/planted", "kept/data", "plain/planted"])
+def test_a_planted_folder_declares_nothing(tmp_path, folder) -> None:
+    """Under a data or upload directory, or below a directory that is not a package."""
+    planted = tmp_path / folder
+    planted.mkdir(parents=True)
+    package = folder.replace("/", ".")
+    (planted / "__init__.py").write_text("", encoding="utf-8")
+    (planted / "connection_points.json").write_text(json.dumps({"a.point": f"{package}:VALUE"}), encoding="utf-8")
+    if not folder.startswith("plain/"):
+        (planted.parent / "__init__.py").write_text("", encoding="utf-8")
+
+    assert not ConnectionPoints(tmp_path).declared("a.point")
+
+
+def test_what_was_found_is_logged_once(tmp_path, caplog) -> None:
+    _package(tmp_path, {"a.point": f"{PACKAGE}:VALUE"})
+    points = ConnectionPoints(tmp_path)
+
+    with caplog.at_level("INFO"):
+        points.declared("a.point")
+        points.declared("a.point")
+
+    assert caplog.text.count("Connection point declarations read from") == 1
+    assert PACKAGE in caplog.text and "a.point" in caplog.text
+
+
+def test_a_folder_that_cannot_be_listed_is_unreadable(tmp_path, monkeypatch, caplog) -> None:
+    def _refuse(path):
+        raise PermissionError("no listing")
+
+    monkeypatch.setattr(os, "scandir", _refuse)
+
+    assert ConnectionPoints(tmp_path).declared("any.point")
+    assert "Cannot look for connection point declarations" in caplog.text
