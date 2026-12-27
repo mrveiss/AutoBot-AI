@@ -41,6 +41,44 @@ describe('ChatMessageApproval', () => {
     expect(w.text()).toContain('because')
   })
 
+  it('lists every call of a three-call graph approval before approving (#23376)', () => {
+    const calls = [
+      { tool: 'browser_click', params: { role: 'button', name: 'Save' } },
+      { tool: 'browser_fill', params: { role: 'textbox', name: 'Email' } },
+      { tool: 'run_command', params: { command: 'ls' } },
+    ]
+    const w = render({ ...pending, command: 'browser_click (+2 more)', calls })
+    const items = w.findAll('[data-testid="approval-calls"] li')
+    expect(items).toHaveLength(3)
+    expect(items[0].text()).toContain('browser_click')
+    expect(items[0].text()).toContain('"role":"button"')
+    expect(items[0].text()).toContain('"name":"Save"')
+    expect(items[1].text()).toContain('browser_fill')
+    expect(items[1].text()).toContain('"role":"textbox"')
+    expect(items[1].text()).toContain('"name":"Email"')
+    expect(items[2].text()).toContain('run_command')
+    expect(items[2].text()).toContain('"command":"ls"')
+  })
+
+  it('shows the tool and parameters for a single-call approval too (#23376)', () => {
+    const w = render({ ...pending, command: 'ls', calls: [{ tool: 'execute_command', params: { command: 'ls' } }] })
+    const items = w.findAll('[data-testid="approval-calls"] li')
+    expect(items).toHaveLength(1)
+    expect(items[0].text()).toContain('execute_command')
+    expect(items[0].text()).toContain('"command":"ls"')
+  })
+
+  it('keeps a call with a blank tool name in the list and count, with a localised placeholder (#23376)', () => {
+    const w = render({ ...pending, command: ' ', calls: [{ tool: ' ', params: {} }, { tool: 'run_command', params: { command: 'ls' } }, { tool: ' ', params: { x: 1 } }] })
+    const items = w.findAll('[data-testid="approval-calls"] li')
+    expect(items).toHaveLength(3)
+    expect(items[0].text()).toContain(en.chat.approval.unnamedTool)
+    expect(items[1].text()).toContain('run_command')
+    expect(items[2].text()).toContain(en.chat.approval.unnamedTool)
+    expect(items[2].text()).toContain('"x":1')
+    expect(w.text()).toContain('(3)')
+  })
+
   it('renders nothing without requires_approval, and nothing pending once decided', () => {
     expect(render({ command: 'ls' }).find('.approval-card').exists()).toBe(false)
     expect(render({ ...pending, approval_status: 'approved' }).find('.approval-request').exists()).toBe(false)
