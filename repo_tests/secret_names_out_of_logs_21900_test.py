@@ -14,15 +14,16 @@ the arguments of a log call (``log_once`` and ``extra=`` too), an ``HTTPExceptio
 name safe (it masks values), so a wrapped name is still refused; ``type(exc).__name__``, ``describe_failure(exc)``
 and, for a class listed with its reason (``_OWN_TEXTS``, ``_SAFE_TEXTS_HERE``), ``safe_log_text(exc)`` pass.
 ``exc_info``, ``logger.exception`` and ``format_exc()`` print the exception text, so they are refused too. A slice or a
-string method does not change that: ``name[:8]`` and ``str(exc).strip()`` are refused. An argument annotated as an
-exception counts as a caught one.
+string method does not change that: ``name[:8]`` and ``str(exc).strip()`` are refused. An argument annotated with a
+class named like an exception (``_EXCEPTION_NAMES``), or an annotated one called ``exc``, counts as a caught one.
 
 **The boundary, declared.** Not seen: a file whose name says none of the three words, except the parts in
-``_ALSO_READ``; a name held under another identifier; an attribute of an exception
-(``refusal.reason``) or a value a helper computed from one; the text of a raised exception; a response built without
-``HTTPException``; the ``names`` a helper is handed; a subclass whose texts say more than those of its listed class.
-There is no baseline: a site is fixed, or listed in ``ALLOWED`` with its exact count and the reason its text is not a
-stored secret's name. A second site of an allowed expression fails, and so does an entry whose site is gone.
+``_ALSO_READ``; a name held under another identifier; an exception passed in without an annotation, or under another
+name with a class not named like one; an answer of another service that is not an exception; an attribute of an
+exception (``refusal.reason``) or a value a helper computed from one; the text of a raised exception; a response built
+without ``HTTPException``; the ``names`` a helper is handed; a subclass whose texts say more than those of its listed
+class. There is no baseline: a site is fixed, or listed in ``ALLOWED`` with its exact count and the reason its text is
+not a stored secret's name. A second site of an allowed expression fails, and so does an entry whose site is gone.
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
         "_store_encrypted_event",
     ),
     "autobot-backend/services/run_jwt.py": ("_extract_revoke_claims",),
-    "autobot-backend/services/telegram_bot_service.py": ("save_telegram_bot_token", "get_me"),
+    "autobot-backend/services/telegram_bot_service.py": ("save_telegram_bot_token", "TelegramBotService"),
     "autobot-backend/services/telegram_polling.py": ("_service_or_none", "_run"),
     "autobot-slm-backend/api/agents.py": ("_decrypt_api_key",),
     "autobot-slm-backend/api/api_keys.py": (
@@ -160,7 +161,12 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     ),
     "autobot-backend/services/heartbeat_scheduler.py": ("_start_run", "_finalize_run"),
     "autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py": ("_handle_request",),
-    "autobot-backend/services/notification_service.py": ("send", "_send_webhook", "_send_telegram"),
+    "autobot-backend/services/notification_service.py": (
+        "send",
+        "_send_email",
+        "_send_webhook",
+        "_send_telegram",
+    ),
     "autobot-backend/services/oauth_bundle_strip.py": ("strip_all",),
     "autobot-slm-backend/api/sso_auth.py": ("oauth_callback",),
     "autobot-slm-backend/services/certificate_deployment.py": ("deploy_certificate",),
@@ -189,6 +195,8 @@ _STRING_METHODS = frozenset(
 )  # the receiver's text is kept
 #: String methods with an argument that ends up in the text, and its position; the other arguments only select.
 _INSERTED_ARGUMENT = {"replace": 1}
+#: An argument is taken for an exception when its annotated class is named like one, or when it is called ``exc``.
+_EXCEPTION_NAMES = ("Exception", "Error", "Failed", "Refused")
 _TRACEBACK_TEXT = frozenset({"format_exc", "format_exception"})
 #: These mask only the shapes they know, so an exception may pass through them only when its class is listed below; one
 #: from ``except Exception`` may quote anything. A name is still a name.
@@ -312,11 +320,12 @@ def _leaks(node: ast.AST, caught: Mapping[str, bool], redacted: bool = False) ->
         yield node
     elif isinstance(node, ast.Call):
         called = _call_name(node)
-        if called in _REDACTORS and any(caught.get(getattr(n, "id", "")) for arg in node.args for n in ast.walk(arg)):
+        handed = [*node.args, *(k.value for k in node.keywords)]
+        if called in _REDACTORS and any(caught.get(getattr(n, "id", "")) for arg in handed for n in ast.walk(arg)):
             yield node
         elif called in _TEXT_CALLS | _REDACTORS:
             receiver = [node.func.value] if isinstance(node.func, ast.Attribute) else []
-            for arg in [*receiver, *node.args, *(k.value for k in node.keywords)]:
+            for arg in [*receiver, *handed]:
                 yield from _leaks(arg, caught, redacted or called in _REDACTORS)
         elif called in _STRING_METHODS and isinstance(node.func, ast.Attribute):
             at = _INSERTED_ARGUMENT.get(called)
@@ -364,7 +373,9 @@ def _exceptions_bound_by(node: ast.AST, safe: frozenset[str]) -> dict[str, bool]
     return {
         name: not words <= safe
         for name, words in named.items()
-        if isinstance(node, ast.ExceptHandler) or any(word.endswith(("Exception", "Error")) for word in words)
+        if isinstance(node, ast.ExceptHandler)
+        or name == "exc"
+        or any(word.endswith(_EXCEPTION_NAMES) for word in words)
     }
 
 
@@ -497,7 +508,11 @@ def test_an_exception_passed_in_counts_as_caught() -> None:
         ("error: Exception", "error", ["error"]),
         ("*, error: 'OSError | None' = None", "error", ["error"]),
         ("error: Exception", "safe_log_text(error)", ["safe_log_text(error)"]),
+        ("error: Exception", "safe_log_text(value=error)", ["safe_log_text(value=error)"]),
         ("error: Exception", "describe_failure(error)", []),
+        ("why: TelegramRequestFailed", "why", ["why"]),
+        ("why: ClaimRefused", "why", ["why"]),
+        ("exc: NotInTheList", "exc", ["exc"]),
         ("text: str", "text", []),
     ):
         assert [leak for _line, leak in find(passed.format(argument, logged))] == leaks, argument

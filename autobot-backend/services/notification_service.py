@@ -468,10 +468,10 @@ class NotificationService:
                     server.sendmail(smtp_from, [to], msg.as_string())
             logger.info("Email sent to %s (subject=%s)", to, subject)
         except smtplib.SMTPException as exc:
-            logger.error("SMTP error sending email to %s: %s", to, exc)
+            logger.error("SMTP error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
         except OSError as exc:
-            logger.error("Network error sending email to %s: %s", to, exc)
+            logger.error("Network error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
 
     async def _send_webhook(self, url: str, payload: Dict[str, Any]) -> None:
@@ -510,13 +510,8 @@ class NotificationService:
                 "POST", url, json=payload, headers=headers, timeout=timeout
             ) as resp:
                 if resp.status >= 400:
-                    body_text = await resp.text()
-                    logger.error(
-                        "Webhook POST to %s returned HTTP %d: %s",
-                        host,
-                        resp.status,
-                        body_text[:200],
-                    )
+                    # Not the answer: it may quote the address, whose path can hold a token
+                    logger.error("Webhook POST to %s returned HTTP %d", host, resp.status)
                     resp.raise_for_status()
                 logger.info("Webhook delivered to %s (status=%d)", host, resp.status)
         except aiohttp.ClientError as exc:

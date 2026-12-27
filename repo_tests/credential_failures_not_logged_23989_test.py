@@ -24,7 +24,7 @@ from fastapi import HTTPException, status
 from repo_tests._paths import repo_root
 
 from autobot_shared.http_refusal import fixed_refusal
-from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.failure_description import describe_failure, oauth_error_code
 from autobot_shared.security.redaction import safe_log_text
 from tools.lint import _parse_cache as parse_cache
 
@@ -35,6 +35,7 @@ _REAL = {
     "status": status,
     "fixed_refusal": fixed_refusal,
     "describe_failure": describe_failure,
+    "oauth_error_code": oauth_error_code,
     "safe_log_text": safe_log_text,
     "logger": _LOG,
 }
@@ -191,17 +192,77 @@ def _answering(status_code: int, body: str):
 
 
 def test_a_refused_code_exchange_logs_the_error_code_and_not_the_answer(caplog) -> None:
-    body = f'{{"error": "invalid_client", "error_description": "secret {VALUE} is wrong"}}'
+    body = f'{{"error": "invalid_client", "error_description": "secret {VALUE} is wrong, not an invalid_grant"}}'
     path = "autobot-backend/security/enterprise/sso_integration.py"
-    names = ["invalid_client", "invalid_grant"]
-    run, _scope = _handler(
-        path, "_exchange_oauth_code", {"get_http_client": _answering(401, body), "_OAUTH_ERRORS": names}
-    )
+    run, _scope = _handler(path, "_exchange_oauth_code", {"get_http_client": _answering(401, body)})
 
     with caplog.at_level(logging.DEBUG, logger=_LOG.name):
         asyncio.run(run(SimpleNamespace(config=MagicMock()), MagicMock(), VALUE, "https://example.com"))
 
-    assert "401 ['invalid_client']" in caplog.text and VALUE not in caplog.text
+    assert "401 invalid_client" in caplog.text and "invalid_grant" not in caplog.text and VALUE not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ('{"error": "unsupported_grant_type"}', "unsupported_grant_type"),
+        (f'{{"error": "{VALUE}"}}', None),
+        ('{"error": ["invalid_client"]}', None),
+        ('{"error_description": "invalid_client"}', None),
+        ('["invalid_client"]', None),
+        ("<h1>invalid_client</h1>", None),
+        ("", None),
+    ],
+)
+def test_only_a_standard_code_in_the_field_error_is_reported(answer, code) -> None:
+    assert oauth_error_code(answer) == code
+
+
+def test_the_text_of_a_type_error_stays_on_one_line_and_is_masked() -> None:
+    described = describe_failure(TypeError(f"unexpected\nargument api_key={VALUE}"))
+    assert described.startswith("TypeError: unexpected") and "\n" not in described and VALUE not in described
+
+
+_CHAT = SimpleNamespace(base_url="https://example.com/bot", _egress_denied=AsyncMock(return_value=None))
+_REFUSED_CALLS = {
+    "send_message": ("c1", "hi"),
+    "set_webhook": ("https://example.com/hook", "sent-with-the-request"),
+    "get_webhook_info": (),
+    "get_file": ("f1",),
+    "download_file": ("a/b",),
+    "send_photo": ("c1", "p1"),
+    "send_document": ("c1", "d1"),
+}
+
+
+@pytest.mark.parametrize("name", _REFUSED_CALLS)
+def test_a_refused_telegram_request_logs_the_answer_without_the_credentials(name, caplog) -> None:
+    class Refused(RuntimeError):
+        def __init__(self, status_code: int) -> None:
+            super().__init__(f"HTTP {status_code}")
+
+    path = "autobot-backend/services/telegram_bot_service.py"
+    client = _answering(400, f"Bad Request\nfor bot{VALUE} with sent-with-the-request")
+    names = {"get_http_client": client, "TelegramRequestFailed": Refused}
+    refuse, _scope = _handler(path, "_refused", names)
+    run, _scope = _handler(path, name, names)
+    service = SimpleNamespace(**vars(_CHAT), bot_token=VALUE)
+    service._refused = lambda *args: refuse(service, *args)
+    secret_too = name == "set_webhook"  # only this request carries the webhook's secret
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name), pytest.raises(Refused) as raised:
+        asyncio.run(run(service, *_REFUSED_CALLS[name]))
+
+    assert "400" in caplog.text and "Bad Request" in caplog.text and VALUE not in caplog.text + str(raised.value)
+    assert ("sent-with-the-request" in caplog.text) != secret_too
+    assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
+
+
+def test_a_refused_webhook_logs_the_host_and_the_status_only() -> None:
+    path = "autobot-backend/services/notification_service.py"
+    tree = parse_cache.parse((repo_root() / path).read_text(encoding="utf-8"))
+    sender = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "_send_webhook")
+    assert not [n for n in ast.walk(sender) if isinstance(n, ast.Attribute) and n.attr in ("text", "read")]
 
 
 def test_a_refused_telegram_request_does_not_name_the_address() -> None:

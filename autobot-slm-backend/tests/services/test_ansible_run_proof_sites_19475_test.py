@@ -19,7 +19,10 @@ from services.code_tree_lock import tree_for_run
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _HOST = "192.0.2.10"
-_NO_HOSTS = "[WARNING]: No inventory was parsed, only implicit localhost is available\nskipping: no hosts matched\nPLAY RECAP ****\n"
+_NO_HOSTS = (
+    "[WARNING]: No inventory was parsed, only implicit localhost is available\n"
+    "skipping: no hosts matched\nPLAY RECAP ****\n"
+)
 _GOOD = f"PLAY RECAP ****\n{_HOST}   : ok=3  changed=1  unreachable=0  failed=0  skipped=0\n"
 
 
@@ -75,6 +78,13 @@ def test_multi_host_check_fails_on_any_bad_recap_line_or_marker_but_needs_no_tar
     assert utils.ansible_run_failure(both + "d : ok=2 changed=0 unreachable=0 failed=1 skipped=0\n", None, 0)
     assert utils.ansible_run_failure(_NO_HOSTS, None, 0)
     assert utils.ansible_run_failure("anything", None, 2) == "anything"
+
+
+@pytest.mark.parametrize("code", [2, -9, None])
+@pytest.mark.parametrize("output", ["", " \n"])
+def test_a_failed_run_that_printed_nothing_is_still_a_failure(utils, code, output) -> None:
+    """The callers test the answer for truth, so an empty output must not read as success (#23989)."""
+    assert str(code) in utils.ansible_run_failure(output, None, code)
 
 
 def test_ansible_config_env_names_the_repo_cfg(utils, tmp_path) -> None:

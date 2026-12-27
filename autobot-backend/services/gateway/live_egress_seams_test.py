@@ -30,6 +30,13 @@ def _allow(**_kwargs):
     return EgressVerdict(allowed=True, reason="ok", rule="audit-only")
 
 
+def _telegram_accepts():
+    """An HTTP client whose requests are all answered with status 200."""
+    client = MagicMock()
+    client.tracked_request.return_value.__aenter__ = AsyncMock(return_value=AsyncMock(status=200))
+    return client
+
+
 class TestTelegramSeam:
     @pytest.mark.asyncio
     async def test_a_denied_send_never_reaches_the_transport(self):
@@ -63,7 +70,7 @@ class TestTelegramSeam:
 
         spy = AsyncMock(side_effect=_allow)
         with patch("services.telegram_bot_service.egress_governor.evaluate", new=spy):
-            with patch("services.telegram_bot_service.get_http_client"):
+            with patch("services.telegram_bot_service.get_http_client", new=_telegram_accepts):
                 await svc.send_message(chat_id="c1", text="alert", require_approval=False)
 
         assert spy.await_args.kwargs["require_approval"] is False
@@ -425,7 +432,7 @@ class TestChannelIdentityRule:
         svc = _telegram_service()
         spy = AsyncMock(side_effect=_allow)
         with patch("services.telegram_bot_service.egress_governor.evaluate", new=spy):
-            with patch("services.telegram_bot_service.get_http_client"):
+            with patch("services.telegram_bot_service.get_http_client", new=_telegram_accepts):
                 await svc.send_message(chat_id="123456789", text="hi")
 
         assert spy.await_args.kwargs["channel_id"] == "123456789"

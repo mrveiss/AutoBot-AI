@@ -26,12 +26,11 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key, l
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.failure_description import describe_failure, oauth_error_code
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
 from constants.path_constants import PATH
 
 logger = get_logger(__name__)
-_OAUTH_ERRORS = "invalid_client invalid_grant invalid_request invalid_scope unauthorized_client unsupported".split()
 
 
 class SSOProtocol(Enum):
@@ -619,8 +618,7 @@ class SSOIntegrationFramework:
                     return await response.json()
                 else:
                     answer = await response.text()  # not for the log: it may quote what was sent
-                    known = [error for error in _OAUTH_ERRORS if error in answer]
-                    logger.error("Token exchange failed: %s %s", response.status, known)
+                    logger.error("Token exchange failed: %s %s", response.status, oauth_error_code(answer))
                     return {"error": "Token exchange failed"}
 
         except Exception as e:

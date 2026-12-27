@@ -145,12 +145,12 @@ def ansible_run_failure(output: str, host: str | None, returncode: int | None) -
     ``host=None`` (multi-host or inventory-file play) there is no single target, but the
     recap must still be non-empty and list at least one host with ok>=1. The inventory-level
     no-hosts markers are matched across the WHOLE output; a per-play skip is not one (#19762).
-    Returns the text to report: the raw output on a non-zero exit, else the reason.
+    Returns the text to report, never an empty one: on a non-zero exit the raw output, else the reason.
     """
     if returncode == TREE_BUSY_EXIT:
         return TREE_BUSY_TEXT  # #14570: the run never started, so its output says nothing
     if returncode != 0:
-        return output
+        return output if output.strip() else f"ansible exited with code {returncode} and printed nothing"
     for marker in _NO_HOSTS_MARKERS:
         if marker in output:
             return f"ansible matched no hosts ({marker!r})"
