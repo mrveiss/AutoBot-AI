@@ -18,8 +18,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.ollama_urls import ollama_chat_url  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ async def test_llm_interface_simplified():
     logger.info("🤖 Testing simplified LLM interface logic...")
 
     # Mimic the exact data structure AutoBot uses
-    url = ollama_chat_url(ServiceURLs.OLLAMA_LOCAL)
+    url = ollama_chat_url(config.ollama_url)
     headers = {"Content-Type": "application/json"}
 
     data = {
@@ -77,7 +77,7 @@ async def test_with_retry_mechanism():
     from autobot_shared.retry_mechanism import retry_network_operation
 
     async def make_llm_request():
-        url = ollama_chat_url(ServiceURLs.OLLAMA_LOCAL)
+        url = ollama_chat_url(config.ollama_url)
         headers = {"Content-Type": "application/json"}
 
         data = {

@@ -446,8 +446,8 @@ class NetworkConfig:
 
     @property
     def ollama_url(self) -> str:
-        """Get Ollama URL based on deployment context"""
-        return ServiceURLs.OLLAMA_LOCAL
+        """The address clients dial (#18357)."""
+        return _get_config_value("llm.ollama_endpoint", None)
 
     @cached_property
     def _service_map(self) -> dict:

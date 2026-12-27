@@ -14,9 +14,9 @@ import pytest
 _ROOT = Path(__file__).resolve().parents[1]
 
 
-def _ask(env_text: str, **ambient: str) -> tuple[int, str]:
+def _ask(env_text: str, *flags: str, **ambient: str) -> tuple[int, str]:
     done = subprocess.run(
-        [sys.executable, "-m", "autobot_shared.ssot_ollama_env_file"],
+        [sys.executable, "-m", "autobot_shared.ssot_ollama_env_file", *flags],
         input=env_text,
         capture_output=True,
         text=True,
@@ -42,16 +42,52 @@ def test_the_answer_follows_the_one_precedence(env_text, url):
     assert _ask(env_text) == (0, url)
 
 
+@pytest.mark.parametrize(
+    "setting, url",
+    [
+        ("", "http://llm-node:11434"),
+        ("AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=http://127.0.0.1:11434\n", "http://llm-node:11434"),
+        (
+            "AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=http://user:secret@vectors:7\n",  # pragma: allowlist secret
+            "http://vectors:7",
+        ),
+    ],
+)
+def test_the_embedding_answer_is_the_knowledge_bases_server(setting, url):
+    assert _ask(f"AUTOBOT_OLLAMA_HOST=llm-node\n{setting}", "--embedding") == (0, url)
+
+
+def test_a_kept_embedding_endpoint_without_a_scheme_has_no_answer():
+    env_text = "AUTOBOT_OLLAMA_PORT=9\nAUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=vectors\n"
+
+    code, out = _ask(env_text, "--embedding")
+
+    assert code != 0 and out == ""
+
+
+def test_a_reference_in_the_embedding_endpoint_has_no_answer():
+    code, out = _ask("AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=http://${NODE}:7\n", "--embedding")
+
+    assert code != 0 and out == ""
+
+
 def test_only_the_given_file_counts():
     answer = _ask("AUTOBOT_OLLAMA_HOST=llm-node\n", AUTOBOT_OLLAMA_URL="http://elsewhere:1")
 
     assert answer == (0, "http://llm-node:11434")
 
 
-def test_a_reference_is_not_filled_in_from_the_callers_environment():
-    _, out = _ask("AUTOBOT_OLLAMA_HOST=${CALLER_NODE}\n", CALLER_NODE="elsewhere")
+@pytest.mark.parametrize("reference", ["${CALLER_NODE}", "'$CALLER_NODE'", "http://${CALLER_NODE}:9"])
+def test_an_address_with_a_reference_in_it_has_no_answer(reference):
+    code, out = _ask(f"AUTOBOT_OLLAMA_HOST={reference}\n", CALLER_NODE="elsewhere")
 
-    assert "elsewhere" not in out
+    assert code != 0 and out == ""
+
+
+def test_a_dollar_in_another_setting_changes_nothing():
+    answer = _ask("OTHER=a$b\nAUTOBOT_OLLAMA_HOST=llm-node\n")
+
+    assert answer == (0, "http://llm-node:11434")
 
 
 def test_a_comment_after_another_setting_or_in_quotes_changes_nothing():

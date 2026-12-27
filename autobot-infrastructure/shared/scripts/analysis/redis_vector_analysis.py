@@ -15,10 +15,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.paths import project_root
 from autobot_shared.redis_client import RedisDatabase, require_redis_client
+from autobot_shared.ssot_config import config
 
 # The sibling helper module lives beside this script; put its directory on the path so the import
 # resolves when the file is imported (pytest, tooling) as well as when it is run.
@@ -173,7 +173,7 @@ class RedisVectorStoreAnalyzer:
         # langchain vector stores alike -- is a canonical client (#18553), so host, port, auth and
         # TLS come from SSOT config through one path and no URL is assembled here.
         self.redis_db = 2
-        self.ollama_base_url = ServiceURLs.OLLAMA_LOCAL
+        self.ollama_base_url = config.ollama_url
         self.embedding_model = "nomic-embed-text:latest"
 
     async def get_available_models(self) -> List[str]:

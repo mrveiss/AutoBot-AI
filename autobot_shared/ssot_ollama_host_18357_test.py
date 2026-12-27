@@ -335,3 +335,20 @@ def test_the_legacy_ollama_url_ranks_below_an_explicit_host_and_above_ollama_hos
 )
 def test_the_legacy_ollama_url_names_the_node_only_when_it_is_a_node(monkeypatch, legacy_url, node):
     assert _config(monkeypatch, OLLAMA_URL=legacy_url).vm.ollama == node
+
+
+@pytest.mark.parametrize("field", ["llamaindex_llm_endpoint", "llamaindex_embedding_endpoint"])
+@pytest.mark.parametrize(
+    "written, expected",
+    [
+        (None, "http://node.example.test:11434"),
+        ("http://127.0.0.1:11434", "http://node.example.test:11434"),
+        ("http://vectors.example.test:7", "http://vectors.example.test:7"),
+    ],
+)
+def test_a_knowledge_endpoint_nobody_chose_takes_the_resolved_address(monkeypatch, field, written, expected):
+    name = "AUTOBOT_" + field.upper()
+    monkeypatch.delenv(name, raising=False)
+    env = {"AUTOBOT_OLLAMA_HOST": "node.example.test"} | ({name: written} if written else {})
+
+    assert getattr(_config(monkeypatch, **env).llm, field) == expected

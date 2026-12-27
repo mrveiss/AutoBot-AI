@@ -37,7 +37,6 @@ declare -A SERVICES=(
     ["Frontend VM"]="${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT:-5173}"
     ["AI Stack VM"]="${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}/health"
     ["Browser VM"]="${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health"
-    ["Ollama (Local)"]="${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}/api/tags"
 )
 
 for service_name in "${!SERVICES[@]}"; do
@@ -62,6 +61,17 @@ for service_name in "${!SERVICES[@]}"; do
     fi
 done
 
+# Ollama is checked on the URL itself: it can be https or carry a path (#18357).
+ollama_url="$(autobot_ollama_url)" || ollama_url=""
+echo -n "Checking Ollama... "
+if [ -z "$ollama_url" ]; then
+    echo "Unknown (address could not be determined)"
+elif curl -gs --max-time 5 "${ollama_url}/api/tags" >/dev/null 2>&1; then
+    echo "OK"
+else
+    echo "Failed"
+fi
+
 echo ""
 echo "Service URLs:"
 echo "  Backend API: http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}"
@@ -70,7 +80,7 @@ echo "  Redis Insight: http://${AUTOBOT_REDIS_HOST}:8002"
 echo "  AI Stack: http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}"
 echo "  NPU Worker: http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}"
 echo "  Browser Service: http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
-echo "  Ollama: http://${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}"
+echo "  Ollama: ${ollama_url:-address unknown}"
 echo "  VNC Desktop: http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_VNC_PORT:-6080}"
 
 echo ""

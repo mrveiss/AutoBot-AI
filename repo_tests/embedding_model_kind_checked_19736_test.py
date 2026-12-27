@@ -12,6 +12,7 @@ file; "not-embedding" falls back to the canonical default, anything unanswerable
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -59,7 +60,10 @@ def _run_cmd(
     _fake_curl(bin_dir, body, log)
     deployed = tmp_path / "deployed"
     deployed.mkdir()
-    (deployed / "autobot_shared").symlink_to(repo_root() / "autobot_shared")
+    # A copy, and its own checkout marker: through a link the code would find the real checkout's .env.
+    (deployed / ".git").touch()
+    skipped = shutil.ignore_patterns("__pycache__", "*_test.py")
+    shutil.copytree(repo_root() / "autobot_shared", deployed / "autobot_shared", ignore=skipped)
     if interpreter:
         _script(deployed / venv / "bin" / "python", f'exec "{sys.executable}" "$@"')
     _script(bin_dir / "runuser", f'echo "$1 $2" >> "{tmp_path / "runuser.log"}"\nshift 3\nexec "$@"')
@@ -104,6 +108,12 @@ def test_the_probe_asks_the_server_the_env_file_names(tmp_path: Path) -> None:
 def test_a_wildcard_or_missing_host_is_the_backends_own_loopback(tmp_path: Path, env_text: str) -> None:
     _, url = _run_probe(tmp_path, env_text, "")
     assert url == "http://127.0.0.1:11434/api/show"
+
+
+def test_the_server_asked_is_the_one_the_knowledge_base_embeds_on(tmp_path: Path) -> None:
+    env_text = "AUTOBOT_OLLAMA_HOST=llm-node\nAUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT=http://vectors:7\n"
+
+    assert _run_probe(tmp_path, env_text, "")[1] == "http://vectors:7/api/show"
 
 
 @pytest.mark.parametrize("env_text", ["AUTOBOT_OLLAMA_HOST=llm-node\n", "AUTOBOT_OLLAMA_PORT=not-a-port\n"])

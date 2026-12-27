@@ -5,9 +5,10 @@
 """Print the Ollama URL a backend configured by one env file dials (#18357).
 
 ``python -m autobot_shared.ssot_ollama_env_file < backend.env``, for deployment tasks: they ask this instead of
-reading the address variables themselves. The file on stdin is the only source (neither the caller's environment
-nor the project ``.env`` counts), and the answer is ``ssot_ollama_host``'s, so it follows that precedence and
-carries no credentials. Only the URL goes to stdout; an empty or unreadable input exits non-zero.
+reading the address variables themselves. With ``--embedding`` it is the server the knowledge base embeds on.
+The file on stdin is the only source (neither the caller's environment nor the project ``.env`` counts), and
+the answer is ``ssot_ollama_host``'s, so it follows that precedence and carries no credentials.
+Only the URL goes to stdout; an empty or unreadable input exits non-zero.
 """
 
 from __future__ import annotations
@@ -29,8 +30,10 @@ if TYPE_CHECKING:
 
 _Settings = TypeVar("_Settings")
 
+# The settings an address is read from.
+_ADDRESS_NAME = r"(?:\w*OLLAMA\w*|\w*LLAMAINDEX\w*ENDPOINT)"
 # systemd keeps " # note" as part of an unquoted value and dotenv drops it: the two would name different servers.
-_COMMENTED_ADDRESS = re.compile(r"""^\s*(?:export\s+)?\w*OLLAMA\w*\s*=\s*[^'"\s][^\n]*\s#""", re.IGNORECASE)
+_COMMENTED_ADDRESS = re.compile(r"^\s*(?:export\s+)?" + _ADDRESS_NAME + r"""\s*=\s*[^'"\s][^\n]*\s#""", re.IGNORECASE)
 
 
 def _without_env_file(settings: Callable[..., _Settings]) -> _Settings:
@@ -38,10 +41,10 @@ def _without_env_file(settings: Callable[..., _Settings]) -> _Settings:
     return settings(_env_file=None)
 
 
-def url_from_environment() -> str:
-    """The URL to dial for the process environment alone."""
+def url_from_environment(embedding: bool = False) -> str:
+    """The URL to dial for the process environment alone; the knowledge base's when *embedding*."""
     from autobot_shared.ssot_config import LLMConfig, PortConfig, VMConfig
-    from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address
+    from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, configured_ollama_url
 
     # The four parts an address comes from; the whole configuration would read the project file for each.
     parts = SimpleNamespace(
@@ -52,6 +55,11 @@ def url_from_environment() -> str:
     )
     config = cast("AutoBotConfig", parts)
     apply_ollama_address(config)
+    if embedding:  # a chosen endpoint without its credentials; an unchosen one already is the address below
+        value, name = config.llm.llamaindex_embedding_endpoint, "AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT"
+        if "://" not in value:
+            return ""  # kept as written, and the client picks the port for a bare host: no answer here
+        return configured_ollama_url(config, value, name) or config.llm.ollama_endpoint
     return config.llm.ollama_endpoint
 
 
@@ -62,7 +70,11 @@ def values_of(text: str) -> dict[str, str]:
             return {}
     # systemd expands no reference, and expanding one here would read the caller's environment.
     settings = dotenv_values(stream=io.StringIO(text), interpolate=False)
-    return {name: value for name, value in settings.items() if value is not None}
+    values = {name: value for name, value in settings.items() if value is not None}
+    # A reference left in an address: the service manager keeps it as text, other readers fill it in.
+    if any(re.fullmatch(_ADDRESS_NAME, name, re.IGNORECASE) and "$" in value for name, value in values.items()):
+        return {}
+    return values
 
 
 def main() -> int:
@@ -73,10 +85,12 @@ def main() -> int:
     os.environ.update(values)
     with contextlib.redirect_stdout(sys.stderr):  # nothing but the answer on stdout
         try:
-            url = url_from_environment()
+            url = url_from_environment("--embedding" in sys.argv[1:])
         except ValueError as error:  # its text can quote the file's values
             sys.stderr.write(f"{type(error).__name__}\n")
             return 1
+    if not url:
+        return 1
     sys.stdout.write(f"{url}\n")
     return 0
 

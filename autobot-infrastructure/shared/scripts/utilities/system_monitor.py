@@ -226,7 +226,7 @@ class AutoBotMonitor:
     def get_ollama_models(self) -> Dict[str, Any]:
         """Get available Ollama models with accessibility testing (Issue #315 - refactored)."""
         try:
-            response = requests.get(ollama_tags_url(ServiceURLs.OLLAMA_LOCAL), timeout=10)
+            response = requests.get(ollama_tags_url(config.ollama_url), timeout=10)
             if response.status_code != 200:
                 return {"available": False, "error": f"HTTP {response.status_code}"}
 
@@ -251,7 +251,7 @@ class AutoBotMonitor:
         """Test if model is accessible (Issue #315 - extracted)."""
         try:
             test_response = requests.post(
-                ollama_generate_url(ServiceURLs.OLLAMA_LOCAL),
+                ollama_generate_url(config.ollama_url),
                 json={
                     "model": model_name,
                     "prompt": "test",
