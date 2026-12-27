@@ -230,7 +230,7 @@ defineExpose({
 
 .error-title {
   margin: 0 0 var(--spacing-2) 0;
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-xl);
   font-weight: var(--font-semibold);
 }
@@ -244,14 +244,14 @@ defineExpose({
 .error-details {
   margin: var(--spacing-4) 0;
   padding: var(--spacing-4);
-  background: var(--bg-overlay);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-error-bg);
 }
 
 .error-details-toggle {
   cursor: pointer;
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-weight: var(--font-medium);
 }
 

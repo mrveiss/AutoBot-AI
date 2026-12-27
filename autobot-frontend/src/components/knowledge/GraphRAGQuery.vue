@@ -665,7 +665,7 @@ onMounted(() => {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-md);
-  color: var(--color-error-text);
+  color: var(--alert-text);
 }
 
 .error-notification i.fa-exclamation-circle {

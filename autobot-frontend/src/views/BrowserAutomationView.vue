@@ -360,10 +360,10 @@ function selectSession(session: typeof sessions.value[0]) {
 .worker-sessions { font-size: var(--text-xs); color: var(--text-secondary); font-family: var(--font-mono); }
 .status-online { color: var(--color-success); }
 .status-degraded { color: var(--color-warning); }
-.status-offline { color: var(--color-error); }
+.status-offline { color: var(--alert-text); }
 .status-unknown { color: var(--text-secondary); }
 .alert { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-4); margin: 0 var(--spacing-5); border-radius: var(--radius-md); }
-.alert-error { background: var(--color-error-bg); border: 1px solid var(--color-error-border); color: var(--color-error); }
+.alert-error { background: var(--color-error-bg); border: 1px solid var(--color-error-border); color: var(--alert-text); }
 .alert-content p { margin: var(--spacing-1) 0 0; font-size: var(--text-sm); }
 .tab-content { flex: 1; overflow-y: auto; padding: var(--spacing-5); }
 .tab-panel { display: flex; flex-direction: column; gap: var(--spacing-5); }
@@ -386,8 +386,8 @@ function selectSession(session: typeof sessions.value[0]) {
 .cell-actions { display: flex; gap: var(--spacing-3); }
 .btn-link { background: none; border: none; color: var(--color-primary); cursor: pointer; font-size: var(--text-sm); padding: var(--spacing-0); transition: color var(--duration-150) var(--ease-in-out); }
 .btn-link:hover { color: var(--color-primary-hover); }
-.btn-link-danger { color: var(--color-error); }
-.btn-link-danger:hover { color: var(--color-error-hover); }
+.btn-link-danger { color: var(--alert-text); }
+.btn-link-danger:hover { color: var(--alert-text); }
 .empty-state { text-align: center; padding: var(--spacing-12) var(--spacing-4); color: var(--text-secondary); display: flex; flex-direction: column; align-items: center; gap: var(--spacing-3); }
 .empty-state p { margin: var(--spacing-0); font-size: var(--text-sm); }
 @media (max-width: 768px) {

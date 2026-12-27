@@ -148,7 +148,7 @@ const templateCategories = computed(() => {
 .alert-error {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .alert-content p {

@@ -264,7 +264,7 @@ onMounted(() => void loadSecrets())
 }
 
 .state-error {
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .secrets-grid-wrapper {
@@ -361,7 +361,7 @@ onMounted(() => void loadSecrets())
 }
 
 .btn-danger {
-  color: var(--color-danger);
+  color: var(--alert-text);
   border-color: var(--color-danger-subtle, var(--company-secrets-danger-border));
 }
 

@@ -319,7 +319,7 @@ const formatRelativeTime = createRecencyFormatter({
   border: 1px solid var(--color-error);
   border-radius: 6px;
   background: var(--color-danger-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-alert strong {
@@ -373,7 +373,7 @@ const formatRelativeTime = createRecencyFormatter({
 .btn-danger {
   background: transparent;
   border-color: var(--color-error);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-danger:hover {

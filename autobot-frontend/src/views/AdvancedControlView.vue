@@ -789,7 +789,7 @@ onMounted(loadTakeovers)
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-lg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-dismiss {
@@ -878,7 +878,7 @@ onMounted(loadTakeovers)
 
 .badge-inactive {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .badge-bundle {
@@ -930,7 +930,7 @@ onMounted(loadTakeovers)
 
 .btn-danger {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* ── Streaming tab ──────────────────────────────────────────────────────── */
@@ -991,7 +991,7 @@ onMounted(loadTakeovers)
 }
 
 .danger-heading {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -1023,7 +1023,7 @@ onMounted(loadTakeovers)
   justify-content: center;
   font-size: var(--text-xl);
   background: var(--color-error-bg-hover);
-  color: var(--color-error);
+  color: var(--alert-text);
   flex-shrink: 0;
 }
 

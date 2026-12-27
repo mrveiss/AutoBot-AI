@@ -1,11 +1,10 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { readBaseline } from "../kit.mjs";
 import { collectTargetFiles, repoRoot, ruleAppliesTo, runRules } from "../registry.mjs";
 import * as rule from "../rules/ds_error_red_text.mjs";
 
@@ -30,6 +29,7 @@ describe("ds-error-red-text (#23967)", () => {
     ["the token in CSS", "color: var(--color-error);"],
     ["the token with a fallback", "color: var(--color-error, #f00)"],
     ["a shade in CSS", "color: var(--color-error-dark);"],
+    ["its older name", "color: var(--color-danger);"],
     ["the kit's name", "color: var(--aui-color-error);"],
     ["a longer shade in CSS", "color: var(--color-error-bg-hover);"],
     ["an arbitrary value", "text-(--color-error)"],
@@ -76,18 +76,10 @@ describe("ds-error-red-text (#23967)", () => {
   });
 });
 
-describe("its baseline is frozen and tight (#23967)", () => {
-  it("the whole tree is clean against it", async () => {
+describe("the whole tree (#23967)", () => {
+  it("is clean, with no list of exceptions", async () => {
     const files = await collectTargetFiles([rule]);
     expect(files.length).toBeGreaterThan(1000);
     expect(await runRules([rule], files)).toEqual([]);
-  });
-
-  it("every entry records exactly the hits still in the file", () => {
-    for (const [path, frozen] of readBaseline("ds_error_red_text.txt")) {
-      expect(existsSync(join(root, path)), `${path} no longer exists -- delete its baseline line`).toBe(true);
-      const hits = count(readFileSync(join(root, path), "utf-8"));
-      expect(hits, `${path}: lower the baseline to ${hits}`).toBe(frozen);
-    }
   });
 });

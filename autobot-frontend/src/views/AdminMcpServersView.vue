@@ -257,7 +257,7 @@ onMounted(load)
                 </button>
                 <button
                   class="btn-icon-action"
-                  style="color: var(--color-error)"
+                  style="color: var(--alert-text)"
                   :title="t('common.delete')"
                   @click="confirmDelete(server)"
                 >

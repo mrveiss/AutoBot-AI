@@ -382,7 +382,7 @@ async function handleDelete(voiceId: string, name: string) {
 }
 
 .delete-btn:hover {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: rgba(239, 68, 68, 0.1);
 }
 
@@ -392,7 +392,7 @@ async function handleDelete(voiceId: string, name: string) {
 }
 
 .error-msg {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
   padding: var(--spacing-sm);
 }
@@ -494,7 +494,7 @@ async function handleDelete(voiceId: string, name: string) {
 
 .option-btn.recording {
   border-color: var(--color-error);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .audio-preview {

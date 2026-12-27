@@ -1635,7 +1635,7 @@ input.full-width {
 
 .provision-failure-title {
   margin: 0 0 0.25rem;
-  color: var(--error-color);
+  color: var(--alert-text);
   font-weight: 600;
 }
 

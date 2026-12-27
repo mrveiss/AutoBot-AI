@@ -822,7 +822,7 @@ onMounted(async () => {
 
 .status-error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .hooks-list,
@@ -902,7 +902,7 @@ onMounted(async () => {
 
 .action-unload {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error-border);
   padding: var(--spacing-1) var(--spacing-2);
 }
@@ -1029,7 +1029,7 @@ onMounted(async () => {
 
 .config-error {
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: var(--spacing-xs) 0;
 }
 

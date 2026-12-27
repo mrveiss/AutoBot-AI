@@ -1531,7 +1531,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .status-badge.unhealthy {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Loading & Error States */
@@ -1552,7 +1552,7 @@ watch(hasActiveWorkflows, (hasActive) => {
   height: 64px;
   border-radius: 50%;
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1618,7 +1618,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .stat-card .stat-icon.unhealthy {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-info {

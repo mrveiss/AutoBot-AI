@@ -154,6 +154,6 @@ async function submit(): Promise<void> {
 .form-error {
   margin: 0;
   font-size: 0.8rem;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 </style>

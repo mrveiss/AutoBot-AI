@@ -722,7 +722,7 @@ function onApiKeysSaved(): void {
 }
 
 .backend-check-status.status-fail {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-danger-bg, rgba(220, 38, 38, 0.1));
 }
 

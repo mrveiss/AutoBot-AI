@@ -169,7 +169,7 @@ async function run(): Promise<void> {
   padding: 0.75rem 1rem;
   border: 1px solid var(--color-danger);
   border-radius: 6px;
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 /* Deliberately loud: this is the difference between a complete answer and a

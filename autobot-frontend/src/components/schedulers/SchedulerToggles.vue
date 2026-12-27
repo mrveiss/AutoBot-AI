@@ -176,7 +176,7 @@ onMounted(load);
 }
 
 .state-message.error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .scheduler-list {

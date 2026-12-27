@@ -456,7 +456,7 @@ const closeModal = () => {
 
 .action-btn.delete:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Form Styles */
@@ -479,7 +479,7 @@ const closeModal = () => {
 }
 
 .required {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-input {

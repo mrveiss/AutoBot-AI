@@ -303,7 +303,7 @@ onMounted(async () => {
   padding: 0.75rem 1rem;
   border-radius: var(--radius-md);
   background: var(--color-danger-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
@@ -397,7 +397,7 @@ onMounted(async () => {
 .company-delete-error {
   margin: 0.5rem 0 0;
   font-size: var(--text-xs);
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .company-dot {

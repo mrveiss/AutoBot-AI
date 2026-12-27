@@ -131,7 +131,7 @@ const statusTooltip = computed(() => {
 }
 
 .status-failed {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-queued {

@@ -125,7 +125,7 @@ function goHome(): void {
   width: 80px;
   height: 80px;
   margin: 0 auto var(--spacing-6);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .permission-denied__icon svg {

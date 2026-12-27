@@ -450,7 +450,7 @@ function closeWizard(): void {
 }
 
 .status-missing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-warning {

@@ -158,7 +158,7 @@ async function apply(action: CompanyStatusAction): Promise<void> {
   flex-basis: 100%;
   margin: 0;
   font-size: var(--text-xs);
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .company-status-confirm {

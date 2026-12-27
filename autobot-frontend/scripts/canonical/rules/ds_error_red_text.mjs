@@ -3,12 +3,12 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { readBaseline, relPath } from "../kit.mjs";
+import { relPath } from "../kit.mjs";
 
 export const RULE_ID = "ds-error-red-text";
 export const ISSUE = "#23967";
-//: `block`: the `color:` declarations that were there before are frozen per file in
-//: baselines/ds_error_red_text.txt; a file with MORE hits than recorded is reported.
+//: Not covered: a colour set from a script or a style binding, fill/stroke, a red reached through another
+//: custom property.
 export const SEVERITY = "block";
 export const TARGETS = ["autobot-frontend/src", "autobot-slm-frontend/src", "libs/autobot-ui/src"];
 export const EXTENSIONS = [".vue", ".ts", ".css"];
@@ -21,10 +21,11 @@ export const FIX_HINT =
 //: `text-autobot-error` itself is the readable colour (`--text-color-autobot-error` in both themes).
 const UTILITY = /(?<![\w-])text-(?:(?:red|danger|error)-\d+|autobot-error-[a-z]+)(?![\w-])/g;
 //: The same red through Tailwind's arbitrary values: `text-(--color-error)`, `text-[var(--color-error-dark)]`.
-const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--color-error(?:-[a-z]+)*\)/g;
-//: `color: var(--color-error)`, its shades and the kit's name; not `background-color:` or `border-color:`,
-//: and not the kit's `-text` (the readable colour) and `-contrast` (the text on a red fill).
-const DECLARATION = /(?<![\w-])(?<!text-\[)color\s*:\s*var\(\s*--(?:aui-)?color-error(?!-(?:text|contrast)\b)(?:-[a-z]+)*\s*[,)]/g;
+const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--color-(?:error|danger)(?:-[a-z]+)*\)/g;
+//: `color: var(--color-error)`, its shades, its older name `--color-danger` and the kit's name; not
+//: `background-color:` or `border-color:`, and not the kit's `-text` (the readable colour) and `-contrast`
+//: (the text on a red fill).
+const DECLARATION = /(?<![\w-])(?<!text-\[)color\s*:\s*var\(\s*--(?:aui-)?color-(?:error|danger)(?!-(?:text|contrast)\b)(?:-[a-z]+)*\s*[,)]/g;
 //: `text-autobot-error` and `bg-autobot-pill-bad-bg` are one colour in High Contrast and Mono: invisible words.
 const ON_THE_PILL = /^(?=.*(?<![\w:-])bg-autobot-pill-bad-bg(?![\w-])).*?((?<![\w:-])text-autobot-error(?![\w-]))/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-error-red-text\b/;
@@ -40,12 +41,10 @@ export function findHits(text) {
 }
 
 export async function check(filePath) {
-  const path = relPath(filePath);
-  if (NOT_SHIPPED.test(path)) return [];
+  if (NOT_SHIPPED.test(relPath(filePath))) return [];
   // A read that throws is rethrown: returning [] would report a file nobody inspected as clean.
   const hits = findHits(await readFile(filePath, "utf-8"));
-  const allowed = readBaseline("ds_error_red_text.txt").get(path) ?? 0;
-  return hits.slice(allowed).map(({ idx, col, line }) =>
+  return hits.map(({ idx, col, line }) =>
     makeDiagnostic({
       ruleId: RULE_ID,
       issue: ISSUE,

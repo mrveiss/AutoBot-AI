@@ -71,7 +71,7 @@ const tooltipText = computed(() => {
 }
 
 .trust-tier-unverified {
-  background-color: var(--color-error);
+  background-color: var(--color-error-solid);
   color: var(--text-on-error);
 }
 </style>

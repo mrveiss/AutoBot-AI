@@ -277,7 +277,7 @@ onUnmounted(() => {
 }
 
 .state-error {
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .event-list {

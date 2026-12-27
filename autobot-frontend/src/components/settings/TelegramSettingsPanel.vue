@@ -328,7 +328,7 @@ onMounted(loadConfig)
   background: color-mix(in srgb, var(--color-error) 12%, transparent);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .panel-actions {

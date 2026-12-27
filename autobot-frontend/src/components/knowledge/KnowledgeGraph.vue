@@ -1396,9 +1396,7 @@ watch(layoutMode, () => {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-md);
-  /* #17552/#17612: `--color-error-text` is defined nowhere, so this banner's
-     text was inheriting its colour rather than taking the intended one. */
-  color: var(--text-on-error);
+  color: var(--alert-text);
 }
 
 .error-notification i.fa-exclamation-circle {

@@ -145,7 +145,7 @@ async function handleToggle() {
   gap: var(--spacing-2);
   padding: var(--spacing-3) var(--spacing-4);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);

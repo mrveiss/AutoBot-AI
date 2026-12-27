@@ -513,7 +513,7 @@ th span {
 
 .badge-denied {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .badge-failed {

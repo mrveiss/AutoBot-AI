@@ -325,7 +325,7 @@ onMounted(async () => {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-lg);
-  color: var(--color-danger-dark);
+  color: var(--alert-text);
   animation: slideIn 0.3s ease-out;
 }
 
@@ -350,7 +350,7 @@ onMounted(async () => {
   background: none;
   border: none;
   padding: var(--spacing-1);
-  color: var(--color-danger-dark);
+  color: var(--alert-text);
   cursor: pointer;
   opacity: 0.7;
   transition: opacity var(--duration-200);

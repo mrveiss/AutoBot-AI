@@ -357,7 +357,7 @@
 .badge-error,
 .badge-danger {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
@@ -544,7 +544,7 @@
 .alert-error {
   background: var(--color-error-bg);
   border-color: var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .alert-warning {
@@ -591,7 +591,7 @@
 
 /* Required-field marker, next to a .field-label. */
 .required {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Two fields side by side inside a .field-group's parent form. */
@@ -638,7 +638,7 @@
 
 .field-error-msg {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* ============================================================
@@ -814,7 +814,7 @@
 }
 
 .dropdown-item.danger {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .dropdown-item.danger:hover {
@@ -1028,7 +1028,7 @@
   padding: 0.75rem 1rem;
   border: 1px solid var(--color-error-border);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 6px;
 }
 .board-load-error-detail {
@@ -1045,7 +1045,7 @@
   color: var(--text-muted);
 }
 .detail-fetch-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* ============================================================

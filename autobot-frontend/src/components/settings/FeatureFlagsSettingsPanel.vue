@@ -322,7 +322,7 @@ onMounted(() => {
 
 .error-state {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-xl);
   min-height: 200px;

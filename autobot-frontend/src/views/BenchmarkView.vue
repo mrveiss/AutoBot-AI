@@ -436,7 +436,7 @@ onMounted(() => {
   font-size: var(--text-sm);
 }
 .btn-danger {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .benchmark-results {
@@ -472,7 +472,7 @@ onMounted(() => {
   color: var(--text-primary);
 }
 .result-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: 0;
 }
 .result-rating {

@@ -438,7 +438,7 @@ onUnmounted(() => {
 
 .btn-action.btn-delete:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Empty State */

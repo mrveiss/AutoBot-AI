@@ -397,7 +397,7 @@ onMounted(load)
 }
 
 .transcript-error {
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 /* Tabbing backwards scrolls a row into view: it stops below the player, not under it. */

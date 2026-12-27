@@ -222,7 +222,7 @@ watch(() => props.open, (isOpen) => {
 }
 
 .dialog-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .plugin-info {

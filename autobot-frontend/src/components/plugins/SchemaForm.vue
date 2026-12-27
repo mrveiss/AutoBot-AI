@@ -306,7 +306,7 @@ function onRawJson(text: string) {
 }
 
 .required-mark {
-  color: var(--color-error);
+  color: var(--alert-text);
   margin-left: 2px;
 }
 
@@ -378,7 +378,7 @@ function onRawJson(text: string) {
 }
 
 .tag-remove:hover {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .tags-input {
@@ -400,7 +400,7 @@ function onRawJson(text: string) {
 
 .json-error {
   font-size: var(--text-sm, 0.875rem);
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: 0;
 }
 </style>

@@ -80,7 +80,7 @@ const sizeClass = computed(() => `status-${props.size}`)
 
 .status-error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-warning {

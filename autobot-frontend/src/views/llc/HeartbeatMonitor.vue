@@ -513,9 +513,9 @@ onUnmounted(() => {
 .status-running.status-dot { background: var(--color-info); }
 .status-queued { color: var(--color-warning); }
 .status-queued.status-dot { background: var(--color-warning); }
-.status-failed { color: var(--color-error); }
+.status-failed { color: var(--alert-text); }
 .status-failed.status-dot { background: var(--color-error); }
-.status-timed_out { color: var(--color-error); }
+.status-timed_out { color: var(--alert-text); }
 .status-timed_out.status-dot { background: var(--color-error); }
 .status-skipped { color: var(--color-warning); }
 .status-skipped.status-dot { background: var(--color-warning); }
@@ -620,7 +620,7 @@ onUnmounted(() => {
 }
 
 .run-reason.reason-failed .reason-label {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .run-date,

@@ -301,7 +301,7 @@ async function onDelete(id: string) {
 .error-banner {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);

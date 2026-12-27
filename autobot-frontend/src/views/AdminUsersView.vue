@@ -526,7 +526,7 @@ onMounted(loadUsers)
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-4);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-dismiss {
@@ -629,7 +629,7 @@ onMounted(loadUsers)
 
 .badge-inactive {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .badge-bundle {
@@ -686,7 +686,7 @@ onMounted(loadUsers)
 
 .btn-danger {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .empty-row {
@@ -743,7 +743,7 @@ onMounted(loadUsers)
 }
 
 .error-inline {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: 0.8125rem;
   margin-top: var(--spacing-2);
 }

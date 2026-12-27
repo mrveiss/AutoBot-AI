@@ -128,7 +128,7 @@
         </div>
 
         <!-- Run error -->
-        <div v-if="runDialog.error" class="p-3 rounded-lg text-sm" style="background: var(--color-error-bg); color: var(--color-error)">
+        <div v-if="runDialog.error" class="p-3 rounded-lg text-sm" style="background: var(--color-error-bg); color: var(--alert-text)">
           <Icon name="exclamation-triangle" class="mr-1" />
           {{ runDialog.error }}
         </div>
@@ -179,7 +179,7 @@
             @click="doDelete"
             :disabled="isDeleting"
             class="px-4 py-2 text-sm rounded-lg font-medium"
-            style="background: var(--color-error); color: var(--text-on-error)"
+            style="background: var(--color-error-solid); color: var(--text-on-error)"
           >
             <Icon v-if="isDeleting" name="spinner" class="animate-spin mr-1" />
             {{ $t('common.delete') }}

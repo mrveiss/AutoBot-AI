@@ -586,7 +586,7 @@ onUnmounted(() => {
 
 .btn-clear:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Options Section */
@@ -850,14 +850,14 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2-5);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-dismiss {
   padding: var(--spacing-1) var(--spacing-2);
   background: none;
   border: none;
-  color: var(--color-error);
+  color: var(--alert-text);
   cursor: pointer;
 }
 </style>
