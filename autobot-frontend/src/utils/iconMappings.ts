@@ -264,7 +264,7 @@ export function getFileIconNameByMimeType(mimeType: string): IconName {
  * Returns the name when it exists in the ICONS registry, else the fallback.
  */
 export function asIconName(name: string | undefined | null, fallback: IconName): IconName {
-  return name && name in ICONS ? (name as IconName) : fallback
+  return name && Object.hasOwn(ICONS, name) ? (name as IconName) : fallback
 }
 
 const documentTypeIconNames: Record<string, IconName> = {
