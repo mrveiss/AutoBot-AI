@@ -37,6 +37,8 @@ from pathlib import Path
 
 from repo_tests._hardcoded_colour_detect import REACH_IMPORTANT_FILES, _important_scanned_files
 
+from autobot_shared.testfile_names import is_test_filename
+
 _FRONTEND = Path("autobot-frontend/src")
 _SLM_FRONTEND = Path("autobot-slm-frontend/src")
 SLM_KEY_PREFIX = "slm:"
@@ -118,7 +120,7 @@ def white_surfaces(repo: Path) -> list[str]:
     app = repo / _SLM_FRONTEND.parent
     found: list[str] = []
     for path in [app / "index.html", *sorted((repo / _SLM_FRONTEND).rglob("*"))]:
-        if path.suffix not in (*SLM_SUFFIXES, ".html") or ".test." in path.name or not path.is_file():
+        if path.suffix not in (*SLM_SUFFIXES, ".html") or is_test_filename(path.name) or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
         for hit in WHITE_SURFACE.finditer(text):
