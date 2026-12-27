@@ -16,6 +16,7 @@ import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
+import type { StoredParts } from '@/models/repositories/KnowledgeRepository'
 
 const logger = createLogger('useChunkedUpload')
 
@@ -34,7 +35,7 @@ interface UploadState {
   expired: boolean
   error: string
   chunk_bytes: number
-  result: { document_id?: string; word_count?: number; no_speech?: string }
+  result: StoredParts & { document_id?: string; word_count?: number; no_speech?: string }
 }
 
 export interface ChunkedUploadFields {

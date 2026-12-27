@@ -3227,6 +3227,10 @@
       "successTextAdded": "Text added to knowledge base successfully",
       "alreadyStored": "The knowledge base already has this content, or nearly the same. Nothing was added, and the existing entry keeps the access it has.",
       "partsAlreadyStored": "Added. {count} part of it was already stored and keeps the access it has. | Added. {count} parts of it were already stored and keep the access they have.",
+      "storedInPart": "Only {stored} of {total} parts are stored, so the rest can't be found yet. Add it again to store the rest.",
+      "nothingNewStored": "Nothing new was stored this time. {stored} of {total} parts are stored. Add it again to store the rest.",
+      "uploadSummaryInPart": "{count} file is stored only in part. Upload it again to store the rest. | {count} files are stored only in part. Upload them again to store the rest.",
+      "uploadSummaryKnown": "{count} file was already in the knowledge base. | {count} files were already in the knowledge base.",
       "successUrlImported": "URL content imported successfully",
       "characters": "{count} characters"
     },

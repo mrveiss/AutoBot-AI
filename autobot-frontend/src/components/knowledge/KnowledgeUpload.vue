@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0
 
   KnowledgeUpload — "Knowledge · Manage · Upload" (#747, #18244): three ways to give the knowledge
-  base a source (typed text, a URL, files), one shared progress bar and one success / error banner.
+  base a source (typed text, a URL, files), one shared progress bar and one success / notice / error banner.
   The accepted file types are the shared constant the server list is checked against (#17528).
 -->
 <template>
@@ -23,6 +23,7 @@
     </BaseCard>
 
     <BaseAlert v-if="feedback.successMessage.value" variant="success" :message="feedback.successMessage.value" />
+    <BaseAlert v-if="feedback.noticeMessage.value" variant="warning" :message="feedback.noticeMessage.value" />
     <BaseAlert v-if="feedback.errorMessage.value" variant="error" :message="feedback.errorMessage.value ?? ''" />
   </div>
 </template>

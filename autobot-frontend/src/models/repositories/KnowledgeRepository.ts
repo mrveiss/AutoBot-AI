@@ -23,7 +23,7 @@ import type {
 // Issue #5248: KB stats + category response types now also come from
 // backend Pydantic schemas via the same OpenAPI pipeline.
 import type {
-  CreateConnectorRequest,
+  AddFactResponse, CreateConnectorRequest,
   UpdateConnectorRequest,
   KnowledgeStatsBasic,
   KnowledgeCategoryEntry as ApiKnowledgeCategoryEntry,
@@ -98,16 +98,16 @@ export interface RagSearchResponse {
   message?: string
 }
 
-/** The answer to an added text or page. */
-export interface AddedEntry {
+/** How much of an added text, page or file is stored, and whether it was there before (#24012, #24026). */
+export type StoredParts = Partial<Pick<AddFactResponse, 'status' | 'chunks_stored' | 'chunks_total' | 'reused_parts'>>
+
+/** The answer to an added text, page or file. */
+export interface AddedEntry extends StoredParts {
   success: boolean
   document_id?: string
   title?: string
   content?: string
   message?: string
-  /** An entry already had this content; it was left as it is, its access included (#24012). */
-  duplicate?: boolean
-  reused_parts?: number // parts of a new text that were stored already; they keep their access as well
 }
 
 /**
@@ -335,14 +335,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Add file to knowledge base
    * Uploads and processes file content
    */
-  async addFileToKnowledge(file: File, options?: AddFileOptions): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    word_count?: number
-    message?: string
-  }> {
+  async addFileToKnowledge(file: File, options?: AddFileOptions): Promise<AddedEntry & { word_count?: number }> {
     const formData = new FormData()
     formData.append('file', file)
 

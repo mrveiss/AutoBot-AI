@@ -12,7 +12,7 @@ import { KnowledgeController } from '../KnowledgeController'
 
 it('hands both access choices on, and gives back what the server said', async () => {
   setActivePinia(createPinia())
-  const answer = { success: true, document_id: 'f1', duplicate: true }
+  const answer = { success: true, document_id: 'f1', status: 'duplicate' }
   repository.addTextToKnowledge.mockResolvedValue(answer)
   repository.getAllEntries.mockResolvedValue({ success: true, entries: [], truncated: false })
   repository.getCategories.mockResolvedValue({ rows: [], degraded: false })

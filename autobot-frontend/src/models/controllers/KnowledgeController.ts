@@ -157,7 +157,7 @@ export class KnowledgeController {
   }
 
   /** `reload: false` lets a batch upload re-read the list once at the end instead of once per file. */
-  async addFileDocument(file: File, category?: string, tags?: string[], reload = true): Promise<string> {
+  async addFileDocument(file: File, category?: string, tags?: string[], reload = true): Promise<AddedEntry> {
     try {
 
       // Build options with proper typing
@@ -169,7 +169,7 @@ export class KnowledgeController {
       const result = await knowledgeRepository.addFileToKnowledge(file, options)
 
       if (reload) await this.loadAllDocuments()
-      return result.document_id ?? ''
+      return result
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'

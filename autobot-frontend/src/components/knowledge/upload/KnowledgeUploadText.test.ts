@@ -78,14 +78,37 @@ describe('KnowledgeUploadText', () => {
   })
 
   it('says that the text is there already, and keeps what was typed (#24012)', async () => {
-    addTextDocument.mockResolvedValue({ success: true, duplicate: true })
+    addTextDocument.mockResolvedValue({ success: true, status: 'duplicate' })
     const wrapper = mountForm()
     await wrapper.find('textarea').setValue('again')
     await wrapper.findAll('button').at(-1)!.trigger('click')
     await flushPromises()
-    expect(feedback.errorMessage.value).toBe(en.knowledge.upload.alreadyStored)
+    expect(feedback.noticeMessage.value).toBe(en.knowledge.upload.alreadyStored)
     expect(feedback.successMessage.value).toBe('')
     expect(wrapper.find('textarea').element.value).toBe('again')
+  })
+
+  it('says how much of a long text is stored, and keeps it until the rest is stored too (#24026)', async () => {
+    const inPart = { success: true, status: 'partial', chunks_stored: 3, chunks_total: 9 }
+    addTextDocument.mockResolvedValueOnce({ ...inPart, reused_parts: 0 })
+      .mockResolvedValueOnce({ ...inPart, reused_parts: 3 })
+      .mockResolvedValueOnce({ success: true, status: 'success', chunks_stored: 9, chunks_total: 9, reused_parts: 3 })
+    const wrapper = mountForm()
+    await wrapper.find('textarea').setValue('long')
+    const add = async () => {
+      await wrapper.findAll('button').at(-1)!.trigger('click')
+      await flushPromises()
+      return [feedback.noticeMessage.value, feedback.successMessage.value, wrapper.find('textarea').element.value]
+    }
+    expect(await add()).toEqual([
+      "Only 3 of 9 parts are stored, so the rest can't be found yet. Add it again to store the rest.", '', 'long',
+    ])
+    expect(await add()).toEqual([
+      'Nothing new was stored this time. 3 of 9 parts are stored. Add it again to store the rest.', '', 'long',
+    ])
+    const [notice, success, text] = await add()
+    expect([notice, text]).toEqual(['', ''])
+    expect(success).toContain('Added.')
   })
 
   it('says how much of a long text was there already (#24012)', async () => {

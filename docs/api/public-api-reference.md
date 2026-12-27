@@ -412,7 +412,9 @@ Add text content to the knowledge base.
 
 The entry belongs to the person who adds it. `access_level` is `user` (the default), `system`, `general` or `autobot`; everyone may read `general` and `autobot` entries. `visibility` is `private` (only the owner) or `system` (everyone). Without it an entry is private, unless its access level lets everyone read it. A `general` or `autobot` entry with the visibility `private` is refused with 400 and the reason.
 
-When an entry already has this text, or nearly the same, nothing is stored: `duplicate` is `true` in the answer and the existing entry keeps its access.
+When an entry already has this text, or nearly the same, nothing is stored: `status` is `duplicate` in the answer and the existing entry keeps its access.
+
+A long text is stored in parts. When only some of them are stored, `status` is `partial`; sending the same text again stores the rest. `chunks_stored` of `chunks_total` parts are stored, and `reused_parts` of them were there before this request.
 
 **Response (201):**
 

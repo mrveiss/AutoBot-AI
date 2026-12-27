@@ -157,6 +157,12 @@ async def put_chunk(
     return uploads.describe_upload(session)
 
 
+def _handoff_result(reply) -> dict:
+    """What the person is told about a finished upload, a document stored only in part included (#24026)."""
+    told = ("document_id", "word_count", "status", "chunks_total", "chunks_stored", "reused_parts")
+    return {name: getattr(reply, name) for name in told}
+
+
 async def _hand_to_document(kb, request: Request, session: uploads.UploadSession) -> dict:
     from api.knowledge import ingest_uploaded_document
 
@@ -165,7 +171,7 @@ async def _hand_to_document(kb, request: Request, session: uploads.UploadSession
     reply = await ingest_uploaded_document(
         kb, request, session.filename, content, params["title"], params["category"], params["tags"]
     )
-    return {"document_id": reply.document_id, "word_count": reply.word_count}
+    return _handoff_result(reply)
 
 
 async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
@@ -181,7 +187,7 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
         whisper_model=params["whisper_model"],
         language=params["language"],
     )
-    result = {"document_id": reply.document_id, "word_count": reply.word_count}
+    result = _handoff_result(reply)
     if reply.no_speech:  # the staged file goes after this: the person has to be told now
         result["no_speech"] = reply.no_speech
     return result

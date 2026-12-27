@@ -85,7 +85,7 @@ from knowledge.entry_access import default_visibility, entry_write_scope, refuse
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import duplicate_note, ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_in_kb, stored_fields
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -663,17 +663,15 @@ async def add_text_to_knowledge(
         board_id=board_id,
     )
 
-    stored = await _store_entry_of_caller(req, kb_to_use, text, metadata)
-    note = duplicate_note(stored)
+    ingested = await _store_entry_of_caller(req, kb_to_use, text, metadata)
     return AddTextResponse(
-        status="duplicate" if note.pop("duplicate", False) else "success",
-        fact_id=stored["fact_id"],
+        **stored_fields(ingested, "Fact stored successfully"),
+        fact_id=ingested["fact_id"],
         text_length=len(text),
         title=title,
         source=source,
         access_level=access_level,
         visibility=visibility,
-        **{"message": "Fact stored successfully", **note},
     )
 
 
@@ -683,9 +681,9 @@ async def add_text_to_knowledge(
 # =============================================================================
 
 
-async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
-    """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
-    return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+async def _store_fact_in_kb(kb, content: str, metadata: dict) -> dict:
+    """Store *content* under *metadata* and return what was stored (#549); see :func:`ingest_in_kb`."""
+    return await ingest_in_kb(kb, content, metadata)
 
 
 async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> dict:
@@ -693,17 +691,17 @@ async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict)
     user = get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        stored = await ingest_in_kb(kb, content, owned)
+        ingested = await _store_fact_in_kb(kb, content, owned)
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
-        resource_id=stored["fact_id"],
+        resource_id=ingested["fact_id"],
         ip_address=req.client.host if req and req.client else "unknown",
         session_id=None,
         outcome="success",
     )
-    return stored
+    return ingested
 
 
 def _fallback_html_strip(html_content: str) -> tuple:
@@ -917,13 +915,13 @@ async def add_facts_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         metadata["board_id"] = request.board_id
 
-    stored = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
+    ingested = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
     return AddFactResponse(
         success=True,
-        document_id=stored["fact_id"],
+        document_id=ingested["fact_id"],
         title=request.title,
         content=(request.content[:100] + "..." if len(request.content) > 100 else request.content),
-        **{"message": "Document added successfully", **duplicate_note(stored)},
+        **stored_fields(ingested, "Document added successfully"),
     )
 
 
@@ -1003,13 +1001,13 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    stored = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
+    ingested = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
     return AddUrlResponse(
         success=True,
-        document_id=stored["fact_id"],
+        document_id=ingested["fact_id"],
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
-        **{"message": f"URL content added ({len(content)} chars)", **duplicate_note(stored)},
+        **stored_fields(ingested, f"URL content added ({len(content)} chars)"),
     )
 
 
@@ -1263,7 +1261,7 @@ async def ingest_uploaded_document(
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
         word_count=word_count,
-        **{"message": f"File uploaded ({word_count} words)", **partial_note(ingested)},
+        **stored_fields(ingested, f"File uploaded ({word_count} words)"),
     )
 
 
@@ -1331,14 +1329,15 @@ async def _ingest_audio_source(
         **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
     }
 
-    fact_id = await _store_fact_in_kb(kb_to_use, transcript, metadata)
+    ingested = await _store_fact_in_kb(kb_to_use, transcript, metadata)
     word_count = len(transcript.split())
+    told = audio_ingest_result(whisper_model, word_count, content_result.metadata)
     return AudioIngestResponse(
         success=True,
-        document_id=fact_id,
+        document_id=ingested["fact_id"],
         title=effective_title,
         word_count=word_count,
-        **audio_ingest_result(whisper_model, word_count, content_result.metadata),
+        **{**told, **stored_fields(ingested, told["message"])},
     )
 
 

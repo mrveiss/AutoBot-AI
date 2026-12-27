@@ -38380,6 +38380,26 @@ export interface components {
         /** AddFactResponse */
         AddFactResponse: {
             /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Chunks Total
+             * @default 0
+             */
+            chunks_total: number;
+            /**
+             * Chunks Stored
+             * @default 0
+             */
+            chunks_stored: number;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
+            /**
              * Success
              * @default true
              */
@@ -38401,16 +38421,6 @@ export interface components {
              * @default
              */
             message: string;
-            /**
-             * Duplicate
-             * @default false
-             */
-            duplicate: boolean;
-            /**
-             * Reused Parts
-             * @default 0
-             */
-            reused_parts: number;
         } & {
             [key: string]: unknown;
         };
@@ -38547,8 +38557,26 @@ export interface components {
         };
         /** AddTextResponse */
         AddTextResponse: {
-            /** Status */
+            /**
+             * Status
+             * @default success
+             */
             status: string;
+            /**
+             * Chunks Total
+             * @default 0
+             */
+            chunks_total: number;
+            /**
+             * Chunks Stored
+             * @default 0
+             */
+            chunks_stored: number;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
             /**
              * Message
              * @default
@@ -38607,6 +38635,26 @@ export interface components {
         /** AddUrlResponse */
         AddUrlResponse: {
             /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Chunks Total
+             * @default 0
+             */
+            chunks_total: number;
+            /**
+             * Chunks Stored
+             * @default 0
+             */
+            chunks_stored: number;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
+            /**
              * Success
              * @default true
              */
@@ -38628,16 +38676,6 @@ export interface components {
              * @default
              */
             message: string;
-            /**
-             * Duplicate
-             * @default false
-             */
-            duplicate: boolean;
-            /**
-             * Reused Parts
-             * @default 0
-             */
-            reused_parts: number;
         } & {
             [key: string]: unknown;
         };
@@ -42119,6 +42157,26 @@ export interface components {
         };
         /** AudioIngestResponse */
         AudioIngestResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Chunks Total
+             * @default 0
+             */
+            chunks_total: number;
+            /**
+             * Chunks Stored
+             * @default 0
+             */
+            chunks_stored: number;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
             /**
              * Success
              * @default true
@@ -79246,6 +79304,26 @@ export interface components {
         };
         /** UploadFileResponse */
         UploadFileResponse: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Chunks Total
+             * @default 0
+             */
+            chunks_total: number;
+            /**
+             * Chunks Stored
+             * @default 0
+             */
+            chunks_stored: number;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
             /**
              * Success
              * @default true

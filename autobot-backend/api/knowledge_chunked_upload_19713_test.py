@@ -36,6 +36,13 @@ def client(tmp_path, monkeypatch):
         yield TestClient(app)
 
 
+_IN_PART = {"status": "partial", "chunks_total": 2, "chunks_stored": 1, "reused_parts": 0}  # #24026
+
+
+def _reply(document_id: str, word_count: int, no_speech: str | None = None) -> SimpleNamespace:
+    return SimpleNamespace(document_id=document_id, word_count=word_count, no_speech=no_speech, **_IN_PART)
+
+
 def _read(path: str) -> bytes:
     return Path(path).read_bytes()
 
@@ -65,7 +72,7 @@ def test_a_chunk_past_the_size_guard_reaches_the_route_and_a_video_reaches_the_t
 
     async def transcribe(**kwargs):
         seen.update(kwargs, content=_read(kwargs["source"]))
-        return SimpleNamespace(document_id="doc", word_count=3, no_speech=None)
+        return _reply("doc", 3)
 
     with (
         patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=object())),
@@ -75,7 +82,7 @@ def test_a_chunk_past_the_size_guard_reaches_the_route_and_a_video_reaches_the_t
     assert reply.status_code == 202, reply.text
     assert seen["content"] == _VIDEO and seen["source"].endswith(".mp4") and seen["title"] == "Talk"
     final = client.get(f"{_URL}/{upload['upload_id']}").json()
-    assert final["state"] == "done" and final["result"] == {"document_id": "doc", "word_count": 3}
+    assert final["state"] == "done" and final["result"] == {"document_id": "doc", "word_count": 3, **_IN_PART}
     assert final["sha256"] == hashlib.sha256(_VIDEO).hexdigest()
     assert not Path(seen["source"]).exists(), "the staged file goes once the handoff is recorded"
 
@@ -83,7 +90,7 @@ def test_a_chunk_past_the_size_guard_reaches_the_route_and_a_video_reaches_the_t
 def test_a_transcript_handoff_carries_the_stretches_without_speech(client) -> None:
     upload = _create(client)
     _send_all(client, upload["upload_id"])
-    reply = SimpleNamespace(document_id="d", word_count=1, no_speech="12:30-13:00")
+    reply = _reply("d", 1, "12:30-13:00")
     with (
         patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=object())),
         patch("api.knowledge._ingest_audio_source", AsyncMock(return_value=reply)),
@@ -106,7 +113,7 @@ def test_a_failed_handoff_says_why_and_can_be_tried_again(client) -> None:
         patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=object())),
         patch(
             "api.knowledge._ingest_audio_source",
-            AsyncMock(return_value=SimpleNamespace(document_id="d", word_count=1, no_speech=None)),
+            AsyncMock(return_value=_reply("d", 1)),
         ),
     ):
         assert client.post(f"{_URL}/{upload['upload_id']}/complete").status_code == 202

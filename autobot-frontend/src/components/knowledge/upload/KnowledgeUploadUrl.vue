@@ -31,6 +31,7 @@ import { useKnowledgeController } from '@/models/controllers'
 import { parseTags } from '@/utils/tagHelpers'
 import { resetFormFields } from '@/utils/formHelpers'
 import { isValidUrl } from '@/composables/useNotificationConfig'
+import { reportStored } from '@/composables/knowledge/storedNote'
 import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 
 const props = defineProps<{ feedback: UploadFeedback }>()
@@ -56,14 +57,10 @@ async function submit(): Promise<void> {
   try {
     const added = await controller.addUrlDocument(entry.url, entry.category || 'Web Content', parseTags(entry.tagsInput))
     clearInterval(ticker)
-    if (added.duplicate) {
-      feedback.showError(t('knowledge.upload.alreadyStored'))
+    if (!reportStored(added, feedback, t, t('knowledge.upload.successUrlImported'), feedback.hideProgress)) {
       return feedback.hideProgress()
     }
     feedback.completeProgress(t('knowledge.upload.importComplete'))
-    feedback.showSuccess(added.reused_parts
-      ? t('knowledge.upload.partsAlreadyStored', { count: added.reused_parts }, added.reused_parts)
-      : t('knowledge.upload.successUrlImported'), feedback.hideProgress)
     resetFormFields(entry)
   } catch (error: unknown) {
     clearInterval(ticker)

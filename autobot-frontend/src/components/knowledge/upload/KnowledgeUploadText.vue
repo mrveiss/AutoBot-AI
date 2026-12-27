@@ -56,6 +56,7 @@ import { useKnowledgeController } from '@/models/controllers'
 import { parseTags } from '@/utils/tagHelpers'
 import { resetFormFields } from '@/utils/formHelpers'
 import { accessLevelErrorKey } from '@/composables/knowledge/knowledgeUploadFileUtils'
+import { reportStored } from '@/composables/knowledge/storedNote'
 import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 
 const props = defineProps<{ feedback: UploadFeedback }>()
@@ -114,11 +115,7 @@ async function submit(): Promise<void> {
       access_level: entry.accessLevel,
       visibility: entry.visibility,
     })
-    if (added.duplicate) return props.feedback.showError(t('knowledge.upload.alreadyStored'))
-    props.feedback.showSuccess(added.reused_parts
-      ? t('knowledge.upload.partsAlreadyStored', { count: added.reused_parts }, added.reused_parts)
-      : t('knowledge.upload.successTextAdded'))
-    resetFormFields(entry, ACCESS_DEFAULTS)
+    if (reportStored(added, props.feedback, t, t('knowledge.upload.successTextAdded'))) resetFormFields(entry, ACCESS_DEFAULTS)
   } catch (error: unknown) {
     props.feedback.showError((error as Error).message || t('knowledge.upload.errorAddText'))
   } finally {

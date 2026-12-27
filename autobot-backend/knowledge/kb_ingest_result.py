@@ -50,28 +50,30 @@ def reused_parts(result: dict) -> list:
     return [(0, result["fact_id"])] if result.get("status") == "duplicate" else []
 
 
-def duplicate_note(result: dict) -> dict:
-    """Response fields saying what was there already and stays as it is; empty when all of it is new (#24012).
+def stored_fields(result: dict, message: str) -> dict:
+    """Response fields saying how much of an entry is stored, and how much of that was there before (#24012, #24026).
 
-    A long text is stored in parts and answers ``success`` also when every part was there before.
+    *message* is the route's own for an entry that is all new. One stored in part is never called added, nor is one
+    that was there already: a long text answers ``success`` also when every part of it was. An entry that was not
+    split is one part.
     """
-    reused, total = len(reused_parts(result)), result.get("chunks_total") or 1
-    if not reused:
-        return {}
-    if reused < total:
-        kept = f"{reused} of {total} parts were already stored and keep the access they have."
-        return {"reused_parts": reused, "message": kept}
-    return {"duplicate": True, "message": "This content is already stored; the entry keeps the access it has."}
-
-
-def partial_note(result: dict) -> dict:
-    """Response fields saying how much of a ``partial`` ingest was stored; empty for a complete one."""
-    if result.get("status") != "partial":
-        return {}
-    stored, total = result.get("chunks_stored"), result.get("chunks_total")
+    stored = result.get("chunks_stored", len(stored_fact_ids(result)))
+    total, reused = result.get("chunks_total", stored), len(reused_parts(result))
+    status = "success"
+    if result.get("status") == "partial":
+        status = "partial"
+        message = f"{stored} of {total} parts are stored; add the same content again to store the rest."
+        if reused == stored:
+            message = f"Nothing new was stored: {message}"
+    elif reused and reused == stored:
+        status = "duplicate"
+        message = "This content is already stored; the entry keeps the access it has."
+    elif reused:
+        message = f"{reused} of {total} parts were already stored and keep the access they have."
     return {
-        "status": "partial",
-        "chunks_stored": stored,
+        "status": status,
         "chunks_total": total,
-        "message": f"Only {stored} of {total} chunks were stored before the ingest budget ran out; upload to resume.",
+        "chunks_stored": stored,
+        "reused_parts": reused,
+        "message": message,
     }
