@@ -11,7 +11,7 @@ post-restart verification, despite being the one that cold-restarts BOTH
 backends onto freshly-imported shared code.
 
 Now: non-self dependents restart first, each is verified (HTTP health poll for
-dependents with a URL, systemd 'failed' check for the rest), a failure rolls
+dependents with a URL, the settle watch of #24021 for the rest), a failure rolls
 back the shared dir from the pre-mutation snapshot, and only when all others
 are healthy is our own unit (autobot-slm-backend) restarted last — the
 self-restart kills this process (#11460), so it must never run before
@@ -111,7 +111,8 @@ def _shared_branch_patches(**overrides):
         "_ensure_autobot_shared_symlink": AsyncMock(),
         "_restart_component_services": AsyncMock(),
         "_wait_component_healthy": AsyncMock(return_value=True),
-        "_is_systemd_unit_failed": AsyncMock(return_value=False),
+        "watch_units": AsyncMock(return_value=True),
+        "installed_units": AsyncMock(side_effect=lambda units, steps: units),
         "_rollback_component": AsyncMock(),
     }
     mocks.update(overrides)
@@ -175,14 +176,25 @@ def test_shared_sync_polls_dependents_then_restarts_self_last() -> None:
     assert all(c.kwargs.get("slow_start") is True for c in mocks["_wait_component_healthy"].await_args_list)
 
 
-def test_shared_sync_checks_systemd_state_of_url_less_dependents() -> None:
-    """Dependents without an HTTP health URL (celery, ai-stack, npu-worker) are
-    verified via systemd 'failed' state."""
+def test_shared_sync_watches_each_url_less_dependent_by_itself() -> None:
+    """Dependents without an HTTP health URL (celery, ai-stack, npu-worker) are watched, and only they: the chromadb
+    unit of the ai-stack component was not restarted here, so it must not decide."""
     _, pip_ok, mocks = _run_shared_post_sync()
 
     assert pip_ok is True
-    checked = [c.args[0] for c in mocks["_is_systemd_unit_failed"].await_args_list]
-    assert checked == [d for d in _OTHERS if d not in cs._COMPONENT_HEALTH_URLS]
+    watched = [c.args[0] for c in mocks["watch_units"].await_args_list]
+    assert watched == [[d] for d in _OTHERS if d not in cs._COMPONENT_HEALTH_URLS]
+
+
+def test_a_dependent_this_machine_does_not_have_is_neither_restarted_nor_checked() -> None:
+    """#24021: a worker that runs on another machine would otherwise read as "not confirmed" on every sync."""
+    here = _OTHERS[:1]
+    _, pip_ok, mocks = _run_shared_post_sync({"installed_units": AsyncMock(return_value=here)})
+
+    assert pip_ok is True
+    assert mocks["installed_units"].await_args.args[0] == _OTHERS, "our own unit is never asked for"
+    assert mocks["_restart_component_services"].await_args_list[0].kwargs["services"] == here
+    assert [c.args[0] for c in mocks["_wait_component_healthy"].await_args_list] == here
 
 
 def test_guard_stays_armed_during_verification_window() -> None:
@@ -229,10 +241,12 @@ def test_failed_url_less_dependent_triggers_rollback() -> None:
     """A systemd-'failed' dependent without a health URL (e.g. celery crashloop
     on a broken shared import) also triggers rollback."""
 
-    async def _celery_failed(service: str) -> bool:
-        return service == "autobot-celery"
+    async def _celery_failed(units, steps, *, interval):
+        if units == ["autobot-celery"]:
+            steps.append("health: autobot-celery unit entered 'failed' state")
+        return units != ["autobot-celery"]
 
-    steps, pip_ok, mocks = _run_shared_post_sync({"_is_systemd_unit_failed": AsyncMock(side_effect=_celery_failed)})
+    steps, pip_ok, mocks = _run_shared_post_sync({"watch_units": AsyncMock(side_effect=_celery_failed)})
 
     assert pip_ok is False
     mocks["_rollback_component"].assert_awaited_once()

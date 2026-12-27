@@ -136,6 +136,20 @@ from services.node_events import get_slm_self_node, split_enrollment_failed
 from services.pending_role_provisioning import ARCHIVE_BUILD_HOST, provision_pending_roles, run_update_all_nodes
 from services.pending_role_resume import schedule_marked_provisioning
 from services.playbook_executor import get_playbook_executor
+from services.restart_outcome import (
+    OWN_RESTART_UNDER_WAY,
+    ROLLBACK_STARTED,
+    announce_own_restart,
+    failed_before_own_restart,
+    installed_units,
+    not_confirmed_step,
+    on_own_restart,
+    resolve_outcome,
+    restart_step,
+    unknown_unit_step,
+    watch_units,
+)
+from services.restarted_resolve_jobs import OWN_RESTART_AHEAD, jobs_behind_own_restart, save_job_before_own_restart
 from services.schedule_executor import get_schedule_target_nodes
 from services.single_flight_cache import SingleFlightCache
 from services.slm_frontend_build import build_slm_frontend as _build_slm_frontend
@@ -237,7 +251,8 @@ async def reconcile_stale_component_sync_jobs() -> Tuple[int, List[Tuple[str, st
         result = await db.execute(
             select(ComponentSyncJobModel).where(ComponentSyncJobModel.status.in_(["running", "queued"]))
         )
-        stale_jobs = result.scalars().all()
+        # #24021: a job that was only waiting for our own restart is finished by finish_restarted_resolve_jobs.
+        stale_jobs = [job for job in result.scalars().all() if job.message != OWN_RESTART_AHEAD]
         count = len(stale_jobs)
 
         requeued: List[Tuple[str, str]] = []
@@ -338,20 +353,43 @@ async def _check_resolve_deletion_guard(
 async def _commit_resolve_job_result(
     job_id: str, component: str, pip_ok: bool, deps_changed: bool, post_steps: List[str], db_service
 ) -> None:
-    """Commit the job row BEFORE the restart — the whole point of the async path (#11303)."""
+    """Commit a finished job: after the restart and its check, not before them (#24021)."""
+    status_, success, message = resolve_outcome(component, post_steps, pip_ok)
     async with db_service.session() as db:
         result = await db.execute(select(ComponentSyncJobModel).where(ComponentSyncJobModel.job_id == job_id))
         job_row = result.scalar_one_or_none()
         if job_row:
-            job_row.status = "completed" if pip_ok else "failed"
-            job_row.success = pip_ok
+            job_row.status = status_
+            job_row.success = success
             job_row.deps_changed = deps_changed
             job_row.post_steps = "\n".join(post_steps)
-            job_row.message = (
-                f"Resynced {component} from code_source" if pip_ok else "pip install failed — see post_steps"
-            )
+            job_row.message = message
             job_row.completed_at = datetime.now(timezone.utc)
             await db.commit()
+
+
+async def _finish_restarted_resolve_job(job_id: str, component: str, deps_changed: bool, steps: List[str]) -> None:
+    """Give a job that ended with our own restart its final state, once this new process answers (#24021)."""
+    from services.database import db_service
+
+    try:
+        ok = not failed_before_own_restart(steps)
+        if ok:
+            ok = await _wait_component_healthy(_SELF_SERVICE_NAME, steps, slow_start=True)
+        await _commit_resolve_job_result(job_id, component, ok, deps_changed, steps, db_service)
+        if ok:
+            await _advance_node_version_if_fully_synced(component)
+    except Exception as exc:
+        logger.error("component resolve job %s: could not finish after the restart: %s", job_id, exc, exc_info=True)
+        await _persist_resolve_job_exception(job_id, exc)
+    finally:
+        _running_tasks.pop(job_id, None)
+
+
+async def finish_restarted_resolve_jobs() -> None:
+    """Startup step: finish, in the background, each job whose last step was the restart that began this process."""
+    for job in await jobs_behind_own_restart():
+        _running_tasks[job[0]] = asyncio.create_task(_finish_restarted_resolve_job(*job))
 
 
 async def _persist_resolve_job_exception(job_id: str, exc: Exception) -> None:
@@ -374,10 +412,10 @@ async def _persist_resolve_job_exception(job_id: str, exc: Exception) -> None:
 async def _run_component_resolve_job(job_id: str, component: str, force: bool = False) -> None:
     """Background executor for an async component drift/resolve job (#11303).
 
-    Runs rsync + post-sync steps (pip/build/alembic) then commits the job row
-    to DB BEFORE triggering the service restart.  This guarantees the status is
-    durable even if the restart kills this process (the autobot-slm-backend
-    self-resolve case).
+    Runs rsync + post-sync steps (pip/build/alembic), the restart and its check,
+    then commits the job row (#24021). When the restart ends this process (the SLM
+    backend itself, or autobot_shared), the row is saved just before it and the
+    next start finishes the job (``finish_restarted_resolve_jobs``).
 
     #13851: *force* is not persisted on the job row, so a job requeued after a
     server restart (main.py) resumes UNFORCED and will refuse again if it would
@@ -435,23 +473,21 @@ async def _run_component_resolve_job(job_id: str, component: str, force: bool = 
             logger.error("component resolve job %s: rsync failed: %s", job_id, msg)
             return
 
+        on_own_restart(functools.partial(save_job_before_own_restart, job_id, False))
+        restarts_only_us = component == _SELF_SERVICE_NAME
         deps_changed, post_steps, pip_ok = await _run_post_sync_steps(
-            component, source_dir, deployed_dir, restart=False
+            component, source_dir, deployed_dir, restart=not restarts_only_us
         )
+        if pip_ok and restarts_only_us:
+            on_own_restart(functools.partial(save_job_before_own_restart, job_id, deps_changed))
+            await _restart_component_services(component, post_steps)
+        if OWN_RESTART_UNDER_WAY in post_steps:
+            return  # the row is saved; the next start finishes it
         await _commit_resolve_job_result(job_id, component, pip_ok, deps_changed, post_steps, db_service)
         if not pip_ok:
-            logger.error("component resolve job %s: pip install failed", job_id)
+            logger.error("component resolve job %s: failed — see post_steps", job_id)
             return
-
-        logger.info("component resolve job %s: completed; triggering deferred restart for %s", job_id, component)
-        # Deferred restart — may kill this process for autobot-slm-backend; that
-        # is fine because the job row is already committed above.
-        steps2: List[str] = []
-        await _restart_component_services(component, steps2)
-
-        # #11512: reached only when the restart above did NOT kill this
-        # process (self-restarting components never return from the call
-        # above) — a genuine successful resolve, so advance code_version.
+        # #11512: the synced code is on disk whether or not every service confirmed it; the scan inside decides.
         await _advance_node_version_if_fully_synced(component)
 
     except Exception as exc:
@@ -1119,26 +1155,16 @@ async def resolve_drift(
     # --- Post-sync: install deps / rebuild / restart so synced code goes live (#9982) ---
     deps_changed, post_steps, pip_ok = await _run_post_sync_steps(request.component, source_dir, deployed_dir)
 
-    if not pip_ok:
-        return DriftResolveResponse(
-            success=False,
-            component=request.component,
-            message="Resynced from code_source but pip install failed — see post_steps",
-            source_dir=source_dir,
-            deployed_dir=deployed_dir,
-            deps_changed=deps_changed,
-            post_steps=post_steps,
-        )
-
-    # #11512: rsync + restart + health check all succeeded — this is a
-    # genuine successful drift-resolve, so advance the node's code_version
+    # #11512: the code is synced and nothing was rolled back, so advance the node's code_version
     # marker (guarded: only when NO deployed component is still stale).
-    await _advance_node_version_if_fully_synced(request.component)
+    if pip_ok:
+        await _advance_node_version_if_fully_synced(request.component)
 
+    _status, success, message = resolve_outcome(request.component, post_steps, pip_ok)  # #24021
     return DriftResolveResponse(
-        success=True,
+        success=success,
         component=request.component,
-        message=f"Resynced {request.component} from code_source",
+        message=message,
         source_dir=source_dir,
         deployed_dir=deployed_dir,
         deps_changed=deps_changed,
@@ -1925,7 +1951,7 @@ _HEALTH_POLL_INTERVAL: float = env_float("AUTOBOT_HEALTH_POLL_INTERVAL", _DEFAUL
 # ssot_config is separate, tracked work under the canonical-debt umbrella.
 _COMPONENT_HEALTH_URLS: Dict[str, str] = {
     "autobot-backend": "http://127.0.0.1:8001/api/health",  # canonical: ignore py-hardcoded-url (#10569)
-    "autobot-slm-backend": "http://127.0.0.1:8000/slm/api/code-sync/status",  # canonical:ignore py-hardcoded-url
+    "autobot-slm-backend": "http://127.0.0.1:8000/api/health",  # canonical:ignore py-hardcoded-url
     "autobot-frontend": "http://127.0.0.1/",
     "autobot-slm-frontend": "http://127.0.0.1/slm/",
 }
@@ -2249,6 +2275,9 @@ async def _restart_component_services(component: str, steps: List[str], services
         _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
     for service in services:
         steps.append(f"restart: {service}")
+        returncode = None
+        if service == _SELF_SERVICE_NAME:
+            await announce_own_restart(steps)
         try:
             proc = await asyncio.create_subprocess_exec(
                 "sudo",
@@ -2259,18 +2288,21 @@ async def _restart_component_services(component: str, steps: List[str], services
                 stderr=asyncio.subprocess.STDOUT,
             )
             await communicate_or_kill(proc, timeout=60.0)
-            if proc.returncode == 0:
+            returncode = proc.returncode
+            if returncode == 0:
                 logger.info("drift resolve: restarted %s", service)
                 steps.append(f"restart {service}: ok")
             else:
-                logger.warning("drift resolve: restart %s failed (rc=%d)", service, proc.returncode)
-                steps.append(f"restart {service}: failed (rc={proc.returncode})")
+                logger.warning("drift resolve: restart %s failed (rc=%d)", service, returncode)
+                steps.append(f"restart {service}: failed (rc={returncode})")
         except asyncio.TimeoutError:
             logger.warning("drift resolve: restart %s timed out", service)
             steps.append(f"restart {service}: timed out")
         except Exception as exc:
             logger.warning("drift resolve: restart %s error: %s", service, exc)
             steps.append(f"restart {service}: error: {exc}")
+        if note := restart_step(service, returncode, own=service == _SELF_SERVICE_NAME):
+            steps.append(note)
 
     # #11460 review: reaching this line means the self-restart did NOT land
     # (systemctl restart of our own unit blocks until this process dies, so a
@@ -2354,6 +2386,7 @@ async def _rollback_component(
     the previous silence. Does NOT restore the DB — operators use the
     pg_dump at *dump_path*.
     """
+    steps.append(ROLLBACK_STARTED)
     if snapshot is None:
         steps.append("rollback: no snapshot available — restarting onto the post-sync tree instead (#15323)")
         logger.warning("rollback: no snapshot for %s — restarting without revert", component)
@@ -2399,7 +2432,8 @@ async def _wait_component_healthy(component: str, steps: List[str], *, slow_star
     Returns True when the endpoint responds 2xx within the timeout window, OR
     when the timeout expires WITHOUT a confirmed systemd failure — a slow cold
     start (py3.14 venv bytecode compilation can exceed 60s) must not trigger a
-    rollback of an otherwise-successful deploy.
+    rollback of an otherwise-successful deploy. The step log then says "not
+    confirmed", and the caller reports that instead of success (#24021).
 
     Returns False ONLY when the systemd unit enters the 'failed' state during
     the polling window (crashloop, activation error, etc.).
@@ -2412,17 +2446,16 @@ async def _wait_component_healthy(component: str, steps: List[str], *, slow_star
     fast window only trims dead wait — it never rolls back a slow-but-healthy
     deploy.
 
-    Components with no health URL are considered healthy immediately.
+    A component with no health URL is judged by its units: each must keep running
+    for the settle time (``watch_units``).
     """
+    url = _COMPONENT_HEALTH_URLS.get(component)
+    if url is None:
+        return await watch_units(_COMPONENT_SERVICES.get(component, [component]), steps, interval=_HEALTH_POLL_INTERVAL)
     try:
         import httpx
     except ImportError:
-        steps.append("health: httpx not available — skipping health check")
-        return True
-
-    url = _COMPONENT_HEALTH_URLS.get(component)
-    if url is None:
-        steps.append(f"health: no health URL configured for {component} — skipped")
+        steps.append(not_confirmed_step(component, "httpx is not available, so its health URL was not asked"))
         return True
 
     timeout = _HEALTH_POLL_TIMEOUT if slow_start else _FAST_HEALTH_POLL_TIMEOUT
@@ -2453,10 +2486,9 @@ async def _wait_component_healthy(component: str, steps: List[str], *, slow_star
         logger.error("health: %s systemd unit failed after polling", component)
         return False
     steps.append(
-        f"health: {component} did not respond within {timeout:.0f}s"
-        f" — unit not failed; deploy treated as successful (check {url} manually)"
+        not_confirmed_step(component, f"no healthy answer within {timeout:.0f}s — unit not failed (check {url})")
     )
-    logger.warning("health: %s timeout after %.0fs but unit not failed — proceeding", component, timeout)
+    logger.warning("health: %s not confirmed after %.0fs, unit not failed — not rolling back", component, timeout)
     return True
 
 
@@ -2466,17 +2498,17 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
     A shared-lib (autobot_shared) sync fans out to restart BOTH backends — an
     import-heavy cold start — yet previously had zero post-restart health
     verification. Restart every dependent EXCEPT this process's own unit first,
-    health-poll each (slow_start=True — cold re-import), and roll back the
-    component dir when any dependent fails. Dependents without an HTTP health
-    URL are verified via systemd state: a broken shared import surfaces as a
-    'failed' unit. Only when all others are healthy is our own unit restarted
-    last (which kills this process when it lands — #11437/#11460).
+    check them side by side (slow_start=True — cold re-import), and roll back the
+    component dir when any dependent's unit fails. One without an HTTP health
+    URL must keep running for the settle time (#24021). Only when none failed is
+    our own unit restarted last (which kills this process when it lands —
+    #11437/#11460). A unit this machine does not have is left out.
 
-    Returns True when all verified dependents are healthy; False after rollback.
+    Returns True when no dependent failed; False after rollback.
     """
     global _restart_pending
     dependents = _COMPONENT_SERVICES.get(component, [])
-    others = [s for s in dependents if s != _SELF_SERVICE_NAME]
+    others = await installed_units([s for s in dependents if s != _SELF_SERVICE_NAME], steps)
     await _restart_component_services(component, steps, services=others)
     # The chain is still in flight — its final step (or a rollback) restarts our
     # own unit. Keep the #11437 guard armed through the verification window (the
@@ -2485,20 +2517,23 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
     self_restart_ahead = _SELF_SERVICE_NAME in dependents
     if self_restart_ahead:
         _restart_pending = True
-    unhealthy: List[str] = []
-    for dep in others:
-        if dep in _COMPONENT_HEALTH_URLS:
-            if not await _wait_component_healthy(dep, steps, slow_start=True):
-                unhealthy.append(dep)
-        elif await _is_systemd_unit_failed(dep):
-            steps.append(f"health: {dep} unit entered 'failed' state after {component} restart")
-            unhealthy.append(dep)
-    if unhealthy:
-        await _rollback_component(component, snapshot, steps, None)
-        steps.append(
-            "post-sync: rolled back to last-known-good due to unhealthy "
-            f"dependents after {component} restart: {', '.join(unhealthy)}"
+    notes: Dict[str, List[str]] = {dep: [] for dep in others}
+    checks = await asyncio.gather(
+        *(
+            (
+                _wait_component_healthy(dep, notes[dep], slow_start=True)
+                if dep in _COMPONENT_HEALTH_URLS
+                else watch_units([dep], notes[dep], interval=_HEALTH_POLL_INTERVAL)
+            )
+            for dep in others
         )
+    )
+    steps.extend(note for dep in others for note in notes[dep])
+    unhealthy = [dep for dep, ok in zip(others, checks) if not ok]
+    if unhealthy:
+        steps.append(f"post-sync: unhealthy dependents after {component} restart: {', '.join(unhealthy)}")
+        await _rollback_component(component, snapshot, steps, None)
+        steps.append("post-sync: rolled back to last-known-good")
         # Still alive ⇒ no self-restart landed (rollback restarted us last and
         # failed, or errored before restarting). Disarm so recovery resolves
         # aren't 409-blocked forever (#11460).
@@ -2740,10 +2775,8 @@ async def _run_post_sync_worker_branch(
         steps.append("post-sync: restart deferred")
         return True
     await _restart_component_services(component, steps)
-    # Workers have no health URL, so _wait_component_healthy returns True
-    # immediately and rollback is gated purely on the systemd unit entering
-    # 'failed'. Note _is_systemd_unit_failed watches the FIRST unit in the
-    # component's _COMPONENT_SERVICES list.
+    # Workers have no health URL: _wait_component_healthy watches every unit of the component for the
+    # settle time (#24021), and only a unit in the 'failed' state rolls back.
     healthy = await _wait_component_healthy(component, steps, slow_start=True)
     if not healthy:
         await _rollback_component(component, snapshot, steps, None)
@@ -2787,10 +2820,9 @@ async def _run_post_sync_steps(
     fails or when the post-restart health poll (#11378) reports unhealthy.
     The DB is NOT rolled back automatically — operators use the pg_dump (#11376).
 
-    restart=False defers the final service restart so the async job path (#11303)
-    can commit the job row to DB before restarting (surviving a self-restart of
-    autobot-slm-backend).  All other steps still run; restart=True (default) keeps
-    the existing synchronous behaviour for all current callers.
+    restart=False leaves the final restart to the caller: the async job path (#11303)
+    uses it for autobot-slm-backend, whose restart ends this process.  All other steps
+    still run.
 
     Component routing — one branch helper each, so this dispatcher and every
     branch stay under the function-length guideline (Issue #620):
@@ -2801,7 +2833,9 @@ async def _run_post_sync_steps(
           _run_post_sync_worker_branch
       - autobot_shared: _run_post_sync_shared_branch
     """
-    steps: List[str] = []
+    # Noted first: a restart of our own unit further down saves the steps so far and may end this process (#24021).
+    gaps = _COMPONENT_UNIT_GAPS.get(component, [])
+    steps: List[str] = [unknown_unit_step(gaps)] if gaps else []
 
     # Compute deps_changed post-rsync (source == deployed now; any prior delta
     # is gone, so this is always False after a successful rsync — but we check
@@ -2824,11 +2858,7 @@ async def _run_post_sync_steps(
         pip_ok = True
         steps.append(f"post-sync: no service or build step for {component}")
 
-    if gaps := _COMPONENT_UNIT_GAPS.get(component):
-        steps.append(f"restart: FAILED for {', '.join(gaps)}: no usable role manifest names the service to restart")
-        pip_ok = False
-
-    return deps_changed, steps, pip_ok
+    return deps_changed, steps, pip_ok and not gaps
 
 
 async def _restart_slm_service(service: str) -> None:

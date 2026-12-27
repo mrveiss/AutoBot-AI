@@ -203,6 +203,9 @@ _REAL_SERVICE_MODULES = (
     # (a MagicMock stub cannot be awaited). It imports secrets_store_snapshot (BACKEND_DATA_DIR), so that loads first.
     "secrets_store_snapshot",
     "sync_restart",
+    "restart_outcome",  # #24021: code_sync awaits it after every restart and reads its step lines
+    "restarted_resolve_jobs",  # #24021: code_sync awaits it around its own restart
+    "startup_reconcile",  # #24021: its test runs the lifespan step that finishes a job our own restart interrupted
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it

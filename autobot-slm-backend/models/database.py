@@ -385,7 +385,7 @@ class ComponentSyncJob(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     job_id = Column(String(64), unique=True, nullable=False, index=True)
     component = Column(String(64), nullable=False)
-    status = Column(String(20), default="pending")  # pending|running|completed|failed
+    status = Column(String(20), default="pending")  # pending|queued|running|completed|failed|blocked|not_confirmed
     success = Column(Boolean, nullable=True)
     deps_changed = Column(Boolean, default=False)
     message = Column(Text, nullable=True)
