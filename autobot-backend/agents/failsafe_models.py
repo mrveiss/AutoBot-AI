@@ -7,7 +7,9 @@
 import os
 
 from autobot_shared.agent_model_tiers import AGENT_TIERS, TIER_MODELS
+from autobot_shared.local_models import is_local_model
 from autobot_shared.ssot_config import AgentConfigurationError
+from llm_shared.types import LLMType
 
 
 def failsafe_answer(response) -> str:
@@ -15,6 +17,25 @@ def failsafe_answer(response) -> str:
     if response.error:
         raise RuntimeError(response.error)
     return response.content
+
+
+def failsafe_provider(model: str, configured: str) -> str:
+    """Who is asked for *model*: Ollama, and only Ollama, for an Ollama model; else the configured provider.
+
+    A deployment may render the failsafe's provider from the default LLM provider while its models stay Ollama
+    tags (#23730). A numeric suffix is a hosted version, not a tag.
+    """
+    from services.llm_default_route import OLLAMA_ONLY
+
+    tagged = ":" in model and not model.startswith("ft:") and not model.rsplit(":", 1)[1].isdigit()
+    if configured == OLLAMA_ONLY or tagged or is_local_model(model) or model in TIER_MODELS.values():
+        return OLLAMA_ONLY
+    return configured
+
+
+def failsafe_call(model: str, configured: str) -> dict:
+    """The ``llm.chat`` arguments of one failsafe attempt."""
+    return {"provider_name": failsafe_provider(model, configured), "model_name": model, "llm_type": LLMType.TASK}
 
 
 def failsafe_primary_model() -> str:

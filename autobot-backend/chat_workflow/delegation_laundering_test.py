@@ -22,7 +22,7 @@ ordinary test, so broken setup fails outright and can never pass for the fix.
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -56,7 +56,10 @@ async def _delegate_write(parent) -> tuple[list, dict]:
         captured["child"] = ctx
         yield (["written"], [], None)
 
-    fake_manager = SimpleNamespace(_execute_llm_continuation_loop=_fake_loop)
+    fake_manager = SimpleNamespace(
+        _execute_llm_continuation_loop=_fake_loop,
+        _resolve_ollama_endpoint=AsyncMock(return_value="http://llm.example.test/api/generate"),
+    )
     call = {"params": {"task": "write notes.md", "agent_type": "documentation_agent", "engine": "internal"}}
     results: list = []
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)

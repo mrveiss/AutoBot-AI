@@ -61,6 +61,7 @@ from llm_shared.provider_error_category import (
     failure_from_status,
 )
 from llm_shared.types import LLMType
+from services.llm_default_route import switch_allows
 
 from .attachment_context import NOTICE_TYPE, send_point_notices
 from .llm_provider import configured_provider
@@ -119,6 +120,9 @@ def _build_request(call: IterationCall) -> LLMRequest:
 
 async def _recover(call: IterationCall, failure: ProviderFailure, *, acted: bool, held: bool) -> Optional[LLMResponse]:
     """Ask the coordinator for the answer from the next model; ``None`` = surface the original error."""
+    if not await switch_allows(configured_provider().value):  # #23730: its chains start at the configured one
+        logger.info("failover: the provider was switched away from the configured one, or cannot be read -- no hop")
+        return None
     try:
         response = await get_fallback_coordinator().fail_over(
             _build_request(call), get_provider_registry(), failure, acted=acted, held=held

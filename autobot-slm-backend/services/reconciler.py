@@ -1097,10 +1097,9 @@ class ReconcilerService:
             message=f"Attempting to restart SLM agent on {node.hostname}",
         )
 
-        # Try to restart the SLM agent via Ansible (#1814: prefer ansible_name)
-        ansible_target = node.ansible_target
+        # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
         restarted, cause = await self._restart_service_via_ansible(
-            ansible_target,
+            node.node_id,
             "slm-agent",
             timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
         )
@@ -1415,11 +1414,10 @@ class ReconcilerService:
             message=f"Attempting to restart {service.service_name} on {node.hostname}",
         )
 
-        # Try to restart via Ansible (#1814: prefer ansible_name). This can be ANY
+        # Restart via Ansible, by the node's ID (#23972). This can be ANY
         # ServiceCategory.AUTOBOT unit, so it has its own timeout setting.
-        ansible_target = node.ansible_target
         success, cause = await self._restart_service_via_ansible(
-            ansible_target,
+            node.node_id,
             service.service_name,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
@@ -2134,7 +2132,7 @@ class ReconcilerService:
             threshold = loader.get_tls_rotate_days_before(role_name)
             if days_left <= threshold:
                 logger.warning(
-                    "TLS cert for %s expires in %d day(s) (threshold: %d). " "Run rotate-certs.yml to renew.",
+                    "TLS cert for %s expires in %d day(s) (threshold: %d). Update the node to renew it.",
                     role_name,
                     days_left,
                     threshold,

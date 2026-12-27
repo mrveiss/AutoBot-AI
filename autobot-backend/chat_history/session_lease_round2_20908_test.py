@@ -12,6 +12,8 @@ import os
 import fakeredis.aioredis
 import pytest
 
+from api.chat_memory_cleanup import CHAT_KEPT
+from api.schemas_chat_memory import MemoryCleanupResult
 from autobot_logging import terminal_logger as terminal_mod
 from autobot_logging.terminal_logger import TerminalLogger
 from autobot_shared.eventually import eventually
@@ -253,7 +255,7 @@ async def test_a_save_drops_what_the_route_deduplicated_but_keeps_a_concurrent_a
 
 
 async def test_the_delete_route_reports_a_file_the_manager_could_not_remove(tmp_path, monkeypatch):
-    from unittest.mock import MagicMock
+    from unittest.mock import AsyncMock, MagicMock
 
     from api import data_storage
 
@@ -269,8 +271,10 @@ async def test_the_delete_route_reports_a_file_the_manager_could_not_remove(tmp_
             return False
 
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: _Refusing())
+    nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
+    monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
     result = await data_storage.delete_conversation("x1", MagicMock(), None)
-    assert result["success"] is False and result["errors"] == ["Error deleting chat file"]
+    assert result["success"] is False and result["errors"] == ["Error deleting chat file", CHAT_KEPT]
 
 
 def test_the_lease_error_hierarchy_is_unchanged():
