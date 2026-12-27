@@ -129,6 +129,9 @@ prometheus_config_dir: "/etc/prometheus"
 # (`bearer_token_file`). Written by this role from `prometheus_scrape_token`,
 # which the SLM delivers from its secret store; never set a literal token here.
 prometheus_scrape_token_file: "{{ prometheus_config_dir }}/autobot-scrape-token"
+# #23858: the CA Prometheus verifies a backend on another host against (tasks/backend_ca.yml).
+# Verification is never switched off, and without this file the scrape token is not sent.
+prometheus_backend_ca_file: "{{ prometheus_config_dir }}/autobot-ca.pem"
 
 # #12460: fail the play when no alerts-*.yml is found rather than installing
 # zero rules silently. Set false only for a node that intentionally ships none.

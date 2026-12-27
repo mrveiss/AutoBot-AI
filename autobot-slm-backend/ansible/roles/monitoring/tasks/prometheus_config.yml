@@ -73,6 +73,28 @@
   ansible.builtin.set_fact:
     _backend_scrape_token_present: "{{ _scrape_token_file.stat.exists | default(false) }}"
 
+- name: "Prometheus | Copy the CA it verifies the backend against (#23858)"
+  ansible.builtin.include_tasks: backend_ca.yml
+  vars:
+    backend_ca_dest: "{{ prometheus_backend_ca_file }}"
+    backend_ca_group: "{{ prometheus_group }}"
+  when: not (_backend_metrics_on_loopback | bool)
+
+- name: "Prometheus | Stat the CA it verifies the backend against (#23858)"
+  ansible.builtin.stat:
+    path: "{{ prometheus_backend_ca_file }}"
+  register: _prometheus_backend_ca
+
+- name: "Prometheus | Say that the backend cannot be verified yet (#23858)"
+  ansible.builtin.debug:
+    msg: >-
+      There is no {{ prometheus_backend_ca_file }}, so Prometheus sends the backend no scrape token and gets no
+      metrics from it. Update the backend's node, then this one: the update gives the backend a certificate from
+      the fleet CA. For a backend certificate from elsewhere, put its CA there.
+  when:
+    - not (_backend_metrics_on_loopback | bool)
+    - not _prometheus_backend_ca.stat.exists
+
 - name: "Prometheus | Warn that the backend job has no scrape token (#16375)"
   ansible.builtin.debug:
     msg: >-

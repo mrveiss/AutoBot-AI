@@ -3,8 +3,11 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 #
-# TLS Certificate Deployment Playbook
-# Deploys TLS certificates to a node with proper permissions
+# Put a certificate and key from the SLM's TLS page on a node, where its services read them (#23971).
+#
+# Run by services/certificate_deployment.py with cert_file and key_file, two files on the SLM manager.
+# _shared/files/node_cert.sh checks the pair, copies the old one aside and puts it back if nginx refuses
+# the new one. The run fails with "NOT DEPLOYED: <why>", which the API returns.
 ---
 
 - name: Deploy TLS Certificate
@@ -13,73 +16,71 @@
   gather_facts: false
 
   vars:
-    cert_dir: "/etc/ssl/autobot"
-    cert_file: "{{ cert_file | mandatory }}"
-    key_file: "{{ key_file | mandatory }}"
-    chain_file: "{{ chain_file | default(omit) }}"
-    reload_service: "{{ reload_service | default('nginx') }}"
+    node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+    fleet_ca_file: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}/ca-cert.pem"
 
   tasks:
-    - name: Display deployment info
-      ansible.builtin.debug:
-        msg: |
-          ╔════════════════════════════════════════════════════════════╗
-          ║          TLS CERTIFICATE DEPLOYMENT                        ║
-          ╠════════════════════════════════════════════════════════════╣
-          ║ Target: {{ inventory_hostname }}                           ║
-          ║ Certificate: {{ cert_file | basename }}                    ║
-          ║ Service: {{ reload_service }}                              ║
-          ╚════════════════════════════════════════════════════════════╝
-      run_once: false
+    - name: Look for the fleet CA
+      ansible.builtin.stat:
+        path: "{{ fleet_ca_file }}"
+      register: _fleet_ca_file
+      delegate_to: "{{ slm_manager_inventory_host }}"
 
-    - name: Create TLS certificate directory
-      ansible.builtin.file:
-        path: "{{ cert_dir }}"
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
+    - name: Read it
+      ansible.builtin.slurp:
+        src: "{{ fleet_ca_file }}"
+      register: _fleet_ca
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      when: _fleet_ca_file.stat.exists
 
-    - name: Deploy certificate file
-      ansible.builtin.copy:
-        src: "{{ cert_file }}"
-        dest: "{{ cert_dir }}/cert.pem"
-        owner: root
-        group: root
-        mode: '0644'
-        backup: true
+    - name: Put the certificate in place
+      block:
+        - name: Make a temporary folder
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: .certificate
+          register: _new_pair
 
-    - name: Deploy private key
-      ansible.builtin.copy:
-        src: "{{ key_file }}"
-        dest: "{{ cert_dir }}/key.pem"
-        owner: root
-        group: root
-        mode: '0600'
-        backup: true
+        - name: Copy the certificate and the key into it
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ _new_pair.path }}/{{ item.name }}"
+            mode: "0600"
+          diff: false
+          no_log: true
+          loop:
+            - {src: "{{ cert_file }}", name: cert.pem}
+            - {src: "{{ key_file }}", name: key.pem}
 
-    - name: Deploy certificate chain
-      ansible.builtin.copy:
-        src: "{{ chain_file }}"
-        dest: "{{ cert_dir }}/chain.pem"
-        owner: root
-        group: root
-        mode: '0644'
-        backup: true
-      when: chain_file is defined and chain_file
+        - name: Check it, copy the old one aside and reload nginx
+          ansible.builtin.script: _shared/files/node_cert.sh deploy
+          environment:
+            NODE_CERT_DIR: "{{ node_cert_dir }}"
+            NODE_CERT_NEW_DIR: "{{ _new_pair.path }}"
+            NODE_CERT_CA: "{{ _fleet_ca.content | default('') | b64decode }}"
+            NODE_CERT_ADDRESS: "{{ ansible_host | default(inventory_hostname) }}"
+          register: _deployed
+          changed_when: true
+          failed_when: false  # reported below, with the reason
+      always:
+        - name: Remove the temporary folder
+          ansible.builtin.file:
+            path: "{{ _new_pair.path }}"
+            state: absent
+          when: _new_pair.path is defined
 
-    - name: Reload service to apply new certificate
-      ansible.builtin.service:
-        name: "{{ reload_service }}"
-        state: reloaded
-      when: reload_service != "none"
+    - name: Say why it was not deployed
+      ansible.builtin.fail:
+        msg: >-
+          NOT DEPLOYED: {{ _deployed.stdout_lines | default([]) | select('match', '^failed: ') | first
+                           | default('failed: the node gave no reason') | regex_replace('^failed: ', '') }}
+      when: "'deployed' not in _deployed.stdout_lines | default([])"
 
-    - name: Display deployment completion
-      ansible.builtin.debug:
-        msg: |
-          ╔════════════════════════════════════════════════════════════╗
-          ║          TLS DEPLOYMENT COMPLETE                           ║
-          ╠════════════════════════════════════════════════════════════╣
-          ║ Target: {{ inventory_hostname }}                           ║
-          ║ Status: ✅ Certificate deployed and service reloaded       ║
-          ╚════════════════════════════════════════════════════════════╝
+    - name: Find the other inventory names of this machine, which share the certificate
+      ansible.builtin.import_tasks: _shared/tasks/node_cert_rows.yml
+
+    - name: Record the certificate for the fleet CA (#23858)
+      ansible.builtin.include_tasks: _shared/tasks/place_fleet_ca.yml
+      vars:
+        fleet_ca_rows: []
+      when: _fleet_ca_file.stat.exists
