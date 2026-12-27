@@ -391,7 +391,7 @@ onMounted(() => {
       </div>
       <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-error-light p-4">
         <p class="text-sm text-autobot-error">{{ $t('rolesView.offline') }}</p>
-        <p class="text-3xl font-bold text-autobot-pill-bad-fg">{{ nodeStatusSummary.offline }}</p>
+        <p class="text-3xl font-bold text-autobot-error">{{ nodeStatusSummary.offline }}</p>
       </div>
       <div class="bg-autobot-bg-secondary rounded-lg border border-autobot-warning-light p-4">
         <p class="text-sm text-autobot-warning">{{ $t('rolesView.pending') }}</p>

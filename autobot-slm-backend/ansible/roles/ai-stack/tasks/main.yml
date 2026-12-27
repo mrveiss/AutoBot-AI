@@ -76,6 +76,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: resolve
+    apply:
+      tags: [always]
   tags: ['always']
 
 - name: Check existing venv Python version (#3534)
@@ -193,6 +195,9 @@
 # provisioned since, which makes it a prediction rather than an observation.
 - name: "AI Stack | Stage the manifests this node's pip step reads (#17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [ai, deploy]
   when:
     - _ai_requirements_file.stat.exists
     - not (autobot_shared_manifests_staged | default(false))
@@ -306,6 +311,9 @@
 # this role undeliverable in the first place (#12959).
 - name: "AI Stack | Deploy service files"
   ansible.builtin.include_tasks: code_only.yml
+  args:
+    apply:
+      tags: [ai, deploy]  # #20782: not `config`, the env files in there carry it
   # 'config' too: an include's tags gate its tasks, so `--tags config` reaches env_files.yml (#20724)
   tags: ['ai', 'deploy', 'config']
 

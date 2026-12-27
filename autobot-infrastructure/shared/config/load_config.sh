@@ -68,9 +68,7 @@ get_service_url() {
             echo "redis://${host}:${port}"
             ;;
         "ollama")
-            local host=$(get_config "infrastructure.hosts.ollama")
-            local port=$(get_config "infrastructure.ports.ollama")
-            echo "${protocol}://${host}:${port}"
+            autobot_ollama_url  # the address the backend dials, or no output and non-zero (#18357)
             ;;
         "ai_stack")
             local host=$(get_config "infrastructure.hosts.ai_stack")
@@ -122,18 +120,37 @@ get_network_config() {
     echo "  Backend:      $(get_service_url "backend")"
     echo "  Frontend:     $(get_service_url "frontend")"
     echo "  Redis:        $(get_service_url "redis")"
-    echo "  Ollama:       $(get_service_url "ollama")"
+    echo "  Ollama:       $(get_service_url "ollama" || echo "address unknown")"
     echo "  AI Stack:     $(get_service_url "ai_stack")"
     echo "  NPU Worker:   $(get_service_url "npu_worker")"
     echo "  Browser:      $(get_service_url "browser_service")"
 }
 
+# True when NAME holds a value the caller or .env put in the environment.
+_autobot_given() {
+    [[ -n "${!1:-}" && "${!1@a}" == *x* ]]
+}
+
+# The Ollama values are inputs of the address precedence: a value that was given is never overwritten,
+# and one filled in here is not exported, or a child would read a default as a choice (#18357).
+_set_ollama_vars() {
+    _autobot_given OLLAMA_HOST || { unset OLLAMA_HOST; OLLAMA_HOST=$(get_config "infrastructure.hosts.ollama"); }
+    _autobot_given OLLAMA_PORT || { unset OLLAMA_PORT; OLLAMA_PORT=$(get_config "infrastructure.ports.ollama"); }
+    _autobot_given OLLAMA_URL && return 0
+    if [[ "${_AUTOBOT_OLLAMA_URL_FOR-}" != "asked:${_AUTOBOT_OLLAMA_CALLER}" ]]; then
+        _AUTOBOT_OLLAMA_URL=$(get_service_url "ollama") || _AUTOBOT_OLLAMA_URL=""
+        _AUTOBOT_OLLAMA_URL_FOR="asked:${_AUTOBOT_OLLAMA_CALLER}"
+    fi
+    unset OLLAMA_URL
+    OLLAMA_URL="${_AUTOBOT_OLLAMA_URL}"
+}
+
 # Function to export all infrastructure variables for scripts
 export_infrastructure_vars() {
+    _set_ollama_vars
     export BACKEND_HOST=$(get_config "infrastructure.hosts.backend")
     export FRONTEND_HOST=$(get_config "infrastructure.hosts.frontend")
     export REDIS_HOST=$(get_config "infrastructure.hosts.redis")
-    export OLLAMA_HOST=$(get_config "infrastructure.hosts.ollama")
     export AI_STACK_HOST=$(get_config "infrastructure.hosts.ai_stack")
     export NPU_WORKER_HOST=$(get_config "infrastructure.hosts.npu_worker")
     export BROWSER_SERVICE_HOST=$(get_config "infrastructure.hosts.browser_service")
@@ -141,7 +158,6 @@ export_infrastructure_vars() {
     export BACKEND_PORT=$(get_config "infrastructure.ports.backend")
     export FRONTEND_PORT=$(get_config "infrastructure.ports.frontend")
     export REDIS_PORT=$(get_config "infrastructure.ports.redis")
-    export OLLAMA_PORT=$(get_config "infrastructure.ports.ollama")
     export AI_STACK_PORT=$(get_config "infrastructure.ports.ai_stack")
     export NPU_WORKER_PORT=$(get_config "infrastructure.ports.npu_worker")
     export BROWSER_SERVICE_PORT=$(get_config "infrastructure.ports.browser_service")
@@ -152,7 +168,6 @@ export_infrastructure_vars() {
     export BACKEND_URL=$(get_service_url "backend")
     export FRONTEND_URL=$(get_service_url "frontend")
     export REDIS_URL=$(get_service_url "redis")
-    export OLLAMA_URL=$(get_service_url "ollama")
     export AI_STACK_URL=$(get_service_url "ai_stack")
     export NPU_WORKER_URL=$(get_service_url "npu_worker")
     export BROWSER_SERVICE_URL=$(get_service_url "browser_service")

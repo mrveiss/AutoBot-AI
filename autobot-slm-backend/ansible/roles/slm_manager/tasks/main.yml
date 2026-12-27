@@ -146,6 +146,9 @@
 # ==========================================================
 - name: "SLM | Ensure the shared node TLS keypair exists (#16020)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/ensure_node_tls_cert.yml
+  args:
+    apply:
+      tags: [slm, tls]
   tags: ['slm', 'tls']
 
 # #16020: the shared task has no restart handler of its own -- it also
@@ -227,6 +230,9 @@
 # the sync, marker written after deletion) as backend/frontend.
 - name: "SLM | Delete files removed from source (#16310)"
   ansible.builtin.include_tasks: ../../_shared/tasks/sync_deletions.yml
+  args:
+    apply:
+      tags: [slm, backend, deploy]
   vars:
     sync_deletions_label: "SLM Backend"
     sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-slm-backend"
@@ -244,6 +250,9 @@
 # tree and only two of them recorded who did it.
 - name: "SLM | Record deployed commit marker (#12202, #15557)"
   ansible.builtin.include_tasks: ../../_shared/tasks/record_slm_deployed_commit.yml
+  args:
+    apply:
+      tags: [slm, backend, deploy]
   vars:
     deployed_commit_label: "SLM"
     deployed_commit_dir: "{{ slm_backend_dir }}"
@@ -264,6 +273,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: resolve
+    apply:
+      tags: [always]
   tags: ['always']
 
 - name: "SLM | Check venv Python version matches target"
@@ -400,6 +411,9 @@
 # venv's own interpreter, which a husk does not affect.
 - name: "SLM | Clear venv provenance husks before pip (#17339)"
   ansible.builtin.include_tasks: ../../_shared/tasks/clear_venv_husks.yml
+  args:
+    apply:
+      tags: [slm, backend]
   vars:
     husk_venv_dir: "{{ slm_backend_dir }}/venv"
   tags: ['slm', 'backend']
@@ -423,6 +437,9 @@
 # role puts the repo-root manifests on the node; this role had not included it.
 - name: "SLM | Stage the shared manifests this pip step reads (#17892)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [slm, backend]
   when: not (autobot_shared_manifests_staged | default(false))
   tags: ['slm', 'backend']
 
@@ -713,11 +730,17 @@
 # (update-all-nodes.yml Play 1, which never runs this role) runs the same ones.
 - name: "SLM | Back-fill AUTOBOT_SECRETS_ROOT_KEY into the secrets file (#14758, #19051)"
   ansible.builtin.include_tasks: secrets_root_key.yml
+  args:
+    apply:
+      tags: [slm, secrets]
   tags: ['slm', 'secrets']
 
 # #23110: the same add-only back-fill for the Company OS secrets master key.
 - name: "SLM | Back-fill LLC_SECRET_MASTER_KEY into the secrets file (#23110)"
   ansible.builtin.include_tasks: llc_secret_master_key.yml
+  args:
+    apply:
+      tags: [slm, secrets]
   tags: ['slm', 'secrets']
 
 # #16299: deliberately NO back-fill for AUTOBOT_BACKEND_SECRET_KEY or
@@ -873,6 +896,9 @@
 # the service could not start once #14544 began raising.
 - name: "SLM | Deploy and enable the backend systemd unit (#14624)"
   ansible.builtin.include_tasks: service_units.yml
+  args:
+    apply:
+      tags: [slm, backend, systemd]  # #20782: not `frontend`, the probe tasks carry it
   # `frontend` too (#15648): the slm-admin-ui probe tasks in it must run for `--tags frontend`; tags inside a
   # dynamic include do not make a skipped include run. The child tags keep unrelated backend tasks excluded.
   tags: ['slm', 'backend', 'systemd', 'frontend']
@@ -894,6 +920,9 @@
 # ==========================================================
 - name: "SLM | Detect co-located mode before the frontend build (#3013)"
   ansible.builtin.include_tasks: colocated_frontend_detect.yml
+  args:
+    apply:
+      tags: [slm, frontend, nginx]
   tags: ['slm', 'frontend', 'nginx']
 
 # ==========================================================
@@ -1001,6 +1030,9 @@
 # in _shared/tasks/build_publish_slm_frontend.yml.
 - name: "SLM | Build and publish frontend for production (#10435, #15557)"
   ansible.builtin.include_tasks: ../../_shared/tasks/build_publish_slm_frontend.yml
+  args:
+    apply:
+      tags: [slm, frontend]
   vars:
     slm_frontend_publish_label: "SLM"
     slm_frontend_publish_dir: "{{ slm_frontend_dir }}"
@@ -1044,6 +1076,9 @@
 # co-located block reads from, with nothing failing the play.
 - name: "SLM | Build and publish user frontend for production, staged (#15603)"
   ansible.builtin.include_tasks: ../../_shared/tasks/build_publish_slm_frontend.yml
+  args:
+    apply:
+      tags: [slm, frontend, colocated]
   vars:
     slm_frontend_publish_label: "SLM co-located (user frontend)"
     slm_frontend_publish_dir: "{{ frontend_dist_dir | dirname }}"
@@ -1115,6 +1150,9 @@
 # drift #15610 already wrote a comment to warn against.
 - name: "SLM | Deploy nginx configuration (#15610, #16979)"
   ansible.builtin.include_tasks: nginx_site.yml
+  args:
+    apply:
+      tags: [slm, nginx]
   tags: ['slm', 'nginx']
 
 - name: "SLM | Remove default nginx site"

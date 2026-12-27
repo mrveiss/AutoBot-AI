@@ -59,7 +59,11 @@ echo "  Backend API:         http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PO
 echo "  NPU Worker:          http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}/"
 echo "  AI Stack:            http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}/"
 echo "  Browser Service:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/"
-echo "  Ollama LLM:          http://${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}/api/"
+if ollama_url="$(autobot_ollama_url)"; then
+    echo "  Ollama LLM:          ${ollama_url}/api/"
+else
+    echo "  Ollama LLM:          address unknown"
+fi
 
 echo ""
 echo -e "${CYAN}📋 Architecture Summary:${NC}"

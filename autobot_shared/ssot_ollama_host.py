@@ -27,11 +27,15 @@ Precedence, first one that names a dialable address wins:
 
 A bind-all address (``0.0.0.0``, ``::``) is never dialed. In ``OLLAMA_HOST`` its port is still used, because a
 server bound on all interfaces is reachable on loopback at that port. Credentials written in an address are not
-supported: they are dropped, since the resolved URL is returned to the frontend.
+supported: they are dropped, since the resolved URL is returned to the frontend (a kept LlamaIndex endpoint,
+below, is not rebuilt and keeps them).
 
 **The shipped default counts as unset.** An endpoint or URL that is ``http`` on ``127.0.0.1``, ``localhost`` or
 ``[::1]`` at port 11434 with no path is what the shipped env files and installers write, so it never beats a
 configured host. Whether the field was set cannot tell those apart from a deliberate value, so the value decides.
+
+The knowledge base's two LlamaIndex endpoints take the resolved URL by the same rule: one that is unset, or only the
+shipped default, is filled with it; one set on purpose stays as written, any credentials in it included.
 """
 
 from __future__ import annotations
@@ -59,6 +63,10 @@ logger = logging.getLogger(__name__)  # stdlib: runs while the settings that con
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_HOST_NAMES = (_DEFAULT_HOST, "localhost", "[::1]")
 _SCHEME_PORTS = {"http": 80, "https": 443}  # what Ollama itself assumes for a URL without a port
+_KNOWLEDGE_ENDPOINTS = {  # llm field -> its environment name
+    "llamaindex_llm_endpoint": "AUTOBOT_LLAMAINDEX_LLM_ENDPOINT",
+    "llamaindex_embedding_endpoint": "AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT",
+}
 
 
 class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
@@ -157,7 +165,9 @@ def _accepted(name: str, value: str) -> OllamaAddress | None:
         _ignored(name, "only http and https are accepted")
     else:
         if parsed.has_userinfo:
-            _say_once(name, "userinfo", "carries credentials, which are not supported; they are dropped")
+            kept = name in _KNOWLEDGE_ENDPOINTS.values()  # those are sent as written, not rebuilt
+            fate = "a kept endpoint is sent as written" if kept else "which are not supported; they are dropped"
+            _say_once(name, "userinfo", f"carries credentials, {fate}")
         return parsed
     return None
 
@@ -270,6 +280,14 @@ def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     return node
 
 
+def _fill_knowledge_endpoints(config: AutoBotConfig, url: str) -> None:
+    """Give *url* to each knowledge-base endpoint that nobody chose."""
+    default_port = int(type(config.port).model_fields["ollama"].default)
+    for field, name in _KNOWLEDGE_ENDPOINTS.items():
+        if not _named_address(name, getattr(config.llm, field), config.port.ollama, default_port):
+            setattr(config.llm, field, url)
+
+
 def chosen_ollama_host(config: AutoBotConfig) -> str | None:
     """The host ``AUTOBOT_OLLAMA_HOST`` names (environment or ``.env``), also when it equals the default.
 
@@ -285,3 +303,4 @@ def apply_ollama_address(config: AutoBotConfig) -> None:
     target = resolve_ollama_address(config)
     config.vm.ollama, config.port.ollama = target.host, target.port
     config.llm.ollama_endpoint = target.url  # ``ollama_url`` and the per-model and per-provider defaults
+    _fill_knowledge_endpoints(config, target.url)

@@ -29,14 +29,14 @@ from autobot_shared import audit_chain
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import set_audit_chain_state
-from services.audit import audit, chain_head, integrity
+from services.audit import audit, chain_head, db_guard, integrity
 from services.audit.chain_head import HeadMark, Published
+from services.audit.db_guard import ACTOR
 from services.audit.integrity import IntegrityReport
 from services.audit.taxonomy import AuditAction
 
 logger = get_logger(__name__)
 
-ACTOR = "system:audit_chain"
 #: Longest a metrics scrape waits for the published state.
 SCRAPE_TIMEOUT_SECONDS = env_float_clamped("AUTOBOT_AUDIT_CHAIN_SCRAPE_TIMEOUT_SECONDS", 2.0, min_v=0.1)
 #: Findings a failure event names by kind and sequence; the stored result lists more.
@@ -145,15 +145,20 @@ async def _record_failed(report: IntegrityReport, *, covers_chain: bool) -> None
     await _write_event(report)
 
 
-async def _record_ok(report: IntegrityReport, *, full: bool) -> None:
-    """Store a clean run. Only one whose tail matched counts as a success; an unread tail is not stored at all."""
+async def _record_ok(report: IntegrityReport, *, full: bool) -> bool:
+    """Store a clean run, and say whether it is stored as a success.
+
+    Only a run whose tail matched counts as one; an unread tail is not stored at all.
+    """
     if report.tail_check == integrity.TAIL_UNAVAILABLE:
         logger.warning("Audit chain: rows verified, but the tail could not be compared; result not stored")
-        return
+        return False
     compared = report.tail_check in (integrity.TAIL_MATCHED, integrity.TAIL_NOT_STARTED)
     scopes = [chain_head.SCOPE_NEW_ROWS, *([chain_head.SCOPE_FULL] if full else [])] if compared else []
     if not await _store_verified(report, scopes=scopes):
         logger.warning("Audit chain: clean result not stored; a failure was recorded meanwhile, or Redis failed")
+        return False
+    return compared
 
 
 async def _run(from_seq: int | None, published: Published, *, covers_chain: bool) -> IntegrityReport:
@@ -164,10 +169,19 @@ async def _run(from_seq: int | None, published: Published, *, covers_chain: bool
     await _publish_live(published, report.head_seq, report.head_hash)
     if covers_chain or not report.ok:
         _last_report = report
+    full, succeeded = covers_chain and from_seq is None, False
     if not report.ok:
         await _record_failed(report, covers_chain=covers_chain)
     elif covers_chain:
-        await _record_ok(report, full=from_seq is None)
+        succeeded = await _record_ok(report, full=full)
+    if not full:
+        return report
+    if not succeeded:
+        await db_guard.check()
+    elif await db_guard.ensure_on(report):  # a success puts the database guard into effect (#22004)
+        # A row could still change until that moment, so what the database keeps from now on is verified as well.
+        # Only once: the guard is recorded, so this second run does not switch it on.
+        return await _run(None, await integrity.published_with_breaks(), covers_chain=True)
     return report
 
 
