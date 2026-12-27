@@ -174,7 +174,9 @@ The status red as a text colour is a sixth: it is a design value in a place wher
 replaces it on every surface of every theme. Error words are `text-autobot-error` or `var(--alert-text)`; on a
 status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the control plane's dark bar
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
-`--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
+`--alert-text`, and the pill's text is the colour of the page. A box with more than the error words in it, and every
+`card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
+with its own surfaces must set `--alert-text`.
 
 Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
 #24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
@@ -385,7 +387,7 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. `--slm-bar-alert` is the colour of error words on that bar, where the themes' error colour cannot be read. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 
