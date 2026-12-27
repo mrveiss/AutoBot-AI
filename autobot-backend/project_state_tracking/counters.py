@@ -9,17 +9,22 @@ and starts its hourly loop, which a request must not do. The client is asked for
 client belongs to the event loop that made it (#23826).
 """
 
+import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from constants.ttl_constants import TTL_24_HOURS
 
 from .types import REDIS_METRIC_KEYS
 
 logger = get_logger(__name__)
+
+#: ``log_once`` key of a failed count. Every request counts, so an outage is one line, not one line per request.
+_RAISE_FAILED_KEY = "raise-counters"
 
 #: What this process has counted since it started: the "session" figures, and the fallback when Redis cannot be read.
 session_counts: Counter[str] = Counter()
@@ -52,8 +57,15 @@ async def raise_counters(*metrics: str) -> None:
                 pipe.incr(key)
                 pipe.expire(key, TTL_24_HOURS)
             await pipe.execute()
+        rearm_once(logger.name, _RAISE_FAILED_KEY)
     except Exception as exc:
-        logger.error("Failed to raise the %s counters: %s", ", ".join(metrics), type(exc).__name__)
+        log_once(
+            logger,
+            logging.ERROR,
+            _RAISE_FAILED_KEY,
+            "Metric counters are not being raised (%s); not logged again until one succeeds",
+            type(exc).__name__,
+        )
 
 
 async def read_counters(keys: List[str]) -> List[int] | None:

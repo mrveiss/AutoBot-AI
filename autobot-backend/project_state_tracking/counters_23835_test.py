@@ -8,6 +8,7 @@ The store is an async fake that keeps values, so a sync client, or a call that i
 would in production. A ``MagicMock`` client accepted both.
 """
 
+import logging
 from collections import Counter
 from datetime import datetime
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ import pytest
 import project_state_tracking as package
 import project_state_tracking.tracker as tracker_module
 from api import analytics_behavior
+from autobot_shared.logging_once import reset_log_once
 from autobot_shared.redis_client import RedisDatabase
 from project_state_tracking import counters, metrics
 
@@ -53,6 +55,13 @@ def session(monkeypatch):
     for module in (counters, metrics):
         monkeypatch.setattr(module, "session_counts", counted)
     return counted
+
+
+@pytest.fixture(autouse=True)
+def nothing_logged_yet():
+    reset_log_once(counters.logger)
+    yield
+    reset_log_once(counters.logger)
 
 
 @pytest.fixture
@@ -142,6 +151,19 @@ async def test_a_failing_redis_is_reported_by_kind_only(monkeypatch, caplog, ses
     assert await counters.counters_available() is False
     assert "ConnectionError" in caplog.text
     assert "host and port" not in caplog.text
+
+
+async def test_an_outage_is_one_error_line_and_the_next_outage_another(redis, monkeypatch, caplog):
+    working = counters.get_async_redis_client
+    failing = AsyncMock(side_effect=ConnectionError("down"))
+
+    async def errors_after(connect) -> int:
+        monkeypatch.setattr(counters, "get_async_redis_client", connect)
+        await counters.raise_counters("api_calls")
+        return sum(r.name == counters.logger.name and r.levelno == logging.ERROR for r in caplog.records)
+
+    assert [await errors_after(c) for c in (failing, failing, working, failing, failing)] == [1, 1, 1, 2, 2]
+    assert await _stored(redis, "api_calls") == 1
 
 
 @pytest.mark.parametrize("stored", [True, False])
