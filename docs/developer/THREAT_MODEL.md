@@ -90,8 +90,7 @@ response, a log line, an issue, a PR comment — is already redacted.
   [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:330) / `redact_mapping` (:340)) or
   [`security/redaction.py`](../../autobot_shared/security/redaction.py) (`redact_cloud_identifiers` (:67) / `redact_provider_error` (:81)).
   Exception text counts; a boto3 `ClientError` carries the account number in an ARN (#15324).
-- Keys come from SSOT config, never a literal. A default value for an encryption key is a
-  finding even when production overrides it via env var.
+- Keys come from SSOT config, never a literal. A default value for an encryption key is a finding even when production overrides it via env var.
 - A stored audit row is evidence, never edited or deleted by code. In the backend database, once a full verification came out clean, triggers on `audit_logs` refuse UPDATE, DELETE, TRUNCATE and an unchained INSERT, and freeze the anchors ([`audit_chain_guard.py`](../../autobot_shared/audit_chain_guard.py), #22004); the one permitted update is `user_id`/`org_id` going to NULL when their row is deleted. The SLM database has the same triggers, but nothing puts them into effect there yet (#23981). This stops a buggy or injected statement on the rows, not a change of the table (`ALTER TABLE`, `DROP TABLE`). It is not a boundary against a superuser or the role that owns the tables, which can drop a trigger, and the runtime role is most likely one of these until the role split; the keyed hash chain shows such a change afterwards. A diff that disables or drops one of these triggers, or adds an exception to them, is a finding.
 - SLM token revocation fails CLOSED (#16387, owner decision): when the HS256 jti-denylist check
   (`is_jti_revoked` (:114) in [`token_denylist.py`](../../autobot-slm-backend/services/token_denylist.py)) or the password-epoch check can't run because its store (the SLM's own PostgreSQL since #18663) errored,
