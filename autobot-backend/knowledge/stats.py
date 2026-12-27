@@ -19,6 +19,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.fact_stream import FACT_KEY_PATTERN, is_fact_key
+from knowledge.quality_summary import build_quality_summary
 
 if TYPE_CHECKING:
     import redis
@@ -537,15 +538,6 @@ class StatsMixin:
         }
         return round(sum(dimensions[dim]["score"] * weights[dim] for dim in weights), 1)
 
-    def _build_quality_summary(self, facts: List[Dict[str, Any]], issues: List[Dict]) -> Dict[str, Any]:
-        """Build quality metrics summary (Issue #398: extracted helper)."""
-        return {
-            "total_facts": len(facts),
-            "facts_with_issues": len(set(i.get("fact_id") for i in issues if i.get("fact_id"))),
-            "critical_issues": len([i for i in issues if i.get("severity") == "critical"]),
-            "warnings": len([i for i in issues if i.get("severity") == "warning"]),
-        }
-
     async def get_data_quality_metrics(self) -> Dict[str, Any]:
         """Get data quality metrics (Issue #398: refactored with helpers)."""
         try:
@@ -571,7 +563,7 @@ class StatsMixin:
                 metrics["issues"].extend(dim_data.get("issues", []))
                 metrics["recommendations"].extend(dim_data.get("recommendations", []))
 
-            metrics["summary"] = self._build_quality_summary(facts, metrics["issues"])
+            metrics["summary"] = build_quality_summary(facts, metrics["issues"])
 
             return metrics
 

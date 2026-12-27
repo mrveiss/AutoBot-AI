@@ -225,7 +225,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/knowledge/search_components/retrieval_learner.py": 724,
     "autobot-backend/knowledge/search_quality.py": 925,
     "autobot-backend/knowledge/search_quality_test.py": 667,
-    "autobot-backend/knowledge/stats.py": 984,
+    "autobot-backend/knowledge/stats.py": 976,
     "autobot-backend/knowledge/suggestions.py": 678,
     "autobot-backend/knowledge/tags.py": 655,
     "autobot-backend/knowledge_sync_incremental.py": 857,
