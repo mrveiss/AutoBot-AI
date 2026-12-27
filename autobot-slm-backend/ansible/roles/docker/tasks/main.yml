@@ -74,6 +74,9 @@
 # Refresh handled by the bounded-shell task below (#6719).
 - name: "Docker | Add Docker APT repository (Debian, idempotent, #7218)"
   ansible.builtin.include_tasks: ../../_shared/tasks/add_apt_repository_idempotent.yml
+  args:
+    apply:
+      tags: [docker, packages]
   vars:
     apt_repo_match: "download.docker.com"
     apt_repo_spec: >-

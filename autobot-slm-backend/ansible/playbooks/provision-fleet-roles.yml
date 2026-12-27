@@ -677,6 +677,9 @@
     # roles/_shared/tasks/build_publish_slm_frontend.yml.
     - name: "SLM | Rebuild and publish SLM frontend with co-located API prefix (#3268, #15557)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/build_publish_slm_frontend.yml
+      args:
+        apply:
+          tags: [frontend, slm-nginx, provision]
       vars:
         slm_frontend_publish_label: "SLM"
         slm_frontend_publish_dir: "{{ slm_frontend_dir | default(autobot.base_dir ~ '/autobot-slm-frontend') }}"
@@ -689,6 +692,9 @@
     # which carries code_source, so the shared task resolves the commit there.
     - name: "SLM | Record the deployed commit marker (#15557)"
       ansible.builtin.include_tasks: ../roles/_shared/tasks/record_slm_deployed_commit.yml
+      args:
+        apply:
+          tags: [frontend, slm-nginx, provision]
       vars:
         deployed_commit_label: "SLM"
         deployed_commit_dir: "{{ slm_backend_dir | default(autobot.base_dir ~ '/autobot-slm-backend') }}"

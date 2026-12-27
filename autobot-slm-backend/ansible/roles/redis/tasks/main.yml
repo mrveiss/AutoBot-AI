@@ -42,6 +42,9 @@
 # #7218: idempotent repo-add — preserve device-shipped repo if present
 - name: "Redis | Add Redis Stack repository (idempotent, #7218)"
   ansible.builtin.include_tasks: ../../_shared/tasks/add_apt_repository_idempotent.yml
+  args:
+    apply:
+      tags: [redis, packages]
   vars:
     apt_repo_match: "packages.redis.io"
     apt_repo_spec: "deb https://packages.redis.io/deb {{ redis_stack_suite }} main"
@@ -77,6 +80,9 @@
 # Redis so far also ran a role that happened to create the keypair.
 - name: "Redis | Ensure the shared node TLS keypair exists (#16020)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/ensure_node_tls_cert.yml
+  args:
+    apply:
+      tags: [redis, tls]
   tags: ['redis', 'tls']
 
 - name: "Redis | Install Redis Stack"
@@ -164,6 +170,9 @@
 # registers tls_server_cert/tls_server_key/tls_ca_cert.
 - name: "Redis | Stat TLS certs (#6701/#7272)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/stat_tls_certs.yml
+  args:
+    apply:
+      tags: [redis, configuration]
   vars:
     tls_cert_dir: "{{ redis_tls_cert_dir }}"
   tags: ['redis', 'configuration']
@@ -247,6 +256,9 @@
 # the server has no password of its own, and always with the username.
 - name: "Redis | Read the SLM-generated Redis credential (#16627)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/read_redis_password.yml
+  args:
+    apply:
+      tags: [redis, validation, monitoring]
   tags: ['redis', 'validation', 'monitoring']
 
 - name: "Redis | Adopt the SLM-generated credential for the role's clients when none is set (#16627)"

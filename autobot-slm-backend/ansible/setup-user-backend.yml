@@ -161,6 +161,8 @@
       ansible.builtin.include_role:
         name: vnc
         tasks_from: register-vnc-password
+        apply:
+          tags: [vnc, migrations]
       when:
         - enable_vnc | default(true)
         - vnc_password_result is defined

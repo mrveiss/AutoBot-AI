@@ -277,6 +277,9 @@
 
     - name: "{{ slm_frontend_publish_label }} | Frontend: deliver the SLM locale generator inputs (#22744)"
       ansible.builtin.include_tasks: slm_locales.yml
+      args:
+        apply:
+          tags: [slm, frontend, slm-frontend]
       when: _slm_locales_is_slm | bool
       tags: ['slm', 'frontend', 'slm-frontend']
 

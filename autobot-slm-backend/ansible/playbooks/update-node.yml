@@ -225,6 +225,7 @@
         tasks_from: nginx_site.yml
         apply:
           become: true
+          tags: [slm, slm-frontend, nginx]
       when: "'autobot-slm-frontend' in deploy_roles"
       tags: [slm, slm-frontend, nginx]
 

@@ -27,7 +27,34 @@
 # #21400: this file is entered on its own (`tasks_from: code_only`), where main.yml's load never ran.
 - name: "Frontend | Load the scheme-matched backend port"
   ansible.builtin.include_tasks: ../../../_shared/tasks/load_backend_scheme_port.yml
+  args:
+    apply:
+      tags: [always]
   tags: ['always']
+
+# #9952: Resolve co-location from the filesystem BEFORE the nginx tasks.
+# The slm_colocated_frontend fact is otherwise only set in Phase 4c
+# (provision-fleet-roles.yml) — during Phase 4b it is undefined, so this role
+# used to enable the standalone site on a co-located manager, the restart
+# handler hit nginx's duplicate-upstream emerg, and the host was dropped
+# before 4c's cleanup. Same detection method Phase 4c uses.
+# #20782: here and not in main.yml, because the updater enters this file on its own: with
+# `--tags frontend` the SLM play that also sets the flag is skipped, and the standalone site came back.
+- name: "Frontend | Stat SLM nginx config to detect co-location (#9952)"
+  ansible.builtin.stat:
+    path: "/etc/nginx/sites-available/{{ slm_nginx_config | default('autobot-slm') }}"
+  register: _frontend_slm_nginx_stat
+  become: true
+  tags: ['frontend', 'nginx']
+
+- name: "Frontend | Set co-location flag from filesystem (#9952)"
+  ansible.builtin.set_fact:
+    slm_colocated_frontend: >-
+      {{
+        (slm_colocated_frontend | default(false) | bool) or
+        (_frontend_slm_nginx_stat.stat.exists | default(false) | bool)
+      }}
+  tags: ['frontend', 'nginx']
 
 # The effective mode and host the template uses (frontend_slm_backend_*), on the nodes that render
 # the site: a co-located host skips the site, so it skips these too (#19832).

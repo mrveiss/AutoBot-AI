@@ -64,6 +64,9 @@
 # a chmod. It has no dependency on nginx being installed.
 - name: "nginx | Ensure the shared node TLS keypair exists (#16020, #17172)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/ensure_node_tls_cert.yml
+  args:
+    apply:
+      tags: [deps, nginx]
   tags: ['deps', 'nginx']
 
 - name: "nginx | Install nginx"

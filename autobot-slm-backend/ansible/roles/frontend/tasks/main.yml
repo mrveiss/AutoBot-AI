@@ -7,6 +7,9 @@
 # #21400: the backend port that matches the proxy scheme, defined once for every consumer.
 - name: "Frontend | Load the scheme-matched backend port"
   ansible.builtin.include_tasks: ../../../_shared/tasks/load_backend_scheme_port.yml
+  args:
+    apply:
+      tags: [always]
   tags: ['always']
 
 # ============================================================
@@ -91,6 +94,9 @@
 # source would otherwise pile up on this host forever.
 - name: "Frontend | Delete files removed from source (#16310)"
   ansible.builtin.include_tasks: ../../_shared/tasks/sync_deletions.yml
+  args:
+    apply:
+      tags: [frontend, deploy]
   vars:
     sync_deletions_label: "Frontend"
     sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot-frontend"
@@ -170,6 +176,9 @@
 
 - name: "Frontend | Ensure the shared node TLS keypair exists (#16020)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/ensure_node_tls_cert.yml
+  args:
+    apply:
+      tags: [frontend, tls]
   tags: ['frontend', 'tls']
 
 # #16020: the shared task has no restart handler of its own -- it also
@@ -263,6 +272,9 @@
 # symlink this publishes, not a directory vite refills in place.
 - name: "Frontend | Build and publish production frontend, staged (#15603)"
   ansible.builtin.include_tasks: ../../_shared/tasks/build_publish_slm_frontend.yml
+  args:
+    apply:
+      tags: [frontend, build]
   vars:
     slm_frontend_publish_label: "Frontend"
     slm_frontend_publish_dir: "{{ frontend_install_dir }}/autobot-frontend"
@@ -272,28 +284,8 @@
   when: package_json_path.stat.exists
   tags: ['frontend', 'build']
 
-# #9952: Resolve co-location from the filesystem BEFORE the nginx tasks.
-# The slm_colocated_frontend fact is otherwise only set in Phase 4c
-# (provision-fleet-roles.yml) — during Phase 4b it is undefined, so this role
-# used to enable the standalone site on a co-located manager, the restart
-# handler hit nginx's duplicate-upstream emerg, and the host was dropped
-# before 4c's cleanup. Same detection method Phase 4c uses.
-- name: "Frontend | Stat SLM nginx config to detect co-location (#9952)"
-  ansible.builtin.stat:
-    path: "/etc/nginx/sites-available/{{ slm_nginx_config | default('autobot-slm') }}"
-  register: _frontend_slm_nginx_stat
-  become: true
-  tags: ['frontend', 'nginx']
-
-- name: "Frontend | Set co-location flag from filesystem (#9952)"
-  ansible.builtin.set_fact:
-    slm_colocated_frontend: >-
-      {{
-        (slm_colocated_frontend | default(false) | bool) or
-        (_frontend_slm_nginx_stat.stat.exists | default(false) | bool)
-      }}
-  tags: ['frontend', 'nginx']
-
+# #9952: code_only.yml resolves co-location from the filesystem before it renders the site, and the
+# tasks after it here read the same flag.
 # Skip nginx config when co-located with SLM — SLM nginx handles both (#2829)
 # #13460: these service files are defined once, in code_only.yml, so the
 # builtin updater can deliver them without re-running provisioning. Copying
@@ -306,6 +298,9 @@
 # it here; see code_only.yml's own header comment.
 - name: "Frontend | Deploy nginx config"
   ansible.builtin.include_tasks: code_only.yml
+  args:
+    apply:
+      tags: [frontend, nginx]
   tags: ['frontend', 'nginx']
 
 - name: "Frontend | Disable standalone nginx when co-located with SLM (#2829)"
