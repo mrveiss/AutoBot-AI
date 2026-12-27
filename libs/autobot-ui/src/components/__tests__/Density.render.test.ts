@@ -11,6 +11,7 @@ import tableSource from '../BaseTable.vue?raw'
 import BaseCard from '../BaseCard.vue'
 import BaseTable from '../BaseTable.vue'
 import { px, resolveToken, type Density } from './densityResolve'
+import type { App } from './tokenResolve'
 
 const SCOPES: Density[] = ['compact', 'comfortable', 'spacious']
 
@@ -24,9 +25,10 @@ function ruleValue(source: string, slot: string, prop: string): string {
 }
 
 const tokenOf = (value: string): string => value.match(/var\((--[\w-]+)\)/)![1]
-const sizes = (token: string) => SCOPES.map((s) => px(resolveToken(token, s)))
 
-describe('density scope reaches the primitives (#17564)', () => {
+describe.each<App>(['main', 'slm'])('density scope reaches the primitives in the %s app (#17564, #22008)', (app) => {
+  const sizes = (token: string) => SCOPES.map((s) => px(resolveToken(token, s, app)))
+
   it('card body padding grows compact < comfortable < spacious', () => {
     const token = tokenOf(ruleValue(cardSource, 'card-body', 'padding'))
     expect(token).toBe('--aui-card-padding')
@@ -46,9 +48,9 @@ describe('density scope reaches the primitives (#17564)', () => {
   })
 
   it('the comfortable values are the pre-density rendering', () => {
-    expect(px(resolveToken('--aui-table-row-h', 'comfortable'))).toBe(44)
-    expect(px(resolveToken('--aui-table-cell-py', 'comfortable'))).toBe(10)
-    expect(px(resolveToken('--aui-card-padding', 'comfortable'))).toBe(16)
+    expect(px(resolveToken('--aui-table-row-h', 'comfortable', app))).toBe(44)
+    expect(px(resolveToken('--aui-table-cell-py', 'comfortable', app))).toBe(10)
+    expect(px(resolveToken('--aui-card-padding', 'comfortable', app))).toBe(app === 'slm' ? 20 : 16)
   })
 
   it('the same mounted markup is used in every scope: no prop carries density', () => {
