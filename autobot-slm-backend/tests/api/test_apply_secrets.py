@@ -435,7 +435,7 @@ def test_an_update_that_loses_a_concurrent_race_says_so(vault_routes, monkeypatc
         _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="other-value-0123"), db, _ADMIN))
 
     assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
-    assert refused.value.detail["code"] == "secret_changed_meanwhile"
+    assert refused.value.detail == {"code": "secret_changed_meanwhile", "message": "Conflict"}
 
 
 class _Refused(Exception):
@@ -543,21 +543,27 @@ def test_the_abort_route_is_a_409_that_names_the_moved_entries_in_the_log_only(v
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
 
 
+def test_a_finish_that_entries_block_names_them_in_the_log_only(vault_routes, caplog):
+    from fastapi import HTTPException
+
+    body = _secrets_mod.RotationKey(new_root_key=_new_root())
+    step = AsyncMock(side_effect=vault_routes.module.SlmVaultRotationNotFinishable([_KEY]))
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod._rotation_step(step, body, FakeAsyncSession(), _ADMIN))
+
+    assert refused.value.detail == {"code": "rotation_not_finishable", "message": "Conflict"}
+    assert _KEY in caplog.text
+
+
 def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_malformed_key(vault_routes):
     from fastapi import HTTPException
 
+    unmarked, bad = (_secrets_mod.RotationKey(new_root_key=key) for key in (_new_root(), "not-32-bytes"))
     with pytest.raises(HTTPException) as none:
-        _run(
-            _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.abort_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     with pytest.raises(HTTPException) as malformed:
-        _run(
-            _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.abort_vault_rotation(bad, FakeAsyncSession(), _ADMIN))
+    assert none.value.detail == {"code": "no_rotation", "message": "Not found"}
     assert none.value.status_code == 404 and malformed.value.status_code == 422
 
 
@@ -579,18 +585,11 @@ def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes,
 def test_the_finish_route_is_a_404_without_a_rotation_and_a_422_for_a_key_that_is_not_the_marked_one(vault_routes):
     from fastapi import HTTPException
 
+    unmarked = _secrets_mod.RotationKey(new_root_key=_new_root())
     with pytest.raises(HTTPException) as none:
-        _run(
-            _secrets_mod.finish_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.finish_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     _run(_slm_double.mark_rotation_unmoved(vault_routes, _new_root()))
     with pytest.raises(HTTPException) as wrong:
-        _run(
-            _secrets_mod.finish_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.finish_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     assert none.value.status_code == 404 and wrong.value.status_code == 422
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
