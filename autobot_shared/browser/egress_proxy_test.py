@@ -227,9 +227,9 @@ async def test_the_internal_listener_serves_own_pages_and_shares_nothing_with_th
     public, internal = await proxies(), await proxies(internal=True)
 
     assert (await send(internal, get("http://intranet.example/"))).startswith(b"HTTP/1.1 200")
-    assert (await send(internal, get("http://127.0.0.1:3000/"))).startswith(b"HTTP/1.1 200")
+    assert (await send(internal, get("http://127.0.0.1:8123/"))).startswith(b"HTTP/1.1 200")
     assert (await send(public, get("http://intranet.example/"))).startswith(b"HTTP/1.1 403")
-    assert (await send(public, get("http://127.0.0.1:3000/"))).startswith(b"HTTP/1.1 403")
+    assert (await send(public, get("http://127.0.0.1:8123/"))).startswith(b"HTTP/1.1 403")
 
 
 @pytest.mark.asyncio

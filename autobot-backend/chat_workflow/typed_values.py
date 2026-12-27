@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Sequence
 
 from autobot_shared.secret_redaction import PASSWORD_FIELD_WORDS, REDACTED_PLACEHOLDER
+from autobot_shared.text_tokens import word_token_list
 from chat_workflow.tool_call_args import parse_tool_args
 from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
 
@@ -33,7 +34,6 @@ _TARGET_KEYS = frozenset(
 #: Result keys holding encoded image bytes: replacing text inside them would corrupt the image.
 _BINARY_KEYS = frozenset({"image", "screenshot"})
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
-_NOT_WORD_RE = re.compile(r"[^A-Za-z0-9]+")
 #: A selector's condition on what the element is NOT, or on what it contains, does not describe the element.
 _CONDITION_RE = re.compile(r":(?:not|has)\([^)]*\)")
 #: A pick among the matches: the element is described by what stands before it.
@@ -61,13 +61,17 @@ class TypedValues:
     value_seen: bool = False
 
 
+def _words(text: str) -> List[str]:
+    """The lowercase words of *text*. A character outside ASCII ends a word, so ``password`` is found beside one."""
+    return word_token_list(_CAMEL_RE.sub(" ", text).encode("ascii", "replace").decode("ascii"))
+
+
 def _is_typing_tool(name: str) -> bool:
-    return bool(_TYPING_VERBS.intersection(_NOT_WORD_RE.split(_CAMEL_RE.sub(" ", str(name)).lower())))
+    return bool(_TYPING_VERBS.intersection(_words(str(name))))
 
 
 def _names_password(text: str) -> bool:
-    words = _NOT_WORD_RE.split(_CAMEL_RE.sub(" ", text))
-    return any(word.lower() in PASSWORD_FIELD_WORDS for word in words)
+    return any(word in PASSWORD_FIELD_WORDS for word in _words(text))
 
 
 def _judge_selector(selector: str) -> str:

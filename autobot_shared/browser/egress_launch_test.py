@@ -17,6 +17,7 @@ from autobot_shared.browser.egress_launch import (
     is_guarded_browser,
 )
 from autobot_shared.browser.egress_proxy import GUARD_HEADER
+from autobot_shared.testfile_names import is_test_filename
 
 _ROOT = Path(__file__).resolve().parents[2]
 #: Product trees. Developer debug scripts and test harnesses elsewhere open only our own UI.
@@ -33,9 +34,8 @@ _GUARDED = {
 
 
 def _is_product(path: Path) -> bool:
-    name = path.name
     parts = set(path.relative_to(_ROOT).parts[:-1])
-    return not (parts & _SKIP or name.startswith("test_") or name.endswith(("_test.py", ".test.js", "_e2e_test.py")))
+    return not (parts & _SKIP or is_test_filename(path.name))
 
 
 def _browser_files() -> dict[str, str]:

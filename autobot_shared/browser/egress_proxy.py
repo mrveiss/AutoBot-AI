@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
-from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.url_safety import resolve_egress_addresses
 
 logger = get_logger(__name__)
@@ -292,6 +292,7 @@ def main() -> None:
     parser.add_argument("--internal-port", type=int, default=0)
     parser.add_argument("--exit-with-stdin", action="store_true")
     args = parser.parse_args()
+    setup_logging()  # an unwritable log directory costs the file only; the console keeps every record
     asyncio.run(serve(args.public_port, args.internal_port, exit_with_stdin=args.exit_with_stdin))
 
 
