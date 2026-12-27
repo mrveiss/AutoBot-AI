@@ -36,6 +36,9 @@ BOUNDARY (stated where a reader meets the baseline -- RATCHET_BASELINES.md rule 
     * `# noqa: redis` exempts nothing here. A site is either in the baseline with a verdict or
       it fails.
 
+AWAITED SYNCHRONOUS CLIENT (#23954): the same module also finds `await` on a sync factory; no baseline,
+so the whole scanned tree must have none.
+
 THE BASELINE (`redis_direct_constructor_baseline_18553.py`) is a ratchet, not an allowlist:
 exact per-file site counts, each with a verdict. A new site fails; a baselined site that left the
 tree fails until its entry is lowered or removed; the total may not exceed `FROZEN_TOTAL`.
@@ -54,6 +57,8 @@ from repo_tests.redis_direct_constructor_baseline_18553 import BASELINE, FROZEN_
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 from tools.lint.check_no_direct_redis import (
     SCAN_ROOTS,
+    awaited_sync_problems,
+    awaited_sync_sites,
     count_sites,
     in_scope,
     is_scanned,
@@ -272,3 +277,61 @@ def test_every_baseline_entry_has_a_verdict_and_a_reason() -> None:
         assert count >= 1 and verdict in VERDICTS and why.strip(), rel
         assert (repo_root() / rel).is_file(), f"{rel} is baselined but not in the tree"
         assert is_scanned(rel), f"{rel} is baselined but the scan would not read it"
+
+
+# --- awaiting the synchronous client (#23954) ----------------------------------------------------
+
+_IMPORT = "from autobot_shared.redis_client import get_redis_client\n"
+
+
+def _awaiting(call: str, header: str = _IMPORT) -> str:
+    return f"{header}async def f():\n    return await {call}\n"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _awaiting("get_redis_client()"),
+        _awaiting('get_redis_client(database="knowledge")'),
+        _awaiting("get_redis_client(async_client=False)"),
+        _awaiting("get_redis_client(False)"),
+        _awaiting("get_redis_client(async_client=flag)"),
+        _awaiting("grc()", "from autobot_shared.redis_client import get_redis_client as grc\n"),
+        _awaiting("rc.get_redis_client()", "from autobot_shared import redis_client as rc\n"),
+        _awaiting("rc.get_redis_client()", "import autobot_shared.redis_client as rc\n"),
+        _awaiting("autobot_shared.redis_client.get_redis_client()", "import autobot_shared.redis_client\n"),
+        _awaiting("get_main_redis()", "from autobot_shared.redis_client import get_main_redis\n"),
+        "async def f():\n    " + _IMPORT + "    return await get_redis_client()\n",
+    ],
+)
+def test_an_awaited_synchronous_client_is_found(source: str) -> None:
+    assert len(awaited_sync_sites(source)) == 1, source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _awaiting("get_redis_client(async_client=True)"),
+        _awaiting('get_redis_client(True, database="main")'),
+        _awaiting("get_main_redis(async_client=True)", "from autobot_shared.redis_client import get_main_redis\n"),
+        _awaiting("get_async_redis_client()", "from autobot_shared.redis_client import get_async_redis_client\n"),
+        _awaiting("get_redis_client(config)", "from utils.redis_client import get_redis_client\n"),
+        _awaiting("get_redis_client(config)", "async def get_redis_client(config): ...\n"),
+        _IMPORT + "def f():\n    return get_redis_client()\n",
+    ],
+)
+def test_a_correct_or_unrelated_call_is_left_alone(source: str) -> None:
+    assert awaited_sync_sites(source) == [], source
+
+
+def test_the_hook_entry_point_fails_an_awaited_synchronous_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rel = "autobot-backend/api/new_module.py"
+    assert _run_main_on(monkeypatch, tmp_path, rel, _awaiting("get_redis_client()")) == 1
+    assert f"AWAITED SYNC CLIENT {rel}:3" in capsys.readouterr().out
+
+
+def test_no_call_in_the_tree_awaits_the_synchronous_client() -> None:
+    problems = awaited_sync_problems(repo_root(), list(REACH.examined(repo_root())))
+    assert not problems, "#23954: await `get_async_redis_client(...)` instead.\n  " + "\n  ".join(problems)

@@ -20,7 +20,6 @@ import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_utils import env_flag, env_int
@@ -65,6 +64,7 @@ from chat_workflow.compose_tool_handler import (
 from chat_workflow.interpretation_turn_mixin import InterpretationTurnMixin
 from chat_workflow.manual_lookup import COMMAND_MANUAL_SCHEMA, handle_command_manual
 from chat_workflow.mcp_approval_message import build_mcp_approval_message as _build_mcp_approval_message
+from chat_workflow.module_tool_handler import ModuleToolMixin
 from chat_workflow.step_evidence import begin_step
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_args import parse_tool_args
@@ -82,7 +82,7 @@ from chat_workflow.tool_dispatch_guards import (
     enforce_repetition,
     is_held_message,
     is_registered_tool,
-    llc_scope_error,
+    module_tool_schemas,
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
@@ -93,7 +93,6 @@ from chat_workflow.web_search_results import (
     page_text_fallback,
     parse_search_entries,
 )
-from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
@@ -526,10 +525,6 @@ _BUILTIN_TOOL_SCHEMAS: dict[str, dict] = {
     "extract_content": EXTRACT_CONTENT_SCHEMA,
     # #10932: Unified content_reach gateway (5 source chains).
     "content_reach": CONTENT_REACH_SCHEMA,
-    # #11501: LLC board/CEO-chat work-object tools (create_task, update_goal,
-    # request_approval, record_decision). Company-scoped; dispatched to the
-    # existing llc/services. Merged below so they validate like any built-in.
-    **LLC_TOOL_SCHEMAS,
 }
 
 # GH#11568: compose tool — sandboxed Python script with injectable RPC shims.
@@ -562,7 +557,7 @@ def _validate_builtin_tool_arguments(tool_name: str, tool_call: dict[str, Any]) 
     The error message mirrors the pattern used in ``_try_mcp_dispatch()`` so
     the agent loop can feed it back as a tool_result for self-correction.
     """
-    schema = _BUILTIN_TOOL_SCHEMAS.get(tool_name)
+    schema = _BUILTIN_TOOL_SCHEMAS.get(tool_name) or module_tool_schemas().get(tool_name)  # #23842: per call
     if not schema:
         return None  # No schema defined — skip validation
 
@@ -1157,7 +1152,7 @@ def _format_map_results(site_result) -> str:
     return "".join(lines)
 
 
-class ToolHandlerMixin(InterpretationTurnMixin):
+class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
     """Mixin for tool and command handling."""
 
     def _init_terminal_tool(self):
@@ -2445,70 +2440,6 @@ class ToolHandlerMixin(InterpretationTurnMixin):
                 metadata={"tool": tool_name, "error": True},
             )
 
-    async def _handle_llc_tool(
-        self, tool_name, tool_call, execution_results, ctx, session_id: str = "", role: str = "user"
-    ):
-        """Dispatch an LLC work-object tool company-scoped (#11501).
-
-        company_id is the AUTHENTICATED company (``verified_company_id``), never the request context's own
-        ``company_id`` claim; without one the tool is refused (#18430). A missing/invalid context surfaces as a
-        tool error the LLM can react to, rather than a crash.
-
-        #14491: every LLC tool mutates company-scoped work objects (``dispatch_llc_tool`` has no RBAC check of
-        its own), so ``Permission.WORKFLOW_CREATE`` -- the permission this system already uses for "create/mutate
-        a unit of work", held by admin/operator/editor, withheld from analyst/user/readonly -- is declared at
-        BEFORE_TOOL_EXECUTE. Denial returns before ``dispatch_llc_tool`` is ever awaited.
-        """
-        params = tool_call.get("params", {}) or {}
-        _cctx = ctx.context if ctx is not None and ctx.context else {}
-        company_id = _cctx.get(VERIFIED_COMPANY_KEY)
-        # #11501 review: actor for audit/authz comes from the authenticated chat
-        # context, never from LLM-supplied params or the request's own claim.
-        user_id = _cctx.get(VERIFIED_USER_KEY)
-
-        denial = await permission_denial(
-            tool_name, params, session_id, Permission.WORKFLOW_CREATE.value, role, execution_results
-        )
-        if denial is not None:
-            yield denial
-            return
-
-        if (scope_msg := llc_scope_error(tool_name, company_id, execution_results)) is not None:
-            yield scope_msg
-            return
-
-        try:
-            result = await dispatch_llc_tool(tool_name, params, company_id, user_id)
-            # #14284: `output` must stay a str — the offload adapter
-            # (spill_execution_results) type-guards on str before it looks at a
-            # key, so a raw dict here silently defeated it. Serialise at the
-            # producer, matching every other handler's envelope.
-            output_text = json.dumps(result, default=str, ensure_ascii=False)
-            execution_results.append({"tool": tool_name, "status": "success", "output": output_text})
-            entity = result.get("entity_type", "item")
-            entity_id = result.get("entity_id")
-            summary = f"Done ({entity})" + (f" [{entity_id}]" if entity_id else "")
-            yield WorkflowMessage(
-                type="command_output",
-                content=summary,
-                metadata={"tool": tool_name, "status": "success", "result": result},
-            )
-        except LLCToolError as exc:
-            execution_results.append({"tool": tool_name, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"{tool_name}: {exc}",
-                metadata={"tool": tool_name, "error": True},
-            )
-        except Exception as exc:  # noqa: BLE001 — surface any service error to the LLM, don't crash the turn
-            logger.error("[#11501] LLC tool %s failed: %s", tool_name, exc)
-            execution_results.append({"tool": tool_name, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"{tool_name} failed: {exc}",
-                metadata={"tool": tool_name, "error": True},
-            )
-
     async def _exec_scrape_url(self, params: dict) -> str:
         """Fetch a URL and return markdown content. Issue #7509."""
         from knowledge.query_sanitizer import sanitize_and_wrap_web_content
@@ -3050,7 +2981,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         # to the existing llc/services. Handled here (not via _builtin_route)
         # because the handler needs ctx.context["company_id"], which the uniform
         # route does not receive.
-        if tool_name in LLC_TOOL_NAMES:
+        if tool_name in module_tool_schemas():
             if ctx is not None:
                 ctx.consecutive_invalid_tool_calls = 0
             validation_msg = _schema_error_message(tool_name, tool_call, execution_results)

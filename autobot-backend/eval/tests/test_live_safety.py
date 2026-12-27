@@ -6,7 +6,7 @@
 
 import pytest
 
-from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS, _UNIFORM_BUILTIN_TOOLS
+from chat_workflow.tool_handler import _BUILTIN_TOOL_SCHEMAS, _UNIFORM_BUILTIN_TOOLS, module_tool_schemas
 from eval.live import READ_ONLY_AGENT_ID, LiveChatCandidate, LiveRunRecord
 from eval.runner import TrajectoryReplayer
 from eval.store import GoldenTrajectory
@@ -59,7 +59,7 @@ _STILL_ALLOWED = frozenset(
 
 def test_the_research_agent_profile_still_allows_exactly_these_builtin_tools():
     forbidden = resolve_forbidden_tools(READ_ONLY_AGENT_ID)
-    builtins = set(_UNIFORM_BUILTIN_TOOLS) | set(_BUILTIN_TOOL_SCHEMAS)
+    builtins = set(_UNIFORM_BUILTIN_TOOLS) | set(_BUILTIN_TOOL_SCHEMAS) | set(module_tool_schemas())
     allowed = {tool for tool in builtins if match_forbidden_tool(tool, forbidden) is None}
     assert allowed == set(
         _STILL_ALLOWED
