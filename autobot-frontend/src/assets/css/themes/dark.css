@@ -228,6 +228,7 @@
     --text-inverse: #0f172a;
     --text-link: #60a5fa;
     --text-link-hover: #93c5fd;
+    --alert-text: #f5a48c;
 
     --border-default: #475569;
     --border-subtle: rgba(71, 85, 105, 0.5);

@@ -6,7 +6,7 @@ import { navigateTo } from '@/test/utils/navigate'
 import { HttpError } from '@autobot/ui'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '@/stores/useChatStore'
 import i18n from '@/i18n'
@@ -24,11 +24,16 @@ vi.mock('@/models/repositories', () => ({ chatRepository: { getChatMessages: h.g
 vi.mock('@/models/controllers', () => ({ useChatController: () => h.controller }))
 vi.mock('@/components/chat/ChatInterface.vue', async () => {
   const { useChatStore: store } = await import('@/stores/useChatStore')
-  return { default: { setup() { h.seenAtRender.push(store().currentSessionId); return () => null } } }
+  const { h: element } = await import('vue')
+  // as the real send does: with no known open chat, it starts one
+  const onClick = () => { if (!store().currentSession) h.controller.createNewSession() }
+  return { default: { setup() { h.seenAtRender.push(store().currentSessionId); return () => element('button', { 'data-testid': 'send', onClick }) } } }
 })
 
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import CeoChatView from '../CeoChatView.vue'
+
+config.global.plugins = [i18n] // the page says that the chat is being opened, so every mount reads a text
 
 const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
 
@@ -145,10 +150,30 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.createNewSession.mock.calls[0][0]).toBe('CEO · c1') // i18n llc.ceoChat.sessionTitle
     })
 
+    it('never opens a chat that belongs to another company (#24031)', async () => {
+      const store = seed()
+      store.importSession({ ...chat('ceo-c1'), companyId: 'c2' }) // the server says so
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+      expect(store.sessions.find((c) => c.id === 'ceo-c1')?.companyId).toBe('c2')
+    })
+
+    it('lets go of a chat this browser still holds when the server says it is gone (#24031)', async () => {
+      const store = withoutRow()
+      store.importSession({ ...chat('ceo-c1'), unlisted: true })
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone'))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(store.sessions.some((c) => c.id === 'ceo-c1')).toBe(false)
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+    })
+
     it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
       withoutRow()
       h.getMessages.mockRejectedValueOnce(new Error('network down'))
-      const wrapper = mount(CeoChatView, { global: { plugins: [i18n] } })
+      const wrapper = mount(CeoChatView)
       await flushPromises()
       expect(h.controller.createNewSession).not.toHaveBeenCalled()
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
@@ -162,6 +187,75 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(wrapper.findComponent(ChatInterface).exists()).toBe(true)
       expect(wrapper.text()).not.toContain(en.llc.ceoChat.openFailed)
     })
+  })
+
+  describe('while the chat is being opened or created (#24024)', () => {
+    const shown = (wrapper: ReturnType<typeof mount>) => ({
+      chat: wrapper.findComponent(ChatInterface).exists(),
+      opening: wrapper.text().includes(en.llc.ceoChat.opening),
+    })
+    const trySend = async (wrapper: ReturnType<typeof mount>) => {
+      const send = wrapper.find('[data-testid="send"]')
+      if (send.exists()) await send.trigger('click')
+    }
+
+    it('has no message box during a pending lookup: nothing is created and the saved id stays', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      let release: (v: unknown[]) => void = () => {}
+      h.getMessages.mockReturnValue(new Promise((resolve) => { release = resolve }))
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      await trySend(wrapper)
+      expect(shown(wrapper)).toEqual({ chat: false, opening: true })
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+
+      release([])
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+      await trySend(wrapper)
+      expect(store.currentSession?.id).toBe('ceo-c1') // the message goes to the company's chat
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+    })
+
+    it('has no message box while the first chat of the company is being created', async () => {
+      let created: (id: string) => void = () => {}
+      const store = useChatStore()
+      h.controller.createNewSession.mockReturnValue(new Promise<string>((resolve) => {
+        created = (id) => { store.importSession(chat(id)); store.currentSessionId = id; resolve(id) } // as the real one
+      }))
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: false, opening: true })
+
+      created('new-c1')
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+      await trySend(wrapper)
+      expect(store.currentSession?.id).toBe('new-c1')
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1) // the message starts no second chat
+    })
+
+    it('shows a listed chat at once, before its messages are loaded', async () => {
+      seed()
+      h.controller.switchToSession.mockReturnValue(new Promise(() => {}))
+      const wrapper = mount(CeoChatView)
+      await nextTick()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+    })
+  })
+
+  it('marks the open chat as one of its company that no list holds, whether it was known here or not (#24031)', async () => {
+    const store = seed()
+    store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c2')
+    mount(CeoChatView)
+    await flushPromises()
+    navigateTo('/llc/companies/c2/ceo-chat')
+    h.route.params.companyId = 'c2'
+    await nextTick(); await flushPromises()
+    const marks = (id: string) => { const s = store.sessions.find((c) => c.id === id); return [s?.companyId, s?.unlisted] }
+    expect([marks('ceo-c1'), marks('ceo-c2'), marks('p1')]).toEqual([['c1', true], ['c2', true], [undefined, undefined]])
   })
 
   describe('an enter that resolves after the visit ended applies nothing', () => {
@@ -187,6 +281,25 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
       expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it('a late refusal does not take the chat away from a newer visit that has it open', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      let refuse: (e: unknown) => void = () => {}
+      h.getMessages.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
+      const first = mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/chat')
+      first.unmount()
+      await flushPromises()
+      navigateTo('/llc/companies/c1/ceo-chat')
+      mount(CeoChatView) // its own lookup succeeds
+      await flushPromises()
+      refuse(new HttpError(403, 'refused'))
+      await flushPromises()
+      expect(store.currentSession?.id).toBe('ceo-c1')
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
     })
 
     it('leaving to /chat mid-flight: the late lookup does not open the CEO chat on /chat or in the personal key', async () => {
