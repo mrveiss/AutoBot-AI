@@ -12,7 +12,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi, type NPUWorker } from '@/composables/useAutobotApi'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
-import { BaseAlert, BaseModal, PollingPausedAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText } from '@autobot/ui'
 import NPUAssignedWorkersPanel from './NPUAssignedWorkersPanel.vue'
 
 const logger = createLogger('NPUWorkersSettings')
@@ -30,6 +30,8 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
+const pairAnswer = ref('') // the backend's text; it can say the worker must be updated, so it stays until dismissed
+const saveError = ref('') // shown in the dialog, and not cleared by the next poll as `error` is
 const testingWorker = ref<Record<string, boolean>>({})
 
 // Workers data
@@ -121,7 +123,6 @@ async function saveLoadBalancingConfig(): Promise<void> {
   try {
     await api.updateNPULoadBalancingConfig(loadBalancingConfig)
     success.value = t('settings.admin.nPUWorkersSettings.loadBalancingSaved')
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.nPUWorkersSettings.failedToSaveConfiguration')
   } finally {
@@ -162,12 +163,13 @@ function resetForm(): void {
 function closeModal(): void {
   showModal.value = false
   editingWorker.value = null
+  saveError.value = ''
   resetForm()
 }
 
 async function saveWorker(): Promise<void> {
   saving.value = true
-  error.value = null
+  saveError.value = ''
 
   try {
     const endpoint = new URL(editingWorker.value?.definition.url ?? `${NEW_WORKER_SCHEME}//placeholder`)
@@ -184,16 +186,15 @@ async function saveWorker(): Promise<void> {
         priority: workerForm.priority,
         weight: workerForm.weight,
       })
+      success.value = t('settings.admin.nPUWorkersSettings.workerUpdated')
     } else {
-      await api.pairNPUWorker({ url, name: workerForm.name, enabled: workerForm.enabled })
+      pairAnswer.value = await api.pairNPUWorker({ url, name: workerForm.name, enabled: workerForm.enabled })
     }
 
-    success.value = t(editingWorker.value ? 'settings.admin.nPUWorkersSettings.workerUpdated' : 'settings.admin.nPUWorkersSettings.workerPaired')
     closeModal()
     await fetchWorkers()
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.nPUWorkersSettings.failedToSaveWorker')
+    saveError.value = httpErrorText(e, t('settings.admin.nPUWorkersSettings.failedToSaveWorker'))
   } finally {
     saving.value = false
   }
@@ -210,7 +211,6 @@ async function testWorker(worker: NPUWorker): Promise<void> {
       return
     }
     success.value = t('settings.admin.nPUWorkersSettings.connectionSuccessful', { hostname: worker.hostname })
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.nPUWorkersSettings.connectionTestFailed')
   } finally {
@@ -235,7 +235,6 @@ async function deleteWorker(): Promise<void> {
     success.value = t('settings.admin.nPUWorkersSettings.workerRemoved')
     deleteTarget.value = null
     await fetchWorkers()
-    setTimeout(() => { success.value = null }, 3000)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.nPUWorkersSettings.failedToRemoveWorker')
   } finally {
@@ -289,8 +288,8 @@ onMounted(() => {
     <!-- Messages -->
     <PollingPausedAlert :poller="workersPoller" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" @retry="workersPoller.start('')" />
     <BaseAlert v-if="error" variant="error" :message="error" dismissible :dismiss-label="$t('settings.admin.nPUWorkersSettings.dismissError')" @dismiss="error = null" />
-
-    <BaseAlert v-if="success" variant="success" :message="success" />
+    <BaseAlert v-if="success" variant="success" :message="success" :auto-dismiss="3000" @dismiss="success = null" />
+    <BaseAlert v-if="pairAnswer" variant="success" :title="$t('settings.admin.nPUWorkersSettings.workerPaired')" :message="pairAnswer" dismissible :dismiss-label="$t('settings.admin.nPUWorkersSettings.close')" @dismiss="pairAnswer = ''" />
 
     <!-- Header -->
     <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
@@ -310,7 +309,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <NPUAssignedWorkersPanel @paired="fetchWorkers" />
+      <NPUAssignedWorkersPanel @paired="(answer) => { pairAnswer = answer; void fetchWorkers() }" />
       <!-- Stats Grid -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="p-4 bg-autobot-bg-secondary rounded-lg text-center">
@@ -563,6 +562,7 @@ onMounted(() => {
       @close="closeModal"
     >
       <div class="space-y-4">
+        <BaseAlert v-if="saveError" variant="error" :message="saveError" />
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.nPUWorkersSettings.workerName') }}</label>
           <input
