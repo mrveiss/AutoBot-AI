@@ -365,9 +365,8 @@ class FactProjectionMixin:
         from knowledge import fact_store
 
         adopted, already, failed = 0, 0, []
-        size = max(1, FACT_SCAN_BATCH_SIZE)
-        for start in range(0, len(fact_ids), size):
-            batch = fact_ids[start : start + size]
+        for start in range(0, len(fact_ids), FACT_SCAN_BATCH_SIZE):
+            batch = fact_ids[start : start + FACT_SCAN_BATCH_SIZE]
             try:
                 durable = await fact_store.existing_fact_ids(batch)
             except Exception as exc:  # noqa: BLE001 - this batch is retried and reported, the others still run
@@ -379,26 +378,29 @@ class FactProjectionMixin:
                 if fact_id in durable:
                     continue
                 try:
-                    adopted += await self._adopt_one_fact(fact_id)
+                    written = await self._adopt_one_fact(fact_id)
+                    adopted += written is True
+                    already += written is False
                 except Exception as exc:  # noqa: BLE001 - as above, for one fact
                     logger.warning("Could not adopt fact %s: %r", fact_id, exc)
                     failed.append(fact_id)
         return adopted, already, failed
 
-    async def _adopt_one_fact(self, fact_id: str) -> bool:
-        """Write the row of one Redis-only fact. ``False`` when it has one by now, or is gone."""
+    async def _adopt_one_fact(self, fact_id: str) -> bool | None:
+        """Write the row of one Redis-only fact. ``False``: it has a row by now. ``None``: the fact is gone.
+
+        Raises for a damaged hash (no content, or metadata that is not JSON). A row made from it would hide the
+        damage for good, and without its metadata the fact would lose its owner.
+        """
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        # Asked again here, so a batch leaves no more room for a write in between than one fact at a time did.
-        if await fact_store.load_fact(fact_id) is not None:
-            return False
         current = await self._read_fact_for_write(fact_id)
         if current is None:
-            return False
+            return None
         decoded, metadata = current
-        await fact_store.persist_fact(fact_id, decoded.get("content", ""), metadata)
-        return True
+        json.loads(decoded.get("metadata") or "{}")  # the reader above answers {} for metadata it cannot parse
+        return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
     async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
         """Rebuild every Redis projection from the durable rows (#15663 rule 2).

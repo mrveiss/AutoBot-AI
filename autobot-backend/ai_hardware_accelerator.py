@@ -35,7 +35,7 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
-from llm_shared.torch_loader import LazyAttr, build_or_none, lazy_torch, modules_available
+from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
@@ -317,7 +317,7 @@ class AIHardwareAccelerator:
 
         self.device_status[HardwareDevice.GPU]["last_check"] = datetime.now(tz=timezone.utc)
 
-        if torch is None or not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+        if torch is None or not await asyncio.to_thread(cuda_available):
             self.device_status[HardwareDevice.GPU]["available"] = False
             return
 

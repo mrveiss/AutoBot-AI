@@ -41,8 +41,12 @@ logging.getLogger().addHandler(_Collect())
 """
 
 _IMPORT_TASKS_FIRST = """
-import tasks
-import celery_app as module
+from unittest.mock import patch
+
+with patch("celery.loaders.base.BaseLoader.import_default_modules") as discovery:
+    import tasks
+    import celery_app as module
+assert not discovery.called, "the check ran at import"
 
 module.logger.addHandler(_Collect())
 assert module.celery_app.conf.beat_schedule, "not the real celery_app"
