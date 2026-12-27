@@ -106,7 +106,7 @@ def table(monkeypatch, redis) -> Table:
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
     monkeypatch.setattr(integrity, "_last_report", None)
     monkeypatch.setattr(db_guard, "ensure_on", AsyncMock())
-    monkeypatch.setattr(db_guard, "warn_if_off", AsyncMock())
+    monkeypatch.setattr(db_guard, "check_after_failure", AsyncMock())
     fake.append(5)
     return fake
 
@@ -295,11 +295,11 @@ async def test_only_a_full_run_that_counts_as_a_success_switches_the_guard_on(ta
     db_guard.ensure_on.assert_not_awaited()
     report = await chain_watch.verify_scheduled(full=True)
     db_guard.ensure_on.assert_awaited_once_with(report)
-    db_guard.warn_if_off.assert_not_awaited()
+    db_guard.check_after_failure.assert_not_awaited()
     _cut(table)
     await chain_watch.verify_scheduled(full=True)
     db_guard.ensure_on.assert_awaited_once()
-    db_guard.warn_if_off.assert_awaited_once_with()
+    db_guard.check_after_failure.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -309,7 +309,7 @@ async def test_a_guard_that_cannot_be_switched_on_does_not_fail_the_verification
 
     monkeypatch.setattr(db_guard, "db_session_context", _no_database)
     await db_guard.ensure_on(IntegrityReport(ok=True, checked_at=_START, head_seq=3, head_hash="a" * 64))
-    await db_guard.warn_if_off()
+    await db_guard.check_after_failure()
 
 
 @pytest.mark.asyncio

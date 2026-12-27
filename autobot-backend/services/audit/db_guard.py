@@ -7,9 +7,10 @@
 The triggers come with a migration and refuse nothing until ``audit_chain_anchors`` holds a ``guard`` row
 (``autobot_shared/audit_chain_guard.py``). ``ensure_on`` writes that row after a clean verification of the
 whole chain, so a table that is already damaged is reported before it is frozen as it is. Nothing here takes
-the guard off again: only the role that owns the tables or a superuser can, by dropping or disabling the
-triggers. PostgreSQL keeps no record of that, so a clean full verification that finds a trigger gone records an
-``audit.guard_missing`` event naming it.
+the guard off again. Whoever uses the role that owns the tables, or a superuser, can: by dropping or disabling
+a trigger, or by replacing its function. PostgreSQL keeps no record of that, so every full verification, clean
+or not, looks for the triggers, and records an ``audit.guard_missing`` event naming the ones that are missing
+or disabled although the guard was put into effect. A replaced function is not noticed.
 """
 
 from __future__ import annotations
@@ -88,15 +89,24 @@ async def _switch_on(report: IntegrityReport) -> tuple[bool, list[str]]:
     return was_on, missing
 
 
-async def warn_if_off() -> None:
-    """After a full verification that failed: say so when the guard is not on, since only a clean one puts it on."""
+async def _report_missing(was_on: bool, missing: list[str]) -> None:
+    if not missing:
+        return
+    logger.error("Audit log guard: not enforced, trigger(s) missing or disabled: %s", ", ".join(missing))
+    if was_on:
+        await audit.record(_missing_event(missing))
+
+
+async def check_after_failure() -> None:
+    """After a full verification that failed: report a lifted trigger, or that the guard is still off."""
     try:
         async with db_session_context() as session:
-            is_on = await _is_on(session)
+            was_on, missing = await _is_on(session), await _missing_triggers(session)
+        await _report_missing(was_on, missing)
     except Exception as exc:  # noqa: BLE001 -- the failed verification is already recorded; this only adds to it
         logger.error("Audit log guard: could not be checked: %s", type(exc).__name__)
         return
-    if not is_on:
+    if not was_on:
         logger.error("Audit log guard: NOT on, and it stays off until a verification of the whole chain is clean")
 
 
@@ -110,9 +120,6 @@ async def ensure_on(report: IntegrityReport) -> None:
         return
     try:
         was_on, missing = await _switch_on(report)
-        if missing:
-            logger.error("Audit log guard: not enforced, trigger(s) missing or disabled: %s", ", ".join(missing))
-        if missing and was_on:
-            await audit.record(_missing_event(missing))
+        await _report_missing(was_on, missing)
     except Exception as exc:  # noqa: BLE001 -- the verification itself succeeded and must be reported as such
         logger.error("Audit log guard: could not be checked or switched on: %s", type(exc).__name__)

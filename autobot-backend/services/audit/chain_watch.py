@@ -159,7 +159,7 @@ async def _run(from_seq: int | None, published: Published, *, covers_chain: bool
     if not report.ok:
         await _record_failed(report, covers_chain=covers_chain)
         if covers_chain and from_seq is None:
-            await db_guard.warn_if_off()
+            await db_guard.check_after_failure()
     elif covers_chain:
         await _record_ok(report, full=from_seq is None)
     return report

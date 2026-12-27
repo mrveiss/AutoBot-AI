@@ -205,10 +205,10 @@ def test_a_custom_slm_role_exists_afterwards_and_can_read_the_copy(clusters) -> 
 
 #: A database with one row from before the chain and two chained ones, and the guard on.
 _GUARDED = (
-    "CREATE TABLE audit_logs (chain_seq bigint, actor text, user_id uuid, org_id uuid)",
+    "CREATE TABLE audit_logs (chain_seq bigint, actor text, row_hash text, row_mac text, user_id uuid, org_id uuid)",
     "CREATE TABLE audit_chain_anchors (kind text, seq bigint)",
     *INSTALL_STATEMENTS,
-    "INSERT INTO audit_logs VALUES (NULL, 'old'), (1, 'a'), (2, 'b')",
+    "INSERT INTO audit_logs VALUES (NULL, 'old'), (1, 'a', 'h', 'm'), (2, 'b', 'h', 'm')",
     "INSERT INTO audit_chain_anchors VALUES ('genesis', 0), ('guard', 2)",
 )
 
@@ -219,8 +219,8 @@ def _guard(cluster: _Cluster) -> None:
 
 
 def _assert_guarded(cluster: _Cluster) -> None:
-    """The three rows are there and cannot be removed."""
-    assert cluster.sql("slm_users", "SELECT count(*) FROM audit_logs") == "3"
+    """The rows of ``_GUARDED``, and only those, are there and cannot be removed."""
+    assert cluster.sql("slm_users", "SELECT string_agg(actor, ',' ORDER BY actor) FROM audit_logs") == "a,b,old"
     for verb, statement in (("DELETE", "DELETE FROM audit_logs"), ("TRUNCATE", "TRUNCATE audit_logs")):
         with pytest.raises(subprocess.CalledProcessError) as raised:
             cluster.sql("slm_users", statement)
@@ -240,6 +240,7 @@ def test_a_guarded_audit_log_is_copied_also_over_a_guarded_partial_copy(clusters
     _guard(old)
     new.sql("postgres", "CREATE DATABASE slm_users")
     _guard(new)
+    new.sql("slm_users", "INSERT INTO audit_logs VALUES (3, 'only in the partial copy', 'h', 'm')")
     done = _copy(old, new, old.data)
     assert done.returncode == 0, done.stderr
     _assert_guarded(new)
@@ -251,7 +252,7 @@ def test_a_backup_is_restored_over_a_guarded_audit_log(clusters) -> None:
     _seed_old(old)
     _guard(old)
     dump = _client(old, "pg_dumpall", "--clean", "--if-exists").stdout
-    old.sql("slm_users", "INSERT INTO audit_logs VALUES (3, 'after the backup')")
+    old.sql("slm_users", "INSERT INTO audit_logs VALUES (3, 'after the backup', 'h', 'm')")
     errors = [
         line for line in _client(old, "psql", "-X", "postgres", stdin=dump).stderr.splitlines() if "ERROR" in line
     ]

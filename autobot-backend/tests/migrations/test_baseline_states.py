@@ -110,13 +110,13 @@ async def _count(db_url: str, sql: str) -> int:
     return found
 
 
-@pytest.mark.parametrize("reached", ["20261226_140", "head"])
+@pytest.mark.parametrize("reached", ["20261226_140", "20261227_141"])
 async def test_a_schema_without_the_audit_guard_is_adopted_below_it_and_gets_it(fresh_db_url, reached):
     """#22004: comparing the schema with the models cannot tell that triggers are missing, so the ladder decides."""
     from autobot_shared.audit_chain_guard import TRIGGERS
 
     assert run_alembic(["upgrade", reached], fresh_db_url).returncode == 0
-    if reached == "head":
+    if reached == "20261227_141":
         for table, trigger in TRIGGERS:
             await _exec(fresh_db_url, f"DROP TRIGGER {trigger} ON {table}")
     await drop_alembic_version(fresh_db_url)

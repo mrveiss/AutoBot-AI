@@ -113,7 +113,7 @@ run that makes the published head does not count, so where nothing was published
 
 | Table | Refused once the guard is on | Still allowed |
 |---|---|---|
-| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
+| `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq`, `row_hash` or `row_mac`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
 | `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE, a second genesis | an anchor of another kind |
 
 * **What it stops:** a mistaken, buggy or injected statement, also one that runs as the application's own role.
@@ -123,16 +123,18 @@ run that makes the published head does not count, so where nothing was published
 * **A damaged chain is not guarded.** While a full verification finds a fault, the guard does not switch on, also for a
   fault that stays on record for good; each such run logs an error saying so. Accepting a known fault is #23983.
 * **Inserts stay possible**, and a row that is in cannot be removed. Whoever can run SQL can still add a false row with
-  a very high `chain_seq`: the verification reports it, but the writer numbers on from it.
+  made-up hashes. The verification reports it, but the writer numbers on from it, and with the highest possible
+  `chain_seq` no further audit row can be written until the table's owner removes that row.
 * **Is it on?** `SELECT seq, created_at FROM audit_chain_anchors WHERE kind = 'guard'`: `seq` is the last row that was
   verified before.
-* **Lifting it.** Nothing in the application, no agent and no automatic step does. Only a person with the database role
-  that owns the tables, or a superuser, can: `ALTER TABLE audit_logs DISABLE TRIGGER <name>`, and `ENABLE` afterwards.
-  Rolling the migration back leaves the guard on, on purpose.
-* **Is lifting recorded?** Not by PostgreSQL. The next clean full verification that finds a trigger missing or disabled
-  records an `audit.guard_missing` event with its name, and so does every later one until it is back. Lifting the
-  guard and putting it back between two full runs leaves no event; a change to a chained row made meanwhile is still
-  found by the chain.
+* **Lifting it.** No code path, no agent and no automatic step does, and none may: it is a decision for a person. The
+  database does not enforce that. Whoever uses the role that owns the tables, or a superuser, can run
+  `ALTER TABLE audit_logs DISABLE TRIGGER <name>`, and `ENABLE` afterwards. Rolling the migration back leaves the guard
+  on, on purpose.
+* **Is lifting recorded?** Not by PostgreSQL. Every full verification, clean or not, looks for the triggers. When the
+  guard was put into effect and one is missing or disabled, it records an `audit.guard_missing` event with the name,
+  each time until it is back. Two things leave no event: lifting the guard and putting it back between two full runs,
+  and replacing a trigger's function. A change to a chained row made meanwhile is still found by the chain.
 * An `UPDATE` of stored audit rows in a migration fails, as it should (#17038). `ALTER TABLE` is **not** guarded: a
   changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
 * **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump
