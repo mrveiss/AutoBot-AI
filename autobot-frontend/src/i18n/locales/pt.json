@@ -1412,7 +1412,7 @@
       "invalidFileType": "Tipo de arquivo inválido",
       "dragAndDrop": "Arraste e solte arquivos aqui ou",
       "browse": "procurar",
-      "supportedFormats": "Formatos suportados: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Formatos suportados: {formats}",
       "clearAll": "Limpar Tudo",
       "clearAllTitle": "Limpar todos os arquivos",
       "previewContentTitle": "Visualizar conteúdo",

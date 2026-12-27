@@ -3171,7 +3171,7 @@
       "previewContentTitle": "Preview content",
       "previewTruncated": "Preview truncated to first 500 characters",
       "removeFileTitle": "Remove file",
-      "supportedFormats": "Supported formats: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Supported formats: {formats}",
       "tags": "Tags",
       "tagsForAll": "Tags for all files",
       "textEntry": "Text entry",

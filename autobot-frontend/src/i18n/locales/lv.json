@@ -1414,7 +1414,7 @@
       "invalidFileType": "Nederīgs faila tips",
       "dragAndDrop": "Velciet un nometiet failus šeit vai",
       "browse": "pārlūkot",
-      "supportedFormats": "Atbalstītie formāti: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Atbalstītie formāti: {formats}",
       "clearAll": "Notīrīt Visu",
       "clearAllTitle": "Notīrīt visus failus",
       "previewContentTitle": "Priekšskatīt saturu",

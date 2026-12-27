@@ -1712,7 +1712,7 @@
       "invalidFileType": "Type de fichier invalide",
       "dragAndDrop": "Glissez-déposez des fichiers ici ou",
       "browse": "parcourir",
-      "supportedFormats": "Formats pris en charge : PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Formats pris en charge : {formats}",
       "clearAll": "Tout Effacer",
       "clearAllTitle": "Effacer tous les fichiers",
       "previewContentTitle": "Aperçu du contenu",

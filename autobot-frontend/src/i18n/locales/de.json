@@ -2206,7 +2206,7 @@
       "invalidFileType": "Ungültiger Dateityp",
       "dragAndDrop": "Dateien hierher ziehen & ablegen oder",
       "browse": "durchsuchen",
-      "supportedFormats": "Unterstützte Formate: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Unterstützte Formate: {formats}",
       "clearAll": "Alle löschen",
       "clearAllTitle": "Alle Dateien löschen",
       "previewContentTitle": "Inhalt vorschau",

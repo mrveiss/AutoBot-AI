@@ -1408,7 +1408,7 @@
       "invalidFileType": "Nieprawidłowy typ pliku",
       "dragAndDrop": "Przeciągnij i upuść pliki tutaj lub",
       "browse": "przeglądaj",
-      "supportedFormats": "Obsługiwane formaty: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Obsługiwane formaty: {formats}",
       "clearAll": "Wyczyść Wszystko",
       "clearAllTitle": "Wyczyść wszystkie pliki",
       "previewContentTitle": "Podgląd zawartości",

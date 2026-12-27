@@ -2229,7 +2229,7 @@
       "invalidFileType": "Tipo de archivo no válido",
       "dragAndDrop": "Arrastra y suelta archivos aquí o",
       "browse": "explorar",
-      "supportedFormats": "Formatos admitidos: PDF, TXT, MD, JSON, CSV, DOCX",
+      "supportedFormats": "Formatos admitidos: {formats}",
       "clearAll": "Borrar Todo",
       "clearAllTitle": "Borrar todos los archivos",
       "previewContentTitle": "Vista previa del contenido",

@@ -32,7 +32,7 @@
           </template>
           <template v-else>{{ $t('knowledge.upload.dragAndDrop') }} <span class="text-[var(--accent)] underline">{{ $t('knowledge.upload.browse') }}</span></template>
         </p>
-        <p v-if="!files.isDragging.value" class="m-0 text-xs">{{ $t('knowledge.upload.supportedFormats') }}</p>
+        <p v-if="!files.isDragging.value" class="m-0 text-xs">{{ $t('knowledge.upload.supportedFormats', { formats }) }}</p>
       </div>
 
       <div v-if="files.selectedFiles.value.length > 0" class="selected-files flex flex-col gap-3">
@@ -93,6 +93,8 @@ const store = useKnowledgeStore()
 const files = useKnowledgeUploadFiles(props.feedback, props.accept)
 
 const hasAuto = files.hasAutoCategories
+// The same list as the file picker's, so that the sentence can't fall behind it.
+const formats = computed(() => files.uploadAccept.value.split(',').map((ext) => ext.slice(1).toUpperCase()).join(', '))
 const category = computed({
   get: () => files.fileEntry.category || undefined,
   set: (value) => { files.fileEntry.category = value ?? '' },
