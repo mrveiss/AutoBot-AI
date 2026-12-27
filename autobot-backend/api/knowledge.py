@@ -142,6 +142,7 @@ from security.upload_filename_policy import is_safe_file, require_safe_upload
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.kb_wipe_request import request_kb_wipe
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
+from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
 
 # =============================================================================
@@ -461,12 +462,7 @@ async def get_knowledge_categories(
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
 
     if kb_to_use is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_knowledge_categories: KB uninitialized - returning empty list")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="categories", reason="kb_uninit").inc()
-        return KnowledgeCategoriesResponse(categories=[], total=0)
+        raise_kb_unavailable("categories")
 
     # Get stats - await async method
     stats = await kb_to_use.get_stats() if hasattr(kb_to_use, "get_stats") else {}
@@ -1507,16 +1503,6 @@ async def probe_knowledge(
         )
 
 
-def _empty_entries_response(message: str = "", error: str = "") -> dict:
-    """Create empty entries response (Issue #398: extracted)."""
-    resp = {"entries": [], "next_cursor": "0", "count": 0, "has_more": False}
-    if message:
-        resp["message"] = message
-    if error:
-        resp["error"] = error
-    return resp
-
-
 def _parse_and_filter_facts(facts: list, category: str | None) -> list:
     """Format and category-filter the facts one scan step yielded (Issue #398: extracted).
 
@@ -1553,18 +1539,12 @@ async def get_knowledge_entries(
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_knowledge_entries: KB uninitialized - returning empty list")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="entries", reason="kb_uninit").inc()
-        return _empty_entries_response(message="Knowledge base not initialized")
+        raise_kb_unavailable("entries")
 
     logger.info("Getting knowledge entries: limit=%s, cursor=%s", limit, cursor)
     current_cursor = int(cursor) if cursor else 0
 
     try:
-
         next_cursor, facts = await get_facts_page(kb, current_cursor, limit)
         entries = _parse_and_filter_facts(facts, category)
         entries.sort(key=lambda x: x.get("created_at") or "", reverse=True)
@@ -1574,22 +1554,8 @@ async def get_knowledge_entries(
             "count": len(entries),
             "has_more": next_cursor != 0,
         }
-    except Exception as e:
-        logger.error("Redis error getting facts: %s", e)
-        return _empty_entries_response(error="Redis connection error")
-
-
-def _create_offline_stats_response() -> dict:
-    """Create offline stats response (Issue #398: extracted)."""
-    return {
-        "status": "offline",
-        "message": "Knowledge base not initialized",
-        "basic_stats": {},
-        "category_breakdown": {},
-        "source_breakdown": {},
-        "type_breakdown": {},
-        "size_metrics": {},
-    }
+    except KB_READ_ERRORS as e:
+        raise_kb_unavailable("entries", e)
 
 
 def _analyze_facts_for_stats(facts: list) -> tuple:
@@ -1656,12 +1622,7 @@ async def get_detailed_stats(
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
-        # Issue #5407: KB instance not initialized.
-        logger.warning("get_detailed_stats: KB uninitialized - returning offline stats")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="detailed_stats", reason="kb_uninit").inc()
-        return DetailedKnowledgeStats(**_create_offline_stats_response())
+        raise_kb_unavailable("detailed_stats")
 
     basic_stats = await kb.get_stats()
     degraded = False
@@ -2133,19 +2094,6 @@ async def _cache_facts_result(kb, cache_key: str, result: dict) -> None:
         logger.warning("Failed to cache facts_by_category: %s", cache_error)
 
 
-def _raise_kb_unavailable() -> None:
-    """Raise HTTP 503 for unavailable KB (Issue #398: extracted)."""
-    logger.error("Knowledge base not available for get_facts_by_category")
-    raise HTTPException(
-        status_code=503,
-        detail={
-            "error": "Knowledge base unavailable",
-            "message": "The knowledge base service failed to initialize. Check server logs.",
-            "code": "KB_INIT_FAILED",
-        },
-    )
-
-
 def _build_categories_dict(all_fact_keys: list, fact_results: list) -> dict:
     """Build categories dict from fetched facts (Issue #398: extracted)."""
     categories_dict: dict = {}
@@ -2179,22 +2127,17 @@ async def get_facts_by_category(
     """
     kb = await get_or_create_knowledge_base(req.app)
     if kb is None:
-        # Issue #5407: KB instance not initialized - emit counter before 503.
-        logger.warning("get_facts_by_category: KB uninitialized - raising 503")
-        from knowledge.metrics import autobot_kb_degradation_total
-
-        autobot_kb_degradation_total.labels(endpoint="facts_by_category", reason="kb_uninit").inc()
-        _raise_kb_unavailable()
-
-    cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
-    if cached_result:
-        return cached_result
+        raise_kb_unavailable("facts_by_category")
 
     from autobot_shared.knowledge_categories import KnowledgeCategory
 
     categories_to_fetch = [category] if category else [c.value for c in KnowledgeCategory]
 
     try:
+        cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
+        if cached_result:
+            return cached_result
+
         category_fact_ids, category_totals = await _fetch_category_fact_ids(kb, categories_to_fetch, limit, offset)
         if not category_totals:
             # Issue #12394: fall back only when NO category index exists at all. (Previously this checked
@@ -2219,9 +2162,8 @@ async def get_facts_by_category(
             }
 
         categories_dict = _build_categories_dict(all_fact_keys, fact_results)
-    except Exception as e:
-        logger.error("Error in indexed fact retrieval: %s", e)
-        return {"categories": {}, "total_facts": 0, "error": "Internal server error"}
+    except KB_READ_ERRORS as e:
+        raise_kb_unavailable("facts_by_category", e)
 
     result = {
         "categories": categories_dict,

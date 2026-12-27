@@ -31,6 +31,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from autobot_shared.redis_client import get_async_redis_client
 from user_management.database import get_async_session_factory
 
@@ -44,7 +45,6 @@ from ..services.activity_log import LLCActivityLogService
 from ..services.actor import audit
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ..services.work_item_hierarchy import HierarchyViolation, parent_if_allowed
-from .base import PollLoopScheduler
 from .dispatch_gate import agent_ref_block_reason
 
 logger = get_logger(__name__)

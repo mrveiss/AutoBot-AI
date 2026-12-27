@@ -41,6 +41,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
+    SCOPE_USER,
     VERIFIED_COMPANY_KEY,
     VERIFIED_USER_KEY,
     AiLine,
@@ -61,7 +62,7 @@ from autobot_shared.tool_catalogue import (
     canonical_tool_name,
     valid_approval_categories,
 )
-from llc.services.ai_lines import stored_line
+from module_connections import COMPANY_AI_LINE, connections
 from services.audit_logger import audit_log
 from services.command_line_risk import is_read_only_call as _is_read_only_command
 from services.command_line_risk import lift_by_learned_rule
@@ -113,10 +114,16 @@ async def gated_categories(declared: Iterable[str]) -> list[str]:
 
 
 async def _stored(scope: Optional[LineScope], key: str) -> tuple[Optional[AiLine], bool]:
-    """``(stored line, store unavailable)``. No scope means nothing to read a line from: unset."""
-    if scope is None:
+    """``(stored line, store unavailable)``. No scope means nothing to read a line from: unset.
+
+    A personal line is unset too when no installed module stores lines at all (#23842), so reads run and a
+    mutating call is held for a person. A company's line, or a store that is declared but unloadable, is
+    unavailable and refuses.
+    """
+    if scope is None or (scope.kind == SCOPE_USER and not connections.declared(COMPANY_AI_LINE)):
         return None, False
     try:
+        stored_line = connections.require(COMPANY_AI_LINE)  # none: the store is unavailable (#23842)
         async with get_async_session_factory()() as session:
             return await stored_line(session, scope.id, key, scope.kind), False
     except Exception as exc:  # noqa: BLE001 - fail closed
