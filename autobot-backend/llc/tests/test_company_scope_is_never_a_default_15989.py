@@ -58,7 +58,7 @@ _NONE_HAS_A_MEANING = {
 def _sources() -> Iterator[tuple[str, str]]:
     for path in sorted(_LLC.rglob("*.py")):
         name = path.relative_to(_LLC).as_posix()
-        if "tests/" in name or path.name == "conftest.py" or is_test_filename(path.name):
+        if "tests/" in name or is_test_filename(path.name):
             continue
         yield name, path.read_text(encoding="utf-8")
 
