@@ -141,10 +141,10 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 **Boundary:** MCP results, tool output, web pages and RAG documents vs. the model, gated by
 [`content_firewall.py`](../../autobot-backend/security/content_firewall.py).
-**Invariant (#23706):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked
-and escalated are withheld; quarantined is cleaned, rated again, and withheld if still flagged.
-Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
-**Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
+**Invariant (#23706, #17820):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked, escalated and
+uninspected are withheld with no content; quarantined is cleaned, rated again, and withheld if still flagged. Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
+**Modes (#23751):** strict unless the caller says a model only reads the text (`security/detection_modes.py`). Read mode is a filter: the consumer must frame the text as data.
+**Limits:** only as strong as the detector; what read mode does not see is listed in `security/shell_findings.py`. A phrase split across fields is not read as one (MCP text parts are), and
 base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
 
 ## Cross-cutting
