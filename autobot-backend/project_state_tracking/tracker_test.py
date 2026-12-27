@@ -30,7 +30,6 @@ def _patch_heavy_collaborators(monkeypatch: pytest.MonkeyPatch) -> None:
     """Neutralize every non-validator side effect of ``ProjectStateTracker.__init__``."""
     monkeypatch.setattr(tracker_module, "get_progression_manager", lambda: MagicMock())
     monkeypatch.setattr(tracker_module, "ProjectStateManager", MagicMock)
-    monkeypatch.setattr(tracker_module, "get_redis_client", lambda: MagicMock())
     monkeypatch.setattr(tracker_module, "get_error_boundary_manager", lambda: None)
     monkeypatch.setattr(tracker_module, "init_state_tracking_database", lambda *_a, **_k: None)
     monkeypatch.setattr(tracker_module.ProjectStateTracker, "_define_milestones", lambda self: None)
