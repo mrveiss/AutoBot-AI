@@ -134,6 +134,7 @@ class TestBoardsIdor:
     def test_create_kanban_own_company_ok(self):
         org = str(uuid.uuid4())
         client = _make_client(org)
+        patch("llc.api.boards.load_in_org", new=AsyncMock()).start()  # the project is the company's own
         resp = client.post(
             "/api/llc/boards/kanban",
             json={"company_id": org, "project_id": str(uuid.uuid4()), "name": "K"},

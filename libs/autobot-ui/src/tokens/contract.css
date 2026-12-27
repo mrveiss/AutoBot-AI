@@ -52,6 +52,9 @@
   /* Solid-fill shades behind the white contrast (#19872): the status fill itself
      for error, a darker sky for info (white on #0284c7 is 4.10:1). */
   --aui-color-error-solid: #dc2626;
+  /* Error words and the edge of an invalid field (#14778): the status fill itself is too light for text. */
+  --aui-color-error-text: #b91c1c;
+  --aui-color-error-border: #dc2626;
   --aui-color-info: #0284c7;
   --aui-color-info-contrast: #ffffff;
   --aui-color-info-solid: #0369a1;
