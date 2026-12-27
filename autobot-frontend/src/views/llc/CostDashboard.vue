@@ -441,7 +441,7 @@ const dailyBars = computed(() => {
   for (const ev of costEvents.value) {
     if (!ev.created_at) continue
     const key = ev.created_at.slice(0, 10)
-    if (key in map) map[key] += costOf(ev)
+    if (Object.hasOwn(map, key)) map[key] += costOf(ev)
   }
   const entries = Object.entries(map)
   const max = Math.max(...entries.map(([, v]) => v), 0.0001)

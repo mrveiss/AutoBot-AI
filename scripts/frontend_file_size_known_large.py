@@ -80,7 +80,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
     "autobot-frontend/src/components/vision/ScreenCaptureViewer.vue": 826,
     "autobot-frontend/src/components/vision/VideoProcessor.vue": 863,
-    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 930,
+    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 910,
     "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1874,
     "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1017,  # #16744: 1020 -> 1019
     "autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue": 618,
@@ -107,7 +107,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,
     "autobot-frontend/src/config/ssot-config.ts": 771,  # #22750 -31, #23392 -1
     "autobot-frontend/src/models/controllers/ChatController.ts": 1071,
-    "autobot-frontend/src/models/repositories/ChatRepository.ts": 623,
+    "autobot-frontend/src/models/repositories/ChatRepository.ts": 622,
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 861,
     "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 901,

@@ -3729,6 +3729,7 @@
       "exportBtn": "Export",
       "loadFailed": "Failed to load documents: {error}",
       "listStale": "The list below could not be refreshed and may be out of date.",
+      "listUnread": "The entries could not be read. This does not mean that the knowledge base is empty.",
       "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server.",
       "categoriesDegraded": "The categories could not be read completely. Some may be missing, and their counts may be wrong."
     },
@@ -4280,6 +4281,9 @@
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
       "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
+      "entriesUnread": "The entries could not be read, so tags and recent activity are not shown.",
+      "entriesStale": "The entries could not be refreshed. Tags and recent activity may be out of date.",
+      "entriesTruncated": "Only part of the entries was read. Tags and recent activity do not cover all of them.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",
@@ -8103,6 +8107,10 @@
       "abstained": "Abstained",
       "viewLogs": "View Logs",
       "loadError": "Unable to load agent activity right now.",
+      "sessionExpired": "Your session has expired. Sign in again to see agent activity.",
+      "signIn": "Sign in",
+      "serviceUnavailable": "The service is unavailable right now. Trying again…",
+      "offline": "You seem to be offline. Trying again…",
       "noAgents": "No active agents.",
       "statusNotReported": "Status not reported",
       "notReported": "Not reported",
@@ -9304,6 +9312,7 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
     },

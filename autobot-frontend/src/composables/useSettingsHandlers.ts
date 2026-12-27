@@ -133,7 +133,7 @@ export function useSettingsValidation() {
    * Check if field has error
    */
   const hasError = (key: string): boolean => {
-    return key in validationState.errors
+    return Object.keys(validationState.errors).includes(key) // tracked by Vue, unlike Object.hasOwn
   }
 
   /**
