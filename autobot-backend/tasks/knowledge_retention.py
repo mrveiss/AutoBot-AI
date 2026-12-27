@@ -25,6 +25,7 @@ from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import is_fact_key, is_retention_exempt, retention_exemption_rules
 from services.audit.audit import AuditCategory
 from tasks.retention_audit import emit_deletion_audit
+from tasks.retention_failure import fail_on_errors
 
 logger = get_logger(__name__)
 
@@ -32,17 +33,6 @@ logger = get_logger(__name__)
 _KB_RETENTION_DAYS = ssot_config.kb_retention_days
 
 _FACT_PATTERN = "fact:*"
-
-
-class KBRetentionRunFailed(RuntimeError):
-    """A retention run ended with ``errors > 0``; ``result`` holds the run counts (#22352)."""
-
-    def __init__(self, result: Dict[str, int]):
-        super().__init__(result)  # args == (result,) so Celery/pickle rebuilds via cls(result)
-        self.result = result
-
-    def __str__(self) -> str:
-        return f"KB retention run failed: {self.result}"
 
 
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:
@@ -181,8 +171,4 @@ def cleanup_expired_kb_entries(self, retention_days: int = None, dry_run: bool =
     """
     if retention_days is None:
         retention_days = _KB_RETENTION_DAYS
-    result = run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run))
-    if result.get("errors", 0) > 0:
-        # Raising lets Celery record FAILURE (as analytics_tasks does); the counts ride in the exception (#22352).
-        raise KBRetentionRunFailed(result)
-    return result
+    return fail_on_errors(run_in_worker_loop(_async_cleanup_expired_kb_entries(retention_days, dry_run)))
