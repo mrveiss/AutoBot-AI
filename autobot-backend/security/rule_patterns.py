@@ -21,7 +21,9 @@ The move rule (``mv /* *``) names (#17852):
 - moving into or out of a system tree (``/root`` included), a dot entry of a home directory, or the
   installation's ``.env*``, ``.git`` and data directories, but not a session workspace.
 
-Other moves between absolute paths are not named.
+A part that is not spelled out (a glob, a brace, a variable) counts as any name it may stand for, and links are
+followed. At least one source has to be absolute or start with ``~``: ``mv`` with only relative sources is not named.
+Other moves are not named.
 """
 
 import fnmatch
@@ -37,6 +39,7 @@ _TEMPORARY_ROOTS = ("/tmp", "/var/tmp")  # nosec B108  # compared with, never wr
 _GIT_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
 _LONG_FLAGS = {"rm": {"--recursive": "r", "--force": "f"}, "chmod": {"--recursive": "R"}, "chown": {"--recursive": "R"}}
 _GLOB_CHARS = "*?["
+_UNSPELLED_CHARS = "{$`"
 _MOVE_RULE = "mv /* *"
 _SYSTEM_TREES = frozenset("bin boot dev etc lib lib32 lib64 libx32 proc root sbin sys usr".split())
 _PARENTS_OF_WHOLE_DIRECTORIES = ("/home", "/opt", "/srv", "/var", "/var/lib", "/var/log")
@@ -115,14 +118,25 @@ def _in_system_tree(path: str) -> bool:
 
 def _in_a_home_dot_entry(path: str) -> bool:
     parts = path.split("/")
-    return parts[1] == "home" and len(parts) > 3 and _may_be_a_dot_entry(parts[3])
+    if parts[1] != "home" or len(parts) < 4:
+        return False
+    return _may_be_a_dot_entry(parts[3]) or any(c in parts[3] for c in "$`")
+
+
+def _unspelled(part: str) -> bool:
+    """A brace, a variable or a command in *part*: what it names is not on the line."""
+    return any(c in part for c in _UNSPELLED_CHARS)
+
+
+def _may_name(part: str, name: str) -> bool:
+    return _unspelled(part) or fnmatch.fnmatchcase(name, part)
 
 
 def _within(path: str, folder: str) -> bool:
-    """*path* is *folder* or below it; a glob part of either stands for a name it matches."""
+    """*path* is, or may be, *folder* or below it; a part of either that is not spelled out stands for a name."""
     parts, names = path.split("/"), folder.split("/")
     pairs = list(zip(parts, names))
-    return len(parts) >= len(names) and all(fnmatch.fnmatchcase(b, a) or fnmatch.fnmatchcase(a, b) for a, b in pairs)
+    return len(parts) >= len(names) and all(_may_name(a, b) or _may_name(b, a) for a, b in pairs)
 
 
 def _installation() -> str:
@@ -142,30 +156,25 @@ def _data_folder() -> str:
 
 
 def _is_component(part: str) -> bool:
-    return part.startswith(INSTALL_COMPONENT_PREFIX)
+    """A component's folder name, or a part that may stand for one; no component has a dot in its name."""
+    first = min((part.index(c) for c in _GLOB_CHARS if c in part), default=-1)
+    if _unspelled(part) or first < 0:
+        return _unspelled(part) or part.startswith(INSTALL_COMPONENT_PREFIX)
+    start, tail = part[:first], part[max(part.rindex(c) for c in _GLOB_CHARS + "]" if c in part) + 1 :]
+    return "." not in tail and (
+        start.startswith(INSTALL_COMPONENT_PREFIX) or INSTALL_COMPONENT_PREFIX.startswith(start)
+    )
 
 
 def _may_be_kept_entry(part: str) -> bool:
     """``.git`` or ``.env*`` but no template, or a dot entry that is not spelled out and so may be one."""
     if part == ".git" or (part.startswith(".env") and part not in _ENV_TEMPLATES):
         return True
-    return _may_be_a_dot_entry(part) and any(c in part for c in _GLOB_CHARS + "{")
-
-
-def _in_a_workspace(path: str) -> bool:
-    """Strictly inside a scratch root that is spelled out, with nothing after it that may lead back out."""
-    for root in scratch_roots():
-        if path.startswith(root + "/"):
-            below = path[len(root) + 1 :]
-            hidden = any(part.startswith(".") and any(c in part for c in _GLOB_CHARS) for part in below.split("/"))
-            return not hidden and not any(c in below for c in "{$`")
-    return False
+    return _unspelled(part) or (_may_be_a_dot_entry(part) and any(c in part for c in _GLOB_CHARS))
 
 
 def _in_the_installation(path: str) -> bool:
     """An ``.env*`` or ``.git`` of the installation, its data directory or a component's, or anything under them."""
-    if _in_a_workspace(path):
-        return False
     base, data = _installation(), _data_folder()
     if data and _within(path, data):
         return True
@@ -173,12 +182,24 @@ def _in_the_installation(path: str) -> bool:
         return False
     parts = path.split("/")[base.count("/") + 1 :]
     below = parts[1:] if parts and _is_component(parts[0]) else parts
-    return bool(below and fnmatch.fnmatchcase("data", below[0])) or any(map(_may_be_kept_entry, parts))
+    return bool(below and _may_name(below[0], "data")) or any(map(_may_be_kept_entry, parts))
 
 
-def _kept_from_both_sides(path: str) -> bool:
-    """A path nothing is moved out of or into."""
-    return _in_system_tree(path) or _in_a_home_dot_entry(path) or _in_the_installation(path)
+def _passed_over(word: str, path: str, linked: bool) -> bool:
+    """Inside a scratch root as ``rm`` reads it, with no hidden glob, which may lead back out."""
+    if linked or not _in_scratch(word, path):
+        return False
+    return not any(part.startswith(".") and any(c in part for c in _GLOB_CHARS) for part in path.split("/"))
+
+
+def _kept_from_both_sides(word: str, path: str, linked: bool) -> bool:
+    """A path nothing is moved out of or into, as written or with its links followed."""
+    if _passed_over(word, path, linked):
+        return False
+    real = realpath(path if word.endswith("/") else posixpath.dirname(path))
+    if not word.endswith("/"):
+        real = posixpath.join(real, posixpath.basename(path))
+    return any(_in_system_tree(p) or _in_a_home_dot_entry(p) or _in_the_installation(p) for p in {path, real})
 
 
 def _all_of(path: str) -> str:
@@ -204,15 +225,18 @@ def _takes_a_whole_folder(path: str) -> bool:
     return any(_within(kept, folder) for kept in (base, _data_folder()) if kept)
 
 
-def _moves_the_system(args: Tuple[str, ...]) -> bool:
+def _moves_the_system(args: Tuple[str, ...], linked: bool) -> bool:
     sources, destination = _move_operands(args)
-    moved = [path for path in map(_absolute, sources) if path]
+    moved = [(word, path) for word, path in ((word, _absolute(word)) for word in sources) if path]
     if not moved:
         return False
-    into = _absolute(destination)
-    if any(_takes_a_whole_folder(path) or _kept_from_both_sides(path) for path in moved):
+    if any(word.startswith(("$", "`")) for word in (*sources, destination)):
         return True
-    return bool(into) and _kept_from_both_sides(into)
+    if any(_takes_a_whole_folder(path) or _kept_from_both_sides(word, path, linked) for word, path in moved):
+        return True
+    into = _absolute(destination)
+    # A move into a link to a folder lands in that folder, so the destination's last part is followed too.
+    return bool(into) and _kept_from_both_sides(destination.rstrip("/") + "/", into, linked)
 
 
 def _options_and_operands(command: ParsedCommand) -> Tuple[Set[str], List[str]]:
@@ -296,7 +320,7 @@ def _names(pattern: str, command: ParsedCommand, linked: bool) -> bool:
     if " " not in pattern and not any(c in pattern for c in _GLOB_CHARS):
         return command.name == pattern
     if pattern == _MOVE_RULE:
-        return command.name == "mv" and _moves_the_system(command.args)
+        return command.name == "mv" and _moves_the_system(command.args, linked)
     if not flags:
         return any(fnmatch.fnmatchcase(text, pattern) for text in _texts(command))
     given, targets = _options_and_operands(command)

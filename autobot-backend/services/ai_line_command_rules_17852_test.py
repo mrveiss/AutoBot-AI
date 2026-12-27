@@ -16,6 +16,7 @@ import agents.overseer.step_executor_agent as step_executor_module
 from agents.overseer.types import AgentTask
 from autobot_shared.ai_lines import SOURCE_COMMAND_RULE, AiLine
 from autobot_shared.ssot_config import config
+from security import rule_patterns
 from services import ai_line_enforcement as enforcement
 from services import command_line_risk, permission_matcher
 from services.agent_terminal import decision_session
@@ -122,6 +123,46 @@ def test_the_move_rule_where_the_base_is_one_component(monkeypatch, command: str
     monkeypatch.setattr(config.path, "data_dir", "/state/app")
     monkeypatch.setattr(config.path, "workspaces_dir", "/state/app/workspaces")
     assert (PermissionMatcher().match("Bash", command)[0] is MatchResult.DENY) is denied
+
+
+@pytest.mark.parametrize(
+    "command, denied",
+    [
+        ("mv /apps/inst/auto* /tmp", True),  # a glob that may stand for a component
+        ("mv /apps/inst/a*-other/data/x /tmp", True),
+        ("mv /apps/inst/{autobot-other,x} /tmp", True),  # a part that is not spelled out
+        ("mv /apps/inst/$X /tmp", True),
+        ("mv /apps/{inst,x}/.env /tmp", True),
+        ("mv /tmp/x $D", True),
+        ("mv /apps/inst/*.md /tmp", False),
+        ("mv /apps/inst/docs/a.txt /apps/inst/docs/b.txt", False),
+        ("mv /home/u/{a,b}.txt /tmp/", False),
+        ("mv x y", False),  # no absolute source
+    ],
+)
+def test_a_part_that_is_not_spelled_out_counts_as_named(monkeypatch, command: str, denied: bool) -> None:
+    monkeypatch.setattr(config.path, "base_dir", "/apps/inst")
+    monkeypatch.setattr(config.path, "data_dir", "data")
+    assert (PermissionMatcher().match("Bash", command)[0] is MatchResult.DENY) is denied
+
+
+def test_a_link_in_a_workspace_is_followed(monkeypatch, tmp_path) -> None:
+    session = tmp_path / "data" / "workspaces" / "s1"
+    session.mkdir(parents=True)
+    (session / "link").symlink_to(tmp_path / "data")
+    monkeypatch.setattr(rule_patterns, "_TEMPORARY_ROOTS", ())  # tmp_path itself lies in one
+    monkeypatch.setattr(config.path, "base_dir", str(tmp_path / "inst"))
+    monkeypatch.setattr(config.path, "data_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(config.path, "workspaces_dir", str(tmp_path / "data" / "workspaces"))
+    matcher = PermissionMatcher()
+
+    def denied(command: str) -> bool:
+        return matcher.match("Bash", command)[0] is MatchResult.DENY
+
+    assert denied(f"mv {session}/link/x.db /srv/a/x")
+    assert denied(f"mv {session}/x {session}/link")
+    assert denied(f"ln -s /srv/a {session}/l && mv {session}/l/x /srv/a/y")
+    assert not denied(f"mv {session}/a.txt {session}/b.txt")
 
 
 @pytest.mark.parametrize("data_dir", [".", "/"])
