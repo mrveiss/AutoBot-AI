@@ -310,7 +310,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   // Stats actions
   async function refreshStats() {
     try {
-      isLoading.value = true
       stats.value = await ApiClient.get<KnowledgeStats>(`${getApiBase()}/knowledge_base/stats`)
     } catch (error) {
       logger.error('Failed to refresh stats:', error)
@@ -320,8 +319,6 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
         ...stats.value,
         status: 'error'
       }
-    } finally {
-      isLoading.value = false
     }
   }
 
