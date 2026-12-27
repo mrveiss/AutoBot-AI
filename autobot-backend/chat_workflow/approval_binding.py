@@ -27,6 +27,7 @@ VERIFIER_FLAG_KEY = "verifier_flag"
 TARGET_NOTE_KEY = "target_note"
 _TARGET_NOTE = "The target of this value does not show whether it is a password field."
 _HIDDEN_NOTE = "A value is hidden because the target looks like a password field."
+_HIDDEN_FLAG = "(its explanation is hidden, as it could repeat a typed password)"
 
 
 def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
@@ -51,7 +52,7 @@ def _shown_call(tc: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "tool": tc.get("name", ""),
         "params": redact_nested(typed.params),
-        **({VERIFIER_FLAG_KEY: scrub_own(flag, typed.secrets)} if flag else {}),
+        **({VERIFIER_FLAG_KEY: scrub_own(flag, typed.secrets) or _HIDDEN_FLAG} if flag else {}),
         **({TARGET_NOTE_KEY: " ".join(notes)} if notes else {}),
     }
 

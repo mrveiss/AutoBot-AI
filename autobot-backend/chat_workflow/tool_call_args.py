@@ -93,6 +93,8 @@ def parse_tool_args(raw: str) -> dict:
         first_error = json.JSONDecodeError("tool args must be a JSON object", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     except json.JSONDecodeError as err:
         first_error = err
+    except ValueError:  # a number past the interpreter's digit limit
+        first_error = json.JSONDecodeError("number too long", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     except RecursionError:  # a deeply nested blob is unparseable, not a crash
         first_error = json.JSONDecodeError("nesting too deep", raw[:_PARSE_ERROR_SNIPPET_CHARS], 0)
     try:

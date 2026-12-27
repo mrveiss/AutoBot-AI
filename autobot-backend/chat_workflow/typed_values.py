@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 from autobot_shared.secret_redaction import PASSWORD_FIELD_WORDS, REDACTED_PLACEHOLDER
 from autobot_shared.text_tokens import word_token_list
+from chat_workflow.text_spelling import Spelling, apply_edits
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply, normalize_tool_call_text
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply, respelled
 
 _TYPING_VERBS = frozenset({"fill", "type"})
 _VALUE_KEYS = frozenset({"value", "values", "text", "content", "input"})
@@ -212,24 +214,18 @@ def types_placeholder(name: str, params: Any) -> bool:
     return params == REDACTED_PLACEHOLDER and _is_typing_tool(name)
 
 
-def _decoded(text: str) -> Tuple[str, List[int]]:
-    """*text* as execution reads it, and for each decoded position (and the end) where it starts in *text*."""
-    pieces: List[str] = []
-    starts: List[int] = []
-    end = 0
-    for match in _ENTITY_RE.finditer(text):
+def _decoded(reading: Spelling) -> Spelling:
+    """*reading* as execution decodes it, still knowing where each character was written."""
+    edits = []
+    for match in _ENTITY_RE.finditer(reading.text):
         raw = match.group(0)
         shown = decode_reply(raw)
         if shown != raw:
             kept = 0  # ``&ampkey`` decodes to ``&key``: only the reference is decoded, ``key`` stands as written
             while kept < len(shown) - 1 and shown[-1 - kept] == raw[-1 - kept]:
                 kept += 1
-            decoded_end = match.end() - kept
-            pieces += [text[end : match.start()], shown]
-            starts += [*range(end, match.start()), *[match.start()] * (len(shown) - kept)]
-            starts += range(decoded_end, match.end())
-            end = match.end()
-    return "".join([*pieces, text[end:]]), [*starts, *range(end, len(text) + 1)]
+            edits.append((match.start(), match.end() - kept, shown[: len(shown) - kept]))
+    return reading.rewrite(edits)
 
 
 def _masked_block(match: re.Match, secrets: List[str]) -> Optional[str]:
@@ -250,51 +246,83 @@ def _masked_block(match: re.Match, secrets: List[str]) -> Optional[str]:
     return f"<TOOL_CALL name=\"{name}\" params='{safe}'>{description}</TOOL_CALL>"
 
 
-def _mask_tags(text: str, secrets: List[str]) -> str:
-    """*text* with each call that typed a password rewritten; every other character stays as stored."""
-    decoded, starts = _decoded(text)
-    pieces: List[str] = []
-    end = 0
-    for match in TOOL_CALL_PATTERN.finditer(decoded):
+def _parses(params: str) -> bool:
+    try:
+        parse_tool_args(params)
+    except json.JSONDecodeError:
+        return False
+    return True
+
+
+def _typing_starts(view: Spelling) -> Set[int]:
+    """Where, in the text as written, each typing call that *view* shows and can parse begins."""
+    matches = TOOL_CALL_PATTERN.finditer(view.text)
+    typing = (m for m in matches if _is_typing_tool(m.group(1)) and _parses(m.group(3)))
+    return {view.span(m.start(), m.end())[0] for m in typing}
+
+
+def _mask_tags(text: str, view: Spelling, secrets: List[str], judged_later: AbstractSet[int] = frozenset()) -> str:
+    """*text* with each call *view* shows typing a password rewritten; every other character stays as stored.
+
+    A call starting at one of *judged_later* whose params do not parse here is left to the reading that found it.
+    """
+    edits = []
+    for match in TOOL_CALL_PATTERN.finditer(view.text):
+        begin, end = view.span(match.start(), match.end())
+        if begin in judged_later and not _parses(match.group(3)):
+            continue
         block = _masked_block(match, secrets)
         if block is not None:
-            pieces += [text[end : starts[match.start()]], block]
-            end = starts[match.end()]
-    return "".join([*pieces, text[end:]]) if pieces else text
+            edits.append((begin, end, block))
+    return apply_edits(text, edits)
 
 
-def _scrub_spelled(text: str, secrets: Sequence[str]) -> str:
-    """*text* without *secrets*, written plainly or with entity references."""
-    text = scrub(text, secrets)
-    for secret in sorted(set(secrets), key=len, reverse=True):
-        if len(secret) < MIN_FREE_TEXT_VALUE_CHARS:
+def _secret_spans(view: Spelling, secrets: Sequence[str]) -> Iterator[Tuple[int, int]]:
+    """Where *view* shows one of *secrets*, as slices of the text as written."""
+    for secret in set(secrets):
+        if len(secret) >= MIN_FREE_TEXT_VALUE_CHARS:
+            for match in re.finditer(re.escape(secret), view.text):
+                yield view.span(match.start(), match.end())
+
+
+def _outside(spans: Iterable[Tuple[int, int]], blocks: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """The *spans* that touch none of the ordered *blocks*, overlapping ones joined."""
+    starts = [begin for begin, _ in blocks]
+    joined: List[Tuple[int, int]] = []
+    for begin, end in sorted(spans):
+        before = bisect_left(starts, end) - 1
+        if before >= 0 and blocks[before][1] > begin:
             continue
-        decoded, starts = _decoded(text)
-        for match in reversed(list(re.finditer(re.escape(secret), decoded))):
-            text = text[: starts[match.start()]] + REDACTED_PLACEHOLDER + text[starts[match.end()] :]
-    return text
+        if joined and begin < joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((begin, end))
+    return joined
 
 
 def _scrub_prose(text: str, secrets: Sequence[str]) -> str:
-    """Replace *secrets* between the call blocks only: a block of another call keeps its parameters exactly."""
+    """Replace *secrets* between the call blocks only, plain or written with entities.
+
+    Calls are found in the normalised reading; the text stored is the one written, so another call keeps its
+    parameters exactly.
+    """
     if not secrets:
         return text
-    decoded, starts = _decoded(text)
-    pieces: List[str] = []
-    end = 0
-    for match in TOOL_CALL_PATTERN.finditer(decoded):
-        begin, stop = starts[match.start()], starts[match.end()]
-        pieces += [_scrub_spelled(text[end:begin], secrets), text[begin:stop]]
-        end = stop
-    return "".join([*pieces, _scrub_spelled(text[end:], secrets)])
+    written = Spelling.of(text)
+    normal = _decoded(respelled(text))
+    blocks = [normal.span(match.start(), match.end()) for match in TOOL_CALL_PATTERN.finditer(normal.text)]
+    views = (written, _decoded(written), normal)
+    spans = _outside((span for view in views for span in _secret_spans(view, secrets)), blocks)
+    return apply_edits(text, [(begin, end, REDACTED_PLACEHOLDER) for begin, end in spans])
 
 
 def mask_replies(replies: Sequence[str]) -> List[str]:
     """The model's replies as they may be stored: password values masked in their typing calls and in their prose."""
     secrets: List[str] = []
-    # A call can run from either spelling: a failover reply is parsed as it came, a streamed one normalised.
-    as_sent = [_mask_tags(reply or "", secrets) for reply in replies]
-    spelled = [normalize_tool_call_text(reply) for reply in as_sent]
-    masked = [_mask_tags(reply, secrets) for reply in spelled]
-    safe = [_scrub_prose(reply, secrets) for reply in masked]
-    return [sent if new == was else new for sent, was, new in zip(as_sent, spelled, safe)]
+    # A call can run from either reading: a failover reply is parsed as it came, a streamed one normalised.
+    masked = []
+    for reply in (reply or "" for reply in replies):
+        later = _typing_starts(_decoded(respelled(reply)))
+        masked.append(_mask_tags(reply, _decoded(Spelling.of(reply)), secrets, later))
+    masked = [_mask_tags(reply, _decoded(respelled(reply)), secrets) for reply in masked]
+    return [_scrub_prose(reply, secrets) for reply in masked]

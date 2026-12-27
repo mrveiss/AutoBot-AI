@@ -42,7 +42,10 @@ _CHUNK = 64 * 1024
 _HEAD_TIMEOUT_S = 120.0
 _CONNECT_TIMEOUT_S = 10.0
 _RESOLVE_TIMEOUT_S = 5.0
-_HOP_HEADERS = frozenset({"connection", "proxy-connection", "proxy-authorization", "keep-alive"})
+#: Lookup and all connect attempts of one request together; a caller that waits less says so in the header.
+_ANSWER_TIMEOUT_S = 30.0
+ANSWER_WITHIN_HEADER = "x-autobot-egress-answer-within"
+_HOP_HEADERS = frozenset({"connection", "proxy-connection", "proxy-authorization", "keep-alive", ANSWER_WITHIN_HEADER})
 _REASONS = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}
 
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -58,6 +61,7 @@ class _Request:
     body_length: int
     chunked: bool
     upgrade: bool
+    answer_within: float = _ANSWER_TIMEOUT_S
 
 
 def _split_head(raw: bytes) -> tuple[str, list[tuple[str, str]]]:
@@ -71,11 +75,22 @@ def _join_head(first: str, headers: list[tuple[str, str]]) -> bytes:
     return f"{first}\r\n{text}\r\n".encode("iso-8859-1")
 
 
-def _connect_request(target: str) -> _Request:
+def _answer_limit(headers: list[tuple[str, str]]) -> float:
+    """The caller's stated wait in seconds, never above the proxy's own limit."""
+    for name, value in headers:
+        if name.lower() == ANSWER_WITHIN_HEADER:
+            stated = float(value)
+            if stated > 0:
+                return min(stated, _ANSWER_TIMEOUT_S)
+    return _ANSWER_TIMEOUT_S
+
+
+def _connect_request(target: str, headers: list[tuple[str, str]]) -> _Request:
     parts = urlsplit(f"//{target}")
     if not parts.hostname or parts.port is None:
         raise ValueError("CONNECT needs host:port")
-    return _Request("CONNECT", parts.hostname, parts.port, b"", 0, False, False)
+    within = _answer_limit(headers)
+    return _Request("CONNECT", parts.hostname, parts.port, b"", 0, False, False, within)
 
 
 def _parse_request(raw: bytes) -> _Request:
@@ -83,7 +98,7 @@ def _parse_request(raw: bytes) -> _Request:
     first, headers = _split_head(raw)
     method, target, version = first.split(" ", 2)
     if method.upper() == "CONNECT":
-        return _connect_request(target)
+        return _connect_request(target, headers)
     parts = urlsplit(target)
     if parts.scheme not in ("http", "ws") or not parts.hostname:
         raise ValueError("only absolute http requests are proxied")
@@ -240,17 +255,25 @@ class EgressProxy:
 
     async def _open(self, request: _Request, client: asyncio.StreamWriter) -> Streams | None:
         """A connection to an address the policy allows for *request*, or ``None`` after telling the browser."""
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + request.answer_within
         try:
             addresses = await resolve_egress_addresses(
-                request.host, internal=self.internal, timeout=_RESOLVE_TIMEOUT_S, resolve=self._resolve
+                request.host,
+                internal=self.internal,
+                timeout=min(_RESOLVE_TIMEOUT_S, request.answer_within),
+                resolve=self._resolve,
             )
         except Exception as exc:  # a policy that cannot answer refuses
             logger.warning("Browser connection refused: %s:%d (%s)", request.host, request.port, type(exc).__name__)
             await _reply(client, 403)
             return None
         for address in addresses:
+            left = deadline - clock()
+            if left <= 0:
+                break
             try:
-                return await asyncio.wait_for(self._dial(address, request.port), _CONNECT_TIMEOUT_S)
+                return await asyncio.wait_for(self._dial(address, request.port), min(_CONNECT_TIMEOUT_S, left))
             except (OSError, asyncio.TimeoutError):
                 continue
         await _reply(client, 502)

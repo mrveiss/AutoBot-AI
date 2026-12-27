@@ -200,6 +200,7 @@ for (const [status, internal] of [[200, true], [502, true], [403, false]]) {
     const proxy = require('node:http').createServer();
     proxy.on('connect', (request, socket) => {
       asked.push(request.url);
+      assert.ok(Number(request.headers['x-autobot-egress-answer-within']) > 0);
       socket.end(`HTTP/1.1 ${status} x\r\n\r\n`);
     });
     await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
@@ -225,4 +226,19 @@ test('a view goes with its evicted context, not with a replacement made while it
   await close({}, 's');
 
   assert.strictEqual(views.internalFor('s', 'operator'), true);
+});
+
+test('a view is recorded once its page exists, and by the order the navigations were asked', async () => {
+  const views = new SessionViews();
+  await views.navigateWith('s', 'internal', async () => ({}));
+  await assert.rejects(views.navigateWith('s', undefined, async () => { throw new Error('no page'); }));
+  assert.strictEqual(views.internalFor('s', 'operator'), true);
+
+  let finish;
+  const slow = views.navigateWith('s', 'internal', () => new Promise((resolve) => { finish = resolve; }));
+  await views.navigateWith('s', undefined, async () => ({}));
+  finish({});
+  await slow;
+
+  assert.strictEqual(views.internalFor('s', 'operator'), false);
 });

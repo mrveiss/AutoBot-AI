@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from autobot_shared.browser.egress_proxy import GUARD_HEADER, PORTS_MARKER, EgressProxy
+from autobot_shared.browser.egress_proxy import ANSWER_WITHIN_HEADER, GUARD_HEADER, PORTS_MARKER, EgressProxy
 from autobot_shared.url_safety import browser_target_allowed, resolve_egress_addresses
 
 PUBLIC = "93.184.216.34"
@@ -141,6 +141,15 @@ async def test_a_public_request_is_carried_to_the_address_that_was_judged(site, 
 
 
 @pytest.mark.asyncio
+async def test_the_stated_wait_is_not_forwarded_upstream(site, proxies):
+    proxy = await proxies()
+
+    await send(proxy, get("http://public.example/", f"{ANSWER_WITHIN_HEADER}: 5\r\n"))
+
+    assert ANSWER_WITHIN_HEADER not in site.heads[0].lower()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("target", NOT_PUBLIC)
 async def test_a_redirect_from_a_public_site_to_a_non_public_address_is_refused(site, proxies, target):
     proxy = await proxies()
@@ -209,6 +218,27 @@ async def test_a_second_request_on_one_connection_is_not_forwarded(site, proxies
     await send(proxy, get("http://public.example/") + get("http://intranet.example/"))
 
     assert len(site.heads) == 1 and site.dialled == [(PUBLIC, 80)]
+
+
+@pytest.mark.asyncio
+async def test_all_connect_attempts_together_stay_within_the_callers_wait():
+    tried = []
+
+    async def silent(address, port):
+        tried.append(address)
+        await asyncio.sleep(60)
+
+    many = Resolver({"slow.example": [PUBLIC] * 50})
+    proxy = EgressProxy(resolve=many, dial=silent)
+    await proxy.start()
+    try:
+        head = f"CONNECT slow.example:443 HTTP/1.1\r\n{ANSWER_WITHIN_HEADER}: 0.2\r\n\r\n".encode()
+        answer = await asyncio.wait_for(send(proxy, head), 5)
+    finally:
+        await proxy.close()
+
+    assert answer.startswith(b"HTTP/1.1 502")
+    assert len(tried) < 50
 
 
 @pytest.mark.asyncio

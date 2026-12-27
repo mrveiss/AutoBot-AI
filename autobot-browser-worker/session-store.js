@@ -141,6 +141,8 @@ class SessionStore {
 class SessionViews {
   constructor() {
     this._internal = new Set(); // sessions whose last navigation used the internal context
+    this._asked = 0;
+    this._open = new Map(); // sessionId -> { count, recorded } while navigations are under way
   }
 
   /** True when a non-navigating request with this access works in the internal context. */
@@ -154,6 +156,29 @@ class SessionViews {
     if (internal) this._internal.add(sessionId);
     else this._internal.delete(sessionId);
     return internal;
+  }
+
+  /**
+   * `acquire(internal)` the page of a navigation, then record its view. A request that gets no page records
+   * nothing, and one that was asked before an already recorded one does not override it.
+   */
+  async navigateWith(sessionId, access, acquire) {
+    this._asked += 1;
+    const turn = this._asked;
+    const open = this._open.get(sessionId) || { count: 0, recorded: 0 };
+    this._open.set(sessionId, open);
+    open.count += 1;
+    try {
+      const page = await acquire(access === 'internal');
+      if (turn > open.recorded) {
+        open.recorded = turn;
+        this.navigate(sessionId, access);
+      }
+      return page;
+    } finally {
+      open.count -= 1;
+      if (open.count === 0) this._open.delete(sessionId);
+    }
   }
 
   forget(sessionId) {
