@@ -507,6 +507,12 @@ async def get_knowledge_categories(
     )
 
 
+def _refuse_contradiction(access_level: str, visibility: str) -> None:
+    """400 with the reason when the two choices contradict each other (#24012)."""
+    if refusal := contradictory_access(access_level, visibility):
+        raise HTTPException(status_code=400, detail=refusal)
+
+
 def _extract_add_text_fields(request: dict) -> tuple:
     """Helper for add_text_to_knowledge. Ref: #1088.
 
@@ -533,8 +539,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     board_id = request.get("board_id")
     if not text:
         raise ValueError("Text content is required")
-    if refusal := contradictory_access(access_level, visibility):
-        raise HTTPException(status_code=400, detail=refusal)
+    _refuse_contradiction(access_level, visibility)
     logger.info(
         "Adding text to knowledge: title='%s', source='%s', " "access_level='%s', visibility='%s', length=%d",
         title,
@@ -902,6 +907,8 @@ async def add_facts_to_knowledge(
         autobot_kb_degradation_total.labels(endpoint="facts_add", reason="kb_uninit").inc()
         raise InternalError("Knowledge base not initialized - please check logs for errors")
 
+    visibility = request.visibility or default_visibility(request.access_level)
+    _refuse_contradiction(request.access_level, visibility)
     logger.info(f"Adding fact: title='{request.title}', source='{request.source}', len={len(request.content)}")
 
     metadata: dict = {
@@ -909,6 +916,8 @@ async def add_facts_to_knowledge(
         "source": request.source,
         "category": request.category,
         "tags": request.tags,
+        "access_level": request.access_level,
+        "visibility": visibility,
     }
     # Issue #3242: attach board_id when provided
     if request.board_id and request.board_id != "__global__":

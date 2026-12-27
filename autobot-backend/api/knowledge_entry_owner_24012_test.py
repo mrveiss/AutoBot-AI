@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from api import knowledge as mod
 from api.schemas_knowledge import AddFactsRequest, AddUrlRequest
@@ -100,6 +101,27 @@ async def test_private_with_an_access_level_everyone_may_read_is_refused(access_
     for chosen in ({"visibility": "system"}, {}):
         stored = await _add(mod.add_text_to_knowledge, {**TEXT, "access_level": access_level, **chosen})
         assert (stored["metadata"]["access_level"], stored["metadata"]["visibility"]) == (access_level, "system")
+
+
+@pytest.mark.asyncio
+async def test_facts_stores_the_choices_of_the_upload_form() -> None:
+    async def stored(**chosen) -> tuple:
+        metadata = (await _add(mod.add_facts_to_knowledge, AddFactsRequest(content="x", **chosen)))["metadata"]
+        return metadata["access_level"], metadata["visibility"]
+
+    assert await stored() == ("user", "private")
+    assert await stored(access_level="user", visibility="system") == ("user", "system")
+    assert await stored(access_level="general") == ("general", "system")
+    with pytest.raises(HTTPException) as refused:
+        await stored(access_level="general", visibility="private")
+    assert refused.value.status_code == 400 and "can be read by everyone" in refused.value.detail
+
+
+@pytest.mark.parametrize("chosen", [{"access_level": "everyone"}, {"visibility": "shared"}, {"visibility": ""}])
+def test_facts_takes_no_choice_it_cannot_store(chosen) -> None:
+    """A shared entry needs the people it is shared with, and this request has no field for them."""
+    with pytest.raises(ValidationError):
+        AddFactsRequest(content="x", **chosen)
 
 
 @pytest.mark.asyncio

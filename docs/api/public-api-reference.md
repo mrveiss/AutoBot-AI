@@ -404,9 +404,13 @@ Add text content to the knowledge base.
   "title": "NPU Acceleration",
   "source": "Technical Documentation",
   "category": "general",
-  "tags": ["npu", "acceleration", "hardware"]
+  "tags": ["npu", "acceleration", "hardware"],
+  "access_level": "user",
+  "visibility": "private"
 }
 ```
+
+The entry belongs to the person who adds it. `access_level` is `user` (the default), `system`, `general` or `autobot`; everyone may read `general` and `autobot` entries. `visibility` is `private` (only the owner) or `system` (everyone). Without it an entry is private, unless its access level lets everyone read it. A `general` or `autobot` entry with the visibility `private` is refused with 400 and the reason.
 
 **Response (201):**
 

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
+from api.schemas_knowledge_entry import EntryAccessChoice
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
 from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
@@ -4178,7 +4179,7 @@ class QuerySuggestionResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class AddFactsRequest(BaseModel):
+class AddFactsRequest(EntryAccessChoice):
     """Request model for adding text content to knowledge base."""
 
     content: str = Field(..., min_length=1, max_length=100000, description="Text content")

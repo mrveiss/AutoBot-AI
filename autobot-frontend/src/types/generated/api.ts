@@ -38406,6 +38406,14 @@ export interface components {
         };
         /** AddFactsRequest */
         AddFactsRequest: {
+            /**
+             * Access Level
+             * @default user
+             * @enum {string}
+             */
+            access_level: "user" | "system" | "general" | "autobot";
+            /** Visibility */
+            visibility?: ("private" | "system") | null;
             /** Content */
             content: string;
             /**

@@ -47,7 +47,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton, BaseCard, BaseFormField, BaseInput, BaseSelectMenu } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
@@ -64,7 +64,8 @@ const { t } = useI18n()
 const store = useKnowledgeStore()
 const controller = useKnowledgeController()
 
-const entry = reactive({ title: '', content: '', category: '', tagsInput: '', accessLevel: 'user', visibility: 'private' })
+const ACCESS_DEFAULTS = { accessLevel: 'user', visibility: 'private' }
+const entry = reactive({ title: '', content: '', category: '', tagsInput: '', ...ACCESS_DEFAULTS })
 // An empty select value means "no category chosen"; the controller then applies the default (#21921).
 const category = computed({ get: () => entry.category || undefined, set: (value) => { entry.category = value ?? '' } })
 
@@ -83,6 +84,12 @@ const visibilityOptions = computed(() => [
   { value: 'system', label: t('knowledge.upload.visSystem') },
 ])
 
+// #24012: everyone may read "General" and "AutoBot" knowledge, so "Private" can't stay chosen with them.
+const READ_BY_EVERYONE = ['general', 'autobot']
+watch(() => entry.accessLevel, (level) => {
+  if (READ_BY_EVERYONE.includes(level) && entry.visibility === 'private') entry.visibility = 'system'
+})
+
 async function submit(): Promise<void> {
   if (!entry.content.trim()) return
   // The org / team / shared-with fields are not collected in this form yet.
@@ -96,7 +103,7 @@ async function submit(): Promise<void> {
       visibility: entry.visibility,
     })
     props.feedback.showSuccess(t('knowledge.upload.successTextAdded'))
-    resetFormFields(entry)
+    resetFormFields(entry, ACCESS_DEFAULTS)
   } catch (error: unknown) {
     props.feedback.showError((error as Error).message || t('knowledge.upload.errorAddText'))
   } finally {

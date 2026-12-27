@@ -294,8 +294,8 @@ export class KnowledgeRepository extends ApiRepository {
       content: textContent,
       title: request.title || '',
       source: request.source || 'Manual Entry',
-      category: request.category,
-      tags: request.tags
+      category: request.category, tags: request.tags,
+      access_level: request.access_level, visibility: request.visibility // #24012; the server picks a missing one
     })
     return response.data
   }

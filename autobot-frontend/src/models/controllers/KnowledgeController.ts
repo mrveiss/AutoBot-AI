@@ -115,7 +115,7 @@ export class KnowledgeController {
         category: category || DEFAULT_FACT_CATEGORY,
         tags: tags || [],
         access_level: accessOptions?.access_level || 'user',
-        visibility: accessOptions?.visibility || 'private'
+        visibility: accessOptions?.visibility
       }
 
       const result = await knowledgeRepository.addTextToKnowledge(request)
