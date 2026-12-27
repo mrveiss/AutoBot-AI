@@ -14,7 +14,7 @@ import fakeredis.aioredis
 import pytest
 from fastapi import HTTPException
 
-from api import conversation_delete_audit, data_storage
+from api import conversation_delete_audit, data_storage, data_storage_cleanup_audit
 from api.schemas_chat_memory import MemoryCleanupResult
 from chat_history import session_lease as lease_mod
 from chat_history.file_io import FileIOMixin
@@ -69,7 +69,8 @@ def route(tmp_path, monkeypatch):
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: manager)
     nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
     monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
-    monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
+    for audited in (conversation_delete_audit, data_storage_cleanup_audit):
+        monkeypatch.setattr(audited, "request_actor", AsyncMock(return_value="admin-1"))
     return chats, manager
 
 
@@ -192,8 +193,9 @@ def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):
     (tmp_path / "a_chat.json").write_text("12345", encoding="utf-8")
     (tmp_path / "a_chat.json.lock").write_text("", encoding="utf-8")
     assert data_storage.get_dir_size(tmp_path) == (5, 1)
-    removed, _freed, _errors = data_storage._scan_and_remove_files(tmp_path, None, False)[:3]
-    assert removed == 1 and (tmp_path / "a_chat.json.lock").exists()
+    done = data_storage_cleanup_audit.Removal()
+    data_storage._scan_and_remove_files(tmp_path, None, False, done)
+    assert done.files_removed == 1 and (tmp_path / "a_chat.json.lock").exists()
 
 
 @pytest.mark.parametrize("category", ["chats", "./chats", "reports/../chats", "."])
@@ -204,7 +206,7 @@ async def test_a_bulk_cleanup_cannot_reach_the_chats(route, trail, category):
     _plant(chats / "c1_chat.json")
     request = data_storage.StorageCleanupRequest(category=category, dry_run=False)
     with pytest.raises(HTTPException) as refused:
-        await data_storage.cleanup_category(request, None)
+        await data_storage.cleanup_category(request, _REQUEST, None)
     assert refused.value.status_code in (400, 403) and _content(chats / "c1_chat.json") == b"log"
 
 
@@ -224,10 +226,12 @@ async def test_a_bulk_cleanup_cannot_reach_chats_that_are_configured_to_be_elsew
     _keep_chats_in(monkeypatch, kept)
     request = data_storage.StorageCleanupRequest(category="reports", dry_run=False)
     with pytest.raises(HTTPException) as refused:
-        await data_storage.cleanup_category(request, None)
+        await data_storage.cleanup_category(request, _REQUEST, None)
     assert refused.value.status_code == 403 and _content(kept / "c1_chat.json") == b"log"
     request = data_storage.StorageCleanupRequest(category="security", dry_run=False)
-    assert (await data_storage.cleanup_category(request, None)).files_removed == 1  # control: others are cleaned
+    assert (
+        await data_storage.cleanup_category(request, _REQUEST, None)
+    ).files_removed == 1  # control: others are cleaned
     listed = {category.path: category for category in data_storage.get_storage_categories()}
     assert (listed["reports"].can_cleanup, listed["security"].can_cleanup) == (False, True), "nor is it offered"
 
@@ -239,7 +243,7 @@ async def test_the_backup_cleanup_cannot_remove_the_chat_directory(route, monkey
         directory.mkdir()
         _plant(directory / "c1_chat.json")
     _keep_chats_in(monkeypatch, kept)
-    result = await data_storage.cleanup_old_backups(False, None)
+    result = await data_storage.cleanup_old_backups(_REQUEST, False, None)
     assert [found["name"] for found in result["directories_found"]] == ["reports.old"]
     assert _content(kept / "c1_chat.json") == b"log" and not old.exists()
 

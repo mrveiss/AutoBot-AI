@@ -75,7 +75,7 @@ class ConversationFileManager(ConversationFileRouteApi):
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 
     @staticmethod
-    def _get_default_paths() -> tuple:
+    def default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
         data = runtime_data_dir(_PROJECT_ROOT / "data")
         storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
@@ -106,7 +106,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             redis_host: Redis server host
             redis_port: Redis server port
         """
-        default_storage, default_db = self._get_default_paths()
+        default_storage, default_db = self.default_paths()
         self.storage_dir = storage_dir or default_storage
         self.db_path = db_path or default_db
         self.storage_dir.mkdir(parents=True, exist_ok=True)
