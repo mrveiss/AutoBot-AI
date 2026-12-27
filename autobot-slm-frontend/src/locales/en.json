@@ -274,7 +274,7 @@
     "branch": "Branch",
     "cancel": "Cancel",
     "editCodeSource": "Edit Code Source",
-    "assignUnanswered": "The server did not answer, so the change may still be going through. Reopen this window to check before you try again.",
+    "assignUnanswered": "The server did not answer, so the change may still be going through. Reload the page to check before you try again.",
     "failedToAssign": "Failed to assign the code source",
     "failedToLoadNodes": "Failed to load nodes",
     "loadingNodes": "Loading nodes...",
