@@ -620,13 +620,13 @@ function getNodeHostname(nodeId: string): string {
             v-for="check in syncVerifyResult.checks"
             :key="check.name"
             class="flex items-center gap-2 p-2 rounded-md"
-            :class="check.status === 'passed' ? 'bg-autobot-success-bg' : check.status === 'failed' ? 'bg-autobot-pill-bad-bg' : 'bg-autobot-bg-secondary'"
+            :class="check.status === 'passed' ? 'bg-autobot-success-bg' : check.status === 'failed' ? 'bg-autobot-error-bg' : 'bg-autobot-bg-secondary'"
           >
             <svg
               :class="[
                 'w-4 h-4',
                 check.status === 'passed' ? 'text-autobot-success' :
-                check.status === 'failed' ? 'text-autobot-pill-bad-fg' : 'text-autobot-text-tertiary'
+                check.status === 'failed' ? 'text-autobot-error' : 'text-autobot-text-tertiary'
               ]"
               fill="none" stroke="currentColor" viewBox="0 0 24 24"
             >
