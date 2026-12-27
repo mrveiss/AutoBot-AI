@@ -12,15 +12,22 @@ Two SQLAlchemy async engines:
 Pool sizes are coordinated via SSOT config (#2860).
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from sqlalchemy import text
+from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from autobot_shared.db_session import async_session_scope
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.user_management.database import LazyEngine, create_pooled_engine
+from autobot_shared.user_management.database import (
+    LazyEngine,
+    UsersDatabaseHealth,
+    create_pooled_engine,
+    users_database_health,
+    verify_engine,
+)
 from user_management.config import get_autobot_db_config, get_slm_db_config
 
 logger = get_logger(__name__)
@@ -56,13 +63,13 @@ def get_autobot_engine() -> AsyncEngine:
 
 
 def get_slm_session_maker() -> async_sessionmaker[AsyncSession]:
-    """The SLM database's session factory (expire_on_commit off), built on first use and shared by the process."""
-    return _slm.session_maker(_build_slm_engine, expire_on_commit=False)
+    """The SLM database's session factory, built on first use and shared by the process."""
+    return _slm.session_maker(_build_slm_engine)
 
 
 def get_autobot_session_maker() -> async_sessionmaker[AsyncSession]:
-    """The main AutoBot database's session factory, read by the SLM; built on first use, expire_on_commit off."""
-    return _autobot.session_maker(_build_autobot_engine, expire_on_commit=False)
+    """The main AutoBot database's session factory, read by the SLM; built on first use."""
+    return _autobot.session_maker(_build_autobot_engine)
 
 
 @asynccontextmanager
@@ -98,26 +105,46 @@ async def get_autobot_db() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
-async def health_check_slm() -> bool:
-    """Check SLM database connection health."""
-    try:
-        async with get_slm_session() as session:
-            await session.execute(text("SELECT 1"))
-        return True
-    except Exception as e:
-        logger.error("SLM database health check failed: %s", e)
-        return False
+async def prepare_slm_users_database(metadata: MetaData) -> None:
+    """Startup: wait until the SLM users database answers, then create its missing tables (#23429).
+
+    A database that is still coming up is retried; a refused password or a missing database raises at once.
+    """
+    engine = get_slm_engine()
+    await verify_engine(engine)
+    async with engine.begin() as conn:
+        await conn.run_sync(metadata.create_all)
 
 
-async def health_check_autobot() -> bool:
-    """Check AutoBot database connection health."""
+async def verify_autobot_users_database() -> None:
+    """Startup: the same check for AutoBot's users database, in the background and never fatal (#23429).
+
+    The SLM manages a fleet before AutoBot is installed, and while AutoBot is down, so it only reports the fault.
+    """
     try:
-        async with get_autobot_session() as session:
-            await session.execute(text("SELECT 1"))
-        return True
-    except Exception as e:
-        logger.error("AutoBot database health check failed: %s", e)
-        return False
+        await verify_engine(get_autobot_engine())
+    except Exception as exc:
+        logger.error(
+            "AutoBot's users database is not usable (%s): the SLM runs, but its pages for AutoBot users and teams "
+            "do not work until the database answers",
+            type(exc).__name__,
+        )
+
+
+async def health_check_slm() -> UsersDatabaseHealth:
+    """The SLM users database, which holds the SLM's own logins."""
+    return await users_database_health(get_slm_engine, "SLM users")
+
+
+async def health_check_autobot() -> UsersDatabaseHealth:
+    """AutoBot's users database, which the SLM's pages for AutoBot users and teams read."""
+    return await users_database_health(get_autobot_engine, "AutoBot users")
+
+
+async def users_databases_health() -> dict[str, UsersDatabaseHealth]:
+    """Both checks at once, keyed by database."""
+    slm, autobot = await asyncio.gather(health_check_slm(), health_check_autobot())
+    return {"slm_users": slm, "autobot_users": autobot}
 
 
 async def close_engines() -> None:

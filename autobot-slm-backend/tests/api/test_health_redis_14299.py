@@ -85,6 +85,16 @@ finally:
         sys.modules[_name] = _mod
 
 
+def _users_databases(monkeypatch, slm: str = "healthy", autobot: str = "healthy") -> None:
+    """Answer both users-database checks (#23431) with the given states."""
+
+    async def _found():
+        states = {"slm_users": slm, "autobot_users": autobot}
+        return {name: {"status": state, "error": None, "pool": {}} for name, state in states.items()}
+
+    monkeypatch.setattr(health, "users_databases_health", _found)
+
+
 def _run(coro):
     """Run an async handler synchronously — matches tests/api/test_drift_resolve.py."""
     return asyncio.run(coro)
@@ -168,6 +178,7 @@ class TestHealthCheckEndpoint:
             return "unhealthy"
 
         monkeypatch.setattr(health, "_check_redis_health", _unhealthy_redis)
+        _users_databases(monkeypatch)
 
         result = _run(health.health_check(db=FakeAsyncSession(default_result=[1])))
 
@@ -180,7 +191,28 @@ class TestHealthCheckEndpoint:
             return "healthy"
 
         monkeypatch.setattr(health, "_check_redis_health", _healthy_redis)
+        _users_databases(monkeypatch)
 
         result = _run(health.health_check(db=FakeAsyncSession(default_result=[1])))
 
         assert result.status == "healthy"
+
+    def _with_users_databases(self, monkeypatch, **states):
+        async def _healthy_redis():
+            return "healthy"
+
+        monkeypatch.setattr(health, "_check_redis_health", _healthy_redis)
+        _users_databases(monkeypatch, **states)
+        return _run(health.health_check(db=FakeAsyncSession(default_result=[1])))
+
+    def test_degrades_when_nobody_can_sign_in_to_the_slm(self, monkeypatch):
+        """#23431: its own logins live in a second database, which no health answer mentioned."""
+        result = self._with_users_databases(monkeypatch, slm="unhealthy")
+
+        assert (result.status, result.slm_users_database) == ("degraded", "unhealthy")
+
+    def test_names_autobots_users_database_without_degrading_the_slm(self, monkeypatch):
+        """The SLM runs before AutoBot is installed and while it is down."""
+        result = self._with_users_databases(monkeypatch, autobot="unhealthy")
+
+        assert (result.status, result.autobot_users_database) == ("healthy", "unhealthy")

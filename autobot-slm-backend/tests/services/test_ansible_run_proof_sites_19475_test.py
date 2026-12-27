@@ -19,7 +19,10 @@ from services.code_tree_lock import tree_for_run
 
 _BACKEND = Path(__file__).resolve().parents[2]
 _HOST = "192.0.2.10"
-_NO_HOSTS = "[WARNING]: No inventory was parsed, only implicit localhost is available\nskipping: no hosts matched\nPLAY RECAP ****\n"
+_NO_HOSTS = (
+    "[WARNING]: No inventory was parsed, only implicit localhost is available\n"
+    "skipping: no hosts matched\nPLAY RECAP ****\n"
+)
 _GOOD = f"PLAY RECAP ****\n{_HOST}   : ok=3  changed=1  unreachable=0  failed=0  skipped=0\n"
 
 
@@ -158,13 +161,7 @@ def _infra_run(load, monkeypatch, tmp_path, output: str):
         "api.setup_wizard",
         types.SimpleNamespace(_generate_dynamic_inventory=_async_value(tmp_path / "inv.ini")),
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "services.ansible_secrets",
-        types.SimpleNamespace(
-            resolve_deploy_secrets=_async_value({}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
-        ),
-    )
+    monkeypatch.setattr(infra, "resolve_deploy_secrets", _async_value({}))
 
     # Without this the real executor would sync the code checkout of the machine that runs the test (#14570).
     held = tree_for_run(tmp_path, "p.yml", _async_value(None))

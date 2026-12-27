@@ -6,6 +6,8 @@
 
 import asyncio
 import threading
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +16,8 @@ from autobot_shared.user_management.database import (
     LazyEngine,
     create_pooled_engine,
     is_permanent_db_error,
+    users_database_health,
+    verify_engine,
     verify_with_retry,
 )
 
@@ -106,6 +110,12 @@ def test_session_maker_is_cached_and_binds_the_engine():
     first = holder.session_maker(lambda: engine, expire_on_commit=False, autoflush=False)
     assert holder.session_maker(lambda: _FakeEngine()) is first
     assert first.kw["bind"] is engine and first.kw["autoflush"] is False
+
+
+def test_both_services_sessions_get_the_same_options():
+    """#23430: with autoflush on in one service only, the same shared user service behaved differently in each."""
+    maker = LazyEngine().session_maker(_FakeEngine)
+    assert maker.kw["autoflush"] is False and maker.kw["expire_on_commit"] is False
 
 
 def test_dispose_resets_both_engine_and_maker():
@@ -243,3 +253,89 @@ def test_max_attempts_below_one_is_rejected():
 
     with pytest.raises(ValueError):
         _run(verify, max_attempts=0)
+
+
+# --- verify_engine ----------------------------------------------------------------
+
+
+class _DbEngine(_FakeEngine):
+    """An engine whose connections fail with the given errors, one per attempt, and then answer."""
+
+    url = SimpleNamespace(username="u", host="db-host", port=5432, database="users")
+
+    def __init__(self, *failures, pool=None):
+        super().__init__()
+        self.failures, self.attempts, self.pool = list(failures), 0, pool
+
+    @asynccontextmanager
+    async def connect(self):
+        self.attempts += 1
+        if self.failures:
+            raise self.failures.pop(0)
+
+        async def execute(_statement):
+            return None
+
+        yield SimpleNamespace(execute=execute)
+
+
+def test_a_database_that_is_still_coming_up_is_waited_for(monkeypatch):
+    sleeps, engine = _sleep_counter(monkeypatch), _DbEngine(ConnectionRefusedError("refused"))
+    asyncio.run(verify_engine(engine))
+    assert engine.attempts == 2 and sleeps == [shared_db._INIT_RETRY_DELAY_SECONDS]
+
+
+def test_a_database_that_never_answers_ends_after_the_registered_attempts(monkeypatch):
+    monkeypatch.setattr(shared_db, "_INIT_MAX_ATTEMPTS", 2)
+    sleeps, engine = _sleep_counter(monkeypatch), _DbEngine(*[ConnectionRefusedError("refused")] * 9)
+    with pytest.raises(RuntimeError, match="unreachable"):
+        asyncio.run(verify_engine(engine))
+    assert engine.attempts == 2 and len(sleeps) == 1
+
+
+def test_a_refused_password_is_not_tried_again(monkeypatch):
+    sleeps, engine = _sleep_counter(monkeypatch), _DbEngine(_AuthError("password authentication failed"))
+    with pytest.raises(RuntimeError):
+        asyncio.run(verify_engine(engine))
+    assert engine.attempts == 1 and sleeps == []
+
+
+# --- users_database_health --------------------------------------------------------
+
+
+def test_a_healthy_database_reports_its_pool():
+    pool = SimpleNamespace(size=lambda: 5, checkedout=lambda: 1, overflow=lambda: 0)
+    found = asyncio.run(users_database_health(lambda: _DbEngine(pool=pool), "Users"))
+    assert found == {"status": "healthy", "error": None, "pool": {"size": 5, "in_use": 1, "overflow": 0}}
+
+
+def test_an_engine_without_a_queue_pool_is_healthy_too():
+    found = asyncio.run(users_database_health(lambda: _DbEngine(pool=object()), "Users"))
+    assert found == {"status": "healthy", "error": None, "pool": {}}
+
+
+def test_a_failure_is_named_by_its_class_only(caplog):
+    """The answer is public: a driver message can name the host and the role."""
+    engine = _DbEngine(ConnectionRefusedError("no route to db-host for role u"))
+    found = asyncio.run(users_database_health(lambda: engine, "Users"))
+    assert found == {"status": "unhealthy", "error": "ConnectionRefusedError", "pool": {}}
+    assert "db-host" not in caplog.text
+
+
+def test_an_engine_that_cannot_be_built_is_unhealthy():
+    def _broken():
+        raise ValueError("no password configured")
+
+    assert asyncio.run(users_database_health(_broken, "Users"))["error"] == "ValueError"
+
+
+def test_a_database_that_hangs_is_reported_within_the_limit(monkeypatch):
+    class _Hanging(_DbEngine):
+        @asynccontextmanager
+        async def connect(self):
+            await asyncio.Event().wait()
+            yield
+
+    monkeypatch.setattr(shared_db, "_HEALTH_TIMEOUT_SECONDS", 0.01)
+    found = asyncio.run(asyncio.wait_for(users_database_health(_Hanging, "Users"), timeout=10))
+    assert found == {"status": "unhealthy", "error": "TimeoutError", "pool": {}}

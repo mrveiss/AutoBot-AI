@@ -225,3 +225,14 @@ class TestServiceLogsDistinguishesCutShortFromEmpty:
         assert isinstance(timeout_type, type)
         assert issubclass(timeout_type, Exception)
         assert _services_api.JournalFetchTimeout is timeout_type
+
+
+@pytest.mark.asyncio
+async def test_the_orphan_kill_uses_the_same_ssh_command_as_the_restart(transport):
+    """#15633: it built its own copy, which could drift from the one the service actions use."""
+    node = Node(node_id=_NODE_ID, hostname="host-logs", ip_address=_NODE_IP, ssh_user="autobot", ssh_port=22)
+    recorded = transport(_FakeProcess())
+
+    assert (await _services_api._kill_orphan_on_port(node, 8443))[0] is True
+    command = "sudo -n fuser -k 8443/tcp 2>/dev/null || true"
+    assert recorded["argv"] == _restart.build_service_ssh_cmd(node, command)

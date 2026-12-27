@@ -8036,6 +8036,11 @@ export interface components {
         };
         /** HealthResponse */
         HealthResponse: {
+            /**
+             * Autobot Users Database
+             * @default unknown
+             */
+            autobot_users_database: string;
             /** Database */
             database: string;
             /**
@@ -8058,6 +8063,11 @@ export interface components {
             nodes_total: number;
             /** Redis */
             redis: string;
+            /**
+             * Slm Users Database
+             * @default unknown
+             */
+            slm_users_database: string;
             /** Status */
             status: string;
             /** Uptime Seconds */

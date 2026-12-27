@@ -5,11 +5,12 @@
 """Async engine and session plumbing shared by both user-management services (#22559).
 
 The backend and the SLM each used to carry their own copy of the pooled-engine
-construction, the lazy double-checked singleton, the dispose/fork reset and the
-startup retry. This module is the one home; each service keeps only what is its
-own: which URL to connect to, the sessionmaker options, and its public accessors.
+construction, the lazy double-checked singleton, the dispose/fork reset, the
+startup retry and the health check. This module is the one home; each service keeps
+only what is its own: which URL to connect to and its public accessors.
 
-Nothing here reads the environment or a service config: every value is passed in.
+No service config is read here. The registered ``AUTOBOT_DB_*`` limits, the same for
+both services, are the only values taken from the environment.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ from __future__ import annotations
 import asyncio
 import threading
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Awaitable, Callable
+from typing import Any, AsyncGenerator, Awaitable, Callable, Literal, TypedDict
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -31,6 +33,15 @@ logger = get_logger(__name__)
 # #10491: command_timeout bounds pool_pre_ping so a WSL-dropped idle connection fails
 # fast instead of hanging ~30s on the dead socket. Env-backed, not a literal (#23391).
 _DRIVER_TIMEOUT_SECONDS = env_registered("AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS", positive_finite=True)
+
+# Startup retry for a database that is still coming up (#12293, #23429), and how long a health check may take.
+_INIT_MAX_ATTEMPTS = env_registered("AUTOBOT_DB_INIT_MAX_ATTEMPTS")
+_INIT_RETRY_DELAY_SECONDS = env_registered("AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS")
+_HEALTH_TIMEOUT_SECONDS = env_registered("AUTOBOT_USERS_DB_HEALTH_TIMEOUT_SECONDS", positive_finite=True)
+
+#: Both services' sessions (#23430). ``autoflush`` is off: a service writes when it calls ``flush()``, so a query
+#: never sends a half-built change to the database. ``expire_on_commit`` is off: a row stays readable after commit.
+_SESSION_OPTIONS = {"expire_on_commit": False, "autoflush": False}
 
 # PostgreSQL SQLSTATEs that signal a permanent credential / config fault where
 # retrying can never succeed (#12293):
@@ -85,13 +96,15 @@ class LazyEngine:
     def session_maker(
         self, build: Callable[[], AsyncEngine], **maker_options: object
     ) -> async_sessionmaker[AsyncSession]:
-        """The session maker bound to this engine; ``maker_options`` apply on first build."""
+        """The session maker bound to this engine: the shared options, plus ``maker_options``, set on first build."""
         if self._maker is None:
             engine = self.engine(build)  # outside the lock: the lock is not reentrant
             with self._lock:
                 # A dispose or fork reset between the two steps must not cache a maker on a dead engine.
                 if self._maker is None and self._engine is engine:
-                    self._maker = async_sessionmaker(bind=engine, class_=AsyncSession, **maker_options)
+                    self._maker = async_sessionmaker(
+                        bind=engine, class_=AsyncSession, **{**_SESSION_OPTIONS, **maker_options}
+                    )
             if self._maker is None:
                 return self.session_maker(build, **maker_options)
         return self._maker
@@ -236,3 +249,53 @@ async def verify_with_retry(
                 exc,
             )
             await asyncio.sleep(delay)
+
+
+async def _select_one(engine: AsyncEngine) -> None:
+    """Open one connection and run ``SELECT 1``; raises the driver's own error."""
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
+async def verify_engine(engine: AsyncEngine) -> None:
+    """Wait at startup until the engine's database answers, through ``verify_with_retry`` (#23429)."""
+    url = engine.url
+    await verify_with_retry(
+        lambda: _select_one(engine),
+        target=f"{url.username}@{url.host}:{url.port}/{url.database}",
+        role=url.username or "",
+        max_attempts=_INIT_MAX_ATTEMPTS,
+        delay=_INIT_RETRY_DELAY_SECONDS,
+    )
+
+
+class UsersDatabaseHealth(TypedDict):
+    """What a users-database health check found; the one shape for the backend and the SLM (#23431)."""
+
+    status: Literal["healthy", "unhealthy", "disabled"]
+    #: The class of the failure only: health answers are public, and a driver message can name hosts and roles.
+    error: str | None
+    #: The connection pool's counts; empty when there is no usable pool.
+    pool: dict[str, int]
+
+
+#: This deployment mode has no users database.
+DATABASE_DISABLED: UsersDatabaseHealth = {"status": "disabled", "error": None, "pool": {}}
+
+
+def _pool_counts(pool: Any) -> dict[str, int]:
+    """The counts of a queue pool; a ``NullPool`` keeps no connections, so it has none."""
+    if not hasattr(pool, "checkedout"):
+        return {}
+    return {"size": pool.size(), "in_use": pool.checkedout(), "overflow": pool.overflow()}
+
+
+async def users_database_health(get_engine: Callable[[], AsyncEngine], name: str) -> UsersDatabaseHealth:
+    """Ask the database once, within the registered limit; never raises."""
+    try:
+        engine = get_engine()
+        await asyncio.wait_for(_select_one(engine), timeout=_HEALTH_TIMEOUT_SECONDS)
+    except Exception as exc:
+        logger.error("%s database health check failed: %s", name, type(exc).__name__)
+        return {"status": "unhealthy", "error": type(exc).__name__, "pool": {}}
+    return {"status": "healthy", "error": None, "pool": _pool_counts(engine.pool)}
