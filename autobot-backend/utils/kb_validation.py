@@ -16,11 +16,16 @@ from functools import wraps
 from typing import Callable, NoReturn
 
 from fastapi import HTTPException, Request
+from redis.exceptions import RedisError
 
 from autobot_shared.logging_manager import get_logger
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
+
+#: The errors that mean the store could not be read. Anything else is a defect in our code: it stays a 500, and must
+#: not raise the alert that tells an operator to check Redis (#23994).
+KB_READ_ERRORS = (RedisError, OSError, TimeoutError)
 
 
 def raise_kb_unavailable(endpoint: str, read_error: Exception | None = None) -> NoReturn:

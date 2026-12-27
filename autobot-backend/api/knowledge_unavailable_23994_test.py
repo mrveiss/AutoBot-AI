@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 import api.knowledge as kn
 import knowledge.metrics as kb_metrics
@@ -55,19 +56,29 @@ def test_not_initialised_is_a_503_and_counted_once(get, counter, endpoint):
     counter.labels.assert_called_once_with(endpoint=endpoint, reason="kb_uninit")
 
 
-@pytest.mark.parametrize(
-    "endpoint, reader", [("entries", "get_facts_page"), ("facts_by_category", "_fetch_category_fact_ids")]
-)
-def test_a_failed_read_is_a_503_that_keeps_the_cause_out_of_the_answer(get, counter, monkeypatch, endpoint, reader):
-    monkeypatch.setattr(kn, reader, AsyncMock(side_effect=ConnectionError("host and port")))
-    monkeypatch.setattr(kn, "_check_facts_cache", AsyncMock(return_value=(None, "key")))
+def _unreadable_kb(error: Exception) -> MagicMock:
+    """An initialised knowledge base whose every Redis command fails with *error*."""
+    kb = MagicMock()
+    kb.redis_client.get.side_effect = error
+    kb.redis.return_value.scan = AsyncMock(side_effect=error)
+    return kb
 
-    response = get(endpoint, SimpleNamespace())
+
+@pytest.mark.parametrize("error", [RedisConnectionError("host and port"), TimeoutError("host and port")])
+@pytest.mark.parametrize("endpoint", ["entries", "facts_by_category"])
+def test_a_failed_read_is_a_503_that_keeps_the_cause_out_of_the_answer(get, counter, endpoint, error):
+    response = get(endpoint, _unreadable_kb(error))
 
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "KB_READ_FAILED"
     assert "host and port" not in response.text
     counter.labels.assert_called_once_with(endpoint=endpoint, reason="redis_down")
+
+
+@pytest.mark.parametrize("endpoint", ["entries", "facts_by_category"])
+def test_a_defect_in_our_code_is_not_reported_as_an_unreachable_store(get, counter, endpoint):
+    assert get(endpoint, _unreadable_kb(TypeError("a bug"))).status_code == 500
+    counter.labels.assert_not_called()
 
 
 def test_an_initialised_empty_knowledge_base_answers_empty_and_not_degraded(get, counter, monkeypatch):

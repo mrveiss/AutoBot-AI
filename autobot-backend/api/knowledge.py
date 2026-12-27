@@ -142,7 +142,7 @@ from security.upload_filename_policy import is_safe_file, require_safe_upload
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.kb_wipe_request import request_kb_wipe
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
-from utils.kb_validation import raise_kb_unavailable
+from utils.kb_validation import KB_READ_ERRORS, raise_kb_unavailable
 from utils.path_validation import contains_path_traversal
 
 # =============================================================================
@@ -1545,7 +1545,6 @@ async def get_knowledge_entries(
     current_cursor = int(cursor) if cursor else 0
 
     try:
-
         next_cursor, facts = await get_facts_page(kb, current_cursor, limit)
         entries = _parse_and_filter_facts(facts, category)
         entries.sort(key=lambda x: x.get("created_at") or "", reverse=True)
@@ -1555,7 +1554,7 @@ async def get_knowledge_entries(
             "count": len(entries),
             "has_more": next_cursor != 0,
         }
-    except Exception as e:
+    except KB_READ_ERRORS as e:
         raise_kb_unavailable("entries", e)
 
 
@@ -2130,15 +2129,15 @@ async def get_facts_by_category(
     if kb is None:
         raise_kb_unavailable("facts_by_category")
 
-    cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
-    if cached_result:
-        return cached_result
-
     from autobot_shared.knowledge_categories import KnowledgeCategory
 
     categories_to_fetch = [category] if category else [c.value for c in KnowledgeCategory]
 
     try:
+        cached_result, cache_key = await _check_facts_cache(kb, category, limit, offset)
+        if cached_result:
+            return cached_result
+
         category_fact_ids, category_totals = await _fetch_category_fact_ids(kb, categories_to_fetch, limit, offset)
         if not category_totals:
             # Issue #12394: fall back only when NO category index exists at all. (Previously this checked
@@ -2163,7 +2162,7 @@ async def get_facts_by_category(
             }
 
         categories_dict = _build_categories_dict(all_fact_keys, fact_results)
-    except Exception as e:
+    except KB_READ_ERRORS as e:
         raise_kb_unavailable("facts_by_category", e)
 
     result = {
