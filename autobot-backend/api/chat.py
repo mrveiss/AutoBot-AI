@@ -25,6 +25,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
+from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
@@ -94,6 +95,7 @@ from security.chat_message_safety import scan_chat_message
 from security.session_ownership import build_owner_metadata, validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
+from services.llm_default_route import PinnedProviderChat, user_error_text
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
 from type_defs.common import STREAMING_MESSAGE_TYPES, Metadata
 
@@ -635,10 +637,7 @@ async def _generate_ai_response(
             return refusal, None
         if response.error:
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
-            return {
-                "content": "I encountered an error processing your message. Please try again.",
-                "role": "assistant",
-            }, None
+            return {"content": user_error_text(response.error), "role": "assistant"}, None
         return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
@@ -1715,10 +1714,9 @@ async def delete_chat_by_id(
     request_id = generate_request_id()
     log_request_context(request, "delete_chat_by_id", request_id)
 
-    # One delete implementation: the canonical session-delete route owns the
-    # verify-then-cleanup ordering, file/KB/terminal cleanup and audit (#18316).
-    # A missing session surfaces as the canonical not-found error.
-    await _canonical_delete_session(
+    # One delete implementation: the canonical route owns ordering, cleanup and audit
+    # (#18316), and a missing session surfaces as its not-found error.
+    canonical = await _canonical_delete_session(
         session_id=chat_id,
         request=request,
         ownership=ownership,
@@ -1731,7 +1729,7 @@ async def delete_chat_by_id(
         media_type="application/json; charset=utf-8",
         content={
             "success": True,
-            "data": {"session_id": chat_id, "deleted": True},
+            "data": {"session_id": chat_id, "deleted": True, **memory_cleanup_of(canonical)},
             "message": "Chat deleted successfully",
             "request_id": request_id,
         },
@@ -2503,12 +2501,12 @@ async def summarize_conversation(
     # Validate session ownership
     await validate_chat_ownership(body.session_id, request)
 
-    # Get chat history manager and retrieve messages
-    chat_history = get_chat_history_manager()
-    all_messages = await chat_history.get_messages(body.session_id)
+    # limit=0 reads every message: the default limit drops the oldest, which are the ones asked for (#23911).
+    all_messages = await get_chat_history_manager(request).get_session_messages(body.session_id, limit=0)
 
-    # Filter to requested message IDs
-    messages_to_summarize = [msg for msg in all_messages if msg.get("message_id") in body.message_ids]
+    # A stored message's identifier is ``id``; one saved by the client may also be asked for by its ``message_id``.
+    wanted = set(body.message_ids)
+    messages_to_summarize = [msg for msg in all_messages if wanted & {msg.get("id"), msg.get("message_id")}]
 
     if not messages_to_summarize:
         raise HTTPException(status_code=404, detail="No messages found with the provided IDs")
@@ -2518,7 +2516,7 @@ async def summarize_conversation(
     from chat_history.summarization_prompt import SUMMARIZER_DEFAULT_MAX_TOKENS
 
     try:
-        summary = await ConversationSummarizer().summarize_with_usage(
+        summary = await ConversationSummarizer(gateway=PinnedProviderChat("ollama")).summarize_with_usage(
             messages_to_summarize,
             provide_config_manager().get_selected_model(),
             max_tokens=body.target_length or SUMMARIZER_DEFAULT_MAX_TOKENS,

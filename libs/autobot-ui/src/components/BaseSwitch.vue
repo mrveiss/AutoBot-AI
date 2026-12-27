@@ -105,6 +105,10 @@ function toggle(): void {
 .aui-switch--on .aui-switch__thumb {
   transform: translateX(calc(var(--aui-switch-w) - var(--aui-switch-h)));
 }
+/* The thumb rests at the reading start, so in RTL "on" is to the left of it (#14779). */
+[dir='rtl'] .aui-switch--on .aui-switch__thumb {
+  transform: translateX(calc(var(--aui-switch-h) - var(--aui-switch-w)));
+}
 
 @media (prefers-reduced-motion: reduce) {
   .aui-switch,

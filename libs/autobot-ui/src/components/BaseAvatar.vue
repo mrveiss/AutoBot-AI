@@ -84,7 +84,7 @@ const initials = computed(() => initialsOf(props.name))
 
 .aui-avatar__status {
   position: absolute;
-  right: -1px;
+  inset-inline-end: -1px;
   bottom: -1px;
   width: calc(var(--aui-avatar-size) * 0.32);
   height: calc(var(--aui-avatar-size) * 0.32);

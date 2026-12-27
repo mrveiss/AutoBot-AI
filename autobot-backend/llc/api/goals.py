@@ -9,7 +9,7 @@ Routes:
   POST   /llc/goals                — create a goal
   GET    /llc/goals/{id}           — get single goal
   PATCH  /llc/goals/{id}           — update goal fields
-  DELETE /llc/goals/{id}           — delete goal + subtree
+  DELETE /llc/goals/{id}           — delete a goal with no goals below it (409 otherwise)
   GET    /llc/goals/{id}/ancestors — ancestor chain (root-first)
   GET    /llc/goals/{id}/tasks     — work items linked to this goal (GH#6469)
 """

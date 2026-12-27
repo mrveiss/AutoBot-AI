@@ -275,6 +275,9 @@
 # {{ vnc_user }} and must be able to read this key. Previously websockify pointed
 # at the shared node key above, which is root:root 0600 — so the --ssl-only unit
 # could never start.
+- name: "VNC | Resolve the names the certificate is valid for (#23858)"
+  ansible.builtin.include_tasks: ../../../_shared/tasks/node_cert_names.yml
+
 - name: Generate dedicated VNC TLS keypair (#13060)
   ansible.builtin.command:
     cmd: >-
@@ -283,6 +286,7 @@
       -out {{ vnc_tls_cert }}
       -days 3650
       -subj /CN={{ inventory_hostname }}.autobot.internal
+      -addext 'subjectAltName={{ autobot_node_cert_san }}'
     creates: "{{ vnc_tls_key }}"
   become: true
 

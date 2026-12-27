@@ -292,7 +292,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context
 route:autobot-backend/api/llm_optimization.py:GET /config
 route:autobot-backend/api/llm_optimization.py:GET /models/available
 route:autobot-backend/api/llm_providers.py:GET /providers
-route:autobot-backend/api/llm_providers.py:POST /switch
 route:autobot-backend/api/log_forwarding.py:GET /destination-types
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts
 route:autobot-backend/api/logs.py:GET /list

@@ -78,6 +78,7 @@ class AuditAction(str, Enum):
     KNOWLEDGE_CLAUDE_MD_REINDEX_REFRESH = "knowledge.claude_md_reindex.refresh"  # #21383: a pending plan re-proposed
     KNOWLEDGE_CLAUDE_MD_REINDEX = "knowledge.claude_md_reindex"  # #21383: CLAUDE.md chunks deleted after an approval
     TRANSCRIBER_STORE_RELOCATE = "transcriber_store.relocate"  # #23526: a transcriber store copied after an approval
+    TRANSCRIBER_LEFTOVER_AUDIO_REMOVE = "transcriber_leftover_audio.remove"  # #23906: approved removal
     USER_EMAIL_NORMALIZE_REWRITE = "user.email_normalize_rewrite"  # #18395: legacy emails rewritten after an approval
     KNOWLEDGE_COLLECTION_DELETE = "knowledge.collection.delete"  # #21383: a collection deleted after an approval
     KNOWLEDGE_COLLECTION_DELETE_REFRESH = "knowledge.collection.delete.refresh"  # #21383: pending plan re-proposed
