@@ -4,7 +4,6 @@
 # Author: mrveiss
 """Every git resource the list route offers can be read and subscribed to (#23956)."""
 
-import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -14,31 +13,23 @@ from fastapi.testclient import TestClient
 
 from api import git_mcp
 from api.git_resource_address import GitResourceAddress
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, make_repo
 
-_WHO = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
-
-
-def _git(folder: Path, *command: str) -> None:
-    subprocess.run(  # nosec B603 B607  # fixed commands on a repository this test made
-        ["git", *command], cwd=folder, check=True, capture_output=True, env=scrubbed_git_env()
-    )
+_BRANCHES = ["feature/one", "fix/#12+a=b", "in-a-worktree", "main"]
 
 
 @pytest.fixture
 def repository(tmp_path: Path) -> Path:
     """A repository whose own path holds a slash-separated "branch", with a branch that holds one too."""
-    folder = tmp_path / "my branch" / "commit" / "repo"
-    folder.mkdir(parents=True)
+    folder = make_repo(tmp_path / "my branch" / "commit" / "repo")
     for command in (
-        ["init", "-q", "-b", "main"],
-        [*_WHO, "commit", "-q", "--allow-empty", "-m", "first one"],
+        ["commit", "-q", "--allow-empty", "-m", "first one"],
         ["branch", "feature/one"],
         ["branch", "in-a-worktree"],
         ["branch", "fix/#12+a=b"],
         ["worktree", "add", "-q", str(tmp_path / "second"), "in-a-worktree"],
     ):
-        _git(folder, *command)
+        git(folder, *command)
     return folder
 
 
@@ -57,20 +48,19 @@ def _listed(client: TestClient) -> list[str]:
     return [resource["uri"] for resource in client.get("/mcp/resources").json()["resources"]]
 
 
-def test_the_list_holds_the_commit_and_every_local_branch(client: TestClient, repository: Path) -> None:
-    named = [(address.kind, address.identifier) for address in map(GitResourceAddress.parse, _listed(client))]
-    assert [identifier for kind, identifier in named if kind == "branch"] == [
-        "feature/one",
-        "fix/#12+a=b",
-        "in-a-worktree",
-        "main",
-    ]
-    assert [kind for kind, _identifier in named].count("commit") == 1
+def _named(client: TestClient, kind: str) -> list[str]:
+    """The listed identifiers of *kind*; the address also holds the path, which pytest names after the test."""
+    return [address.identifier for address in map(GitResourceAddress.parse, _listed(client)) if address.kind == kind]
+
+
+def test_the_list_holds_the_commit_and_every_local_branch(client: TestClient) -> None:
+    assert _named(client, "branch") == _BRANCHES
+    assert len(_named(client, "commit")) == 1
 
 
 def test_a_detached_head_is_not_offered_as_a_branch(client: TestClient, repository: Path) -> None:
-    _git(repository, "checkout", "-q", "--detach")
-    assert all("detached" not in uri for uri in _listed(client))
+    git(repository, "checkout", "-q", "--detach")
+    assert _named(client, "branch") == _BRANCHES
 
 
 def test_every_listed_address_can_be_read(client: TestClient) -> None:
@@ -105,8 +95,8 @@ def test_a_branch_name_cannot_be_an_option_or_another_revision(
 
 
 def test_a_tag_of_the_same_name_does_not_stand_in_for_the_branch(client: TestClient, repository: Path) -> None:
-    _git(repository, *_WHO, "commit", "-q", "--allow-empty", "-m", "second one")
-    _git(repository, "tag", "main", "HEAD~1")
+    git(repository, "commit", "-q", "--allow-empty", "-m", "second one")
+    git(repository, "tag", "main", "HEAD~1")
     body = {"uri": str(GitResourceAddress(str(repository), "branch", "main"))}
     assert "second one" in client.post("/mcp/resources/read", json=body).json()["content"]
 
