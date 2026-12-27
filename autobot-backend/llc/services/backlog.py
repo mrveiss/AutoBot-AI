@@ -18,11 +18,14 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ssot_constants import QueryDefaults
+
 from ..models.enums import ActivityEventType, WorkItemStatus, WorkItemType
 from ..models.work_item import LLCWorkItem
 from .actor import audit, resolve_actor
 from .base import LLCServiceBase
 from .work_item_queue import backlog_order
+from .work_item_references import require_company_sprint
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +129,7 @@ class BacklogService(LLCServiceBase):
         status: Optional[WorkItemStatus] = None,
         type: Optional[WorkItemType] = None,
         sprint_id: Optional[str] = None,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> Tuple[Sequence[LLCWorkItem], int]:
         """Return (items, total_count) matching filters, ordered by priority then created_at."""
@@ -174,12 +177,13 @@ class BacklogService(LLCServiceBase):
         """Assign all given work items to a sprint in one UPDATE.
 
         Returns the number of rows actually updated.  Items that don't belong to
-        company_id are silently excluded (safety guard).
+        company_id are silently excluded (safety guard); a sprint that doesn't is a 404 (#23960).
         """
         if not work_item_ids:
             return 0
 
         parsed_ids = [uuid.UUID(wid) for wid in work_item_ids]
+        await require_company_sprint(session, company_id, sprint_id)
         stmt = _assign_sprint_stmt(parsed_ids, company_id, sprint_id)
         assigned_ids = [row[0] for row in (await session.execute(stmt)).all()]
         await session.flush()

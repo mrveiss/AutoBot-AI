@@ -30,7 +30,7 @@ guard) is caught here.
 
 The inherited guard needs ``asyncio.Task.cancelling()`` (Python 3.11+), so the
 test that exercises it is gated on that capability the same way the base class's
-own tests are — see ``llc/tests/test_poll_loop_scheduler.py`` (#13727).  Nothing
+own tests are — see ``autobot_shared/poll_loop_scheduler_test.py`` (#13727).  Nothing
 is skipped on a supported interpreter: the platform floor and CI are both 3.14.
 """
 
@@ -41,10 +41,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from llc.scheduler.base import PENDING_CANCELLATION_REQUIREMENT, SUPPORTS_PENDING_CANCELLATION
+from autobot_shared.poll_loop_scheduler import PENDING_CANCELLATION_REQUIREMENT, SUPPORTS_PENDING_CANCELLATION
 from llc.scheduler.community_cluster_scheduler import CommunityClusteringScheduler
 
-# #13369: assert the capability, never skip on it — see test_poll_loop_scheduler.
+# #13369: assert the capability, never skip on it — see poll_loop_scheduler_test.
 assert SUPPORTS_PENDING_CANCELLATION, PENDING_CANCELLATION_REQUIREMENT
 
 

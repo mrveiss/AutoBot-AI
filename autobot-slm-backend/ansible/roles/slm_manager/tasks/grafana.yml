@@ -30,6 +30,7 @@
     line: 'serve_from_sub_path = true'
     insertafter: '^\[server\]'
     state: present
+  become: true
   when: grafana_configure | bool
   notify: restart grafana
   tags: ['grafana', 'config']
@@ -41,6 +42,7 @@
     line: 'enabled = true'
     insertafter: '^\[auth.anonymous\]'
     state: present
+  become: true
   when: grafana_configure | bool
   notify: restart grafana
   tags: ['grafana', 'config']
@@ -52,6 +54,7 @@
     line: 'org_role = Viewer'
     insertafter: '^\[auth.anonymous\]'
     state: present
+  become: true
   when: grafana_configure | bool
   notify: restart grafana
   tags: ['grafana', 'config']
@@ -63,6 +66,7 @@
     line: 'allow_embedding = true'
     insertafter: '^\[security\]'
     state: present
+  become: true
   when: grafana_configure | bool
   notify: restart grafana
   tags: ['grafana', 'config']
@@ -74,6 +78,7 @@
     line: 'cookie_samesite = none'
     insertafter: '^\[security\]'
     state: present
+  become: true
   when: grafana_configure | bool
   notify: restart grafana
   tags: ['grafana', 'config']
@@ -88,6 +93,7 @@
     owner: root
     group: grafana
     mode: "0755"
+  become: true
   when: grafana_deploy_dashboards | bool
   tags: ['grafana', 'dashboards']
 
@@ -98,6 +104,7 @@
     owner: root
     group: grafana
     mode: "0640"
+  become: true
   when: grafana_deploy_dashboards | bool
   notify: restart grafana
   tags: ['grafana', 'dashboards']
@@ -120,6 +127,7 @@
     owner: root
     group: grafana
     mode: "0640"
+  become: true
   when: grafana_deploy_dashboards | bool
   notify: restart grafana
   tags: ['grafana', 'dashboards']
@@ -132,6 +140,7 @@
     name: grafana-server
     enabled: true
     state: started
+  become: true
   when: grafana_install | bool
   tags: ['grafana', 'service']
 

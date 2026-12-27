@@ -231,7 +231,6 @@ class ServiceNotConfiguredError(Exception):
 ENV_VAR_MAP = {
     "autobot-backend": "AUTOBOT_BACKEND_URL",
     "redis": "REDIS_URL",
-    "ollama": "OLLAMA_URL",
     "slm-server": "SLM_URL",
     "npu-worker": "NPU_WORKER_URL",
     "ai-stack": "AI_STACK_URL",
@@ -938,7 +937,7 @@ async def discover_service(service_name: str) -> str:
     Fallback order:
     1. Cache (60s TTL)
     2. SLM /api/discover/{service_name}
-    3. Environment variable
+    3. Environment variable (none for Ollama: ``ssot_ollama_host`` alone reads its address, #18357)
     4. Error (service must be configured)
 
     Args:

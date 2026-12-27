@@ -72,6 +72,19 @@
       - "--exclude=venv"
   tags: ['browser', 'deploy']
 
+# #16562: the worker runs its egress proxy from autobot_shared, so it never lands without it. The same
+# archive-ship the agent enrolment uses: no synchronize, no backend restart handlers.
+- name: "Browser | Resolve the source tree"
+  ansible.builtin.set_fact:
+    browser_source_tree: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"
+  tags: ['browser', 'deploy']
+
+- name: "Browser | Ship autobot_shared, which the egress proxy runs"
+  ansible.builtin.import_tasks: ../../_shared/tasks/install_agent_autobot_shared.yml
+  vars:
+    code_source_dir: "{{ browser_source_tree }}"
+  tags: ['browser', 'deploy']
+
 # ============================================================
 # VNC + desktop environment (opt-in, default false)  (#1363)
 # Guard: install_vnc must be true AND node must have 'vnc' in
@@ -125,78 +138,9 @@
   become: true
   tags: ['browser', 'packages']
 
-# Installed into the worker's own venv, not system-wide (#15417). playwright,
-# playwright-stealth, fastapi and uvicorn are declared in
-# autobot-browser-worker/requirements.txt (#15660), and a second unpinned copy
-# on the system interpreter can satisfy `state: present` with a version below
-# those floors. fastapi's floor exists for a security reason (starlette
-# >=0.52.1), so an unpinned duplicate is not merely untidy. Constraints
-# applied for the same reason every other pip site applies them: without them
-# a transitive pin can drag numpy below its floor and force an unbuildable
-# sdist (#14447).
-#
-# #15601 decision -- this site now honours `code_source_dir` rather than
-# deriving the path from `autobot.base_dir` alone. It was the odd one of four:
-# it carried no literal, but it also ignored an override, so a play setting
-# `code_source_dir` synced the worker from the override (the `src:` above
-# already reads that variable) while constraining against the untouched
-# default. Two paths for one checkout is a worse failure than the literal the
-# other three were fixed for, because it goes wrong silently. All four pip
-# constraint sites are now one shape: override first, SSOT-derived fallback.
-#
-# #16641: needs the target interpreter installed and python_interpreter_binary
-# set before the pip task below references it.
-- name: "Browser | Install target Python interpreter"
-  ansible.builtin.include_role:
-    name: python_interpreter
-    public: true  # #16750: role defaults (python_interpreter_binary) must reach the pip task below
-  tags: ['browser', 'packages']
-
-# #15684: this used to restate the four packages as a `name:` list here while
-# update-all-nodes.yml installed autobot-browser-worker/requirements.txt --
-# the SAME venv -- into it, so what a node ended up running depended on which
-# entry point ran last (#15671's class of bug). Reading the manifest here too,
-# rather than retyping it, makes both entry points agree by construction --
-# the shape roles/npu-worker already uses.
-#
-# #16641: `virtualenv:` alone made pip shell out to the standalone
-# `virtualenv` executable, which these hosts do not have -- only the stdlib's
-# `venv` module does. `virtualenv_command` creates it with that instead,
-# using the interpreter this role now installs above (replaces the bare
-# `virtualenv_python: python3.14` this carried, which only ever applied to
-# the `virtualenv` tool this role never actually used).
-#
-# #15733: the manifest opens with `-e ../autobot_shared`, which pip resolves
-# against the CWD, not the file it is written in. `chdir` anchors that to the
-# manifest's own directory -- the deployed component root the sync task above
-# already refreshed, so no worker code sync order changes.
-# #17246: `code_source` is the controller's git checkout and no task syncs it
-# to a node, so this constraints path did not exist here -- the #17242 class,
-# caught by the widened detector rather than by another failed provision. The
-# file is staged onto the node first and read from there.
-- name: "Stage the manifests this node's pip step reads (#17246, #17331)"
-  ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
-  when: not (autobot_shared_manifests_staged | default(false))
-  # Tagged `always` for the reason update-all-nodes.yml gives at its own
-  # staging task: the staged file is a precondition of the pip step below,
-  # so a tag selection that runs the install but not the staging would
-  # constrain against a file that is not there. Enumerating the consumer
-  # tags would go stale; `always` cannot.
-  tags: [always]
-
-- name: "Browser | Install Playwright and FastAPI dependencies via pip"
-  pip:
-    requirements: "{{ browser_install_dir }}/requirements.txt"
-    state: present
-    virtualenv: "{{ browser_install_dir }}/venv"
-    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    chdir: "{{ browser_install_dir }}"
-    extra_args: "-c {{ autobot.base_dir }}/constraints/shared.txt"
-  become: true
-  environment:
-    PIP_DEFAULT_TIMEOUT: "120"
-  timeout: 300  # Issue #2835: prevent indefinite hang on dependency resolution
-  tags: ['browser', 'packages']
+# The venv tasks live in venv.yml, shared with deploy-native-services.yml (#16562).
+- name: "Browser | Build the worker venv"
+  ansible.builtin.import_tasks: venv.yml
 
 - name: "Browser | Check if browser worker directory exists"
   ansible.builtin.stat:

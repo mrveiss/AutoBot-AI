@@ -107,7 +107,7 @@ export function serviceLabel(id: string): LocalText {
 export function stateText(raw: string): LocalText {
   const normalized = raw.trim().toLowerCase()
   if (SHARED_STATES.has(normalized)) return { key: `status.${normalized}` }
-  if (normalized in OWN_STATES) return { key: `systemStatus.state.${OWN_STATES[normalized]}` }
+  if (Object.hasOwn(OWN_STATES, normalized)) return { key: `systemStatus.state.${OWN_STATES[normalized]}` }
   const http = /^http (\d{3})$/.exec(normalized)
   if (http) return { key: 'systemStatus.state.http', params: { code: http[1] } }
   return { raw }

@@ -177,6 +177,12 @@ class TestListBacklog:
 
 
 class TestBulkAssignSprint:
+    @pytest.fixture(autouse=True)
+    def _the_companys_sprint(self):
+        """The sprint check has its own tests, with two companies (test_company_references_23960.py)."""
+        with patch("llc.services.backlog.require_company_sprint", new=AsyncMock()):
+            yield
+
     async def test_updates_rows_and_returns_count(self, service, mock_session):
         update_result = MagicMock()
         update_result.all.return_value = [(uuid.uuid4(),) for _ in range(3)]

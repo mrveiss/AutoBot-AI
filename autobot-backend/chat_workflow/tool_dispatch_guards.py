@@ -31,7 +31,7 @@ from autobot_shared.ai_lines import (
 )
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import tool_effect
-from llc.agent_tools import LLC_TOOL_NAMES
+from module_connections import CHAT_TOOL_SCHEMAS, connections
 
 if TYPE_CHECKING:
     from .models import LLMIterationContext
@@ -391,13 +391,18 @@ async def enforce_ai_line(
     )
 
 
+def module_tool_schemas() -> dict[str, dict]:
+    """The tools a module adds to chat (#23842); none without it, so its tool names are unknown and refused."""
+    return connections.provider(CHAT_TOOL_SCHEMAS) or {}
+
+
 async def is_registered_tool(tool_name: str, builtin_names: Collection[str]) -> bool:
     """Whether *tool_name* is a builtin, a catalogued tool, or in the MCP registry (#18430).
 
     A name registered nowhere is not an action and has no line; the dispatcher reports it as an unknown tool.
     Fails closed: a registry that cannot be read counts as registered, so the AI line still applies.
     """
-    if tool_name in builtin_names or tool_name in LLC_TOOL_NAMES or tool_name in CONVERSATION_TOOLS:
+    if tool_name in builtin_names or tool_name in module_tool_schemas() or tool_name in CONVERSATION_TOOLS:
         return True
     if tool_effect(tool_name) is not None:
         return True

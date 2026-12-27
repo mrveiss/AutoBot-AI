@@ -19,12 +19,14 @@ page requests is how wrong API calls get found. These tests pin **both** halves,
 because a later edit could plausibly break either.
 """
 
+import ipaddress
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from api.browser_mcp import _reject_non_public_url, send_to_browser_vm
+from services.browser_url_guard import browser_access
 
 _GUARD = "api.browser_mcp.is_public_url_async"
 
@@ -112,3 +114,35 @@ def test_only_the_admin_endpoints_opt_out():
     tool_handler = (root / "chat_workflow/tool_handler.py").read_text(encoding="utf-8")
 
     assert "internal_ok" not in tool_handler, "the agent tool path must stay guarded"
+
+
+_RESOLVER = "autobot_shared.url_safety._resolve_addresses"
+
+
+@pytest.mark.asyncio
+async def test_an_untrusted_caller_is_given_no_access():
+    """#16562: no ``access`` entry at all, whatever the model put in its params."""
+    assert await browser_access({"url": "http://localhost/", "access": "internal"}, internal_ok=False) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("addresses", "expected"),
+    [
+        (["10.1.2.3"], "internal"),
+        (["127.0.0.1", "::1"], "internal"),
+        (["93.184.216.34"], "operator"),
+        (["10.1.2.3", "93.184.216.34"], "operator"),
+        (["169.254.169.254"], "operator"),
+        ([], "operator"),  # failed or timed out
+    ],
+)
+async def test_only_a_wholly_internal_answer_opens_the_internal_context(addresses, expected):
+    found = [ipaddress.ip_address(a) for a in addresses]
+    with patch(_RESOLVER, AsyncMock(return_value=found)):
+        assert await browser_access({"url": "http://host.example/"}, internal_ok=True) == {"access": expected}
+
+
+@pytest.mark.asyncio
+async def test_an_operator_action_without_a_url_only_views():
+    assert await browser_access({"selector": "a"}, internal_ok=True) == {"access": "operator"}

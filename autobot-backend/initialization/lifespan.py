@@ -2214,7 +2214,7 @@ def create_lifespan_manager():
         logger.info("🚀 AutoBot Backend starting up...")
 
         # #13738: the interpreter floor and free-disk gate ran nowhere. The
-        # floor is load-bearing — llc/scheduler/base.py calls
+        # floor is load-bearing — autobot_shared/poll_loop_scheduler.py calls
         # asyncio.Task.cancelling() with no fallback, so below it every LLC
         # poll loop dies after one tick with an AttributeError nothing
         # retrieves (#13727). This is the first thing after logging so the

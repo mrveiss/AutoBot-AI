@@ -34,6 +34,7 @@ from services.approval_lifecycle import (
     pending_approval_clauses,
 )
 
+from ..company_scope import belongs_to_company
 from ..exceptions import PublicMessageMixin
 from ..models.enums import ActivityEventType, ApprovalStatus, ApprovalType
 from .approval_hooks import (
@@ -346,7 +347,7 @@ def requires_approval(gate_type: ApprovalType) -> Callable:
             if approval.status != ApprovalStatus.APPROVED.value:
                 raise ApprovalStateError(f"Approval {approval_id} has status {approval.status!r}, must be APPROVED")
             target_company_id: Optional[uuid.UUID] = kwargs.get("company_id")
-            if target_company_id is not None and approval.company_id != target_company_id:
+            if target_company_id is not None and not belongs_to_company(approval, target_company_id):
                 raise ApprovalCompanyMismatch(
                     f"Approval {approval_id} belongs to company {approval.company_id!r}, " f"not {target_company_id!r}"
                 )

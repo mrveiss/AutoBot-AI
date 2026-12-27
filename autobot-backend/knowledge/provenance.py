@@ -46,6 +46,9 @@ WATCH_FOLDER = "watch_folder"
 UPLOAD = "upload"
 MANUAL = "manual"
 
+#: ``category`` of every fact the Claude-memory importer writes.
+CLAUDE_MEMORY_CATEGORY = "claude_code_memory"
+
 
 @dataclass(frozen=True)
 class DocumentOrigin:
@@ -119,6 +122,21 @@ def document_origin(metadata: Mapping[str, Any] | None) -> DocumentOrigin:
         # rather than prefixed: inventing a scheme would claim to know its meaning.
         return DocumentOrigin(leg=MANUAL, reference=source)
     return _UNKNOWN
+
+
+def reserved_provenance_keys(metadata: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The keys of *metadata* that say a connector or the Claude-memory importer wrote the fact.
+
+    Age-based retention keeps such a fact for ever (``knowledge.fact_stream.is_retention_exempt``), so only those
+    writers may set the keys: ``knowledge.write_scope`` drops them from any other write. Both read this one rule,
+    so what a client cannot set is exactly what retention looks at (#22348).
+    """
+    keys = []
+    if document_origin(metadata).leg == CONNECTOR:
+        keys.append("source_type")
+    if (metadata or {}).get("category") == CLAUDE_MEMORY_CATEGORY:
+        keys.append("category")
+    return tuple(keys)
 
 
 def document_origins(chunks: list[Mapping[str, Any]]) -> list[str]:

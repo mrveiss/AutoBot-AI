@@ -268,7 +268,8 @@ class TranscriberOrchestrator:
 
 def _run_metadata(draft: Draft, models: list) -> dict:
     """What is stored with this run's version: separation outcome and the local model used (#23664)."""
-    choice = models[-1] if models else None
+    noted = [c for c in models if c.note]  # a turn in another language must not hide a fallback (#20110)
+    choice = (noted or models)[-1] if models else None
     return {
         "separation_status": draft.separation.status,
         "separation_reason": draft.separation.reason,

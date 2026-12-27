@@ -41,6 +41,7 @@ from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
+from .withheld_notice_delivery import delivering_withheld_notices
 
 logger = get_logger(__name__)
 
@@ -273,7 +274,8 @@ async def _run_turn(body: TurnBody, queue: BoundedEventQueue, turn: _Turn) -> No
     """Execute *body* under the turn timeout and signal the end via the queue sentinel."""
     try:
         async with asyncio.timeout(CHAT_TURN_TIMEOUT_SECONDS) as deadline:
-            await body(queue)
+            async with delivering_withheld_notices(turn.session_id, queue.put_overbound):  # #17820
+                await body(queue)
     except asyncio.CancelledError:
         await _finish_cancelled(turn, queue)
         raise
