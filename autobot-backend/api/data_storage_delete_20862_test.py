@@ -5,24 +5,33 @@
 """The admin delete-conversation route removes chat files through the locked delete (#20862)."""
 
 import threading
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis.aioredis
 import pytest
+from fastapi import HTTPException
 
-from api import data_storage
+from api import conversation_delete_audit, data_storage
 from chat_history import session_lease as lease_mod
 from chat_history.file_io import FileIOMixin
 from chat_history.security import SecurityMixin
 from chat_history.session import SessionMixin
 from chat_history.session_lease import SessionLeaseTimeout, StaleGenerationError
+from security.session_owner_errors import SessionOwnerUnreadable
 from testkit.async_bounds import bound_async_tests
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _HELD_FOR_MS = 60_000  # outlives the test wait
+_REQUEST = SimpleNamespace(client=SimpleNamespace(host="198.51.100.7"))
 
 
 def _plant(path) -> None:
     path.write_text("log", encoding="utf-8")
+
+
+def _content(path) -> bytes:
+    return path.read_bytes()
 
 
 class _Manager(SessionMixin, SecurityMixin, FileIOMixin):
@@ -54,7 +63,16 @@ def route(tmp_path, monkeypatch):
     manager = _Manager(str(chats))
     monkeypatch.setattr(data_storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: manager)
+    monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
     return chats, manager
+
+
+@pytest.fixture(autouse=True)
+def trail():
+    """The durable audit writes of the route, in order."""
+    audit = AuditDouble()
+    with audit.patch():
+        yield audit
 
 
 async def test_the_route_deletes_the_chat_and_transcript_through_the_manager(route):
@@ -105,6 +123,63 @@ async def test_the_route_lets_a_stale_generation_reach_the_app_wide_handler(rout
     monkeypatch.setattr(manager, "delete_session", _stale)
     with pytest.raises(StaleGenerationError):
         await data_storage.delete_conversation("c3", MagicMock(), None)
+
+
+# -- the audit rows of the admin override (#21988) -----------------------------------------------------------------
+
+
+async def test_a_delete_leaves_an_attempted_and_a_success_row_naming_who_what_and_whose(route, trail):
+    chats, manager = route
+    said = "the words of the chat"
+    await manager.save_session(
+        "c1", messages=[{"sender": "user", "text": said, "timestamp": "t"}], metadata={"owner": "bob"}
+    )
+    await data_storage.delete_conversation("c1", _REQUEST, None)
+    attempted, done = trail.events
+    assert trail.results == ["attempted", "success"] and done.metadata["attempt_id"] == attempted.id
+    for event in trail.events:
+        assert (event.action, event.actor_id, event.resource_id) == ("session.delete", "admin-1", "c1")
+        assert event.ip_address == "198.51.100.7" and event.metadata["details"]["owner"] == "bob"
+        assert said not in str(event.to_dict())
+    assert "files_deleted" not in attempted.metadata["details"]
+    assert done.metadata["details"]["files_deleted"] == ["c1_chat.json"]
+
+
+async def test_the_delete_is_refused_when_the_attempt_cannot_be_recorded(route, trail):
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    before = _content(chats / "c1_chat.json")
+    trail.written = unwritable_attempt
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.delete_conversation("c1", _REQUEST, None)
+    assert refused.value.status_code == 503 and _content(chats / "c1_chat.json") == before
+    assert trail.results == ["attempted"]
+
+
+async def test_a_file_that_stays_is_a_failed_row(route, trail, monkeypatch):
+    chats, manager = route
+    _plant(chats / "c1_chat.json")
+    monkeypatch.setattr(manager, "get_session_owner", AsyncMock(side_effect=SessionOwnerUnreadable("c1")))
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(return_value=False))
+    result = await data_storage.delete_conversation("c1", _REQUEST, None)
+    assert result["success"] is False and trail.results == ["attempted", "failed"]
+    assert trail.events[1].metadata["failure"] == "files_remain"
+    assert trail.events[1].metadata["details"]["owner"] == conversation_delete_audit.OWNER_UNREADABLE
+
+
+async def test_an_unknown_chat_is_a_404_and_a_failed_row(route, trail):
+    with pytest.raises(HTTPException) as missing:
+        await data_storage.delete_conversation("nope", _REQUEST, None)
+    assert missing.value.status_code == 404
+    assert trail.results == ["attempted", "failed"] and trail.events[1].metadata["failure"] == "not_found"
+
+
+async def test_a_delete_that_raises_is_an_error_row(route, trail, monkeypatch):
+    chats, manager = route
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(side_effect=StaleGenerationError("c3", 1, 2)))
+    with pytest.raises(StaleGenerationError):
+        await data_storage.delete_conversation("c3", _REQUEST, None)
+    assert trail.results == ["attempted", "error"] and trail.events[1].metadata["failure"] == "StaleGenerationError"
 
 
 def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):

@@ -508,3 +508,24 @@ async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_state_was
     monkeypatch.setattr(chain_head, "read_published", _read_then_commit)
     report = await chain_watch.verify_scheduled()
     assert report.ok and report.from_seq == 4 and report.rows_checked == 1 and report.tail_check == "matched"
+
+
+async def test_an_admin_chat_delete_is_on_the_chain_and_an_edit_of_its_record_is_found(migrated, monkeypatch) -> None:
+    """#21988: the rows go through the canonical durable write, so the chain covers them like any other."""
+    from services.audit import store
+    from services.audit.outcome import SUCCESS, record_control_attempt, record_control_outcome
+
+    sessions, _ = migrated
+
+    @contextlib.asynccontextmanager
+    async def _committing():
+        async with sessions.begin() as session:
+            yield session
+
+    monkeypatch.setattr(store, "db_session_context", _committing)
+    attempt = await record_control_attempt("session.delete", user_id="admin-1", resource="c1", details={"owner": "bob"})
+    assert attempt is not None and await record_control_outcome(attempt, SUCCESS, details={"files_deleted": ["c1"]})
+    report = await _verify()
+    assert report.ok and report.rows_checked == 2
+    await _exec(sessions, "UPDATE audit_logs SET actor = 'someone-else' WHERE chain_seq = 1")
+    assert _found(await _verify()) == {("modified_row", 1)}
