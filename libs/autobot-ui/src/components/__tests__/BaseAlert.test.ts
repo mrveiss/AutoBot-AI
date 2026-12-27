@@ -6,6 +6,7 @@
 // no-shadow design rule.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { defineComponent, h, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import alertSource from '../BaseAlert.vue?raw'
 import BaseAlert, { type AlertVariant } from '../BaseAlert.vue'
@@ -174,7 +175,47 @@ describe('BaseAlert', () => {
     spy.mockRestore()
   })
 
-  it('clears the autoDismiss timer on unmount', () => {
+  describe('as a live region that is inserted with its text already set (#23085)', () => {
+    const withheld = (wrapper: { find: (selector: string) => { exists: () => boolean } }) =>
+      wrapper.find('.aui-alert--settling').exists()
+
+    it.each(VARIANTS)('variant=%s: the region stands before its content is exposed', async (variant) => {
+      vi.useFakeTimers()
+      const failed = ref(false)
+      const wrapper = mount(defineComponent(() => () => (failed.value ? h(BaseAlert, { variant, message: 'It failed' }) : null)))
+      failed.value = true
+      await wrapper.vm.$nextTick()
+      const region = wrapper.get('[aria-live]').element
+      expect(withheld(wrapper)).toBe(true)
+
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(withheld(wrapper)).toBe(false)
+      expect(wrapper.get('[aria-live]').element).toBe(region) // the same region, so showing the text changes it
+      expect(region.textContent).toBe('It failed')
+    })
+
+    it('withholds the content again when a dismissed alert comes back, but not when a shown one changes', async () => {
+      vi.useFakeTimers()
+      const wrapper = mount(BaseAlert, { props: { message: 'a', dismissible: true, dismissLabel: 'Close' } })
+      vi.advanceTimersByTime(100)
+      await wrapper.setProps({ message: 'b' })
+      expect(withheld(wrapper)).toBe(false)
+
+      await wrapper.get('button').trigger('click')
+      await wrapper.setProps({ message: 'c' })
+      expect(withheld(wrapper)).toBe(true)
+      vi.advanceTimersByTime(100)
+      await wrapper.vm.$nextTick()
+      expect(withheld(wrapper)).toBe(false)
+    })
+
+    it('withheld content, buttons included, is out of the accessibility tree', () => {
+      expect(alertSource).toMatch(/\.aui-alert--settling > \* \{\s*visibility: hidden;\s*\}/)
+    })
+  })
+
+  it('clears its timers on unmount', () => {
     vi.useFakeTimers()
     const wrapper = mount(BaseAlert, { props: { autoDismiss: 3000, message: 'm' } })
     wrapper.unmount()

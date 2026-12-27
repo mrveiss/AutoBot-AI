@@ -72,6 +72,33 @@ describe('useFocusTrap activate/deactivate', () => {
     expect(document.activeElement).toBe(first)
   })
 
+  it('skips an element that is hidden by `visibility`', () => {
+    const { activate } = useFocusTrap(build(), { initialFocus: true })
+    first.style.visibility = 'hidden'
+    activate()
+    expect(document.activeElement).toBe(last)
+  })
+
+  it('takes a radio group for one stop: Tab leaves the dialog from whichever radio has the focus', () => {
+    const { activate, deactivate } = useFocusTrap(build(), { listenOnDocument: true })
+    last.remove()
+    const radios = ['a', 'b', 'c'].map((value) => {
+      const radio = document.createElement('input')
+      Object.assign(radio, { type: 'radio', name: 'layout', value, checked: value === 'a' })
+      container.append(radio)
+      return radio
+    })
+    activate()
+    for (const radio of radios) {
+      radio.focus()
+      expect(tab().defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(first)
+    }
+    expect(tab(true).defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(radios[0]) // back to the checked one, as the browser would go
+    deactivate()
+  })
+
   it('wraps Tab on the document only between activate and deactivate with listenOnDocument', () => {
     const { activate, deactivate } = useFocusTrap(build(), { listenOnDocument: true })
     activate()

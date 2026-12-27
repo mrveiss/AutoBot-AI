@@ -60,7 +60,7 @@ export function useInitialFocus(
     await nextTick()
     if (!containerRef.value) return
     const first = preferredTarget(containerRef.value)
-      ?? containerRef.value.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
+      ?? Array.from(containerRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(isTabbable)
     if (first) {
       first.focus()
     } else {

@@ -52,12 +52,15 @@ export const FOCUSABLE_SELECTOR =
  *     `getComputedStyle` rather than `offsetParent` so jsdom-based unit
  *     tests behave the same as real browsers; jsdom's offsetParent is
  *     unreliable because it doesn't compute layout)
+ *   - Skip `visibility:hidden` elements; it is inherited, so the element's own
+ *     computed value covers its ancestors
  *
  * Filed as #5373.
  */
 export function isTabbable(el: HTMLElement): boolean {
   if (el.closest('[aria-hidden="true"]')) return false
   if (el.closest('[inert]')) return false
+  if (getComputedStyle(el).visibility === 'hidden') return false
 
   // Walk the ancestor chain for display:none. getComputedStyle returns the
   // resolved display value (browsers report defaults like "block"/"inline";
@@ -69,6 +72,18 @@ export function isTabbable(el: HTMLElement): boolean {
     current = current.parentElement
   }
   return true
+}
+
+/** Whether both are radios of one group: Tab reaches such a group once, at its checked radio (#22021). */
+function sameRadioGroup(a: Element | null, b: Element | null): boolean {
+  return a instanceof HTMLInputElement && b instanceof HTMLInputElement && a.type === 'radio' && b.type === 'radio'
+    && a.name !== '' && a.name === b.name && a.form === b.form
+}
+
+/** False for a radio that Tab skips, because another one of its group is checked. */
+function isTabStop(el: HTMLElement, among: HTMLElement[]): boolean {
+  if (!(el instanceof HTMLInputElement) || el.checked) return true
+  return !among.some((other) => sameRadioGroup(el, other) && (other as HTMLInputElement).checked)
 }
 
 export interface UseFocusTrapOptions {
@@ -116,9 +131,10 @@ export function useFocusTrap(
 
   function tabbables(): HTMLElement[] {
     if (!containerRef.value) return []
-    return Array.from(
+    const all = Array.from(
       containerRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
     ).filter(isTabbable)
+    return all.filter((el) => isTabStop(el, all))
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -132,12 +148,13 @@ export function useFocusTrap(
 
     const first = focusables[0]
     const last = focusables[focusables.length - 1]
-    const current = document.activeElement
+    // The focused radio may be another one of its group than the checked one; Tab leaves the group from either.
+    const isAt = (stop: HTMLElement) => document.activeElement === stop || sameRadioGroup(document.activeElement, stop)
 
-    if (event.shiftKey && current === first) {
+    if (event.shiftKey && isAt(first)) {
       event.preventDefault()
       last.focus()
-    } else if (!event.shiftKey && current === last) {
+    } else if (!event.shiftKey && isAt(last)) {
       event.preventDefault()
       first.focus()
     }
