@@ -1,7 +1,8 @@
 <template>
   <div v-if="vectorStats" class="vector-chart-section">
     <h4><Icon name="chart-pie" /> {{ $t('knowledge.stats.vectorDistribution') }}</h4>
-    <div class="vector-categories-chart">
+    <BaseAlert v-if="countsUnread" variant="warning">{{ $t('knowledge.stats.figuresUnread') }}</BaseAlert>
+    <div v-else class="vector-categories-chart">
       <div
         v-for="(category, idx) in vectorStats.categories"
         :key="idx"
@@ -40,7 +41,8 @@
  * Issue #11562: Wire in orphaned stats subpanels
  */
 
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
+import { BaseAlert } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useVectorStats } from '@/composables/knowledge/useVectorStats'
 import { useKnowledgeStats } from '@/composables/knowledge/useKnowledgeStats'
@@ -55,10 +57,13 @@ const { vectorStats } = useVectorStats()
 // any other consumer observes the same `categoryFactCounts`.
 const { categoryFactCounts, refreshCategoryFacts } = useKnowledgeStats()
 
+const countsUnread = ref(false)
+
 onMounted(async () => {
   const result = await refreshCategoryFacts()
+  countsUnread.value = result === null
   if (result === null) {
-    logger.warn('Failed to fetch category facts; distribution chart shows zero counts')
+    logger.warn('Failed to fetch category facts; distribution chart is not shown')
   }
 })
 

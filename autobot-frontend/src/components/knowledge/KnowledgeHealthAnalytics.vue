@@ -9,8 +9,11 @@
       </button>
     </div>
 
+    <!-- In place of figures that would all be 0 because nothing could be read (#22356) -->
+    <BaseAlert v-if="figuresUnread" variant="warning">{{ $t('knowledge.stats.figuresUnread') }}</BaseAlert>
+
     <!-- Vector Categories Distribution Chart -->
-    <VectorStatsSection />
+    <VectorStatsSection v-if="!figuresUnread" />
 
     <!-- Document Change Feed Section (PROMINENT) -->
     <div class="change-feed-section-wrapper">
@@ -23,6 +26,7 @@
 
     <!-- Compact Overview Row -->
     <StatsOverviewCards
+      v-if="!figuresUnread"
       :document-count="store.documentCount"
       :category-count="store.categoryCount"
       :unique-tags-count="store.allTags.length"
@@ -34,6 +38,7 @@
 
     <!-- Charts Section -->
     <StatsChartsSection
+      v-if="!figuresUnread"
       :top-categories="topCategories"
       :max-category-count="maxCategoryCount"
       :documents-by-type="documentsByType"
@@ -48,6 +53,7 @@
 
     <!-- Actions -->
     <StatsActionsPanel
+      v-if="!figuresUnread"
       @export="exportStats"
       @generate-report="generateReport"
     />
@@ -60,10 +66,12 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import { useKnowledgeListStatus } from '@/stores/useKnowledgeListStatus'
+import type { DetailedKnowledgeStats } from '@/models/repositories/KnowledgeRepository'
 import { useKnowledgeController } from '@/models/controllers/index'
 import DocumentChangeFeed from '@/components/knowledge/DocumentChangeFeed.vue'
 import { formatFileSize, formatISOString, isoDateStamp } from '@/utils/formatHelpers'
-import { saveTextFile } from '@autobot/ui'
+import { BaseAlert, saveTextFile } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import {
@@ -92,7 +100,7 @@ interface Activity {
 
 interface KnowledgeController {
   refreshStats: () => Promise<void>
-  getDetailedStats: () => Promise<Record<string, number | string | boolean | object>>
+  getDetailedStats: () => Promise<Partial<DetailedKnowledgeStats>>
 }
 
 const store = useKnowledgeStore()
@@ -111,6 +119,9 @@ try {
 }
 
 // State
+const listStatus = useKnowledgeListStatus()
+const statsUnread = ref(false)
+const figuresUnread = computed(() => statsUnread.value || listStatus.categoriesDegraded)
 const recentActivities = ref<Activity[]>([])
 const { message: errorMessage, show: showErrorNotification, clear: clearError } = useTransientError()
 
@@ -190,7 +201,7 @@ const recentDocsCount = computed(() => {
 
 // Methods
 const generateRecentActivities = () => {
-  const activities: Activity[] = store.documents
+  const activities: Activity[] = [...store.documents]
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 10)
     .map(doc => {
@@ -210,19 +221,22 @@ const generateRecentActivities = () => {
 const refreshStats = async () => {
   try {
     if (controller && typeof controller.refreshStats === 'function') {
-      await controller.refreshStats()
+      void controller.refreshStats() // never rejects; a failed read arrives as listStatus.categoriesDegraded
     } else {
       logger.warn('Controller refreshStats method not available')
     }
 
     if (controller && typeof controller.getDetailedStats === 'function') {
-      await controller.getDetailedStats()
+      const detail = await controller.getDetailedStats()
+      // Only an explicit "not degraded" makes a 0 a fact; an answer without it says nothing (#22356).
+      statsUnread.value = detail?.degraded !== false || detail.status === 'offline'
     } else {
       logger.warn('Controller getDetailedStats method not available')
     }
 
     generateRecentActivities()
   } catch (error) {
+    statsUnread.value = true
     logger.error('Failed to refresh stats:', error)
     const errorMsg = error instanceof Error ? error.message : String(error)
     showErrorNotification(`Failed to load statistics: ${errorMsg}`)

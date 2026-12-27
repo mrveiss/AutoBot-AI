@@ -26,6 +26,7 @@ import type {
   CreateConnectorRequest,
   UpdateConnectorRequest,
   KnowledgeStatsBasic,
+  KnowledgeCategoriesResponse,
   KnowledgeCategoryEntry as ApiKnowledgeCategoryEntry,
   DetailedKnowledgeStats as ApiDetailedKnowledgeStats
 } from '@/types/api-contract'
@@ -435,7 +436,7 @@ export class KnowledgeRepository extends ApiRepository {
         smallest_fact_size: 0
       },
       rag_available: data?.rag_available ?? false,
-      degraded: data?.degraded ?? false
+      degraded: data?.degraded ?? true // no answer is not a healthy answer (#22356)
     }
   }
 
@@ -444,16 +445,13 @@ export class KnowledgeRepository extends ApiRepository {
    *
    * Issue #5215: backend returns `{categories: KnowledgeCategoryEntry[], total}`;
    * the previous declaration promised `string[]`. We unwrap the envelope so
-   * callers (e.g. `KnowledgeController.loadCategories`) receive real
-   * `{name, count, id}` rows instead of having to probe the unexpected shape.
+   * callers receive real `{name, count, id}` rows. `degraded` (#22356): the counts could not
+   * be read, or there was no usable answer; an empty list then says nothing.
    */
-  async getCategories(): Promise<KnowledgeCategoryEntry[]> {
-    const response = await this.get<{
-      categories: KnowledgeCategoryEntry[]
-      total: number
-    }>(`${getApiBase()}/knowledge_base/categories`)
+  async getCategories(): Promise<{ rows: KnowledgeCategoryEntry[]; degraded: boolean }> {
+    const response = await this.get<KnowledgeCategoriesResponse>(`${getApiBase()}/knowledge_base/categories`)
     const list = response?.data?.categories
-    return Array.isArray(list) ? list : []
+    return Array.isArray(list) ? { rows: list, degraded: response.data.degraded ?? true } : { rows: [], degraded: true }
   }
 
   /**

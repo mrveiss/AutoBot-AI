@@ -108,11 +108,11 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/config/ssot-config.ts": 771,  # #22750 -31, #23392 -1
     "autobot-frontend/src/models/controllers/ChatController.ts": 1071,
     "autobot-frontend/src/models/repositories/ChatRepository.ts": 623,
-    "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 865,
+    "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 863,
     "autobot-frontend/src/router/index.ts": 1288,  # #20605 + #20631: 1385 -> 1305
     "autobot-frontend/src/services/GlobalWebSocketService.ts": 901,
     "autobot-frontend/src/stores/useChatStore.ts": 1122,
-    "autobot-frontend/src/stores/useKnowledgeStore.ts": 806,
+    "autobot-frontend/src/stores/useKnowledgeStore.ts": 803,
     "autobot-frontend/src/utils/RumAgent.ts": 851,
     "autobot-frontend/src/utils/debugUtils.ts": 620,
     "autobot-frontend/src/views/AdminUsersView.vue": 751,  # #20670: 796 -> 751, role and admin cells extracted

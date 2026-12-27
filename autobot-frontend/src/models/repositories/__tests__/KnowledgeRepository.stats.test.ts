@@ -112,7 +112,8 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
             largest_fact_size: 512,
             smallest_fact_size: 8
           },
-          rag_available: true
+          rag_available: true,
+          degraded: false
         }
       })
 
@@ -126,6 +127,7 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
       expect(result.category_breakdown).toEqual({ memory: 5 })
       expect(result.size_metrics.total_content_size).toBe(1024)
       expect(result.rag_available).toBe(true)
+      expect(result.degraded).toBe(false)
     })
 
     it('coerces a missing envelope into a safe zeroed default', async () => {
@@ -154,38 +156,41 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
         smallest_fact_size: 0
       })
       expect(result.rag_available).toBe(false)
+      expect(result.degraded).toBe(true) // zeros nobody sent are not figures (#22356)
     })
   })
 
   describe('getCategories — /knowledge_base/categories', () => {
-    it('unwraps {categories, total} envelope into a bare KnowledgeCategoryEntry[]', async () => {
+    it('unwraps the envelope into its rows and its degraded flag', async () => {
       getSpy.mockResolvedValue({
         data: {
           categories: [
             { name: 'autobot_memory', count: 0, id: 'autobot_memory' },
             { name: 'autobot_docs', count: 5638, id: 'autobot_docs' }
           ],
-          total: 2
+          total: 2,
+          degraded: false
         }
       })
 
-      const result = await repo.getCategories()
+      const { rows: result, degraded } = await repo.getCategories()
 
+      expect(degraded).toBe(false)
       expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/categories')
       expect(result).toHaveLength(2)
       expect(result[0]).toEqual({ name: 'autobot_memory', count: 0, id: 'autobot_memory' })
       expect(result[1].count).toBe(5638)
     })
 
-    it('returns [] when the envelope is missing or malformed', async () => {
-      getSpy.mockResolvedValue({ data: undefined })
-      expect(await repo.getCategories()).toEqual([])
+    it.each([undefined, {}, { categories: 'not-an-array' }])('gives no rows and says so for the answer %j', async (data) => {
+      getSpy.mockResolvedValue({ data })
+      expect(await repo.getCategories()).toEqual({ rows: [], degraded: true })
+    })
 
-      getSpy.mockResolvedValue({ data: {} })
-      expect(await repo.getCategories()).toEqual([])
-
-      getSpy.mockResolvedValue({ data: { categories: 'not-an-array' } })
-      expect(await repo.getCategories()).toEqual([])
+    it('passes on that the counts could not be read (#22356)', async () => {
+      const rows = [{ name: 'a', count: 0, id: 'a' }]
+      getSpy.mockResolvedValue({ data: { categories: rows, total: 1, degraded: true } })
+      expect(await repo.getCategories()).toEqual({ rows, degraded: true })
     })
   })
 })
