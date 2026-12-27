@@ -42,6 +42,7 @@
       - software-properties-common
       - build-essential
     state: present
+  become: true
   tags: ['slm', 'packages']
 
 # ==========================================================
@@ -71,6 +72,7 @@
     # shell update below tolerates the same Launchpad timeouts that this
     # PPA add would otherwise abort on.
     update_cache: false
+  become: true
   tags: ['slm', 'packages', 'ansible']
 
 - name: "SLM | Refresh apt cache after PPA add (best-effort; #6719)"
@@ -88,6 +90,7 @@
   ansible.builtin.apt:
     name: ansible
     state: present
+  become: true
   tags: ['slm', 'packages', 'ansible']
 
 # ==========================================================
@@ -99,6 +102,7 @@
     shell: /bin/bash
     create_home: true
     state: present
+  become: true
   tags: ['slm', 'user']
 
 - name: "SLM | Create directory structure"
@@ -108,6 +112,7 @@
     mode: "0755"
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   loop:
     - "{{ slm_base_dir }}"
     - "{{ slm_backend_dir }}"
@@ -133,6 +138,7 @@
     mode: "0750"
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   tags: ['slm', 'directories', 'backup']
 
 # ==========================================================
@@ -161,6 +167,7 @@
     path: /etc/systemd/system/nginx.service.d
     state: directory
     mode: "0755"
+  become: true
   tags: ['slm', 'nginx', 'tls']
 
 - name: "SLM | Deploy nginx SSL cert pre-check"
@@ -168,6 +175,7 @@
     src: nginx-override.conf.j2
     dest: /etc/systemd/system/nginx.service.d/ssl-cert-check.conf
     mode: "0644"
+  become: true
   notify:
     - reload systemd
     - restart nginx
@@ -205,6 +213,7 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   notify: restart slm backend
   tags: ['slm', 'backend', 'deploy']
 
@@ -247,6 +256,7 @@
 - name: "SLM | Check if requirements.txt exists"
   ansible.builtin.stat:
     path: "{{ slm_backend_dir }}/requirements.txt"
+  become: true
   register: slm_requirements_stat
   tags: ['slm', 'backend']
 
@@ -261,6 +271,7 @@
     cmd: >-
       {{ slm_backend_dir }}/venv/bin/python3 --version 2>/dev/null
       | grep -oP '\d+\.\d+'
+  become: true
   register: _venv_py_version
   changed_when: false
   # (#2872) Intentional: venv may not exist yet on fresh install;
@@ -274,6 +285,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/venv"
     state: absent
+  become: true
   when:
     - slm_requirements_stat.stat.exists
     - _venv_py_version.rc != 0 or _venv_py_version.stdout != python_interpreter_version
@@ -284,6 +296,7 @@
 - name: "SLM | Check venv health (pip importable, #7052)"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/python3 -c 'import pip'"
+  become: true
   register: _slm_venv_health
   changed_when: false
   failed_when: false
@@ -297,6 +310,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/venv"
     state: absent
+  become: true
   when:
     - slm_requirements_stat.stat.exists
     - (_slm_venv_health.rc | default(0)) != 0
@@ -306,6 +320,7 @@
   ansible.builtin.command:
     cmd: "{{ python_interpreter_binary }} -m venv {{ slm_backend_dir }}/venv"
     creates: "{{ slm_backend_dir }}/venv/bin/python"
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_requirements_stat.stat.exists
   tags: ['slm', 'backend']
@@ -313,6 +328,7 @@
 - name: "SLM | Bootstrap pip in virtual environment"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/python3 -m ensurepip --upgrade"
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_requirements_stat.stat.exists
   changed_when: true
@@ -329,6 +345,7 @@
       - "--exclude=*.pyc"
       - "--exclude=*.egg-info"
       - "--exclude=.git"
+  become: true
   when: slm_requirements_stat.stat.exists
   tags: ['slm', 'backend']
 
@@ -343,6 +360,7 @@
 - name: "SLM | Stat embedded autobot_shared path in SLM backend dir (#10912)"
   ansible.builtin.stat:
     path: "{{ slm_backend_dir }}/autobot_shared"
+  become: true
   register: _slm_embedded_shared_stat
   tags: ['slm', 'backend']
 
@@ -352,6 +370,7 @@
   ansible.builtin.file:
     path: "{{ slm_backend_dir }}/autobot_shared"
     state: absent
+  become: true
   when:
     - _slm_embedded_shared_stat.stat.exists
     - not _slm_embedded_shared_stat.stat.islnk
@@ -373,6 +392,7 @@
     force: true
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
+  become: true
   tags: ['slm', 'backend']
 
 # #17339: this venv is the one that runs the builtin updater, so a husk here
@@ -387,6 +407,7 @@
 - name: "SLM | Install autobot_shared in venv (editable)"
   ansible.builtin.command:
     cmd: "{{ slm_backend_dir }}/venv/bin/pip install -e {{ slm_base_dir }}/autobot_shared"
+  become: true
   become_user: "{{ slm_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "120"
@@ -415,6 +436,7 @@
     virtualenv: "{{ slm_backend_dir }}/venv"
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   environment:
     PIP_DEFAULT_TIMEOUT: "120"
@@ -428,6 +450,7 @@
 - name: "SLM | Check if secrets file exists"
   ansible.builtin.stat:
     path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+  become: true
   register: slm_secrets_stat
   tags: ['slm', 'secrets']
 
@@ -551,6 +574,7 @@
     owner: "{{ slm_user }}"
     group: "{{ slm_group }}"
     mode: "0600"
+  become: true
   diff: false  # the file carries secrets (#20941)
   when: not slm_secrets_stat.stat.exists
   no_log: true
@@ -563,6 +587,7 @@
     cmd: >-
       grep -q '^SLM_AUTH_TOKEN='
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_auth_tok_check
   changed_when: false
   failed_when: false
@@ -577,6 +602,7 @@
     line: >-
       SLM_AUTH_TOKEN={{ lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_auth_tok_check.rc != 0
@@ -596,6 +622,7 @@
     cmd: >-
       grep -q '^AUTOBOT_CHROMADB_AUTH_TOKEN=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_chroma_tok_check
   changed_when: false
   failed_when: false
@@ -612,6 +639,7 @@
          if (chromadb_auth_token | default('') | trim | length > 0)
          else lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_chroma_tok_check.rc != 0
@@ -631,6 +659,7 @@
     cmd: >-
       grep -q '^AUTOBOT_REDIS_PASSWORD=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_redis_pw_check
   changed_when: false
   failed_when: false
@@ -643,6 +672,7 @@
     cmd: >-
       grep -q '^AUTOBOT_REDIS_USERNAME=.\+'
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
+  become: true
   register: _slm_redis_user_check
   changed_when: false
   failed_when: false
@@ -655,6 +685,7 @@
     regexp: "^AUTOBOT_REDIS_USERNAME="
     line: "AUTOBOT_REDIS_USERNAME={{ slm_redis_username }}"
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_redis_user_check.rc != 0
@@ -670,6 +701,7 @@
          if (slm_redis_password | default('') | trim | length > 0)
          else lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
     create: false
+  become: true
   when:
     - slm_secrets_stat.stat.exists
     - _slm_redis_pw_check.rc != 0
@@ -722,12 +754,14 @@
 - name: "SLM | #12297: stat db-credentials.env"
   ansible.builtin.stat:
     path: "{{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }}"
+  become: true
   register: _slm_dbcreds_stat
   tags: ['slm', 'secrets']
 
 - name: "SLM | #12297: stat slm-secrets.env"
   ansible.builtin.stat:
     path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+  become: true
   register: _slm_secrets_file_stat
   tags: ['slm', 'secrets']
 
@@ -740,12 +774,14 @@
     - name: "SLM | #12297: slurp db-credentials.env"
       ansible.builtin.slurp:
         src: "{{ postgresql_credentials_dir }}/{{ postgresql_credentials_file }}"
+      become: true
       register: _slm_dbcreds_raw
       no_log: true
 
     - name: "SLM | #12297: slurp slm-secrets.env"
       ansible.builtin.slurp:
         src: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+      become: true
       register: _slm_secrets_raw
       no_log: true
 
@@ -771,6 +807,7 @@
         path: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
         regexp: "^{{ item | regex_escape }}=.*$"
         state: absent
+      become: true
       loop: "{{ _slm_dbcreds_urls.keys() | list }}"
       when: >-
         item in _slm_secrets_urls
@@ -793,6 +830,7 @@
     - name: "SLM | #12297: re-read slm-secrets.env after strip"
       ansible.builtin.slurp:
         src: "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+      become: true
       register: _slm_secrets_after
       no_log: true
 
@@ -890,6 +928,7 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   tags: ['slm', 'frontend']
 
 # Sync libs/ so the @autobot/ui shared kit file: dep resolves (#10750 C2c).
@@ -920,11 +959,13 @@
       - "--exclude=/.autobot_sync_deletions_commit"
       - "--exclude=/ansible/enroll.yml"
     delete: true
+  become: true
   tags: ['slm', 'frontend']
 
 - name: "SLM | Check if package.json exists"
   ansible.builtin.stat:
     path: "{{ slm_frontend_dir }}/package.json"
+  become: true
   register: slm_package_json
   tags: ['slm', 'frontend']
 
@@ -936,6 +977,7 @@
   ansible.builtin.file:
     path: "{{ slm_frontend_dir }}/node_modules/@autobot"
     state: absent
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
@@ -944,6 +986,7 @@
   community.general.npm:
     path: "{{ slm_frontend_dir }}"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   when: slm_frontend_build and slm_package_json.stat.exists
   tags: ['slm', 'frontend']
@@ -973,6 +1016,7 @@
 - name: "SLM | Check if user frontend package.json exists"
   ansible.builtin.stat:
     path: "{{ frontend_dist_dir | dirname }}/package.json"
+  become: true
   register: user_frontend_package_json
   tags: ['slm', 'frontend', 'colocated']
 
@@ -980,6 +1024,7 @@
   ansible.builtin.file:
     path: "{{ frontend_dist_dir | dirname }}/node_modules/@autobot"
     state: absent
+  become: true
   become_user: "{{ slm_user }}"
   when: user_frontend_package_json.stat.exists | default(false)
   tags: ['slm', 'frontend', 'colocated']
@@ -988,6 +1033,7 @@
   community.general.npm:
     path: "{{ frontend_dist_dir | dirname }}"
     state: present
+  become: true
   become_user: "{{ slm_user }}"
   when:
     - user_frontend_package_json.stat.exists | default(false)
@@ -1075,6 +1121,7 @@
   ansible.builtin.file:
     path: /etc/nginx/sites-enabled/default
     state: absent
+  become: true
   notify: reload nginx
   tags: ['slm', 'nginx']
 
@@ -1083,6 +1130,7 @@
     name: nginx
     state: started
     enabled: true
+  become: true
   tags: ['slm', 'nginx']
 
 # ==========================================================
@@ -1090,6 +1138,7 @@
 # ==========================================================
 - name: "SLM | Check if UFW is installed"
   ansible.builtin.command: which ufw
+  become: true
   register: _slm_ufw_check
   changed_when: false
   # (#2872) Intentional: UFW may not be installed on all hosts.
@@ -1102,6 +1151,7 @@
     port: "80"
     proto: tcp
     comment: "HTTP - AutoBot SLM"
+  become: true
   when: _slm_ufw_check.rc == 0
   tags: ['slm', 'firewall']
 
@@ -1111,6 +1161,7 @@
     port: "{{ slm_nginx_tls_port }}"
     proto: tcp
     comment: "HTTPS - AutoBot SLM"
+  become: true
   when: _slm_ufw_check.rc == 0
   tags: ['slm', 'firewall']
 
@@ -1169,6 +1220,7 @@
   ansible.builtin.systemd:
     name: "{{ slm_backend_service }}"
     state: started
+  become: true
   tags: ['slm', 'service']
 
 - name: "SLM | Flush handlers to apply pending restarts"
@@ -1181,6 +1233,7 @@
 - name: "SLM | Check service state before health poll (#7920)"
   ansible.builtin.command:
     cmd: systemctl is-active {{ slm_backend_service }}
+  become: true
   register: _slm_pre_health_active
   changed_when: false
   failed_when: false
@@ -1193,6 +1246,7 @@
       journalctl -u {{ slm_backend_service }} -n 100 --no-pager 2>&1 ||
       tail -100 {{ slm_log_dir }}/slm-backend.log 2>/dev/null ||
       echo "No logs available yet"
+  become: true
   register: _slm_startup_log
   changed_when: false
   failed_when: false
@@ -1230,6 +1284,7 @@
           journalctl -u {{ slm_backend_service }} -n 100 --no-pager 2>&1 ||
           tail -100 {{ slm_log_dir }}/slm-backend.log 2>/dev/null ||
           echo "No logs available yet"
+      become: true
       register: _slm_backend_log_output
       changed_when: false
       failed_when: false
@@ -1242,6 +1297,7 @@
         owner: "{{ slm_user }}"
         group: "{{ slm_group }}"
         mode: '0640'
+      become: true
       changed_when: false
       failed_when: false
       tags: ['slm', 'service', 'debug']
@@ -1265,6 +1321,7 @@
       grep '^SLM_ADMIN_PASSWORD='
       {{ slm_credentials_dir }}/{{ slm_credentials_file }}
       | cut -d= -f2
+  become: true
   register: _slm_admin_password_result
   changed_when: false
   no_log: true
@@ -1287,6 +1344,7 @@
     group: root
     mode: "0755"
     remote_src: true
+  become: true
   tags: ['slm', 'admin-cli']
 
 - name: "SLM | Display deployment summary"

@@ -61,6 +61,9 @@ from __future__ import annotations
 import html
 import re
 
+# #23295: the opening that counts as an attempted call; shared with the guards on outside text (#23751).
+from autobot_shared.tool_call_syntax import TOOL_CALL_ATTEMPT_OPENING_RE
+
 # Issue #380 / #11693: cosmetic normalizers — collapse an accidental space
 # in the tag spelling (`<TOOL_ CALL` / `</TOOL_ CALL>`) before parsing.
 TOOL_CALL_OPEN_RE = re.compile(r"<TOOL_\s+CALL")
@@ -82,11 +85,6 @@ TOOL_CALL_COMPLETE_RE = re.compile(r"</\s*tool_?\s*call\b\s*>?", re.IGNORECASE)
 # `</toolbox` from matching here.
 TOOL_CALL_BARE_CLOSE_RE = re.compile(r"</\s*tool\b", re.IGNORECASE)
 TOOL_CALL_OPENING_RE = re.compile(r"<\s*tool_?\s*call\b[^>]*>", re.IGNORECASE)
-# #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes or a self-closing slash, or
-# a payload follows it (JSON, a nested element, a fence or `fn(`). `call_opening_re` also counts one with a closer.
-TOOL_CALL_ATTEMPT_OPENING_RE = re.compile(
-    r"<\s*tool_?\s*call\b(?:(?!\s*>)[^>]*>|\s*>(?=\s*(?:[{\[<]|```|[\w.]+\()))", re.IGNORECASE
-)
 # #21843: generation cut off inside the opening tag (no `>` before the end of the text). Anchored to the end and to
 # a first attribute (`name=`, `tool=`) so prose that merely mentions the tag is not mistaken for a truncated call.
 TOOL_CALL_TRUNCATED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\s+[\w-]+\s*=[^>]*\Z", re.IGNORECASE)

@@ -630,14 +630,14 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
-        (#11261) is an untrusted reference block of similar past turns, prepended
-        so the model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection, wasted window).
+        ``trajectory_context`` (#11261) is an untrusted reference block of similar past turns, prepended so the
+        model can reuse prior solutions without treating them as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.
         """
+        from security.withheld_notices import withheld_status_line
         from services.knowledge.grounding import keep_cited_sources
 
         retrieved = knowledge_context
@@ -645,7 +645,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
         knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
-        prefix = ""
+        prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
         if trajectory_context:

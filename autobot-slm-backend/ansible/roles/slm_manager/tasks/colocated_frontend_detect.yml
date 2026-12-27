@@ -23,6 +23,7 @@
 - name: "SLM | Detect co-located user frontend (#3013)"
   ansible.builtin.stat:
     path: "{{ frontend_dist_dir | dirname }}/package.json"
+  become: true
   register: _colocated_frontend_check
   tags: ['slm', 'frontend', 'nginx']
 

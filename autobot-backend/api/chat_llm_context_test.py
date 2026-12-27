@@ -260,11 +260,11 @@ class TestWebsocketTelemetryPinnedDecision:
         # (it is written straight to history), but it is a non-conversational
         # entry the LLM context builders must exclude, so the set carries it
         # on top of the dispatch table.
-        from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
+        from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE
 
         assert NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES == (
             set(MESSAGE_TYPE_FORMATTERS) - {"user_message", "llm_response"}
-        ) | {ATTACHMENT_NOTICE_TYPE}
+        ) | {ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE}
         assert ATTACHMENT_NOTICE_TYPE in NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
         assert ATTACHMENT_NOTICE_TYPE not in MESSAGE_TYPE_FORMATTERS
         assert "tool_output" in NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES

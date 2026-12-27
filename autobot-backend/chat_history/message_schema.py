@@ -77,11 +77,18 @@ _CONVERSATION_ROLES = frozenset({_CALLER_ROLE, _RESPONDER_ROLE})
 #: model asked to continue or distil the conversation must not read it as something said in it.
 ATTACHMENT_NOTICE_TYPE = "attachment_notice"
 
+#: A stored notice that the content firewall held something back (#17820). Shown to the user, never a turn.
+CONTENT_NOTICE_TYPE = "content_notice"
+
+#: Every stored notice kind: what a model never reads as conversation.
+NOTICE_MESSAGE_TYPES = frozenset({ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE})
+
 #: Stored kinds that record what a turn DID (a command's output, a request for approval), not what was said in
 #: it (#21228). ``as_llm_messages`` skips them, so skill distillation never reads them as dialogue.
-RECORD_MESSAGE_TYPES = frozenset(
-    {ATTACHMENT_NOTICE_TYPE, MessageTypes.TERMINAL_OUTPUT.value, MessageTypes.COMMAND_APPROVAL_REQUEST.value}
-)
+RECORD_MESSAGE_TYPES = NOTICE_MESSAGE_TYPES | {
+    MessageTypes.TERMINAL_OUTPUT.value,
+    MessageTypes.COMMAND_APPROVAL_REQUEST.value,
+}
 
 
 def message_role(message: Dict[str, Any], default: str = _UNKNOWN_ROLE) -> str:
@@ -216,7 +223,7 @@ def as_llm_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     The single call for "give me this conversation as the model would see it",
     whichever schema it was stored in. Non-dict entries are skipped rather than
     raising: malformed history is data, not a programming error. A stored record of a turn
-    (``RECORD_MESSAGE_TYPES``: the attachment notice #21006, terminal output and approval requests #21228) is not
+    (``RECORD_MESSAGE_TYPES``: the stored notices #21006/#17820, terminal output and approval requests #21228) is not
     conversation and is skipped, so skill distillation and every other reader of this function never see it.
     """
     normalised: List[Dict[str, str]] = []
