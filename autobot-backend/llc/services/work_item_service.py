@@ -37,6 +37,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import delete_if_value
 from autobot_shared.ssot_constants import QueryDefaults
 
+from ..company_scope import belongs_to_company
 from ..exceptions import PublicMessageMixin
 from ..models.activity import ActorType
 from ..models.enums import (
@@ -728,7 +729,7 @@ class WorkItemService(LLCServiceBase):
             select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
         )
         item = result.scalar_one_or_none()
-        if item is None or (company_id is not None and str(item.company_id) != str(company_id)):
+        if item is None or (company_id is not None and not belongs_to_company(item, company_id)):
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
         return item
 
