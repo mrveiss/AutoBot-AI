@@ -16,7 +16,8 @@ and, for a class listed with its reason (``_OWN_TEXTS``, ``_SAFE_TEXTS_HERE``), 
 ``exc_info``, ``logger.exception`` and ``format_exc()`` print the exception text, so they are refused too. A slice or a
 string method does not change that: ``name[:8]`` and ``str(exc).strip()`` are refused. An argument annotated with a
 class named like an exception (``_EXCEPTION_NAMES``), or an annotated one called ``exc``, counts as a caught one. So
-does a variable that a handler gives the exception's text (``message = str(exc)``), as far as the handler goes.
+does a variable that a handler gives the exception's text (``message = str(exc)``), as far as the handler goes. The
+order of the lines is not followed: such a variable counts also where it holds another text.
 
 **The boundary, declared.** Not seen: a file whose name says none of the three words, except the parts in
 ``_ALSO_READ``; a name held under another identifier; an exception's text that is logged after its handler has ended, or
@@ -153,6 +154,8 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     "autobot-backend/auth_middleware.py": ("_get_rs256_keypair",),
     "autobot-backend/integrations/communication_integration.py": ("_post_webhook",),
     "autobot-backend/integrations/project_management_integration.py": (
+        "test_connection",
+        "execute_action",
         "_jira_request",
         "_trello_request",
         "_asana_request",
@@ -189,6 +192,7 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
         "set_password_epoch",
         "record_password_epoch",
     ),
+    "autobot_shared/http_client_manager.py": ("request",),
 }
 _LOG_METHODS = frozenset({"debug", "info", "warning", "error", "exception", "critical", "log"})
 _NAME_HOLDERS = frozenset({"name", "names", "key", "secret_name", "key_name", "key_path", "secret_key_name"})
@@ -389,15 +393,26 @@ def _exceptions_bound_by(node: ast.AST, safe: frozenset[str]) -> dict[str, bool]
 def _texts_kept(handler: ast.ExceptHandler, caught: Mapping[str, bool]) -> dict[str, bool]:
     """The variables that *handler* gives the text of a caught exception, with what holds for that exception."""
     kept: dict[str, bool] = {}
-    assigned = [n for n in ast.walk(handler) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value]
+    assigned = list(_assignments(handler))
     for _pass in assigned:  # one text may be made from another
         known = {**caught, **kept}
-        for n in assigned:
-            leaks = [m.id for leak in _leaks(n.value, known) for m in ast.walk(leak) if isinstance(m, ast.Name)]
+        for target, value in assigned:
+            leaks = [m.id for leak in _leaks(value, known) for m in ast.walk(leak) if isinstance(m, ast.Name)]
             quoted = [known[name] for name in leaks if name in known]
-            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-            kept.update({t.id: any(quoted) for t in targets if quoted and isinstance(t, ast.Name)})
+            kept.update({target.id: any(quoted)} if quoted and isinstance(target, ast.Name) else {})
     return kept
+
+
+def _assignments(handler: ast.ExceptHandler) -> Iterator[tuple[ast.AST, ast.AST]]:
+    """Every ``(target, value)`` of *handler*; ``a, b = x, y`` gives two."""
+    for node in ast.walk(handler):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) or not node.value:
+            continue
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple):
+                yield from zip(target.elts, node.value.elts)
+            else:
+                yield target, node.value
 
 
 def _calls(
@@ -549,6 +564,8 @@ def test_a_variable_that_holds_the_text_of_an_exception_counts_as_it() -> None:
         ("first = str(exc); text = first[:80]; logger.error(text)", ["text"]),
         ("logger.error(text) if (text := repr(exc)) else None", ["text"]),
         ("text = str(exc); logger.error(safe_log_text(text))", ["safe_log_text(text)"]),
+        ("text = 'failed: '; text += str(exc); logger.error(text)", ["text"]),
+        ("text, code = str(exc), 5; logger.error('%s %s', text, code)", ["text"]),
         ("text = describe_failure(exc); logger.error(text)", []),
         ("kind = type(exc).__name__; logger.error(kind)", []),
         ("code = exc.status; logger.error('failed: %s', code)", []),

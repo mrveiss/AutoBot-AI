@@ -61,6 +61,19 @@ async def test_a_failed_request_is_logged_by_its_host_and_never_by_its_address(c
     assert "hunter2" not in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_a_failed_pool_adjustment_logs_its_class_and_not_its_text(caplog):
+    client = HTTPClientManager()
+    session = AsyncMock(request=AsyncMock(side_effect=ConnectionError("x")))
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(side_effect=RuntimeError("hunter2"))),
+        pytest.raises(ConnectionError),
+    ):
+        await client.request("GET", "http://unreachable")
+    assert "pool adjustment failed: RuntimeError" in caplog.text and "hunter2" not in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # tracked_session() — raw get_session() users must defer pool recreation
 # (#11656)

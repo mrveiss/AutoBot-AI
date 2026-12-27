@@ -233,7 +233,7 @@ class TelegramBotService:
         }
         async with get_http_client().tracked_request("POST", url, json=payload) as response:
             if response.status != 200:
-                raise await self._refused("setWebhook", response, secret_token)
+                raise await self._refused("setWebhook", response, secret_token, webhook_url)
 
             result = await response.json()
             # The host only: a path can hold a token

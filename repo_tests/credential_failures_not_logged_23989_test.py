@@ -244,9 +244,10 @@ def test_the_text_of_a_type_error_stays_on_one_line_and_is_masked() -> None:
 
 
 _CHAT = SimpleNamespace(base_url="https://example.com/bot", _egress_denied=AsyncMock(return_value=None))
+_HOOK = "hook-with-a-token"
 _REFUSED_CALLS = {
     "send_message": ("c1", "hi"),
-    "set_webhook": ("https://example.com/hook", "sent-with-the-request"),
+    "set_webhook": (f"https://example.com/{_HOOK}", "sent-with-the-request"),
     "get_webhook_info": (),
     "get_file": ("f1",),
     "download_file": ("a/b",),
@@ -258,20 +259,27 @@ _REFUSED_CALLS = {
 @pytest.mark.parametrize("name", _REFUSED_CALLS)
 def test_a_refused_telegram_request_logs_the_answer_without_the_credentials(name, caplog) -> None:
     path = "autobot-backend/services/telegram_bot_service.py"
-    client = _answering(400, f"Bad Request\nfor bot{VALUE} with sent-with-the-request")
+    client = _answering(400, f"Bad Request\nfor bot{VALUE} with sent-with-the-request to https://example.com/{_HOOK}")
     names = {"get_http_client": client, "TelegramRequestFailed": _Refused}
     refuse, _scope = _handler(path, "_refused", names)
     run, _scope = _handler(path, name, names)
     service = SimpleNamespace(**vars(_CHAT), bot_token=VALUE)
     service._refused = lambda *args: refuse(service, *args)
-    secret_too = name == "set_webhook"  # only this request carries the webhook's secret
+    secret_too = name == "set_webhook"  # only this request carries the webhook's secret and address
 
     with caplog.at_level(logging.DEBUG, logger=_LOG.name), pytest.raises(_Refused) as raised:
         asyncio.run(run(service, *_REFUSED_CALLS[name]))
 
     assert "400" in caplog.text and "Bad Request" in caplog.text and VALUE not in caplog.text + str(raised.value)
-    assert ("sent-with-the-request" in caplog.text) != secret_too
+    assert ("sent-with-the-request" in caplog.text) != secret_too and (_HOOK in caplog.text) != secret_too
     assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
+
+
+def _constant(path: str, name: str):
+    """The literal that *path* gives the module's constant *name*."""
+    tree = parse_cache.parse((repo_root() / path).read_text(encoding="utf-8"))
+    (value,) = [n.value for n in tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == name]
+    return ast.literal_eval(value)
 
 
 @pytest.mark.parametrize(
@@ -281,7 +289,7 @@ def test_only_a_refused_token_is_called_wrong(status_code, account) -> None:
     """A limit or an outage says nothing about the token, so it is not answered like a wrong one."""
     path = "autobot-backend/services/telegram_bot_service.py"
     names = {"get_http_client": _answering(status_code, "no"), "TelegramRequestFailed": _Refused}
-    run, _scope = _handler(path, "get_me", {**names, "_TOKEN_REFUSED": (401, 404)})
+    run, _scope = _handler(path, "get_me", {**names, "_TOKEN_REFUSED": _constant(path, "_TOKEN_REFUSED")})
     service = SimpleNamespace(bot_token=VALUE, base_url=VALUE, _refused=AsyncMock(return_value=_Refused(status_code)))
 
     if account is _Refused:
@@ -331,7 +339,11 @@ def test_a_failed_system_call_is_described_by_the_name_of_its_reason(failure, de
 @pytest.mark.parametrize(
     ("address", "host"),
     [
-        (f"https://user:{VALUE}@api.example.com:8443/bot{VALUE}?key={VALUE}", "api.example.com"),
+        (f"https://user:{VALUE}@api.example.com:8443/bot{VALUE}?key={VALUE}", "api.example.com:8443"),
+        (f"https://user:{VALUE}/more@api.example.com/x", "unknown host"),
+        (f"https://{VALUE}#more@api.example.com", "unknown host"),
+        ("https://api.example.com/users/@me", "api.example.com"),
+        (f"https://api.example.com:{VALUE}/x", "unknown host"),
         (f"no address {VALUE}", "unknown host"),
         (f"https://[{VALUE}", "unknown host"),
     ],

@@ -39,7 +39,7 @@ from autobot_shared.http_egress_guard import (
 # `constants.threshold_constants`, an autobot-backend module that is itself a
 # pure re-export of ssot_constants — so autobot_shared depended on the backend
 # to reach its own constants, and could not be imported standalone.
-from autobot_shared.security.failure_description import describe_failed_request
+from autobot_shared.security.failure_description import describe_failed_request, describe_failure
 from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.tracing import get_trace_context
 
@@ -339,8 +339,8 @@ class HTTPClientManager:
         # on the hot path. An adjustment failure must never fail the request it rode on.
         try:
             await self._adjust_pool_size()
-        except Exception:
-            logger.exception("http-client pool adjustment failed")
+        except Exception as exc:
+            logger.error("http-client pool adjustment failed: %s", describe_failure(exc))
 
         session = await self.get_session()
 

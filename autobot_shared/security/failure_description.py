@@ -65,12 +65,23 @@ def describe_failure(exc: BaseException) -> str:
 
 
 def describe_failed_request(method: str, url: object, exc: BaseException) -> str:
-    """Return ``METHOD host: failure``. The rest of an address may hold a token, and the client's error may quote it."""
+    """Return ``METHOD host[:port]: failure``.
+
+    The rest of an address may hold a token, and the client's error may quote it.
+    """
+    return f"{method} {safe_log_text(_host_of(str(url)) or 'unknown host')}: {describe_failure(exc)}"
+
+
+def _host_of(address: str) -> str:
+    """The host and port of *address*; empty for a text that is no address, or whose host may be a credential."""
     try:
-        host = urlsplit(str(url)).hostname
-    except ValueError:  # not an address
-        host = None
-    return f"{method} {safe_log_text(host or 'unknown host')}: {describe_failure(exc)}"
+        parts = urlsplit(address)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:  # not an address, or a port that is not a number
+        return ""
+    # A credential with an unquoted "/", "?" or "#" ends the host too early: https://user:pa/ss@example.com
+    cut_short = "@" in f"{parts.path}{parts.query}{parts.fragment}" and "." not in host
+    return "" if cut_short else f"{host}:{port}" if port else host
 
 
 def oauth_error_code(answer: str) -> str | None:
