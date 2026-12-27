@@ -9,9 +9,10 @@ contains the `|` plural separator:
     t('chat.messages.attachments', { count: n }, n)   -- OK
     t('chat.messages.attachments', { count: n })       -- VIOLATION
 
-The plural-key set is derived dynamically from
-``autobot-frontend/src/i18n/locales/en.json`` on every run, so new plural keys
-added to that file are automatically covered without touching this script.
+The plural-key set is derived dynamically on every run, so new plural keys are
+covered without touching this script. Each app has its own keys: a file under
+``autobot-slm-frontend`` is checked against ``autobot-slm-frontend/src/locales/en.json``
+(#19313), every other file against ``autobot-frontend/src/i18n/locales/en.json``.
 
 Closes GH#7155. Prevents recurrence of the #6976 AC3 plural-form regression.
 """
@@ -28,6 +29,8 @@ from pathlib import Path
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPT_DIR.parent
 _EN_JSON = _REPO_ROOT / "autobot-frontend" / "src" / "i18n" / "locales" / "en.json"
+_SLM_ROOT = _REPO_ROOT / "autobot-slm-frontend"
+_SLM_EN_JSON = _SLM_ROOT / "src" / "locales" / "en.json"
 
 
 def _collect_plural_keys(data: dict, prefix: str = "") -> set[str]:
@@ -47,8 +50,8 @@ class PluralKeysUnavailable(RuntimeError):
     """The plural-key set could not be derived, so the checker inspects nothing."""
 
 
-def _load_plural_keys() -> set[str]:
-    """Load plural keys from en.json, raising rather than returning an empty set.
+def _load_plural_keys(en_json: Path) -> set[str]:
+    """Load plural keys from one app's en.json, raising rather than returning an empty set.
 
     #13200: this used to swallow both failure modes and return ``set()``, and
     ``main`` turned that into ``return 0``. An unreadable en.json therefore made
@@ -62,15 +65,15 @@ def _load_plural_keys() -> set[str]:
     a defect in its own right rather than a reason to disarm a gate.
     """
     try:
-        raw = _EN_JSON.read_text(encoding="utf-8")
+        raw = en_json.read_text(encoding="utf-8")
         data = json.loads(raw)
     except (OSError, json.JSONDecodeError) as exc:
-        raise PluralKeysUnavailable(f"could not load {_EN_JSON}: {exc}") from exc
+        raise PluralKeysUnavailable(f"could not load {en_json}: {exc}") from exc
 
     keys = _collect_plural_keys(data)
     if not keys:
         raise PluralKeysUnavailable(
-            f"{_EN_JSON} contains no plural key (no string value carrying the vue-i18n `|` "
+            f"{en_json} contains no plural key (no string value carrying the vue-i18n `|` "
             f"separator), so this hook would inspect every file and be unable to report anything"
         )
     return keys
@@ -205,9 +208,15 @@ def check_file(path: Path, plural_keys: set[str]) -> list[str]:
     return violations
 
 
+def _is_slm_file(path: Path) -> bool:
+    """Whether *path* (relative to the working directory, or absolute) belongs to the SLM frontend."""
+    return path.resolve().is_relative_to(_SLM_ROOT.resolve())
+
+
 def main(argv: list[str]) -> int:
     try:
-        plural_keys = _load_plural_keys()
+        plural_keys = _load_plural_keys(_EN_JSON)
+        slm_plural_keys = _load_plural_keys(_SLM_EN_JSON)
     except PluralKeysUnavailable as exc:
         # noqa: print — this is a CLI checker whose only output channel is the
         # terminal pre-commit shows the developer; the surrounding file reports the
@@ -221,18 +230,18 @@ def main(argv: list[str]) -> int:
         path = Path(arg)
         if path.suffix not in {".ts", ".vue"}:
             continue
-        all_violations.extend(check_file(path, plural_keys))
+        all_violations.extend(check_file(path, slm_plural_keys if _is_slm_file(path) else plural_keys))
 
     if all_violations:
-        print("i18n-plural-third-arg: t(plural-key, …) calls missing the required " "3rd count argument:\n")
-        for v in all_violations:
-            print(f"  {v}")
-        print(
-            "\nFix: pass the count as a 3rd positional argument to enable plural selection:\n"
+        report = (
+            "i18n-plural-third-arg: t(plural-key, …) calls missing the required 3rd count argument:\n\n"
+            + "\n".join(f"  {v}" for v in all_violations)
+            + "\n\nFix: pass the count as a 3rd positional argument to enable plural selection:\n"
             "  t('chat.messages.attachments', { count: n }, n)\n"
             "  $t('ui.offlineBanner.queuedForRetry', { count: n }, n)\n"
             "\nSee: https://vue-i18n.intlify.dev/guide/essentials/pluralization"
         )
+        print(report)  # noqa: print
         return 1
 
     return 0

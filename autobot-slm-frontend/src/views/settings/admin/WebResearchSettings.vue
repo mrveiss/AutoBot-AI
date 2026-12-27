@@ -243,7 +243,7 @@ onMounted(refreshAll)
     <BaseAlert v-if="success" variant="success" :message="success" dismissible :dismiss-label="$t('settings.admin.webResearchSettings.dismiss')" @dismiss="success = null" />
 
     <!-- Status -->
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <div class="flex items-center justify-between mb-4">
         <div>
           <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.title') }}</h2>
@@ -301,7 +301,7 @@ onMounted(refreshAll)
     </div>
 
     <!-- Settings form -->
-    <form v-if="saved" class="bg-white rounded-lg shadow-xs border border-autobot-border p-6 space-y-6" data-test="settings-form" @submit.prevent="save">
+    <form v-if="saved" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 space-y-6" data-test="settings-form" @submit.prevent="save">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.formTitle') }}</h2>
 
       <div>
