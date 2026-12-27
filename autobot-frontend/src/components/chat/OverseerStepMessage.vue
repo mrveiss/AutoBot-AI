@@ -208,6 +208,7 @@ const copyCommand = () => {
    from one accent per section, so no per-section colour is repeated. */
 .overseer-step {
   --step-accent: var(--aui-color-info);
+  --step-accent-text: var(--aui-color-info-text);
   margin-block-end: var(--aui-space-4);
   padding: var(--aui-space-4);
   border: 1px solid var(--aui-color-border);
@@ -246,8 +247,8 @@ const copyCommand = () => {
 .command-explanation,
 .output-explanation { padding: var(--aui-space-3) var(--aui-space-4); border-inline-start: 4px solid var(--step-accent); background: color-mix(in srgb, var(--step-accent) 10%, transparent); }
 .command-explanation { border-radius: 0 0 var(--aui-radius-lg) var(--aui-radius-lg); }
-.output-explanation { --step-accent: var(--aui-color-success); margin-block-start: var(--aui-space-3); border-radius: var(--aui-radius-lg); }
-.explanation-header { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-2); color: var(--step-accent); font-weight: var(--aui-font-weight-semibold); }
+.output-explanation { --step-accent: var(--aui-color-success); --step-accent-text: var(--aui-color-success-text); margin-block-start: var(--aui-space-3); border-radius: var(--aui-radius-lg); }
+.explanation-header { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-2); color: var(--step-accent-text); font-weight: var(--aui-font-weight-semibold); }
 .explanation-summary { margin-block-end: var(--aui-space-3); color: var(--aui-color-text-muted); font-size: var(--aui-text-sm); }
 .command-breakdown,
 .key-findings { display: flex; flex-direction: column; gap: var(--aui-space-2); margin-block-end: var(--aui-space-3); }

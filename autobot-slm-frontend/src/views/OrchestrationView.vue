@@ -1343,7 +1343,7 @@ onUnmounted(() => {
           :class="{
             'border-autobot-success-light bg-autobot-success-bg': roles.fleetHealth.health === 'healthy',
             'border-autobot-warning-light bg-autobot-pill-warn-bg': roles.fleetHealth.health === 'degraded',
-            'border-autobot-error-light bg-autobot-pill-bad-bg': roles.fleetHealth.health === 'critical',
+            'border-autobot-error-light bg-autobot-error-bg': roles.fleetHealth.health === 'critical',
           }"
         >
           <div class="flex-1">
@@ -1352,7 +1352,7 @@ onUnmounted(() => {
               :class="{
                 'text-autobot-pill-ok-fg': roles.fleetHealth.health === 'healthy',
                 'text-autobot-pill-warn-fg': roles.fleetHealth.health === 'degraded',
-                'text-autobot-pill-bad-fg': roles.fleetHealth.health === 'critical',
+                'text-autobot-error': roles.fleetHealth.health === 'critical',
               }"
             >{{ $t('orchestrationView.roleFleetHealthValue0', { value0: roles.fleetHealth.health === 'healthy' ? $t('orchestrationView.healthy') : roles.fleetHealth.health === 'degraded' ? $t('orchestrationView.degraded') : $t('orchestrationView.critical') }) }}</p>
             <p class="text-sm text-autobot-text-secondary mt-0.5">{{ roles.fleetHealth.detail }}</p>
@@ -1570,7 +1570,7 @@ onUnmounted(() => {
           :class="{
             'border-autobot-success-light bg-autobot-success-bg': roles.fleetHealth.health === 'healthy',
             'border-autobot-warning-light bg-autobot-pill-warn-bg': roles.fleetHealth.health === 'degraded',
-            'border-autobot-error-light bg-autobot-pill-bad-bg': roles.fleetHealth.health === 'critical',
+            'border-autobot-error-light bg-autobot-error-bg': roles.fleetHealth.health === 'critical',
           }"
         >
           <span
@@ -1578,7 +1578,7 @@ onUnmounted(() => {
             :class="{
               'text-autobot-pill-ok-fg': roles.fleetHealth.health === 'healthy',
               'text-autobot-pill-warn-fg': roles.fleetHealth.health === 'degraded',
-              'text-autobot-pill-bad-fg': roles.fleetHealth.health === 'critical',
+              'text-autobot-error': roles.fleetHealth.health === 'critical',
             }"
           >
             {{ roles.fleetHealth.health === 'healthy' ? $t('orchestrationView.healthy') : roles.fleetHealth.health === 'degraded' ? $t('orchestrationView.degraded') : $t('orchestrationView.critical') }}
@@ -1993,11 +1993,11 @@ onUnmounted(() => {
         <div
           v-if="playbookMigrateResult"
           class="card p-4"
-          :class="playbookMigrateResult.success ? 'border-autobot-success-light bg-autobot-success-bg' : 'border-autobot-error-light bg-autobot-pill-bad-bg'"
+          :class="playbookMigrateResult.success ? 'border-autobot-success-light bg-autobot-success-bg' : 'border-autobot-error-light bg-autobot-error-bg'"
         >
           <p
             class="font-medium text-sm mb-2"
-            :class="playbookMigrateResult.success ? 'text-autobot-pill-ok-fg' : 'text-autobot-pill-bad-fg'"
+            :class="playbookMigrateResult.success ? 'text-autobot-pill-ok-fg' : 'text-autobot-error'"
           >{{ $t('orchestrationView.value0AnsibleMigrationOf', { value0: playbookMigrateResult.success ? '✓' : '✗' }) }}<strong>{{ playbookMigrateResult.role }}</strong>{{ $t('orchestrationView.to') }}<strong>{{ playbookMigrateResult.target_node_id }}</strong>{{ $t('orchestrationView.exitValue0', { value0: playbookMigrateResult.returncode }) }}</p>
           <pre
             v-if="playbookMigrateResult.output"
@@ -2009,11 +2009,11 @@ onUnmounted(() => {
         <div
           v-if="migrationResult"
           class="card p-4"
-          :class="migrationResult.success ? 'border-autobot-success-light bg-autobot-success-bg' : 'border-autobot-error-light bg-autobot-pill-bad-bg'"
+          :class="migrationResult.success ? 'border-autobot-success-light bg-autobot-success-bg' : 'border-autobot-error-light bg-autobot-error-bg'"
         >
           <div
             class="flex items-center gap-2 font-medium mb-2"
-            :class="migrationResult.success ? 'text-autobot-pill-ok-fg' : 'text-autobot-pill-bad-fg'"
+            :class="migrationResult.success ? 'text-autobot-pill-ok-fg' : 'text-autobot-error'"
           >
             <span>{{ migrationResult.success ? '✓' : '✗' }}</span>
             <span>{{ migrationResult.message }}</span>
@@ -2022,7 +2022,7 @@ onUnmounted(() => {
             <div
               v-for="detail in migrationResult.details"
               :key="detail.node_id"
-              :class="detail.success ? 'text-autobot-success' : migrationResult.success ? 'text-autobot-error' : 'text-autobot-pill-bad-fg'"
+              :class="detail.success ? 'text-autobot-success' : 'text-autobot-error'"
             >
               {{ detail.node_id }}: {{ detail.message }}
             </div>

@@ -222,6 +222,7 @@ function submitComment() {
 <style scoped>
 .approval-card {
   --approval-accent: var(--aui-color-warning);
+  --approval-text: var(--aui-color-warning-text);
   margin-block-start: var(--aui-space-3);
   padding: var(--aui-space-4);
   border: 1px solid color-mix(in srgb, var(--approval-accent) 45%, transparent);
@@ -229,19 +230,18 @@ function submitComment() {
   background: color-mix(in srgb, var(--approval-accent) 8%, var(--aui-color-surface-raised));
   color: var(--aui-color-text);
 }
-.approval-pre-approved { --approval-accent: var(--aui-color-info); }
-.approval-approved { --approval-accent: var(--aui-color-success); }
-.approval-denied { --approval-accent: var(--aui-color-error); }
+.approval-pre-approved { --approval-accent: var(--aui-color-info); --approval-text: var(--aui-color-info-text); }
+.approval-approved { --approval-accent: var(--aui-color-success); --approval-text: var(--aui-color-success-text); }
+.approval-denied { --approval-accent: var(--aui-color-error); --approval-text: var(--aui-color-error-text); }
 
 .approval-header {
   display: flex;
   align-items: center;
   gap: var(--aui-space-2);
   margin-block-end: var(--aui-space-3);
-  color: var(--approval-accent);
+  color: var(--approval-text);
   font-weight: var(--aui-font-weight-semibold);
 }
-.approval-denied .approval-header { color: var(--aui-color-error-text); }
 .approval-details { display: flex; flex-direction: column; gap: var(--aui-space-2); margin-block-end: var(--aui-space-3); }
 .approval-detail-item { display: flex; align-items: flex-start; gap: var(--aui-space-2); font-size: var(--aui-text-sm); }
 .detail-label { min-inline-size: 6rem; color: var(--aui-color-text-muted); font-weight: var(--aui-font-weight-medium); }

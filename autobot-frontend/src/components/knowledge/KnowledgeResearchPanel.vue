@@ -199,8 +199,8 @@ function _extractDomain(url: string): string {
 
 function scoreColor(score: number | null): string {
   if (score === null) return 'var(--text-muted)'
-  if (score >= 0.8) return 'var(--color-success)'
-  if (score >= 0.6) return 'var(--color-warning)'
+  if (score >= 0.8) return 'var(--ok-fg)'
+  if (score >= 0.6) return 'var(--warn-fg)'
   return 'var(--alert-text)'
 }
 

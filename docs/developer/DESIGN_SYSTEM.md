@@ -174,7 +174,9 @@ The status red as a text colour is a sixth: it is a design value in a place wher
 replaces it on every surface of every theme. Error words are `text-autobot-error` or `var(--alert-text)`; on a
 status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the control plane's dark bar
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
-`--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
+`--alert-text`, and the pill's text is the colour of the page. A box with more than the error words in it, and every
+`card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
+with its own surfaces must set `--alert-text`.
 
 The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
 (`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
@@ -392,7 +394,8 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert`, `--slm-bar-ok`, `--slm-bar-warn` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. The last three are the colours of error, good and warning words on that bar, where the themes' own cannot be read. |
+| `--terminal-log-task`, `--terminal-log-ok`, `--terminal-log-warn` | The words of the setup wizard's provision log, which is dark in every theme. The user frontend has no such log. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 
