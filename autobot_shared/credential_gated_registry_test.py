@@ -57,7 +57,17 @@ class TestGatedRegistrySingleton:
         with caplog.at_level(logging.WARNING):
             registry = get()
         assert isinstance(registry, CredentialGatedRegistry)
-        assert "auto-registration failed" in caplog.text
+        assert "auto-registration failed" in caplog.text and "no creds" not in caplog.text
+
+    def test_a_failure_that_cannot_be_printed_still_returns_the_registry(self):
+        class Unprintable(RuntimeError):
+            def __str__(self):
+                raise ValueError("no text")
+
+        def boom(_registry):
+            raise Unprintable()
+
+        assert isinstance(gated_registry_singleton(CredentialGatedRegistry, boom)(), CredentialGatedRegistry)
 
     def test_post_populate_runs_after_populate(self):
         order = []

@@ -283,7 +283,7 @@ class RoutineService(LLCServiceBase):
                         logger.warning(
                             "Secret resolution error for key '%s': %s — skipping",
                             key,
-                            exc,
+                            type(exc).__name__,
                         )
                     continue
             resolved[key] = str(val)

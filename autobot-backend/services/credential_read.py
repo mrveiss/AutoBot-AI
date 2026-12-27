@@ -46,7 +46,7 @@ async def _imported_row(session, secret_id: str, owner_id: str):
     return (await session.execute(query)).scalars().first()
 
 
-async def _decrypt_imported(session, row, secret_id: str, owner_id: str, root_key: bytes) -> bytes | None:
+async def _decrypt_imported(session, row, owner_id: str, root_key: bytes) -> bytes | None:
     """Decrypt *row* through the owner's user vault; ``None`` (logged) when the envelope read is unusable."""
     from autobot_shared.secrets_vault import VaultKind, VaultRef
     from services.envelope_secrets_service import EnvelopeSecretsService, SecretAccessError, SecretNotFoundError
@@ -58,7 +58,10 @@ async def _decrypt_imported(session, row, secret_id: str, owner_id: str, root_ke
         )
     except unusable as exc:
         logger.warning(
-            "Envelope read unusable for imported secret %s (owner %s): %s — falling back", secret_id, owner_id, exc
+            "Envelope read unusable for imported row %s (owner %s): %s — falling back",
+            row.id,
+            owner_id,
+            type(exc).__name__,
         )
         return None
 
@@ -76,7 +79,7 @@ async def read_imported_credential_with_stamp_in_session(
     row = await _imported_row(session, secret_id, owner_id)
     if row is None:
         return None  # not yet imported → SQLite fallback
-    plaintext = await _decrypt_imported(session, row, secret_id, owner_id, root_key)
+    plaintext = await _decrypt_imported(session, row, owner_id, root_key)
     if plaintext is None:
         return None
     return {"created_by": str(owner_id), "value": plaintext.decode("utf-8")}, row.updated_at
