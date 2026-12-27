@@ -273,6 +273,16 @@ describe('useGlobalShortcuts', () => {
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
     })
 
+    it('Ctrl+1 skips a listed chat that belongs to a company', async () => {
+      const store = await onCeoPage()
+      const tagged = { id: 'c1-chat', title: 'c1-chat', messages: [], isActive: false, companyId: 'c1' }
+      store.sessions = [tagged as (typeof store.sessions)[number], ...store.sessions]
+      document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
+      await flushPromises()
+      await vi.waitFor(() => expect(store.currentSessionId).toBe('p1'))
+      expect(h.switchToSession).not.toHaveBeenCalledWith('c1-chat')
+    })
+
     it('starts no chat when the page may not be left', async () => {
       const store = await onCeoPage()
       router.beforeEach(() => false)

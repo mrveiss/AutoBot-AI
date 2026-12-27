@@ -44,7 +44,8 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   }
 
   async function switchToNumbered(index: number): Promise<void> {
-    const chosen = chatStore.sessions.filter((s) => !s.unlisted)[index]?.id // an unlisted one has its own page
+    // Neither an unlisted chat nor a company's opens on the personal /chat (#23167, #24031)
+    const chosen = chatStore.sessions.filter((s) => !s.unlisted && !s.companyId)[index]?.id
     if (!chosen) return
     logger.debug(`switching to session ${index}`)
     if (!(await openChatPage())) return

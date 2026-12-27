@@ -61,7 +61,36 @@ describe('a refresh of the chat list', () => {
     expect(store.isTyping).toBe(false)
   })
 
-  it('loads the messages of the open chat again when nothing waits there', async () => {
+  it("puts the chats in the server's order, also when one of them stayed because it waits", async () => {
+    const store = useChatStore()
+    store.importSession(withMessage('c'))
+    repo.getChatList.mockResolvedValue([row('a'), row('b'), row('c')] as never)
+    store.setPendingApproval(true, 'b')
+    await controller.loadChatSessions(true)
+    expect(store.sessions.map((s) => s.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('leaves the preview of a running answer on the screen', async () => {
+    const store = useChatStore()
+    await controller.withActiveStream('a', async () => {
+      store.setTyping(true)
+      store.setStreamingPreview('so far')
+      await controller.loadChatSessions(true)
+      expect([store.isTyping, store.streamingPreview]).toEqual([true, 'so far'])
+    })
+  })
+
+  it('leaves the indicator while the first chat is still being made', async () => {
+    const store = useChatStore()
+    store.sessions = []
+    store.currentSessionId = null
+    repo.createNewChat.mockReturnValue(new Promise(() => {}) as never)
+    void controller.sendMessage('hello')
+    await controller.loadChatSessions()
+    expect([store.currentSessionId, store.isTyping]).toEqual([null, true])
+  })
+
+  it('still loads the messages of the open chat again when nothing waits there', async () => {
     await controller.loadChatSessions(true)
     expect(repo.getChatMessages).toHaveBeenCalledWith('a')
     expect(texts('b')).toEqual([]) // loaded when it is opened
@@ -111,6 +140,19 @@ describe('the first load of the list', () => {
     await sent
   })
 
+  it('leaves it also when an answer in another chat ends before the new chat is made', async () => {
+    const store = useChatStore()
+    const first = sending()
+    await flushPromises()
+    store.currentSessionId = null
+    repo.createNewChat.mockReturnValue(new Promise(() => {}) as never)
+    void controller.sendMessage('the first of a new chat')
+    first.answer()
+    await first.sent
+    listArrives()
+    expect([store.currentSessionId, store.isTyping]).toEqual([null, true])
+  })
+
   it('ends an indicator that no answer stands behind', () => {
     const store = useChatStore()
     store.setTyping(true)
@@ -131,7 +173,20 @@ describe('deleting a chat', () => {
     repo.getChatMessages.mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
     await controller.deleteChatSession('a')
     await flushPromises()
+    expect(repo.getChatMessages).toHaveBeenCalledWith('b')
     expect(shown).not.toHaveBeenCalled()
+  })
+
+  it('does not put the history of that chat over an answer that began while it was loading', async () => {
+    let arrive!: () => void
+    const older = [1, 2].map((n) => ({ id: `old-${n}`, content: `old ${n}`, sender: 'user', timestamp: new Date() }))
+    repo.getChatMessages.mockReturnValue(new Promise((resolve) => { arrive = () => resolve(older as never) }) as never)
+    await controller.deleteChatSession('a')
+    await controller.withActiveStream('b', async () => {
+      arrive()
+      await flushPromises()
+      expect(texts('b')).toEqual(['in b'])
+    })
   })
 
   it('leaves the indicator of the open chat when another one is deleted', async () => {

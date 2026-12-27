@@ -75,7 +75,6 @@ export class ChatController {
   private retryDelay = 1000
 
   private _activeStreams = new ActiveStreams() // #21357
-  private _makingChat = false // #24051: a first message waits for its chat, which has no id to count yet
   private _throttle = new StreamThrottle({ // Issue #1312
     updateMessage: (id, updates, sid) => this.chatStore.updateMessage(id, updates, sid),
     setPreview: preview => this.chatStore.setStreamingPreview(preview),
@@ -137,9 +136,7 @@ export class ChatController {
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
-      this._makingChat = !this.chatStore.currentSession
-      originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
-      this._makingChat = false
+      originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
@@ -230,7 +227,6 @@ export class ChatController {
     } finally {
       // #21357: typing belongs to the chat that sent; another open chat keeps its own indicator
       if (registered) this._activeStreams.end(originSessionId)
-      this._makingChat = false
       this.syncTyping(originSessionId)
     }
   }
@@ -243,7 +239,7 @@ export class ChatController {
   /** #21357: the open chat shows typing while it has a generating operation that is not paused for approval. */
   syncTyping(sessionId: string | undefined): void {
     if (!this.isOpenChat(sessionId)) return
-    const generating = (this._makingChat && !this.chatStore.currentSession)
+    const generating = (this._activeStreams.isMaking && !this.chatStore.currentSession)
       || (sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId))
     this.chatStore.setTyping(generating)
   }
@@ -633,8 +629,10 @@ export class ChatController {
       clearForReload(this.chatStore, held, (id) => listed.has(id) && this.isBusy(id)) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
+        this.syncTyping(this.chatStore.currentSessionId ?? undefined) // clearing the list ends it; a running answer has it back
         logger.debug(`Loaded ${sessions.length} chat sessions`)
-        if (open && sessions.some(x => x.id === open)) await this.switchToSession(open)
+        // Not a busy chat that stayed open: switching to it again would empty its preview (#24051)
+        if (open && listed.has(open) && !(this.isOpenChat(open) && this.isBusy(open))) await this.switchToSession(open)
       } else {
         logger.warn('getChatList() returned non-array value:', sessions)
       }
@@ -670,7 +668,9 @@ export class ChatController {
         // Issue #1371: Never replace local messages with empty/fewer backend messages: the poller can get []
         // before the backend has persisted the streaming response.
         const held = withoutContextSummary(session.messages) // #23911: the page's own summary is not history
-        if (messages.length === 0 && held.length > 0) {
+        if (this.isBusy(sessionId)) { // #24051: a message was sent here while the history was on its way
+          logger.debug('Skipping update - an answer or an approval began during the load')
+        } else if (messages.length === 0 && held.length > 0) {
           logger.debug('Skipping update - backend returned empty but local has messages')
         } else if (messages.length < held.length) {
           logger.debug(`Skipping update - backend has fewer messages (${messages.length}) than local (${held.length})`)

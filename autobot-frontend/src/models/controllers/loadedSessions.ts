@@ -5,6 +5,7 @@ import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 
 /** The store's import surface; the listed entries come from the repository. */
 interface SessionImporter {
+  sessions: Array<{ id: string }>
   currentSessionId: string | null
   importSession(session: ChatSession): void
 }
@@ -52,7 +53,8 @@ export function dropGoneChat(store: HeldChats, sessionId: string): void {
 /**
  * Put a loaded session list into the store. The store needs isActive (#9724). Dates are taken as the
  * repository mapped them (#20865): re-deriving them from snake_case fields it does not return produced
- * Invalid Date.
+ * Invalid Date. The listed chats then stand in the server's order, also those that stayed through the reload, behind
+ * the ones that the list doesn't have: the numbered shortcuts count in this order (#24051).
  */
 export function importLoadedSessions(
   store: SessionImporter,
@@ -61,5 +63,8 @@ export function importLoadedSessions(
   sessions.forEach((session) => {
     store.importSession({ ...session, title: session.title ?? '', isActive: false, unlisted: false } as ChatSession)
   })
+  const place = new Map(sessions.map((session, index) => [session.id, index]))
+  const placeOf = (session: { id: string }): number => place.get(session.id) ?? -1
+  store.sessions = [...store.sessions].sort((a, b) => placeOf(a) - placeOf(b))
   closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
 }
