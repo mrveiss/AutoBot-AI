@@ -28,6 +28,7 @@ from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact
 from services.pending_role_provisioning import provisioner_holds
 from services.post_sync_timeouts import POST_SYNC_TIMEOUT_S
 from services.process_group import KILL_GRACE_S
+from services.role_shared_sync import sync_sources
 from services.ssh_utils import _ssh_key_usable, ssh_destination_args, ssh_remote_path
 
 logger = logging.getLogger(__name__)
@@ -574,8 +575,8 @@ class SyncOrchestrator:
             return False, f"Commit not cached: {commit}", None
 
         ssh_opts = self._build_ssh_options(ctx.node_port)
-        for source_path in ctx.source_paths:
-            success, msg = await self._rsync_source_path(cache_path, source_path, ssh_opts, ctx)
+        for source_path, sent in sync_sources(role_name, ctx):
+            success, msg = await self._rsync_source_path(cache_path, source_path, ssh_opts, sent)
             if not success:
                 return False, msg, None
         return True, "OK", ctx

@@ -241,10 +241,50 @@ async def test_link_local_and_metadata_are_refused_on_the_internal_listener_too(
     assert site.dialled == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw",
+    [
+        get("http://public.example/"),
+        get(f"http://{PUBLIC}/popup"),
+        get("http://public.example/frame.html"),
+        get("http://public.example/pixel.png"),
+        get("ws://public.example/socket", "Upgrade: websocket\r\nConnection: Upgrade\r\n"),
+        get("http://mixed.example/"),
+        b"CONNECT public.example:443 HTTP/1.1\r\n\r\n",
+        f"CONNECT {PUBLIC}:443 HTTP/1.1\r\n\r\n".encode("ascii"),
+    ],
+)
+async def test_the_internal_listener_reaches_no_public_address(site, proxies, raw):
+    """Pages, popups, frames, sub-resources and sockets of an internal context all arrive like this."""
+    internal, public = await proxies(internal=True), await proxies()
+
+    assert (await send(internal, raw)).startswith(b"HTTP/1.1 403")
+    assert site.dialled == []
+    if b"mixed" not in raw and not raw.startswith(b"CONNECT"):
+        assert (await send(public, raw)).startswith(b"HTTP/1.1 200")
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_from_an_internal_page_to_a_public_address_is_refused(site, proxies):
+    proxy = await proxies(internal=True)
+    redirect = await send(proxy, get("http://intranet.example/redirect?to=http://public.example/"))
+    location = redirect.split(b"Location: ")[1].split(b"\r\n")[0].decode("ascii")
+
+    assert (await send(proxy, get(location))).startswith(b"HTTP/1.1 403")
+    assert site.dialled == [("10.1.2.3", 80)]
+
+
 @pytest.mark.parametrize(
     ("address", "public", "internal"),
     [
-        (PUBLIC, True, True),
+        (PUBLIC, True, False),
+        ("2606:4700::1111", True, False),
+        ("::ffff:93.184.216.34", True, False),
+        ("2001:0:4136:e378:8000:63bf:a247:27dd", False, False),
+        ("100.64.0.1", False, True),
+        ("192.0.0.192", False, False),
+        ("fd20:ce::254", False, False),
         ("127.0.0.1", False, True),
         ("::1", False, True),
         ("10.0.0.1", False, True),

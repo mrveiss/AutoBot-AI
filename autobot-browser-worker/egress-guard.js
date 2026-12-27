@@ -14,6 +14,7 @@
  */
 
 const childProcess = require('child_process');
+const net = require('net');
 const path = require('path');
 
 const PORTS_MARKER = 'AUTOBOT_EGRESS_PROXY_PORTS ';
@@ -29,6 +30,7 @@ const BROWSER_GUARD_ARGS = [
   '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
 ];
 const START_TIMEOUT_MS = 20000;
+const CONNECT_TIMEOUT_MS = 2000;
 
 function port(value) {
   const parsed = parseInt(value || '', 10);
@@ -41,11 +43,32 @@ class EgressGuard {
     this._spawn = opts.spawn || childProcess.spawn;
     this._workerDir = opts.workerDir || __dirname;
     this._timeoutMs = opts.startTimeoutMs || START_TIMEOUT_MS;
+    this._connect = opts.connect || ((p) => this._probe(p));
     this._log = opts.log || (() => {});
     this._child = null;
     this._ports = null;
     this._lastPorts = { public: 0, internal: 0 };
     this._starting = null;
+  }
+
+  /** Resolve only if both listeners answer, starting the proxy first; what `/health` reports. */
+  async check() {
+    const ports = await this.ensure();
+    await Promise.all([ports.public, ports.internal].map((p) => this._connect(p)));
+  }
+
+  _probe(portNumber) {
+    return new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: portNumber });
+      const done = (error) => {
+        socket.destroy();
+        if (error) reject(new Error(`Browser egress guard is not running: ${error.message}`));
+        else resolve();
+      };
+      socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(new Error('no answer in time')));
+      socket.once('connect', () => done());
+      socket.once('error', done);
+    });
   }
 
   /** Ports of a proxy run by something else (a compose sidecar), or null. */

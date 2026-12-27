@@ -365,22 +365,28 @@ async def _resolve_addresses(host: str, timeout: float) -> list[ipaddress.IPv4Ad
 
 # Cloud metadata and platform endpoints outside the link-local range: refused for a browser in every mode (#16562).
 _CLOUD_METADATA = frozenset(
-    ipaddress.ip_address(text) for text in ("100.100.100.200", "168.63.129.16", "fd00:ec2::254")
+    ipaddress.ip_address(text)
+    for text in ("100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254", "fd20:ce::254")
 )
 
 
 def browser_target_allowed(ip: IPAddress, *, internal: bool = False) -> bool:
-    """Whether a browser page may connect to *ip* (#16562).
+    """Whether a browser page may connect to *ip* (#16562). The two modes never overlap.
 
-    Public only by default. *internal* is an operator opening an own page: loopback and private addresses are
-    added; link-local, metadata, multicast, reserved and unspecified stay refused.
+    By default public addresses only. *internal* is an operator's own page: loopback and private addresses only,
+    so nothing running there can reach a public one. Link-local, metadata, multicast, reserved, unspecified and
+    IPv6 forms carrying an IPv4 address (other than IPv4-mapped) are refused internally too.
     """
     candidate = getattr(ip, "ipv4_mapped", None) or ip
     if candidate in _CLOUD_METADATA or embedded_ipv4(candidate) in _CLOUD_METADATA:
         return False
-    if internal and candidate.is_loopback:
+    if not internal:
+        return _ip_is_public(candidate)
+    if candidate.is_loopback:
         return True
-    return _ip_is_public(candidate, allow_private=internal)
+    if embedded_ipv4(candidate) is not None:
+        return False  # e.g. a Teredo address, which names a public client
+    return _ip_is_public(candidate, allow_private=True) and not _ip_is_public(candidate)
 
 
 async def resolve_egress_addresses(

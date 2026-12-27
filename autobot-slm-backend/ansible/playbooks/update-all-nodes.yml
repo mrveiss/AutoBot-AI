@@ -2127,12 +2127,18 @@
     #
     # `| default(9001)` because role defaults are NOT in scope in a playbook
     # task (the #12871 trap); this mirrors setup-browser-worker.yml.
+    # #16562: an open port is not readiness -- /health answers 503 while the egress guard cannot start, and a
+    # worker without it loads no page.
     - name: "[PLAY 2] Browser | Wait for service to be ready"
-      wait_for:
-        host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
-        timeout: 60
-        delay: 5
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ playwright_port | default(browser_port | default(9001)) }}/health"
+        status_code: 200
+        timeout: 10
+      register: browser_ready
+      until: browser_ready.status | default(0) == 200
+      retries: 12
+      delay: 5
+      become: false
       delegate_to: localhost
       when: >-
         'browser' in group_names

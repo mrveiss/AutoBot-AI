@@ -157,7 +157,8 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 - **Browser egress:** every browser connects only through
   [`autobot_shared/browser/egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which judges each connection
   at the address it dials; a launch goes through `egress_launch.py` (worker: `egress-guard.js`), and no proxy means no
-  page. Internal addresses are reachable only in a context the backend asks for; link-local and metadata never.
+  page. Public pages reach public addresses only. A context the backend asks for reaches loopback and private addresses
+  only, never public ones. Link-local and cloud metadata addresses are refused in both.
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`

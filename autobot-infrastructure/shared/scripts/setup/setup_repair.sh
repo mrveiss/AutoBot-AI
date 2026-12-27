@@ -220,7 +220,8 @@ repair_container() {
             ;;
         "stopped")
             log_info "Starting stopped container..."
-            docker start "$container_name"
+            # #16562: compose recreates a browser container whose definition changed (egress proxy).
+            if [ "$compose_file" = "docker-compose.playwright.yml" ]; then $COMPOSE_CMD -f "$REPO_ROOT/autobot-infrastructure/shared/docker/compose/$compose_file" up -d; else docker start "$container_name"; fi
             ;;
         "unhealthy"|"port_issue"|"endpoint_issue")
             log_info "Recreating unhealthy container..."

@@ -19,6 +19,7 @@ page requests is how wrong API calls get found. These tests pin **both** halves,
 because a later edit could plausibly break either.
 """
 
+import ipaddress
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -115,7 +116,7 @@ def test_only_the_admin_endpoints_opt_out():
     assert "internal_ok" not in tool_handler, "the agent tool path must stay guarded"
 
 
-_ACCESS_GUARD = "services.browser_url_guard.is_public_url_async"
+_RESOLVER = "autobot_shared.url_safety._resolve_addresses"
 
 
 @pytest.mark.asyncio
@@ -125,9 +126,20 @@ async def test_an_untrusted_caller_is_given_no_access():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("public", "expected"), [(False, "internal"), (True, "operator")])
-async def test_an_operator_opens_only_non_public_addresses_in_the_internal_context(public, expected):
-    with patch(_ACCESS_GUARD, AsyncMock(return_value=public)):
+@pytest.mark.parametrize(
+    ("addresses", "expected"),
+    [
+        (["10.1.2.3"], "internal"),
+        (["127.0.0.1", "::1"], "internal"),
+        (["93.184.216.34"], "operator"),
+        (["10.1.2.3", "93.184.216.34"], "operator"),
+        (["169.254.169.254"], "operator"),
+        ([], "operator"),  # failed or timed out
+    ],
+)
+async def test_only_a_wholly_internal_answer_opens_the_internal_context(addresses, expected):
+    found = [ipaddress.ip_address(a) for a in addresses]
+    with patch(_RESOLVER, AsyncMock(return_value=found)):
         assert await browser_access({"url": "http://host.example/"}, internal_ok=True) == {"access": expected}
 
 

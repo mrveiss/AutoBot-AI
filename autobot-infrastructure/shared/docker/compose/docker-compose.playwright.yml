@@ -4,6 +4,8 @@ services:
     container_name: autobot-playwright
     network_mode: host
     working_dir: /app
+    depends_on:
+      - playwright-egress-guard  # #16562: `up playwright-service` must bring the proxy
     environment:
       - DISPLAY=${DISPLAY:-:0}
       - XAUTHORITY=${XAUTHORITY:-/home/${USER:-autobot}/.Xauthority}

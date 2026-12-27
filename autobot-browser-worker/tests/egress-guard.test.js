@@ -96,6 +96,16 @@ test('a proxy that cannot start refuses', async () => {
   assert.throws(() => guard.proxy(false), /not running/);
 });
 
+test('the health check fails when a listener does not answer, even for an external proxy', async () => {
+  const env = { AUTOBOT_BROWSER_GUARD_PUBLIC_PORT: '5001', AUTOBOT_BROWSER_GUARD_INTERNAL_PORT: '5002' };
+  const answering = [];
+  await new EgressGuard({ env, connect: async (p) => answering.push(p) }).check();
+  assert.deepStrictEqual(answering, [5001, 5002]);
+
+  const down = new EgressGuard({ env, connect: async () => { throw new Error('not running: refused'); } });
+  await assert.rejects(down.check(), /not running/);
+});
+
 test('an externally run proxy is used without starting one', async () => {
   const spawned = [];
   const guard = guardWith(spawned, {

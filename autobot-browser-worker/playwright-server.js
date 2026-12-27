@@ -166,9 +166,18 @@ async function initBrowser() {
   }
 }
 
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'healthy',
+// Not healthy without the egress guard: a worker that can load no page must not pass a readiness check (#16562).
+app.get('/health', async (req, res) => {
+  let guardError = null;
+  try {
+    await egressGuard.check();
+  } catch (e) {
+    guardError = e.message;
+    logger.error(guardError);
+  }
+  res.status(guardError ? 503 : 200).json({
+    status: guardError ? 'unhealthy' : 'healthy',
+    egress_guard: guardError ? 'unavailable' : 'running',
     timestamp: new Date().toISOString(),
     browser_connected: browser ? browser.isConnected() : false
   });

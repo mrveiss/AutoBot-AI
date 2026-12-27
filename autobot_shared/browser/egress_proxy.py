@@ -10,8 +10,9 @@ here: the name is resolved once by ``url_safety.resolve_egress_addresses`` and o
 It holds no address rules of its own. HTTPS and WebSocket arrive as ``CONNECT``; plain HTTP arrives in
 absolute form and is carried one request per connection, so every request is judged.
 
-The listen address is loopback only. A *public* listener serves untrusted browsing; an *internal* one serves
-the operator's own pages, and only the backend decides which of the two a browser context is given.
+The listen address is loopback only. A *public* listener reaches public addresses only; an *internal* one reaches
+loopback and private addresses only, for the operator's own pages. Only the backend decides which of the two a
+browser context is given.
 """
 
 from __future__ import annotations
