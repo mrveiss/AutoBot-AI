@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from knowledge.provenance import document_origins
 
+from ..company_scope import belongs_to_company
 from ..config import AGENT_API_BASE_URL, AGENT_API_KEY_PLACEHOLDER
 from ..services.company_os.errors import CompanyOsError, CompanyOsNotFound
 from ..services.goal import GoalService
@@ -189,7 +190,7 @@ class HeartbeatContextBuilder:
         # The scope every downstream RAG/goal lookup runs under is the caller's,
         # never the fetched row's (#13756). The row is only reachable under that
         # scope now, so a mismatch means the store ignored the filter.
-        if str(work_item.company_id) != str(company_id):
+        if not belongs_to_company(work_item, company_id):
             raise CompanyOsNotFound(f"Work item {work_item_id} not found")
 
         project_id = str(work_item.project_id) if work_item.project_id else None

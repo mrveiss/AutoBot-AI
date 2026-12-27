@@ -76,6 +76,12 @@ def existing_chat_path(name: str, directory: str) -> str | None:
     return path if os.path.exists(path) else None
 
 
+async def remove_chat_file(path: str) -> None:
+    """Remove a chat file in the chat I/O executor. The thread finishes even on a cancel, so the caller waits for it:
+    what it then finds on disk is what was removed (#21988)."""
+    await finish_through_cancel(run_in_chat_io_executor(os.remove, path), name="chat file removal")
+
+
 SESSION_FILE_LOCK_SUFFIX = ".lock"
 
 

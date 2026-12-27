@@ -45,6 +45,7 @@ from ..services.activity_log import LLCActivityLogService
 from ..services.actor import audit
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ..services.work_item_hierarchy import HierarchyViolation, parent_if_allowed
+from ..services.work_item_references import own_goal_or_none
 from .dispatch_gate import agent_ref_block_reason
 
 logger = get_logger(__name__)
@@ -208,6 +209,7 @@ class LivenessMonitor(PollLoopScheduler):
             str(work_item.parent_id) if work_item and work_item.parent_id else None,
             project_id,
         )
+        goal_id = await own_goal_or_none(session, company_id, work_item.goal_id if work_item else None)
         try:
             await svc.create(
                 session,
@@ -219,7 +221,7 @@ class LivenessMonitor(PollLoopScheduler):
                 assignee_agent_id=await self._resolve_manager(session, company_id, agent_id),
                 parent_id=parent_id,
                 project_id=project_id,
-                goal_id=str(work_item.goal_id) if work_item and work_item.goal_id else None,
+                goal_id=str(goal_id) if goal_id else None,
             )
         except HierarchyViolation as exc:
             recovery = _UnfiledRecovery(company_id, f"{title}. {description}", exc, run, agent_id)

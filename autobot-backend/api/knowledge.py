@@ -75,11 +75,13 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import require_principal_id
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
+from knowledge.entry_access import contradictory_access, default_visibility, entry_write_scope, with_owner
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
@@ -509,7 +511,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     """Helper for add_text_to_knowledge. Ref: #1088.
 
     Extracts and validates all request fields for the add_text endpoint.
-    Raises ValueError when the text field is empty.
+    Raises ValueError when the text field is empty, and a 400 when access level and visibility contradict (#24012).
 
     Returns:
         Tuple of (text, title, source, category, access_level,
@@ -522,7 +524,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     category = request.get("category", CategoryDefaults.GENERAL)
     # Issue #685: hierarchical access fields
     access_level = request.get("access_level", "user")
-    visibility = request.get("visibility", "private")
+    visibility = request.get("visibility") or default_visibility(access_level)
     owner_id = request.get("owner_id")
     organization_id = request.get("organization_id")
     group_ids = request.get("group_ids", [])
@@ -531,6 +533,8 @@ def _extract_add_text_fields(request: dict) -> tuple:
     board_id = request.get("board_id")
     if not text:
         raise ValueError("Text content is required")
+    if refusal := contradictory_access(access_level, visibility):
+        raise HTTPException(status_code=400, detail=refusal)
     logger.info(
         "Adding text to knowledge: title='%s', source='%s', " "access_level='%s', visibility='%s', length=%d",
         title,
@@ -660,18 +664,7 @@ async def add_text_to_knowledge(
         board_id=board_id,
     )
 
-    fact_id = await _store_fact_in_kb(kb_to_use, text, metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, text, metadata)
 
     return AddTextResponse(
         status="success",
@@ -694,6 +687,24 @@ async def add_text_to_knowledge(
 async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
     """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
     return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+
+
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> str:
+    """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
+    user = get_auth_middleware().get_user_from_request(req)
+    owned = with_owner(metadata, user)
+    with entry_write_scope(owned, user):
+        fact_id = await _store_fact_in_kb(kb, content, owned)
+    audit_record(
+        user_id=require_principal_id(user),
+        action=AuditAction.KNOWLEDGE_ADD,
+        resource_type="knowledge_doc",
+        resource_id=fact_id,
+        ip_address=req.client.host if req and req.client else "unknown",
+        session_id=None,
+        outcome="success",
+    )
+    return fact_id
 
 
 def _fallback_html_strip(html_content: str) -> tuple:
@@ -903,18 +914,7 @@ async def add_facts_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         metadata["board_id"] = request.board_id
 
-    fact_id = await _store_fact_in_kb(kb_to_use, request.content, metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
 
     return AddFactResponse(
         success=True,
@@ -1001,18 +1001,7 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    fact_id = await _store_fact_in_kb(kb_to_use, content, url_metadata)
-
-    _user = get_auth_middleware().get_user_from_request(req)
-    audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
-        action=AuditAction.KNOWLEDGE_ADD,
-        resource_type="knowledge_doc",
-        resource_id=fact_id,
-        ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
-    )
+    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
 
     return AddUrlResponse(
         success=True,
@@ -1945,7 +1934,7 @@ async def add_document_to_knowledge(
 
     Issue #744: Requires admin authentication.
     """
-    return await add_text_to_knowledge(request, req)
+    return await add_text_to_knowledge(admin_check=admin_check, request=request, req=req)
 
 
 @router.post("/query", response_model=QueryKnowledgeResponse)

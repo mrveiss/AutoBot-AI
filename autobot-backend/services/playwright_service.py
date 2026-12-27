@@ -19,6 +19,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.url_safety import is_public_url_async
 from constants.network_constants import NetworkConstants, ServiceURLs
 from exceptions import ServiceUnavailableError
+from services.browser_url_guard import browser_access
 from type_defs.common import Metadata
 
 logger = get_logger(__name__)
@@ -213,7 +214,8 @@ class PlaywrightService:
                     url=self.base_url,
                 )
 
-            result = await self._post_and_parse("test-frontend", {"frontend_url": frontend_url})
+            access = await browser_access({"url": frontend_url}, internal_ok=True)  # admin route (#16562)
+            result = await self._post_and_parse("test-frontend", {"frontend_url": frontend_url, **access})
             logger.info("Frontend test completed: %s", result.get("summary", {}))
             return result
 
@@ -274,7 +276,9 @@ class PlaywrightService:
                     url=self.base_url,
                 )
 
-            result = await self._post_and_parse("send-test-message", {"message": message, "frontend_url": frontend_url})
+            access = await browser_access({"url": frontend_url}, internal_ok=True)  # admin route (#16562)
+            payload = {"message": message, "frontend_url": frontend_url, **access}
+            result = await self._post_and_parse("send-test-message", payload)
             logger.info(f"Test message sent: '{message}' -> {len(result.get('steps', []))} steps completed")
             return result
 

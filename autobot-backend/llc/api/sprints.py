@@ -70,6 +70,7 @@ from ..services.project_disposal import commit_and_drain, dispose
 from ..services.sprint_autoclose import SprintAutoCloseService
 from ..services.sprint_planning import SprintNotFound, SprintPlanningService
 from ..services.timeline import compute_critical_path, duration_days
+from ..services.work_item_references import require_company_goal
 from ._common import actor_id
 from ._named_agent import require_member_targets
 from ._patch_body import PatchBody
@@ -545,9 +546,7 @@ async def list_projects(
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ProjectResponse]:
     # IDOR guard (#10148): verify the program belongs to the caller's org before listing.
-    prog = (await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))).scalar_one_or_none()
-    if prog is None or str(prog.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program")
     result = await session.execute(select(LLCProject).where(LLCProject.program_id == program_id))
     return await _enrich_projects(session, list(result.scalars().all()))
 
@@ -559,8 +558,7 @@ async def list_company_projects(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[ProjectResponse]:
-    """Flat list of all projects in a company (GH#9020 — drives the timeline
-    project picker; also reused by the project browser)."""
+    """Flat list of all projects in a company (GH#9020), for the timeline's project picker and the project browser."""
     # IDOR guard (#10148): reject callers accessing another company's projects.
     if str(company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Company not found")
@@ -581,6 +579,8 @@ async def create_project(
     # IDOR guard (#10148): verify the program belongs to the caller's org before creating.
     prog = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="keep")
     await require_member_targets(session, prog.company_id, body.lead_user_id, body.lead_agent_id)
+    if body.goal_id:
+        await require_company_goal(session, prog.company_id, body.goal_id)
     project = LLCProject(
         # #10261: tenant comes from the path or the validated parent row.
         company_id=prog.company_id,

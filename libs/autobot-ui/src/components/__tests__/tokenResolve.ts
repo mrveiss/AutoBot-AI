@@ -17,7 +17,8 @@ export type App = 'main' | 'slm'
 /** What the app sets on <html>, e.g. `{ 'data-theme': 'dark' }`. */
 export type RootAttributes = Record<string, string>
 
-const KIT = [`${kitTokens}/contract.css`, `${kitTokens}/adapter.css`]
+// adapter.css imports density.css, so its rules come first
+const KIT = [`${kitTokens}/contract.css`, `${kitTokens}/density.css`, `${kitTokens}/adapter.css`]
 const MAIN_THEMES = ['dark', 'light', 'contrast', 'contrast-dark', 'mono', 'refined-map', 'accents', 'ember', 'preferences']
 
 /** Each app's token stylesheets, in the order the app loads them. */
@@ -64,12 +65,18 @@ function holds(condition: string, attributes: RootAttributes): boolean {
   return value === undefined ? name in attributes : attributes[name] === value
 }
 
-/** The specificity with which *selector* matches <html>, or null when it does not (or names another element). */
-function specificity(selector: string, attributes: RootAttributes): number | null {
+type Element = 'html' | 'region'
+
+/**
+ * The specificity with which *selector* matches the element carrying *attributes*, or null when it does
+ * not. The element is <html>, or a region inside the page, which `:root` and `html` do not match.
+ */
+function specificity(selector: string, attributes: RootAttributes, element: Element): number | null {
   const compact = selector.replace(/\s+/g, ' ').trim()
   const free = [...compact.matchAll(/:where\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1])
   const counted = compact.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '')
   if (!/^(?::root|html|\[[^\]]+\]|:not\([^)]*\))+$/.test(counted)) return null
+  if (element === 'region' && /^(?::root|html)/.test(counted)) return null
   const parts = (text: string) => ({
     refused: [...text.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) => m[1].split(',').map((part) => part.trim())),
     required: text.replace(/:not\([^)]*\)/g, '').match(/\[[^\]]+\]/g) ?? [],
@@ -81,12 +88,12 @@ function specificity(selector: string, attributes: RootAttributes): number | nul
   return own.required.length + own.refused.length + (counted.includes(':root') ? 1 : 0)
 }
 
-/** Every custom property <html> ends up with: the most specific rule wins, and the later one of two equals. */
-function declarations(app: App, attributes: RootAttributes): Map<string, string> {
+/** Every custom property declared on the element: the most specific rule wins, and the later one of two equals. */
+function declarations(app: App, attributes: RootAttributes, element: Element): Map<string, string> {
   const won = new Map<string, { value: string; rank: number }>()
   for (const file of STYLESHEETS[app]) {
     for (const { selectors, body } of topLevelRules(readFileSync(file, 'utf-8'))) {
-      const ranks = selectors.map((s) => specificity(s, attributes)).filter((rank): rank is number => rank !== null)
+      const ranks = selectors.map((s) => specificity(s, attributes, element)).filter((rank): rank is number => rank !== null)
       if (!ranks.length) continue
       const rank = Math.max(...ranks)
       for (const [, name, value] of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
@@ -97,18 +104,42 @@ function declarations(app: App, attributes: RootAttributes): Map<string, string>
   return new Map([...won].map(([name, { value }]) => [name, value]))
 }
 
-/** Resolves token names for one app under one set of root attributes; an undeclared one throws. */
-export function tokenResolver(app: App, attributes: RootAttributes): (name: string) => string {
-  const declared = declarations(app, app === 'slm' ? { 'data-app': 'slm', ...attributes } : attributes)
+type Resolve = (name: string) => string
+
+/**
+ * Token names resolved against what is declared on one element. A name it does not declare is inherited,
+ * and what is inherited is the parent's finished value: it is not worked out again on this element.
+ */
+function resolverOver(declared: Map<string, string>, inherited?: Resolve): Resolve {
+  const isSet = (name: string): boolean => {
+    if (declared.has(name) || !inherited) return declared.has(name)
+    try {
+      inherited(name)
+      return true
+    } catch {
+      return false
+    }
+  }
   const valueOf = (name: string, depth: number): string => {
     const value = declared.get(name)
+    if (value === undefined && inherited) return inherited(name)
     if (value === undefined) throw new Error(`${name} is not declared`)
     if (depth > 20) throw new Error(`var() cycle at ${name}`)
     return expand(value, depth + 1)
   }
   const expand = (value: string, depth: number): string =>
     value.replace(/var\(\s*(--[\w-]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g, (_match, name: string, fallback?: string) =>
-      fallback === undefined || declared.has(name) ? valueOf(name, depth) : expand(fallback.trim(), depth),
+      fallback === undefined || isSet(name) ? valueOf(name, depth) : expand(fallback.trim(), depth),
     )
   return (name) => valueOf(name, 0)
+}
+
+/** Resolves token names for one app under one set of root attributes; an undeclared one throws. */
+export function tokenResolver(app: App, attributes: RootAttributes): Resolve {
+  return resolverOver(declarations(app, app === 'slm' ? { 'data-app': 'slm', ...attributes } : attributes, 'html'))
+}
+
+/** The same for an element inside a region of the page that carries *region* itself. */
+export function regionResolver(app: App, attributes: RootAttributes, region: RootAttributes): Resolve {
+  return resolverOver(declarations(app, region, 'region'), tokenResolver(app, attributes))
 }

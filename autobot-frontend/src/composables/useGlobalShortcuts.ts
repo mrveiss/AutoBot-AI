@@ -64,7 +64,7 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
       const { useChatController } = await import('@/models/controllers')
       await useChatController().createNewSession()
     } catch (error) {
-      logger.error('Could not start a new chat:', error) // the controller has told the person
+      logger.error('Could not start a new chat:', error) // the controller tells the person when the server refused
     }
   }
   useKeyboardShortcut('ctrl+n', newChat, { preventDefault: true })
