@@ -374,7 +374,7 @@ async function applyTemplate() {
 
 .template-icon {
   font-size: var(--text-xl);
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 

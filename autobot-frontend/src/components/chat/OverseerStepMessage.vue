@@ -226,9 +226,9 @@ const copyCommand = () => {
 .step-status.pending { color: var(--aui-color-text-muted); }
 .step-status.running,
 .step-status.streaming,
-.step-status.explaining { color: var(--aui-color-info); }
-.step-status.waiting_explanation { color: var(--aui-color-warning); }
-.step-status.completed { color: var(--aui-color-success); }
+.step-status.explaining { color: var(--aui-color-info-text); }
+.step-status.waiting_explanation { color: var(--aui-color-warning-text); }
+.step-status.completed { color: var(--aui-color-success-text); }
 .step-status.failed { color: var(--aui-color-error-text); }
 .step-time { display: flex; align-items: center; gap: var(--aui-space-1); color: var(--aui-color-text-muted); font-size: var(--aui-text-xs); }
 .step-description { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-4); color: var(--aui-color-text-muted); }
@@ -237,7 +237,7 @@ const copyCommand = () => {
 .command-section,
 .output-section { margin-block-end: var(--aui-space-4); }
 .command-line { display: flex; align-items: center; gap: var(--aui-space-2); padding: var(--aui-space-2) var(--aui-space-3); border: 1px solid var(--aui-color-border); border-radius: var(--aui-radius-lg) var(--aui-radius-lg) 0 0; background: var(--aui-color-surface-sunken); }
-.command-prompt { color: var(--aui-color-success); font-family: var(--aui-font-mono); font-weight: var(--aui-font-weight-semibold); }
+.command-prompt { color: var(--aui-color-success-text); font-family: var(--aui-font-mono); font-weight: var(--aui-font-weight-semibold); }
 .command-text { flex: 1; font-family: var(--aui-font-mono); font-size: var(--aui-text-sm); }
 .copy-btn { padding: var(--aui-space-1); border: 0; border-radius: var(--aui-radius-sm); background: transparent; color: var(--aui-color-text-muted); cursor: pointer; }
 .copy-btn:hover { color: var(--aui-color-text); }
@@ -256,16 +256,16 @@ const copyCommand = () => {
 .breakdown-part { padding: 0 var(--aui-space-2); border-radius: var(--aui-radius-sm); background: var(--aui-color-surface-sunken); font-family: var(--aui-font-mono); font-size: var(--aui-text-xs); white-space: nowrap; }
 .breakdown-explanation,
 .details-section { color: var(--aui-color-text-muted); }
-.key-findings :deep(svg) { color: var(--aui-color-success); }
+.key-findings :deep(svg) { color: var(--aui-color-success-text); }
 .security-notes,
 .step-error { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-start: var(--aui-space-2); padding: var(--aui-space-2) var(--aui-space-3); border-radius: var(--aui-radius-md); font-size: var(--aui-text-sm); }
-.security-notes { background: color-mix(in srgb, var(--aui-color-warning) 12%, transparent); color: var(--aui-color-warning); }
+.security-notes { background: color-mix(in srgb, var(--aui-color-warning) 12%, transparent); color: var(--aui-color-warning-text); }
 .step-error { margin-block-start: var(--aui-space-3); background: color-mix(in srgb, var(--aui-color-error) 12%, transparent); color: var(--aui-color-error-text); }
 .next-steps { margin-block-start: var(--aui-space-3); }
-.next-steps-header { display: flex; align-items: center; gap: var(--aui-space-2); color: var(--aui-color-info); font-size: var(--aui-text-sm); }
+.next-steps-header { display: flex; align-items: center; gap: var(--aui-space-2); color: var(--aui-color-info-text); font-size: var(--aui-text-sm); }
 .next-steps ul { margin-inline-start: var(--aui-space-4); color: var(--aui-color-text-muted); font-size: var(--aui-text-sm); list-style: disc inside; }
 
-.streaming-indicator { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-2); color: var(--aui-color-info); font-size: var(--aui-text-sm); }
+.streaming-indicator { display: flex; align-items: center; gap: var(--aui-space-2); margin-block-end: var(--aui-space-2); color: var(--aui-color-info-text); font-size: var(--aui-text-sm); }
 .streaming-dots { display: flex; gap: var(--aui-space-1); }
 .streaming-dots span { inline-size: var(--aui-space-2); block-size: var(--aui-space-2); border-radius: var(--aui-radius-full); background: var(--aui-color-info); animation: step-pulse 1.2s ease-in-out infinite; }
 .streaming-dots span:nth-child(2) { animation-delay: 0.2s; }
@@ -275,8 +275,8 @@ const copyCommand = () => {
 
 .output-content { overflow: hidden; border: 1px solid var(--aui-color-border); border-radius: var(--aui-radius-lg); background: var(--aui-color-surface-sunken); }
 .output-header { display: flex; align-items: center; gap: var(--aui-space-2); padding: var(--aui-space-2) var(--aui-space-3); border-block-end: 1px solid var(--aui-color-border); background: var(--aui-color-surface-raised); }
-.output-header :deep(svg) { color: var(--aui-color-success); }
-.return-code { margin-inline-start: auto; padding: 0 var(--aui-space-2); border-radius: var(--aui-radius-sm); background: color-mix(in srgb, var(--aui-color-success) 15%, transparent); color: var(--aui-color-success); font-size: var(--aui-text-xs); }
+.output-header :deep(svg) { color: var(--aui-color-success-text); }
+.return-code { margin-inline-start: auto; padding: 0 var(--aui-space-2); border-radius: var(--aui-radius-sm); background: color-mix(in srgb, var(--aui-color-success) 15%, transparent); color: var(--aui-color-success-text); font-size: var(--aui-text-xs); }
 .return-code.error { background: color-mix(in srgb, var(--aui-color-error) 15%, transparent); color: var(--aui-color-error-text); }
 .output-text { max-block-size: 24rem; margin: 0; padding: var(--aui-space-3); overflow: auto; font-family: var(--aui-font-mono); font-size: var(--aui-text-sm); white-space: pre-wrap; }
 </style>

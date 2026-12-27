@@ -275,7 +275,7 @@ function viewAttachment(attachment: { url?: string }) {
   margin-block-end: var(--aui-space-2);
   font-weight: var(--aui-font-weight-semibold);
 }
-.summary-toggle { cursor: pointer; color: var(--aui-color-info); font-size: var(--aui-text-sm); user-select: none; }
+.summary-toggle { cursor: pointer; color: var(--aui-color-info-text); font-size: var(--aui-text-sm); user-select: none; }
 .summary-content {
   margin-block-start: var(--aui-space-2);
   padding-block-start: var(--aui-space-2);

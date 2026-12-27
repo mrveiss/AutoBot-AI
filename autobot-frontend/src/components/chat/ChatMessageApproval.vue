@@ -303,7 +303,7 @@ function submitComment() {
   gap: var(--aui-space-2);
   margin-block-start: var(--aui-space-2);
   padding-inline-start: var(--aui-space-6);
-  color: var(--aui-color-info);
+  color: var(--aui-color-info-text);
   font-size: var(--aui-text-xs);
 }
 

@@ -560,7 +560,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-change .improving {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-change .declining {
@@ -573,7 +573,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-up {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-down {
@@ -732,7 +732,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .pattern-count.declining {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .pattern-count.increasing {

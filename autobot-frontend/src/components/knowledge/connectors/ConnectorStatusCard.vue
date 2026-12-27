@@ -341,7 +341,7 @@ defineExpose({ resetSyncing })
 .type-icon {
   width: 20px;
   height: 20px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
   margin-top: var(--spacing-0-5);
 }

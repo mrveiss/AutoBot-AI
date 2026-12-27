@@ -820,7 +820,7 @@ function formatFactorName(factor: string): string {
 }
 
 .ownership-files h4 .icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .directory-list,

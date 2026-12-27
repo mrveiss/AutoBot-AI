@@ -1321,13 +1321,13 @@ function closeModal() {
 
 .step-dot.active {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info);
 }
 
 .step-dot.completed {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success);
 }
 
@@ -1378,7 +1378,7 @@ function closeModal() {
 .type-card-icon {
   width: 32px;
   height: 32px;
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .type-card-label {
@@ -1455,7 +1455,7 @@ function closeModal() {
 
 .gdrive-connected,
 .onedrive-connected {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .gdrive-error,
@@ -1495,7 +1495,7 @@ function closeModal() {
 
 .schedule-option.active {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info);
 }
 
@@ -1537,7 +1537,7 @@ function closeModal() {
 
 .mode-btn.active {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info);
 }
 
@@ -1578,7 +1578,7 @@ function closeModal() {
 }
 
 .test-ok {
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 

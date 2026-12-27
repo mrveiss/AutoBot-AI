@@ -176,7 +176,7 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
 `--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
 
-The status green, amber and blue are the same case (1.9:1 to 3.7:1 on a light card), and `ds-status-colour-text`
+The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
 (`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
 `text-autobot-warning` and `text-autobot-info`, or `var(--ok-fg)`, `var(--warn-fg)` and `var(--info-fg)`; in the kit
 `--aui-color-success-text` and its kind. They read on every surface and on a tint of their own colour of up to 20 %.

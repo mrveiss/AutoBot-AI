@@ -202,9 +202,9 @@ function navigateToProblems(): void {
 }
 
 /* Count severity colors */
-.count-ok .count-value   { color: var(--color-success); }
-.count-low .count-value  { color: var(--color-success); }
-.count-medium .count-value { color: var(--color-warning); }
+.count-ok .count-value   { color: var(--ok-fg); }
+.count-low .count-value  { color: var(--ok-fg); }
+.count-medium .count-value { color: var(--warn-fg); }
 .count-high .count-value { color: var(--alert-text); }
 
 /* Sparkline */
@@ -230,6 +230,6 @@ function navigateToProblems(): void {
 
 .unwired-tracker-tile:hover .footer-hint,
 .unwired-tracker-tile:focus-visible .footer-hint {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 </style>
