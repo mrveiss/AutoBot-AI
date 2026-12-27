@@ -1276,6 +1276,7 @@ _AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
 async def _ingest_audio_source(
+    req: Request,
     kb_to_use,
     source: str,
     title: str,
@@ -1284,16 +1285,12 @@ async def _ingest_audio_source(
     whisper_model: str,
     language: str | None,
 ) -> AudioIngestResponse:
-    """Run transcription and store result in KB. Helper for audio endpoints.
-
-    Issue #3243: shared by both the URL and file-upload audio routes.
-    Returns an :class:`AudioIngestResponse` with success, document_id,
-    word_count, and message (Issue #5317).
-    """
+    """Transcribe *source* and store the text as an entry of the signed-in person, who is checked first (#24013)."""
     import uuid as _uuid
 
     from knowledge.connectors.models import ConnectorConfig
 
+    require_principal_id(get_auth_middleware().get_user_from_request(req))  # before hours of transcription
     # Build a transient connector config for a single source
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
@@ -1330,7 +1327,7 @@ async def _ingest_audio_source(
         **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
     }
 
-    fact_id = await _store_fact_in_kb(kb_to_use, transcript, metadata)
+    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata)
     word_count = len(transcript.split())
     return AudioIngestResponse(
         success=True,
@@ -1373,6 +1370,7 @@ async def ingest_audio_url(
     if queued := await queued_knowledge_link(req, request):
         return queued
     return await _ingest_audio_source(
+        req=req,
         kb_to_use=kb_to_use,
         source=request.url,
         title=request.title,
@@ -1442,6 +1440,7 @@ async def upload_audio_file(
     async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))
         return await _ingest_audio_source(
+            req=req,
             kb_to_use=kb_to_use,
             source=tmp_path,
             title=title,

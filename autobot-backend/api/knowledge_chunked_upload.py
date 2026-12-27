@@ -168,11 +168,12 @@ async def _hand_to_document(kb, request: Request, session: uploads.UploadSession
     return {"document_id": reply.document_id, "word_count": reply.word_count}
 
 
-async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
+async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSession) -> dict:
     from api.knowledge import _ingest_audio_source
 
     params = session.params
     reply = await _ingest_audio_source(
+        req=request,
         kb_to_use=kb,
         source=os.fspath(uploads.staged_path(session)),
         title=params["title"],
@@ -203,7 +204,7 @@ async def _hand_over(kb, request: Request, session: uploads.UploadSession) -> No
         if session.params["target"] == "document":
             result = await _hand_to_document(kb, request, session)
         else:
-            result = await _hand_to_transcript(kb, session)
+            result = await _hand_to_transcript(kb, request, session)
     except Exception as exc:  # recorded for the person polling; the file stays for another try
         logger.exception("Upload %s could not be handed over", session.id)
         uploads.record_handoff_failure(session, _failure_code(exc))
