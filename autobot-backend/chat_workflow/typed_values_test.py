@@ -39,6 +39,7 @@ def _call(params: dict[str, Any], name: str = "fill", **extra: Any) -> dict[str,
         {"fields": {"#password": _TYPED}},
         {"selector": "#pw", "content": _TYPED},
         {"selector": "#otp", "input": _TYPED},
+        {"selector": "#password >> nth=0", "value": _TYPED},
         {"Selector": "#passcode", "Value": _TYPED},
     ],
 )
@@ -65,7 +66,6 @@ def test_no_text_of_the_card_or_its_stored_message_holds_the_password(params):
         "#passport",
         "#spinner",
         "#note:not(.password)",
-        ".pin .note",
     ],
 )
 def test_an_ordinary_value_stays_readable(selector):
@@ -85,6 +85,8 @@ def test_an_ordinary_value_stays_readable(selector):
         ("fill", {"selector": "#search", "data": "ann"}),
         ("fill", {"selector": "#search", "type": "password", "value": "ann"}),
         ("fill", {"selector": "input", "label": "password", "value": "ann"}),
+        ("fill", {"selector": "#password-group input.form-control", "value": "ann"}),
+        ("fill", {"selector": ".pin .note", "value": "ann"}),
         ("fillForm", {"selector": "input", "value": "ann"}),
         ("type_text", {"text": "ann"}),
     ],

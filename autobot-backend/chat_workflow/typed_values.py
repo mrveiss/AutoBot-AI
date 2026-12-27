@@ -36,6 +36,8 @@ _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _NOT_WORD_RE = re.compile(r"[^A-Za-z0-9]+")
 #: A selector's condition on what the element is NOT, or on what it contains, does not describe the element.
 _CONDITION_RE = re.compile(r":(?:not|has)\([^)]*\)")
+#: A pick among the matches: the element is described by what stands before it.
+_PICK_RE = re.compile(r">>\s*(?:nth|visible)=\S+")
 _OUTSIDE_BRACKETS = r"(?![^\[]*\])"
 _LIST_RE = re.compile("," + _OUTSIDE_BRACKETS)
 _COMBINATOR_RE = re.compile(r"[\s>+~]+" + _OUTSIDE_BRACKETS)
@@ -68,20 +70,27 @@ def _names_password(text: str) -> bool:
     return any(word.lower() in PASSWORD_FIELD_WORDS for word in words)
 
 
-def _subject(selector: str) -> str:
-    """The part of one *selector* that describes the element itself: not its ancestors, not a condition."""
-    return _COMBINATOR_RE.split(_CONDITION_RE.sub("", selector).strip())[-1]
+def _judge_selector(selector: str) -> str:
+    """Judge one selector by the element itself; a password word only on an ancestor is ``mixed``."""
+    described = _PICK_RE.sub("", _CONDITION_RE.sub("", selector)).strip()
+    element = _COMBINATOR_RE.split(described)[-1]
+    if _names_password(element):
+        return "password"
+    if _names_password(described):
+        return "mixed"
+    return "ordinary" if any(mark in element for mark in "#.[") else "unknown"
 
 
 def _judge(key: str, text: str) -> str:
-    """``password``, ``ordinary``, ``mixed`` (a selector list naming both) or ``unknown`` for one target parameter."""
+    """``password``, ``ordinary``, ``mixed`` (a selector naming both) or ``unknown`` for one target parameter."""
     if key != "selector":
         return "password" if _names_password(text) else "ordinary" if text.strip() else "unknown"
-    subjects = [_subject(part) for part in _LIST_RE.split(text) if part.strip()]
-    named = [_names_password(subject) for subject in subjects]
-    if any(named):
-        return "password" if all(named) else "mixed"
-    return "ordinary" if any(mark in subject for subject in subjects for mark in "#.[") else "unknown"
+    judged = {_judge_selector(part) for part in _LIST_RE.split(text) if part.strip()}
+    if judged == {"password"}:
+        return "password"
+    if judged & {"password", "mixed"}:
+        return "mixed"
+    return "ordinary" if "ordinary" in judged else "unknown"
 
 
 def _verdict(targets: List[tuple]) -> str:
