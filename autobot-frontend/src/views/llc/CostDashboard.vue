@@ -301,7 +301,7 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseAlert, BaseButton, BaseModal, EmptyState, saveTextFile } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal, EmptyState, saveTextFile, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useCostDashboardData, type BudgetEntry, type CostEvent } from '@/composables/llc/useCostDashboardData'
 import { isPendingApproval } from '@/utils/pendingApproval'
@@ -401,7 +401,7 @@ function eventMoney(total: number): string {
 const agentTotals = computed(() => {
   const map: Record<string, number> = {}
   for (const ev of costEvents.value) {
-    map[ev.agent_id] = (map[ev.agent_id] ?? 0) + costOf(ev)
+    map[ev.agent_id] = ownValue(map, ev.agent_id, 0) + costOf(ev)
   }
   return map
 })

@@ -63,6 +63,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { SkillApproval } from '@/composables/useSkills'
+import { ownValue } from '@autobot/ui'
 
 defineProps<{ approvals: readonly SkillApproval[] }>()
 const emit = defineEmits<{
@@ -73,7 +74,7 @@ const emit = defineEmits<{
 const trustLevels = ref<Record<string, string>>({})
 
 function handleApprove(id: string): void {
-  emit('approve', id, trustLevels.value[id] || 'monitored')
+  emit('approve', id, ownValue(trustLevels.value, id, 'monitored'))
 }
 
 function handleReject(id: string): void {

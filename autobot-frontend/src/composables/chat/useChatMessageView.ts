@@ -10,6 +10,7 @@
  */
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { ChatMessage } from '@/stores/useChatStore'
+import { ownValue } from '@autobot/ui'
 
 type Translate = (key: string) => string
 
@@ -72,7 +73,7 @@ export function getContentClass(message: ChatMessage): string {
 /** Type-specific icons take precedence over sender icons. */
 export function getSenderIcon(sender: string, messageType?: string): IconName {
   if (messageType && TYPE_ICONS[messageType]) return TYPE_ICONS[messageType]
-  return SENDER_ICONS[sender] || 'comment'
+  return ownValue(SENDER_ICONS, sender, 'comment')
 }
 
 export function getSenderName(sender: string, t: Translate): string {
@@ -85,7 +86,7 @@ export function getSenderName(sender: string, t: Translate): string {
     'tool-code': t('chat.messages.senderCodeExecution'),
     'tool-output': t('chat.messages.senderOutput'),
   }
-  return names[sender] || sender
+  return ownValue(names, sender, sender)
 }
 
 const BADGES: Record<string, { key: string; icon: IconName }> = {

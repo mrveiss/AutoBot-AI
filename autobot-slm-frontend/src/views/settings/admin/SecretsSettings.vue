@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, createDateFormatter, httpErrorText, isHttpError } from '@autobot/ui'
+import { BaseAlert, BaseButton, createDateFormatter, httpErrorText, isHttpError, ownValue } from '@autobot/ui'
 /**
  * SecretsSettings - System Secrets Management (#1417)
  *
@@ -114,7 +114,7 @@ const STALE_LIST_CODES = ['secret_exists', 'secret_not_found', 'secret_changed_m
 async function showFailure(e: unknown, key: string, fallback: string): Promise<void> {
   const code = isHttpError(e) ? e.code : null
   if (isUnanswered(e) || (code && STALE_LIST_CODES.includes(code))) await fetchSecrets()
-  const roles = (dependentRolesMapping.value[key] ?? []).join(', ')
+  const roles = ownValue(dependentRolesMapping.value, key, []).join(', ')
   if (code && REFUSAL_TEXT[code]) error.value = t(REFUSAL_TEXT[code], { key, roles })
   else if (isUnanswered(e)) error.value = t('settings.admin.secretsSettings.noAnswer', { key })
   else error.value = httpErrorText(e, fallback)

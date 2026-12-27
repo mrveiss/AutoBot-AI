@@ -7,6 +7,7 @@
  */
 
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('OptimizedPerformance')
 
@@ -150,7 +151,7 @@ export const OPTIMIZED_PERFORMANCE = {
  */
 export function getAdaptiveInterval(intervalName, currentHealthState = 'healthy', isUserActive = false) {
   if (!OPTIMIZED_PERFORMANCE.ENABLED) {
-    return OPTIMIZED_PERFORMANCE.INTERVALS[intervalName] || 60000;
+    return ownValue(OPTIMIZED_PERFORMANCE.INTERVALS, intervalName, 0) || 60000; // 0 marks an event-driven one
   }
 
   const baseInterval = OPTIMIZED_PERFORMANCE.INTERVALS[intervalName];
@@ -194,7 +195,7 @@ export function isOptimizedFeatureEnabled(featureName) {
  */
 export function getPerformanceLimit(limitName, currentSystemLoad = 'normal') {
   if (!OPTIMIZED_PERFORMANCE.ENABLED) {
-    return OPTIMIZED_PERFORMANCE.PERFORMANCE[limitName] || 100;
+    return ownValue(OPTIMIZED_PERFORMANCE.PERFORMANCE, limitName, 100);
   }
 
   let limit = OPTIMIZED_PERFORMANCE.PERFORMANCE[limitName];
@@ -215,7 +216,7 @@ export function getPerformanceLimit(limitName, currentSystemLoad = 'normal') {
  */
 export function getAdaptiveTimeout(timeoutName, urgency = 'normal') {
   if (!OPTIMIZED_PERFORMANCE.ENABLED) {
-    return OPTIMIZED_PERFORMANCE.TIMEOUTS[timeoutName] || 10000;
+    return ownValue(OPTIMIZED_PERFORMANCE.TIMEOUTS, timeoutName, 10000);
   }
 
   let timeout = OPTIMIZED_PERFORMANCE.TIMEOUTS[timeoutName];

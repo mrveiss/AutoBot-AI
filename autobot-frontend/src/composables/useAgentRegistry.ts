@@ -15,6 +15,7 @@ import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useAgentRegistry')
 
@@ -84,7 +85,7 @@ export function useAgentRegistry(options: UseAgentRegistryOptions = {}) {
   const agentCategories = computed(() => {
     const counts: Record<string, number> = {}
     for (const agent of specializedAgents.value) {
-      counts[agent.category] = (counts[agent.category] || 0) + 1
+      counts[agent.category] = ownValue(counts, agent.category, 0) + 1
     }
     return counts
   })

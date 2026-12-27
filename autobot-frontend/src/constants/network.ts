@@ -23,6 +23,7 @@
 
 import { getConfig, getServiceUrl, getVmIp } from '../config/ssot-config';
 import { VNC_CLIENT_PATH } from '../config/vnc-client';
+import { ownValue } from '@autobot/ui';
 
 // Get the singleton config instance
 const config = getConfig();
@@ -158,7 +159,7 @@ export class NetworkConfig {
       'npu_worker': ServiceURLs.NPU_WORKER_SERVICE,
       'vnc': ServiceURLs.VNC_DESKTOP
     }
-    return serviceMap[serviceName] || null
+    return ownValue(serviceMap, serviceName, null)
   }
 
   getVmIp(vmName: string): string | null {
@@ -175,7 +176,7 @@ export class NetworkConfig {
       'ai_stack': NetworkConstants.AI_STACK_VM_IP,
       'browser': NetworkConstants.BROWSER_VM_IP
     }
-    return vmMap[vmName] || null
+    return ownValue(vmMap, vmName, null)
   }
 }
 

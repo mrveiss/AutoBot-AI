@@ -11,7 +11,7 @@
  * choosing the same file again resumes too.
  */
 import { computed, ref } from 'vue'
-import { httpErrorFrom } from '@autobot/ui'
+import { httpErrorFrom, ownValue } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
@@ -224,7 +224,7 @@ export function useChunkedUpload(documentAccept = '') {
       return done
     } catch (error) {
       if (!(error instanceof UploadRefused)) throw error
-      const reason = REASON_KEYS[error.code] ?? 'failed'
+      const reason = ownValue(REASON_KEYS, error.code, 'failed')
       throw new Error(t(`knowledge.upload.chunked.${reason}`))
     } finally {
       running.delete(resumeKey(file))

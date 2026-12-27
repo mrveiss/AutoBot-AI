@@ -49,7 +49,7 @@
           <span v-if="step.completed" class="check">&#10003;</span>
           <span v-else>{{ i + 1 }}</span>
         </div>
-        <span class="step-label">{{ stepLabels[step.name] || step.name }}</span>
+        <span class="step-label">{{ ownValue(stepLabels, step.name, step.name) }}</span>
       </div>
     </div>
 
@@ -168,8 +168,8 @@
             </div>
             <span
               class="status-badge"
-              :class="connectionResults[node.node_id] || 'pending'"
-            >{{ connectionResults[node.node_id] || $t('setupWizardView.untested') }}</span>
+              :class="ownValue(connectionResults, node.node_id, 'pending')"
+            >{{ ownValue(connectionResults, node.node_id, $t('setupWizardView.untested')) }}</span>
           </div>
         </div>
 
@@ -239,7 +239,7 @@
                   :key="role.name"
                   class="role-chip"
                   :class="[
-                    { selected: (nodeRoles[node.node_id] || []).includes(role.name) },
+                    { selected: ownValue(nodeRoles, node.node_id, []).includes(role.name) },
                     `state-${roleState(node, role.name)}`,
                   ]"
                   :title="roleState(node, role.name) === 'running'
@@ -249,7 +249,7 @@
                   <input
                     type="checkbox"
                     :value="role.name"
-                    :checked="(nodeRoles[node.node_id] || []).includes(role.name)"
+                    :checked="ownValue(nodeRoles, node.node_id, []).includes(role.name)"
                     @change="toggleRole(node.node_id, role.name)"
                   />
                   <span class="state-dot"></span>
@@ -277,7 +277,7 @@
                   :key="role.name"
                   class="role-chip optional-chip"
                   :class="[
-                    { selected: (nodeRoles[node.node_id] || []).includes(role.name) },
+                    { selected: ownValue(nodeRoles, node.node_id, []).includes(role.name) },
                     `state-${roleState(node, role.name)}`,
                   ]"
                   :title="roleState(node, role.name) === 'running'
@@ -289,7 +289,7 @@
                   <input
                     type="checkbox"
                     :value="role.name"
-                    :checked="(nodeRoles[node.node_id] || []).includes(role.name)"
+                    :checked="ownValue(nodeRoles, node.node_id, []).includes(role.name)"
                     @change="toggleRole(node.node_id, role.name)"
                   />
                   <span class="state-dot"></span>
@@ -317,7 +317,7 @@
 
           <!-- Infra roles: auto-deployed, shown as locked (#1344) -->
           <div
-            v-if="(nodeRoles[node.node_id] || []).some(r => !INFRA_ROLES.includes(r) && !SLM_ROLES.includes(r))"
+            v-if="ownValue(nodeRoles, node.node_id, []).some(r => !INFRA_ROLES.includes(r) && !SLM_ROLES.includes(r))"
             class="infra-roles-row"
           >
             <span class="infra-label">{{ $t('setupWizardView.autoDeployed') }}</span>
@@ -509,7 +509,7 @@ import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, BaseButton, createLogger } from '@autobot/ui'
+import { PollingPausedAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
 
 const logger = createLogger('SetupWizard')
 
@@ -639,7 +639,7 @@ const optionalRoles = computed(() => availableRoles.value.filter(r => !r.require
 function rolesForNode(nodeId: string, roles: WizardRoleOption[]): WizardRoleOption[] {
   return roles.filter(r => {
     const assignedTo = nodes.value.find(
-      n => n.node_id !== nodeId && (nodeRoles.value[n.node_id] || []).includes(r.name)
+      n => n.node_id !== nodeId && ownValue(nodeRoles.value, n.node_id, []).includes(r.name)
     )
     return !assignedTo
   })
@@ -731,7 +731,7 @@ function groupedRolesForNode(
 /** Determine per-chip state for a role on a given node (#1353). */
 function roleState(node: Node, roleName: string): RoleState {
   if (node.detected_roles.includes(roleName)) return 'running'
-  if ((nodeRoles.value[node.node_id] || []).includes(roleName)) return 'assigned'
+  if (ownValue(nodeRoles.value, node.node_id, []).includes(roleName)) return 'assigned'
   return 'available'
 }
 
@@ -949,7 +949,7 @@ async function enrollAllNodes() {
 }
 
 function toggleRole(nodeId: string, roleName: string) {
-  let current = nodeRoles.value[nodeId] || []
+  let current = ownValue(nodeRoles.value, nodeId, [])
   if (current.includes(roleName)) {
     current = current.filter(r => r !== roleName)
   } else {
@@ -957,7 +957,7 @@ function toggleRole(nodeId: string, roleName: string) {
     if (!INFRA_ROLES.includes(roleName)) {
       for (const node of nodes.value) {
         if (node.node_id !== nodeId) {
-          const otherRoles = nodeRoles.value[node.node_id] || []
+          const otherRoles = ownValue(nodeRoles.value, node.node_id, [])
           if (otherRoles.includes(roleName)) {
             let updated = otherRoles.filter(r => r !== roleName)
             // Remove infra roles if no user roles remain
@@ -991,7 +991,7 @@ async function saveRoles() {
     // will silently deploy nothing rather than one toast per node.
     const unreachable = new Set<string>()
     for (const node of nodes.value) {
-      const roles = nodeRoles.value[node.node_id] || []
+      const roles = ownValue(nodeRoles.value, node.node_id, [])
       const updated = await updateNodeRoles(node.node_id, roles as NodeRole[])
       for (const name of updated?.unreachable_roles ?? []) unreachable.add(name)
     }
@@ -1043,7 +1043,7 @@ function formatStage(stage: string): string {
     node_complete: 'Node update complete',
     complete: 'Complete',
   }
-  return stageLabels[stage] || stage.replace(/_/g, ' ')
+  return ownValue(stageLabels, stage, stage.replace(/_/g, ' '))
 }
 
 function scrollProvisionLog() {

@@ -12,7 +12,7 @@
  */
 import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useToast } from '@autobot/ui'
+import { useToast, ownValue } from '@autobot/ui'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { formatFileSize } from '@/utils/formatHelpers'
@@ -60,11 +60,11 @@ export function useComposerUploads() {
   }
   /** The open chat's attached files; assigning replaces that chat's list only. */
   const attachedFiles = computed<File[]>({
-    get: () => filesByChat[chatKey()] ?? [],
+    get: () => ownValue(filesByChat, chatKey(), []),
     set: (files) => setFiles(chatKey(), files),
   })
   /** Put files back into the chat they were taken from (a failed send), whichever chat is open now. */
-  const restoreFiles = (chat: string, files: File[]): void => setFiles(chat, [...files, ...(filesByChat[chat] ?? [])])
+  const restoreFiles = (chat: string, files: File[]): void => setFiles(chat, [...files, ...ownValue(filesByChat, chat, [])])
 
   /** The chats that hold attachments (an emptied or deleted chat is not among them). */
   const chatsWithFiles = computed<string[]>(() => Object.keys(filesByChat))
@@ -95,7 +95,7 @@ export function useComposerUploads() {
   function attach(file: File): void {
     const chat = uploadedIds.get(file)?.sessionId
     if (chat === undefined) return
-    const list = filesByChat[chat] ?? []
+    const list = ownValue(filesByChat, chat, [])
     if (!list.includes(file)) setFiles(chat, [...list, file]) // by identity: two files may share a name
   }
 

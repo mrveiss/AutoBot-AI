@@ -14,6 +14,7 @@
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, warn, watch, watchEffect } from 'vue'
+import { ownValue } from '../utils/ownValue'
 
 export type AlertVariant = 'success' | 'info' | 'warning' | 'error' | 'critical'
 export type AlertSize = 'default' | 'compact'
@@ -93,7 +94,7 @@ watchEffect(() => {
 })
 
 const assertive = computed(() => props.variant === 'error' || props.variant === 'critical')
-const iconPath = computed(() => ICON_PATHS[props.variant] ?? ICON_PATHS.info)
+const iconPath = computed(() => ownValue(ICON_PATHS, props.variant, ICON_PATHS.info))
 
 function dismiss(): void {
   clearTimer() // a manual dismissal must not be followed by the timer's second `dismiss`

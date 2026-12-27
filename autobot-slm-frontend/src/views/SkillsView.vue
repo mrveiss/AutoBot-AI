@@ -17,7 +17,7 @@ import GovernanceModeSelector from '@/components/skills/GovernanceModeSelector.v
 import ApprovalsTab from '@/components/skills/ApprovalsTab.vue'
 import ReposTab from '@/components/skills/ReposTab.vue'
 import DraftsTab from '@/components/skills/DraftsTab.vue'
-import { BaseModal, PollingPausedAlert } from '@autobot/ui'
+import { BaseModal, PollingPausedAlert, ownValue } from '@autobot/ui'
 
 const {
   skills,
@@ -80,7 +80,7 @@ const savingConfig = ref(false)
 
 const filteredSkills = computed(() => {
   if (activeCategory.value) {
-    return skillsByCategory.value[activeCategory.value] || []
+    return ownValue(skillsByCategory.value, activeCategory.value, [])
   }
   return skills.value
 })
@@ -157,7 +157,7 @@ function statusColor(status: string): string {
     missing_deps: 'text-autobot-warning',
     available: 'text-autobot-info',
   }
-  return colors[status] || 'text-autobot-text-tertiary'
+  return ownValue(colors, status, 'text-autobot-text-tertiary')
 }
 
 function statusBadge(status: string): string {
@@ -168,7 +168,7 @@ function statusBadge(status: string): string {
     missing_deps: 'bg-autobot-warning/20 text-autobot-warning border-autobot-warning/30',
     available: 'bg-autobot-info-solid/20 text-autobot-info border-autobot-info/30',
   }
-  return badges[status] || 'bg-autobot-text-muted/20 text-autobot-text-secondary border-autobot-text-muted/30'
+  return ownValue(badges, status, 'bg-autobot-text-muted/20 text-autobot-text-secondary border-autobot-text-muted/30')
 }
 
 function categoryIcon(category: string): string {
@@ -180,7 +180,7 @@ function categoryIcon(category: string): string {
     productivity: '📋',
     general: '⚡',
   }
-  return icons[category] || '📦'
+  return ownValue(icons, category, '📦')
 }
 </script>
 

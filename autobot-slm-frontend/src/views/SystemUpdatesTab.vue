@@ -13,7 +13,7 @@
 
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, usePollingJob } from '@autobot/ui'
+import { BaseAlert, usePollingJob, ownValue } from '@autobot/ui'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import {
@@ -194,7 +194,7 @@ function getStatusBadge(status: string): string {
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     cancelled: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return map[status] || 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return ownValue(map, status, 'bg-autobot-bg-tertiary text-autobot-text-secondary')
 }
 
 function getSeverityBadge(severity: string): string {
@@ -203,7 +203,7 @@ function getSeverityBadge(severity: string): string {
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     standard: 'bg-autobot-bg-tertiary text-autobot-text-secondary',
   }
-  return map[severity] || 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return ownValue(map, severity, 'bg-autobot-bg-tertiary text-autobot-text-secondary')
 }
 
 // Watch for running jobs to start polling

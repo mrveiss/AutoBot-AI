@@ -34,6 +34,7 @@ import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
 import { float32ToWav } from '@/utils/float32ToWav'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useVoiceConversation')
 
@@ -322,7 +323,7 @@ function _getSttLanguage(): string {
   const { language } = usePreferences()
   const lang = language.value || 'en'
   currentLanguage.value = lang
-  return _LANG_TO_BCP47[lang] || lang
+  return ownValue(_LANG_TO_BCP47, lang, lang)
 }
 
 function _getShortLanguage(): string {
@@ -797,8 +798,7 @@ watch(_realtimeVoice.connectionState, (rtc) => { if (rtc === 'failed') errorMess
 watch(prefLanguage, (newLang) => {
   currentLanguage.value = newLang || 'en'
   if (_recognition && state.value === 'listening') {
-    const bcp47 = _LANG_TO_BCP47[newLang] || newLang
-    _recognition.lang = bcp47
+    _recognition.lang = ownValue(_LANG_TO_BCP47, newLang, newLang)
   }
   logger.debug('Language preference changed:', newLang)
 })

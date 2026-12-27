@@ -79,6 +79,7 @@
 
 import type { WorkItem, WorkItemStatus } from '@/views/llc/workItemTypes'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('ExecutorRollup')
 
@@ -143,7 +144,7 @@ export function buildExecutorRollupMatrix(cells: readonly ExecutorRollupCell[]):
       executorClass = 'unassigned'
     }
     const bucket = matrix[executorClass]
-    bucket[status] = (bucket[status] ?? 0) + cell.count
+    bucket[status] = ownValue(bucket, status, 0) + cell.count
   }
   return matrix
 }

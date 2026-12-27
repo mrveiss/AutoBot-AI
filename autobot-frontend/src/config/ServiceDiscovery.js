@@ -18,6 +18,7 @@ import { getConfig, getServiceUrl as ssotGetServiceUrl, getApiBase, getBackendUr
 import { buildDefaultServiceUrl, buildDefaultVncUrl } from './defaults.js';
 import { createLogger } from '@/utils/debugUtils';
 import { VNC_CLIENT_PATH } from '@/config/vnc-client';
+import { ownValue } from '@autobot/ui';
 
 const logger = createLogger('ServiceDiscovery');
 
@@ -355,7 +356,7 @@ export default class ServiceDiscovery {
         'playwright': buildDefaultServiceUrl('browser')
       };
 
-      return legacyFallbacks[serviceName] || null;
+      return ownValue(legacyFallbacks, serviceName, null);
     } catch (error) {
       logger.warn(`Failed to build fallback URL for ${serviceName}:`, error.message);
       return null;
