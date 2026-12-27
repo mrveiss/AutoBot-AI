@@ -243,7 +243,7 @@ async def delete_vault_copy(key: str) -> bool:
     # an SSO key's earlier copy carries the SSO type, not the system one (#22630)
     vault_id = await _find_vault_id_by_name(key, expected_type=_vault_kind(key)[0])
     if vault_id is not None and await vault_client.delete_backend_copy(vault_id):
-        logger.info("system-secrets-vault: deleted vault copy key=%s", key)
+        logger.info("system-secrets-vault: deleted a vault copy")
     return False
 
 
@@ -295,7 +295,7 @@ async def mirror_secret_to_vault(key: str, plaintext: str, *, actor: str | None 
     except slm_vault.SlmVaultEntryExists:
         return False  # an administrator's value landed first; the generated one never replaces it
     except slm_vault.SlmVaultError as exc:
-        logger.error("system-secrets-vault: write to the SLM vault failed key=%s: %s", key, type(exc).__name__)
+        logger.error("system-secrets-vault: write to the SLM vault failed: %s", type(exc).__name__)
         return False
     return True
 
@@ -336,5 +336,5 @@ async def migrate_key_to_vault(session: AsyncSession, key: str, *, actor: str | 
         return False
     if not await _create_in_vault(session, key, plaintext, actor):
         return False
-    logger.info("system-secrets-vault: migrated key=%s", key)
+    logger.info("system-secrets-vault: migrated a secret from its legacy row")
     return True

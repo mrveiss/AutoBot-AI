@@ -11,6 +11,7 @@
 - name: "Check {{ shared_link_component }} is deployed before linking autobot_shared (#21035)"
   ansible.builtin.stat:
     path: "{{ autobot.base_dir }}/{{ shared_link_component }}"
+  become: true
   register: shared_link_component_stat
 
 - name: "Link autobot_shared into {{ shared_link_component }} (#21035)"

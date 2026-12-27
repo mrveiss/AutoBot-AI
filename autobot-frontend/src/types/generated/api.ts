@@ -68272,6 +68272,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * PlanGroupStatus
+         * @enum {string}
+         */
+        PlanGroupStatus: "active" | "paused" | "archived";
         /** PlanPresentationRequest */
         PlanPresentationRequest: {
             /** Workflow Id */
@@ -68676,8 +68681,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -69082,8 +69086,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
             /** Portfolio Id */
             portfolio_id?: string | null;
         } & {
@@ -69407,8 +69410,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["ProjectWorkStatus"] | null;
             /** Lead Agent Id */
             lead_agent_id?: string | null;
             /** Lead User Id */
@@ -69424,6 +69426,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ProjectWorkStatus
+         * @enum {string}
+         */
+        ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
         /** PrometheusMCPExecuteResponse */
         PrometheusMCPExecuteResponse: {
             [key: string]: unknown;

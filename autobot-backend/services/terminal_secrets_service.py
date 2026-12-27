@@ -149,20 +149,16 @@ class TerminalSecretsService:
             ssh_keys: List of key data dictionaries
             result: Result dict to update with key names and errors
         """
-        for key_data in ssh_keys:
+        for position, key_data in enumerate(ssh_keys, start=1):
             try:
                 key_info = await self._prepare_ssh_key(key_data, session_state.temp_dir)
                 session_state.keys.append(key_info)
                 result["keys_available"].append(key_data["name"])
                 result["keys_loaded"] += 1
-                logger.info(
-                    "Prepared SSH key '%s' for session %s",
-                    key_data["name"],
-                    session_state.session_id,
-                )
+                logger.info("Prepared an SSH key for session %s", session_state.session_id)
             except Exception as e:
                 logger.error("Failed to prepare a session key: %s", type(e).__name__)
-                result["errors"].append(f"Failed to prepare key '{key_data['name']}'")
+                result["errors"].append(f"Failed to prepare key {position} of {len(ssh_keys)}")
 
     async def setup_ssh_keys(
         self,
@@ -222,7 +218,7 @@ class TerminalSecretsService:
             )
 
         except Exception as e:
-            logger.error("SSH key setup failed: %s", e)
+            logger.error("SSH key setup failed: %s", type(e).__name__)
             result["errors"].append("SSH key setup failed")
 
         return result
@@ -316,7 +312,7 @@ class TerminalSecretsService:
                     return parts[1]  # SHA256:xxx
             return None
         except Exception as e:
-            logger.debug("Could not get key fingerprint: %s", e)
+            logger.debug("Could not get key fingerprint: %s", type(e).__name__)
             return None
 
     def _find_key_by_name(self, session_state: SessionKeyState, key_name: str) -> SSHKeyInfo | None:
@@ -446,7 +442,7 @@ class TerminalSecretsService:
                 return False
 
         except Exception as e:
-            logger.error("Error adding key to agent: %s", e)
+            logger.error("Error adding key to agent: %s", type(e).__name__)
             return False
 
     def get_session_keys(self, session_id: str) -> List[Dict[str, any]]:
@@ -523,11 +519,8 @@ class TerminalSecretsService:
                             f.write(b"\x00" * os.path.getsize(key_info.key_path))
                         os.remove(key_info.key_path)
                 except Exception as e:
-                    logger.warning(
-                        "Failed to remove key file %s: %s",
-                        key_info.key_path,
-                        e,
-                    )
+                    # The file is named after the secret, so neither its path nor the OSError text is logged (#21900).
+                    logger.warning("Failed to remove a key file in %s: %s", session_state.temp_dir, type(e).__name__)
 
             # Remove temporary directory
             if session_state.temp_dir and os.path.exists(session_state.temp_dir):
@@ -537,13 +530,13 @@ class TerminalSecretsService:
                     logger.warning(
                         "Failed to remove temp dir %s: %s",
                         session_state.temp_dir,
-                        e,
+                        type(e).__name__,
                     )
 
             logger.info("Cleaned up SSH keys for session %s", session_id)
 
         except Exception as e:
-            logger.error("Error during session key cleanup: %s", e)
+            logger.error("Error during session key cleanup: %s", type(e).__name__)
 
     def detect_ssh_command(self, command: str) -> Dict[str, any] | None:
         """Detect if a command requires SSH and extract connection details.
