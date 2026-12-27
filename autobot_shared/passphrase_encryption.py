@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 
 logger = get_logger(__name__)
 
@@ -78,7 +79,7 @@ class PassphraseEncryptionService:
             ciphertext = AESGCM(self._derive_key(salt)).encrypt(nonce, plaintext_bytes, None)
             return base64.b64encode(salt + nonce + ciphertext).decode("ascii")
         except Exception as e:
-            logger.error("Encryption failed: %s", e)
+            logger.error("Encryption failed: %s", describe_failure(e))
             raise ValueError(f"Encryption failed: {e}") from e
 
     def decrypt(self, encrypted_data: str) -> str:
@@ -93,7 +94,7 @@ class PassphraseEncryptionService:
             plaintext_bytes = AESGCM(self._derive_key(salt)).decrypt(nonce, data[header:], None)
             return plaintext_bytes.decode("utf-8")
         except Exception as e:
-            logger.error("Decryption failed: %s", e)
+            logger.error("Decryption failed: %s", describe_failure(e))
             raise ValueError(f"Decryption failed: {e}") from e
 
     def encrypt_json(self, data: dict) -> str:

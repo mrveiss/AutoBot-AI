@@ -407,7 +407,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 688,
     "autobot-slm-backend/api/monitoring.py": 1081,
-    "autobot-slm-backend/api/nodes.py": 2837,
+    "autobot-slm-backend/api/nodes.py": 2834,
     "autobot-slm-backend/api/nodes_execution.py": 656,
     "autobot-slm-backend/api/nodes_execution_test.py": 712,
     "autobot-slm-backend/api/orchestration.py": 769,
@@ -417,7 +417,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/services.py": 1011,
     "autobot-slm-backend/api/setup_wizard.py": 1325,
     "autobot-slm-backend/api/stateful.py": 680,
-    "autobot-slm-backend/api/tls.py": 925,  # #23971: deployment is services/certificate_deployment.py (was 989)
+    "autobot-slm-backend/api/tls.py": 923,  # #23971: deployment is services/certificate_deployment.py (was 989)
     "autobot-slm-backend/api/updates.py": 1107,
     "autobot-slm-backend/main.py": 720,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1137,
@@ -428,7 +428,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
     "autobot-slm-backend/services/backup.py": 769,
     "autobot-slm-backend/services/blue_green.py": 1236,
-    "autobot-slm-backend/services/deployment.py": 698,
+    "autobot-slm-backend/services/deployment.py": 697,
     "autobot-slm-backend/services/drift_checker.py": 838,
     "autobot-slm-backend/services/drift_checker_test.py": 1351,
     "autobot-slm-backend/services/inventory_builder.py": 630,

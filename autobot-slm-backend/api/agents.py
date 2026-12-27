@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from api.websocket import ws_manager
+from autobot_shared.security.failure_description import describe_failure
 from config import settings
 from models.database import SlmAgent
 from models.schemas import (
@@ -67,7 +68,7 @@ def _decrypt_api_key(encrypted_key: str) -> str | None:
         cipher = _get_fernet()
         return cipher.decrypt(encrypted_key.encode("utf-8")).decode("utf-8")
     except Exception as e:
-        logger.error("Failed to decrypt API key: %s", e)
+        logger.error("Failed to decrypt API key: %s", describe_failure(e))
         return None
 
 

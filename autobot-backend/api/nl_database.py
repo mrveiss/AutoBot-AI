@@ -27,10 +27,10 @@ from api.schemas_knowledge import (
     TrainRequest,
     TrainResponse,
 )
-from api.secrets_failure_log import describe_failure
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.nl_database_service import get_nl_database_service
 
 logger = get_logger(__name__)

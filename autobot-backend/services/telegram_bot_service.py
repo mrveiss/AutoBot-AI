@@ -19,6 +19,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from services.gateway.egress_governor import egress_governor
 
 logger = get_logger(__name__)
@@ -474,7 +475,7 @@ async def save_telegram_bot_token(bot_token: str) -> None:
         await redis.set(TELEGRAM_BOT_TOKEN_KEY, encrypted_token)
         logger.info("Saved encrypted Telegram bot token to Redis")
     except Exception as exc:
-        logger.error(f"Failed to encrypt Telegram bot token: {exc}")
+        logger.error(f"Failed to encrypt Telegram bot token: {describe_failure(exc)}")
         raise
 
 

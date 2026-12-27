@@ -1,0 +1,149 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A failure while a password, a key or a token is handled is logged without the value it quotes (#23989).
+
+Each handler is cut out of its file and run on its own with stand-ins for its neighbours, one of which fails with a
+text that quotes the value. So the test needs neither backend installed, and what runs is the shipped code.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import builtins
+import copy
+import inspect
+import logging
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import HTTPException, status
+from repo_tests._paths import repo_root
+
+from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
+from tools.lint import _parse_cache as parse_cache
+
+VALUE = "hunter2-Correct-Horse"
+_LOG = logging.getLogger("credential_failures_23989")
+_REAL = {
+    "HTTPException": HTTPException,
+    "status": status,
+    "fixed_refusal": fixed_refusal,
+    "describe_failure": describe_failure,
+    "safe_log_text": safe_log_text,
+    "logger": _LOG,
+}
+
+
+def _fails(*_args, **_kwargs):
+    raise RuntimeError(f"could not process {VALUE!r}")
+
+
+def _handler(path: str, name: str, stand_ins: dict):
+    """The function *name* of *path*, without its decorators and annotations, over *stand_ins*."""
+    tree = parse_cache.parse((repo_root() / path).read_text(encoding="utf-8"))
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef)
+    found = [n for n in ast.walk(tree) if isinstance(n, kinds) and n.name == name][-1]  # a property's setter is last
+    node = copy.deepcopy(found)  # the parsed tree is shared with the other guards
+    node.decorator_list, node.returns = [], None
+    for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+        arg.annotation = None
+    awaited = {n.value.func.id for n in ast.walk(node) if isinstance(n, ast.Await) and hasattr(n.value.func, "id")}
+    types = (h.type for h in ast.walk(node) if isinstance(h, ast.ExceptHandler) and h.type)
+    caught = {n.id for t in types for n in ast.walk(t) if isinstance(n, ast.Name)}
+    scope = {}
+    for used in {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - set(dir(builtins)):
+        scope[used] = (
+            type(used, (Exception,), {}) if used in caught else AsyncMock() if used in awaited else MagicMock()
+        )
+    scope.update({**_REAL, **stand_ins})
+    exec(compile(ast.Module([node], []), path, "exec"), scope)  # nosec B102 - the repository's own source
+    return scope[name], scope
+
+
+_NODE = SimpleNamespace(
+    node_id="n1",
+    auth_method="password",
+    ssh_password=VALUE,
+    extra_data={"ssh_password": "x", "ssh_password_encrypted": 1},
+)
+_SERVICE = SimpleNamespace(create_credential=AsyncMock(side_effect=_fails))
+_SLM = "autobot-slm-backend/"
+_USER = {"sub": "admin-1"}
+
+_CASES = {
+    "password change": (
+        "autobot-backend/api/auth.py",
+        "change_password",
+        {"_change_own_password": AsyncMock(side_effect=_fails), "resolve_human_user": AsyncMock(return_value={"u": 1})},
+        (MagicMock(), MagicMock()),
+    ),
+    "SSH password, new node": (_SLM + "api/nodes.py", "_prepare_extra_data", {"encrypt_data": _fails}, (_NODE,)),
+    "SSH password, changed node": (
+        _SLM + "api/nodes.py",
+        "_prepare_node_extra_data",
+        {"encrypt_data": _fails},
+        (_NODE,),
+    ),
+    "SSH password, deployment": (
+        _SLM + "services/deployment.py",
+        "_get_effective_password",
+        {"decrypt_data": _fails},
+        (MagicMock(), _NODE, None),
+    ),
+    "RDP": (
+        _SLM + "api/rdp.py",
+        "create_rdp_credential",
+        {"rdp_credential_service": _SERVICE},
+        ("n1", None, None, None),
+    ),
+    "VNC": (
+        _SLM + "api/vnc.py",
+        "create_vnc_credential",
+        {"vnc_credential_service": _SERVICE},
+        ("n1", None, None, None),
+    ),
+    "TLS": (
+        _SLM + "api/tls.py",
+        "create_tls_credential",
+        {"get_tls_credential_service": lambda: _SERVICE},
+        ("n1", None, None, None),
+    ),
+    "agent API key": (_SLM + "api/agents.py", "_decrypt_api_key", {"_get_fernet": _fails}, ("x",)),
+}
+
+
+@pytest.mark.parametrize("case", _CASES)
+def test_the_log_names_the_cause_and_not_the_value(case, caplog) -> None:
+    path, name, stand_ins, args = _CASES[case]
+    run, _scope = _handler(path, name, stand_ins)
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        try:
+            answer = run(*args)
+            asyncio.run(answer) if inspect.iscoroutine(answer) else None
+        except (HTTPException, RuntimeError) as refused:
+            assert VALUE not in str(getattr(refused, "detail", refused))
+
+    assert "RuntimeError" in caplog.text
+    assert VALUE not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["create_api_key", "update_api_key", "revoke_api_key"])
+def test_a_refused_api_key_request_does_not_log_the_key(name, caplog) -> None:
+    run, scope = _handler(_SLM + "api/api_keys.py", name, {})
+    refusal = scope["APIKeyServiceError"](f"refused api_key={VALUE}")
+    methods = {f"{verb}_key": AsyncMock(side_effect=refusal) for verb in ("create", "update", "revoke")}
+    scope["APIKeyService"].return_value = SimpleNamespace(**methods)
+    first = (MagicMock(),) if name == "create_api_key" else ("k1", MagicMock()) if name == "update_api_key" else ("k1",)
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name), pytest.raises(HTTPException) as answer:
+        asyncio.run(run(*first, _USER, None))
+
+    assert answer.value.status_code == 400 and VALUE not in str(answer.value.detail)
+    assert "refused" in caplog.text and VALUE not in caplog.text

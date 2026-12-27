@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, register_internal_origin_provider
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, websockify_url
 from config import settings
 from models.database import Node, NodeCredential
@@ -88,7 +89,7 @@ async def resolve_vnc_proxy_target(db: AsyncSession, credential_id: str) -> VncP
     try:
         password = decrypt_data(credential.encrypted_password).encode("utf-8")
     except Exception as exc:
-        logger.error("Failed to decrypt the VNC password for credential %s: %s", credential_id, exc)
+        logger.error("Failed to decrypt the VNC password for credential %s: %s", credential_id, describe_failure(exc))
         return None
     return VncProxyTarget(host=node.ip_address, port=credential.port or settings.vnc_default_port, password=password)
 

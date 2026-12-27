@@ -32,9 +32,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Dict, List
 
-from api.secrets_failure_log import describe_failure
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)

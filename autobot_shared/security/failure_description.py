@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A secrets-handler failure description that names the cause, never a value (#19476).
+"""The description of a failure in credential code: it names the cause, never a value (#19476, #23989).
 
 #18648 pinned handler error logs to the exception class name because an
 arbitrary exception text can echo a secret (``RuntimeError("echo <value>")``).

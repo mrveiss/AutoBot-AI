@@ -26,6 +26,7 @@ from fastapi import HTTPException, WebSocket
 from autobot_shared.auth.device_capabilities import DeviceCapability
 from autobot_shared.auth.permissions import Permission, is_admin_role, role_has_permission
 from autobot_shared.env_utils import env_flag
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.websocket_subprotocol import accept_websocket
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -277,11 +278,13 @@ async def _resolve_ws_device_credential(websocket: WebSocket) -> "dict | None":
 
     try:
         credential = await get_auth_middleware()._extract_user_from_device_jwt(websocket)  # type: ignore[arg-type]
-    except Exception:
+    except Exception as exc:
         # A resolution failure is a handshake with no device credential, never
         # an exception escaping into the endpoint's error boundary -- there it
         # would become a 500 and leave the socket hanging instead of refused.
-        logger.warning("Device credential resolution failed — treating handshake as credential-less", exc_info=True)
+        logger.warning(
+            "Device credential resolution failed (%s) — treating handshake as credential-less", describe_failure(exc)
+        )
         return None
     return credential if isinstance(credential, dict) else None
 

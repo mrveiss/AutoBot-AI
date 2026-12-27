@@ -20,6 +20,7 @@ from fastapi import HTTPException, Request, status
 
 from autobot_shared.auth.revocation_unavailable import revocation_unavailable_error
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.password_epoch import (
     LOGIN_TOKEN_LIFETIME_SECONDS,
@@ -43,7 +44,7 @@ async def reject_if_revoked_by_password_change(user_data: Dict) -> None:
         revoked = await is_token_revoked_by_password_change(user_data)
     except MalformedTokenClaims as exc:
         # #18892: the token's own claim is unreadable -- a bad credential; retrying cannot fix it.
-        logger.warning("password-epoch check refused a token with unreadable claims (%s)", exc)
+        logger.warning("password-epoch check refused a token with unreadable claims (%s)", safe_log_text(exc))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token",
@@ -52,7 +53,7 @@ async def reject_if_revoked_by_password_change(user_data: Dict) -> None:
     except RevocationCheckUnavailable as exc:
         # The check and the helper's fixed reason only -- never the token, its
         # claims or a stored value (#16411, #16422).
-        logger.error("password-epoch revocation check reached no verdict (%s); denying the token", exc)
+        logger.error("password-epoch revocation check reached no verdict (%s); denying the token", safe_log_text(exc))
         raise revocation_unavailable_error() from exc
     if revoked:
         raise HTTPException(
@@ -73,7 +74,7 @@ async def revoked_by_password_change_for_introspection(claims: Dict) -> bool:
     except MalformedTokenClaims:
         return True
     except RevocationCheckUnavailable as exc:
-        logger.error("password-epoch introspection reached no verdict (%s); denying", exc)
+        logger.error("password-epoch introspection reached no verdict (%s); denying", safe_log_text(exc))
         raise revocation_unavailable_error() from exc
 
 

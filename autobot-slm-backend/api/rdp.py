@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.security.failure_description import describe_failure
 from models.database import Node
 from models.schemas import (
     RDPCredentialCreate,
@@ -59,7 +60,7 @@ async def create_rdp_credential(
             detail="Node not found",
         )
     except Exception as e:
-        logger.error("Failed to create RDP credential: %s", e)
+        logger.error("Failed to create RDP credential: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create RDP credential",

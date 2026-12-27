@@ -48,7 +48,6 @@ from api.schemas_system import (
 )
 from api.secrets_audit import audit_secret_op, remember_actor, secret_name_of
 from api.secrets_delete_outcome import checked_secret_name, error_for, record_delete_failure
-from api.secrets_failure_log import describe_failure
 from api.secrets_ownership import stamp_owner
 from api.secrets_system_vault import create_system_vault_secret as _create_system_vault_secret
 from api.secrets_system_vault import (
@@ -64,6 +63,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import REFUSAL_TEXT
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.status_enums import SecretType
 from autobot_shared.time_utils import parse_utc_iso
@@ -759,7 +759,7 @@ async def list_secrets(
             content["system_vault"] = system_vault
         return JSONResponse(status_code=200, content=content)
     except Exception as e:
-        # #19476: names the cause without a value (secrets_failure_log).
+        # #19476: names the cause without a value (autobot_shared.security.failure_description).
         logger.error("Failed to list secrets: %s", describe_failure(e))
         raise HTTPException(status_code=500, detail="Failed to list secrets")
 

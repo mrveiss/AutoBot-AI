@@ -29,12 +29,12 @@ from api.schemas_workflows import (
     WorkflowSecretMetadata,
     WorkflowSecretUpdateRequest,
 )
-from api.secrets_failure_log import describe_failure
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
+from autobot_shared.security.failure_description import describe_failure
 from services.workflow_secret_service import (
     WorkflowSecretService,
     get_workflow_secret_service,

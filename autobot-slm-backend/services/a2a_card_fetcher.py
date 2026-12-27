@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict
 
 from autobot_shared.http_client import get_http_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
 
 logger = logging.getLogger(__name__)
@@ -148,7 +149,7 @@ def _build_external_agent_headers(api_key: str | None, agent_id: int) -> Dict[st
 
             headers["Authorization"] = f"Bearer {decrypt_data(api_key)}"
         except Exception as exc:
-            logger.warning("Could not decrypt api_key for agent %s: %s", agent_id, exc)
+            logger.warning("Could not decrypt api_key for agent %s: %s", agent_id, describe_failure(exc))
     return headers
 
 

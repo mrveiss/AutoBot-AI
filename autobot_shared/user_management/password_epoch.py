@@ -53,6 +53,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.membership_epoch import MEMBERSHIP_EPOCH_BUMP_ATTEMPTS, MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import TTL_1_HOUR, TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -187,7 +188,7 @@ async def set_password_epoch(subject: str, *, now: int | None = None, in_redis: 
             "password epoch NOT recorded for subject=%s: %s — tokens issued "
             "before this password change remain valid",
             subject,
-            exc,
+            describe_failure(exc),
         )
         return None
 
@@ -294,7 +295,9 @@ async def record_password_epoch(subject: str, *, lead_seconds: int = 0, in_redis
         try:
             epoch = await set_password_epoch(subject, now=int(time.time()) + lead_seconds, in_redis=in_redis)
         except Exception as exc:  # re-raised as PasswordEpochWriteError on the last try
-            logger.error("password epoch write for subject=%s raised (try %s): %s", subject, attempt, exc)
+            logger.error(
+                "password epoch write for subject=%s raised (try %s): %s", subject, attempt, describe_failure(exc)
+            )
             epoch = None
         if epoch is not None:
             return epoch

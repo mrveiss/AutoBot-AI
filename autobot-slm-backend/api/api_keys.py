@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.redaction import safe_log_text
 from services.auth import get_current_user
 from user_management.database import get_slm_db
 from user_management.models.api_key import API_KEY_SCOPES
@@ -73,7 +74,7 @@ async def create_api_key(
             expires_days=request.expires_days,
         )
 
-        logger.info("API key created for user %s: %s", username, api_key.name)
+        logger.info("API key created for user %s: %s", username, api_key.id)
 
         return APIKeyCreateResponse(
             id=api_key.id,
@@ -85,13 +86,13 @@ async def create_api_key(
             created_at=api_key.created_at,
         )
     except APIKeyPepperNotConfiguredError as e:
-        logger.warning("API key creation refused for %s: %s", username, e)
+        logger.warning("API key creation refused for %s: %s", username, safe_log_text(e))
         raise HTTPException(
             status_code=503,
             detail="API key creation is unavailable until an administrator completes setup.",
         )
     except APIKeyServiceError as e:
-        logger.warning("API key creation error for %s: %s", username, e)
+        logger.warning("API key creation error for %s: %s", username, safe_log_text(e))
         raise fixed_refusal(400)
 
 
@@ -182,7 +183,7 @@ async def update_api_key(
     except APIKeyNotFoundError:
         raise HTTPException(status_code=404, detail="API key not found")
     except APIKeyServiceError as e:
-        logger.warning("API key update error for %s: %s", username, e)
+        logger.warning("API key update error for %s: %s", username, safe_log_text(e))
         raise fixed_refusal(400)
 
 
@@ -207,7 +208,7 @@ async def revoke_api_key(
     except APIKeyNotFoundError:
         raise HTTPException(status_code=404, detail="API key not found")
     except APIKeyServiceError as e:
-        logger.warning("API key revoke error for %s: %s", username, e)
+        logger.warning("API key revoke error for %s: %s", username, safe_log_text(e))
         raise fixed_refusal(400)
 
 

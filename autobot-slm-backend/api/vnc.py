@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.failure_description import describe_failure
 from models.database import Node
 from models.schemas import (
     VNCConnectionInfo,
@@ -68,7 +69,7 @@ async def create_vnc_credential(
     except ValueError:
         raise fixed_refusal(status.HTTP_404_NOT_FOUND)
     except Exception as e:
-        logger.error("Failed to create VNC credential: %s", e)
+        logger.error("Failed to create VNC credential: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create VNC credential",

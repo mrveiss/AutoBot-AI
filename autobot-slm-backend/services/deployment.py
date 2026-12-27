@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
@@ -245,9 +246,7 @@ class DeploymentService:
                         ssh_password = decrypt_data(encrypted_password)
                     except Exception as e:
                         logger.error(
-                            "Failed to decrypt SSH password for node %s: %s",
-                            node.node_id,
-                            e,
+                            "Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e)
                         )
                         raise RuntimeError("Failed to decrypt stored credentials")
                 else:
@@ -438,7 +437,7 @@ class DeploymentService:
             try:
                 return decrypt_data(encrypted_password)
             except Exception as e:
-                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, e)
+                logger.error("Failed to decrypt SSH password for node %s: %s", node.node_id, describe_failure(e))
                 raise RuntimeError("Failed to decrypt stored credentials")
         else:
             # Legacy plaintext password (migration path)

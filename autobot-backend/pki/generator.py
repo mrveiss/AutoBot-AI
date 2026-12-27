@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from pki.config import VM_DEFINITIONS, CertificateStatus, TLSConfig, VMCertificateInfo
 
 logger = get_logger(__name__)
@@ -531,7 +532,7 @@ class CertificateGenerator:
             )
 
         except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to get certificate status: {e}")
+            logger.error(f"Failed to get certificate status: {describe_failure(e)}")
             return CertificateStatus(exists=True, valid=False)
 
     def get_all_statuses(self) -> dict:

@@ -70,6 +70,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import config
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
@@ -381,7 +382,7 @@ def _extract_revoke_claims(token: str) -> Dict[str, object] | None:
         logger.debug("run_jwt: revoke called on already-expired token — noop")
         return None
     except JWTDecodeError as exc:
-        logger.warning("run_jwt: revoke called on invalid token: %s", exc)
+        logger.warning("run_jwt: revoke called on invalid token: %s", safe_log_text(exc))
         return None
 
 

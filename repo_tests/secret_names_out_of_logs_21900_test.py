@@ -17,7 +17,7 @@ and ``safe_log_text(exc)`` are the accepted forms of an exception. ``exc_info``,
 ``name[:8]`` and ``str(exc).strip()`` are refused.
 
 **The boundary, declared.** Not seen: a file whose name says none of the three words, except the parts in
-``_ALSO_READ`` (#23989 lists more); a name held under another identifier; an attribute of an exception
+``_ALSO_READ``; a name held under another identifier; an attribute of an exception
 (``refusal.reason``) or a value a helper computed from one; the text of a raised exception; a response built without
 ``HTTPException``; the ``names`` a helper is handed.
 There is no baseline: a site is fixed, or listed in ``ALLOWED`` with its exact count and the reason its text is not a
@@ -58,6 +58,90 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
         "SecretsCommand",
         "SecretsAddSubcommand",
         "SecretsTransferSubcommand",
+    ),
+    # Files that handle a password, a token, a key or a certificate (#23989).
+    "autobot-backend/api/auth.py": (
+        "revoke_rs256_token",
+        "change_password",
+    ),
+    "autobot-backend/api/infrastructure.py": ("_load_secrets_hosts",),
+    "autobot-backend/api/knowledge_connector_oauth.py": ("oauth_callback",),
+    "autobot-backend/api/run_jwt_router.py": ("refresh_run_jwt_endpoint",),
+    "autobot-backend/api/ws_security.py": ("_resolve_ws_device_credential",),
+    "autobot-backend/auth_revocation.py": (
+        "reject_if_revoked_by_password_change",
+        "revoked_by_password_change_for_introspection",
+    ),
+    "autobot-backend/chat_history/base.py": ("_init_encryption",),
+    "autobot-backend/chat_history/security.py": (
+        "_encrypt_data",
+        "_decrypt_data",
+    ),
+    "autobot-backend/initialization/lifespan.py": ("_init_secrets_store",),
+    "autobot-backend/llc/sync/outbound_sync.py": ("_sync",),
+    "autobot-backend/llm_shared/providers/bootstrap.py": ("_register_cloud_providers",),
+    "autobot-backend/mcp_server/autobot_server.py": ("_validate_redis_token",),
+    "autobot-backend/models/mobile_device.py": ("device_token",),
+    "autobot-backend/pki/generator.py": ("get_certificate_status",),
+    "autobot-backend/push_notifications/mobile_push.py": (
+        "_send_apns",
+        "_send_fcm",
+    ),
+    "autobot-backend/security/enterprise/compliance_manager.py": (
+        "_get_encryption_key",
+        "_store_encrypted_event",
+    ),
+    "autobot-backend/services/run_jwt.py": ("_extract_revoke_claims",),
+    "autobot-backend/services/telegram_bot_service.py": ("save_telegram_bot_token",),
+    "autobot-backend/services/telegram_polling.py": ("_service_or_none",),
+    "autobot-slm-backend/api/agents.py": ("_decrypt_api_key",),
+    "autobot-slm-backend/api/api_keys.py": (
+        "create_api_key",
+        "update_api_key",
+        "revoke_api_key",
+    ),
+    "autobot-slm-backend/api/nodes.py": (
+        "_prepare_extra_data",
+        "_prepare_node_extra_data",
+        "renew_node_certificate",
+        "deploy_node_certificate",
+    ),
+    "autobot-slm-backend/api/rdp.py": ("create_rdp_credential",),
+    "autobot-slm-backend/api/tls.py": (
+        "create_tls_credential",
+        "renew_tls_certificate",
+        "rotate_tls_certificate",
+    ),
+    "autobot-slm-backend/api/vnc.py": ("create_vnc_credential",),
+    "autobot-slm-backend/api/vnc_proxy.py": ("vnc_websocket_proxy",),
+    "autobot-slm-backend/middleware/api_key_allow_list.py": ("_accepts",),
+    "autobot-slm-backend/services/a2a_card_fetcher.py": ("_build_external_agent_headers",),
+    "autobot-slm-backend/services/admin_password_sync.py": ("sync_admin_password_at_startup",),
+    "autobot-slm-backend/services/api_key_audit.py": ("audit_key_request",),
+    "autobot-slm-backend/services/deployment.py": (
+        "_get_ssh_credentials",
+        "_get_effective_password",
+    ),
+    "autobot-slm-backend/services/hf_token_validator.py": ("probe_hf_token",),
+    "autobot-slm-backend/services/jwks_verifier.py": ("verify_authority_token",),
+    "autobot-slm-backend/services/oidc_token_cache.py": (
+        "_redis_or_none",
+        "get_cached_claims",
+        "cache_claims",
+        "invalidate_token_cache",
+    ),
+    "autobot-slm-backend/services/vnc_proxy_target.py": ("resolve_vnc_proxy_target",),
+    "autobot_shared/auth/jwt_core.py": (
+        "decode_jwt_or_none",
+        "verify_password",
+    ),
+    "autobot_shared/passphrase_encryption.py": (
+        "encrypt",
+        "decrypt",
+    ),
+    "autobot_shared/user_management/password_epoch.py": (
+        "set_password_epoch",
+        "record_password_epoch",
     ),
 }
 _LOG_METHODS = frozenset({"debug", "info", "warning", "error", "exception", "critical", "log"})
@@ -119,7 +203,7 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "secret-names-out-of-logs-scan",
     discover=_population,
-    floor=119,  # mid-window: population 139, window (99, 139)
+    floor=156,  # mid-window: population 176, window (136, 176)
     growth=40,
     what="non-test secrets, credential and vault python files",
     roots=_ROOTS,

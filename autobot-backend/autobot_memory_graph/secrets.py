@@ -15,8 +15,8 @@ Part of the modular autobot_memory_graph package (Issue #716).
 
 from typing import Any, Dict, List
 
-from api.secrets_failure_log import describe_failure
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
 
 from .core import AutoBotMemoryGraphCore

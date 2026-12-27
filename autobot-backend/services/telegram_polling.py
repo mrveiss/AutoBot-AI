@@ -39,6 +39,7 @@ from autobot_shared.leader_lease import DEFAULT_TTL_MS, LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.redaction import safe_log_text
 from services.telegram_bot_service import TelegramBotService
 
 if TYPE_CHECKING:
@@ -181,7 +182,7 @@ async def _service_or_none() -> Optional[TelegramBotService]:
         service = await TelegramBotService.from_redis()
     except FieldDecryptionError as exc:
         if not _token_unreadable_reported:
-            logger.error("Telegram poller idle: stored bot token unreadable (%s)", exc)
+            logger.error("Telegram poller idle: stored bot token unreadable (%s)", safe_log_text(exc))
             _token_unreadable_reported = True
         return None
     _token_unreadable_reported = False
