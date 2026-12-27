@@ -115,11 +115,15 @@ The chain shows a change afterwards; the guard makes the statement fail. Both da
 `services/audit/db_guard.py` writes that row after the first clean verification of the whole chain whose tail
 matched: the daily run, a run over new rows that had to become a full one, or `POST /api/audit/integrity/verify`. The
 run that makes the published head does not count, so where nothing was published before it takes a second full run.
+Right after that the whole chain is verified once more: only from then on do the rows stay as they are, so that run
+judges what the guard keeps.
 
 | Table | Refused once the guard is on | Still allowed |
 |---|---|---|
 | `audit_logs` | DELETE, TRUNCATE (also through a CASCADE), an INSERT without `chain_seq` or without well-formed digests in `row_hash` and `row_mac`, every other UPDATE that changes something | an INSERT with a chain entry; `user_id` or `org_id` becoming NULL with every other column unchanged, which is what deleting a user or an organisation does |
 | `audit_chain_anchors` | UPDATE, DELETE, TRUNCATE, a second genesis | an anchor of another kind |
+
+One thing is refused also before that: a `guard` row while there is no genesis.
 
 * **What it stops:** a mistaken, buggy or injected statement, also one that runs as the application's own role.
 * **What it does not stop:** the role that owns the tables can drop or disable a trigger or drop the table, and a
@@ -137,10 +141,10 @@ run that makes the published head does not count, so where nothing was published
   `ALTER TABLE audit_logs DISABLE TRIGGER <name>`, and `ENABLE` afterwards. Rolling the migration back leaves the guard
   on, on purpose.
 * **Is lifting recorded?** Not by PostgreSQL. Every full verification by the daily task or the admin route, clean or not,
-  looks for the triggers; the command line only reads the chain. When the guard was put into effect and one is missing
-  or disabled, it records an `audit.guard_missing` event with the name, each time until it is back. Three things leave no event: lifting the guard and putting it back between two full
-  runs, replacing a trigger's function, and removing the `guard` row after lifting the trigger that protects it. A
-  change to a chained row made meanwhile is still found by the chain.
+  looks for the triggers; the command line only reads the chain. When one is missing or disabled, it
+  records an `audit.guard_missing` event with the name, each time until it is back. Two things leave no event: lifting
+  the guard and putting it back between two full runs, and replacing a trigger's function. A change to a chained row
+  made meanwhile is still found by the chain.
 * An `UPDATE` of stored audit rows in a migration fails, as it should (#17038). `ALTER TABLE` is **not** guarded: a
   changed column type or a dropped column rewrites or loses stored values without firing a trigger. Review those by hand.
 * **Restoring a backup** works as described in [disaster-recovery.md](../operations/disaster-recovery.md): a whole dump

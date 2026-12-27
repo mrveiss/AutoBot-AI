@@ -20,6 +20,9 @@ records from which row on the guard has been in effect. Then:
 * ``audit_chain_anchors``: UPDATE, DELETE, TRUNCATE and a second genesis are refused, so the guard cannot be
   switched off with one DELETE. An anchor of another kind can still be added.
 
+A ``guard`` row is refused at any time while there is no genesis: the genesis comes first, or it could not be
+written any more.
+
 It stops a mistaken or injected UPDATE, DELETE or TRUNCATE. It does not cover a change of the table itself
 (``ALTER TABLE``, ``DROP TABLE``), and it does not stop the role that owns the tables, which can drop or disable
 a trigger, nor a superuser; the hash chain is what makes such a change visible afterwards.
@@ -82,6 +85,11 @@ CREATE OR REPLACE FUNCTION public.audit_chain_anchors_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $guard$
 BEGIN
     IF TG_OP = 'INSERT' THEN
+        IF NEW.kind = 'guard'
+            AND NOT EXISTS (SELECT 1 FROM public.audit_chain_anchors WHERE kind = 'genesis') THEN
+            RAISE EXCEPTION USING ERRCODE = 'object_not_in_prerequisite_state',
+                MESSAGE = 'audit_chain_anchors: a guard is refused before the chain has its genesis';
+        END IF;
         IF NEW.kind <> 'genesis' THEN
             RETURN NEW;
         END IF;

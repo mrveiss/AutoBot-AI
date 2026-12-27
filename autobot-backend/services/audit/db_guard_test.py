@@ -8,7 +8,7 @@ The guard itself is tested against PostgreSQL in ``tests/migrations/test_audit_l
 """
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -25,7 +25,7 @@ def _report(**values) -> IntegrityReport:
 @pytest.fixture
 def guard(monkeypatch) -> tuple[AsyncMock, AsyncMock]:
     """``ensure_on`` and ``check``, recorded instead of run."""
-    switch_on, check = AsyncMock(), AsyncMock()
+    switch_on, check = AsyncMock(return_value=False), AsyncMock()
     monkeypatch.setattr(db_guard, "ensure_on", switch_on)
     monkeypatch.setattr(db_guard, "check", check)
     return switch_on, check
@@ -59,6 +59,23 @@ async def test_only_a_full_run_that_counts_as_a_success_switches_the_guard_on(
 
 
 @pytest.mark.asyncio
+async def test_the_chain_is_verified_once_more_when_the_guard_has_just_gone_on(monkeypatch, guard) -> None:
+    """A row changed between the clean verification and the guard is found at once, not at the next daily run."""
+    before, after = _report(), _report(ok=False)
+    guard[0].return_value = True
+    monkeypatch.setattr(integrity, "verify_chain", AsyncMock(side_effect=[before, after]))
+    monkeypatch.setattr(integrity, "published_with_breaks", AsyncMock(return_value=after.published))
+    monkeypatch.setattr(chain_watch, "_last_report", None)
+    for step in ("_settle_mark", "_publish_live", "_record_failed"):
+        monkeypatch.setattr(chain_watch, step, AsyncMock())
+    monkeypatch.setattr(chain_watch, "_record_ok", AsyncMock(return_value=True))
+    assert await chain_watch._run(None, before.published, covers_chain=True) is after
+    assert integrity.verify_chain.await_args_list[1].args == (None, after.published), "the whole chain"
+    chain_watch._record_failed.assert_awaited_once_with(after, covers_chain=True)
+    guard[1].assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tail_check", "stored", "counted"),
     [
@@ -80,9 +97,12 @@ async def test_a_guard_that_cannot_be_switched_on_does_not_fail_the_verification
     def _no_database():
         raise OSError("down")
 
+    logged = MagicMock()
     monkeypatch.setattr(db_guard, "db_session_context", _no_database)
-    await db_guard.ensure_on(_report())
+    monkeypatch.setattr(db_guard, "logger", logged)
+    assert await db_guard.ensure_on(_report()) is False
     await db_guard.check()
+    assert [call.args[-1] for call in logged.error.call_args_list] == ["OSError"] * 2, "both tried, and said so"
 
 
 @pytest.mark.asyncio

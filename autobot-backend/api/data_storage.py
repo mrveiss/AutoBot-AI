@@ -385,6 +385,11 @@ def _old_backup_dirs() -> list[Path]:
     ]
 
 
+def _old_backup_sizes() -> dict[Path, tuple[int, int]]:
+    """``(bytes, files)`` of each old backup folder; reads every file's size, so run it in a thread."""
+    return {directory: get_dir_size(directory) for directory in _old_backup_dirs()}
+
+
 def _remove_backup_dirs(sizes: dict[Path, tuple[int, int]], done: Removal) -> None:
     """Remove the folders of *sizes*, each with its ``(bytes, files)``."""
     for directory, (size, files) in sizes.items():
@@ -411,10 +416,11 @@ async def cleanup_old_backups(
 ):
     """Clean up old backup directories (.old, .backup suffixes); on the audit trail unless it is a dry run."""
     try:
-        sizes = {directory: get_dir_size(directory) for directory in _old_backup_dirs()}
+        sizes = await asyncio.to_thread(_old_backup_sizes)
+        done = Removal()
         if not dry_run:
             names = {"directories": [directory.name for directory in sizes]}
-            await audited_cleanup(request, "old_backups", names, partial(_remove_backup_dirs, sizes))
+            done = await audited_cleanup(request, "old_backups", names, partial(_remove_backup_dirs, sizes))
         bytes_freed = sum(size for size, _files in sizes.values())
         return {
             "directories_found": [
@@ -425,7 +431,9 @@ async def cleanup_old_backups(
             "bytes_freed": bytes_freed,
             "bytes_freed_human": format_size(bytes_freed),
             "dry_run": dry_run,
-            "message": f"{'Would remove' if dry_run else 'Removed'} {len(sizes)} directories",
+            "message": ". ".join(
+                [f"{'Would remove' if dry_run else 'Removed'} {len(sizes)} directories", *done.errors]
+            ),
         }
     except HTTPException:
         raise

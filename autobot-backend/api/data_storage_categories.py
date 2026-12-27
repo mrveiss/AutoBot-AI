@@ -45,8 +45,8 @@ def _overlaps(directory: Path, paths: list[Path]) -> bool:
 
 
 def holds_attachments(data_dir: Path, directory: Path) -> bool:
-    """Whether cleaning *directory* would reach files attached to chats, wherever they are configured to be."""
-    return _overlaps(directory, [data_dir / ATTACHMENTS_CATEGORY, ConversationFileManager.default_paths()[0]])
+    """Whether cleaning *directory* would reach files attached to chats, or their database, wherever they are."""
+    return _overlaps(directory, [data_dir / ATTACHMENTS_CATEGORY, *ConversationFileManager.default_paths()])
 
 
 def is_protected_dir(data_dir: Path, directory: Path) -> bool:

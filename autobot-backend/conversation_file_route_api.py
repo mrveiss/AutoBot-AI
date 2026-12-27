@@ -174,7 +174,12 @@ class ConversationFileRouteApi:
             await self._soft_delete_file(connection, file_id)
 
     async def _release_shared_files(self, connection, session_id: str) -> tuple[List, int]:
-        """Drop the session's links to files others use too; its other files, and how many links went (#24033)."""
+        """Drop the session's links to files others use too; its other files, and how many links went (#24033).
+
+        Takes the write lock before it looks, until the caller commits: another process cannot attach one of the
+        files in between.
+        """
+        await connection.execute("BEGIN IMMEDIATE")
         files = await self._get_session_file_ids(connection, session_id)
         async with connection.execute(
             """

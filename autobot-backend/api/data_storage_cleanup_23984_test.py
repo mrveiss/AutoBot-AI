@@ -132,6 +132,24 @@ async def test_nor_are_attachments_that_are_configured_to_be_elsewhere(data, tra
     assert refused.value.status_code == 403 and (kept / "photo.png").exists() and trail.events == []
 
 
+async def test_nor_is_the_database_of_the_attachments(data, trail, monkeypatch):
+    paths = (data / "conversation_files", data / "reports" / "files.db")
+    _plant(paths[1])
+    monkeypatch.setattr(ConversationFileManager, "default_paths", staticmethod(lambda: paths))
+    with pytest.raises(HTTPException) as refused:
+        await _clean()
+    assert refused.value.status_code == 403 and paths[1].exists() and trail.events == []
+
+
+async def test_a_result_that_cannot_be_recorded_is_named_in_the_answer(data, trail):
+    trail.written = lambda event: event.outcome == "attempted"
+    _plant(data / "reports.old" / "a.md")
+    result = await _clean()
+    backups = await data_storage.cleanup_old_backups(_REQUEST, False, None)
+    assert result.files_removed == 2 and result.errors == [data_storage_cleanup_audit.OUTCOME_UNRECORDED]
+    assert backups["message"].endswith(data_storage_cleanup_audit.OUTCOME_UNRECORDED)
+
+
 async def test_a_file_that_stays_is_a_failed_row_without_its_name(data, trail, monkeypatch):
     unlink = Path.unlink
 

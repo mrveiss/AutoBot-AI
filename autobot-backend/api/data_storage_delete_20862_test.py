@@ -261,6 +261,22 @@ async def test_a_delete_that_stops_before_the_attachments_says_they_are_not_mark
     assert trail.details[1]["attachments_deleted"] is None
 
 
+async def test_the_attachments_are_marked_before_the_chat_can_be_created_again(route, trail):
+    """#24033: after the lease a new chat of the same id may have files of its own."""
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    held = []
+
+    async def mark(conversation_id):
+        held.append(conversation_id in lease_mod._held.get({}))
+        return 0
+
+    request = _request()
+    request.app.state.conversation_file_manager.delete_session_files = mark
+    await data_storage.delete_conversation("c1", request, None)
+    assert held == [True] and not (chats / "c1_chat.json").exists()
+
+
 async def test_a_chat_that_stays_keeps_its_attachments(route, trail, monkeypatch):
     chats, manager = route
     _plant(chats / "c1_chat.json")

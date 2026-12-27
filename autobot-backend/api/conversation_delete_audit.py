@@ -103,16 +103,20 @@ async def _mark_attachments(request: Request, conversation_id: str, done: dict[s
 
 
 async def _delete_chat(request: Request, manager: Any, conversation_id: str, done: dict[str, Any]) -> list[str]:
-    """Memory first, then the files, under the session lease, then the attachments; returns the errors.
+    """Memory first, then the files, then the attachments, all under the session lease; returns the errors.
+
+    The lease keeps the chat from being created again before its attachments are marked, or those of the new one
+    would go too. A chat that stays keeps its attachments.
 
     *done* is filled step by step, so the outcome row of a delete that stops halfway holds what was removed.
     """
     done["memory_cleanup"] = progress = empty_cleanup()
     async with memory_purged_for_delete(manager, conversation_id, progress) as memory_before:
         errors = await _delete_files(manager, conversation_id, done)
-    errors += await kept_chat_errors(manager, conversation_id, memory_before)
+        errors += await kept_chat_errors(manager, conversation_id, memory_before)
+        errors = errors or await _mark_attachments(request, conversation_id, done)
     done["memory_cleanup"] = await purge_memory_after_delete(conversation_id, memory_before)
-    return errors or await _mark_attachments(request, conversation_id, done)  # a chat that stays keeps them
+    return errors
 
 
 async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, done: dict[str, Any]) -> None:

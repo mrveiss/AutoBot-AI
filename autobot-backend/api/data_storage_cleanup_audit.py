@@ -28,6 +28,9 @@ from services.audit.outcome import (
 )
 from services.audit.taxonomy import AuditAction, AuditEvent
 
+#: In the answer when the files are gone but the second row could not be written.
+OUTCOME_UNRECORDED = "The result of this cleanup could not be written to the audit trail"
+
 
 @dataclass
 class Removal:
@@ -50,7 +53,8 @@ async def _remove_and_record(attempt: AuditEvent, remove: Callable[[Removal], No
         await record_control_outcome(attempt, ERROR, type(exc).__name__, done.for_audit())
         raise
     failure = "files_remain" if done.errors else None
-    await record_control_outcome(attempt, FAILED if failure else SUCCESS, failure, done.for_audit())
+    if not await record_control_outcome(attempt, FAILED if failure else SUCCESS, failure, done.for_audit()):
+        done.errors.append(OUTCOME_UNRECORDED)
 
 
 async def audited_cleanup(

@@ -10,8 +10,8 @@ whole chain, so a table that is already damaged is reported before it is frozen 
 the guard off again. Whoever uses the role that owns the tables, or a superuser, can: by dropping or disabling
 a trigger, or by replacing its function. PostgreSQL keeps no record of that, so every full verification through
 ``chain_watch`` (the daily task, the admin route), clean or not, looks for the triggers, and records an
-``audit.guard_missing`` event naming the ones that are missing or disabled although the guard was put into
-effect. A replaced function is not noticed.
+``audit.guard_missing`` event naming the ones that are missing or disabled, whether or not the guard is on. A
+replaced function is not noticed.
 """
 
 from __future__ import annotations
@@ -77,24 +77,22 @@ def _missing_event(missing: list[str]) -> audit.AuditEvent:
 
 
 async def _switch_on(report: IntegrityReport) -> tuple[bool, list[str]]:
-    """Record the guard unless it is recorded or a trigger is missing; ``(was on already, missing triggers)``."""
+    """Record the guard unless it is recorded or a trigger is missing; ``(switched on now, missing triggers)``."""
     async with db_session_context() as session:
         if session.get_bind().dialect.name != "postgresql":
             return False, []
-        missing, was_on = await _missing_triggers(session), await _is_on(session)
-        switching = not (missing or was_on)
+        missing = await _missing_triggers(session)
+        switching = not (missing or await _is_on(session))
         if switching:
             session.add(_guard_anchor(report))
     if switching:
         logger.warning("Audit log guard is on from row %d: the database now refuses changes", report.head_seq)
-    return was_on, missing
+    return switching, missing
 
 
-async def _report_missing(was_on: bool, missing: list[str]) -> None:
-    if not missing:
-        return
-    logger.error("Audit log guard: not enforced, trigger(s) missing or disabled: %s", ", ".join(missing))
-    if was_on:
+async def _report_missing(missing: list[str]) -> None:
+    if missing:
+        logger.error("Audit log guard: not enforced, trigger(s) missing or disabled: %s", ", ".join(missing))
         await audit.record(_missing_event(missing))
 
 
@@ -105,7 +103,7 @@ async def check() -> None:
             if session.get_bind().dialect.name != "postgresql":
                 return
             was_on, missing = await _is_on(session), await _missing_triggers(session)
-        await _report_missing(was_on, missing)
+        await _report_missing(missing)
     except Exception as exc:  # noqa: BLE001 -- the verification has its own result; this only adds to it
         logger.error("Audit log guard: could not be checked: %s", type(exc).__name__)
         return
@@ -113,17 +111,19 @@ async def check() -> None:
         logger.warning("Audit log guard: not on; it takes a clean check of the whole chain whose tail matched")
 
 
-async def ensure_on(report: IntegrityReport) -> None:
-    """Switch the guard on after *report*, a clean run over the whole chain whose tail matched.
+async def ensure_on(report: IntegrityReport) -> bool:
+    """Switch the guard on after *report*, a clean run over the whole chain whose tail matched; whether it did so now.
 
-    Every such run also checks the triggers: one that is missing or disabled is logged, and recorded when the
-    guard was on. A failure in here does not fail the verification that called it; the next full run tries again.
+    Every such run also checks the triggers: one that is missing or disabled is logged and recorded. A failure in
+    here does not fail the verification that called it; the next full run tries again.
     """
     if not (report.ok and report.head_seq):
         await check()  # nothing to switch it on from, for example no row yet: a lifted trigger is still reported
-        return
+        return False
+    switched = False
     try:
-        was_on, missing = await _switch_on(report)
-        await _report_missing(was_on, missing)
+        switched, missing = await _switch_on(report)
+        await _report_missing(missing)
     except Exception as exc:  # noqa: BLE001 -- the verification itself succeeded and must be reported as such
         logger.error("Audit log guard: could not be checked or switched on: %s", type(exc).__name__)
+    return switched

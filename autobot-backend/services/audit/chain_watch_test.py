@@ -105,7 +105,7 @@ def table(monkeypatch, redis) -> Table:
         monkeypatch.setattr(integrity, read, getattr(fake, read))
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
     monkeypatch.setattr(chain_watch, "_last_report", None)
-    monkeypatch.setattr(db_guard, "ensure_on", AsyncMock())
+    monkeypatch.setattr(db_guard, "ensure_on", AsyncMock(return_value=False))
     monkeypatch.setattr(db_guard, "check", AsyncMock())
     fake.append(5)
     return fake

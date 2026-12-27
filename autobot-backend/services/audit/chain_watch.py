@@ -174,8 +174,14 @@ async def _run(from_seq: int | None, published: Published, *, covers_chain: bool
         await _record_failed(report, covers_chain=covers_chain)
     elif covers_chain:
         succeeded = await _record_ok(report, full=full)
-    if full:  # a success puts the database guard into effect (#22004); every other full run looks after it
-        await (db_guard.ensure_on(report) if succeeded else db_guard.check())
+    if not full:
+        return report
+    if not succeeded:
+        await db_guard.check()
+    elif await db_guard.ensure_on(report):  # a success puts the database guard into effect (#22004)
+        # A row could still change until that moment, so what the database keeps from now on is verified as well.
+        # Only once: the guard is recorded, so this second run does not switch it on.
+        return await _run(None, await integrity.published_with_breaks(), covers_chain=True)
     return report
 
 

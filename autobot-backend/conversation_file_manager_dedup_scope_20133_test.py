@@ -6,6 +6,7 @@ Matching a hash across every session handed user B user A's stored name and a re
 Real SQLite and the real schema; only the Redis cache invalidation is stubbed.
 """
 
+import sqlite3
 from unittest.mock import AsyncMock
 
 import pytest
@@ -90,3 +91,26 @@ async def test_deleting_one_session_leaves_the_other_sessions_file(manager):
 
     assert Path(other["file_path"]).exists()
     assert await _count(manager, "SELECT COUNT(*) FROM conversation_files WHERE file_id = ?", (other["file_id"],)) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_other_process_can_attach_a_file_while_a_chat_lets_go_of_its_files(manager, monkeypatch):
+    """#24033: a link made between the question who else uses a file and its deletion would point at a deleted file."""
+    file_id = (await manager.add_file("session-a", _CONTENT, "a.txt", uploaded_by="alice"))["file_id"]
+    look, refused = manager._release_shared_files, []
+
+    async def attach_meanwhile(connection, session_id):
+        found = await look(connection, session_id)
+        other = await manager._get_async_db_connection()
+        try:
+            await other.execute("PRAGMA busy_timeout = 0")
+            await manager._create_file_association(other, "session-b", file_id, None, "reference")
+        except sqlite3.OperationalError as exc:
+            refused.append(str(exc))
+        finally:
+            await other.close()
+        return found
+
+    monkeypatch.setattr(manager, "_release_shared_files", attach_meanwhile)
+    assert await manager.delete_session_files("session-a") == 1
+    assert len(refused) == 1 and "locked" in refused[0]

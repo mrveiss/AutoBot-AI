@@ -169,7 +169,20 @@ async def test_only_a_clean_full_run_with_a_matching_tail_switches_the_guard_on(
     assert await _guard_rows(sessions) == [3], "the guard is recorded once"
 
 
-async def test_a_disabled_trigger_keeps_the_guard_off_and_is_recorded_once_it_was_on(published, monkeypatch) -> None:
+async def test_a_guard_before_the_first_entry_is_refused_so_that_entries_can_still_be_written(migrated) -> None:
+    sessions, _ = migrated
+    with pytest.raises(DBAPIError, match="before the chain has its genesis"):
+        await chain._exec(
+            sessions,
+            "INSERT INTO audit_chain_anchors (kind, seq, hash, mac, key_id, pre_chain_count) "
+            "VALUES ('guard', 0, 'x', 'x', 'x', 0)",
+        )
+    assert await _guard_rows(sessions) == []
+    await chain._insert(sessions, 1)
+    assert (await chain._verify()).ok
+
+
+async def test_a_disabled_trigger_keeps_the_guard_off_and_is_recorded_each_time(published, monkeypatch) -> None:
     from services.audit import db_guard
 
     sessions, events = published
@@ -178,14 +191,14 @@ async def test_a_disabled_trigger_keeps_the_guard_off_and_is_recorded_once_it_wa
     await chain._exec(sessions, alter.format("DISABLE"))
     await _switch_on(sessions, monkeypatch)
     assert await _guard_rows(sessions) == []
-    events.assert_not_awaited()
+    events.assert_awaited_once()  # its row is the second of the chain
     await chain._exec(sessions, alter.format("ENABLE"))
     await _switch_on(sessions, monkeypatch)
-    assert await _guard_rows(sessions) == [1]
+    assert await _guard_rows(sessions) == [2]
     await chain._exec(sessions, alter.format("DISABLE"))
     await _switch_on(sessions, monkeypatch)
     await db_guard.check()
-    assert events.await_count == 2, "a full run looks whether or not it counts as a success"
+    assert events.await_count == 3, "a full run looks whether or not it counts as a success"
     for call in events.await_args_list:
         assert call.args[0].action == "audit.guard_missing"
         assert call.args[0].metadata == {"missing_or_disabled": ["audit_logs_guard_truncate"]}

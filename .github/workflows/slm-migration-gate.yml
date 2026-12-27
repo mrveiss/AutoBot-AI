@@ -510,7 +510,8 @@ jobs:
           run(logs.insert().values(**row))
           run(text("UPDATE audit_logs SET actor = 'before' WHERE chain_seq = 1"))
           run(text("DELETE FROM audit_logs WHERE chain_seq IS NULL"))
-          run(anchors.insert().values(kind="guard", seq=2, hash="0", mac="0", key_id="0", pre_chain_count=0))
+          for kind, seq in (("genesis", 0), ("guard", 2)):  # a guard without a genesis is refused
+              run(anchors.insert().values(kind=kind, seq=seq, hash="0", mac="0", key_id="0", pre_chain_count=0))
 
           statements = [
               text("UPDATE audit_logs SET actor = 'after'"),
