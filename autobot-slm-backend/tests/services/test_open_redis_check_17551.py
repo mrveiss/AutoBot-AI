@@ -5,6 +5,7 @@
 """A Redis that answers other machines without a password is reported until it does not (#17551)."""
 
 import asyncio
+import socket
 import ssl
 import subprocess
 from contextlib import asynccontextmanager
@@ -26,24 +27,21 @@ _ROOT = Path(__file__).resolve().parents[2]
 )
 
 
-async def _ask(answer: bytes | None, tls: ssl.SSLContext | None = None) -> bool | None:
-    """Ask a stand-in server that gives *answer*, or a port where nothing listens."""
+async def _ask(answer: bytes, tls: ssl.SSLContext | None = None) -> bool | None:
+    """Ask a stand-in server that gives *answer*."""
     asked = []
 
     async def serve(reader, writer):
         asked.append(await reader.readline())
-        writer.write(answer or b"")
+        writer.write(answer)
         await writer.drain()
         writer.close()
 
     server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=tls)
     port = server.sockets[0].getsockname()[1]
-    if answer is None:
-        server.close()
-        await server.wait_closed()
     result = await check.answers_without_password("127.0.0.1", port)
     server.close()
-    assert (b"PING\r\n" in asked) is (answer is not None)
+    assert b"PING\r\n" in asked
     return result
 
 
@@ -57,11 +55,17 @@ async def _ask(answer: bytes | None, tls: ssl.SSLContext | None = None) -> bool 
         (b"-DENIED Redis is running in protected mode\r\n", False),
         (b"HTTP/1.1 400 Bad Request\r\n", None),
         (b"", None),
-        (None, None),
     ],
 )
 def test_the_answer_says_whether_a_password_was_needed(answer, is_open) -> None:
     assert asyncio.run(_ask(answer)) is is_open
+
+
+def test_a_port_where_nothing_listens_is_told_apart_from_no_answer() -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))  # bound, but it does not listen
+        with pytest.raises(ConnectionRefusedError):
+            asyncio.run(check.answers_without_password(*taken.getsockname()))
 
 
 @pytest.mark.parametrize(("answer", "is_open"), [(b"+PONG\r\n", True), (b"-NOAUTH x\r\n", False)])
@@ -74,6 +78,9 @@ def test_a_redis_that_only_speaks_tls_is_asked_too(tmp_path, answer, is_open) ->
     assert asyncio.run(_ask(answer, context)) is is_open
 
 
+_REFUSED = "refused"
+
+
 def _audit(monkeypatch, ports, answers, events=(), host="192.0.2.8"):
     """Run the check on one node; *answers* is what its Redis says, per port or on every port."""
     sessions = []
@@ -81,25 +88,37 @@ def _audit(monkeypatch, ports, answers, events=(), host="192.0.2.8"):
     async def ask(asked_host, port):
         assert asked_host == host
         assert len(sessions) == 1 and sessions[0].closed_here, "no session is open while a node is asked"
-        return answers[port] if isinstance(answers, dict) else answers
+        answer = answers[port] if isinstance(answers, dict) else answers
+        if answer == _REFUSED:
+            raise ConnectionRefusedError
+        return answer
 
     @asynccontextmanager
     async def session():
         node = SimpleNamespace(node_id="db", ip_address=host, listening_ports=ports)
-        db = FakeAsyncSession(results=[FakeResult(list(events) if sessions else [node])])
+        first = [] if sessions else [FakeResult([node])]
+        db = FakeAsyncSession(results=first, default_result=list(events))
         db.closed_here = False
         sessions.append(db)
         yield db
         db.closed_here = True
 
     monkeypatch.setattr(check, "answers_without_password", ask)
-    count = asyncio.run(check.record_open_redis(session, lambda address: address != "127.0.0.1"))
+    count = asyncio.run(check.record_open_redis(session, lambda address: address not in (None, "127.0.0.1")))
     assert len(sessions) == 2
     return count, sessions[1].added
 
 
 def _redis(address, port=None, process="redis-server"):
     return [{"port": port or config.port.redis, "address": address, "process": process}]
+
+
+def _event(port=None):
+    """An unresolved event about *port* of the node."""
+    port = port or config.port.redis
+    return SimpleNamespace(
+        target_node_id="db", raw_data={"port": port}, is_resolved=False, resolved_at=None, resolution_notes=None
+    )
 
 
 _ELSEWHERE = 7001
@@ -120,36 +139,63 @@ def test_a_redis_on_another_port_is_found_by_its_process(monkeypatch) -> None:
     assert event.raw_data["port"] == _ELSEWHERE
 
 
+def test_every_open_port_has_its_own_event(monkeypatch) -> None:
+    ports, known = _redis(_ANY) + _redis(_ANY, _ELSEWHERE), _event()
+    count, (event,) = _audit(monkeypatch, ports, True, [known])
+    assert (count, event.raw_data["port"], known.is_resolved) == (1, _ELSEWHERE, False)
+
+
 @pytest.mark.parametrize(
     ("ports", "answer"),
-    [(_redis("192.0.2.8"), False), (_redis("127.0.0.1"), True), (_redis(_ANY, 22, "sshd"), True)],
+    [
+        (_redis("192.0.2.8"), False),
+        (_redis("127.0.0.1"), _REFUSED),
+        (_redis("127.0.0.1"), False),
+        ([], _REFUSED),
+        (_redis(_ANY, 22, "sshd"), _REFUSED),
+        (_redis(_ANY, process=None) + _redis(_ANY, 22, None), False),
+    ],
 )
-def test_the_report_closes_when_the_password_is_on_or_nobody_else_reaches_it(monkeypatch, ports, answer) -> None:
-    event = SimpleNamespace(is_resolved=False, resolved_at=None, resolution_notes=None)
+def test_an_event_closes_when_its_port_asks_for_a_password_or_refuses(monkeypatch, ports, answer) -> None:
+    event = _event()
     assert _audit(monkeypatch, ports, answer, [event]) == (0, [])
     assert event.is_resolved is True and event.resolved_at and event.resolution_notes
 
 
 @pytest.mark.parametrize(
-    ("ports", "answer", "host"),
+    ("ports", "answers"),
     [
-        ([], True, "192.0.2.8"),
-        (None, True, "192.0.2.8"),
-        (_redis(None), True, "192.0.2.8"),
-        (_redis("::"), None, "192.0.2.8"),
-        (_redis(_ANY, _ELSEWHERE, None), True, "192.0.2.8"),
-        (_redis(_ANY) + _redis(_ANY, _ELSEWHERE), {config.port.redis: False, _ELSEWHERE: None}, "192.0.2.8"),
-        (_redis(_ANY), True, "127.0.0.1"),
+        (_redis("127.0.0.1", _ELSEWHERE), {_ELSEWHERE: True}),  # an old report, from before it was opened again
+        (_redis(_ANY, process=None), {config.port.redis: False, _ELSEWHERE: True}),
+        ([], {_ELSEWHERE: True}),
+        ([], {_ELSEWHERE: None}),
+        (_redis(_ANY, _ELSEWHERE), {_ELSEWHERE: _REFUSED}),
     ],
 )
-def test_what_is_not_known_changes_nothing(monkeypatch, ports, answer, host) -> None:
-    event = SimpleNamespace(is_resolved=False)
-    assert _audit(monkeypatch, ports, answer, [event], host) == (0, [])
+def test_no_report_closes_an_event_whose_own_port_was_not_seen_closed(monkeypatch, ports, answers) -> None:
+    event = _event(_ELSEWHERE)
+    assert _audit(monkeypatch, ports, answers, [event]) == (0, [])
     assert event.is_resolved is False
 
 
+@pytest.mark.parametrize(
+    ("ports", "host", "reason"),
+    [
+        ([], "192.0.2.8", "has reported no ports"),
+        (None, "192.0.2.8", "has reported no ports"),
+        (_redis(None), "192.0.2.8", "without its address"),
+        (_redis(_ANY, _ELSEWHERE, None), "192.0.2.8", "without a process name"),
+        (_redis(_ANY), "127.0.0.1", "no address that other machines use"),
+    ],
+)
+def test_what_cannot_be_asked_is_logged_with_its_reason(monkeypatch, caplog, ports, host, reason) -> None:
+    caplog.set_level("INFO")
+    assert _audit(monkeypatch, ports, {}, host=host) == (0, [])
+    assert reason in caplog.text
+
+
 def test_a_redis_that_does_not_answer_is_logged(monkeypatch, caplog) -> None:
-    _audit(monkeypatch, _redis(_ANY), None)
+    assert _audit(monkeypatch, _redis(_ANY), None) == (0, [])
     assert "did not answer the check" in caplog.text
 
 
