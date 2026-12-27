@@ -12,6 +12,7 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Tuple
 
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.fleet_constants import FLEET_CODE_SOURCE_DIR
 from models.database import NodeCodeSource, Setting
+from services.code_tree_lock import record_sync, tree_for_writing
 from services.git_subprocess import GIT_TIMEOUT_S, GIT_TRANSPORT_TIMEOUT_S, run_git_capture
 
 logger = logging.getLogger(__name__)
@@ -209,7 +211,9 @@ class GitTracker:
         Returns:
             True if pull succeeded, False otherwise
         """
-        _, returncode = await self._run_git_command("pull", self.remote, self.branch)
+        async with tree_for_writing(Path(self.repo_path), "git pull"):  # #14570: not under a running playbook
+            _, returncode = await self._run_git_command("pull", self.remote, self.branch)
+            record_sync(Path(self.repo_path), None if returncode == 0 else f"git pull exited {returncode}")
         return returncode == 0
 
 

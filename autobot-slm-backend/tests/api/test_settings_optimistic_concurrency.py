@@ -189,6 +189,19 @@ class TestSettingWrites:
         assert row.value == "v2"  # the other writer's change was overwritten: no precondition, no protection
         assert not any(call.kwargs.get("with_for_update") for call in db.refresh.await_args_list)
 
+    @pytest.mark.asyncio
+    async def test_a_versioned_write_to_a_deleted_row_is_409_and_does_not_create_it(self, settings_mod):
+        db = _db(None)
+        with pytest.raises(HTTPException) as refused:
+            await settings_mod.update_setting("k", _Body(value="v2"), db, {}, _request('"seen"'), Response())
+        assert refused.value.status_code == 409 and refused.value.detail["code"] == STALE_VERSION_CODE
+
+    @pytest.mark.asyncio
+    async def test_an_unversioned_write_to_a_missing_row_stays_404(self, settings_mod):
+        with pytest.raises(HTTPException) as refused:
+            await settings_mod.update_setting("k", _Body(value="v2"), _db(None), {}, _request(), Response())
+        assert refused.value.status_code == 404
+
 
 class TestGlobalDefaultWrites:
     @pytest.mark.asyncio
@@ -206,6 +219,15 @@ class TestGlobalDefaultWrites:
             await config_mod.set_global_default("k", _Body(value="v2"), db, {}, _request(seen), Response())
         assert refused.value.status_code == 409
         assert row.config_value == "from-the-first-admin"
+        db.commit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_versioned_write_to_a_deleted_row_is_409_and_does_not_create_it(self, config_mod):
+        db = _db(None)
+        with pytest.raises(HTTPException) as refused:
+            await config_mod.set_global_default("k", _Body(value="v2"), db, {}, _request('"seen"'), Response())
+        assert refused.value.status_code == 409
+        db.add.assert_not_called()
         db.commit.assert_not_awaited()
 
     @pytest.mark.asyncio

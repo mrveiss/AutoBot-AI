@@ -13,15 +13,17 @@ import re
 import sqlite3
 import types
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.exc import OperationalError, PendingRollbackError
 
 from autobot_shared.testfile_names import is_test_filename
-from models.approval import ApprovalComment
+from models.approval import Approval, ApprovalComment
 from services import transcriber_store_relocation_action as action
 from services import transcriber_store_transfer as transfer
 from services.audit.taxonomy import AuditAction
+from services.transcriber_owed_records import OwedRecord, comment_id, new_run_id, save_owed_record
 from services.transcriber_store_transfer import (
     StoreRelocationRefused,
     apply_staged_store,
@@ -33,6 +35,20 @@ from testkit.fake_async_session import FakeAsyncSession
 from transcriber import upload_security
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def kept_records(tmp_path_factory, monkeypatch):
+    """Relocation records owed to an approval are kept in a directory of the test's own."""
+    folder = tmp_path_factory.mktemp("owed")
+    monkeypatch.setattr("services.transcriber_owed_records._owed_dir", lambda: folder)
+    return folder
+
+
+def _owe(approval) -> OwedRecord:
+    record = OwedRecord(new_run_id(), str(approval.id), True, "copied")
+    save_owed_record(record)
+    return record
 
 
 def _make_old_store(old: pathlib.Path) -> None:
@@ -218,7 +234,7 @@ class _FailingSession(FakeAsyncSession):
 @pytest.mark.asyncio
 async def test_a_comment_that_fails_on_write_keeps_the_audit_and_the_approval_readable(stores, monkeypatch):
     owed = []
-    monkeypatch.setattr(action, "_record_later", lambda approval_id, **run: owed.append(str(approval_id)))
+    monkeypatch.setattr(action, "_record_later", lambda record: owed.append(record.approval_id))
     approval = _ExpiringApproval(stores)
     approval_id = str(approval.id)
     await action.execute_transcriber_store_relocate(approval, _FailingSession(approval))
@@ -242,7 +258,8 @@ async def test_a_run_counts_as_recorded_only_when_both_the_comment_and_the_audit
 
     monkeypatch.setattr(action, "audit_log", _audit)
     session = FakeAsyncSession(commit_error=RuntimeError("commit failed") if comment_fails else None)
-    assert await action.record_on_approval(_approval(stores), session, ok=True, body="copied") is recorded
+    approval = _approval(stores)
+    assert await action.record_on_approval(approval, session, _owe(approval)) is recorded
 
 
 @pytest.mark.asyncio
@@ -254,17 +271,25 @@ async def test_completing_a_record_writes_only_the_missing_part(stores, monkeypa
         return answers.pop(0)
 
     monkeypatch.setattr(action, "audit_log", _audit)
-    approval, first, second = _approval(stores), FakeAsyncSession(), FakeAsyncSession()
+    monkeypatch.setattr(action, "audit_holds", AsyncMock(return_value=False))
+    approval, first = _approval(stores), FakeAsyncSession()
+    record = _owe(approval)
 
-    assert await action.record_on_approval(approval, first, ok=True, body="copied") is False
-    assert await action.record_on_approval(approval, second, ok=True, body="copied") is True
+    assert await action.record_on_approval(approval, first, record) is False
+    second = FakeAsyncSession(rows={(ApprovalComment, comment_id(record)): first.added[0]})
+    assert await action.record_on_approval(approval, second, record) is True
     assert (len(first.added), len(second.added), len(audits)) == (1, 0, 2)
 
 
 @pytest.mark.asyncio
 async def test_a_record_that_is_still_owed_is_tried_until_it_is_complete(stores, monkeypatch):
     approval, answers = _approval(stores), [False, True]
-    session = FakeAsyncSession(on_get=lambda _entity, _ident: approval)
+
+    def _get(entity, ident):
+        return approval if entity is Approval else next((c for c in session.added if c.id == ident), None)
+
+    session = FakeAsyncSession(on_get=_get)
+    monkeypatch.setattr(action, "audit_holds", AsyncMock(return_value=False))
 
     class _Scope:
         async def __aenter__(self):
@@ -280,7 +305,7 @@ async def test_a_record_that_is_still_owed_is_tried_until_it_is_complete(stores,
     monkeypatch.setattr(action, "_RETRY_FIRST_SECONDS", 0)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _Scope)
 
-    await asyncio.wait_for(action._record_until_stored(approval.id, ok=True, body="copied"), 5)
+    await asyncio.wait_for(action._record_until_stored(_owe(approval)), 5)
 
     assert answers == [] and len(session.added) == 1
 
