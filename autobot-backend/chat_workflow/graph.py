@@ -863,11 +863,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         user_query = state["user_message"]
         try:
             # Allow extensions to inspect/modify the query
-            user_query = await _emit_before_rag_query(
-                user_query,
-                state.get("session_id") or "",
-                {},
-            )
+            user_query = await _emit_before_rag_query(user_query, state.get("session_id") or "", {})
         except Exception as hook_exc:  # noqa: BLE001
             logger.debug("BEFORE_RAG_QUERY hook failed (non-fatal): %s", hook_exc)
 
