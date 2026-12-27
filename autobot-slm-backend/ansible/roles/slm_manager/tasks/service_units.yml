@@ -223,6 +223,9 @@
 # path, which is the path the defect was reported on.
 - name: "SLM | Bind the local self-update admin socket (#15823)"
   ansible.builtin.include_tasks: bind_self_update_socket.yml
+  args:
+    apply:
+      tags: [slm, backend, systemd]
   # NO `become` here. Ansible rejects it outright on a TaskInclude —
   # "'become' is not a valid attribute for a TaskInclude" — which aborted the
   # whole self-update play at parse time and broke code-sync on the live host.

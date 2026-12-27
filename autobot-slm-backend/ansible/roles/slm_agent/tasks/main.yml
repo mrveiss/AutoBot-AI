@@ -130,6 +130,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     public: true
+    apply:
+      tags: [slm_agent, packages]
   tags: ['slm_agent', 'packages']
 
 # #14278: into a venv, not system Python. Every other component on the platform
@@ -237,6 +239,9 @@
 # update path never runs main.yml at all.
 - name: "SLM Agent | Delete files removed from source (#16310)"
   ansible.builtin.include_tasks: ../../_shared/tasks/sync_deletions.yml
+  args:
+    apply:
+      tags: [slm_agent, deploy]
   vars:
     sync_deletions_label: "SLM Agent"
     sync_deletions_source_dir: "{{ slm_agent_source_dir }}"

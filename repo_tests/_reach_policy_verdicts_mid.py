@@ -92,6 +92,12 @@ MID: dict[str, tuple[str, str, str]] = {
         "Ansible YAML is a subset of all tracked YAML under the SLM backend; templates, scripts and "
         "docs beside it grow independently, so a share of the tree sinks with nothing wrong.",
     ),
+    "ansible-include-passes-its-tags-20782": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Ansible YAML without the fixtures is a subset of all tracked YAML; workflow and compose YAML grow "
+        "independently of it, so a share of all YAML sinks with nothing wrong.",
+    ),
     "import-cycle-edges": (
         ABSOLUTE,
         "NOT_PATHS",
