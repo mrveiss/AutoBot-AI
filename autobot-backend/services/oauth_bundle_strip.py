@@ -36,6 +36,7 @@ import json
 from dataclasses import dataclass, field
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.status_enums import SecretType
 from services.credential_write import mirror_credential_to_vault
 
@@ -248,9 +249,9 @@ async def strip_all(svc, actor: str, report: StripReport | None = None) -> Strip
     for secret_id in await asyncio.get_running_loop().run_in_executor(None, _list_bundle_ids, svc):
         try:
             await _strip_under_lease(svc, secret_id, actor, report)
-        except Exception:
+        except Exception as exc:
             # The bundle id is in the report and audit trail; the log carries no identifiers.
-            logger.exception("OAuth bundle strip failed for one bundle")
+            logger.error("OAuth bundle strip failed for one bundle: %s", describe_failure(exc))
             report.add(ERROR, UNKNOWN_PROVIDER, secret_id)
         except BaseException:
             report.add(INTERRUPTED, UNKNOWN_PROVIDER, secret_id)

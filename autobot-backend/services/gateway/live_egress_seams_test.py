@@ -16,6 +16,7 @@ patch the governor to deny and assert nothing reaches the transport.
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from services.gateway.egress_governor import EgressVerdict
@@ -494,6 +495,23 @@ class TestChannelIdentityRule:
                     await svc._send_webhook("https://hooks.example.invalid/secret-token-path", {"t": 1})
 
         assert "hooks.example.invalid" in caplog.text
+        assert "secret-token-path" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_webhook_that_cannot_be_reached_is_logged_by_its_host_only(self, caplog):
+        """#23989: the path is a credential, and the library's error text can quote the whole address."""
+        from services.notification_service import NotificationService
+
+        url = "https://hooks.example.invalid/secret-token-path"
+        client = MagicMock()
+        client.tracked_request.side_effect = aiohttp.ClientError(f"no answer, url={url!r}")
+        with caplog.at_level(logging.INFO):
+            with patch("services.notification_service.egress_governor.evaluate", new=AsyncMock(side_effect=_allow)):
+                with patch("autobot_shared.http_client.get_http_client", return_value=client):
+                    with pytest.raises(aiohttp.ClientError):
+                        await NotificationService()._send_webhook(url, {"t": 1})
+
+        assert "delivering webhook to hooks.example.invalid: ClientError" in caplog.text
         assert "secret-token-path" not in caplog.text
 
     @pytest.mark.asyncio

@@ -25,6 +25,7 @@ from urllib.parse import quote
 from autobot_shared.auth.jwt_core import decode_jwt_claims_unverified
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+from autobot_shared.security.failure_description import describe_failure
 
 logger = get_logger(__name__)
 
@@ -105,5 +106,5 @@ def _decode_jwt_sub(token: str) -> str | None:
     try:
         return decode_jwt_claims_unverified(token).get("sub")
     except Exception as exc:
-        logger.debug("JWT sub decode failed: %s", exc)
+        logger.debug("JWT sub decode failed: %s", describe_failure(exc))
         return None

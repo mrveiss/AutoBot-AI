@@ -75,6 +75,7 @@ _NODE = SimpleNamespace(
 _SERVICE = SimpleNamespace(create_credential=AsyncMock(side_effect=_fails))
 _SLM = "autobot-slm-backend/"
 _USER = {"sub": "admin-1"}
+_AIOHTTP = SimpleNamespace(ClientError=RuntimeError, ClientTimeout=MagicMock())
 
 _CASES = {
     "password change": (
@@ -115,6 +116,36 @@ _CASES = {
         ("n1", None, None, None),
     ),
     "agent API key": (_SLM + "api/agents.py", "_decrypt_api_key", {"_get_fernet": _fails}, ("x",)),
+    "certificate renewal": (
+        _SLM + "api/tls.py",
+        "_renewal_error",
+        {"CertificateNotRenewable": KeyError},
+        (RuntimeError(VALUE), "c1", "renew"),
+    ),
+    "VNC password in use": (
+        _SLM + "api/vnc_proxy.py",
+        "vnc_websocket_proxy",
+        {"_authorize": AsyncMock(return_value=_USER), "_relay_to_node": AsyncMock(side_effect=_fails)},
+        (SimpleNamespace(close=AsyncMock()), "c1"),
+    ),
+    "Telegram bot token in the address": (
+        "autobot-backend/services/telegram_bot_service.py",
+        "get_me",
+        {"get_http_client": _fails},
+        (SimpleNamespace(bot_token=VALUE, base_url=VALUE),),
+    ),
+    "Trello key in the address": (
+        "autobot-backend/integrations/project_management_integration.py",
+        "_trello_request",
+        {"get_http_client": _fails, "aiohttp": _AIOHTTP},
+        (SimpleNamespace(config=MagicMock(), logger=_LOG), "GET", "/boards"),
+    ),
+    "Teams webhook address": (
+        "autobot-backend/integrations/communication_integration.py",
+        "_post_webhook",
+        {"_vendor_request": _fails, "aiohttp": _AIOHTTP},
+        (SimpleNamespace(webhook_url=VALUE, logger=_LOG), {}),
+    ),
 }
 
 
@@ -126,7 +157,8 @@ def test_the_log_names_the_cause_and_not_the_value(case, caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger=_LOG.name):
         try:
             answer = run(*args)
-            asyncio.run(answer) if inspect.iscoroutine(answer) else None
+            answer = asyncio.run(answer) if inspect.iscoroutine(answer) else answer
+            assert VALUE not in str(answer)
         except (HTTPException, RuntimeError) as refused:
             assert VALUE not in str(getattr(refused, "detail", refused))
 
@@ -136,6 +168,7 @@ def test_the_log_names_the_cause_and_not_the_value(case, caplog) -> None:
 
 @pytest.mark.parametrize("name", ["create_api_key", "update_api_key", "revoke_api_key"])
 def test_a_refused_api_key_request_does_not_log_the_key(name, caplog) -> None:
+    """The refusals are our own sentences, so they stay readable; a key named in one is masked all the same."""
     run, scope = _handler(_SLM + "api/api_keys.py", name, {})
     refusal = scope["APIKeyServiceError"](f"refused api_key={VALUE}")
     methods = {f"{verb}_key": AsyncMock(side_effect=refusal) for verb in ("create", "update", "revoke")}
@@ -147,3 +180,32 @@ def test_a_refused_api_key_request_does_not_log_the_key(name, caplog) -> None:
 
     assert answer.value.status_code == 400 and VALUE not in str(answer.value.detail)
     assert "refused" in caplog.text and VALUE not in caplog.text
+
+
+def _answering(status_code: int, body: str):
+    """An HTTP client whose every request is answered with *status_code* and *body*."""
+    response = MagicMock(status=status_code, text=AsyncMock(return_value=body))
+    answered = MagicMock(__aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False))
+    client = SimpleNamespace(post=AsyncMock(return_value=answered), tracked_request=MagicMock(return_value=answered))
+    return lambda: client
+
+
+def test_a_refused_code_exchange_logs_the_error_code_and_not_the_answer(caplog) -> None:
+    body = f'{{"error": "invalid_client", "error_description": "secret {VALUE} is wrong"}}'
+    path = "autobot-backend/security/enterprise/sso_integration.py"
+    names = ["invalid_client", "invalid_grant"]
+    run, _scope = _handler(
+        path, "_exchange_oauth_code", {"get_http_client": _answering(401, body), "_OAUTH_ERRORS": names}
+    )
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        asyncio.run(run(SimpleNamespace(config=MagicMock()), MagicMock(), VALUE, "https://example.com"))
+
+    assert "401 ['invalid_client']" in caplog.text and VALUE not in caplog.text
+
+
+def test_a_refused_telegram_request_does_not_name_the_address() -> None:
+    path = "autobot-backend/services/telegram_bot_service.py"
+    tree = parse_cache.parse((repo_root() / path).read_text(encoding="utf-8"))
+    raised = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "raise_for_status"]
+    assert not raised, "the HTTP client's own error quotes the address, which holds the bot token"

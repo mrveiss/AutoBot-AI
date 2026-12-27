@@ -179,6 +179,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.status_enums import CommandRisk
 from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.websocket_subprotocol import accept_websocket
@@ -187,8 +188,6 @@ from constants.terminal_constants import MODERATE_RISK_PATTERNS, RISKY_COMMAND_P
 from security.session_ownership import build_owner_metadata
 from services.agent_terminal.utils import command_assessment_payload
 from services.simple_pty import simple_pty_manager
-
-# Import terminal secrets service for SSH key integration (Issue #211)
 from services.terminal_secrets_service import get_terminal_secrets_service
 
 logger = get_logger(__name__)
@@ -268,7 +267,7 @@ async def create_terminal_session(
                 ssh_key_result.get("keys_loaded", 0),
             )
         except Exception as e:
-            logger.warning("Failed to setup SSH keys for session %s: %s", session_id, e)
+            logger.warning("Failed to setup SSH keys for session %s: %s", session_id, describe_failure(e))
             ssh_key_result = {"error": "Internal server error"}
 
     logger.info("Created terminal session: %s", session_id)
@@ -379,7 +378,7 @@ async def delete_terminal_session(
         terminal_secrets = get_terminal_secrets_service()
         await terminal_secrets.cleanup_session_keys(session_id)
     except Exception as e:
-        logger.warning("Failed to cleanup SSH keys for session %s: %s", session_id, e)
+        logger.warning("Failed to cleanup SSH keys for session %s: %s", session_id, describe_failure(e))
 
     # Remove session configuration
     del session_manager.session_configs[session_id]
@@ -431,7 +430,7 @@ async def setup_ssh_keys(
         )
         return result
     except Exception as e:
-        logger.error("Failed to setup SSH keys: %s", e)
+        logger.error("Failed to setup SSH keys: %s", describe_failure(e))
         raise HTTPException(status_code=500, detail="SSH key setup failed")
 
 

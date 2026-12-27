@@ -109,8 +109,8 @@ async def send_push_to_user(
             logger.warning("Invalid token for device %s (platform: %s) — marking for removal", dev_id, platform)
             invalid_device_ids.append(dev_id)
             results["failed"] += 1
-        except Exception:
-            logger.exception("Unexpected error sending push to device %s", dev_id)
+        except Exception as exc:
+            logger.error("Unexpected error sending push to device %s: %s", dev_id, describe_failure(exc))
             results["failed"] += 1
 
     # Clean up invalid tokens
@@ -154,8 +154,8 @@ async def _get_target_devices(user_id: str, device_id: Optional[str] = None) -> 
                 if d.last_seen_at is None or d.last_seen_at >= cutoff
             ]
             return active
-    except Exception:
-        logger.exception("Failed to load mobile devices for user %s", user_id)
+    except Exception as exc:
+        logger.error("Failed to load mobile devices for user %s: %s", user_id, describe_failure(exc))
         return []
 
 

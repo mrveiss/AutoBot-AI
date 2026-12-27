@@ -487,7 +487,7 @@ class LLCOutboundSyncService:
             await _log_sync_failed(company_id, work_item_id, event, f"credential unreadable: {exc}")
         except Exception as exc:
             logger.error("LLC outbound sync failed: company=%s event=%s: %s", company_id, event, describe_failure(exc))
-            await _log_sync_failed(company_id, work_item_id, event, safe_log_text(exc))
+            await _log_sync_failed(company_id, work_item_id, event, describe_failure(exc))
 
 
 # Module-level singleton

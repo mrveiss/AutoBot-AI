@@ -290,7 +290,7 @@ async def check_authentication(request: Request):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Auth check error: %s", e)
+        logger.error("Auth check error: %s", describe_failure(e))
         return {
             "authenticated": False,
             "role": None,

@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.code_tree_lock import TREE_BUSY_EXIT
 
 logger = get_logger(__name__)
@@ -48,8 +49,8 @@ async def deploy_certificate(
             result = await execute_playbook(
                 playbook_name=_PLAYBOOK, limit=[node_id], extra_vars=files, timeout_s=DEPLOY_TIMEOUT_S
             )
-    except Exception:
-        logger.exception("Deploying a certificate to %s failed", node_id)
+    except Exception as exc:
+        logger.error("Deploying a certificate to %s failed: %s", node_id, describe_failure(exc))
         return {"success": False, "message": "The certificate could not be deployed; the SLM log has the reason."}
     if result.get("success"):
         return {"success": True, "message": "Certificate deployed successfully"}

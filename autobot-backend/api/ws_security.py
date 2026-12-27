@@ -235,8 +235,8 @@ async def authenticate_ws_admin(websocket: WebSocket) -> bool:
     except HTTPException:  # revoked JWT (401), epoch store down (503), device token (403)
         logger.warning("WS admin auth refused (password-change revoked or unverifiable) -- denying")
         return False
-    except Exception:
-        logger.warning("WS admin auth error — denying", exc_info=True)
+    except Exception as exc:
+        logger.warning("WS admin auth error — denying: %s", describe_failure(exc))
         return False
 
 
@@ -471,8 +471,9 @@ async def _allowed(allow: "Callable[[dict], Awaitable[bool]]", user: dict) -> bo
     """Run an endpoint's authorization check; an error in it refuses, logged, never an unhandled drop."""
     try:
         return bool(await allow(user))
-    except Exception:
-        logger.exception("WebSocket authorization check failed for %s; refusing", user.get("username"))
+    except Exception as exc:
+        failure = describe_failure(exc)
+        logger.error("WebSocket authorization check failed for %s; refusing: %s", user.get("username"), failure)
         return False
 
 

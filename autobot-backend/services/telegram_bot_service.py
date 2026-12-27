@@ -54,6 +54,13 @@ async def _read_sealed(redis: Any, redis_key: str) -> Optional[str]:
     return open_tagged(value, context=_context(redis_key))
 
 
+class TelegramRequestFailed(RuntimeError):
+    """Telegram refused a request. The HTTP client's own error quotes the address, which holds the bot token."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"Telegram answered HTTP {status}")
+
+
 class TelegramBotService:
     """Service for managing Telegram bot interactions."""
 
@@ -147,7 +154,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -177,7 +184,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram sendMessage failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             logger.info(f"Sent Telegram message to chat {chat_id}")
@@ -196,7 +203,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -210,7 +217,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram setWebhook failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             logger.info(f"Set Telegram webhook to {webhook_url}")
@@ -225,7 +232,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -235,7 +242,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram getWebhookInfo failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             return result
@@ -252,7 +259,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -263,7 +270,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram getFile failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             if result.get("ok"):
@@ -282,7 +289,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If download fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token:
             raise ValueError("Telegram bot token not configured")
@@ -293,7 +300,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"File download failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             content = await response.read()
             logger.info(f"Downloaded file from Telegram: {file_path}")
@@ -322,7 +329,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -351,7 +358,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram sendPhoto failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             logger.info(f"Sent photo to Telegram chat {chat_id}")
@@ -380,7 +387,7 @@ class TelegramBotService:
 
         Raises:
             ValueError: If bot token not configured
-            aiohttp.ClientError: If API request fails
+            TelegramRequestFailed: If Telegram refuses the request
         """
         if not self.bot_token or not self.base_url:
             raise ValueError("Telegram bot token not configured")
@@ -409,7 +416,7 @@ class TelegramBotService:
             if response.status != 200:
                 error_text = await response.text()
                 logger.error(f"Telegram sendDocument failed: {response.status} - {error_text}")
-                response.raise_for_status()
+                raise TelegramRequestFailed(response.status)
 
             result = await response.json()
             logger.info(f"Sent document to Telegram chat {chat_id}")
@@ -441,7 +448,7 @@ class TelegramBotService:
                         return result.get("result", {})
             return None
         except Exception as exc:
-            logger.error(f"Failed to call Telegram getMe: {exc}")
+            logger.error(f"Failed to call Telegram getMe: {describe_failure(exc)}")
             return None
 
     async def verify_token(self) -> bool:

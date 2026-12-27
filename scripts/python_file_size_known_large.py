@@ -130,14 +130,14 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/security_assessment.py": 913,
     "autobot-backend/api/settings.py": 869,
     "autobot-backend/api/system.py": 987,
-    "autobot-backend/api/terminal.py": 1277,
+    "autobot-backend/api/terminal.py": 1276,
     "autobot-backend/api/terminal_handlers.py": 1219,
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1354,
     "autobot-backend/api/vnc_mcp.py": 759,
     "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
-    "autobot-backend/auth_middleware.py": 1003,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
+    "autobot-backend/auth_middleware.py": 996,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 628,
     "autobot-backend/autobot_memory_graph/semantic_search.py": 699,
     "autobot-backend/benchmarks/benchmark_belief_state.py": 725,
@@ -197,7 +197,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/initialization/lifespan.py": 2274,
     "autobot-backend/initialization/router_registry/feature_routers.py": 758,
     "autobot-backend/integrations/cloud_integration.py": 616,
-    "autobot-backend/integrations/communication_integration.py": 605,
+    "autobot-backend/integrations/communication_integration.py": 602,
     "autobot-backend/integrations/project_management_integration.py": 743,
     "autobot-backend/integrations/slack_integration.py": 664,
     "autobot-backend/integrations/whatsapp_integration.py": 745,
@@ -454,7 +454,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/circuit_breaker.py": 687,
     "autobot_shared/env_registry.py": 790,  # #17920: code-execution specs moved out (was 862; #23255: 959)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
-    "autobot_shared/npu/integration.py": 929,
+    "autobot_shared/npu/integration.py": 927,
     "autobot_shared/plugin_sdk/loader.py": 675,
     "autobot_shared/plugin_sdk/plugin_load_visibility_test.py": 744,
     "autobot_shared/plugin_sdk/plugin_sdk_test.py": 941,

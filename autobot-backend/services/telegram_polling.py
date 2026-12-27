@@ -39,6 +39,7 @@ from autobot_shared.leader_lease import DEFAULT_TTL_MS, LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
 from services.telegram_bot_service import TelegramBotService
 
@@ -248,8 +249,8 @@ class _ReplyDispatcher:
         try:
             async with lock, self._slots:
                 await process_telegram_update(app, update)
-        except Exception:
-            logger.exception("Failed to process polled Telegram update in chat %s", chat_id)
+        except Exception as exc:
+            logger.error("Failed to process polled Telegram update in chat %s: %s", chat_id, describe_failure(exc))
         finally:
             entry = self._chats[chat_id]
             entry[1] -= 1

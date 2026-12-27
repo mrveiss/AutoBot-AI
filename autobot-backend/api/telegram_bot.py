@@ -22,6 +22,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_boundaries.types import PassThroughError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.constant_time import secure_compare
+from autobot_shared.security.failure_description import describe_failure
 from services.gateway.gateway_manager import GatewayManager
 from services.gateway.ingest_governor import ingest_governor
 from services.telegram_bot_service import (
@@ -368,8 +369,8 @@ async def telegram_webhook(
 
     except (HTTPException, PassThroughError):
         raise  # PassThroughError: an unreadable stored token is a 503 Telegram retries, not a dropped update (#17981)
-    except Exception:
-        logger.exception("Failed to process Telegram webhook update")
+    except Exception as exc:
+        logger.error("Failed to process Telegram webhook update: %s", describe_failure(exc))
         # Return 200 to prevent Telegram from retrying, no error details to client
         return JSONResponse({"status": "ok"})
 
@@ -434,7 +435,7 @@ async def configure_telegram_bot(
     except (HTTPException, PassThroughError):
         raise
     except Exception as exc:
-        logger.exception("Failed to configure Telegram bot")
+        logger.error("Failed to configure Telegram bot: %s", describe_failure(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to configure Telegram bot",
@@ -509,7 +510,7 @@ async def get_telegram_config() -> TelegramBotConfigResponse:
     except PassThroughError:
         raise  # an unreadable stored token: one 503 from credential_handlers, as on the webhook (#17981)
     except Exception as exc:
-        logger.exception("Failed to get Telegram bot config")
+        logger.error("Failed to get Telegram bot config: %s", describe_failure(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get Telegram bot config",
@@ -586,6 +587,6 @@ async def send_telegram_response(
         await ingest_governor.record_agent_send(platform="telegram", channel_id=str(chat_id))
     except PassThroughError:
         raise  # an unreadable stored token reaches the one 503 handler (#17981)
-    except Exception:
-        logger.exception("Failed to send Telegram response")
+    except Exception as exc:
+        logger.error("Failed to send Telegram response: %s", describe_failure(exc))
         raise

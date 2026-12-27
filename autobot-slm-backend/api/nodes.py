@@ -2267,7 +2267,7 @@ async def test_connection(
     except FileNotFoundError as e:
         return _handle_file_not_found_error(e)
     except Exception as e:
-        logger.exception("Connection test error: %s", e)
+        logger.error("Connection test error: %s", describe_failure(e))
         return ConnectionTestResponse(
             success=False,
             message="Connection test failed",

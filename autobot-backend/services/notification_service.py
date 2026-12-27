@@ -43,6 +43,7 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from constants.ttl_constants import TTL_7_DAYS
@@ -307,7 +308,7 @@ class NotificationService:
                     channel.value,
                     event.value,
                     workflow_id,
-                    exc,
+                    describe_failure(exc),
                 )
 
     def render_template(self, event: str, context: Dict[str, Any]) -> str:
@@ -512,14 +513,14 @@ class NotificationService:
                     body_text = await resp.text()
                     logger.error(
                         "Webhook POST to %s returned HTTP %d: %s",
-                        url,
+                        host,
                         resp.status,
                         body_text[:200],
                     )
                     resp.raise_for_status()
-                logger.info("Webhook delivered to %s (status=%d)", url, resp.status)
+                logger.info("Webhook delivered to %s (status=%d)", host, resp.status)
         except aiohttp.ClientError as exc:
-            logger.error("HTTP client error delivering webhook to %s: %s", url, exc)
+            logger.error("HTTP client error delivering webhook to %s: %s", host, describe_failure(exc))
             raise
 
     async def _send_slack(self, webhook_url: str, message: str) -> None:
@@ -554,7 +555,7 @@ class NotificationService:
             )
             logger.info(f"Sent Telegram notification to chat {chat_id}")
         except Exception as exc:
-            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {exc}")
+            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {describe_failure(exc)}")
             raise
 
     async def _send_in_app(

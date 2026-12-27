@@ -80,7 +80,7 @@ class PassphraseEncryptionService:
             return base64.b64encode(salt + nonce + ciphertext).decode("ascii")
         except Exception as e:
             logger.error("Encryption failed: %s", describe_failure(e))
-            raise ValueError(f"Encryption failed: {e}") from e
+            raise ValueError(f"Encryption failed: {type(e).__name__}") from e
 
     def decrypt(self, encrypted_data: str) -> str:
         """Decrypt a value produced by :meth:`encrypt`; raises ValueError on any failure."""
@@ -95,7 +95,7 @@ class PassphraseEncryptionService:
             return plaintext_bytes.decode("utf-8")
         except Exception as e:
             logger.error("Decryption failed: %s", describe_failure(e))
-            raise ValueError(f"Decryption failed: {e}") from e
+            raise ValueError(f"Decryption failed: {type(e).__name__}") from e
 
     def encrypt_json(self, data: dict) -> str:
         """Encrypt a dictionary as compact JSON."""

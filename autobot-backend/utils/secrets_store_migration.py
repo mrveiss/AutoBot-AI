@@ -243,11 +243,9 @@ def migrate_legacy_secrets_store(canonical_dir: Path, filenames: Sequence[str], 
         canonical_has_data = any(p.exists() for p in canonical_paths.values())
         if canonical_has_data:
             raise AmbiguousSecretsStoreError(
-                f"Both the legacy and canonical {store_role} storage locations contain "
-                "data (#14081/#14113 path-resolver migration). Refusing to guess which "
-                "is authoritative: a human must compare the two locations, manually "
-                "consolidate them, and remove the stale one before this service can "
-                "start."
+                # Short on purpose: a log line cuts a text at LOG_VALUE_MAX_CHARS.
+                f"The legacy and the canonical {store_role} storage both contain data (#14081). A human must "
+                "compare the two, consolidate them and remove the stale one before this service can start."
             )
 
         canonical_dir.mkdir(parents=True, exist_ok=True)
