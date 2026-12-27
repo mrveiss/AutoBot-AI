@@ -11,16 +11,17 @@ from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 logger = get_logger(__name__)
 
 
-async def ingest_in_kb(kb, content: str, metadata: dict) -> dict:
+async def ingest_in_kb(kb, content: str, metadata: dict, **resume: str) -> dict:
     """Store *content* under *metadata* through the one ingest path (#18407) and return its result.
 
     An admin file upload, the only caller writing ``type: file``, is a document: SYSTEM unless something
     already claims it (#16693). ``success``, ``duplicate`` and ``partial`` come back; an ``error``, a
     ``timeout`` or any other status with nothing stored is rejected rather than reported as stored.
+    ``doc_id`` of a ``partial`` one continues after its last stored chunk.
     """
     if metadata.get("type") == "file":
         stamp_if_document(metadata)
-    result = await kb.add_document(content, metadata)
+    result = await kb.add_document(content, metadata, **resume)
     status = result.get("status")
     if status == "timeout":
         raise UploadRejection(
@@ -35,6 +36,26 @@ async def ingest_in_kb(kb, content: str, metadata: dict) -> dict:
         logger.warning(
             "Partial ingest: %s of %s chunks stored", result.get("chunks_stored"), result.get("chunks_total")
         )
+    return result
+
+
+async def ingest_whole_in_kb(kb, content: str, metadata: dict) -> dict:
+    """:func:`ingest_in_kb` for a caller that reports only success: all of *content* is stored, or it is refused.
+
+    One budget may not be enough for a long text, so a ``partial`` ingest goes on for as long as it advances (#24013).
+    """
+    result = await ingest_in_kb(kb, content, metadata)
+    while result.get("status") == "partial":
+        stored, total = result.get("chunks_stored") or 0, result.get("chunks_total")
+        result = await ingest_in_kb(kb, content, metadata, doc_id=result.get("document_id") or result["fact_id"])
+        if result.get("status") == "partial" and (result.get("chunks_stored") or 0) <= stored:
+            raise UploadRejection(
+                UploadRejectionCode.INGEST_INCOMPLETE,
+                f"Only {stored} of {total} parts could be stored.",
+                status_code=500,
+                stored=stored,
+                total=total,
+            )
     return result
 
 

@@ -212,18 +212,20 @@ def test_the_audio_api_bypass_also_reaches_store_fact():
 def _audio_sink_chain() -> list[tuple[str, tuple[str, str]]]:
     """(link name, (its source, the call the next link needs)) for _store_entry_of_caller -> store_fact.
 
-    _store_entry_of_caller -> _store_fact_in_kb -> ingest_in_kb -> kb.add_document -> ingest_document
-    -> kb._add_document_internal -> kb.store_fact -> sanitize_fact_content (the redaction). Every link is read from source.
+    _store_entry_of_caller -> _store_fact_in_kb -> ingest_whole_in_kb -> ingest_in_kb -> kb.add_document
+    -> ingest_document -> kb._add_document_internal -> kb.store_fact -> sanitize_fact_content (the redaction).
+    Every link is read from source.
     """
     from api.knowledge import _store_entry_of_caller, _store_fact_in_kb
     from knowledge.document_ingest import ingest_document
     from knowledge.documents import DocumentsMixin
     from knowledge.facts import FactsMixin
-    from knowledge.kb_ingest_result import ingest_in_kb
+    from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb
 
     first = [
         ("_store_entry_of_caller", (inspect.getsource(_store_entry_of_caller), "_store_fact_in_kb(")),
-        ("_store_fact_in_kb", (inspect.getsource(_store_fact_in_kb), "ingest_in_kb(")),
+        ("_store_fact_in_kb", (inspect.getsource(_store_fact_in_kb), "ingest_whole_in_kb(")),
+        ("ingest_whole_in_kb", (inspect.getsource(ingest_whole_in_kb), "await ingest_in_kb(")),
     ]
     return first + _chain_links(ingest_in_kb, ingest_document, DocumentsMixin, FactsMixin)
 

@@ -23,7 +23,7 @@ _UPLOAD_PATH = {
         "_extract_file_content",
         "upload_file_to_knowledge",
     },
-    "../knowledge/kb_ingest_result.py": {"ingest_in_kb"},
+    "../knowledge/kb_ingest_result.py": {"ingest_in_kb", "ingest_whole_in_kb"},
     "../knowledge/upload_rejections.py": {"no_text_rejection", "extract_within_deadline"},
     "knowledge_office_upload.py": {"extract_office_upload", "verified_upload_extension"},
 }

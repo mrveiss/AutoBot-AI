@@ -85,7 +85,7 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -685,8 +685,8 @@ async def add_text_to_knowledge(
 
 
 async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
-    """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
-    return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+    """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
+    return (await ingest_whole_in_kb(kb, content, metadata))["fact_id"]
 
 
 async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
@@ -1284,15 +1284,16 @@ async def _ingest_audio_source(
     tags: list,
     whisper_model: str,
     language: str | None,
+    user: dict | None = None,
 ) -> AudioIngestResponse:
     """Transcribe *source* and store the text as an entry of the signed-in person, who is checked first (#24013)."""
     import uuid as _uuid
 
     from knowledge.connectors.models import ConnectorConfig
 
-    user = get_auth_middleware().get_user_from_request(req)  # once: the sign-in may end during the transcription
+    # Once, or by the caller: the sign-in may end during the transcription
+    user = user or get_auth_middleware().get_user_from_request(req)
     require_principal_id(user)
-    # Build a transient connector config for a single source
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
         connector_type="audio",
@@ -1325,9 +1326,8 @@ async def _ingest_audio_source(
         "tags": tags,
         "type": "audio_transcript",
         "audio_source": source,
-        **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
+        **{k: v for k, v in content_result.metadata.items() if k not in {"title", "source", "category", "type"}},
     }
-
     fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
     return AudioIngestResponse(

@@ -44,11 +44,12 @@ async def _by_upload(_kb, req):
 async def _by_chunks(kb, req):
     params = {"title": "Talk", "category": "audio", "tags": [], "whisper_model": "", "language": None}
     with patch.object(chunked.uploads, "staged_path", return_value="/staged/talk.mp3"):
-        return await chunked._hand_to_transcript(kb, req, SimpleNamespace(params=params))
+        user = chunked.get_auth_middleware().get_user_from_request(req)
+        return await chunked._hand_to_transcript(kb, req, SimpleNamespace(params=params), user)
 
 
 def _transcription() -> AsyncMock:
-    return AsyncMock(return_value=SimpleNamespace(content="the relay restarts", metadata={"title": "Talk"}))
+    return AsyncMock(return_value=SimpleNamespace(content="the relay restarts", metadata={"title": "tmp1234.mp3"}))
 
 
 PATHS = {"audio": _by_link, "audio/upload": _by_upload, "uploads": _by_chunks}
@@ -70,6 +71,7 @@ async def _send(path, user, stored: dict, transcribe: AsyncMock) -> None:
     with (
         patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
         patch.object(mod, "get_auth_middleware", return_value=middleware),
+        patch.object(chunked, "get_auth_middleware", return_value=middleware),
         patch.object(mod, "queued_knowledge_link", AsyncMock(return_value=None)),
         patch.object(mod, "queued_knowledge_upload", AsyncMock(return_value=None)),
         patch.object(mod, "temp_media_file", _staged),
@@ -103,3 +105,32 @@ async def test_nothing_is_transcribed_or_stored_for_nobody(path) -> None:
         await _send(path, None, stored, transcribe)
     assert (refused.value.status_code, stored) == (401, {})
     transcribe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_typed_title_is_kept() -> None:
+    stored = {}
+    await _send("uploads", ALICE, stored, _transcription())
+    assert stored["metadata"]["title"] == "Talk"
+
+
+@pytest.mark.asyncio
+async def test_a_transcript_stored_in_part_is_not_reported_as_stored() -> None:
+    """The staged recording goes once a handoff is recorded, so a part must be recorded as a failure."""
+    part = {"status": "partial", "fact_id": "f1", "document_id": "f1", "chunks_stored": 2, "chunks_total": 5}
+    kb = MagicMock(add_document=AsyncMock(return_value=part))
+    session = SimpleNamespace(id="u1", params={"target": "transcript"})
+
+    async def hand_to_transcript(kb, request, _session, user):
+        return {"document_id": await mod._store_entry_of_caller(request, kb, "long talk", {}, user)}
+
+    with (
+        patch.object(chunked.uploads, "verify_checksum", MagicMock()),
+        patch.object(chunked.uploads, "record_handoff", MagicMock()) as done,
+        patch.object(chunked.uploads, "record_handoff_failure", MagicMock()) as failed,
+        patch.object(chunked, "_hand_to_transcript", hand_to_transcript),
+        patch.object(mod, "audit_record", MagicMock()),
+    ):
+        await chunked._hand_over(kb, _request(), session, ALICE)
+    done.assert_not_called()
+    failed.assert_called_once_with(session, "upload.handoff_failed")
