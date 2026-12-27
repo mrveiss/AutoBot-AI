@@ -255,7 +255,7 @@ async def complete_upload(
     from api.knowledge import get_or_create_knowledge_base
 
     user = get_auth_middleware().get_user_from_request(request)  # once: the sign-in may end before the handoff
-    session = _session_of(upload_id, _owner_id(user))
+    session = await asyncio.to_thread(_session_of, upload_id, _owner_id(user))
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:
         raise HTTPException(status_code=503, detail="Knowledge base not initialized")

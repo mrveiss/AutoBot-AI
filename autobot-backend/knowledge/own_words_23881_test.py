@@ -9,6 +9,7 @@ The real ``store_fact`` and chunked ingest run over in-memory rows. Every write 
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -99,6 +100,27 @@ async def test_a_dropped_text_that_waits_for_the_next_flush_is_not_written_after
     await kb._write_buffer.write("doc", [0.1], A)
     await kb._delete_fact_from_vector_store("doc")
     assert kb._write_buffer.pending_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_text_is_dropped_only_after_a_flush_that_already_took_it() -> None:
+    written, may_write = [], asyncio.Event()
+
+    async def slow(batch):
+        await may_write.wait()
+        written.extend(entry.id for entry in batch)
+
+    buffer = VectorWriteBuffer(flush_fn=slow)
+    await buffer.write("doc", [0.1], A)
+    flush = asyncio.create_task(buffer.flush_now())
+    await asyncio.sleep(0)
+    discard = asyncio.create_task(buffer.discard("doc"))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not discard.done()
+    may_write.set()
+    await asyncio.gather(flush, discard)
+    assert written == ["doc"]
 
 
 @pytest.mark.asyncio

@@ -141,7 +141,9 @@ class DocumentsMixin:
         }
         if last_stored:
             return max(last_stored, key=last_stored.__getitem__)
-        return str(uuid.uuid4()) if new_id in documents else new_id
+        while new_id in documents:  # the same next id for two events at once
+            new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, new_id))
+        return new_id
 
     async def stored_chunk_count(self, doc_id: str) -> int:
         """How many chunks the document stored under *doc_id* says it has; 0 when there is none in chunks (#24057)."""

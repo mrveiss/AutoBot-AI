@@ -276,7 +276,7 @@ async def write_chunk(
         finally:
             handle.close()
         session.received, session.last_chunk_at = offset + written, time.time()
-        await asyncio.to_thread(_save, session)
+        await finish_through_cancel(asyncio.to_thread(_save, session), name="upload session save")
         return session
 
 
@@ -298,7 +298,7 @@ async def begin_handoff(session: UploadSession) -> UploadSession:
             raise UploadOffsetMismatch(session.received)
         session.state, session.error, session.handoff_started_at = "handing_off", "", time.time()
         session.handoff_id = uuid.uuid4().hex
-        await asyncio.to_thread(_save, session)
+        await finish_through_cancel(asyncio.to_thread(_save, session), name="upload session save")
         return session
 
 

@@ -27,7 +27,7 @@ import asyncio
 import json
 import time
 import uuid
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NamedTuple
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.doc_chunking import chunk_plain_text
@@ -92,24 +92,30 @@ async def _drop_chunk(kb, fact_id: str) -> None:
         raise RuntimeError(f"could not drop replaced chunk {fact_id}: {result.get('message')}")
 
 
+def _chunks_before(record: Dict[str, str]) -> int:
+    """How many chunks earlier versions may still have, also when a later one stopped before it dropped them."""
+    return max(int(record.get("chunks_total") or 0), int(record.get("chunks_before") or 0))
+
+
 async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str]) -> None:
-    """Delete this document's own chunks past the new count when shorter content replaces longer.
+    """Delete this document's own chunks past the new count, once the shorter content that replaces them is stored.
 
     These are derived chunks of the same document id being replaced, not user data: left behind they
     would keep serving text the document no longer contains.
     """
-    for index in range(max(new_total, 1), int(record.get("chunks_total", 0))):
+    for index in range(max(new_total, 1), _chunks_before(record)):
         await _drop_chunk(kb, chunk_fact_id(doc_id, index))
     if new_total == 1 and record:
         await asyncio.to_thread(kb.redis_client.delete, _record_key(doc_id))
 
 
 async def _store_chunk(kb, text: str, metadata: Dict[str, Any], fact_id: str, interrupted: bool) -> Dict[str, Any]:
-    """Store one chunk. The one a prior attempt was interrupted on may be half-written (durable row, vector missing)
-    or still hold an earlier version's words (#23881): it is dropped and stored again, not taken for this text."""
-    if interrupted:
-        await _drop_chunk(kb, fact_id)
-    return await _store_in_place(kb, text, metadata, fact_id)
+    """Store one chunk. The one a prior attempt was interrupted on may have its row but no vector: it is then embedded
+    again. It is not dropped first, or a second failure would lose it. Another text in it is replaced as always."""
+    result = await _store_in_place(kb, text, metadata, fact_id)
+    if interrupted and result.get("status") == "duplicate" and result.get("fact_id") == fact_id:
+        await kb.serve_what_is_stored(fact_id)
+    return result
 
 
 async def _store_in_place(kb, text: str, metadata: Dict[str, Any], own_id: str) -> Dict[str, Any]:
@@ -147,15 +153,20 @@ def _outcome(
 
 async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str | None, budget: float) -> Dict[str, Any]:
     """A document within one chunk: stored as before, all-or-nothing."""
-    if doc_id and getattr(kb, "redis_client", None) is not None:
-        if record := await _earlier_version(kb, doc_id):
-            await _drop_orphans(kb, doc_id, 1, record)
+    record: Dict[str, str] = {}
+    if doc_id and getattr(kb, "redis_client", None) is not None and (record := await _earlier_version(kb, doc_id)):
+        # From here on the record's text is no longer what is stored, so nothing may be skipped because of it.
+        await asyncio.to_thread(kb.redis_client.hset, _record_key(doc_id), mapping={**record, "content_digest": ""})
+        await asyncio.to_thread(kb.redis_client.expire, _record_key(doc_id), KB_INGEST_RECORD_TTL_SECONDS)
     doc_id = doc_id or str(uuid.uuid4())
     try:
-        return await asyncio.wait_for(_store_in_place(kb, text, metadata, doc_id), timeout=budget)
+        result = await asyncio.wait_for(_store_in_place(kb, text, metadata, doc_id), timeout=budget)
     except asyncio.TimeoutError:
         logger.warning("Document addition timed out")
         return {"status": "timeout", "message": "Document addition timed out"}
+    if record and result.get("status") in ("success", "duplicate"):
+        await _drop_orphans(kb, doc_id, 1, record)
+    return result
 
 
 async def _chunks_to_skip(kb, doc_id: str, record: Dict[str, str], stored: int) -> List[str]:
@@ -170,17 +181,36 @@ async def _chunks_to_skip(kb, doc_id: str, record: Dict[str, str], stored: int) 
     return own if there else []
 
 
-async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], int | None, str | None]:
-    """``(ids of the chunks to skip, chunk a prior attempt may have stopped on, chunk-0 fact id)``.
+class _Start(NamedTuple):
+    """Where an ingest begins."""
 
-    Drops the orphans of a longer earlier version. When nothing can be skipped, each chunk answers for itself.
-    """
+    doc_id: str
+    fact_ids: List[str] = []  # of the chunks to skip
+    interrupted_at: int | None = None  # the chunk a prior attempt may have stopped on
+    first_id: str | None = None
+    chunks_before: int = 0
+    recorded: bool = True  # False when this only finds the chunks of a finished document, whose record stays as it is
+
+
+async def _plan(kb, doc_id: str, digest: str, *, skip: bool = True) -> _Start:
+    """Where to go on with *doc_id*. When nothing can be skipped, each chunk answers for itself."""
     record = await _earlier_version(kb, doc_id)
-    await _drop_orphans(kb, doc_id, total, record)
+    before = _chunks_before(record)
     if record.get("content_digest") != digest:
-        return [], None, None
+        return _Start(doc_id, chunks_before=before)
     stored = int(record.get("chunks_stored", 0))
-    return await _chunks_to_skip(kb, doc_id, record, stored), stored, record.get("first_fact_id")
+    fact_ids = await _chunks_to_skip(kb, doc_id, record, stored) if skip else []
+    return _Start(doc_id, fact_ids, stored, record.get("first_fact_id"), before)
+
+
+async def _start(kb, chunks: List[str], metadata: Dict[str, Any], doc_id: str | None, digest: str) -> _Start:
+    if doc_id:
+        return await _plan(kb, doc_id, digest)
+    identical = await _identical_document(kb, chunks, metadata, digest)
+    if identical is None:
+        return _Start(str(uuid.uuid4()))
+    found, unfinished = identical  # each stored chunk then finds itself, and the rest is added
+    return await _plan(kb, found, digest, skip=False) if unfinished else _Start(found, recorded=False)
 
 
 async def stopped_part_way(kb, doc_id: str, digest: str) -> bool:
@@ -223,16 +253,17 @@ async def _ingest_chunks(
     kb, content: str, chunks: List[str], metadata: Dict[str, Any], doc_id: str | None, digest: str, named, budget: float
 ) -> Dict[str, Any]:
     total = len(chunks)
-    fact_ids, interrupted_at, first_id = [], None, None
-    if doc_id is None and (identical := await _identical_document(kb, chunks, metadata, digest)):
-        doc_id, unfinished = identical  # each stored chunk then finds itself, and the rest is added
-        if unfinished:
-            _, interrupted_at, _ = await _plan(kb, doc_id, digest, total)
-    elif doc_id is None:
-        doc_id = str(uuid.uuid4())
-    else:
-        fact_ids, interrupted_at, first_id = await _plan(kb, doc_id, digest, total)
+    start = await _start(kb, chunks, metadata, doc_id, digest)
+    doc_id, first_id, fact_ids = start.doc_id, start.first_id, list(start.fact_ids)
     stored = len(fact_ids)
+
+    async def record(outcome: OperationOutcome, **more) -> None:
+        if start.recorded:
+            extra = {**_extra(digest, first_id, fact_ids, named), **more}
+            await _write_record(kb, doc_id, outcome, stored, total, extra)
+
+    # Before the first write, so that a run that is cut off never leaves the record of a text no longer stored.
+    await record(OperationOutcome.PARTIAL, chunks_before=start.chunks_before)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
     status, reused = OperationOutcome.SUCCESS, []
@@ -242,7 +273,7 @@ async def _ingest_chunks(
             if remaining <= 0:
                 raise asyncio.TimeoutError
             chunk_meta = _chunk_metadata(metadata, doc_id, index, total, offsets[index])
-            interrupted = index == interrupted_at
+            interrupted = index == start.interrupted_at
             res = await asyncio.wait_for(
                 _store_chunk(kb, chunks[index], chunk_meta, chunk_fact_id(doc_id, index), interrupted),
                 timeout=remaining,
@@ -256,16 +287,18 @@ async def _ingest_chunks(
                 return res
             status = OperationOutcome.PARTIAL
             break
-        first_id = first_id or res.get("fact_id")
         fact_id = res.get("fact_id") or chunk_fact_id(doc_id, index)
+        first_id = first_id or fact_id
         fact_ids.append(fact_id)
         if res.get("status") == "duplicate":
             reused.append((index, fact_id))
         stored = index + 1
-        await _write_record(
-            kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id, fact_ids, named)
-        )
-    await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id, fact_ids, named))
+        await record(OperationOutcome.PARTIAL)
+    if status is OperationOutcome.SUCCESS:
+        await _drop_orphans(kb, doc_id, total, {"chunks_total": str(start.chunks_before)})
+        await record(status, chunks_before=0)
+    else:
+        await record(status)
     return _outcome(status, doc_id, total, first_id, fact_ids, reused)
 
 

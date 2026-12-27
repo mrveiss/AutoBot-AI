@@ -226,3 +226,41 @@ async def test_another_persons_unfinished_document_is_not_continued(kb) -> None:
     with caller_write_scope("bob", None, "user"):
         await _push(kb, SHARED, B)
     assert kb.rows[chunk_fact_id(first["document_id"], 1)]["metadata"]["owner_id"] == "alice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shorter", [(C,), (C, "Two chairs.")], ids=["one-chunk", "several"])
+async def test_a_shorter_version_that_fails_leaves_the_earlier_one_whole(kb, shorter) -> None:
+    before = (SHARED, B, "Three chairs.")
+    await _push(kb, *before, doc_id="one")
+
+    async def fails(*_args, **_kwargs):
+        raise RuntimeError("database away")
+
+    with patch.object(fact_store, "persist_fact", fails):
+        assert (await _push(kb, *shorter, doc_id="one"))["status"] == "error"
+    assert sorted(row["content"] for row in kb.rows.values()) == sorted(before)
+
+    assert (await _push(kb, *shorter, doc_id="one"))["status"] == "success"
+    assert kb.found == sorted(shorter)
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_replacement_is_not_taken_for_the_earlier_text(kb) -> None:
+    await _push(kb, SHARED, B, doc_id="one")
+    store = kb._add_document_internal
+
+    async def cut_off_after_the_first(text, metadata, fact_id):
+        await store(text, metadata, fact_id)
+        raise asyncio.CancelledError
+
+    with patch.object(kb, "_add_document_internal", cut_off_after_the_first), pytest.raises(asyncio.CancelledError):
+        await _push(kb, C, "Two chairs.", doc_id="one")
+    assert (await _push(kb, SHARED, B, doc_id="one"))["status"] == "success"
+    assert kb.found == sorted([SHARED, B])
+
+
+@pytest.mark.asyncio
+async def test_the_chunks_of_a_document_with_a_unique_key_are_all_stored(kb) -> None:
+    await _push(kb, SHARED, B, doc_id="one", unique_key="k")
+    assert kb.found == sorted([SHARED, B])

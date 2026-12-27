@@ -101,10 +101,10 @@ class FactProjectionMixin:
             await self._withdraw_replaced(fact_id, replaced, new_metadata)
             yield
         except BaseException:  # a time limit cancels the write
-            await self._serve_what_is_stored(fact_id)
+            await self.serve_what_is_stored(fact_id)
             raise
 
-    async def _serve_what_is_stored(self, fact_id: str) -> None:
+    async def serve_what_is_stored(self, fact_id: str) -> None:
         """Bring search back in line with the row, whichever text it holds. Never raises."""
         from background_vectorization import PENDING_SET_KEY
         from knowledge import fact_store
@@ -131,6 +131,10 @@ class FactProjectionMixin:
         await self._delete_fact_from_vector_store(fact_id)
         if old_content := decoded.get("content"):
             key = "content_hash:%s" % fact_dedup_key(old_content)
+            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
+                await asyncio.to_thread(self.redis_client.delete, key)
+        if (old_key := metadata.get("unique_key")) and old_key != new_metadata.get("unique_key"):
+            key = "unique_key:man_page:%s" % old_key
             if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
                 await asyncio.to_thread(self.redis_client.delete, key)
         manager = getattr(self, "ownership_manager", None)
@@ -178,8 +182,8 @@ class FactProjectionMixin:
         Returns:
             Duplicate result dict if found, None otherwise
         """
-        # Check for duplicates using unique_key if provided
-        if "unique_key" in metadata:
+        # Check for duplicates using unique_key if provided; the chunks of a document would all share it (#24057)
+        if "unique_key" in metadata and not is_own_copy(metadata):
             existing = await self._find_fact_by_unique_key(metadata["unique_key"], metadata)
             if existing:
                 logger.info("Duplicate detected via unique_key: %s", metadata["unique_key"])
