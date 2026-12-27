@@ -14,10 +14,11 @@ that guard resolve ``True`` here, not a patch on an already-failed import.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import sys
 import types
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -191,6 +192,43 @@ async def test_nobody_is_handed_the_accelerator_before_it_is_ready(aha_module, m
 
     assert published == [None]
     assert aha_module._ai_accelerator is accelerator
+
+
+async def test_a_cancelled_caller_does_not_start_a_second_load(aha_module, monkeypatch):
+    """The models load in a thread that a cancel cannot stop: the next caller must join that build, not add one."""
+    builds, loading, loaded = [], asyncio.Event(), asyncio.Event()
+
+    class _Loading:
+        async def initialize(self):
+            builds.append(self)
+            loading.set()
+            await loaded.wait()
+
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", _Loading)
+
+    first = asyncio.create_task(aha_module.get_ai_accelerator())
+    await loading.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(aha_module.get_ai_accelerator())
+    await asyncio.sleep(0)
+    loaded.set()
+
+    accelerator = await second
+    assert builds == [accelerator] and aha_module._ai_accelerator is accelerator
+
+
+async def test_a_failed_build_is_tried_again_by_the_next_caller(aha_module, monkeypatch):
+    built = MagicMock(initialize=AsyncMock(side_effect=[RuntimeError("no memory"), None]))
+    monkeypatch.setattr(aha_module, "_ai_accelerator", None)
+    monkeypatch.setattr(aha_module, "AIHardwareAccelerator", lambda: built)
+
+    with pytest.raises(RuntimeError):
+        await aha_module.get_ai_accelerator()
+    assert aha_module._ai_accelerator is None
+    assert await aha_module.get_ai_accelerator() is built
 
 
 async def test_a_torch_that_does_not_import_leaves_the_gpu_unavailable_and_raises_nothing(aha_module):

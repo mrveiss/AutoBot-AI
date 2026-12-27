@@ -25,6 +25,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_constants import QueryDefaults
 from config import config_manager as cfg
@@ -914,23 +915,22 @@ class AIHardwareAccelerator:
         return recommendations
 
 
-# Global instance (thread-safe)
-import asyncio as _asyncio_lock
-
+# Global instance, built once: a caller that is cancelled leaves the build running for the next one (#15742).
 _ai_accelerator = None
-_ai_accelerator_lock = _asyncio_lock.Lock()
+_ai_accelerator_build: SingleFlight[str, AIHardwareAccelerator] = SingleFlight()
+
+
+async def _build_ai_accelerator() -> AIHardwareAccelerator:
+    global _ai_accelerator
+    accelerator = AIHardwareAccelerator()
+    await accelerator.initialize()
+    _ai_accelerator = accelerator  # only now: a caller meanwhile waits, it never gets half the models
+    return accelerator
 
 
 async def get_ai_accelerator() -> AIHardwareAccelerator:
-    """Get the global AI hardware accelerator instance (thread-safe)."""
-    global _ai_accelerator
-    if _ai_accelerator is None:
-        async with _ai_accelerator_lock:
-            if _ai_accelerator is None:
-                accelerator = AIHardwareAccelerator()
-                await accelerator.initialize()
-                _ai_accelerator = accelerator  # only now: a caller meanwhile waits, it never gets half the models
-    return _ai_accelerator
+    """Get the global AI hardware accelerator instance; a failed build is tried again by the next caller."""
+    return _ai_accelerator or await _ai_accelerator_build.run("accelerator", _build_ai_accelerator)
 
 
 # Convenience functions for common tasks
