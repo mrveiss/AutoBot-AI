@@ -16,6 +16,7 @@ a thread, while one loader thread per model loads it.
 
 import asyncio
 import contextlib
+import logging
 import threading
 import time
 from concurrent.futures import Future
@@ -25,6 +26,7 @@ from typing import Any, Iterator
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.pinned_model_registry import (
     ModelIntegrityError,
     cached_snapshot,
@@ -58,7 +60,6 @@ _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered
 _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here
 #: Held over the free-memory check and the load of any of these larger models, so two cannot both pass the check.
 _memory_lock = threading.Lock()
-_warned: set[tuple[str, str]] = set()
 _live_loads: dict[str, Future] = {}  # the last load started for live speech, per model
 _live_started_at: dict[str, float] = {}  # when that load began: the live wait counts from there, not per utterance
 _live_loads_lock = threading.Lock()
@@ -249,11 +250,10 @@ def _language_pipeline(model: LanguageSpeechModel, recording: bool) -> tuple[Any
     return load.result() if load.done() else (None, NOTE_LOADING)
 
 
-def _warn_once(model_id: str, why: str) -> None:
+def _log_not_used(model_id: str, why: str) -> None:
     """One line per process for each model and reason, not one per utterance."""
-    if (model_id, why) not in _warned:
-        _warned.add((model_id, why))
-        logger.warning("The speech model %s is not used (%s); another one transcribes", model_id, why)
+    message = "The speech model %s is not used (%s); another one transcribes"
+    log_once(logger, logging.WARNING, f"{model_id}:{why}", message, model_id, why)
 
 
 def recorded_pipeline(
@@ -270,7 +270,7 @@ def recorded_pipeline(
     if pipe is not None:
         logger.info("Transcribing %s speech with %s", language, own.model_id)
         return pipe, _choice(own.model_id)
-    _warn_once(own.model_id, why)
+    _log_not_used(own.model_id, why)
     pipe, choice = _configured_pipeline(default_loader)
     return pipe, replace(choice, note=choice.note or why)
 
@@ -285,7 +285,7 @@ def _configured_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
         pipe, why = load_recorded(choice.model_id, needed)
         if pipe is not None:
             return pipe, choice
-        _warn_once(choice.model_id, why)
+        _log_not_used(choice.model_id, why)
         choice = _choice(WHISPER_MODEL, why)
     return default_loader(), choice
 

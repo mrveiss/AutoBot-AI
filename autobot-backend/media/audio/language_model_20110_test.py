@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared import model_prefetch, pinned_model_registry
+from autobot_shared.logging_once import reset_log_once
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, pinned_weight_files
 from autobot_shared.ssot_hf_models import (
     LANGUAGE_SPEECH_MODELS,
@@ -38,7 +39,7 @@ def host(monkeypatch):
     monkeypatch.setattr(recorded_model, "whisper_device_kwargs", lambda: {"device": "cuda"})
     for store in ("_loaded", "_retry_at", "_integrity_errors", "_locks"):
         monkeypatch.setattr(recorded_model, store, {})
-    monkeypatch.setattr(recorded_model, "_warned", set())
+    reset_log_once(recorded_model.logger)
     monkeypatch.setattr(recorded_model, "_memory_lock", threading.Lock())
     monkeypatch.setattr(recorded_model, "_LOCK_POLL_SECONDS", 0.01)
     monkeypatch.setattr(model_load, "_loads", {})
@@ -354,10 +355,10 @@ async def test_a_load_from_the_cache_is_judged_by_time_not_by_arriving_bytes(hos
 
 def test_the_reason_is_logged_once_not_at_every_utterance(host, monkeypatch):
     monkeypatch.setattr(recorded_model, "installed", lambda _id: False)
-    with patch.object(recorded_model.logger, "warning") as warning:
+    with patch.object(recorded_model.logger, "log") as log:
         for _ in range(3):
             recorded_model.recorded_pipeline(lambda: "live-pipe", "lv")
-    assert warning.call_count == 1
+    assert log.call_count == 1
 
 
 def test_the_note_the_usual_choice_already_carries_is_kept(host, monkeypatch):

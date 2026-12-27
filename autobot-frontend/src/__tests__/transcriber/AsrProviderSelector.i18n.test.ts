@@ -27,7 +27,7 @@ vi.mock('@/utils/debugUtils', () => ({
 // Distinct strings, so a hardcoded English literal cannot pass for a translated one.
 const asr = {
   heading: 'h-x', help: 'help-x', loading: 'loading-x', empty: 'empty-x',
-  activeProvider: 'active-x', selectPlaceholder: 'placeholder-x', localOnly: 'local-x',
+  activeProvider: 'active-x', localOnly: 'local-x',
   optionNotConfigured: 'opt-{name}-x', saving: 'saving-x',
   notConfigured: 'badge-x', notConfiguredHelp: 'badgehelp-x',
 }
