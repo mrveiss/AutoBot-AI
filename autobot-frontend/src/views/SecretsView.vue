@@ -19,8 +19,9 @@
         <router-link
           :to="{ name: 'secrets-manager' }"
           class="secrets-tab"
-          :active-class="onDuplicates ? '' : 'secrets-tab--active'"
-          :exact-active-class="onDuplicates ? '' : 'secrets-tab--active'"
+          :active-class="onSection ? '' : 'secrets-tab--active'"
+          :exact-active-class="onSection ? '' : 'secrets-tab--active'"
+          :aria-current-value="onSection ? 'false' : 'page'"
         >
           {{ $t('nav.secrets') }}
         </router-link>
@@ -49,13 +50,35 @@
           :to="{ name: 'secrets-manager', query: { view: DUPLICATES_VIEW } }"
           class="secrets-tab"
           :class="{ 'secrets-tab--active': onDuplicates }"
+          active-class=""
+          exact-active-class=""
+          :aria-current-value="onDuplicates ? 'page' : 'false'"
         >
           {{ $t('admin.cleanup.secretDuplicates.title') }}
+        </router-link>
+        <!-- #21909: a section another package adds (utils/secretsSections.ts); the page knows none by name. -->
+        <router-link
+          v-for="tab in sectionTabs"
+          :key="tab.id"
+          :to="tab.to"
+          class="secrets-tab"
+          :class="{ 'secrets-tab--active': tab.open }"
+          active-class=""
+          exact-active-class=""
+          :aria-current-value="tab.open ? 'page' : 'false'"
+        >
+          {{ $t(tab.labelKey) }}
         </router-link>
       </nav>
 
       <!-- Child views (secrets manager / LLM API keys) -->
       <DuplicateSecrets v-if="onDuplicates" />
+      <component :is="openSection.component" v-else-if="openSection" :key="JSON.stringify(openProps)" v-bind="openProps" />
+      <BaseAlert v-else-if="view" variant="warning" :message="$t('views.secrets.sectionUnavailable')" data-testid="section-unavailable">
+        <template #actions>
+          <router-link :to="{ name: CREDENTIALS_ROUTE }">{{ $t('views.secrets.showCredentials') }}</router-link>
+        </template>
+      </BaseAlert>
       <router-view v-else />
     </div>
   </div>
@@ -67,19 +90,37 @@
 // Issue #10488: Sub-navigation hosts Secrets Manager + LLM API Keys
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { BaseAlert } from '@autobot/ui'
 import DuplicateSecrets from '@/components/secrets/DuplicateSecrets.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { useUserStore } from '@/stores/useUserStore'
+import { CREDENTIALS_ROUTE, queryText } from '@/utils/secretsDeepLink'
+import { DUPLICATES_VIEW, secretsSections } from '@/utils/secretsSections'
 
 // LLM API keys are admin-managed (the /secrets/llm-keys route + backend are
 // admin-gated) — only show that tab to admins so non-admins don't see a tab
 // that redirects. (#10488)
 const userStore = useUserStore()
 
-// #17850: /secrets?view=duplicates shows the duplicated-credentials section in place of the manager (admin only).
-const DUPLICATES_VIEW = 'duplicates'
+// #17850, #21909: `?view=` shows a section in place of the manager: the duplicated credentials (admin only), or one
+// another package added. They are query links into the manager's own route, so the manager's tab is active only when
+// none is open. A view this page does not have says so instead of showing the manager as if it were the section.
 const route = useRoute()
-const onDuplicates = computed(() => userStore.isAdmin && route.query.view === DUPLICATES_VIEW)
+const sections = secretsSections()
+const view = computed(() => (route.name === CREDENTIALS_ROUTE ? queryText(route.query.view) : ''))
+const onDuplicates = computed(() => userStore.isAdmin && view.value === DUPLICATES_VIEW)
+const openSection = computed(() => sections.find((section) => section.id === view.value))
+const openProps = computed(() => openSection.value?.props(route.query) ?? {})
+const onSection = computed(() => Boolean(view.value))
+
+/** A section has a tab while it is open, or while it has something to offer. */
+const sectionTabs = computed(() =>
+  sections.flatMap(({ id, labelKey, tabQuery }) => {
+    const open = id === view.value
+    const query = open ? route.query : tabQuery()
+    return query ? [{ id, labelKey, open, to: { name: CREDENTIALS_ROUTE, query: { ...query, view: id } } }] : []
+  }),
+)
 </script>
 
 <style scoped>

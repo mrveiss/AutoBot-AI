@@ -8,6 +8,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 const hint = ref('')
+const user = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => user }))
 vi.mock('@/composables/useHostSelector', () => ({
   useHostSelector: () => ({
     hosts: ref([]),
@@ -36,6 +38,18 @@ describe('HostSelector desktop VM hint', () => {
     expect(line.exists()).toBe(true)
     expect(line.text()).toBe('ui.hostSelection.noDesktopVm')
     expect(line.classes()).toContain('empty-state') // the existing token-styled muted block: no new CSS
+  })
+
+  it('adds a host on the Secrets page (#21909)', async () => {
+    const wrapper = await expanded()
+    expect(wrapper.find('[data-testid="add-host"]').attributes('to')).toBe('/secrets?type=infrastructure_host')
+  })
+
+  it('offers no way to add a host to someone who may not', async () => {
+    user.isAdmin = false
+    const wrapper = await expanded()
+    expect(wrapper.find('[data-testid="add-host"]').exists()).toBe(false)
+    user.isAdmin = true
   })
 
   it('renders nothing when there is no hint', async () => {

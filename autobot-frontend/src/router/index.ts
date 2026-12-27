@@ -54,6 +54,7 @@ import AnalyticsView from '@/views/AnalyticsView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 import PermissionDeniedView from '@/views/PermissionDeniedView.vue'
 import AboutView from '@/views/AboutView.vue'
+import { secretsDeepLink } from '@/utils/secretsDeepLink'
 import OnboardingWizard from '@/views/OnboardingWizard.vue'
 
 // Route configuration - Issue #729: Business-only routes, infrastructure moved to slm-admin
@@ -792,10 +793,9 @@ export const routes: RouteRecordRaw[] = [
         path: '',
         name: 'secrets-manager',
         component: () => import('@/components/security/SecretsManager.vue'),
-        meta: {
-          title: 'Secrets Manager',
-          hideInNav: true
-        }
+        // #21909: ?vault= and ?type= open one part of the list
+        props: (route) => secretsDeepLink(route.query),
+        meta: { title: 'Secrets Manager', hideInNav: true }
       },
       // Issue #6590/#10488: Virtual LLM API Keys — relocated under Secrets section
       {

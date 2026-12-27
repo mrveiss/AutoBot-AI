@@ -12,7 +12,7 @@ import en from '@/i18n/locales/en.json'
 
 const state = vi.hoisted(() => ({ query: {} as Record<string, string>, isAdmin: true }))
 
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: state.query }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ name: 'secrets-manager', query: state.query }) }))
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => state }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })

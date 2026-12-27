@@ -6,7 +6,7 @@
   rotate sends a new one to PUT /api/secrets/{id}, delete calls DELETE.
 -->
 <template>
-  <BaseCard v-if="vault" :title="t('security.secretsManager.systemVault.title')" data-testid="system-vault">
+  <BaseCard v-if="vault" ref="card" role="region" tabindex="-1" :aria-label="t('security.secretsManager.systemVault.title')" :title="t('security.secretsManager.systemVault.title')" data-testid="system-vault">
     <BaseAlert v-if="!vault.available" variant="warning" :message="t('security.secretsManager.systemVault.unavailable')" />
     <EmptyState v-else-if="!vault.secrets.length" :title="t('security.secretsManager.systemVault.empty')" />
     <ul v-else>
@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseInput, EmptyState } from '@autobot/ui'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -58,7 +58,8 @@ export interface SystemVaultListing {
   secrets: SystemVaultEntry[]
 }
 
-defineProps<{ vault: SystemVaultListing | null }>()
+/** `focused`: the page was opened by a link to this section (/secrets?vault=system). */
+const props = defineProps<{ vault: SystemVaultListing | null; focused?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
@@ -67,6 +68,14 @@ const { writeFailed: failed, runWrite, deleteConfirmingDependents } = useSecretW
 const rotatingId = ref<string | null>(null)
 const newValue = ref('')
 const busy = ref(false)
+const card = ref<InstanceType<typeof BaseCard> | null>(null)
+
+// Focus moves once per opening: a reload after a rotate must not pull it back here.
+watch(() => Boolean(props.focused && props.vault), async (open) => {
+  if (!open) return
+  await nextTick()
+  ;(card.value?.$el as HTMLElement | undefined)?.focus()
+}, { immediate: true })
 
 function startRotate(id: string) {
   rotatingId.value = id

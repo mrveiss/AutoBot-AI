@@ -48,6 +48,7 @@ async function mountOn(name: string, params: Record<string, string>) {
     history: createMemoryHistory(),
     routes: [
       { path: '/llc/companies', name: 'llc-company-select', component: Stub },
+      { path: '/secrets', name: 'secrets-manager', component: Stub },
       { path: '/llc/companies/:companyId', component: Stub, children: stubbed(llcCompanyChildren) },
     ],
   })
@@ -96,6 +97,13 @@ describe('the sidebar company switch (#21512)', () => {
     await switchToBravo(wrapper)
 
     expect(current()).toEqual({ name: 'llc-ledger', params: { companyId: 'c2' } })
+    wrapper.unmount()
+  })
+
+  it('leads to the secrets of the open company, on the Secrets page (#21909)', async () => {
+    const wrapper = await mountOn('llc-ledger', { companyId: 'c2' })
+    const link = wrapper.findAll('a').find((a) => a.text() === en.nav.llcSecrets)
+    expect(link?.attributes('href')).toBe('/secrets?view=company&company=c2')
     wrapper.unmount()
   })
 

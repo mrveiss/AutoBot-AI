@@ -77,7 +77,7 @@
                 </div>
                 <div class="host-details">
                   <span class="host-connection">
-                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets"
+                    <Icon name="user" size="xs" /> <router-link v-if="!host.username" to="/secrets?type=infrastructure_host"
                       class="host-username-missing">{{
                       t('ui.hostSelection.usernameMissing') }}</router-link><template v-else>{{
                       host.username }}@{{ host.host }}:{{ host.ssh_port || DEFAULT_SSH_PORT }}</template>
@@ -366,7 +366,7 @@ const getHostIcon = (host: InfrastructureHost): IconName => {
 
 // Open secrets manager to add new host
 const openSecretsManager = () => {
-  window.location.href = '/secrets';
+  window.location.href = '/secrets?type=infrastructure_host';
 };
 
 // Handle confirm selection

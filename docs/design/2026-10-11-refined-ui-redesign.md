@@ -221,7 +221,7 @@ that exists but does not serve the screen.
 | CeoChat | `…/ceo-chat` | `views/llc/CeoChatView.vue` |
 | Activity | `…/activity` | `views/llc/ActivityFeedView.vue` |
 | Portability | `…/portability` | `views/llc/CompanyPortabilityView.vue` |
-| CompanySecrets | `…/secrets` | `views/llc/CompanySecretsView.vue` |
+| CompanySecrets | `/secrets?view=company&company=<id>` (the old `…/secrets` address redirects there) | `components/llc/CompanySecrets.vue`, a section Company OS adds to `views/SecretsView.vue` (#21909) |
 | AutomationOverview / Automation / Templates / Runner / History | `…/automation/:section` | `WorkflowBuilderView` |
 | AutomationSetup | — **new** | four-move setup: connect, set the line per tool action, give the job, wire the trigger (#18430) |
 | BrowserAutomation | `…/automation/browser-automation` | (child route) |

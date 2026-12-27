@@ -6,8 +6,8 @@
   GH#9627: Contextual LLC sidebar — navigation spine for company-scoped views.
 
   Rendered by LlcCompanyLayout inside /llc/companies/:companyId/… routes.
-  Every link targets a :companyId-scoped child route so the layout — and this
-  sidebar — stays mounted on navigation (#10750 B3). Dashboard / Goals /
+  Every link but Secrets targets a :companyId-scoped child route so the layout —
+  and this sidebar — stays mounted on navigation (#10750 B3). Dashboard / Goals /
   Org Chart resolve the active company from :companyId (via
   useLlcCompanyContext, which still falls back to ?company= for back-compat).
   Sprint & Kanban boards need a :boardId and are reached via the Backlog.
@@ -16,6 +16,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { companySecretsLink } from '@/components/llc/companySecretsSection'
 import { companySwitchTarget } from '@/router/llcCompanySwitch'
 import { companyIdFromParams } from '@/router/llcGuards'
 import { useLlcCompanyStore } from '@/stores/useLlcCompanyStore'
@@ -74,7 +75,7 @@ interface SidebarLink {
 const links = computed<SidebarLink[]>(() => {
   const id = companyId.value
   return [
-    // All views are company-scoped (/llc/companies/:companyId/…) so the
+    // The views are company-scoped (/llc/companies/:companyId/…) so the
     // LlcCompanyLayout — and therefore this sidebar — stays mounted (#10750 B3).
     { labelKey: 'nav.llcDashboard', to: { path: `/llc/companies/${id}/dashboard` } },
     { labelKey: 'nav.llcLedger', to: { path: `/llc/companies/${id}/ledger` } },
@@ -104,7 +105,8 @@ const links = computed<SidebarLink[]>(() => {
     { labelKey: 'nav.llcCeoChat', to: { path: `/llc/companies/${id}/ceo-chat` } },
     { labelKey: 'nav.llcActivity', to: { path: `/llc/companies/${id}/activity` } },
     { labelKey: 'nav.llcPortability', to: { path: `/llc/companies/${id}/portability` } },
-    { labelKey: 'nav.llcSecrets', to: { path: `/llc/companies/${id}/secrets` } },
+    // #21909: the one link that leaves this layout; secrets are managed at /secrets only.
+    { labelKey: 'nav.llcSecrets', to: companySecretsLink(id) },
     { labelKey: 'nav.llcSettings', to: { path: `/llc/companies/${id}/settings` } },
   ]
 })
