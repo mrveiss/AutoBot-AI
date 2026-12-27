@@ -2528,23 +2528,9 @@
   tags: [certificates]
 
   tasks:
-    # A machine can be in the inventory more than once (the co-located frontend is its own row). The rows
-    # share one certificate, so one of them does the work, for the names of all. From the inventory, not
-    # from facts: a limited run must arrive at the same names.
+    # One of the names a machine has here does the work, for all of them.
     - name: "[PLAY 2b-cert] Certificate | Find the inventory names of this machine"
-      ansible.builtin.set_fact:
-        node_cert_names_rows: >-
-          {{ ([inventory_hostname]
-              + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-                  + groups['database'] | default([])) | map('extract', hostvars)
-                 | selectattr('ansible_host', 'defined')
-                 | selectattr('ansible_host', 'equalto', ansible_host | default(inventory_hostname))
-                 | map(attribute='inventory_hostname') | list)
-              + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-                  + groups['database'] | default([])) | map('extract', hostvars)
-                 | selectattr('ansible_connection', 'defined') | selectattr('ansible_connection', 'equalto', 'local')
-                 | map(attribute='inventory_hostname') | list
-                 if ansible_connection | default('') == 'local' else [])) | unique | sort }}
+      ansible.builtin.import_tasks: ../_shared/tasks/node_cert_rows.yml
 
     # The condition stays on the include: inside, it would also decide the CA steps, which run once.
     - name: "[PLAY 2b-cert] Certificate | Replace one that AutoBot signed itself"
@@ -2554,6 +2540,22 @@
           tags: [certificates]
       vars:
         node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+      when:
+        - autobot_restart_services | default(true) | bool
+        - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
+
+    # Before Play 2c, which gives Prometheus and Alertmanager the CA. The backend and the frontend's proxy
+    # take it with their next update, when their configuration is written with the file in place.
+    - name: "[PLAY 2b-cert] Certificate | Put the fleet CA on the node once every node can be verified"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/place_fleet_ca.yml
+        apply:
+          tags: [certificates]
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+        fleet_ca_rows: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique }}
       when:
         - autobot_restart_services | default(true) | bool
         - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
@@ -2736,6 +2738,10 @@
           {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
               + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_cert_report') | select('defined') | list }}
+        node_ca_lines: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique
+             | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
 
     - name: Display update summary
       debug:
@@ -2754,6 +2760,7 @@
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
+          - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
 

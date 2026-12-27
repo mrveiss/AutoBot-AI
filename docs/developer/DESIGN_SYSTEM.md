@@ -178,6 +178,18 @@ entry. The SLM control plane is the exception: its raw-palette count reached zer
 blocks and `@apply` lines included (#17567); no baseline entry or allowlist is allowed for it. The stylelint step is not yet whole-tree: that switch waits until the `<style>` hex
 population reaches zero (#17567).
 
+## White in the SLM frontend (#22340)
+
+`bg-white` and `background: white` are white in every theme, and so are `var(--color-white)` and `#fff` as a
+background, so a panel that uses one of them stays bright in dark. Use
+`bg-autobot-bg-secondary` for a card or panel, `bg-autobot-bg-input` for a form control and `bg-autobot-bg-elevated`
+for a dropdown or popover. In a `<style>` block, use the matching `var(--bg-secondary)`.
+
+The thumb of a switch and the dot of a radio button are the surface colour too, as in the kit's `BaseSwitch`: dark on
+the light "on" colour of the dark theme, where white would be hard to see. There is no exception:
+`raw_palette_class_ratchet_14580_test.py` refuses all of these in the app's `.vue`, `.ts` and `.css` files and in
+`index.html`.
+
 ## Palette-step to token mapping for the SLM frontend (#17566)
 
 `autobot-slm-frontend` styles itself from the Tailwind palette; the main frontend uses the `autobot-*` colour
