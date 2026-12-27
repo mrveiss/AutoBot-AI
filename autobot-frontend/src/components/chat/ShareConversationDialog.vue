@@ -75,7 +75,7 @@
                 class="inline-flex items-center gap-1 px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary text-xs rounded-full"
               >
                 {{ r }}
-                <button class="hover:text-red-600" @click="removeRecipient(r)">
+                <button class="hover:text-autobot-error" @click="removeRecipient(r)">
                   <i class="fas fa-times text-xs"></i>
                 </button>
               </span>
@@ -181,7 +181,7 @@
               </span>
             </div>
             <button
-              class="text-xs text-red-600 hover:text-red-700 flex items-center gap-1"
+              class="text-xs text-autobot-error hover:underline flex items-center gap-1"
               :disabled="revoking"
               @click="revokeLink"
             >

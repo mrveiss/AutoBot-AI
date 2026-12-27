@@ -66,6 +66,8 @@
   --text-tertiary: #64748b;
   --text-muted: #475569;
   --text-inverse: #0f172a;
+  /* Error words (#23967): 4.5:1 on every surface above, also over a tint of --color-error. */
+  --alert-text: #f5a48c;
 
   /* ============================================
    * BORDER COLORS

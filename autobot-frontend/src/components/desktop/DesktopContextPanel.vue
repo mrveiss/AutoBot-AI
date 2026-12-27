@@ -155,7 +155,7 @@ onMounted(() => {
 }
 
 .error-message {
-  @apply text-sm text-red-600 p-2 bg-red-50 rounded;
+  @apply text-sm text-autobot-pill-bad-fg p-2 bg-autobot-pill-bad-bg rounded;
 }
 
 .loading-state {

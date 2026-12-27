@@ -471,7 +471,7 @@ onMounted(() => {
 .error-banner {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-4);

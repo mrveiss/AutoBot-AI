@@ -201,7 +201,7 @@ function scoreColor(score: number | null): string {
   if (score === null) return 'var(--text-muted)'
   if (score >= 0.8) return 'var(--color-success)'
   if (score >= 0.6) return 'var(--color-warning)'
-  return 'var(--color-error)'
+  return 'var(--alert-text)'
 }
 
 // ── WebSocket research session ─────────────────────────────────────────────

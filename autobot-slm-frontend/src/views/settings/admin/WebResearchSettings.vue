@@ -325,8 +325,7 @@ onMounted(refreshAll)
           class="mt-1 w-32 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-autobot-primary"
           :class="isInvalid(field) ? 'border-autobot-error' : 'border-autobot-border-strong'"
         />
-        <!-- error-hover (#dc2626, 4.8:1 on white) is the AA-safe red for small text; the plain error token is 3.8:1 -->
-        <p :id="`wr-${field.key}-hint`" class="text-xs mt-1" :class="isInvalid(field) ? 'text-autobot-error-hover' : 'text-autobot-text-tertiary'">{{ rangeHint(field) }}</p>
+        <p :id="`wr-${field.key}-hint`" class="text-xs mt-1" :class="isInvalid(field) ? 'text-autobot-error' : 'text-autobot-text-tertiary'">{{ rangeHint(field) }}</p>
         <p v-if="NOT_ENFORCED.has(field.key)" class="text-xs text-autobot-text-secondary mt-1" data-test="not-enforced">{{ $t('settings.admin.webResearchSettings.notEnforced') }}</p>
       </div>
 

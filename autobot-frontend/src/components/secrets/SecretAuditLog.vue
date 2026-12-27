@@ -193,7 +193,7 @@ const getActionStyle = (action: SecretAction): { color: string; icon: string } =
       return { color: 'text-purple-400 bg-purple-400/10', icon: 'pencil' }
     case 'delete':
     case 'bulk_delete':
-      return { color: 'text-red-400 bg-red-400/10', icon: 'trash' }
+      return { color: 'text-autobot-error bg-red-400/10', icon: 'trash' }
     default:
       return { color: 'text-autobot-text-muted bg-gray-400/10', icon: 'info-circle' }
   }
@@ -274,12 +274,12 @@ const prevPage = async () => {
       v-else-if="auditApi.error.value"
       class="flex-1 flex items-center justify-center p-4"
     >
-      <div class="text-center text-red-400">
+      <div class="text-center text-autobot-error">
         <i class="bi bi-exclamation-triangle text-2xl mb-2" />
         <div class="text-sm">{{ auditApi.error.value }}</div>
         <button
           @click="loadAuditLogs"
-          class="mt-3 px-3 py-1.5 text-xs bg-red-500/20 hover:bg-red-500/30 border border-red-500/50 rounded text-red-300 transition-colors"
+          class="mt-3 px-3 py-1.5 text-xs bg-autobot-error-bg hover:bg-red-500/20 border border-red-500/50 rounded text-autobot-error transition-colors"
         >
           {{ $t('common.retry') }}
         </button>

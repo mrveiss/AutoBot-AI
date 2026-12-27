@@ -364,7 +364,7 @@ function handleMigrateClick() {
 .warning-text {
   margin: 0 0 var(--spacing-1) 0;
   font-weight: 500;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .warning-ip {
@@ -406,7 +406,7 @@ function handleMigrateClick() {
 }
 
 .section-title--danger {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .section-title--warning {
@@ -519,7 +519,7 @@ function handleMigrateClick() {
 }
 
 .status-block--error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-weight: 500;
 }
 

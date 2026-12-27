@@ -308,7 +308,7 @@ const roleOptions = computed(() => [
             <!-- Error message -->
             <div
               v-if="errorMessage"
-              class="px-3 py-2 rounded bg-red-500/10 border border-red-500/20 text-red-400 text-sm flex items-center gap-2"
+              class="px-3 py-2 rounded bg-red-500/10 border border-red-500/20 text-autobot-error text-sm flex items-center gap-2"
               role="alert"
             >
               <i class="bi bi-exclamation-triangle" />

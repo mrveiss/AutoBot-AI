@@ -2022,7 +2022,7 @@ onUnmounted(() => {
             <div
               v-for="detail in migrationResult.details"
               :key="detail.node_id"
-              :class="detail.success ? 'text-autobot-success' : 'text-autobot-error'"
+              :class="detail.success ? 'text-autobot-success' : migrationResult.success ? 'text-autobot-error' : 'text-autobot-pill-bad-fg'"
             >
               {{ detail.node_id }}: {{ detail.message }}
             </div>

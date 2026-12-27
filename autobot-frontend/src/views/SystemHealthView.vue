@@ -86,7 +86,7 @@ function statusBadgeClass(status: string): string {
   const map: Record<BadgeVariant, string> = {
     green: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
     yellow: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300',
-    red: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300',
+    red: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     gray: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
   }
   return map[variant]
@@ -200,7 +200,7 @@ onMounted(refresh)
                 class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium"
                 :class="isLive(source, backend)
                   ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-                  : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'"
+                  : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'"
               >
                 <span
                   class="h-1.5 w-1.5 rounded-full"

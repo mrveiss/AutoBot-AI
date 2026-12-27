@@ -196,8 +196,8 @@ export const AUDIT_RESULT_CONFIG: Record<AuditResult, AuditResultConfig> = {
     label: 'Denied',
     color: 'red',
     icon: 'ban',
-    bgClass: 'bg-red-100',
-    textClass: 'text-red-700'
+    bgClass: 'bg-autobot-pill-bad-bg',
+    textClass: 'text-autobot-pill-bad-fg'
   },
   failed: {
     label: 'Failed',

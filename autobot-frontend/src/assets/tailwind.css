@@ -153,6 +153,8 @@
   --text-color-secondary: var(--text-secondary);
   --text-color-muted: var(--text-muted);
   --text-color-inverse: var(--text-inverse);
+  /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
+  --text-color-autobot-error: var(--alert-text);
 
   --border-color-default: var(--border-default);
   --border-color-subtle: var(--border-subtle);

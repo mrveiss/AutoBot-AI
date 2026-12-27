@@ -386,7 +386,7 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
 .badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
-.badge-red { background: var(--color-error-bg); color: var(--color-error-hover); }
+.badge-red { background: var(--color-error-bg); color: var(--alert-text); }
 .badge-orange { background: var(--color-warning-bg); color: var(--color-warning-hover); }
 .badge-pulse { animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
@@ -397,7 +397,7 @@ const formatTime = createDateFormatter({ emptyText: '—' })
 .log-actions { display: flex; gap: var(--spacing-2); }
 .streaming-badge { font-size: 10px; padding: 2px var(--spacing-2); border-radius: var(--radius-default); font-weight: 600; background: var(--color-error-hover); color: white; animation: pulse 1.5s ease-in-out infinite; }
 .log-content { background: var(--terminal-chrome-bg-alt); color: var(--terminal-text-output); border-radius: var(--radius-lg); padding: var(--spacing-4); font-family: 'IBM Plex Mono', monospace; font-size: var(--text-xs); line-height: 1.6; overflow-x: auto; max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
-.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--color-error-dark); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
+.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--alert-text); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
 .loading { text-align: center; color: var(--text-secondary); padding: 60px; }
 .empty-state { text-align: center; color: var(--text-secondary); padding: 60px; }
 </style>

@@ -38,7 +38,7 @@
           autocomplete="current-password"
           @keyup.enter="submitPassword"
         />
-        <p v-if="passwordError" class="text-xs text-red-500">{{ passwordError }}</p>
+        <p v-if="passwordError" class="text-xs text-autobot-error">{{ passwordError }}</p>
         <button
           class="w-full py-2 rounded-lg bg-autobot-primary text-autobot-text-on-primary text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-50"
           :disabled="unlocking || !passwordInput.trim()"

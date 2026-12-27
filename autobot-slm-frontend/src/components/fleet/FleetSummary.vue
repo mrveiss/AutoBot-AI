@@ -41,7 +41,7 @@ const stats = computed(() => [
     label: 'Unhealthy',
     value: summary.value.unhealthy_nodes,
     icon: 'error',
-    color: 'text-autobot-error',
+    color: 'text-autobot-pill-bad-fg',
     bgColor: 'bg-autobot-pill-bad-bg',
   },
   {

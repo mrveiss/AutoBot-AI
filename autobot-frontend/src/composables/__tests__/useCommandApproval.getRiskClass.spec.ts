@@ -47,7 +47,7 @@ describe('useCommandApproval getRiskClass — rendered output', () => {
   it('renders a CRITICAL command with a distinct, non-default class', () => {
     const wrapper = mountRiskSpan('CRITICAL')
     expect(wrapper.classes()).not.toContain(UNCLASSIFIED_CLASS)
-    expect(wrapper.classes()).toContain('text-red-600')
+    expect(wrapper.classes()).toContain('text-autobot-error')
   })
 
   it('renders a MEDIUM command with a distinct, non-default class', () => {

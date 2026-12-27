@@ -226,7 +226,7 @@ function getSeverityClasses(severity: SeverityLevel): {
     critical: {
       bg: 'bg-autobot-pill-bad-bg',
       text: 'text-autobot-pill-bad-fg',
-      icon: 'text-autobot-error',
+      icon: 'text-autobot-pill-bad-fg',
     },
   }
   return classes[severity] || classes.info

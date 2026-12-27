@@ -1555,7 +1555,7 @@ onUnmounted(() => {
               total: fleetSyncJob.total_nodes,
             })
           }}</span>
-          <span v-if="fleetSyncJob.failed_nodes > 0" class="text-sm text-autobot-pill-bad-fg">{{
+          <span v-if="fleetSyncJob.failed_nodes > 0" class="text-sm text-autobot-error">{{
             $t('codeSyncView.fleetJobFailedNodes', { count: fleetSyncJob.failed_nodes })
           }}</span>
         </div>
@@ -1607,7 +1607,7 @@ onUnmounted(() => {
               })
             }}</span>
           </div>
-          <div v-if="job.failure_reason" class="mt-1 text-xs text-autobot-pill-bad-fg break-words">
+          <div v-if="job.failure_reason" class="mt-1 text-xs text-autobot-error break-words">
             {{ job.failure_reason }}
           </div>
         </div>
@@ -1883,7 +1883,7 @@ onUnmounted(() => {
                 <span class="text-autobot-text-tertiary">|</span>
                 <button
                   @click="handleDeleteSchedule(schedule)"
-                  class="text-autobot-error hover:text-autobot-pill-bad-fg font-medium"
+                  class="text-autobot-error hover:underline font-medium"
                 >
                   {{ $t('codeSyncView.delete') }}
                 </button>

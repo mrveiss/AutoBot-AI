@@ -60,7 +60,7 @@
         <div class="metrics-grid">
           <div class="metric-item">
             <span class="metric-label">{{ $t('desktop.connectionSettings.vncServer') }}</span>
-            <span :class="['metric-value', metrics.vnc_running ? 'text-green-600' : 'text-red-600']">
+            <span :class="['metric-value', metrics.vnc_running ? 'text-green-600' : 'text-autobot-error']">
               {{ metrics.vnc_running ? $t('desktop.connectionSettings.running') : $t('desktop.connectionSettings.stopped') }}
             </span>
           </div>
@@ -137,7 +137,7 @@ onMounted(async () => {
 }
 
 .error-message {
-  @apply text-sm text-red-600 p-2 bg-red-50 rounded;
+  @apply text-sm text-autobot-pill-bad-fg p-2 bg-autobot-pill-bad-bg rounded;
 }
 
 .loading-state {

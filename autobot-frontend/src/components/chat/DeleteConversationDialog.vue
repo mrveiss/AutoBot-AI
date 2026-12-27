@@ -123,7 +123,7 @@
                 />
                 <div class="flex-1">
                   <div class="flex items-center gap-2">
-                    <Icon name="trash" class="text-red-600" />
+                    <Icon name="trash" class="text-autobot-error" />
                     <span class="text-sm font-medium text-autobot-text-primary">{{ $t('chat.deleteDialog.deleteFiles') }}</span>
                   </div>
                   <p class="text-xs text-autobot-text-secondary mt-1">

@@ -170,8 +170,8 @@ export const STATUS_CONFIG: Record<OperationStatus, StatusConfig> = {
     label: 'Failed',
     color: 'red',
     icon: 'fas fa-times-circle',
-    bgClass: 'bg-red-100',
-    textClass: 'text-red-700'
+    bgClass: 'bg-autobot-pill-bad-bg',
+    textClass: 'text-autobot-pill-bad-fg'
   },
   timeout: {
     label: 'Timeout',

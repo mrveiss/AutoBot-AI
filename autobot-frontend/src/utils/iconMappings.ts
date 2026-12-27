@@ -356,10 +356,10 @@ export function getStatusColorClass(status: string): string {
     degraded: 'text-yellow-600',
     pending: 'text-yellow-600',
 
-    error: 'text-red-600',
-    unhealthy: 'text-red-600',
-    failed: 'text-red-600',
-    offline: 'text-red-600',
+    error: 'text-autobot-error',
+    unhealthy: 'text-autobot-error',
+    failed: 'text-autobot-error',
+    offline: 'text-autobot-error',
 
     unknown: 'text-gray-400',
     loading: 'text-blue-600'

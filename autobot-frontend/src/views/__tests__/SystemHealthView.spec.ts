@@ -77,7 +77,7 @@ describe('SystemHealthView.vue', () => {
     // 'jina' is dead — present in sources but not in live
     const jinaSpan = backendSpans.find((s) => s.text().includes('jina'))
     expect(jinaSpan).toBeTruthy()
-    expect(jinaSpan?.classes()).toContain('bg-red-100')
+    expect(jinaSpan?.classes()).toContain('bg-autobot-pill-bad-bg')
   })
 
   it('renders Degraded badge when probe returns degraded status', async () => {

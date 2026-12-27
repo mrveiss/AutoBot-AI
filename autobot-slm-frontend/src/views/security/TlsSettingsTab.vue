@@ -57,7 +57,7 @@ const deployFirst = computed({
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
         <div>
-          <p :class="result.success ? 'text-autobot-success-hover' : 'text-autobot-error-hover'">
+          <p :class="result.success ? 'text-autobot-success-hover' : 'text-autobot-error'">
             {{ result.message }}
           </p>
           <details v-if="result.details" class="mt-2">

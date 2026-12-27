@@ -66,7 +66,7 @@ const categoryList = computed(() => {
 
 const colorMap: Record<string, string> = {
   cyan: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-200',
-  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  red: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200', // canonical: ignore ds-error-red-text (a category, not an error)
   blue: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
   green: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
   yellow: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
@@ -217,7 +217,7 @@ onMounted(async () => {
                   'ml-2 shrink-0 inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium',
                   agent.status === 'connected'
                     ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                    : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
+                    : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
                 ]"
               >
                 {{ agent.status }}

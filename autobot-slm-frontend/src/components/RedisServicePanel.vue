@@ -102,7 +102,7 @@ function statusTextClass(status: string | undefined): string {
     case 'running': return 'text-autobot-pill-ok-fg'
     case 'stopped': return 'text-autobot-text-secondary'
     case 'failed':
-    case 'crash-loop': return 'text-autobot-pill-bad-fg'
+    case 'crash-loop': return 'text-autobot-error'
     default: return 'text-autobot-pill-warn-fg'
   }
 }
@@ -215,7 +215,7 @@ watch(
       <div class="flex items-center gap-3">
         <!-- Redis icon -->
         <div class="w-8 h-8 rounded-md bg-autobot-pill-bad-bg flex items-center justify-center">
-          <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-5 h-5 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
               d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
           </svg>

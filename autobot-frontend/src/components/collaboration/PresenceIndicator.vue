@@ -92,7 +92,7 @@ const props = defineProps<{
       <!-- Connection status -->
       <span
         v-if="!isConnected"
-        class="ml-2 text-xs text-red-400 flex items-center gap-1"
+        class="ml-2 text-xs text-autobot-error flex items-center gap-1"
       >
         <i class="bi bi-exclamation-triangle" />
         {{ $t('collaboration.presenceIndicator.offline') }}

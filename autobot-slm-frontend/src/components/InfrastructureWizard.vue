@@ -240,7 +240,7 @@ function getStatusColor(status: string): string {
     case 'completed':
       return 'text-autobot-success bg-autobot-pill-ok-bg'
     case 'failed':
-      return 'text-autobot-error bg-autobot-pill-bad-bg'
+      return 'text-autobot-pill-bad-fg bg-autobot-pill-bad-bg'
     case 'running':
       return 'text-autobot-text-link bg-autobot-pill-info-bg'
     case 'cancelled':

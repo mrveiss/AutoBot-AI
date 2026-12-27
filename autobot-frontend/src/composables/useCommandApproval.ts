@@ -428,7 +428,7 @@ export function useCommandApproval() {
       low: 'text-green-600',
       medium: 'text-yellow-600',
       high: 'text-orange-600',
-      critical: 'text-red-600'
+      critical: 'text-autobot-error'
     }
     const severity = getRiskSeverity(riskLevel)
     return severity ? riskClasses[severity] : 'text-gray-600'
