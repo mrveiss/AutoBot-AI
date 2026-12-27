@@ -4341,7 +4341,7 @@
     },
     "boards": {
       "title": "Tableaux",
-      "count": "{count} tableaux",
+      "count": "{count} tableau | {count} tableaux",
       "loading": "Chargement des tableaux…",
       "empty": "Aucun tableau pour le moment",
       "created": "Créé le {date}",
@@ -4354,7 +4354,22 @@
       "creating": "Création…",
       "create": "Créer le tableau",
       "loadFailed": "Impossible de charger les tableaux",
-      "emptyHint": "Créez un tableau pour voir les éléments de travail d'un projet passer du backlog à terminé."
+      "emptyHint": "Créez un tableau pour voir les éléments de travail d'un projet passer du backlog à terminé.",
+      "kinds": "Kanban par projet, Sprint par sprint",
+      "newSprint": "Nouveau tableau de sprint",
+      "createSprintTitle": "Créer un tableau de sprint",
+      "selectSprint": "Sélectionnez un sprint…",
+      "loadingSprints": "Chargement des sprints…",
+      "noSprints": "Ce projet n'a aucun sprint ouvert — créez-en un d'abord.",
+      "sprintsFailed": "Impossible de charger les sprints",
+      "projectsFailed": "Impossible de charger les projets",
+      "createFailed": "Impossible de créer le tableau",
+      "renameFailed": "Impossible de renommer le tableau",
+      "rename": "Renommer le tableau",
+      "nameLabel": "Nom du tableau",
+      "actionsFor": "Plus d'actions pour {name}",
+      "typeKanbanHint": "Kanban : flux continu avec limites WIP, sans sprints",
+      "typeSprintHint": "Sprint : tableau à durée fixe pour les éléments engagés d'un sprint"
     },
     "kanban": {
       "title": "Tableau Kanban",

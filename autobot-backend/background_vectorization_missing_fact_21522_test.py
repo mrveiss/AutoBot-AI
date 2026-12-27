@@ -1,0 +1,124 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""An absent fact leaves the pending set as ``missing``; a failed read never does (#21522)."""
+
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from api import knowledge_maintenance
+from api.knowledge_organization import _delete_expired_facts
+from background_vectorization import PENDING_SET_KEY, BackgroundVectorizer
+from knowledge.fact_delete import FactDeleteMixin
+
+
+def _kb(hashes: list, exists: int = 0) -> MagicMock:
+    """A KB whose pipeline answers ``hashes`` to the fact reads and whose EXISTS answers ``exists``."""
+    pipe = AsyncMock()
+    pipe.__aenter__.return_value = pipe
+    pipe.execute.return_value = hashes
+    redis = AsyncMock()
+    redis.pipeline = MagicMock(return_value=pipe)
+    redis.exists.return_value = exists
+    kb = MagicMock()
+    kb.redis.return_value = redis
+    kb.vectorize_existing_fact = AsyncMock(return_value={"status": "success"})
+    return kb
+
+
+def _vectorizer(monkeypatch) -> BackgroundVectorizer:
+    vectorizer = BackgroundVectorizer()
+    monkeypatch.setattr(vectorizer, "_get_vectorization_status", AsyncMock(return_value=set()))
+    monkeypatch.setattr(vectorizer, "_sync_pending_set", AsyncMock())
+    monkeypatch.setattr(vectorizer, "_embedding_backend_answers", AsyncMock(return_value=True))
+    return vectorizer
+
+
+@pytest.mark.parametrize("fact_id", ["abc", "claude_code_memory:u1:slug", "gdrive:c1:file:3"])
+def test_a_fact_id_survives_the_round_trip_whatever_colons_it_holds(fact_id) -> None:
+    assert BackgroundVectorizer._fact_id(f"fact:{fact_id}") == fact_id
+
+
+async def test_the_full_scan_leaves_out_the_families_that_are_not_fact_hashes(monkeypatch) -> None:
+    vectorizer = _vectorizer(monkeypatch)
+    seen = AsyncMock(return_value={"success": 0, "skipped": 0, "failed": 0, "tokens": 0, "processing_time": 0.0})
+    monkeypatch.setattr(vectorizer, "_process_batch", seen)
+    kb = _kb([])
+    keys = ["fact:a", "fact:version:meta:1", "fact:collections:2", "fact:ext:feed:3"]
+    kb._scan_redis_keys_async = AsyncMock(return_value=keys)
+
+    await vectorizer.vectorize_pending_facts(kb)
+
+    assert seen.await_args.args[1] == ["fact:a", "fact:ext:feed:3"]
+
+
+async def test_an_absent_fact_is_removed_and_counted_as_missing(monkeypatch) -> None:
+    kb = _kb([{}])
+
+    stats = await _vectorizer(monkeypatch)._process_batch(kb, ["fact:1"])
+
+    assert (stats["missing"], stats["failed"]) == (1, 0)
+    kb.redis().srem.assert_awaited_once_with(PENDING_SET_KEY, "1")
+    kb.vectorize_existing_fact.assert_not_awaited()
+
+
+async def test_an_empty_read_of_a_fact_that_exists_stays_pending(monkeypatch) -> None:
+    kb = _kb([{}], exists=1)
+
+    stats = await _vectorizer(monkeypatch)._process_batch(kb, ["fact:1"])
+
+    assert (stats["missing"], stats["failed"]) == (0, 1)
+    kb.redis().srem.assert_not_awaited()
+
+
+async def test_a_failed_existence_check_is_not_an_absent_fact(monkeypatch) -> None:
+    kb = _kb([{}])
+    kb.redis().exists.side_effect = ConnectionError("down")
+
+    stats = await _vectorizer(monkeypatch)._process_batch(kb, ["fact:1"])
+
+    assert (stats["missing"], stats["failed"]) == (0, 1)
+    kb.redis().srem.assert_not_awaited()
+
+
+async def test_a_failed_fetch_removes_nothing(monkeypatch) -> None:
+    kb = _kb([])
+    kb.redis().pipeline().execute.side_effect = ConnectionError("down")
+
+    with pytest.raises(ConnectionError):
+        await _vectorizer(monkeypatch)._process_batch(kb, ["fact:1"])
+
+    kb.redis().srem.assert_not_awaited()
+
+
+async def test_deleting_a_fact_removes_its_id_from_the_pending_set() -> None:
+    mixin = FactDeleteMixin()
+    mixin.redis_client = MagicMock()
+
+    await mixin._cleanup_fact_mappings("f1", "", {})
+
+    mixin.redis_client.srem.assert_any_call(PENDING_SET_KEY, "f1")
+
+
+async def test_the_retention_cleanup_removes_the_id_of_a_fact_it_deletes() -> None:
+    kb = _kb([])
+    kb.redis().hgetall.return_value = {"metadata": '{"created_at": "2000-01-01T00:00:00+00:00"}'}
+    kb.ownership_manager.cleanup_ownership_indexes = AsyncMock()
+
+    assert await _delete_expired_facts(kb, ["f1"], datetime(2001, 1, 1, tzinfo=timezone.utc)) == 1
+
+    kb.redis().srem.assert_awaited_once_with(PENDING_SET_KEY, "f1")
+
+
+async def test_the_orphan_cleanup_removes_the_ids_of_the_facts_it_deletes(monkeypatch) -> None:
+    kb = MagicMock()
+    orphans = {"orphaned_facts": [{"fact_key": "fact:f1"}, {"fact_key": "fact:ext:feed:2"}]}
+    monkeypatch.setattr(knowledge_maintenance, "find_orphaned_facts", AsyncMock(return_value=orphans))
+    monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
+
+    await knowledge_maintenance.cleanup_orphaned_facts(admin_check=True, req=MagicMock(), dry_run=False)
+
+    kb.redis_client.srem.assert_called_once_with(PENDING_SET_KEY, "f1", "ext:feed:2")
