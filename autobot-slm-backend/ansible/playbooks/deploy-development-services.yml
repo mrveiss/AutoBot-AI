@@ -99,6 +99,9 @@
         enabled: true
         state: started
 
+    - name: Close the development port to everyone
+      ansible.builtin.include_tasks: ../roles/frontend/tasks/close_dev_port.yml
+
     - name: Configure firewall for development frontend
       ufw:
         rule: allow

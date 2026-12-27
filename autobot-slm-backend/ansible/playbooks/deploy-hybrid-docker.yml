@@ -96,6 +96,10 @@
         - "{{ autobot_dir }}/config"
         - "{{ autobot_dir }}/compose"
 
+    - name: Close the development port to everyone
+      ansible.builtin.include_tasks: ../roles/frontend/tasks/close_dev_port.yml
+      when: inventory_hostname_short == 'autobot-frontend'
+
     - name: Configure firewall for each service
       ufw:
         rule: allow

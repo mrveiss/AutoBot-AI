@@ -16,6 +16,7 @@ _PORTS = {
     for name, value in yaml.safe_load((_ANSIBLE / source).read_text(encoding="utf-8")).items()
 }
 _DEV_PORT = str(_PORTS["frontend_port"])
+_DEV_KINDS = ("development-services", "hybrid-docker")
 
 
 class _Loader(yaml.SafeLoader):
@@ -59,6 +60,8 @@ def _opened(document) -> list[tuple[str, str, str]]:
     found = []
     for item in _mappings(document):
         rule = next((item[name] for name in _MODULES if name in item), None)
+        if isinstance(rule, dict) and rule.get("delete"):
+            continue  # closes a port
         if isinstance(rule, dict) and "port" in rule:
             found += _by_rule(item, rule)
         elif isinstance(item.get("ports"), list) and "services" in item:  # enroll-node.yml, one entry per role
@@ -83,6 +86,18 @@ def test_the_development_port_is_open_to_the_internal_network_only() -> None:
         "frontend.yml",
     }
     assert [rule for rule in rules if "network_subnet" not in rule[3]] == []
+
+
+def test_the_old_open_rule_is_deleted_wherever_a_frontend_is_set_up() -> None:
+    """A rule for the internal network does not replace the one for everyone on a machine that has it."""
+    (task,) = yaml.safe_load((_ANSIBLE / "roles/frontend/tasks/close_dev_port.yml").read_text(encoding="utf-8"))
+    rule = task["community.general.ufw"]
+    assert (rule["rule"], rule["proto"], rule["delete"]) == ("allow", "tcp", True)
+    assert _port(str(rule["port"]).replace(" | string", "")) == _DEV_PORT
+    assert not {"from_ip", "from", "src"} & set(rule), "the old rule has no source"
+    for name in ("roles/frontend/tasks/main.yml", *(f"playbooks/deploy-{kind}.yml" for kind in _DEV_KINDS)):
+        source = (_ANSIBLE / name).read_text(encoding="utf-8")
+        assert "close_dev_port.yml" in str(yaml.load(source, _Loader))  # nosec B506
 
 
 def test_a_rule_that_says_https_opens_443() -> None:
