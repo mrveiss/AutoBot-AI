@@ -307,6 +307,8 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
+#: A package's own declaration that its module fills a connection point (#23842).
+_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
 _TABLE = {"autobot-backend/database/schemas/planted.sql": "CREATE TABLE IF NOT EXISTS planted_jobs (id INTEGER);\n"}
@@ -337,6 +339,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
             {"autobot-backend/pkg/dash-tools/run.py": 'import planted\n\nif __name__ == "__main__":\n    pass\n'},
         ),
         ("module launched by a unit file", _MODULE, {"deploy/x.service": "ExecStart=python -m pkg.planted\n"}),
+        (
+            "module declared for a point the code asks for",
+            {**_MODULE, **_DECLARED},
+            {"scripts/use.py": 'P = "planted.point"\n'},
+        ),
         (
             "module is a __main__ script",
             {"autobot-backend/pkg/planted.py": 'if __name__ == "__main__":\n    pass\n'},
@@ -370,6 +377,16 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test importing the module",
             _MODULE,
             {"autobot-backend/pkg/planted_test.py": "from pkg import planted\n"},
+            "module:",
+        ),
+        ("a declaration for a point nothing asks for", _MODULE, _DECLARED, "module:"),
+        (
+            "a declaration by another package",
+            _MODULE,
+            {
+                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "scripts/use.py": 'P = "planted.point"\n',
+            },
             "module:",
         ),
         (

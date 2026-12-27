@@ -20,7 +20,7 @@ This package has two kinds of member and they must be imported differently:
    ``BudgetWatchdog``/``LivenessMonitor``/``SessionCheckpointer`` drag in
    ``llc.services.*``, ``user_management.database`` and the SQLAlchemy model
    tree.  Python initialises a parent package before any submodule, so importing
-   *only* ``llc.scheduler.base`` — three stdlib imports and one helper — used to
+   *only* the poll-loop base (now ``autobot_shared.poll_loop_scheduler``, #23842) used to
    pay for all of them.  Every call site in this repo already imports the
    concrete submodule directly (``from llc.scheduler.liveness_monitor import
    LivenessMonitor``), so nothing imports these names from the package today;
@@ -36,7 +36,6 @@ longer reaches is the expensive tail — see ``sprint_autoclose``'s own note on 
 from typing import Any
 
 __all__ = [
-    "PollLoopScheduler",
     "BudgetWatchdog",
     "LivenessMonitor",
     "SessionCheckpointer",
@@ -51,7 +50,6 @@ __all__ = [
 
 # name -> submodule it lives in, so __getattr__ imports exactly one module.
 _LAZY_ATTRS: dict[str, str] = {
-    "PollLoopScheduler": "base",
     "BudgetWatchdog": "budget_watchdog",
     "LivenessMonitor": "liveness_monitor",
     "SessionCheckpointer": "session_checkpointer",

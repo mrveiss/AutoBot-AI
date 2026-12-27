@@ -322,8 +322,8 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 </script>
 
-<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>
-<style scoped src="@/design-system/styles/panel-dependencies-charts-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
 /* Codebase Statistics Section (#4063: Fix rendering gaps) */

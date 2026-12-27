@@ -51,27 +51,93 @@ listener on `AuditLog`) and the verifier (`services/audit/integrity.py`) both us
 | Covered columns | `id`, `chain_seq`, `created_at`, `category`, `actor`, `action`, `resource_type`, `resource_ref`, `resource_id`, `outcome`, `details`, `ip_address`, `user_agent`, `session_id`, `org_ref`. Not `user_id`/`org_id`: deleting a user or organisation sets them to NULL and must not fail verification |
 | Start | the genesis anchor (`audit_chain_anchors`) is written by the first chained insert and records how many rows predate the chain; those rows are pre-chain (`chain_seq IS NULL`), never rewritten and never reported as faults |
 
-Verification: `POST /api/audit/integrity/verify` (admin, human only) and `python -m services.audit.integrity`
+Verification: `POST /api/audit/integrity/verify` (admin, human only) and `python -m services.audit.integrity_command`
 (exit 1 on a finding) run `integrity.verify_chain`, in one REPEATABLE READ snapshot. `GET /api/audit/integrity`
-(admin) is a **status read, not a check**: it returns the current head and the last result this process
-produced, which can be older than the table, so it never replaces a run. A run reports, with the sequence where found: a
+(admin) is a **status read, not a check**: it returns the current head and the last recorded result of any
+process, which can be older than the table, so it never replaces a run. A run reports, with the sequence where found: a
 modified row, a removed row (gap), a reordered row, a row whose MAC does not verify, and a row inserted
 without a chain entry (the count of unchained rows differs from the genesis), and a stored `chain_seq` below 1. A failed verification is a
 report; it never locks an operation out.
 
+### Schedule and published head (#22005)
+
+Deleting the last rows leaves a chain that still verifies, so the head is also published outside the table.
+`services/audit/chain_watch.py` runs all of this; the state is in Redis under `audit_chain:`
+(`services/audit/chain_head.py`).
+
+| Beat entry | Default | What it does |
+|---|---|---|
+| `audit-chain-verify` | every hour | verifies the rows after the last clean run's checkpoint |
+| `audit-chain-verify-full-daily` | 02:50 UTC | verifies the whole chain; the only scheduled run that sees an edit behind the checkpoint |
+| `audit-chain-publish-head` | every minute | moves the published head forward and records the live one |
+
+* **A lost head is made again by a verification, or by a publication that reports a fault.** Otherwise the frequent
+  publication moves the head forward while the row it names is still in place. When that row is gone or is another
+  one, it moves the head past the break, keeps the break on record and reports it as a failure. It verifies no rows
+  itself; the next scheduled run is full.
+* `tail_check` in the report says how the comparison went: `matched`, `broken` (finding `truncated_tail` or
+  `replaced_head`), `rebuilt`, `missing`, `invalid`, `not_started`, or `unavailable` (Redis could not be read, so
+  the tail was **not** checked). Trouble with Redis is never reported as tampering, but a break the audit log already
+  names is reported then too, so the report is a failed one.
+* A break stays in the sealed head, and so in every later report, while the head goes on covering new rows. The head
+  keeps up to 20 breaks: the first one and the newest. The `audit.integrity_failed` event names them too, and a head
+  that was lost gets them back from the 50 newest events, so emptying Redis does not turn a cut chain into a clean one.
+  Every verification reads them that way, the command `python -m services.audit.integrity_command` included.
+  An event the audit log refuses is written again by every publication until it is taken; the head says that one is due.
+* **A break has no way out yet.** Accepting a known fault through an approval, for example after a database restore, is
+  #23983. Until then the failure alert and the alert for no clean run stay on; silence them in the alert manager.
+* The checkpoint is compared like the head, so losing one of the two does not hide a cut tail. What each of them
+  shows is a finding of its own; a fault that both see is reported once.
+* A lost head is made again from the table by the next verification, which is then a full one. It is reported as
+  `rebuilt`, does not count as a success, and `mark_rebuilt_at` keeps the time in every later report: unless the
+  checkpoint survived, rows removed from the end before then were never compared. The first run after an upgrade
+  reports this too, because nothing was published before.
+* The head and the checkpoint are sealed with the chain key. A head that does not verify is a finding
+  (`published_head_invalid`), and is then made again.
+* A failed verification stores its result, counts each finding kind, writes one `audit.integrity_failed` event and
+  drops the checkpoint, so the next run is full. If Redis does not take the failure, the event has the same effect. A
+  run that only repeats breaks on record still fails, is counted and writes its event (`nothing_new`), but keeps its
+  checkpoint, so later runs read only new rows again. A changed row keeps every run full. A clean run that was
+  overtaken by a failure is not stored, and one that a newer run overtook leaves that run's result and checkpoint
+  alone. A report lists every finding about the tail and at most
+  `AUTOBOT_AUDIT_VERIFY_MAX_FINDINGS` findings in rows, and counts all.
+* Metrics: `autobot_audit_chain_head_seq`, `autobot_audit_chain_last_success_timestamp_seconds{scope}` and
+  `autobot_audit_chain_verification_failures_total{kind}`. The runs happen in a Celery worker, which nothing scrapes,
+  so the backend's metrics route reads the values from Redis; when it cannot, the series are left out, not 0.
+* Alerts (`autobot-monitoring/alerts-audit-chain.yml`): a failure, a head that went down, no clean run for too long,
+  no full run at all, and no known state.
+
 Limits:
 
-* A removed **tail** row is not detectable until the head is published somewhere else (#22005).
+* Rows removed from the end before their head was published are not detectable. That is normally up to one publication
+  interval. After the first start, or after Redis lost the head, no head is there to compare with until the next
+  verification makes one, or a publication that reports a fault; the window then lasts until that run.
+* A break whose event the audit log refused is known only to the published head until a later publication has written
+  it. If Redis is emptied before that, the break is lost.
+* Whoever can write Redis can delete the head and the checkpoint together, or put back older sealed copies; the
+  first is reported as `rebuilt`, the second only weakens the comparison to that older head.
+* The stored last result and the counters are not sealed. A verification on demand does not depend on them.
+* A full run stops at the worker's time limit (`AUTOBOT_WORKER_LOOP_RUN_TIMEOUT`, one hour); it then shows up as a
+  stale `scope="full"` success, or after 50 hours as a missing one, not as a failure.
+* If Redis does not take a failure while an earlier clean run is still finishing, that run can store a checkpoint past
+  the failure's event. Only the next daily full run then finds the fault again.
+* If Redis does not take a failure, the checkpoint stays, and the next run or publication can report the same cut once
+  more as a new break. A repeated report is preferred to a hidden second cut.
+* Every run counts the rows without a chain entry, which no index covers: one scan of the table per run.
+* The backend and SLM databases do not publish their heads to each other, and the SLM chain has no scheduled
+  verification (#23981).
 * The database does not yet refuse an UPDATE or DELETE (#22004); the owning role could also disable a trigger.
 * An attacker with the database, the root key and a published head defeats the chain.
 * `key_id` is **not** covered by the hash: it names the key a row was MACed with, and the MAC itself binds the
-  row to that key. Key rotation (a second `key_id`, a rotation anchor) is batch 2 (#22005); today there is one key.
+  row to that key. Key rotation (a second `key_id`, a rotation anchor) is #23982; today there is one key.
 * The chain lock is held from the insert's flush to the caller's commit, with a bounded wait
   (`AUTOBOT_AUDIT_CHAIN_LOCK_TIMEOUT_MS`, 5 s). Keep a transaction that writes an audit row short: a slow one
   stalls every other audit insert in that database, and a waiter past the bound fails its audit write.
-* The "last result" of `GET /api/audit/integrity` is held in memory, per process, so another worker may answer
-  with none. It becomes shared with the Redis head copy in batch 2 (#22005). `POST /api/audit/integrity/verify`
-  runs one verification at a time per process and answers 409 to a second.
+* The "last result" of `GET /api/audit/integrity` is shared through Redis; without Redis each process answers with
+  its own last run, which can be older than a failure another process found: `checked_at` says when it ran. A clean
+  run over only part of the chain (`from_seq`) is returned but is never the last result, and a `from_seq` past the
+  end is refused with 422.
+  `POST /api/audit/integrity/verify` runs one verification at a time per process and answers 409 to a second.
 * A genesis anchor missing while chained rows exist, and a stored hash or MAC that is not 64 lowercase hex
   characters, are reported as findings (`genesis_missing`, `modified_row`), never raised.
 * `actor` is hashed, so an actor id cannot be erased from a chained row without a re-anchor.

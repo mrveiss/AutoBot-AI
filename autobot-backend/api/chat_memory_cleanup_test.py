@@ -8,9 +8,12 @@ Turns and questions are written through the real stores and removed through the 
 route; only the Chroma collections are in memory and Redis is a set of tombstones.
 """
 
+import asyncio
 import json
 import sys
+import threading
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,7 +25,7 @@ import api.chat_sessions as chat_sessions
 import memory.essential_story as story_module
 import memory.trajectory_store as trajectory_module
 import memory.verbatim_store as verbatim_module
-from api import data_storage
+from api import chat_memory_cleanup, conversation_delete_audit, data_storage
 from api.chat_memory_cleanup import CHAT_KEPT, purge_chat_memory
 from api.schemas_chat import SessionDeleteData
 from autobot_shared import redis_client
@@ -36,6 +39,7 @@ from knowledge import acl_epoch, retrieval_invalidation
 from tasks.memory_tasks import _async_compact_snapshot, _async_write_verbatim
 from testkit.redis_standin import hand_out
 from tests.fixtures.paged_collection import PagedCollection
+from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 from utils import chroma_paging
 
 SID = "6a1d0b6f-2c3d-4e4f-9a01-1b2c3d4e5f60"
@@ -75,7 +79,12 @@ def world(tmp_path, monkeypatch) -> SimpleNamespace:
         monkeypatch.setattr(chat_sessions, name, AsyncMock())
     for name in ("log_chat_event", "log_request_context", "audit_record", "get_auth_middleware"):
         monkeypatch.setattr(chat_sessions, name, MagicMock())
-    return SimpleNamespace(verbatim=verbatim, questions=questions, manager=manager, chats=chats, tombstones=tombstones)
+    trail = AuditDouble()  # the rows of the data storage route (#21988)
+    monkeypatch.setattr("services.audit.audit.record_committed", trail.record)
+    monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
+    return SimpleNamespace(
+        verbatim=verbatim, questions=questions, manager=manager, chats=chats, tombstones=tombstones, trail=trail
+    )
 
 
 async def _chat(world, session_id: str) -> None:
@@ -220,6 +229,113 @@ async def test_the_data_storage_route_deletes_and_reports_the_memory(world):
     assert result["memory_cleanup"]["verbatim_turns_deleted"] == 1
     assert result["memory_cleanup"]["past_questions_deleted"] == 1
     assert _sessions_left(world) == ([], [])
+    assert world.trail.results == ["attempted", "success"]
+    assert world.trail.details[1]["memory_cleanup"] == result["memory_cleanup"]
+    assert "my secret" not in str([event.to_dict() for event in world.trail.events])
+
+
+@pytest.mark.asyncio
+async def test_the_data_storage_route_removes_no_memory_when_the_attempt_cannot_be_recorded(world):
+    await _chat(world, SID)
+    world.trail.written = unwritable_attempt
+
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert refused.value.status_code == 503 and world.trail.results == ["attempted"]
+    assert _sessions_left(world) == ([SID], [SID])
+
+
+@pytest.mark.asyncio
+async def test_a_memory_store_that_stops_the_data_storage_delete_is_on_its_outcome_row(world, monkeypatch):
+    await _chat(world, SID)
+    monkeypatch.setattr(world.verbatim, "delete_session", AsyncMock(side_effect=RuntimeError("my secret")))
+
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert refused.value.status_code == 503 and (world.chats / f"{SID}_chat.json").exists()
+    assert world.trail.results == ["attempted", "error"]
+    assert world.trail.events[1].metadata["failure"] == "memory_not_deleted"
+    cleanup = world.trail.details[1]["memory_cleanup"]  # the other store was cleared, and the row says so
+    assert cleanup["past_questions_deleted"] == 1 and cleanup["verbatim_error"]
+    assert "my secret" not in str(cleanup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [asyncio.CancelledError, RuntimeError])
+async def test_a_delete_that_stops_after_the_files_are_gone_records_what_was_removed(world, monkeypatch, stop):
+    await _chat(world, SID)
+    monkeypatch.setattr(conversation_delete_audit, "purge_memory_after_delete", AsyncMock(side_effect=stop()))
+
+    with pytest.raises((asyncio.CancelledError, HTTPException, RuntimeError)):
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert world.trail.results == ["attempted", "error"]
+    assert world.trail.events[1].metadata["failure"] == stop.__name__
+    done = world.trail.details[1]
+    assert f"{SID}_chat.json" in done["files_deleted"]
+    assert done["memory_cleanup"]["verbatim_turns_deleted"] == done["memory_cleanup"]["past_questions_deleted"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("cancelled_in", "turns"), [(1, 1), (2, 2)], ids=["first pass", "sweep"])
+async def test_memory_removed_before_a_cancel_is_on_the_outcome_row(world, monkeypatch, cancelled_in, turns):
+    """The verbatim turns are gone when the cancel comes, and the past questions are being removed."""
+    await _chat(world, SID)
+    started, release, passes = asyncio.Event(), asyncio.Event(), []
+    real = world.questions.delete_session
+
+    async def _slow(session_id):
+        passes.append(session_id)
+        if len(passes) == cancelled_in:
+            started.set()
+            await release.wait()
+        removed = await real(session_id)
+        if len(passes) == 1:
+            await _async_write_verbatim(SID, 1, "assistant", "late", utc_timestamp(), "alice")  # for the sweep
+        return removed
+
+    monkeypatch.setattr(world.questions, "delete_session", _slow)
+    delete = asyncio.create_task(data_storage.delete_conversation(SID, MagicMock(), None))
+    await asyncio.wait_for(started.wait(), 5)
+    delete.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    assert world.trail.results == ["attempted", "error"]
+    cleanup = world.trail.details[1]["memory_cleanup"]
+    assert (cleanup["verbatim_turns_deleted"], cleanup["past_questions_deleted"]) == (turns, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_memory_store_that_never_answers_is_reported_and_does_not_hold_the_other(world, monkeypatch):
+    await _chat(world, SID)
+    monkeypatch.setattr(chat_memory_cleanup, "STORE_DELETE_LIMIT_S", 0.5)
+    monkeypatch.setattr(world.verbatim, "delete_session", lambda _session_id: asyncio.Event().wait())
+    result = await asyncio.wait_for(purge_chat_memory(SID), 5)
+    assert result["verbatim_error"] == "it is not known whether the verbatim turns were deleted"
+    assert (result["past_questions_deleted"], result["past_questions_error"]) == (1, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("held_in", "answer"), [(1, pytest.raises(HTTPException, match="known")), (2, nullcontext())])
+async def test_a_delete_that_goes_on_past_its_limit_is_recorded_as_unknown(world, monkeypatch, held_in, answer):
+    """The stores delete in a thread, which the limit cannot stop: the rows may still go after the answer."""
+    await _chat(world, SID)
+    release, passes, real = threading.Event(), [], world.verbatim.delete_session
+
+    async def _held(session_id):
+        passes.append(session_id)
+        return await (asyncio.to_thread(release.wait, 5) if len(passes) == held_in else real(session_id))
+
+    monkeypatch.setattr(chat_memory_cleanup, "STORE_DELETE_LIMIT_S", 0.5)
+    monkeypatch.setattr(world.verbatim, "delete_session", _held)
+    with answer:
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+    release.set()
+    assert world.trail.events[1].metadata["failure"] == "memory_outcome_unknown"
 
 
 @pytest.mark.asyncio

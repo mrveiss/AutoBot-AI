@@ -1,5 +1,5 @@
 ---
-type: fixed
+type: fix
 scope: knowledge
 issue: 21945
 ---

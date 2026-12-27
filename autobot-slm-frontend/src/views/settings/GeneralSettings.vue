@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseSwitch, type LayoutDensity } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -15,6 +15,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import SettingConflictAlert from '@/components/common/SettingConflictAlert.vue'
+import { useSlmDensity, DENSITY_LABEL_KEYS } from '@/composables/useSlmDensity'
 import { useSlmTheme, SLM_THEME_LABEL_KEYS, type SlmTheme } from '@/composables/useSlmTheme'
 // #13140: settings/setup endpoints live beside the canonical SLM client
 // (ADR-008 rule 3). `TimeConfig`/`TimeSyncResult`/`WizardStatus` are the
@@ -34,8 +35,10 @@ import {
   type WizardStatus,
 } from '@/utils/slmSettingsApi'
 
-// #18239: the theme is a browser-side choice (localStorage), applied on change and not part of Save.
+// #18239, #22008: the theme and the layout density are browser-side choices (localStorage), applied on
+// change and not part of Save.
 const theme = useSlmTheme()
+const density = useSlmDensity()
 
 const router = useRouter()
 const { t } = useI18n()
@@ -361,6 +364,22 @@ onMounted(() => {
               @change="theme.set(($event.target as HTMLSelectElement).value as SlmTheme)"
             >
               <option v-for="name in theme.availableThemes" :key="name" :value="name">{{ $t(SLM_THEME_LABEL_KEYS[name]) }}</option>
+            </select>
+          </div>
+
+          <!-- Layout density (#22008) -->
+          <div class="flex items-center justify-between pb-4 border-b border-autobot-border-subtle">
+            <div>
+              <label for="slm-density" class="block text-sm font-medium text-autobot-text-primary">{{ $t('settings.generalSettings.layoutDensity') }}</label>
+              <p class="text-xs text-autobot-text-tertiary mt-1">{{ $t('settings.generalSettings.layoutDensityHint') }}</p>
+            </div>
+            <select
+              id="slm-density"
+              :value="density.density.value"
+              class="w-64 px-3 py-2 border border-autobot-border rounded-lg focus:ring-2 focus:ring-autobot-primary"
+              @change="density.set(($event.target as HTMLSelectElement).value as LayoutDensity)"
+            >
+              <option v-for="name in density.availableDensities" :key="name" :value="name">{{ $t(DENSITY_LABEL_KEYS[name]) }}</option>
             </select>
           </div>
 

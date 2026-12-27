@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from llc.company_scope import belongs_to_company
 from llc.models.enums import MembershipRole
 from llc.models.goal import GoalLevel, LLCGoal
 from llc.models.role_assignment import LLCRoleAssignment
@@ -103,7 +104,7 @@ async def _goal_for(
     if target is None:
         return (await goals.create(session, str(company_id), title, GoalLevel.KEY_RESULT)).id
     goal = (await session.execute(select(LLCGoal).where(LLCGoal.id == target))).scalar_one_or_none()
-    if goal is None or str(goal.company_id) != str(company_id):
+    if not belongs_to_company(goal, company_id):
         raise CompanyOsNotFound(f"goal {target} does not exist in this company")
     if goal.level != GoalLevel.KEY_RESULT.value:
         raise CompanyOsConflict("the One Number links a key_result goal")

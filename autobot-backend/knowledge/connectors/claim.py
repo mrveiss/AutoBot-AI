@@ -16,7 +16,7 @@ from autobot_shared.time_utils import now_utc
 from knowledge.connectors.models import SyncResult
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge.ownership import VisibilityLevel
-from knowledge.write_scope import current_caller_write, server_source_type
+from knowledge.write_scope import current_caller_write, retention_exempt_writes, server_source_type
 
 
 def claim_for_writer(metadata: Dict[str, Any], source_id: str) -> str:
@@ -38,7 +38,7 @@ def claim_for_writer(metadata: Dict[str, Any], source_id: str) -> str:
 @contextmanager
 def writing_for(metadata: Dict[str, Any], source_id: str) -> Iterator[str]:
     """:func:`claim_for_writer`'s id, for a store made in this block that keeps the page's ``source_type``."""
-    with server_source_type(metadata["source_type"]):
+    with server_source_type(metadata["source_type"]), retention_exempt_writes():
         yield claim_for_writer(metadata, source_id)
 
 

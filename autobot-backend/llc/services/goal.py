@@ -17,6 +17,7 @@ from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 
+from ..company_scope import belongs_to_company
 from ..models.goal import GoalLevel, GoalStatus, LLCGoal
 from .actor import resolve_actor
 from .base import LLCServiceBase
@@ -121,7 +122,7 @@ class GoalService(LLCServiceBase):
             # does. Without this, a caller could root a goal of their own company
             # under another company's goal and read that company's titles back
             # through the ancestry walk.
-            if str(parent.company_id) != str(company_id):
+            if not belongs_to_company(parent, company_id):
                 raise HTTPException(
                     status_code=400,
                     detail="Parent goal belongs to a different company",
@@ -204,7 +205,7 @@ class GoalService(LLCServiceBase):
                 if parent is None:
                     raise HTTPException(status_code=404, detail="Parent goal not found")
                 # Fix #1: Reject cross-tenant parent assignment
-                if parent.company_id != goal.company_id:
+                if not belongs_to_company(parent, goal.company_id):
                     raise HTTPException(
                         status_code=400,
                         detail="Parent goal belongs to a different company",
@@ -312,7 +313,7 @@ class GoalService(LLCServiceBase):
             goal = await self.get(session, current_id)
             if goal is None:
                 break
-            if company_id is not None and str(goal.company_id) != str(company_id):
+            if not belongs_to_company(goal, company_id):  # never None here: derived above
                 logger.warning(
                     "Stopping goal ancestry walk at %s: ancestor belongs to another company (#13704)",
                     current_id,
@@ -345,7 +346,7 @@ class GoalService(LLCServiceBase):
         goal = await self.get(session, goal_id)
         if goal is None:
             return []
-        if company_id is not None and str(goal.company_id) != str(company_id):
+        if company_id is not None and not belongs_to_company(goal, company_id):
             logger.warning(
                 "Refusing cross-company goal ancestry: goal=%s belongs to another company (#13704)",
                 goal_id,

@@ -86,6 +86,15 @@ python:
   - 'autobot-backend/**/*.sh'
   - 'autobot-slm-backend/**/*.sh'
   - 'docker/**/*.sh'
+  # #17551: redis_open_without_password_17551_test.py reads every configuration, YAML, template and unit file under
+  # docker/, and every compose file in the root.
+  - 'docker/**/*.conf'
+  - 'docker/**/*.j2'
+  - 'docker/**/*.service'
+  - 'docker/**/*.yaml'
+  - 'docker/**/*.yml'
+  - 'docker-compose*.yml'
+  - 'compose*.yml'
   - 'autobot-npu-worker/**/*.sh'
   - 'autobot-tts-worker/**/*.sh'
   - 'autobot_shared/**/*.sh'
@@ -638,6 +647,8 @@ python:
   # trees, not every `*.json` / `*.yaml` in the repo).
   - 'autobot-backend/config/**'
   - 'autobot-backend/llc/**/*.json'
+  # #23842: what each installed package offers the base; module_connections_test.py loads every one.
+  - 'autobot-backend/**/connection_points.json'
   - 'autobot-backend/resources/**/*.yaml'
   - 'autobot-plugins/**'
   - 'docs/*.md'

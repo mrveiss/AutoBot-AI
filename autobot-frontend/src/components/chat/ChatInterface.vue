@@ -979,7 +979,7 @@ const messagePoller = useBackoffPoller({
       return
     }
     if (!store.currentSessionId) return
-    await controller.loadChatMessages(store.currentSessionId)
+    await controller.loadChatMessages(store.currentSessionId, { background: true })
   },
 })
 

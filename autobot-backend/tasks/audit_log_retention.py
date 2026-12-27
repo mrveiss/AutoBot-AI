@@ -25,6 +25,7 @@ from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 from services.audit.audit import AuditCategory, AuditEvent, apply_retention
 from services.audit.audit import emit as audit_emit
+from tasks.retention_failure import fail_on_errors
 
 logger = get_logger(__name__)
 
@@ -78,4 +79,4 @@ def cleanup_expired_audit_logs(self, retention_days: int = None, dry_run: bool =
     """
     if retention_days is None:
         retention_days = _AUDIT_RETENTION_DAYS
-    return run_in_worker_loop(_async_cleanup_expired_audit_logs(retention_days, dry_run))
+    return fail_on_errors(run_in_worker_loop(_async_cleanup_expired_audit_logs(retention_days, dry_run)))

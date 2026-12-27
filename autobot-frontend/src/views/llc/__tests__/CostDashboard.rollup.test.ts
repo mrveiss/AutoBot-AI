@@ -144,3 +144,15 @@ describe('step rollup on the cost dashboard (#14599)', () => {
     expect(wrapper.find('[data-testid="step-rollup-tool-note"]').text()).toBe(en.llc.cost.stepRollupToolNote)
   })
 })
+
+describe('the daily bars', () => {
+  beforeEach(() => { get.mockReset() })
+
+  it('draws thirty days, and no bar for a date that is not one of them (#21933)', async () => {
+    const event = { id: 'e1', cost: 5, created_at: 'toString' }
+    get.mockImplementation((url: string) => Promise.resolve(String(url).includes('/cost-events') ? [event] : []))
+    const bars = (await mountDashboard()).findAll('[data-testid="cost-bar-chart"] .bar-col')
+    expect(bars).toHaveLength(30)
+    expect(bars.every((bar) => bar.attributes('title')!.endsWith('$0.0000'))).toBe(true)
+  })
+})

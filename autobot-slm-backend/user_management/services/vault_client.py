@@ -137,6 +137,7 @@ async def _request(method: str, path: str, **kwargs: Any) -> Any:
             return None
         if not resp.ok:
             body = await resp.text()
+            logger.warning("Vault API request failed: %s answered HTTP %s", method, resp.status)  # never the body
             raise VaultClientError(f"vault API {method} {path} returned {resp.status}: {body[:200]}")
         return await resp.json()
 

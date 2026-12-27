@@ -6,6 +6,7 @@ Tests how different system components work together end-to-end
 """
 
 import gc
+import mmap
 import statistics
 import time
 
@@ -398,12 +399,18 @@ class TestSystemPerformance:
         assert growth < _MEMORY_LIMIT_MB, f"Memory grew by {growth:.1f}MB"
 
     def test_memory_check_flags_a_route_that_keeps_memory(self):
-        """Negative control (#23804): 1 MB kept on every request must exceed the limit, warm-up or not."""
-        kept = []
+        """Negative control (#23804): 1 MB kept on every request must exceed the limit, warm-up or not.
+
+        Each kept block is a private mapping of its own. An ordinary 1 MB object can be served from memory
+        the process has freed but still holds, so its resident size grows by less than was kept.
+        """
+        kept, megabyte = [], 1024 * 1024
 
         def leaking_call():
             self._status_call()
-            kept.append(b"x" * 1024 * 1024)  # not zeros: an untouched zero page is not resident
+            block = mmap.mmap(-1, megabyte, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+            block.write(b"x" * megabyte)  # written, because an untouched page is not resident
+            kept.append(block)
 
         growth = _memory_growth_mb(leaking_call)
         assert len(kept) == _MEMORY_WARMUP_REQUESTS + _MEMORY_REQUESTS

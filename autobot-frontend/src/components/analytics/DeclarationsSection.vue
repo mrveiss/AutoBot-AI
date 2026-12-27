@@ -172,7 +172,7 @@ const formatDeclarationType = (type: string): string => {
 }
 </script>
 
-<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 

@@ -61,8 +61,8 @@ def inspected():
     seen = []
     real = firewall.inspect_rag_context
 
-    async def spy(content, *, context_label=""):
-        verdict = await real(content, context_label=context_label)
+    async def spy(content, **kwargs):
+        verdict = await real(content, **kwargs)
         seen.append((content, verdict))
         return verdict
 

@@ -6,7 +6,7 @@
 
 Split out of `sync_cache.py` (#16230). The mirror is read by anything that
 prices a model; the scheduler is started once, by the app. Keeping them in one
-module meant `llc.scheduler.base` -- which hard-refuses to import below Python
+module meant `autobot_shared.poll_loop_scheduler` -- which hard-refuses to import below Python
 3.11 -- was pulled in by every price read, putting an interpreter floor on
 modules that schedule nothing. `sync_cache.py` now has no LLC dependency at all;
 this module is where it belongs, because this is the only part that schedules.
@@ -18,7 +18,7 @@ import asyncio
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from llc.scheduler.base import PollLoopScheduler
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from llm_shared.pricing.sync_cache import LOCAL_CACHE_REFRESH_INTERVAL_S, refresh_snapshot
 
 logger = get_logger(__name__)

@@ -364,8 +364,11 @@ describe('slmSettingsApi', () => {
       row('name', 'z'),
       row('untouched', null),
       row('toString', 'x'),
+      row('constructor', 'x'),
+      row('__proto__', 'x'),
     ])
 
     expect(form).toEqual({ on: false, port: 8001, name: 'z', untouched: 'b' })
+    expect(Object.keys(form)).toEqual(['on', 'port', 'name', 'untouched'])
   })
 })

@@ -1,5 +1,5 @@
 ---
-type: fixed
+type: fix
 scope: voice-ui
 issue: 23312
 ---

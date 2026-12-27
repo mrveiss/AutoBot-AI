@@ -17,11 +17,12 @@ review split, to keep service.py under its file-size ceiling).
 
 from typing import Any, Dict, List, Sequence, Tuple
 
-from security.content_firewall import FirewallAction, apply_verdict, inspect_rag_context
+from security.content_firewall import FirewallAction, TextMode, apply_verdict, inspect_rag_context
+from security.withheld_notices import WITHHELD_STATUS
 
 # Replaces a quarantined citation's raw content; the combined context string
 # itself is replaced by the firewall's own sanitized ``verdict.content``.
-QUARANTINE_MESSAGE = "[FIREWALL: content withheld — moderate injection risk]"
+QUARANTINE_MESSAGE = WITHHELD_STATUS
 
 
 def quarantine_citations(*citation_lists: List[Dict[str, Any]]) -> None:
@@ -64,8 +65,8 @@ async def inspect_and_quarantine(
     """
     if not context:
         return False, context
-    verdict = await inspect_rag_context(context, context_label=context_label)
-    if verdict.blocked or verdict.escalated:
+    verdict = await inspect_rag_context(context, mode=TextMode.READ, context_label=context_label)
+    if verdict.blocked or verdict.escalated or verdict.unclean:
         return True, ""
     if verdict.action == FirewallAction.QUARANTINE:
         quarantine_citations(*citation_lists)
