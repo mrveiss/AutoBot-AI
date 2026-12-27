@@ -24,6 +24,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._comment_syntax import code_text
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ANSIBLE = "autobot-slm-backend/ansible"
@@ -53,14 +54,12 @@ _PROTECTION = re.compile(_SETTING.format(name="protected-mode") + r"(\S+)", re.M
 #: the packaged service counts when it also writes a ``bind``: that is the configuration the launcher reads.
 _LAUNCHER = re.compile(r"redis-stack-server[ \t]+--|redis/redis-stack:|REDIS_ARGS=|image:\s*[\"']?(\S*/)?redis:")
 _CONDITION = re.compile(r"\{%-?\s*if\b.*?%\}.*?\{%-?\s*endif\s*-?%\}", re.S)
-_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.S)
-_COMMENT = re.compile(r"^\s*#.*$", re.M)
 _PASSWORD = re.compile(_SETTING.format(name="(?:requirepass|aclfile)") + r"(?!\"\"|'')\S", re.M)
 
 
-def can_be_open(text: str) -> bool:
-    """Whether *text* configures a Redis with all three settings at once. No ``bind`` means every interface."""
-    text = _COMMENT.sub("", _JINJA_COMMENT.sub("", text))
+def can_be_open(text: str, name: str) -> bool:
+    """Whether *text*, read as the file *name*, sets all three at once. No ``bind`` means every interface."""
+    text = code_text(text, name=name)
     binds = _BIND.findall(text)
     unprotected = any(value.strip("\"'") != "yes" for value in _PROTECTION.findall(text)) or _LAUNCHER.search(text)
     unprotected = unprotected or (binds and "redis-stack-server" in text)
@@ -93,12 +92,13 @@ REACH = declare(
     min_fraction=0.98,
     reference=_reference_count,
     what="tracked configuration, playbook and compose files",
+    roots=_FOLDERS,
 )
 
 
 def test_the_files_that_can_leave_redis_open_are_the_listed_ones() -> None:
     root = repo_root()
-    found = {rel for rel in _population(root) if can_be_open((root / rel).read_text(encoding="utf-8"))}
+    found = {rel for rel in _population(root) if can_be_open((root / rel).read_text(encoding="utf-8"), rel)}
     assert not found - set(OPEN_WITHOUT_PASSWORD), "these can leave Redis open to the network: set a password"
     assert not set(OPEN_WITHOUT_PASSWORD) - found, "these no longer can: take them off the list"
 
@@ -111,6 +111,7 @@ _OPEN = "bind 0.0.0.0\nprotected-mode no\n"
     [
         (_OPEN, True),
         (_OPEN + "# requirepass secret", True),
+        (_OPEN + "{# requirepass secret #}", True),
         (_OPEN + "{% if p %}requirepass {{ p }}{% endif %}", True),
         (_OPEN + "requirepass {{ p }}", False),
         (_OPEN + "aclfile /run/secrets/users.acl", False),
@@ -131,4 +132,4 @@ _OPEN = "bind 0.0.0.0\nprotected-mode no\n"
     ],
 )
 def test_all_three_settings_together_count(text: str, is_open: bool) -> None:
-    assert can_be_open(text) is is_open
+    assert can_be_open(text, "redis.conf.j2") is is_open

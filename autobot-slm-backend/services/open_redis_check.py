@@ -92,7 +92,7 @@ def _open_event(node_id: str, port: int) -> SlmSecurityEvent:
         category="network_exposure",
         source_node_id=node_id,
         target_node_id=node_id,
-        target_resource=f"redis:{port}",
+        target_resource=f"port:{port}",
         title=f"Redis on {node_id} answers without a password",
         description=(
             f"Redis on port {port} of node {node_id} answered the SLM manager without a password. Any machine "

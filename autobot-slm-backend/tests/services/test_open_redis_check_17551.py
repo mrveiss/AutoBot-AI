@@ -5,15 +5,14 @@
 """A Redis that answers other machines without a password is reported until it does not (#17551)."""
 
 import asyncio
-import importlib.util
 import ssl
 import subprocess
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _service_stubs import real_orm_import
 
 from autobot_shared.ssot_config import config
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
@@ -21,23 +20,10 @@ from testkit.fake_async_session import FakeAsyncSession, FakeResult
 _ROOT = Path(__file__).resolve().parents[2]
 
 
-def _load(name: str, path: str):
-    spec = importlib.util.spec_from_file_location(name, _ROOT / path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-# The conftest stubs models.database; this module needs the real event model while it is imported.
-_stub = sys.modules.get("models.database")
-sys.modules["models.database"] = _models = _load("models.database", "models/database.py")
-try:
-    check = _load("open_redis_check", "services/open_redis_check.py")
-finally:
-    if _stub is not None:
-        sys.modules["models.database"] = _stub
-    else:
-        sys.modules.pop("models.database", None)
+# The conftest stubs sqlalchemy and models.database; built against the real ORM, the events here are real rows.
+(check,) = real_orm_import().import_modules_with_real_orm(
+    (), {"services.open_redis_check": _ROOT / "services/open_redis_check.py"}
+)
 
 
 async def _ask(answer: bytes | None, tls: ssl.SSLContext | None = None) -> bool | None:
@@ -123,6 +109,7 @@ _ANY = "0.0.0.0"  # nosec B104  # reported data, not a bind
 def test_an_open_redis_is_reported_once(monkeypatch) -> None:
     count, (event,) = _audit(monkeypatch, _redis(_ANY), True)
     assert (count, event.event_type, event.severity) == (1, "redis_without_password", "critical")
+    assert event.target_resource.split(":")[-1] == str(config.port.redis), "the page reads the port from here"
     assert (event.target_node_id, event.is_resolved) == ("db", None), "the database default applies"
     assert _audit(monkeypatch, _redis("192.0.2.8"), True, [event]) == (0, [])
 
