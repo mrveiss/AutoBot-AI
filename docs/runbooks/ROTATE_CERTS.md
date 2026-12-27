@@ -110,7 +110,8 @@ Two lines in the update summary show the result: **Certificates** says what happ
 certificate, and **Fleet CA** names the nodes that others are still waiting for. Update those nodes, then
 update the rest once more.
 
-A certificate that AutoBot did not make, such as one from your own CA, is left alone.
+A certificate that AutoBot did not make, such as one from your own CA, is left alone, also when it is about to
+expire: renew it yourself.
 
 **`rotate-certs.yml` makes self-signed certificates.** Where the nodes have the CA, they refuse a node
 that was rotated this way until an update has given it a certificate from the CA again. Run that update

@@ -17,17 +17,18 @@
 
   vars:
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+    fleet_ca_file: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}/ca-cert.pem"
 
   tasks:
     - name: Look for the fleet CA
       ansible.builtin.stat:
-        path: /etc/autobot/ca/ca-cert.pem
+        path: "{{ fleet_ca_file }}"
       register: _fleet_ca_file
       delegate_to: "{{ slm_manager_inventory_host }}"
 
     - name: Read it
       ansible.builtin.slurp:
-        src: /etc/autobot/ca/ca-cert.pem
+        src: "{{ fleet_ca_file }}"
       register: _fleet_ca
       delegate_to: "{{ slm_manager_inventory_host }}"
       when: _fleet_ca_file.stat.exists
@@ -75,9 +76,11 @@
                            | default('failed: the node gave no reason') | regex_replace('^failed: ', '') }}
       when: "'deployed' not in _deployed.stdout_lines | default([])"
 
+    - name: Find the other inventory names of this machine, which share the certificate
+      ansible.builtin.import_tasks: _shared/tasks/node_cert_rows.yml
+
     - name: Record the certificate for the fleet CA (#23858)
       ansible.builtin.include_tasks: _shared/tasks/place_fleet_ca.yml
       vars:
-        node_cert_names_rows: ["{{ inventory_hostname }}"]
         fleet_ca_rows: []
       when: _fleet_ca_file.stat.exists

@@ -30,7 +30,7 @@
 - name: "Backend CA | Ask the SLM manager whether the backend's certificate comes from the fleet CA (#23858)"
   ansible.builtin.script: ../../../_shared/files/node_cert.sh waiting
   environment:
-    NODE_CERT_CA_DIR: /etc/autobot/ca
+    NODE_CERT_CA_DIR: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
     NODE_CERT_ROWS: >-
       {{ groups['backend'][:1] | map('extract', hostvars, 'slm_node_id') | select('defined')
          | map('urlencode') | map('replace', '/', '%2F') | join(',') }}
@@ -45,7 +45,7 @@
 
 - name: "Backend CA | Read the fleet CA from the SLM manager (#23858)"
   ansible.builtin.slurp:
-    src: /etc/autobot/ca/ca-cert.pem
+    src: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}/ca-cert.pem"
   register: _backend_ca_from_slm
   delegate_to: "{{ slm_manager_inventory_host }}"
   when: "'ready' in _backend_ca_ready.stdout_lines | default([])"

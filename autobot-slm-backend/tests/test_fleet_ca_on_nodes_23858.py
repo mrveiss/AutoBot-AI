@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The fleet CA goes on a node only when every node has a certificate from it (#23858)."""
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -74,6 +75,29 @@ def test_it_waits_for_every_node_and_names_the_missing_ones(tmp_path, ca) -> Non
 def test_an_expired_certificate_holds_it_up(tmp_path, ca) -> None:
     _record(ca, "db", _certificate(tmp_path / "db", ca, days=0))
     assert _waiting(ca, "db") == "waiting for db (its certificate has expired)"
+
+
+def test_nobody_gets_a_ca_that_has_expired(tmp_path, ca) -> None:
+    """A node that has it would refuse every other node, whatever their certificates say."""
+    _record(ca, "db", _certificate(tmp_path / "db", ca))
+    assert _waiting(ca, "db") == "ready"
+    cert, expired = ca / "ca-cert.pem", tmp_path / "expired.pem"
+    _openssl("x509", "-in", cert, "-signkey", ca / "ca-key.pem", "-days", 0, "-out", expired)
+    expired.replace(cert)
+    assert _waiting(ca, "db") == "waiting for a fleet CA that is valid at this time"
+
+
+def test_the_folder_of_the_ca_is_one_setting() -> None:
+    home = 'autobot_fleet_ca_dir: "/etc/autobot/ca"'
+    assert home in (_ANSIBLE / "inventory/group_vars/all.yml").read_text(encoding="utf-8")
+    uses = [
+        f"{path.name}: {line.strip()}"
+        for path in _ANSIBLE.rglob("*.yml")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.search(r"/etc/autobot/ca(?![\w-])", line) and not line.startswith(("#", home))
+    ]
+    assert len(uses) > 5, "found nothing to check"
+    assert [use for use in uses if "autobot_fleet_ca_dir | default('/etc/autobot/ca')" not in use] == []
 
 
 def test_a_node_that_moved_to_another_address_holds_it_up(tmp_path, ca) -> None:

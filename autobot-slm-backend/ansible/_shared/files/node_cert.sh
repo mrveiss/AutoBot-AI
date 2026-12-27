@@ -44,6 +44,11 @@ verifies_with() {  # $1 CA file  $2 certificate
     openssl verify -no_check_time -no-CApath -no-CAstore -CAfile "$1" -untrusted "$2" "$2" >/dev/null 2>&1
 }
 
+# The same, at this moment: neither the certificate nor what signed it has expired.
+valid_now() {  # $1 CA file  $2 certificate
+    openssl verify -no-CApath -no-CAstore -CAfile "$1" -untrusted "$2" "$2" >/dev/null 2>&1
+}
+
 from_ca() {  # $1 certificate
     verifies_with <(printf '%s\n' "$NODE_CERT_CA") "$1"
 }
@@ -109,6 +114,7 @@ sign() {
         die "unusable request"
     [[ "$asked" == "subject=OU=Fleet,O=AutoBot,CN=${NODE_CERT_CN}" ]] || die "the request is for another subject"
     [[ "$NODE_CERT_SAN" =~ ^(DNS|IP):[A-Za-z0-9._:-]+(,(DNS|IP):[A-Za-z0-9._:-]+)*$ ]] || die "unusable names"
+    openssl x509 -in "${NODE_CERT_CA_DIR}/ca-cert.pem" -noout -checkend 0 >/dev/null || die "the fleet CA has expired"
     openssl x509 -req -sha256 -days "$VALID_DAYS" -set_serial "0x$(openssl rand -hex 16)" \
         -in <(printf '%s\n' "$NODE_CERT_CSR") \
         -CA "${NODE_CERT_CA_DIR}/ca-cert.pem" -CAkey "${NODE_CERT_CA_DIR}/ca-key.pem" \
@@ -187,8 +193,17 @@ ready_to_replace() {  # $1 in use  $2 new
 
 put_back() {  # $1 in use  $2 copy, or nothing when there was no file
     if [[ -z "$2" ]]; then rm -f "$1"; return; fi
-    cp -p "$2" "$new/old"
-    mv -f "$new/old" "$1"
+    cp -p "$2" "$new/old" && mv -f "$new/old" "$1"
+}
+
+# After any step that failed: a new key beside the old certificate would stop every service that reads them.
+undo_deploy() {  # $1 why  $2 copy of the key  $3 copy of the certificate
+    local back=yes
+    put_back "$KEY" "$2" || back=""
+    put_back "$CERT" "$3" || back=""
+    [[ -n "$back" ]] || die "$1, and what was there before could not be put back"
+    reload_nginx || die "$1, and it does not accept what was there before either"
+    die "$1; the old one is back in place"
 }
 
 deploy() {
@@ -210,14 +225,10 @@ deploy() {
     install -m 600 "$key" "$new/key"
     ready_to_replace "$KEY" "$new/key"; old_key="$backup"
     ready_to_replace "$CERT" "$new/cert"; old_cert="$backup"
-    mv -f "$new/key" "$KEY"
-    mv -f "$new/cert" "$CERT"
-    if ! reload_nginx; then
-        put_back "$KEY" "$old_key"
-        put_back "$CERT" "$old_cert"
-        reload_nginx || die "nginx did not take the new certificate, nor what was there before"
-        die "nginx did not take the new certificate; the old one is back in place"
+    if ! { mv -f "$new/key" "$KEY" && mv -f "$new/cert" "$CERT"; }; then
+        undo_deploy "the new certificate and key could not be put in place" "$old_key" "$old_cert"
     fi
+    reload_nginx || undo_deploy "nginx did not take the new certificate" "$old_key" "$old_cert"
     echo "deployed"
 }
 
@@ -245,6 +256,7 @@ not_ready() {  # $1 record  $2 address or nothing; prints why the others would r
     [[ "$(cat "$1")" != none ]] || return 0
     from_ca "$1" || { echo "its certificate is not from the fleet CA"; return; }
     openssl x509 -in "$1" -noout -checkend 0 >/dev/null || { echo "its certificate has expired"; return; }
+    valid_now "${NODE_CERT_CA_DIR}/ca-cert.pem" "$1" || { echo "its certificate is not valid at this time"; return; }
     [[ -z "$2" ]] || [[ -z "$(NODE_CERT_SAN="$(san_entry "$2")" missing_name "$1")" ]] ||
         echo "its certificate does not carry $2"
 }
@@ -257,6 +269,10 @@ waiting() {
     local entries entry why missing=""
     entries="$(rows)" || die "${entries#failed: }"
     NODE_CERT_CA="$(cat "${NODE_CERT_CA_DIR}/ca-cert.pem")"
+    if ! valid_now "${NODE_CERT_CA_DIR}/ca-cert.pem" "${NODE_CERT_CA_DIR}/ca-cert.pem"; then
+        echo "waiting for a fleet CA that is valid at this time"
+        return
+    fi
     for entry in $entries; do
         why="$(not_ready "${NODE_CERT_CA_DIR}/nodes/${entry%%=*}.pem" "$([[ "$entry" != *=* ]] || echo "${entry#*=}")")"
         [[ -z "$why" ]] || missing+="${missing:+, }${entry%%=*} (${why})"

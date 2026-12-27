@@ -668,6 +668,10 @@ slm_systemd_unit_dir: /etc/systemd/system
 # to the Python home and fails on any bare literal outside them.
 autobot_tls_remote_cert_dir: "/etc/autobot/certs"
 
+# #23858: where the SLM manager keeps the fleet CA (ca-cert.pem, ca-key.pem) and a copy of the certificate
+# each node uses (nodes/). Files that read it fall back to the same value where group_vars are not loaded.
+autobot_fleet_ca_dir: "/etc/autobot/ca"
+
 # #19832: the reverse proxies whose X-Forwarded-For the SLM backend may trust (login rate limit,
 # api/login_rate_limit.py -> get_client_ip). SLM_TRUSTED_PROXIES REPLACES the backend's built-in
 # list (config.py _get_trusted_proxies), so it carries loopback, this SLM node, its inventory

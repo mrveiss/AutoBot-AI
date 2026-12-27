@@ -19,7 +19,7 @@
 
 - name: "Fleet CA | Give it to this node when every node can be verified"
   vars:
-    node_cert_ca_dir: /etc/autobot/ca
+    node_cert_ca_dir: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
     fleet_ca_waiting: >-
       {{ _fleet_ca_waiting.stdout_lines | default([]) | select('match', '^(ready|waiting for )') | first | default('') }}
     fleet_ca_trust: >-

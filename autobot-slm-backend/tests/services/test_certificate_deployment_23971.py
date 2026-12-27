@@ -153,6 +153,26 @@ def test_the_old_pair_comes_back_when_nginx_refuses_the_new_one(tmp_path) -> Non
     assert _in_use(node) == old
 
 
+def test_the_old_pair_comes_back_when_the_certificate_cannot_be_moved(tmp_path) -> None:
+    """The key is in place by then, and a new key beside the old certificate serves nobody."""
+    node, new, tools = _node(tmp_path), _pair(tmp_path / "new"), tmp_path / "tools"
+    old = _in_use(node)
+    tools.mkdir()
+    (tools / "mv").write_text('#!/bin/bash\n[[ "$2" != */new.*/cert ]] && exec /bin/mv "$@"\n', encoding="utf-8")
+    (tools / "mv").chmod(0o755)
+    answer = _on_node(tmp_path, node, new)
+    assert answer == "failed: the new certificate and key could not be put in place; the old one is back in place"
+    assert _in_use(node) == old
+
+
+def test_it_is_recorded_for_every_inventory_name_of_the_machine() -> None:
+    (play,) = yaml.safe_load((_ANSIBLE / "deploy-certificate.yml").read_text(encoding="utf-8"))
+    find, record = play["tasks"][-2:]
+    assert find["ansible.builtin.import_tasks"] == "_shared/tasks/node_cert_rows.yml"
+    assert record["ansible.builtin.include_tasks"] == "_shared/tasks/place_fleet_ca.yml"
+    assert "node_cert_names_rows" not in record["vars"], "it would hide the names that were found"
+
+
 def test_one_that_the_other_nodes_would_refuse_is_not_deployed(tmp_path) -> None:
     authority = _pair(tmp_path / "ca")
     ca = (authority / "cert.pem").read_text(encoding="utf-8")

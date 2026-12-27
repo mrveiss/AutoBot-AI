@@ -57,7 +57,8 @@ def test_without_names_it_gets_its_common_name(tmp_path, name, check) -> None:
 def test_one_that_an_authority_signed_is_refused_with_the_reason(tmp_path) -> None:
     authority = _self_signed(tmp_path, "/CN=Company Root")
     request, signed = tmp_path / "request.pem", tmp_path / "signed.pem"
-    _openssl("req", "-new", "-key", tmp_path / "key.pem", "-subj", "/CN=node1", "-out", request)
+    own_key = ("-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / "node-key.pem")
+    _openssl("req", "-new", *own_key, "-subj", "/CN=node1", "-out", request)
     issue = ("x509", "-req", "-in", request, "-CA", authority, "-CAkey", tmp_path / "key.pem", "-set_serial", 1)
     _openssl(*issue, "-out", signed)
     with pytest.raises(CertificateNotRenewable, match="does not hold its key.*current one stays in use"):

@@ -2528,23 +2528,9 @@
   tags: [certificates]
 
   tasks:
-    # A machine can be in the inventory more than once (the co-located frontend is its own row). The rows
-    # share one certificate, so one of them does the work, for the names of all. From the inventory, not
-    # from facts: a limited run must arrive at the same names.
+    # One of the names a machine has here does the work, for all of them.
     - name: "[PLAY 2b-cert] Certificate | Find the inventory names of this machine"
-      ansible.builtin.set_fact:
-        node_cert_names_rows: >-
-          {{ ([inventory_hostname]
-              + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-                  + groups['database'] | default([])) | map('extract', hostvars)
-                 | selectattr('ansible_host', 'defined')
-                 | selectattr('ansible_host', 'equalto', ansible_host | default(inventory_hostname))
-                 | map(attribute='inventory_hostname') | list)
-              + ((groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
-                  + groups['database'] | default([])) | map('extract', hostvars)
-                 | selectattr('ansible_connection', 'defined') | selectattr('ansible_connection', 'equalto', 'local')
-                 | map(attribute='inventory_hostname') | list
-                 if ansible_connection | default('') == 'local' else [])) | unique | sort }}
+      ansible.builtin.import_tasks: ../_shared/tasks/node_cert_rows.yml
 
     # The condition stays on the include: inside, it would also decide the CA steps, which run once.
     - name: "[PLAY 2b-cert] Certificate | Replace one that AutoBot signed itself"

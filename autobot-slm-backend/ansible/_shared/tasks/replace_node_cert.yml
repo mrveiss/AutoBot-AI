@@ -20,7 +20,7 @@
 
 - name: "Certificate | Move this node to a certificate from the fleet CA"
   vars:
-    node_cert_ca_dir: /etc/autobot/ca
+    node_cert_ca_dir: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
     # From the rows, not from the one that runs: a limited run must ask for the same name.
     node_cn: "autobot-{{ node_cert_names_rows | first | lower | replace(' ', '-') }}"
     # A node does not choose its own names: its facts count only on the machine that holds the CA key.

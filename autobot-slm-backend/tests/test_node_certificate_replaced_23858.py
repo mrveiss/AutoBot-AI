@@ -5,6 +5,7 @@
 """An update gives a node a certificate from the fleet CA, for the key it has (#23858)."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -175,7 +176,9 @@ def _rows(host: str, inventory: dict[str, dict]) -> list[str]:
     """The inventory names that share *host*'s certificate, as the update works them out."""
     env = Environment(autoescape=False, undefined=ChainableUndefined)  # noqa: S701 - an Ansible expression, not HTML
     env.filters["extract"] = lambda key, table: table[key]
-    find = _certificate_play()["tasks"][0]["ansible.builtin.set_fact"]["node_cert_names_rows"]
+    assert _certificate_play()["tasks"][0]["ansible.builtin.import_tasks"] == "../_shared/tasks/node_cert_rows.yml"
+    (task,) = yaml.safe_load((_ANSIBLE / "_shared/tasks/node_cert_rows.yml").read_text(encoding="utf-8"))
+    find = task["ansible.builtin.set_fact"]["node_cert_names_rows"]
     hostvars = {name: {"inventory_hostname": name, **values} for name, values in inventory.items()}
     groups = {"slm_server": ["slm"], "infrastructure": [*inventory]}
     expression = env.compile_expression(find.strip().removeprefix("{{").removesuffix("}}"))
@@ -196,6 +199,47 @@ def test_two_rows_on_one_machine_share_one_certificate() -> None:
     assert _rows("npu", inventory) == ["npu"]
 
 
+def _makes_a_new_one(exists: bool, expiring: bool, names: list[str] | None) -> bool:
+    """Whether the step that makes sure there is a certificate writes a self-signed one."""
+    env = Environment(autoescape=False)  # noqa: S701 - an Ansible expression, not HTML
+    env.filters["regex_replace"] = lambda value, pattern, new: re.sub(pattern, new, value)
+    tasks = yaml.safe_load((_ANSIBLE / "_shared/tasks/ensure_node_tls_cert.yml").read_text(encoding="utf-8"))
+    (decide,) = [t for t in tasks if "autobot_node_cert_make" in t.get("ansible.builtin.set_fact", {})]
+    acting = [t for t in tasks if t.get("when") == "autobot_node_cert_make | bool"]
+    assert ["cp -p" in str(t) for t in acting] == [True, False, False], "a copy, then a new one, then the note of it"
+    expression = decide["ansible.builtin.set_fact"]["autobot_node_cert_make"].strip()
+    return env.compile_expression(expression.removeprefix("{{").removesuffix("}}"))(
+        autobot_node_cert_stat={"stat": {"exists": exists}},
+        autobot_node_cert_valid={"rc": int(expiring)} if exists else {},
+        autobot_node_cert_names_read={"rc": int(names is None), "stdout_lines": names or []} if exists else {},
+    )
+
+
+def test_only_one_that_autobot_signed_itself_is_made_again() -> None:
+    """Were it, a failure before the step above would leave a node that the others refuse."""
+    own = ["subject=CN=a,O=AutoBot,C=US", "issuer=CN=a,O=AutoBot,C=US"]
+    for other in (
+        ["subject=CN=a,O=AutoBot", "issuer=CN=AutoBot-CA,O=AutoBot"],
+        ["subject=O=Company", "issuer=O=Company"],
+    ):
+        assert not _makes_a_new_one(exists=True, expiring=True, names=other)
+    assert _makes_a_new_one(exists=True, expiring=True, names=own)
+    assert not _makes_a_new_one(exists=True, expiring=False, names=own)
+    assert _makes_a_new_one(exists=False, expiring=False, names=None)
+    assert _makes_a_new_one(exists=True, expiring=True, names=None), "one that cannot be read"
+
+
+def test_a_role_restarts_its_service_only_for_a_new_one() -> None:
+    flags = [
+        line.strip()
+        for path in _ANSIBLE.glob("roles/*/tasks/*.yml")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "_cert_rotated: " in line
+    ]
+    assert len(flags) == 3
+    assert all(flag.endswith('"{{ autobot_node_cert_make | bool }}"') for flag in flags)
+
+
 def test_the_update_does_it_and_cannot_fail_on_it() -> None:
     play = _certificate_play()
     assert set(play["hosts"].split(":")) == {"slm_server", "infrastructure", "database"}
@@ -204,6 +248,8 @@ def test_the_update_does_it_and_cannot_fail_on_it() -> None:
     provision = yaml.safe_load((_ANSIBLE / "playbooks/provision-fleet-roles.yml").read_text(encoding="utf-8"))
     (sign,) = [task for play in provision for task in play.get("tasks") or [] if "/replace_node_cert.yml" in str(task)]
     assert sign["when"] == "autobot_node_cert_created | default(false) | bool", "only the update replaces an old one"
+    (phase,) = [play for play in provision if sign in (play.get("tasks") or [])]
+    assert phase["tags"] == ["always"], "a run for one role can make a certificate as well"
     (step,) = yaml.safe_load((_ANSIBLE / "_shared/tasks/replace_node_cert.yml").read_text(encoding="utf-8"))
     assert "when" not in step, "a condition here would also decide the steps that run once for all nodes"
     assert "NOT REPLACED, the old certificate stays in use" in str(step["rescue"])
