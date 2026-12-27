@@ -139,12 +139,12 @@ function formatChecked(value: string | undefined): string {
       <div class="flex items-center gap-3 mb-3 text-sm text-autobot-text-tertiary">
         <span>{{ $t('fullTreeDriftPanel.checkedAt', { value: formatChecked(report.checked_at) }) }}</span>
         <span>{{ $t('fullTreeDriftPanel.totalCompared', { count: report.total_compared }) }}</span>
-        <span :class="report.total_drift > 0 ? 'text-autobot-pill-bad-fg font-medium' : 'text-autobot-pill-ok-fg font-medium'">
+        <span :class="report.total_drift > 0 ? 'text-autobot-error font-medium' : 'text-autobot-pill-ok-fg font-medium'">
           {{ $t('fullTreeDriftPanel.totalDrift', { count: report.total_drift }) }}
         </span>
       </div>
 
-      <div v-if="report.errors.length" class="mb-3 text-sm text-autobot-pill-bad-fg">
+      <div v-if="report.errors.length" class="mb-3 text-sm text-autobot-error">
         <div v-for="msg in report.errors" :key="msg">{{ msg }}</div>
       </div>
 
@@ -188,7 +188,7 @@ function formatChecked(value: string | undefined): string {
           </div>
 
           <div v-if="showsGroup('removed_from_source') && filesByVerdict(component, 'removed_from_source').length" class="mb-2">
-            <div class="text-xs font-medium text-autobot-pill-bad-fg mb-1">{{ $t('fullTreeDriftPanel.filter.removed_from_source') }}</div>
+            <div class="text-xs font-medium text-autobot-error mb-1">{{ $t('fullTreeDriftPanel.filter.removed_from_source') }}</div>
             <ul class="text-xs font-mono text-autobot-text-secondary space-y-0.5">
               <li v-for="file in filesByVerdict(component, 'removed_from_source')" :key="file.path">
                 {{ file.path }}

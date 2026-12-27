@@ -62,6 +62,20 @@ if [ -z "${PROJECT_ROOT:-}" ]; then
 fi
 export PROJECT_ROOT
 
+# What autobot_ollama_url (section 5) asks about: the address variables in this shell's ENVIRONMENT,
+# quoted as the .env reader reads them. Noted here, before .env overwrites what the caller set.
+_AUTOBOT_OLLAMA_ENV_FILE="${PROJECT_ROOT}/.env"
+_autobot_note_ollama_environment() {
+    local _ssot_name _ssot_value
+    _AUTOBOT_OLLAMA_CALLER=""
+    for _ssot_name in AUTOBOT_OLLAMA_ENDPOINT AUTOBOT_OLLAMA_URL AUTOBOT_OLLAMA_HOST AUTOBOT_OLLAMA_PORT OLLAMA_URL OLLAMA_HOST; do
+        [ -n "${!_ssot_name+x}" ] && [[ "${!_ssot_name@a}" == *x* ]] || continue
+        _ssot_value=${!_ssot_name//\\/\\\\}
+        _AUTOBOT_OLLAMA_CALLER+="${_ssot_name}='${_ssot_value//\'/\\\'}'"$'\n'
+    done
+}
+_autobot_note_ollama_environment
+
 # ---------------------------------------------------------------------------
 # 2. Load the master .env -- the exact file autobot_shared/ssot_config.py reads
 #    (env_file=PROJECT_ROOT/.env). Same mechanism used by the pre-existing
@@ -95,6 +109,11 @@ fi
 #    `:=` only assigns when the variable is unset or empty, so a value already
 #    exported by .env above (or by the calling script/environment) always wins.
 # ---------------------------------------------------------------------------
+
+# The Ollama pair is exported only when the caller or .env set it (#18357): a child process would
+# read an exported default as a chosen host, above OLLAMA_URL and OLLAMA_HOST. A blank is not set.
+[ -n "${AUTOBOT_OLLAMA_HOST:-}" ] || unset AUTOBOT_OLLAMA_HOST
+[ -n "${AUTOBOT_OLLAMA_PORT:-}" ] || unset AUTOBOT_OLLAMA_PORT
 
 # VMConfig -- Issue #2953: 127.0.0.1 for single-host installs, overridden by
 # .env AUTOBOT_*_HOST on distributed installs.
@@ -276,10 +295,10 @@ export AUTOBOT_NODESOURCE_BASE_URL NODE_MAJOR
 
 export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_REDIS_HOST AUTOBOT_AI_STACK_HOST AUTOBOT_BROWSER_SERVICE_HOST \
-    AUTOBOT_SLM_HOST AUTOBOT_OLLAMA_HOST AUTOBOT_CHROMADB_HOST \
+    AUTOBOT_SLM_HOST AUTOBOT_CHROMADB_HOST \
     AUTOBOT_BACKEND_PORT AUTOBOT_BACKEND_TLS_PORT AUTOBOT_FRONTEND_PORT AUTOBOT_FRONTEND_HTTP_PORT AUTOBOT_FRONTEND_TLS_PORT AUTOBOT_NPU_WORKER_PORT AUTOBOT_NPU_WORKER_WINDOWS_PORT \
     AUTOBOT_REDIS_PORT AUTOBOT_AI_STACK_PORT AUTOBOT_BROWSER_SERVICE_PORT \
-    AUTOBOT_OLLAMA_PORT AUTOBOT_VNC_PORT AUTOBOT_CHROMADB_PORT AUTOBOT_GRAFANA_PORT \
+    AUTOBOT_VNC_PORT AUTOBOT_CHROMADB_PORT AUTOBOT_GRAFANA_PORT \
     AUTOBOT_REDIS_PASSWORD \
     AUTOBOT_API_TIMEOUT \
     AUTOBOT_NOVNC_PATH NETWORK_SUBNET \
@@ -290,7 +309,8 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
 # hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already
 # resolved here, so a caller never dials an empty host (#19316).
 ssot_load_env_files() {
-    local _file _name
+    local _file _name _exported
+    _exported=" $(compgen -e | tr '\n' ' ')"
     local -A _resolved=()
     for _name in "${!AUTOBOT_@}"; do
         if [[ "${_name}" == *_HOST ]]; then _resolved[${_name}]="${!_name}"; fi
@@ -302,8 +322,15 @@ ssot_load_env_files() {
     done
     set +a
     for _name in "${!_resolved[@]}"; do
-        if [ -z "${!_name:-}" ]; then export "${_name}=${_resolved[${_name}]}"; fi
+        [ -z "${!_name:-}" ] || continue
+        if [[ "${_exported}" == *" ${_name} "* ]]; then
+            export "${_name}=${_resolved[${_name}]}"
+        else
+            unset "${_name}" # a default stays a plain variable, as it was before the file blanked it
+            printf -v "${_name}" '%s' "${_resolved[${_name}]}"
+        fi
     done
+    _autobot_note_ollama_environment # a loaded file's address reaches a child, so it counts
 }
 
 # ---------------------------------------------------------------------------
@@ -321,3 +348,44 @@ if ! declare -p VMS >/dev/null 2>&1; then
         ["browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
     )
 fi
+
+# ---------------------------------------------------------------------------
+# 5. The Ollama address clients dial (#18357). AUTOBOT_OLLAMA_HOST/PORT above are only two of
+#    its inputs, so a script asks here; the precedence stays in autobot_shared.
+# ---------------------------------------------------------------------------
+
+# _autobot_repo_python ROOT -- the interpreter the checkout's own resolver accepts; non-zero in a tree without it.
+_autobot_repo_python() {
+    local resolver="$1/scripts/lib/hook-python.sh"
+    [ -r "${resolver}" ] || return 1
+    # shellcheck source=../../../../scripts/lib/hook-python.sh
+    (. "${resolver}" && resolve_repo_python --root "$1" --require dotenv --require pydantic_settings) 2>/dev/null
+}
+
+# autobot_ollama_url -- print the URL the backend reading PROJECT_ROOT/.env dials; no output and
+# non-zero when nothing can say. As in the backend, a variable the caller set outranks .env.
+# A child of this shell also sees what .env exported, with any ${...} already filled in, so it can answer where we cannot.
+_AUTOBOT_OLLAMA_QUERY_TIMEOUT_S=10
+autobot_ollama_url() {
+    local root text="" url py
+    local -a limit=()
+    command -v timeout >/dev/null 2>&1 && limit=(timeout "${_AUTOBOT_OLLAMA_QUERY_TIMEOUT_S}")
+    root="$(cd "${PROJECT_ROOT}" 2>/dev/null && pwd)" || return 1
+    if [ -e "${_AUTOBOT_OLLAMA_ENV_FILE}" ]; then
+        text="$(cat "${_AUTOBOT_OLLAMA_ENV_FILE}" 2>/dev/null)" || return 1
+    fi
+    # The extra line keeps the input non-empty: no .env means the defaults, not "unknown".
+    text="${text}"$'\n'"${_AUTOBOT_OLLAMA_CALLER}SSOT_SHELL_QUERY=1"
+    for py in "${root}/autobot-backend/venv/bin/python" "${root}/venv/bin/python" "${root}/.venv/bin/python" repo; do
+        [ "${py}" != repo ] || py="$(_autobot_repo_python "${root}")" || continue
+        command -v "${py}" >/dev/null 2>&1 || continue
+        url="$(cd / && printf '%s\n' "${text}" | PYTHONPATH="${root}" ${limit[@]+"${limit[@]}"} "${py}" -B -m autobot_shared.ssot_ollama_env_file 2>/dev/null)" || continue
+        case "${url}" in
+            http://* | https://*)
+                printf '%s\n' "${url}"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}

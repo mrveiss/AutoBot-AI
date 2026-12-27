@@ -28,6 +28,10 @@ And a URL rebuilt from the parts: an f-string holding ``://`` that formats ``vm.
 (an attribute, a ``get_host``/``get_port``/registry lookup, or a local name bound from one). It drops the scheme
 and path that ``config.ollama_url`` keeps. ``_REBUILDS`` names the sites that may, with the reason.
 
+Also refused (#18357): a new read of ``ServiceURLs.OLLAMA_LOCAL``, a fixed loopback address whatever is configured.
+This check alone also covers the infrastructure scripts, their test-named ones too.
+NOT detected: the name inside a string, or a shell script.
+
 Scope: backend, SLM backend and shared; every ``tests`` directory and test module is skipped on purpose.
 """
 
@@ -472,6 +476,34 @@ def test_no_new_module_rebuilds_the_ollama_url():
         if lines:
             found[rel] = len(lines)
     assert found == {rel: count for rel, (count, _why) in _REBUILDS.items()}, "use config.ollama_url"
+
+
+#: file -> (reads, why it means the Ollama on this machine). Exact, like ``_REBUILDS``.
+_LOOPBACK_READS = {
+    "autobot-infrastructure/shared/scripts/utilities/optimize_gpu_usage.py": (1, "tunes this machine's own GPU"),
+}
+
+
+def loopback_reads(tree: ast.AST) -> list[int]:
+    """Lines that read ``.OLLAMA_LOCAL``."""
+    return [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "OLLAMA_LOCAL"]
+
+
+def test_the_detector_sees_a_read_of_the_loopback_constant():
+    assert loopback_reads(parse_cache.parse("u = ServiceURLs.OLLAMA_LOCAL"))
+    assert not loopback_reads(parse_cache.parse("u = config.ollama_url"))
+
+
+def test_no_new_reader_of_the_loopback_ollama_constant():
+    root = repo_root()
+    found = {}
+    for rel in tracked_paths(root, *ROOTS, "autobot-infrastructure/shared/scripts"):
+        # an infrastructure "test_*.py" is a script an operator runs, so its name does not excuse it
+        if rel.endswith(".py") and (rel.startswith("autobot-infrastructure/") or _is_scanned(rel)):
+            lines = loopback_reads(parse_cache.parse((root / rel).read_text(encoding="utf-8", errors="replace")))
+            if lines:
+                found[rel] = len(lines)
+    assert found == {rel: count for rel, (count, _why) in _LOOPBACK_READS.items()}, "use config.ollama_url"
 
 
 def test_no_production_module_reads_config_ollama_host():
