@@ -89,6 +89,18 @@
         (groups['slm_server'] | default([]) | length == 0) or
         (groups['infrastructure'] | default([]) | length == 0)
 
+    # Before the sync: a refused branch must not leave the SLM's checkout switched to it (#20782).
+    - name: "[PRE-FLIGHT] ABORT - Not on allowed branch"
+      fail:
+        msg: >-
+          Branch '{{ deploy_ref }}' not in allowed list
+          ({{ allowed_branches | join(', ') }}).
+          Override: -e skip_branch_check=true
+      when:
+        - not skip_branch_check | bool
+        - not deploy_is_rollback | bool
+        - deploy_ref not in allowed_branches
+
     # #16310: no `depth:` -- a shallow clone made services/sync_deletions.py's
     # bootstrap plan (`git log --diff-filter=AR` over the WHOLE history) see
     # only the one commit this fetch kept, so it silently reported "nothing
@@ -161,27 +173,20 @@
           - "  Method:  git pull → git archive"
           - ""
 
-    - name: "[PRE-FLIGHT] ABORT - Not on allowed branch"
-      fail:
-        msg: >-
-          Branch '{{ deploy_ref }}' not in allowed list
-          ({{ allowed_branches | join(', ') }}).
-          Override: -e skip_branch_check=true
-      when:
-        - not skip_branch_check | bool
-        - not deploy_is_rollback | bool
-        - deploy_ref not in allowed_branches
-
     - name: "[PRE-FLIGHT] Create deploy archive directory"
       file:
         path: "{{ deploy_tmp }}"
         state: directory
         mode: '0755'
 
+    # pipefail: without it a failing `git archive` leaves an empty archive and this step is still green (#20782).
     - name: "[PRE-FLIGHT] Create component archives"
       shell: >-
+        set -o pipefail;
         git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
         -- {{ item.path }} | gzip > {{ deploy_tmp }}/{{ item.name }}.tar.gz
+      args:
+        executable: /bin/bash
       loop:
         - { name: slm-backend, path: autobot-slm-backend/ }
         - { name: slm-frontend, path: autobot-slm-frontend/ }
@@ -212,9 +217,12 @@
     # #11424 — the aiml deploy must not be lost in the canonical consolidation).
     - name: "[PRE-FLIGHT] Create AI Stack archive"
       shell: >-
+        set -o pipefail;
         git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
         -- autobot-infrastructure/shared/docker/ai-stack/
         | gzip > {{ deploy_tmp }}/ai-stack.tar.gz
+      args:
+        executable: /bin/bash
       changed_when: true
       tags: [always, ai-stack, aiml]
 
