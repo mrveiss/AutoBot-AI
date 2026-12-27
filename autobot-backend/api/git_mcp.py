@@ -33,7 +33,7 @@ from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from api.git_resource_address import GitResourceAddress
+from api.git_resource_address import FORM, GitResourceAddress
 from api.schemas_code import (
     GIT_DEFAULT_REPO_PATH,
     GitBlameRequest,
@@ -909,10 +909,8 @@ async def get_git_mcp_status() -> Metadata:
 
 def _allowed_resource(uri: str) -> GitResourceAddress:
     """The resource *uri* names, in a repository on the allow-list; 400 or 403 otherwise."""
-    try:
-        address = GitResourceAddress.parse(uri)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if (address := GitResourceAddress.parse(uri)) is None:
+        raise HTTPException(status_code=400, detail=f"Invalid git:// URI. Expected: {FORM}")
     if not is_repository_allowed(address.repo_path):
         raise HTTPException(status_code=403, detail="Repository not in whitelist")
     if address.kind == "branch" and not is_branch_name(address.identifier):

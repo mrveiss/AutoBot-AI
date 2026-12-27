@@ -20,7 +20,7 @@ _WHO = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit
 
 
 def _git(folder: Path, *command: str) -> None:
-    subprocess.run(  # nosec B603 B607 - fixed commands on a repository this test made
+    subprocess.run(  # nosec B603 B607  # fixed commands on a repository this test made
         ["git", *command], cwd=folder, check=True, capture_output=True, env=scrubbed_git_env()
     )
 

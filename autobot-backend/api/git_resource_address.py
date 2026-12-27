@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote
 
 SCHEME = "git://"
 KINDS = ("commit", "branch", "diff")
+FORM = f"{SCHEME}<repository path>/<{'|'.join(KINDS)}>/<identifier>"
 
 
 @dataclass(frozen=True)
@@ -32,13 +33,11 @@ class GitResourceAddress:
         return f"{SCHEME}{quote(self.repo_path)}/{self.kind}/{quote(self.identifier, safe='')}"
 
     @classmethod
-    def parse(cls, uri: str) -> GitResourceAddress:
-        """The address written as *uri*; raises ``ValueError`` with the reason when it is not one."""
+    def parse(cls, uri: str) -> GitResourceAddress | None:
+        """The address written as *uri*, or None when it is not one."""
         if not uri.startswith(SCHEME):
-            raise ValueError("Only git:// URIs are supported")
+            return None
         repo_path, *rest = uri.removeprefix(SCHEME).rsplit("/", 2)
-        if len(rest) != 2 or not (repo_path and rest[1]):
-            raise ValueError("Invalid git:// URI format. Expected: git://repo/type/identifier")
-        if rest[0] not in KINDS:
-            raise ValueError(f"Unknown resource type: {rest[0]}")
+        if len(rest) != 2 or rest[0] not in KINDS or not (repo_path and rest[1]):
+            return None
         return cls(unquote(repo_path), rest[0], unquote(rest[1]))
