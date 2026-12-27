@@ -141,9 +141,10 @@ def get_storage_categories() -> list[StorageCategory]:
     for cat_def in get_protected_categories():
         result.append(_build_storage_category(cat_def, can_cleanup=False))
 
-    # Add cleanable categories (can_cleanup=True)
+    # Add cleanable categories; one the clean-up refuses (it holds the configured chat folder) is not offered
     for cat_def in get_cleanable_categories():
-        result.append(_build_storage_category(cat_def, can_cleanup=True))
+        refused = is_protected_dir(DATA_DIR, category_dir(DATA_DIR, cat_def["path"]))
+        result.append(_build_storage_category(cat_def, can_cleanup=not refused))
 
     return result
 

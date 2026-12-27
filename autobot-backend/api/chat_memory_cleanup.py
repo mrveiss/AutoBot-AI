@@ -32,6 +32,9 @@ logger = get_logger(__name__)
 #: How long one store may take. A cancelled delete waits for the store in progress, and the vector client has no limit.
 STORE_DELETE_LIMIT_S = TIMEOUT_HTTP_LONG
 
+#: Past the limit the store call in progress goes on in its thread, and the steps after it do not run.
+_UNKNOWN = "it is not known whether the"
+
 CHAT_KEPT = "The chat could not be deleted and is still there, but its saved memory is already gone. Try again."
 
 
@@ -60,6 +63,11 @@ def empty_cleanup() -> dict:
     return MemoryCleanupResult().model_dump()
 
 
+def outcome_unknown(cleanup: dict) -> bool:
+    """Whether a store ran past its limit in *cleanup*, so that its rows may still go, or be gone already."""
+    return any(key.endswith("_error") and (value or "").startswith(_UNKNOWN) for key, value in cleanup.items())
+
+
 async def purge_chat_memory(session_id: str, into: dict | None = None) -> dict:
     """Delete one chat's rows from both stores; a store that fails is reported, the other still runs.
 
@@ -77,6 +85,9 @@ async def purge_chat_memory(session_id: str, into: dict | None = None) -> dict:
     async def _purge(count_key: str, error_key: str, label: str, delete: Callable[[str], Awaitable[int]]) -> None:
         try:
             result[count_key] += await asyncio.wait_for(delete(session_id), STORE_DELETE_LIMIT_S)
+        except TimeoutError:
+            logger.error("Deleting the %s of session %s took too long; its outcome is unknown", label, session_id)
+            result[error_key] = f"{_UNKNOWN} {label} were deleted"
         except Exception as exc:  # the type only: a store's message may quote what it holds
             logger.error("Could not delete the %s of session %s (%s)", label, session_id, type(exc).__name__)
             result[error_key] = f"the {label} could not be deleted"

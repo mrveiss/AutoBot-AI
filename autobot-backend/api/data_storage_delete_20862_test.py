@@ -228,6 +228,8 @@ async def test_a_bulk_cleanup_cannot_reach_chats_that_are_configured_to_be_elsew
     assert refused.value.status_code == 403 and _content(kept / "c1_chat.json") == b"log"
     request = data_storage.StorageCleanupRequest(category="security", dry_run=False)
     assert (await data_storage.cleanup_category(request, None)).files_removed == 1  # control: others are cleaned
+    listed = {category.path: category for category in data_storage.get_storage_categories()}
+    assert (listed["reports"].can_cleanup, listed["security"].can_cleanup) == (False, True), "nor is it offered"
 
 
 async def test_the_backup_cleanup_cannot_remove_the_chat_directory(route, monkeypatch):

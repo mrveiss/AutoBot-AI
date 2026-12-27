@@ -104,7 +104,7 @@ def table(monkeypatch, redis) -> Table:
     for read in ("verify_chain", "tail_report", "hash_at", "live_head_seq", "recorded_breaks", "new_failure_after"):
         monkeypatch.setattr(integrity, read, getattr(fake, read))
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
-    monkeypatch.setattr(integrity, "_last_report", None)
+    monkeypatch.setattr(chain_watch, "_last_report", None)
     fake.append(5)
     return fake
 
@@ -166,6 +166,28 @@ async def test_a_cut_tail_is_reported_and_stays_on_record(table, events, regrow,
         later = await chain_watch.verify_scheduled()
         assert _kinds(later) == {found} and later.tail_check == integrity.TAIL_BROKEN
     assert events.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("removed", "regrow", "found"),
+    [
+        (4, 4, {(chain.HEAD_REPLACED, 8), (chain.HEAD_REPLACED, 5)}),
+        (4, 2, {(chain.TAIL_TRUNCATED, 7), (chain.HEAD_REPLACED, 5)}),
+        (4, 0, {(chain.TAIL_TRUNCATED, 5)}),
+        (2, 2, {(chain.HEAD_REPLACED, 8)}),
+    ],
+    ids=["both replaced", "one cut, one replaced", "one cut that both see", "only the head"],
+)
+async def test_the_head_and_the_checkpoint_are_both_compared(table, events, removed, regrow, found) -> None:
+    await chain_watch.verify_scheduled()  # the checkpoint is at 5
+    table.append(3)
+    await chain_watch.publish_head()  # and the head at 8
+    _cut(table, removed, regrow=regrow)
+    report = await chain_watch.verify_scheduled()
+    assert _kinds(report) == found and len(report.findings) == len(found)
+    assert {(item["kind"], item["seq"]) for item in (await _mark()).breaks} == found
+    assert _kinds(await chain_watch.verify_scheduled()) == found, "neither may be lost with the checkpoint"
 
 
 @pytest.mark.asyncio
@@ -231,7 +253,7 @@ async def test_two_publications_that_see_the_same_break_report_it_once(table, ev
     _cut(table)
     seen = await chain_head.read_published()
     await chain_watch.publish_head()
-    monkeypatch.setattr(chain_watch, "_read_published", AsyncMock(return_value=seen))
+    monkeypatch.setattr(integrity, "published_with_breaks", AsyncMock(return_value=seen))
     await chain_watch.publish_head()
     events.assert_awaited_once()
 
@@ -387,6 +409,16 @@ async def test_a_mark_not_sealed_with_the_key_is_a_finding_and_is_replaced(table
 
 
 @pytest.mark.asyncio
+async def test_an_unreadable_mark_does_not_hide_what_the_checkpoint_shows(table, events, redis) -> None:
+    await chain_watch.verify_scheduled()
+    await _not_text(redis)
+    _cut(table)
+    report = await chain_watch.verify_scheduled()
+    assert _kinds(report) == {(chain.TAIL_TRUNCATED, 5), (chain.MARK_INVALID, 4)}
+    assert [item["seq"] for item in (await _mark()).breaks] == [5], "an unreadable mark is no break to keep"
+
+
+@pytest.mark.asyncio
 async def test_a_failure_writes_one_event_and_the_next_run_is_full(table, events) -> None:
     await chain_watch.verify_scheduled()
     table.rows[2].action = "auth.logout"
@@ -451,6 +483,18 @@ async def test_a_clean_run_over_part_of_the_chain_is_not_stored_as_the_result(ta
 
 
 @pytest.mark.asyncio
+async def test_without_redis_the_last_result_is_this_process_s_last_run_over_the_chain(
+    table, events, monkeypatch
+) -> None:
+    monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
+    await chain_watch.verify_scheduled()
+    table.append(2)
+    assert (await chain_watch.verify_now(4)).ok
+    result = await chain_watch.last_result()
+    assert (result["from_seq"], result["head_seq"]) == (1, 5), "the run over a part must not replace it"
+
+
+@pytest.mark.asyncio
 async def test_a_start_past_the_end_is_refused_and_raises_no_alarm(table, events) -> None:
     with pytest.raises(chain_watch.StartBeyondHead):
         await chain_watch.verify_now(7)
@@ -468,7 +512,7 @@ async def test_without_redis_the_run_reports_the_tail_as_unknown_and_stores_noth
     events.assert_not_awaited()
     monkeypatch.setattr(chain_head, "get_async_redis_client", working)
     await chain_watch._record_ok(report, full=True)  # Redis back in time for the write
-    assert await chain_watch.last_result() is None and (await chain_head.read_state()).last_ok == {}
+    assert await chain_head.stored_result() is None and (await chain_head.read_state()).last_ok == {}
 
 
 @pytest.mark.asyncio
@@ -484,7 +528,7 @@ async def test_without_redis_a_break_the_audit_log_names_is_still_reported(table
     monkeypatch.setattr(chain_head, "get_async_redis_client", working)
     await redis.flushall()  # it comes back empty, so no failure on record refuses the write
     await chain_watch._record_failed(report, covers_chain=True)
-    assert await chain_watch.last_result() is None and (await chain_head.read_state()).last_ok == {}
+    assert await chain_head.stored_result() is None and (await chain_head.read_state()).last_ok == {}
 
 
 @pytest.mark.asyncio
@@ -498,7 +542,7 @@ def test_a_report_lists_a_limited_number_of_findings_and_counts_them_all(monkeyp
     monkeypatch.setattr(integrity, "MAX_LISTED_FINDINGS", 3)
     report = IntegrityReport(ok=True, checked_at=_START)
     report.add(chain.Finding(chain.MAC_INVALID, seq) for seq in range(1, 11))
-    report.add_tail(chain.Finding(chain.TAIL_TRUNCATED, 11), [])
+    report.add_tail([chain.Finding(chain.TAIL_TRUNCATED, 11)], [])
     assert not report.ok and [f.kind for f in report.findings] == [chain.TAIL_TRUNCATED, *[chain.MAC_INVALID] * 3]
     assert integrity.report_summary(report)["finding_counts"] == {chain.MAC_INVALID: 10, chain.TAIL_TRUNCATED: 1}
 

@@ -11,7 +11,9 @@ route; only the Chroma collections are in memory and Redis is a set of tombstone
 import asyncio
 import json
 import sys
+import threading
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -313,8 +315,27 @@ async def test_a_memory_store_that_never_answers_is_reported_and_does_not_hold_t
     monkeypatch.setattr(chat_memory_cleanup, "STORE_DELETE_LIMIT_S", 0.5)
     monkeypatch.setattr(world.verbatim, "delete_session", lambda _session_id: asyncio.Event().wait())
     result = await asyncio.wait_for(purge_chat_memory(SID), 5)
-    assert result["verbatim_error"] and result["verbatim_turns_deleted"] == 0
+    assert result["verbatim_error"] == "it is not known whether the verbatim turns were deleted"
     assert (result["past_questions_deleted"], result["past_questions_error"]) == (1, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("held_in", "answer"), [(1, pytest.raises(HTTPException, match="known")), (2, nullcontext())])
+async def test_a_delete_that_goes_on_past_its_limit_is_recorded_as_unknown(world, monkeypatch, held_in, answer):
+    """The stores delete in a thread, which the limit cannot stop: the rows may still go after the answer."""
+    await _chat(world, SID)
+    release, passes, real = threading.Event(), [], world.verbatim.delete_session
+
+    async def _held(session_id):
+        passes.append(session_id)
+        return await (asyncio.to_thread(release.wait, 5) if len(passes) == held_in else real(session_id))
+
+    monkeypatch.setattr(chat_memory_cleanup, "STORE_DELETE_LIMIT_S", 0.5)
+    monkeypatch.setattr(world.verbatim, "delete_session", _held)
+    with answer:
+        await data_storage.delete_conversation(SID, MagicMock(), None)
+    release.set()
+    assert world.trail.events[1].metadata["failure"] == "memory_outcome_unknown"
 
 
 @pytest.mark.asyncio

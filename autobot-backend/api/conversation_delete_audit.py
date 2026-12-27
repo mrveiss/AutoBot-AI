@@ -22,6 +22,7 @@ from api.chat_memory_cleanup import (
     empty_cleanup,
     kept_chat_errors,
     memory_purged_for_delete,
+    outcome_unknown,
     purge_memory_after_delete,
 )
 from api.quarantine_read_audit import request_actor
@@ -102,7 +103,8 @@ async def _record_stopped(attempt: AuditEvent, exc: BaseException, done: dict[st
     """The outcome of a delete that raised or was cancelled: a fixed reason or the type, never the message."""
     failure = type(exc).__name__
     if isinstance(exc, MemoryCleanupRefused):
-        failure = "chat_kept_without_memory" if exc.detail == CHAT_KEPT else "memory_not_deleted"
+        not_deleted = "memory_outcome_unknown" if outcome_unknown(exc.cleanup) else "memory_not_deleted"
+        failure = "chat_kept_without_memory" if exc.detail == CHAT_KEPT else not_deleted
         done["memory_cleanup"] = exc.cleanup  # one store may have been cleared before the other failed
     await _record_outcome(attempt, ERROR, failure, done)
 
@@ -134,6 +136,7 @@ async def audited_conversation_delete(
         raise
     files, memory = done["files_deleted"], done["memory_cleanup"]
     memory_errors = [error for key, error in memory.items() if key.endswith("_error") and error]
-    failure = "files_remain" if errors else "memory_remains" if memory_errors else None if files else "not_found"
+    remains = "memory_outcome_unknown" if outcome_unknown(memory) else "memory_remains"
+    failure = "files_remain" if errors else remains if memory_errors else None if files else "not_found"
     await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, done)
     return files, errors + memory_errors, memory
