@@ -207,9 +207,9 @@ export type DriftResolveJobResponse = components['schemas']['DriftResolveJobResp
  * The states a component-resolve job row can hold.
  *
  * `ComponentSyncJobStatus.status` is `str` in the contract
- * (`autobot-slm-backend/models/schemas.py`); the assignment sites are
- * enumerable — running, queued (the #11437 requeue path), completed and
- * failed. `CodeSyncView.vue` branches on these literals.
+ * (`autobot-slm-backend/models/schemas.py`): running, queued (#11437 requeue), completed, failed and,
+ * since #24021, `not_confirmed` — the code is synced, but a service gave no healthy answer afterwards
+ * (`services/restart_outcome.py`). `CodeSyncView.vue` branches on these literals.
  *
  * #13851 adds `blocked`: the resolve refused because it would have deleted
  * deployed paths that source does not have. Deliberately NOT folded into
@@ -219,7 +219,7 @@ export type DriftResolveJobResponse = components['schemas']['DriftResolveJobResp
  * `code_sync.RESOLVE_STATUS_BLOCKED`, pinned across both languages by
  * `tests/api/test_resolve_deletion_guard_13851.py`.
  */
-export type ComponentSyncJobState = 'queued' | 'running' | 'completed' | 'failed' | 'blocked'
+export type ComponentSyncJobState = 'queued' | 'running' | 'completed' | 'failed' | 'blocked' | 'not_confirmed'
 
 // GET /api/code-sync/drift/resolve/status/{job_id}
 // (autobot-slm-backend/models/schemas.py:1701)

@@ -6,6 +6,7 @@
 
 import asyncio
 from collections import defaultdict
+from pathlib import Path
 
 import pytest
 
@@ -132,3 +133,9 @@ def test_a_save_that_fails_does_not_stop_the_restart():
         await ro.announce_own_restart([])
 
     asyncio.run(_go())
+
+
+def test_the_page_knows_the_status() -> None:
+    """The page narrows the job status to a list of literals; one it lacks would be a type error there."""
+    composable = Path(__file__).resolve().parents[2] / "autobot-slm-frontend" / "src" / "composables" / "useCodeSync.ts"
+    assert f"| '{ro.RESOLVE_STATUS_NOT_CONFIRMED}'" in composable.read_text(encoding="utf-8")
