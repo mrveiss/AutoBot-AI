@@ -36,6 +36,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
@@ -85,6 +86,10 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
     (_MASKING, "name"): (3, "a masking pattern's name, never a stored secret's"),
     ("autobot-backend/services/vault_bound_key.py", "exc"): (1, "a fixed text with an environment variable's name"),
     ("autobot-slm-backend/scripts/encrypt_sso_secrets.py", "exc"): (1, "an ImportError: it names a Python module"),
+    ("autobot-slm-backend/services/ansible_secrets.py", "exc"): (
+        1,
+        "DeploySecretUnavailable: its text names a key of the fixed _SECRET_TO_ANSIBLE_VAR and an exception type",
+    ),
     ("autobot-slm-backend/services/tls_credentials.py", "e"): (1, "a certificate parse error; it is public"),
     ("autobot_shared/credential_gated_registry.py", "name"): (1, "a provider's name in the registry"),
     ("autobot_shared/plugin_sdk/credential_binding.py", "name"): (1, "a plugin's name"),
@@ -182,7 +187,7 @@ def _calls(node: ast.AST, caught: frozenset[str]) -> Iterator[tuple[ast.Call, fr
 
 def _parts(source: str, only: tuple[str, ...]) -> list[ast.AST]:
     """The whole tree of *source*, or the functions and classes named in *only*."""
-    tree = ast.parse(source)
+    tree = parse(source)
     kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     return [n for n in ast.walk(tree) if isinstance(n, kinds) and n.name in only] if only else [tree]
 

@@ -471,8 +471,8 @@ async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> dict[
     except DeploySecretUnavailable as exc:
         if await asyncio.to_thread(consumes_deploy_secrets, ansible_dir, ansible_dir / playbook_name):
             raise
-        what = type(exc).__name__  # its text names the key, which stays out of the log (#21900)
-        logger.warning("%s: %s does not consume the deploy secrets, so it runs without them", what, playbook_name)
+        # The text names the key, one of the fixed names in _SECRET_TO_ANSIBLE_VAR, never a chosen name (#21900).
+        logger.warning("%s; %s does not consume the deploy secrets, so it runs without them", exc, playbook_name)
         return {}
 
 

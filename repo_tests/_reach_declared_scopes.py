@@ -427,6 +427,7 @@ _HERE_DECLARED_SCOPES = {
     "infra-backend-import-scan": ("autobot-infrastructure",),
     "captcha-type-fork-scan": ("autobot-backend", "autobot_shared"),
     "severity-enum-fork-scan": ("autobot-backend", "autobot_shared", "autobot-infrastructure"),
+    "secret-names-out-of-logs-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "session-ownership-validator-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "knowledge-metadata-parse-canonical": ("autobot-backend/api",),
     "monitoring-version-literals": ("docker-compose.yml", "autobot-infrastructure", "autobot-slm-backend/ansible"),
