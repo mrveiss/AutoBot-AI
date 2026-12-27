@@ -6,8 +6,8 @@
 
 ``api.audit`` proposes with the open findings of a verification. On approval this verifies again and records
 the acceptance only when every proposed finding is still there in the same state; otherwise it accepts nothing.
-The audit record with the reason and the findings is written first; without it nothing is accepted. It adds one
-``audit_chain_anchors`` row and the audit record of the outcome; no stored audit row is changed.
+The ``attempted`` audit record with the reason and the findings is written first; without it nothing is accepted.
+It adds one ``audit_chain_anchors`` row and the audit record of the outcome; no stored audit row is changed.
 """
 
 from __future__ import annotations
@@ -19,8 +19,9 @@ from autobot_shared.audit_chain_writer import chain_key
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.approval_four_eyes import is_self_approval
 from services.audit import acceptance, integrity
-from services.audit.taxonomy import AuditAction
-from services.kb_cleanup_proposals import record_cleanup_outcome, recorded_before, require_context
+from services.audit.outcome import ERROR, record_control_attempt, record_control_outcome
+from services.audit.taxonomy import AuditAction, AuditEvent
+from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from user_management.database import db_session_context
 
 if TYPE_CHECKING:
@@ -68,14 +69,21 @@ def _refusal(report: integrity.IntegrityReport, proposed: list[dict[str, Any]]) 
     return None
 
 
-async def _recorded(approval: "Approval", proposed: list[dict[str, Any]], reason: str) -> bool:
-    """Whether the audit log now says what is about to be accepted, and why."""
+async def _acceptance_attempt(
+    approval: "Approval", proposed: list[dict[str, Any]], reason: str, self_approval: bool
+) -> AuditEvent | None:
+    """The audit row saying what is about to be accepted, and why. None: it was not written, so accept nothing."""
     found = [[item["kind"], item["seq"], item["state"]] for item in proposed]
-    return await recorded_before(
-        approval,
-        operation=AuditAction.AUDIT_FINDINGS_ACCEPTING.value,
+    return await record_control_attempt(
+        AuditAction.AUDIT_FINDINGS_ACCEPTED.value,
+        user_id=approval.decided_by_user,
         resource=RESOURCE,
-        details={"reason": reason, "findings": found},
+        details={
+            "approval_id": str(approval.id),
+            "reason": reason,
+            "findings": found,
+            "self_approval": self_approval,
+        },
     )
 
 
@@ -98,6 +106,17 @@ async def _record(approval: "Approval", report: integrity.IntegrityReport, self_
         await acceptance.add(session, content, key, kid, report.pre_chain_count)
 
 
+async def _record_attempted(
+    approval: "Approval", report: integrity.IntegrityReport, self_approval: bool, attempt: AuditEvent
+) -> None:
+    """Add the acceptance row; when that raises or is cancelled, the attempt gets its ``error`` outcome."""
+    try:
+        await _record(approval, report, self_approval)
+    except BaseException as exc:
+        await record_control_outcome(attempt, ERROR, type(exc).__name__)
+        raise
+
+
 async def _review(approval: "Approval", session: "AsyncSession") -> bool:
     """Four eyes: a second admin decides unless the proposer is the only one (True flags that self-approval)."""
     return await is_self_approval(approval, session, what="accepting audit findings")
@@ -107,11 +126,13 @@ async def execute_audit_findings_accept(approval: "Approval", session: "AsyncSes
     """Verify again, then accept exactly what was proposed, or nothing."""
     proposed, reason = require_context(approval, "findings", "reason")
     self_approval = await _review(approval, session)
+    attempt = None
     refusal = _refusal(report := await integrity.verify_chain(), proposed)
-    if refusal is None and not await _recorded(approval, proposed, reason):
-        refusal = _NOT_RECORDED
     if refusal is None:
-        await _record(approval, report, self_approval)
+        attempt = await _acceptance_attempt(approval, proposed, reason, self_approval)
+        refusal = None if attempt else _NOT_RECORDED
+    if attempt is not None:
+        await _record_attempted(approval, report, self_approval, attempt)
     await record_cleanup_outcome(
         approval,
         session,
@@ -120,6 +141,7 @@ async def execute_audit_findings_accept(approval: "Approval", session: "AsyncSes
         resource=RESOURCE,
         summary=f"Acceptance of {len(proposed)} audit chain finding(s)",
         reason=refusal or reason,
+        attempt=attempt,
     )
     if refusal is not None:
         raise ActionRefused(refusal)

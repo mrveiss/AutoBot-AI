@@ -36,10 +36,12 @@ def accept(published, approval_chain, monkeypatch):  # noqa: F811
     import api.audit as route
     from services import approval_four_eyes, audit_acceptance_action
     from services.approval_gate_service import ApprovalGateService
+    from services.audit import audit
 
     sessions, _ = published
     monkeypatch.setattr(audit_acceptance_action, "db_session_context", sessions.begin)
     monkeypatch.setattr(approval_four_eyes, "_platform_admin_ids", AsyncMock(return_value={_PROPOSER, _APPROVER}))
+    monkeypatch.setattr(audit, "record_committed", AsyncMock(return_value=True))
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     audit_acceptance_action.register_audit_findings_accept()
     admin = {"user_id": str(_PROPOSER), "username": "ada", "auth_method": "jwt", "login_token": True}

@@ -72,6 +72,7 @@ async def world(chained, approval_chain, monkeypatch):  # noqa: F811
         return True
 
     monkeypatch.setattr(audit, "record", AsyncMock(side_effect=_record))
+    monkeypatch.setattr(audit, "record_committed", AsyncMock(return_value=True))
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     audit_acceptance_action.register_audit_findings_accept()
     await chain_watch.verify_scheduled()  # publishes the head
@@ -111,6 +112,11 @@ def _comments(session) -> str:
     return "\n".join(o.body for o in session.added if isinstance(o, ApprovalComment))
 
 
+def _pair() -> list:
+    """The audit rows of the acceptance itself: the attempt, then how it ended."""
+    return [call.args[0] for call in audit.record_committed.await_args_list]
+
+
 @pytest.mark.asyncio
 async def test_accepted_findings_no_longer_fail_and_are_listed_with_who_and_why(world) -> None:
     sessions, _ = world
@@ -131,30 +137,51 @@ async def test_the_acceptance_writes_the_reason_to_the_audit_record(world) -> No
     sessions, approvals = world
     await _edit(sessions, 3)
     session = await _accept()
-    ((_, before),) = [item for item in approvals.audited if item[0] == "audit.findings_accepting"]
-    assert before["details"]["reason"] == _REASON and before["durable"] is True
-    assert [found[:2] for found in before["details"]["findings"]] == [[chain.MODIFIED, 3]]
-    assert approvals.operations.index("audit.findings_accepting") < approvals.operations.index(
-        "audit.findings_accepted"
-    )
-    ((_, accepted),) = [item for item in approvals.audited if item[0] == "audit.findings_accepted"]
-    assert accepted["details"] == {"approval_id": str(session.approval.id), "reason": _REASON}
-    assert accepted["result"] == "success" and accepted["durable"] is True
+    attempt, done = _pair()
+    assert (attempt.action, attempt.outcome) == ("audit.findings_accepted", "attempted")
+    details = attempt.metadata["details"]
+    assert (details["approval_id"], details["reason"]) == (str(session.approval.id), _REASON)
+    assert [found[:2] for found in details["findings"]] == [[chain.MODIFIED, 3]]
+    assert (done.action, done.outcome) == ("audit.findings_accepted", "success")
+    assert done.metadata["attempt_id"] == attempt.id and done.metadata["details"]["reason"] == _REASON
     assert "audit.findings_accept_proposed" in approvals.operations
+    assert "audit.findings_accepted" not in approvals.operations, "the outcome is one row, not two"
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", [None, RuntimeError("no audit store")], ids=["refused", "raised"])
-async def test_nothing_is_accepted_when_the_audit_log_does_not_take_the_record(world, monkeypatch, fault) -> None:
+async def test_nothing_is_accepted_when_the_audit_log_does_not_take_the_record(world, fault) -> None:
     sessions, _ = world
     await _edit(sessions, 3)
     session = ApprovalClaimSession()
     await _propose(session)
-    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", AsyncMock(return_value=False, side_effect=fault))
+    audit.record_committed.configure_mock(return_value=False, side_effect=fault)
     await _approve(session)
     assert "could not be audit-logged, so nothing was accepted" in _comments(session)
     assert len(await _rows(sessions, _ANCHORS)) == 1
     assert not (await integrity.verify_chain()).ok
+
+
+@pytest.mark.asyncio
+async def test_an_acceptance_that_fails_part_way_is_not_on_record_as_done(world, monkeypatch) -> None:
+    sessions, _ = world
+    await _edit(sessions, 3)
+    monkeypatch.setattr(audit_acceptance_action.acceptance, "add", AsyncMock(side_effect=RuntimeError("no database")))
+    await _accept()
+    attempt, ended = _pair()
+    assert (attempt.outcome, ended.outcome) == ("attempted", "error")
+    assert (ended.metadata["attempt_id"], ended.metadata["failure"]) == (attempt.id, "RuntimeError")
+    assert len(await _rows(sessions, _ANCHORS)) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_outcome_the_audit_log_does_not_take_is_shown_on_the_approval(world) -> None:
+    sessions, _ = world
+    await _edit(sessions, 3)
+    audit.record_committed.side_effect = [True, False]
+    session = await _accept()
+    assert "the audit entry for this outcome (audit_chain) could not be written" in _comments(session)
+    assert (await chain_watch.verify_scheduled(full=True)).ok
 
 
 @pytest.mark.asyncio

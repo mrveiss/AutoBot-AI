@@ -174,16 +174,19 @@ What an acceptance does:
 
 * It adds one `audit_chain_anchors` row of kind `acceptance`: the findings, the reason, both people and the head at
   that moment, sealed with the chain key. Its `seq` counts the acceptances.
-* Before that, the audit event `audit.findings_accepting` is written with the reason and the findings. When the audit
-  log does not take it, nothing is accepted. The outcome follows as `audit.findings_accepted`; when that one cannot be
-  written, the approval's comments say so.
+* Before that, the audit event `audit.findings_accepted` is written with the result `attempted`, the reason and the
+  findings. When the audit log does not take it, nothing is accepted. A second row with the same `attempt_id` says how
+  it ended (`success` or `error`); when that one cannot be written, the approval's comments say so. Only `success`
+  means that the findings were accepted.
 * Later reports list the finding under `accepted_findings`, with who, when and why. `ok`, `finding_counts`, the failure
   alert and the database guard look at open findings only.
 * A finding matches only in the same state: for a row, its covered columns and stored chain fields; for a gap, the
   missing numbers; for unchained rows, the covered columns of every one of them; for a break at the tail, what is on
   record; for the genesis, its stored values. Another change, or a new fault elsewhere, fails again. While the number of
   unchained rows differs from the genesis, each verification therefore reads all of them, also those from before the
-  chain.
+  chain. There is one exception: the check for unchained rows starts from their number. When that number is the one in
+  the genesis again, for example because a row was added in the place of a deleted one, there is no such finding, with
+  or without an acceptance.
 
 What an acceptance does not do:
 
