@@ -26,6 +26,7 @@ from api.data_storage_categories import (
     category_dir,
     get_cleanable_categories,
     get_protected_categories,
+    holds_attachments,
     is_protected_dir,
 )
 from api.data_storage_cleanup_audit import Removal, audited_cleanup
@@ -311,7 +312,11 @@ def _cleanable_dir(category: str) -> Path:
     if not dir_path.exists():
         raise HTTPException(status_code=404, detail=f"Category not found: {category}")
     if is_protected_dir(DATA_DIR, dir_path):
-        raise HTTPException(status_code=403, detail=f"Category '{category}' is protected and cannot be cleaned up")
+        detail = f"Category '{category}' is protected and cannot be cleaned up"
+        if holds_attachments(DATA_DIR, dir_path):
+            detail += ": it holds files attached to chats. The content of a deleted attachment is removed only after "
+            detail += "an approval in the review queue, requested when its retention time has passed"
+        raise HTTPException(status_code=403, detail=detail)
     return dir_path
 
 
@@ -380,9 +385,13 @@ def _old_backup_dirs() -> list[Path]:
 def _remove_backup_dirs(sizes: dict[Path, tuple[int, int]], done: Removal) -> None:
     """Remove the folders of *sizes*, each with its ``(bytes, files)``."""
     for directory, (size, files) in sizes.items():
-        shutil.rmtree(directory)
-        done.bytes_freed += size
-        done.files_removed += files
+        try:
+            shutil.rmtree(directory)
+        finally:  # one that stopped halfway has removed something too
+            size_left, files_left = get_dir_size(directory)
+            done.bytes_freed += size - size_left
+            done.files_removed += files - files_left
+        done.directories_removed.append(directory.name)
         logger.info("Removed backup directory: %s", directory.name)
 
 

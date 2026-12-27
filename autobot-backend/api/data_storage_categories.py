@@ -22,6 +22,8 @@ from conversation_file_manager import ConversationFileManager
 #: The category id of the legacy transcripts -- the store_authority concept name, not
 #: a directory: the directory comes from SSOT config (#18293).
 LEGACY_TRANSCRIPTS_CATEGORY = "legacy_conversation_transcripts"
+#: The files attached to chats (#23984).
+ATTACHMENTS_CATEGORY = "conversation_files"
 
 
 def category_dir(data_dir: Path, category_path: str) -> Path:
@@ -36,13 +38,22 @@ def category_dir(data_dir: Path, category_path: str) -> Path:
 # =============================================================================
 
 
+def _overlaps(directory: Path, paths: list[Path]) -> bool:
+    """Whether *directory* is in, or holds, one of *paths*."""
+    target = directory.resolve()
+    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in (p.resolve() for p in paths))
+
+
+def holds_attachments(data_dir: Path, directory: Path) -> bool:
+    """Whether cleaning *directory* would reach files attached to chats, wherever they are configured to be."""
+    return _overlaps(directory, [data_dir / ATTACHMENTS_CATEGORY, ConversationFileManager.default_paths()[0]])
+
+
 def is_protected_dir(data_dir: Path, directory: Path) -> bool:
     """Whether cleaning *directory* would reach a protected category, whatever the request called it."""
-    target = directory.resolve()
     protected = [category_dir(data_dir, category["path"]) for category in get_protected_categories()]
-    # Both may be any folder, one of the cleanable ones too.
-    protected += [Path(configured_chats_directory()), ConversationFileManager.default_paths()[0]]
-    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in (p.resolve() for p in protected))
+    protected.append(Path(configured_chats_directory()))  # may be any folder, one of the cleanable ones too
+    return _overlaps(directory, protected) or holds_attachments(data_dir, directory)
 
 
 def get_protected_categories() -> list[dict]:
@@ -97,7 +108,7 @@ def get_protected_categories() -> list[dict]:
         {
             # #23984: a deleted file's bytes go only with an approved proposal (#17038, #20234).
             "name": "Conversation Files",
-            "path": "conversation_files",
+            "path": ATTACHMENTS_CATEGORY,
             "description": "Files attached to conversations; a deleted file is removed after an approval",
         },
         {

@@ -100,13 +100,16 @@ async def test_a_dry_run_writes_no_record_and_removes_nothing(data, trail):
 @pytest.mark.parametrize(
     "category", ["conversation_files", "conversation_files/sessions", "reports/../conversation_files"]
 )
-async def test_files_attached_to_chats_are_not_removed_in_bulk(data, trail, category):
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_files_attached_to_chats_are_not_removed_in_bulk(data, trail, category, dry_run):
     """Their bytes wait for an approval (#20234); here they would leave database records that point at nothing."""
     attached = data / "conversation_files" / "sessions" / "c1" / "photo.png"
     _plant(attached)
     with pytest.raises(HTTPException) as refused:
-        await _clean(category)
+        await _clean(category, dry_run=dry_run)  # a dry run gives no count of them either
     assert refused.value.status_code in (400, 403) and attached.exists() and trail.events == []
+    if refused.value.status_code == 403:
+        assert "only after an approval in the review queue" in refused.value.detail
     listed = {entry.path: entry for entry in data_storage.get_storage_categories()}
     assert listed["conversation_files"].can_cleanup is False and listed["reports"].can_cleanup is True
 
@@ -143,16 +146,19 @@ async def test_removed_backup_folders_are_on_record(data, trail):
     assert trail.results == ["attempted", "success"] and trail.events[0].resource_id == "old_backups"
     assert [details["directories"] for details in trail.details] == [["reports.old"]] * 2
     assert (trail.details[1]["files_removed"], trail.details[1]["bytes_freed"]) == (1, len(_CONTENT))
+    assert trail.details[1]["directories_removed"] == ["reports.old"]
 
 
 async def test_a_cleanup_that_raises_is_an_error_row_with_what_went_before(data, trail, monkeypatch):
     for name in ("one.old", "two.old"):
         _plant(data / name / "a.md")
+        _plant(data / name / "b.md")
     rmtree, calls = shutil.rmtree, []
 
     def _second_fails(path, *args, **kwargs):
         calls.append(path)
         if len(calls) == 2:
+            (path / "a.md").unlink()  # stops halfway through the second folder
             raise OSError("busy")
         rmtree(path, *args, **kwargs)
 
@@ -160,7 +166,9 @@ async def test_a_cleanup_that_raises_is_an_error_row_with_what_went_before(data,
     with pytest.raises(HTTPException) as failed:
         await data_storage.cleanup_old_backups(_REQUEST, False, None)
     assert failed.value.status_code == 500 and trail.results == ["attempted", "error"]
-    assert trail.events[1].metadata["failure"] == "OSError" and trail.details[1]["files_removed"] == 1
+    assert trail.events[1].metadata["failure"] == "OSError" and trail.details[1]["files_removed"] == 3
+    assert trail.details[1]["bytes_freed"] == 3 * len(_CONTENT)
+    assert trail.details[1]["directories_removed"] == [calls[0].name]
 
 
 async def test_a_cancelled_cleanup_still_records_what_it_removed(data, trail, monkeypatch):

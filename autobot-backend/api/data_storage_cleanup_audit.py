@@ -36,6 +36,7 @@ class Removal:
     files_removed: int = 0
     bytes_freed: int = 0
     errors: list[str] = field(default_factory=list)
+    directories_removed: list[str] = field(default_factory=list)  # whole backup folders
 
     def for_audit(self) -> dict[str, Any]:
         """The counts only: an error names a file."""
