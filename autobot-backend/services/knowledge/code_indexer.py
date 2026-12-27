@@ -69,6 +69,7 @@ from services.knowledge.code_index_cache import (
     is_reembedding,
     load_hash_cache,
     mark_embedding_model,
+    recorded_model,
     save_hash_cache,
 )
 from services.knowledge.code_index_result import CodeIndexResult, fold_file_result, record_unsupported_code
@@ -671,8 +672,9 @@ class CodeIndexer:
             self._known_ids = None  # a pruned id must not resolve a later call: seeded again on next use (#23514)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
-            await self._write_provenance(root_dir, aggregate)
-            if finish_reembedding(self._hash_cache, self._source_id, aggregate):
+            finished = finish_reembedding(self._hash_cache, self._source_id, aggregate)
+            await self._write_provenance(root_dir, aggregate, finished)
+            if finished:
                 self._save_cache()
             message = "code_indexer: source %s force=%s: %d unit(s) embedded, %d kept their stored embedding"
             logger.info(message, self._source_id, force, aggregate.embedded, aggregate.reused)
@@ -698,7 +700,7 @@ class CodeIndexer:
             logger.warning("code_indexer: could not embed graph provenance, not recording it: %s (#13508)", exc)
             return None
 
-    async def _write_provenance(self, root_dir: str, aggregate: CodeIndexResult) -> None:
+    async def _write_provenance(self, root_dir: str, aggregate: CodeIndexResult, model_changed: bool = False) -> None:
         """Persist how this run built the graph (#13508).
 
         Best-effort: a store failure must not fail a graph that indexed correctly (a missing record reads "unknown").
@@ -709,7 +711,7 @@ class CodeIndexer:
         document = f"code graph built at {provenance.indexed_at_commit or 'unknown commit'} from {provenance.root_dir}"
         record, pid = {"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}, provenance_id(self._source_id)
         try:
-            again = is_reembedding(self._hash_cache, self._source_id)  # its own vector is from the old model too
+            again = model_changed or is_reembedding(self._hash_cache, self._source_id)  # its vector is old too
             if again or not await self._pruner.keep_stored_provenance(pid, document, record):
                 if (embedding := await self._embed_provenance(document)) is None:
                     return
@@ -753,7 +755,7 @@ class CodeIndexer:
             indexed_at=datetime.now(timezone.utc).isoformat(),
             extractor_version=EXTRACTOR_VERSION,
             grammar_versions=grammar_versions_json(self._grammar_versions),
-            embedding_model=embedding_model_name(self._embed_model),
+            embedding_model=recorded_model(self._hash_cache, self._source_id, embedding_model_name(self._embed_model)),
             files_with_extractor=aggregate.files_with_extractor,
             files_total=aggregate.files_total,
             nodes=nodes,
@@ -999,5 +1001,9 @@ class CodeIndexer:
         if not self._pacer.due():
             return
         args = (self._cache_file, dict(self._hash_cache), self._saved_cache, self._cache_version, logger)
-        self._saved_cache = await drained(asyncio.to_thread(save_hash_cache, *args))
+
+        def save() -> None:  # the thread records what it wrote: a cancel must not leave the old baseline behind
+            self._saved_cache = save_hash_cache(*args)
+
+        await drained(asyncio.to_thread(save))
         self._pacer.restart()

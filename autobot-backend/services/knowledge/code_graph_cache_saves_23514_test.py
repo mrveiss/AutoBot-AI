@@ -7,6 +7,7 @@ stored file writes nothing (#23514)."""
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -55,6 +56,7 @@ def _named(indexer, model_name: str):
 @pytest.mark.parametrize(("every", "saves_expected"), [(50, 1), (2, 3)], ids=["once-at-the-end", "every-two-files"])
 async def test_a_directory_run_saves_in_batches_not_per_file(tmp_path, monkeypatch, every, saves_expected) -> None:
     monkeypatch.setattr(code_index_cache, "SAVE_EVERY_FILES", every)
+    monkeypatch.setattr(code_index_cache, "SAVE_EVERY_SECONDS", 10**6)  # a slow machine must not add a save
     saves = _count_saves(monkeypatch)
     root = await _tree(tmp_path, FIVE)
 
@@ -189,3 +191,72 @@ async def test_stored_vectors_are_read_in_slices(tmp_path, monkeypatch) -> None:
 
     reads = [call.kwargs for call in store.get.call_args_list if "embeddings" in (call.kwargs.get("include") or [])]
     assert [len(read["ids"]) for read in reads] == [3, 3, 3, 1]
+
+
+async def test_a_cancel_during_the_save_still_takes_the_dropped_hash_off_disk(tmp_path, monkeypatch) -> None:
+    """a.py starts with a fingerprint and no hash; the paced save writes its hash just as the run is cancelled."""
+    store, root = _Store(), await _tree(tmp_path, {"a.py": "def a_fn():\n    print()\n"})
+    await _indexer(store, tmp_path).index_directory(str(root))
+    cache = tmp_path / f"cache-{SOURCE}.json"
+    entries = json.loads(await asyncio.to_thread(cache.read_text, encoding="utf-8"))
+    del entries[f"{SOURCE}:a.py"]
+    await asyncio.to_thread(cache.write_text, json.dumps(entries), encoding="utf-8")
+    monkeypatch.setattr(code_index_cache, "SAVE_EVERY_FILES", 1)
+    loop, runs = asyncio.get_running_loop(), []
+    cancelled, real_save = threading.Event(), code_indexer.save_hash_cache
+
+    def cancel() -> None:
+        runs[0].cancel()
+        cancelled.set()
+
+    def save_then_cancel(*args):
+        saved = real_save(*args)
+        if threading.current_thread() is not threading.main_thread() and not cancelled.is_set():
+            loop.call_soon_threadsafe(cancel)
+            cancelled.wait(timeout=10)
+        return saved
+
+    monkeypatch.setattr(code_indexer, "save_hash_cache", save_then_cancel)
+
+    runs.append(asyncio.create_task(_indexer(store, tmp_path).index_directory(str(root))))
+    with pytest.raises(asyncio.CancelledError):
+        await runs[0]
+
+    assert cancelled.is_set()
+    assert await _cached_files(tmp_path) == set()
+
+
+def _failing_on(indexer, name: str):
+    def embed(text: str) -> list[float]:
+        if name in text:
+            raise RuntimeError("embedding failed")
+        return [1.0] * 4
+
+    indexer._embed_model.get_text_embedding = MagicMock(side_effect=embed)
+    return indexer
+
+
+async def test_losing_the_cache_during_a_re_embed_detects_the_model_change_again(tmp_path) -> None:
+    store, root = _Store(), await _tree(tmp_path, FIVE)
+    await _named(_indexer(store, tmp_path), "model-one").index_directory(str(root))
+    failing = _failing_on(_named(_indexer(store, tmp_path), "model-two"), "c_fn")
+    await failing.index_directory(str(root))
+    assert store.records[provenance_id(SOURCE)][1]["embedding_model"] == "model-one"
+    await asyncio.to_thread((tmp_path / f"cache-{SOURCE}.json").unlink)
+
+    result = await _named(_indexer(store, tmp_path), "model-two").index_directory(str(root))
+
+    assert (result.embedded, result.reused) == (5, 0)
+    assert store.records[provenance_id(SOURCE)][1]["embedding_model"] == "model-two"
+
+
+async def test_a_walk_that_finds_no_files_does_not_end_a_re_embed(tmp_path) -> None:
+    store, root = _Store(), await _tree(tmp_path, CALLING)
+    await _named(_indexer(store, tmp_path), "model-one").index_directory(str(root))
+    empty = tmp_path / "unreadable"
+    await asyncio.to_thread(empty.mkdir)
+    await _named(_indexer(store, tmp_path), "model-two").index_directory(str(empty))
+
+    result = await _named(_indexer(store, tmp_path), "model-two").index_directory(str(root))
+
+    assert (result.embedded, result.reused) == (2, 0)

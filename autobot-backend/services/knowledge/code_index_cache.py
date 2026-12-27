@@ -76,7 +76,7 @@ def mark_embedding_model(entries: dict[str, str], source_id: str, model: str, re
         logger.warning(message, source_id, previous, model)
         for stale in _source_keys(entries, source_id):
             del entries[stale]
-        entries[REEMBED_KEY_PREFIX + source_id] = model
+        entries[REEMBED_KEY_PREFIX + source_id] = previous
     entries[key] = model
     return True
 
@@ -86,9 +86,17 @@ def is_reembedding(entries: dict[str, str], source_id: str) -> bool:
     return REEMBED_KEY_PREFIX + source_id in entries
 
 
+def recorded_model(entries: dict[str, str], source_id: str, model: str) -> str:
+    """The name the graph's provenance carries: the previous one until the re-embed has finished.
+
+    The marker lives in a cache that can be lost; the older name in the collection makes the change seen again.
+    """
+    return entries.get(REEMBED_KEY_PREFIX + source_id, model)
+
+
 def finish_reembedding(entries: dict[str, str], source_id: str, result: Any) -> bool:
-    """End the re-embed of *source_id* after a run with no failure; True when it was pending."""
-    if result.failed or result.errors:
+    """End the re-embed of *source_id* after a run that found files and had no failure; True when it was pending."""
+    if result.failed or result.errors or not result.files_with_extractor:
         return False
     return entries.pop(REEMBED_KEY_PREFIX + source_id, None) is not None
 
