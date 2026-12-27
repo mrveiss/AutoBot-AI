@@ -16,6 +16,7 @@ both services, are the only values taken from the environment.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator, Awaitable, Callable, Literal, TypedDict
@@ -26,6 +27,7 @@ from sqlalchemy.pool import NullPool
 
 from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import first_time, rearm_once
 from autobot_shared.ssot_config import database_pool_settings
 
 logger = get_logger(__name__)
@@ -182,12 +184,13 @@ def _is_permanent(error: BaseException) -> bool:
     return type(error).__name__ in _PERMANENT_PG_ERROR_NAMES
 
 
-def _raise_if_permanent(exc: Exception, target: str, role: str) -> None:
+def _raise_if_permanent(exc: Exception, target: str, role: str, level: int) -> None:
     """Fail fast on a credential / authorization fault: retrying can never help (#12293)."""
     if not is_permanent_db_error(exc):
         return
-    logger.critical(
-        "FATAL: PostgreSQL rejected the service's credentials -- permanent misconfiguration, "
+    logger.log(
+        level,
+        "PostgreSQL rejected the service's credentials -- permanent misconfiguration, "
         "retrying will NOT help. Target: postgresql://%s (asyncpg). Underlying error: %s: %s. "
         "Likely fix: the password for DB role '%s' is stale or wrong -- update the service's "
         "database password setting to match the database, then restart (see #12293, #12297).",
@@ -201,12 +204,13 @@ def _raise_if_permanent(exc: Exception, target: str, role: str) -> None:
     ) from exc
 
 
-def _raise_if_exhausted(exc: Exception, attempt: int, max_attempts: int, delay: float, target: str) -> None:
+def _raise_if_exhausted(exc: Exception, attempt: int, max_attempts: int, delay: float, target: str, level: int) -> None:
     """Give up with one clear signal once the bounded attempts are spent (#12293)."""
     if attempt < max_attempts:
         return
-    logger.critical(
-        "FATAL: PostgreSQL unreachable at %s after %d bounded attempt(s) ~%.1fs apart. Giving up "
+    logger.log(
+        level,
+        "PostgreSQL unreachable at %s after %d bounded attempt(s) ~%.1fs apart. Giving up "
         "with a clear signal instead of looping silently (#12293). Last error: %s: %s. "
         "Likely fix: ensure PostgreSQL is running and reachable, then restart.",
         target,
@@ -221,13 +225,20 @@ def _raise_if_exhausted(exc: Exception, attempt: int, max_attempts: int, delay: 
 
 
 async def verify_with_retry(
-    verify: Callable[[], Awaitable[None]], *, target: str, role: str, max_attempts: int, delay: float
+    verify: Callable[[], Awaitable[None]],
+    *,
+    target: str,
+    role: str,
+    max_attempts: int,
+    delay: float,
+    level: int = logging.CRITICAL,
 ) -> None:
     """Run ``verify`` until it succeeds: bounded retry for transient faults only (#12293).
 
     A permanent credential fault raises ``RuntimeError`` on the first attempt; a transient
     one is retried ``max_attempts`` times ``delay`` seconds apart, then raises the same type.
-    ``target`` is a password-free ``user@host:port/db`` string, safe to log.
+    ``target`` is a password-free ``user@host:port/db`` string, safe to log. ``level`` is that of the
+    final failure line: a database the service can run without is no critical fault.
     """
     if max_attempts < 1:
         raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
@@ -237,8 +248,8 @@ async def verify_with_retry(
             logger.info("PostgreSQL connection verified successfully (attempt %d)", attempt)
             return
         except Exception as exc:
-            _raise_if_permanent(exc, target, role)
-            _raise_if_exhausted(exc, attempt, max_attempts, delay, target)
+            _raise_if_permanent(exc, target, role, level)
+            _raise_if_exhausted(exc, attempt, max_attempts, delay, target, level)
             logger.warning(
                 "PostgreSQL not ready at %s (attempt %d/%d) -- transient, retrying in %.1fs: %s: %s",
                 target,
@@ -257,7 +268,7 @@ async def _select_one(engine: AsyncEngine) -> None:
         await conn.execute(text("SELECT 1"))
 
 
-async def verify_engine(engine: AsyncEngine) -> None:
+async def verify_engine(engine: AsyncEngine, *, level: int = logging.CRITICAL) -> None:
     """Wait at startup until the engine's database answers, through ``verify_with_retry`` (#23429)."""
     url = engine.url
     await verify_with_retry(
@@ -266,6 +277,7 @@ async def verify_engine(engine: AsyncEngine) -> None:
         role=url.username or "",
         max_attempts=_INIT_MAX_ATTEMPTS,
         delay=_INIT_RETRY_DELAY_SECONDS,
+        level=level,
     )
 
 
@@ -284,18 +296,24 @@ DATABASE_DISABLED: UsersDatabaseHealth = {"status": "disabled", "error": None, "
 
 
 def _pool_counts(pool: Any) -> dict[str, int]:
-    """The counts of a queue pool; a ``NullPool`` keeps no connections, so it has none."""
+    """The counts of a queue pool; a ``NullPool`` keeps no connections, so it has none.
+
+    A queue pool counts its overflow from minus its size, so a negative one means that there is none.
+    """
     if not hasattr(pool, "checkedout"):
         return {}
-    return {"size": pool.size(), "in_use": pool.checkedout(), "overflow": pool.overflow()}
+    return {"size": pool.size(), "in_use": pool.checkedout(), "overflow": max(0, pool.overflow())}
 
 
 async def users_database_health(get_engine: Callable[[], AsyncEngine], name: str) -> UsersDatabaseHealth:
-    """Ask the database once, within the registered limit; never raises."""
+    """Ask the database once, within the registered limit; never raises. A lasting failure is logged once."""
+    key = f"users-database-health:{name}"
     try:
         engine = get_engine()
         await asyncio.wait_for(_select_one(engine), timeout=_HEALTH_TIMEOUT_SECONDS)
     except Exception as exc:
-        logger.error("%s database health check failed: %s", name, type(exc).__name__)
+        if first_time(__name__, key):
+            logger.warning("%s database health check failed: %s", name, type(exc).__name__)
         return {"status": "unhealthy", "error": type(exc).__name__, "pool": {}}
+    rearm_once(__name__, key)
     return {"status": "healthy", "error": None, "pool": _pool_counts(engine.pool)}

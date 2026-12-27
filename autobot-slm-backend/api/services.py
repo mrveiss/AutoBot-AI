@@ -90,6 +90,9 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
             stderr=asyncio.subprocess.PIPE,
         )
         await communicate_or_kill(process, timeout=15.0)
+        if process.returncode:  # the remote line always ends with 0, so this is ssh's own failure
+            logger.warning("Could not reach %s to free port %d: ssh exit %s", node.hostname, port, process.returncode)
+            return False, f"Could not kill orphan on port {port}"
         logger.info("Killed orphan processes on port %d on %s", port, node.hostname)
         return True, f"Killed orphan processes on port {port}"
 

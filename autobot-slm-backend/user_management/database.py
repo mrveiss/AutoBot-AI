@@ -13,6 +13,7 @@ Pool sizes are coordinated via SSOT config (#2860).
 """
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -122,9 +123,9 @@ async def verify_autobot_users_database() -> None:
     The SLM manages a fleet before AutoBot is installed, and while AutoBot is down, so it only reports the fault.
     """
     try:
-        await verify_engine(get_autobot_engine())
+        await verify_engine(get_autobot_engine(), level=logging.WARNING)
     except Exception as exc:
-        logger.error(
+        logger.warning(
             "AutoBot's users database is not usable (%s): the SLM runs, but its pages for AutoBot users and teams "
             "do not work until the database answers",
             type(exc).__name__,

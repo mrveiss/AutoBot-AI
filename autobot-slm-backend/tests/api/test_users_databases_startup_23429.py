@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import sys
 from contextlib import asynccontextmanager
@@ -47,7 +48,7 @@ def engines(monkeypatch):
     """Both databases on a recording engine; ``verified`` lists what was checked, ``fault`` makes the check fail."""
     state = SimpleNamespace(slm=_Engine(), autobot=_Engine(), verified=[], fault=None)
 
-    async def _verify(engine):
+    async def _verify(engine, **_options):
         state.verified.append(engine)
         if state.fault:
             raise state.fault
@@ -76,6 +77,20 @@ def test_an_unusable_autobot_users_database_does_not(engines):
     engines.fault = RuntimeError("unreachable")
     asyncio.run(users_db.verify_autobot_users_database())
     assert engines.verified == [engines.autobot]
+
+
+def test_the_application_waits_for_its_own_database_and_checks_autobots_in_the_background():
+    """The two functions above do nothing unless ``main.py`` calls them, each in its own way."""
+    tree = ast.parse((SLM_ROOT / "main.py").read_text(encoding="utf-8"))
+    init = next(n for n in ast.walk(tree) if getattr(n, "name", None) == "_init_user_management_tables")
+    awaited = [ast.unparse(n.value.func) for n in ast.walk(init) if isinstance(n, ast.Await)]
+    launched = [
+        ast.unparse(n.args[0])
+        for n in ast.walk(init)
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "fire_and_forget"
+    ]
+    assert awaited == ["prepare_slm_users_database"]
+    assert launched == ["verify_autobot_users_database()"]
 
 
 def test_both_databases_are_checked_and_told_apart(monkeypatch):

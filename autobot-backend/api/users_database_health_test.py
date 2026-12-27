@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 
 import pytest
@@ -37,5 +38,7 @@ def test_each_state_has_its_probe_status(monkeypatch, status, error, expected):
 def test_the_running_application_registers_the_probe():
     """Registration is an import side effect, so the startup import is what makes it live."""
     registry = project_root() / "autobot-backend/initialization/router_registry/core_routers.py"
-    assert "import api.users_database_health" in registry.read_text(encoding="utf-8")
+    tree = ast.parse(registry.read_text(encoding="utf-8"))
+    imported = {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+    assert "api.users_database_health" in imported
     assert KnownProbes.USERS_DATABASE.value in list_registered_probes()

@@ -83,6 +83,8 @@ async def health_check(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> HealthResponse:
     """Public health check endpoint."""
+    # #23431: before the first query below, so that a slow answer here keeps no connection of the SLM database waiting.
+    users = {name: found["status"] for name, found in (await users_databases_health()).items()}
     try:
         online_count = await db.execute(select(func.count(Node.id)).where(Node.status == NodeStatus.ONLINE.value))
         total_count = await db.execute(select(func.count(Node.id)))
@@ -97,7 +99,6 @@ async def health_check(
         db_status = "unhealthy"
 
     redis_status = await _check_redis_health()
-    users = {name: found["status"] for name, found in (await users_databases_health()).items()}  # #23431
     # #15462: a filesystem stat, so it stays cheap enough for a public endpoint
     # polled by monitoring — no thread hop needed.
     frontend_status = frontend_bundle_status()
@@ -158,10 +159,14 @@ async def liveness_check() -> dict:
 
 @router.get("/health/database")
 async def database_health_check() -> dict:
-    """Detailed database health check endpoint (#786): the SLM database, and both users databases (#23431)."""
+    """The SLM database (#786) and both users databases (#23431); ``degraded`` when nobody can sign in to the SLM."""
     from services.database import db_service
 
-    return {**await db_service.health_check(), **await users_databases_health()}
+    users = await users_databases_health()
+    found = {**await db_service.health_check(), **users}
+    if found["status"] == "healthy" and users["slm_users"]["status"] != "healthy":
+        found["status"] = "degraded"
+    return found
 
 
 @router.get("/recovery", include_in_schema=False)

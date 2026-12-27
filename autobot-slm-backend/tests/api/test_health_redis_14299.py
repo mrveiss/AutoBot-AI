@@ -216,3 +216,21 @@ class TestHealthCheckEndpoint:
         result = self._with_users_databases(monkeypatch, autobot="unhealthy")
 
         assert (result.status, result.autobot_users_database) == ("healthy", "unhealthy")
+
+    def test_asks_the_users_databases_before_it_takes_a_connection(self, monkeypatch):
+        """A database that hangs must not keep the SLM's own connections waiting with it."""
+        db = FakeAsyncSession(default_result=[1])
+        statements_before = []
+
+        async def _healthy_redis():
+            return "healthy"
+
+        async def _found():
+            statements_before.append(len(db.statements))
+            return {name: {"status": "healthy", "error": None, "pool": {}} for name in ("slm_users", "autobot_users")}
+
+        monkeypatch.setattr(health, "_check_redis_health", _healthy_redis)
+        monkeypatch.setattr(health, "users_databases_health", _found)
+        _run(health.health_check(db=db))
+
+        assert statements_before == [0] and db.statements

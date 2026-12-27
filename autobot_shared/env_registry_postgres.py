@@ -209,7 +209,7 @@ register_env_var(
             "seconds the backend gives each health probe, so the answer names the database."
         ),
         component="postgres",
-        range=(0.0, None),
+        range=(0.0, 1.9),
     )
 )
 
