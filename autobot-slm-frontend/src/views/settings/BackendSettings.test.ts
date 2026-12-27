@@ -19,7 +19,8 @@ import { backendClient } from '@/testing/mockAutobotBackendClient'
 import BackendSettings from './BackendSettings.vue'
 import en from '@/locales/en.json'
 
-vi.mock('@/utils/slmSettingsApi', () => ({
+vi.mock('@/utils/slmSettingsApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/slmSettingsApi')>()),
   listSettings: vi.fn(async () => []),
   upsertSetting: vi.fn(async () => true),
 }))

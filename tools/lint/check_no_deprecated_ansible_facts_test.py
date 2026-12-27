@@ -63,6 +63,26 @@ def test_inventory_var_ansible_host_allowed() -> None:
         assert find_violations(f) == []
 
 
+_PLAY_VARIABLES = ("play_hosts", "play_batch", "play_role_names")
+
+
+def test_the_variables_of_the_running_play_are_allowed() -> None:
+    """Ansible sets them itself; ``ansible_facts`` has no such keys (#23969)."""
+    with tempfile.TemporaryDirectory() as d:
+        body = "".join(
+            f"- when: ansible_{name} | length > 0\n  msg: '{{{{ ansible_{name} }}}}'\n" for name in _PLAY_VARIABLES
+        )
+        assert find_violations(_write(Path(d), "ok.yml", body)) == []
+
+
+def test_no_playbook_reads_a_play_variable_from_the_facts() -> None:
+    wrong = [f"ansible_facts['{name}']" for name in _PLAY_VARIABLES]
+    files = _tracked_yaml_files(REPO_ROOT)
+    assert files, "no playbook was read"
+    found = [str(path) for path in files if any(text in path.read_text(encoding="utf-8") for text in wrong)]
+    assert found == []
+
+
 def test_connection_var_ansible_python_interpreter_allowed() -> None:
     with tempfile.TemporaryDirectory() as d:
         f = _write(Path(d), "ok.yml", "i: '{{ ansible_python_interpreter }}'\n")

@@ -184,6 +184,15 @@ const rowIndent = computed(
   transform: rotate(135deg);
 }
 
+/* A closed branch points towards the reading end, which is the left in RTL (#14779). */
+[dir='rtl'] .aui-tree__chevron:not(.aui-tree__chevron--leaf)::before {
+  inset: 25% 35% 25% 25%;
+}
+
+[dir='rtl'] .aui-tree__chevron:not(.aui-tree__chevron--leaf):not(.aui-tree__chevron--open)::before {
+  transform: rotate(225deg);
+}
+
 .aui-tree__icon {
   display: inline-flex;
   flex-shrink: 0;

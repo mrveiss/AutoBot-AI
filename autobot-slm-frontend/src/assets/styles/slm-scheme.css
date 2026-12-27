@@ -436,6 +436,11 @@
   --card-padding: var(--spacing-5);
 }
 
+/* Width of the section navigation (kit SectionShell), as in the main app and the mockup (#14778). */
+:root[data-app='slm'] {
+  --subnav-w: 220px;
+}
+
 /* Input metrics the kit adapter reads (#14778), in every theme. */
 :root[data-app='slm'] {
   --input-height-sm: 32px;

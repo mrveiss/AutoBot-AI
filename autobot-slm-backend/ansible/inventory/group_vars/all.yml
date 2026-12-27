@@ -361,6 +361,8 @@ nodesource_base_url: "{{ lookup('env', 'AUTOBOT_NODESOURCE_BASE_URL') | default(
 # #19805: where a GPU host gets torch. The version pair stays in constraints/shared.txt; every build of
 # that pair must exist on this index. Override for a GPU or driver this CUDA does not suit.
 backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu130', true) }}"
+# The CPU-only builds of the same version, for the speech worker (#23921).
+tts_torch_cpu_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CPU_INDEX_URL') | default('https://download.pytorch.org/whl/cpu', true) }}"
 
 # Package repositories
 repositories:

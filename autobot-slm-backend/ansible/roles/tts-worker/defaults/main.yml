@@ -15,6 +15,9 @@ tts_app_log_dir: "{{ tts_install_dir }}/logs"
 tts_models_dir: /var/lib/autobot/models/tts
 tts_voices_dir: /var/lib/autobot/voices
 
+# Longest the pip upgrade in the worker's venv may take, in seconds (#2835, #23921).
+tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) | int }}"
+
 # Server settings
 tts_host: "0.0.0.0"
 tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker)
