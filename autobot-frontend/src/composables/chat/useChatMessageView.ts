@@ -72,8 +72,7 @@ export function getContentClass(message: ChatMessage): string {
 
 /** Type-specific icons take precedence over sender icons. */
 export function getSenderIcon(sender: string, messageType?: string): IconName {
-  if (messageType && TYPE_ICONS[messageType]) return TYPE_ICONS[messageType]
-  return ownValue(SENDER_ICONS, sender, 'comment')
+  return ownValue(TYPE_ICONS, messageType, ownValue(SENDER_ICONS, sender, 'comment'))
 }
 
 export function getSenderName(sender: string, t: Translate): string {
@@ -100,7 +99,7 @@ const BADGES: Record<string, { key: string; icon: IconName }> = {
 /** Issue #1310: visible badge for typed messages so they are clearly distinguishable. */
 export function getMessageTypeBadge(message: ChatMessage, t: Translate): MessageTypeBadge | null {
   const msgType = messageTypeOf(message)
-  const badge = msgType ? BADGES[String(msgType)] : undefined
+  const badge = msgType ? ownValue(BADGES, String(msgType), null) : null
   if (!badge) return null
   return { label: t(`chat.messages.${badge.key}`), icon: badge.icon, type: String(msgType) }
 }

@@ -63,7 +63,7 @@ const packagesByNode = computed(() => {
   const groups: Record<
     string,
     { node_id: string; packages: UpdatePackage[] }
-  > = {}
+  > = Object.create(null)
   for (const pkg of filteredPackages.value) {
     const nid = pkg.node_id || 'unknown'
     if (!groups[nid]) groups[nid] = { node_id: nid, packages: [] }
@@ -145,7 +145,7 @@ function togglePackage(updateId: string): void {
 async function handleUpgradeSelected(): Promise<void> {
   if (!someSelected.value) return
   // Group selected by node
-  const byNode: Record<string, string[]> = {}
+  const byNode: Record<string, string[]> = Object.create(null)
   for (const pkg of systemUpdates.packages.value) {
     if (selectedPackages.value.has(pkg.update_id) && pkg.node_id) {
       if (!byNode[pkg.node_id]) byNode[pkg.node_id] = []

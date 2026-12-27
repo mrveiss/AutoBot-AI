@@ -7,8 +7,11 @@ import { relPath } from "../kit.mjs";
 
 export const RULE_ID = "fe-table-lookup-fallback";
 export const ISSUE = "#24005";
-//: A text rule: it knows a table by its declaration in the same file, or by an UPPER_CASE name. Not covered: a
-//: table reached through a chain the file does not declare, and a lookup whose fallback stands in another statement.
+//: A text rule: it knows a table by its declaration in the same file, or by an UPPER_CASE name. Left to review: a
+//: table reached through a chain the file does not declare (`store.statuses[id]`) or kept in a class field or an
+//: object; a literal looked up in place (`{...}[key] ?? x`); a member of the entry (`table[key]?.length ?? 0`); a
+//: fallback in another statement (`if (table[key])`, `table[key] ? a : b`); filling a table by such keys
+//: (`if (!groups[key]) groups[key] = []`, which `Object.create(null)` makes safe).
 export const SEVERITY = "block";
 //: The components of the main app follow in the second part of #24005.
 export const TARGETS = [
@@ -24,14 +27,22 @@ export const TARGETS = [
 export const EXTENSIONS = [".vue", ".ts", ".js"];
 export const DESCRIPTION =
   "`table[key] ?? fallback` on a plain table -- for a key such as \"constructor\" it finds what every object inherits and skips the fallback";
-export const FIX_HINT = "ownValue(table, key, fallback) from @autobot/ui; to fill a table by such keys, use a Map";
+export const FIX_HINT = "ownValue(table, key, fallback) from @autobot/ui; to fill a table by such keys, start from Object.create(null)";
 
-const WRAPPER = String.raw`(?:(?:computed|ref|shallowRef|reactive|Object\.freeze)\s*(?:<[^=;(){}]*>)?\(\s*(?:\(\)(?::[^=]*)?\s*=>\s*\(?\s*)?)?`;
+const WRAPPER = String.raw`(?:(?:computed|ref|shallowRef|reactive|Object\.freeze)\s*(?:<[^=;(){}]*>)?\(\s*(?:\(\)(?::[^=]*)?\s*=>\s*\(\s*)?)?`;
 //: `const labels = {`, `const labels: Record<...> = {`, `const labels = computed(() => ({`.
 const LITERAL_TABLE = new RegExp(String.raw`\b(?:const|let)\s+([\w$]+)\s*(?::[^=;]*)?=\s*${WRAPPER}\{`, "g");
+//: `Record<...>` with up to three levels of type arguments, and not a list of such tables.
+const RECORD = String.raw`Record<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>(?!\s*\[\])`;
 //: A variable, a prop or a parameter with a `Record` type, also inside `ref<Record<...>>`.
-const RECORD_TYPE = /([\w$]+)\s*(?:\?\s*)?:\s*(?:(?:Readonly|Partial|Ref|ComputedRef)<\s*)*Record</g;
-const RECORD_ARGUMENT = /\b(?:const|let)\s+([\w$]+)\s*=\s*[\w$.]+<\s*(?:(?:Readonly|Partial)<\s*)*Record</g;
+const RECORD_TYPE = new RegExp(
+  String.raw`([\w$]+)\s*(?:\?\s*)?:\s*(?:(?:Readonly|Partial|Ref|ComputedRef)<\s*)*${RECORD}`,
+  "g",
+);
+const RECORD_ARGUMENT = new RegExp(
+  String.raw`\b(?:const|let)\s+([\w$]+)\s*=\s*[\w$.]+<\s*(?:(?:Readonly|Partial)<\s*)*${RECORD}`,
+  "g",
+);
 const INDEXED_TYPE = /([\w$]+)\s*(?:\?\s*)?:\s*\{\s*\[\s*\w+\s*:\s*string\s*\]/g;
 const DECLARATIONS = [LITERAL_TABLE, RECORD_TYPE, RECORD_ARGUMENT, INDEXED_TYPE];
 

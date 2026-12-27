@@ -91,7 +91,7 @@ export function useAgentRegistry(options: UseAgentRegistryOptions = {}) {
   })
 
   const agentsByCategory = computed(() => {
-    const grouped: Record<string, SpecializedAgent[]> = {}
+    const grouped: Record<string, SpecializedAgent[]> = Object.create(null)
     for (const agent of specializedAgents.value) {
       if (!grouped[agent.category]) {
         grouped[agent.category] = []

@@ -25,6 +25,7 @@ describe("fe-table-lookup-fallback (#24005)", () => {
     ["a table by its type alone", "function f(m: Record<string, string>, k) { return m[k] ?? '' }"],
     ["a prop", "defineProps<{ counts: Partial<Record<Kind, number>> }>()\ncounts[kind] ?? 0"],
     ["an index signature", "let m: { [k: string]: number }\nm[k] ?? 0"],
+    ["a table of lists of lists", "const m: Record<string, Map<string, Array<string>>> = x\nm[k] ?? y"],
     ["a ref", "const m = ref<Record<string, string[]>>({})\nm.value[id] || []"],
     ["a computed table", "const m = computed(() => ({\n  a: t('a'),\n}))\nm.value[k] ?? k"],
     ["a table from another file, by its name", "ICONS[kind] ?? 'x'"],
@@ -40,6 +41,9 @@ describe("fe-table-lookup-fallback (#24005)", () => {
   it.each([
     ["the helper", "const m = { a: 1 }\nownValue(m, k, 0)"],
     ["an array", "const list = [1, 2]\nlist[i] ?? 0"],
+    ["a list from a computed body", "const rows = computed(() => {\n  return items.value\n})\nrows.value[i] ?? null"],
+    ["a list of records", "const rows: Record<string, unknown>[] = []\nrows[i] ?? null"],
+    ["a list of nested records", "const rows = ref<Record<string, Array<string>>[]>([])\nrows.value[i] ?? null"],
     ["a fixed key", "const m = { a: 1 }\nm['a'] ?? 0\nICONS[0] ?? ''\nROWS[ROWS.length - 1] ?? ''"],
     ["a lookup without a fallback", "const m = { a: 1 }\nm[k]"],
     ["a comment", "const m = { a: 1 }\n// was m[k] ?? 0"],

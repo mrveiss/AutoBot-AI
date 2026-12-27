@@ -115,7 +115,8 @@ async function showFailure(e: unknown, key: string, fallback: string): Promise<v
   const code = isHttpError(e) ? e.code : null
   if (isUnanswered(e) || (code && STALE_LIST_CODES.includes(code))) await fetchSecrets()
   const roles = ownValue(dependentRolesMapping.value, key, []).join(', ')
-  if (code && REFUSAL_TEXT[code]) error.value = t(REFUSAL_TEXT[code], { key, roles })
+  const refusal = ownValue(REFUSAL_TEXT, code, null)
+  if (refusal) error.value = t(refusal, { key, roles })
   else if (isUnanswered(e)) error.value = t('settings.admin.secretsSettings.noAnswer', { key })
   else error.value = httpErrorText(e, fallback)
 }
@@ -146,7 +147,7 @@ async function fetchDependentRolesMapping(): Promise<void> {
 }
 
 function hasDependentRoles(key: string): boolean {
-  return (dependentRolesMapping.value[key]?.length ?? 0) > 0
+  return ownValue(dependentRolesMapping.value, key, []).length > 0
 }
 
 async function applyToServices(key: string): Promise<void> {
