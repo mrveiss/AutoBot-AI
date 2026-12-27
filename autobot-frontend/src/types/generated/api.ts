@@ -6782,7 +6782,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["switch_llm_provider_api_llm_switch_post"];
-        delete?: never;
+        delete: operations["clear_llm_provider_switch_api_llm_switch_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -45204,6 +45204,7 @@ export interface components {
             session_id: string;
             /** Deleted */
             deleted: unknown;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -53142,6 +53143,7 @@ export interface components {
             errors: string[];
             /** Success */
             success: boolean;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -62111,6 +62113,16 @@ export interface components {
              * @default
              */
             active_provider: string;
+            /**
+             * Switched
+             * @default false
+             */
+            switched: boolean;
+            /**
+             * Switch Error
+             * @default
+             */
+            switch_error: string;
             /** Providers */
             providers?: {
                 [key: string]: unknown;
@@ -64412,6 +64424,25 @@ export interface components {
             days_kept: number;
             /** Timestamp */
             timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MemoryCleanupResult */
+        MemoryCleanupResult: {
+            /**
+             * Verbatim Turns Deleted
+             * @default 0
+             */
+            verbatim_turns_deleted: number;
+            /** Verbatim Error */
+            verbatim_error?: string | null;
+            /**
+             * Past Questions Deleted
+             * @default 0
+             */
+            past_questions_deleted: number;
+            /** Past Questions Error */
+            past_questions_error?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -74148,6 +74179,7 @@ export interface components {
             kb_cleanup?: components["schemas"]["KbCleanupResult"] | null;
             transcript_cleanup?: components["schemas"]["TranscriptCleanupResult"] | null;
             knowledge_context_cleanup?: components["schemas"]["KnowledgeContextCleanupResult"] | null;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -95995,6 +96027,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_llm_provider_switch_api_llm_switch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_LLMProviderSwitchData_"];
                 };
             };
         };

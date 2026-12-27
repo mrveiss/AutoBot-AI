@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
 from autobot_shared.redis_utils import decode_redis_value
@@ -150,8 +151,8 @@ class BackgroundVectorizer:
 
     @staticmethod
     def _fact_id(fact_key: str) -> str:
-        """Extract the bare fact id from a ``fact:<id>`` key (#11296)."""
-        return fact_key.split(":")[-1] if ":" in fact_key else fact_key
+        """The fact id of a ``fact:<id>`` key; ids may hold ``:``, so only the prefix goes (#11296, #21522)."""
+        return fact_key.removeprefix("fact:")
 
     async def _sync_pending_set(self, kb, to_add: list, to_remove: list) -> None:
         """Keep the pending set tight: SADD facts needing work, SREM completed (#11296)."""
@@ -215,15 +216,29 @@ class BackgroundVectorizer:
         except Exception as e:
             logger.debug("Status update failed (non-critical): %s", e)
 
+    async def _settle_empty_fact(self, kb, fact_key: str) -> dict:
+        """The id of a fact read as empty leaves the pending set only when EXISTS confirms it is absent (#21522).
+
+        A failed read raises here or in the fetch, so it is never taken for an absent fact.
+        """
+        result = {"success": False, "tokens": 0}
+        if await kb.redis().exists(fact_key) != 0:
+            logger.warning("Fact %s read as empty but is not absent: left pending", fact_key)
+            return result
+        await kb.redis().srem(PENDING_SET_KEY, self._fact_id(fact_key))
+        logger.info("Fact %s does not exist: removed from the pending set", fact_key)
+        result["missing"] = True
+        return result
+
     async def _vectorize_single_fact(self, kb, fact_key: str, fact_data: dict) -> dict:
         """Vectorize a single fact (Issue #336 - extracted helper)."""
         result = {"success": False, "tokens": 0}
 
         if not fact_data:
-            return result
+            return await self._settle_empty_fact(kb, fact_key)
 
         content, _metadata = self._extract_fact_content(fact_data)
-        fact_id = fact_key.split(":")[-1] if ":" in fact_key else fact_key
+        fact_id = self._fact_id(fact_key)
 
         # #20007: vector_index is never built (KB init skips it), so this always failed. The KB's own path
         # embeds with the bound model and writes to the bound store, and it reports a failure it recorded.
@@ -257,7 +272,7 @@ class BackgroundVectorizer:
     async def _process_batch(self, kb, batch: list) -> dict:
         """Process a batch of facts (Issue #336 - extracted helper)."""
         batch_start_time = time.time()
-        stats = {"success": 0, "skipped": 0, "failed": 0, "tokens": 0}
+        stats = {"success": 0, "skipped": 0, "missing": 0, "failed": 0, "tokens": 0}
 
         vectorized = await self._get_vectorization_status(kb, batch)
         facts_to_process, already_skipped, completed_keys = self._filter_pending_facts(batch, vectorized)
@@ -276,6 +291,9 @@ class BackgroundVectorizer:
                 if result["success"]:
                     stats["success"] += 1
                     stats["tokens"] += result["tokens"]
+                    continue
+                if result.get("missing"):
+                    stats["missing"] += 1
                     continue
                 stats["failed"] += 1
             except Exception as e:
@@ -307,7 +325,7 @@ class BackgroundVectorizer:
             full_scan = self._cycle_count == 1 or self._cycle_count % FULL_SCAN_EVERY_N_CYCLES == 0
             if full_scan:
                 logger.info("Starting background vectorization (full fact:* reconcile)...")
-                fact_keys = await kb._scan_redis_keys_async("fact:*")
+                fact_keys = fact_keys_only(await kb._scan_redis_keys_async("fact:*"))  # hashes only (#21522)
             else:
                 logger.info("Starting background vectorization (pending-set reconcile)...")
                 fact_keys = await self._scan_pending_set(kb)
@@ -319,7 +337,7 @@ class BackgroundVectorizer:
             total_batches = (len(fact_keys) + self.batch_size - 1) // self.batch_size
             logger.info("Processing %s facts in %s batches", len(fact_keys), total_batches)
 
-            total_stats = {"success": 0, "skipped": 0, "failed": 0, "tokens": 0}
+            total_stats = {"success": 0, "skipped": 0, "missing": 0, "failed": 0, "tokens": 0}
 
             for batch_num in range(total_batches):
                 start_idx = batch_num * self.batch_size
@@ -329,6 +347,7 @@ class BackgroundVectorizer:
                 batch_stats = await self._process_batch(kb, batch)
                 total_stats["success"] += batch_stats["success"]
                 total_stats["skipped"] += batch_stats["skipped"]
+                total_stats["missing"] += batch_stats.get("missing", 0)
                 total_stats["failed"] += batch_stats["failed"]
                 total_stats["tokens"] += batch_stats["tokens"]
 
@@ -348,7 +367,8 @@ class BackgroundVectorizer:
 
             logger.info(
                 f"Background vectorization complete: {total_stats['success']} vectorized, "
-                f"{total_stats['skipped']} skipped, {total_stats['failed']} failed, "
+                f"{total_stats['skipped']} skipped, {total_stats['missing']} missing, "
+                f"{total_stats['failed']} failed, "
                 f"{total_stats['tokens']} tokens processed"
             )
 

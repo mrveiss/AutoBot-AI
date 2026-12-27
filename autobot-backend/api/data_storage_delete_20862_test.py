@@ -14,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import conversation_delete_audit, data_storage
+from api.schemas_chat_memory import MemoryCleanupResult
 from chat_history import session_lease as lease_mod
 from chat_history.file_io import FileIOMixin
 from chat_history.security import SecurityMixin
@@ -64,6 +65,8 @@ def route(tmp_path, monkeypatch):
     manager = _Manager(str(chats))
     monkeypatch.setattr(data_storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: manager)
+    nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
+    monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
     monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
     return chats, manager
 

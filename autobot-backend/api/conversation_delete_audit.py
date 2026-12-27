@@ -5,16 +5,18 @@
 """An administrator's delete of any user's chat, between its two audit rows (#21988).
 
 The system-admin override stays, so every use of it is on the tamper-evident trail: an ``attempted`` row is
-committed before anything is removed (no row, no delete), and an outcome row linked to it follows. The rows
-name the actor, the chat, its owner and the files removed, never what the chat said.
+committed before anything is removed (no row, no delete), and an outcome row linked to it follows. The chat's saved
+memory goes inside the same two rows (#23894). They name the actor, the chat, its owner, the files removed and how
+many memory rows went, never what the chat said.
 """
 
 import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 
+from api.chat_memory_cleanup import CHAT_KEPT, kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
 from api.quarantine_read_audit import request_actor
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
@@ -68,16 +70,35 @@ async def _delete_files(manager: Any, conversation_id: str) -> tuple[list[str], 
     return [n for n in present if not validate_relative_path(n, chats_dir).exists()], errors
 
 
-async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, files: list[str]) -> None:
+async def _delete_chat(manager: Any, conversation_id: str) -> tuple[list[str], list[str], dict]:
+    """``(files removed, errors, what happened to the saved memory)``: memory first, under the session lease."""
+    async with memory_purged_for_delete(manager, conversation_id) as memory_before:
+        files, errors = await _delete_files(manager, conversation_id)
+    errors += await kept_chat_errors(manager, conversation_id, memory_before)
+    memory = await purge_memory_after_delete(conversation_id, memory_before)
+    return files, errors, memory
+
+
+async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, done: dict[str, Any]) -> None:
     """Write the outcome row to its end even when the request is cancelled: the files are already gone."""
-    write = record_control_outcome(attempt, outcome, failure, {"files_deleted": files})
+    write = record_control_outcome(attempt, outcome, failure, done)
     await asyncio.shield(fire_and_forget(write, name="chat delete outcome"))
+
+
+def _failure_of(exc: BaseException) -> str:
+    """A fixed reason when the memory cleanup stopped the delete, else the exception's type; never its message."""
+    if not isinstance(exc, HTTPException):
+        return type(exc).__name__
+    return "chat_kept_without_memory" if exc.detail == CHAT_KEPT else "memory_not_deleted"
 
 
 async def audited_conversation_delete(
     request: Request, manager: Any, conversation_id: str
-) -> tuple[list[str], list[str]]:
-    """Delete the chat between its audit rows and return ``(files removed, errors)``; 503 when no row can be written."""
+) -> tuple[list[str], list[str], dict]:
+    """Delete the chat and its saved memory between the two audit rows; 503 when no row can be written.
+
+    Returns ``(files removed, errors, memory cleanup)``; *errors* includes what the memory cleanup could not do.
+    """
     client = getattr(request, "client", None)
     attempt = await record_control_attempt(
         AuditAction.SESSION_DELETE.value,
@@ -91,10 +112,12 @@ async def audited_conversation_delete(
     if attempt is None:
         raise attempt_unrecorded()
     try:
-        files, errors = await _delete_files(manager, conversation_id)
+        files, errors, memory = await _delete_chat(manager, conversation_id)
     except (Exception, asyncio.CancelledError) as exc:
-        await _record_outcome(attempt, ERROR, type(exc).__name__, [])
+        await _record_outcome(attempt, ERROR, _failure_of(exc), {"files_deleted": []})
         raise
-    failure = "files_remain" if errors else None if files else "not_found"
-    await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, files)
-    return files, errors
+    memory_errors = [error for key, error in memory.items() if key.endswith("_error") and error]
+    failure = "files_remain" if errors else "memory_remains" if memory_errors else None if files else "not_found"
+    done = {"files_deleted": files, "memory_cleanup": memory}
+    await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, done)
+    return files, errors + memory_errors, memory

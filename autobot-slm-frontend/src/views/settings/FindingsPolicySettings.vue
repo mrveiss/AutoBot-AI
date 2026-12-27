@@ -82,7 +82,7 @@ onMounted(load)
 
 <template>
   <div class="p-6">
-    <div class="bg-white rounded-lg shadow-xs border border-autobot-border p-6">
+    <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
       <h2 class="text-lg font-semibold text-autobot-text-primary mb-2">{{ $t('settings.findingsPolicySettings.findingsPolicy') }}</h2>
       <p class="text-sm text-autobot-text-tertiary mb-6">
         {{ $t('settings.findingsPolicySettings.controlsHowCompanyOS') }}

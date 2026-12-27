@@ -27,6 +27,7 @@ from llm_shared.models import LLMResponse
 from modern_ai_integration import AIModelConfig, AIProvider, AIRequest, LocalModelProvider
 from services.gateway.message_router import MessageRouter
 from services.gateway.types import ChannelMessage
+from services.llm_default_route import TiedProvider
 from task_handlers.llm_handlers import LLMChatCompletionHandler
 from tests.helpers._llm_service_double import make_llm_service_double
 
@@ -253,6 +254,7 @@ async def test_local_provider_calls_chat_and_maps_the_response():
     response = await _provider(llm).generate_text(_ai_request(system_message="sys", metadata={"session_id": "s9"}))
     assert response.content == "text" and response.usage == {"total": 3}
     assert llm.chat.await_args.kwargs["conversation_id"] == "s9"
+    assert isinstance(llm.chat.await_args.kwargs["provider_name"], TiedProvider)  # #23730
     assert [m["role"] for m in llm.chat.await_args.args[0]] == ["system", "user"]
 
 

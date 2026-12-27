@@ -15,14 +15,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
 from api.schemas_common import DataResponse
-from api.schemas_system import LLMProviderListData, LLMProviderSwitchData, LLMProviderTestData
+from api.schemas_llm_providers import LLMProviderListData, LLMProviderSwitchData, LLMProviderTestData
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from llm_shared.fallback_chain import get_fallback_chain_manager
+from services.llm_provider_switch import SWITCH_NOT_SAVED, SwitchStoreUnavailable
 from services.llm_service import get_llm_service
-from utils.advanced_cache_manager import cache_response
 
 logger = get_logger(__name__)
 
@@ -39,7 +39,10 @@ async def switch_llm_provider(
     switch_data: dict,
     admin_check: bool = Depends(check_admin_permission),
 ):
-    """Switch active LLM provider at runtime.
+    """Switch the provider default requests go to, for every worker, until cleared.
+
+    The main turn of the chat workflow does not follow the switch yet. Refused with 503 when the setting
+    cannot be saved.
 
     Body: {"provider": "openai", "model": "<model-name>", "validate": true}
     See ModelConstants.DEFAULT_OPENAI_MODEL for the default OpenAI model.
@@ -48,18 +51,37 @@ async def switch_llm_provider(
     if not provider:
         raise HTTPException(status_code=400, detail="provider is required")
     llm = get_llm_service()
-    result = await llm.switch_provider(
-        provider,
-        model=switch_data.get("model", ""),
-        validate=switch_data.get("validate", False),
-    )
+    try:
+        result = await llm.switch_provider(
+            provider,
+            model=switch_data.get("model", ""),
+            validate=switch_data.get("validate", False),
+        )
+    except SwitchStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail=SWITCH_NOT_SAVED) from exc
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
     return JSONResponse(status_code=200, content=result)
 
 
+@router.delete("/switch", response_model=DataResponse[LLMProviderSwitchData])
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="clear_llm_provider_switch",
+    error_code_prefix="LLM_PROVIDERS",
+)
+async def clear_llm_provider_switch(
+    admin_check: bool = Depends(check_admin_permission),
+):
+    """Clear the provider switch: default requests return to the configured default."""
+    try:
+        await get_llm_service().clear_provider_switch()
+    except SwitchStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail=SWITCH_NOT_SAVED) from exc
+    return JSONResponse(status_code=200, content={"success": True, "provider": "", "model": ""})
+
+
 @router.get("/providers", response_model=DataResponse[LLMProviderListData])
-@cache_response(cache_key="llm_providers_list", ttl=30)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="list_llm_providers",
@@ -73,7 +95,7 @@ async def list_llm_providers(
     statuses = await llm.get_all_provider_status()
     return JSONResponse(
         status_code=200,
-        content={"active_provider": llm._active_provider, "providers": statuses},
+        content={**await llm.get_active_provider(), "providers": statuses},
     )
 
 

@@ -433,7 +433,7 @@ async def delete_conversation(
                 "its removal goes through the approval queue",
             )
 
-        files_deleted, errors = await audited_conversation_delete(
+        files_deleted, errors, memory_cleanup = await audited_conversation_delete(
             request, get_chat_history_manager(request), conversation_id
         )
         if not files_deleted and not errors:
@@ -444,6 +444,7 @@ async def delete_conversation(
             "files_deleted": files_deleted,
             "errors": errors,
             "success": len(errors) == 0,
+            "memory_cleanup": memory_cleanup,
         }
 
     except (HTTPException, SessionLeaseError):

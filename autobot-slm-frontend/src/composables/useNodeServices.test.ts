@@ -22,6 +22,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { useNodeServices } from '@/composables/useNodeServices'
+import en from '@/locales/en.json'
 
 const h = vi.hoisted(() => ({
   getServiceLogs: vi.fn(),
@@ -41,6 +42,16 @@ const NODE = 'node-alpha'
 const SERVICE = 'slm-backend'
 const GATEWAY_TIMEOUT_MESSAGE =
   "Journal fetch for 'slm-backend' did not complete within 30s. Any logs it had read are incomplete, not absent."
+
+describe('useNodeServices.fetchServices', () => {
+  it('says in words from the locale file that no node is selected, and asks the server nothing (#22149)', async () => {
+    const { fetchServices, error } = useNodeServices('')
+
+    expect(await fetchServices()).toEqual([])
+    expect(error.value).toBe(en.tools.nodeServices.noNodeSelected)
+    expect(h.getNodeServices).not.toHaveBeenCalled()
+  })
+})
 
 describe('useNodeServices.getLogs', () => {
   it('rethrows a failed fetch instead of resolving to an empty string', async () => {
