@@ -69,9 +69,9 @@ describe('an open chat that the server never lists (#24031)', () => {
     const list = deferred<ReturnType<typeof entry>[]>()
     getChatList.mockReturnValueOnce(list.promise)
     const store = useChatStore()
-    store.importSession({ ...entry('gone'), createdAt: new Date(Date.now() - 60_000) } as never)
+    store.importSession(entry('gone'))
     const loading = new ChatController().loadChatSessions()
-    store.importSession({ ...entry('new'), createdAt: new Date() } as never)
+    store.importSession(entry('new'))
     store.currentSessionId = 'new'
     list.resolve([entry('other')])
     await loading

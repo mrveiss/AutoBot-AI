@@ -290,7 +290,10 @@ describe('CeoChatView surface sessions (#23167)', () => {
       h.getMessages.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
       const first = mount(CeoChatView)
       await flushPromises()
+      navigateTo('/chat')
       first.unmount()
+      await flushPromises()
+      navigateTo('/llc/companies/c1/ceo-chat')
       mount(CeoChatView) // its own lookup succeeds
       await flushPromises()
       refuse(new HttpError(403, 'refused'))

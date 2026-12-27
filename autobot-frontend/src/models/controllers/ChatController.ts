@@ -607,7 +607,7 @@ export class ChatController {
 
   /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997). */
   async loadChatSessions(keepOpen = false): Promise<void> {
-    const [seq, askedAt] = [++this._listSeq, Date.now()]
+    const [seq, held] = [++this._listSeq, new Set(this.chatStore.sessions.map((s) => s.id))]
     try {
       const named = this.chatStore.activeChatContext?.company_id
       const sessions = await chatRepository.getChatList(named)
@@ -617,7 +617,7 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      clearForReload(this.chatStore, askedAt) // clear first: no duplicates
+      clearForReload(this.chatStore, held) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)

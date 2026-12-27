@@ -1035,7 +1035,7 @@ const initializeChatInterface = async () => {
     // BUG4: 5s was too aggressive — a slow backend timed out all three init
     // calls. 10s matches the per-request init timeout; partial data still
     // renders because BatchApiService uses Promise.allSettled.
-    const askedAt = Date.now()
+    const heldWhenAsked = new Set(store.sessions.map(s => s.id))
     const loadPromise = batchApiService.initializeChatInterface()
     const timeoutPromise = new Promise<never>((_, reject) => {
       initTimeoutHandle = setTimeout(() => reject(new Error('Initialization timeout')), 10000)
@@ -1063,7 +1063,7 @@ const initializeChatInterface = async () => {
         // syncSessionsWithBackend then bypasses the #4328 defensive guard and clears local sessions.
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
-        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, askedAt)
+        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
         closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.

@@ -144,11 +144,14 @@ describe('useChatStore', () => {
     const held = (id: string, fields = {}) => ({ id, title: id, messages: [], isActive: false, ...fields })
 
     it.each([
-      ['another personal chat', [held('ceo', { companyId: 'c1', unlisted: true }), held('b')], 'b'],
-      ['none, when only chats of a company are left', [held('ceo', { unlisted: true }), held('c', { companyId: 'c1' })], null],
-    ])('is %s', (_name, others, next) => {
+      ['another personal chat', [held('ceo', { companyId: 'c1', unlisted: true }), held('b')], 'b', {}, ''],
+      ['none, when only chats of a company are left', [held('ceo', { unlisted: true }), held('c', { companyId: 'c1' })], null, {}, ''],
+      ['a personal one on /chat, also after a chat of a company', [held('c', { companyId: 'c1' }), held('b')], 'b', { companyId: 'c1' }, ''],
+      ["one of the company on that company's page", [held('b'), held('c', { companyId: 'c1' })], 'c', { companyId: 'c1' }, 'c1'],
+    ])('is %s', (_name, others, next, open, page) => {
       const store = useChatStore()
-      ;[...others, held('open')].forEach((s) => store.importSession(s))
+      if (page) store.setActiveChatContext({ company_id: page })
+      ;[...others, held('open', open)].forEach((s) => store.importSession(s))
       store.currentSessionId = 'open'
       expect(store.deleteSession('open')).toBe(true)
       expect(store.currentSessionId).toBe(next)
@@ -218,10 +221,10 @@ describe('useChatStore', () => {
 
     it('keeps a chat that was started after the backend was asked (#24031)', () => {
       const store = useChatStore()
-      store.importSession({ id: 'before', title: 'Before', messages: [], isActive: false, createdAt: new Date(1000) })
+      store.importSession({ id: 'before', title: 'Before', messages: [], isActive: false })
       const started = store.createNewSession('Started meanwhile')
 
-      store.syncSessionsWithBackend([], true, 2000)
+      store.syncSessionsWithBackend([], true, new Set(['before']))
 
       expect(store.sessions.map((s) => s.id)).toEqual([started])
       expect(store.currentSessionId).toBe(started)
