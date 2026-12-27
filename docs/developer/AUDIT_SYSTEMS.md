@@ -71,15 +71,16 @@ Deleting the last rows leaves a chain that still verifies, so the head is also p
 | `audit-chain-verify-full-daily` | 02:50 UTC | verifies the whole chain; the only scheduled run that sees an edit behind the checkpoint |
 | `audit-chain-publish-head` | every minute | moves the published head forward and records the live one |
 
-* **Only a verification makes a lost head again.** The frequent publication moves the head forward while the row it
-  names is still in place. When that row is gone or is another one, the publication moves the head past the break,
-  keeps the break on record and reports it as a failure. It verifies no rows itself; the next scheduled run is full.
+* **A lost head is made again by a verification, or by a publication that reports a fault.** Otherwise the frequent
+  publication moves the head forward while the row it names is still in place. When that row is gone or is another
+  one, it moves the head past the break, keeps the break on record and reports it as a failure. It verifies no rows
+  itself; the next scheduled run is full.
 * `tail_check` in the report says how the comparison went: `matched`, `broken` (finding `truncated_tail` or
   `replaced_head`), `rebuilt`, `missing`, `invalid`, `not_started`, or `unavailable` (Redis could not be read, so
   the tail was **not** checked). Trouble with Redis is never reported as tampering.
 * A break stays in the sealed head, and so in every later report, while the head goes on covering new rows. The head
   keeps up to 20 breaks: the first one and the newest. The `audit.integrity_failed` event names them too, and a head
-  that was lost gets them back from the newest event, so emptying Redis does not turn a cut chain into a clean one.
+  that was lost gets them back from the 50 newest events, so emptying Redis does not turn a cut chain into a clean one.
 * **A break has no way out yet.** Accepting a known fault through an approval, for example after a database restore, is
   #23983. Until then the failure alert and the alert for no clean run stay on; silence them in the alert manager.
 * The checkpoint is compared like the head, so losing one of the two does not hide a cut tail.
@@ -109,6 +110,8 @@ Limits:
 * The stored last result and the counters are not sealed. A verification on demand does not depend on them.
 * A full run stops at the worker's time limit (`AUTOBOT_WORKER_LOOP_RUN_TIMEOUT`, one hour); it then shows up as a
   stale `scope="full"` success, or after 50 hours as a missing one, not as a failure.
+* If Redis does not take a failure while an earlier clean run is still finishing, that run can store a checkpoint past
+  the failure's event. Only the next daily full run then finds the fault again.
 * Every run counts the rows without a chain entry, which no index covers: one scan of the table per run.
 * The backend and SLM databases do not publish their heads to each other, and the SLM chain has no scheduled
   verification (#23981).

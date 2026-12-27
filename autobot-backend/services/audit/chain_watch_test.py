@@ -71,7 +71,7 @@ class Table:
         return [row.details for row in self.rows[after:] if row.action == "audit.integrity_failed"]
 
     async def recorded_breaks(self) -> tuple:
-        return next((tuple(d["breaks"]) for d in reversed(self.failures()) if "breaks" in d), ())
+        return integrity.breaks_named_by(self.failures())
 
     async def new_failure_after(self, seq: int) -> bool:
         return any(not details["nothing_new"] for details in self.failures(seq))
@@ -194,7 +194,7 @@ async def test_after_a_break_the_mark_goes_on_covering_new_rows(table, events) -
 
 @pytest.mark.asyncio
 async def test_the_mark_keeps_the_first_break_and_the_newest_ones(table, events, monkeypatch) -> None:
-    monkeypatch.setattr(chain_watch, "MAX_BREAKS", 3)
+    monkeypatch.setattr(chain_head, "MAX_BREAKS", 3)
     await chain_watch.verify_scheduled()
     for _ in range(5):
         table.append(3)
@@ -309,6 +309,13 @@ async def test_a_break_outlives_the_mark_that_carried_it(table, events, redis, s
     assert (chain.TAIL_TRUNCATED, 5) in _kinds(report) and report.tail_check == integrity.TAIL_BROKEN
     assert report.mark_rebuilt_at is not None
     assert _kinds(await chain_watch.verify_scheduled()) == {(chain.TAIL_TRUNCATED, 5)}
+
+
+def test_a_later_event_that_does_not_name_a_break_does_not_hide_it() -> None:
+    """A run that began before the break was recorded and failed over something else writes such an event."""
+    first, second = ({"kind": chain.TAIL_TRUNCATED, "seq": seq, "detail": "cut", "at": str(seq)} for seq in (5, 9))
+    events = [{"breaks": [first]}, {"breaks": [first, second]}, {"breaks": []}, {}, None]
+    assert integrity.breaks_named_by(events) == (first, second)
 
 
 async def _resealed_by_someone_else(redis) -> None:

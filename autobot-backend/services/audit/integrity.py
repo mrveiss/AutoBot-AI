@@ -184,15 +184,25 @@ def _failure_events() -> Any:
     return select(AuditLog.details).where(AuditLog.action == AuditAction.AUDIT_INTEGRITY_FAILED.value)
 
 
-async def recorded_breaks() -> tuple[dict[str, Any], ...]:
-    """The breaks at the tail that the newest failure event names: the copy that outlives the published state.
+def breaks_named_by(events: Iterable[dict[str, Any] | None]) -> tuple[dict[str, Any], ...]:
+    """Every break in the *details* of failure events, oldest event first, each once.
 
-    An event written while Redis was away names none, so a few of the newest are read.
+    All of the events count, not the newest alone: a long run that began before a break was recorded, or one
+    without Redis, writes a later event that does not name it.
     """
+    found: dict[tuple[str, int], dict[str, Any]] = {}
+    for details in events:
+        for item in (details or {}).get("breaks") or ():
+            found.setdefault((item["kind"], item["seq"]), item)
+    return chain_head.kept_breaks(found.values())
+
+
+async def recorded_breaks() -> tuple[dict[str, Any], ...]:
+    """The breaks at the tail that the newest failure events name: the copy that outlives the published state."""
     async with db_session_context() as session:
         stmt = _failure_events().order_by(AuditLog.created_at.desc()).limit(_EVENTS_READ)
         events = (await session.execute(stmt)).scalars().all()
-    return next((tuple(details["breaks"]) for details in events if "breaks" in (details or {})), ())
+    return breaks_named_by(reversed(events))
 
 
 async def new_failure_after(seq: int) -> bool:

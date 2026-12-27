@@ -9,12 +9,12 @@ verification and the frequent head publication all come through here, so each fa
 stored, counted and recorded as one ``audit.integrity_failed`` event whoever started it. It is a
 report, never a lockout: nothing here refuses an operation.
 
-A lost high-water mark is made again only by a verification. The frequent publication moves an existing
-mark forward while the row it names is still in place. When it finds a break it moves the mark past it with
-the break on record, and only the publication whose move succeeded reports it: one break, one failure, and
-never a verification of the whole chain inside a job that runs every minute. A break stays in the mark, and
-in every later report, while the mark goes on covering new rows. Its failure event names it too, so a mark
-that is lost gets it back from the audit log.
+A lost high-water mark is made again by a verification, or by a publication that reports a fault at the
+tail. Otherwise the frequent publication moves an existing mark forward while the row it names is still in
+place. When it finds a break it moves the mark past it with the break on record, and only the publication
+whose move succeeded reports it: one break, one failure, and never a verification of the whole chain inside
+a job that runs every minute. A break stays in the mark, and in every later report, while the mark goes on
+covering new rows. Its failure event names it too, so a mark that is lost gets it back from the audit log.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.audit import set_audit_chain_state
 from services.audit import audit, chain_head, integrity
-from services.audit.chain_head import MAX_BREAKS, HeadMark, Published
+from services.audit.chain_head import HeadMark, Published
 from services.audit.integrity import IntegrityReport
 from services.audit.taxonomy import AuditAction
 
@@ -59,10 +59,8 @@ def _breaks(report: IntegrityReport) -> tuple[dict[str, Any], ...]:
     kept, finding = report.published.breaks, report.tail_finding
     if finding is None or finding.kind == audit_chain.MARK_INVALID:
         return kept
-    if len(kept) >= MAX_BREAKS:
-        kept = (kept[0], *kept[2:])
     found = {"kind": finding.kind, "seq": finding.seq, "detail": finding.detail, "at": report.checked_at.isoformat()}
-    return (*kept, found)
+    return chain_head.kept_breaks((*kept, found))
 
 
 async def _settle_mark(report: IntegrityReport) -> bool:
@@ -106,7 +104,6 @@ async def _store_verified(report: IntegrityReport, **counted: Iterable[str]) -> 
 
 def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
     """The event of a failed run. ``breaks`` and ``nothing_new`` are read back by ``integrity``."""
-    known = report.published.status != chain_head.UNAVAILABLE  # else an empty list would hide earlier breaks
     return audit.AuditEvent(
         category=audit.AuditCategory.SECURITY,
         action=AuditAction.AUDIT_INTEGRITY_FAILED.value,
@@ -120,7 +117,7 @@ def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
             "head_seq": report.head_seq,
             "from_seq": report.from_seq,
             "nothing_new": report.nothing_new,
-            **({"breaks": list(_breaks(report))} if known else {}),
+            "breaks": list(_breaks(report)),
         },
     )
 

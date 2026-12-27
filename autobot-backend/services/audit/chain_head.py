@@ -117,6 +117,12 @@ class HeadMark:
         return cls(**{**fields, "breaks": tuple(fields["breaks"])})
 
 
+def kept_breaks(breaks: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """*breaks*, oldest first, down to ``MAX_BREAKS``: the first one and the newest."""
+    every = tuple(breaks)
+    return every if len(every) <= MAX_BREAKS else (every[0], *every[len(every) - MAX_BREAKS + 1 :])
+
+
 @dataclass(frozen=True)
 class Published:
     """Everything a run needs from Redis, read at one moment, with the raw values its writes are checked against."""
