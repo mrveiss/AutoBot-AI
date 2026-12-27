@@ -28,7 +28,7 @@ from api.voice_bundle_helpers import voice_bundle_user_id
 from api.voice_consent import attested_reference
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
-from autobot_shared.auth.permissions import is_admin_role, role_value
+from autobot_shared.auth.permissions import Role, is_admin_role, role_value
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
@@ -76,7 +76,7 @@ async def voice_realtime_list_tools(
     array for the Realtime session. Tools are filtered by voice bundle and
     the caller's RBAC role.
     """
-    role = current_user.get("role", "user")
+    role = current_user.get("role", Role.USER.value)
     is_admin = is_admin_role(role)  # #12717: superadmin gets the admin realtime bridge
     bridge = await get_realtime_bridge(is_admin=is_admin)
     tools = await bridge.list_realtime_tools(user_id=voice_bundle_user_id(current_user), role=role)
