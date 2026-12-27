@@ -16,6 +16,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from autobot_shared.testfile_names import is_test_filename
+
 _SERVICES = Path(__file__).resolve().parent.parent / "services"
 
 #: ``file::function``. Each was read for #16000; the caller checks the company, or the row belongs to none.
@@ -66,7 +68,7 @@ def _found() -> set[str]:
     return {
         f"{path.relative_to(_SERVICES).as_posix()}::{name}"
         for path in sorted(_SERVICES.rglob("*.py"))
-        if not path.name.endswith("_test.py")
+        if not is_test_filename(path.name)
         for name in _by_id_alone(path.read_text(encoding="utf-8"))
     }
 
