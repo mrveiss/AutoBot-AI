@@ -9,7 +9,9 @@ Every check reads the one split of ``security.shell_split``. A finding is ``(wha
 Known limits, none of them held: ``at now``; ``ssh`` as the far end of a pipe; ``> >(sh)``; a line shaped like a
 table row; more than ``_DOWNLOAD_WINDOW`` commands, or ``_DOWNLOADS_KEPT`` later downloads, between a download and
 its run; a tool-call opening the executor cannot run; a bare ``data:text/html`` outside an attribute or link; a
-command name held in a variable with no default in the text. There is no size cap before detection.
+command name held in a variable with no default in the text (directly after a word character it is read as nothing,
+elsewhere it stays a name); a variable written without braces or with another expansion operator; a default that holds
+braces or is very long. Defaults nested past a fixed depth are held. There is no size cap before detection.
 """
 
 import re
