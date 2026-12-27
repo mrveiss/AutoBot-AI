@@ -23,7 +23,7 @@ import api.chat_sessions as chat_sessions
 import memory.essential_story as story_module
 import memory.trajectory_store as trajectory_module
 import memory.verbatim_store as verbatim_module
-from api import conversation_delete_audit, data_storage
+from api import chat_memory_cleanup, conversation_delete_audit, data_storage
 from api.chat_memory_cleanup import CHAT_KEPT, purge_chat_memory
 from api.schemas_chat import SessionDeleteData
 from autobot_shared import redis_client
@@ -305,6 +305,16 @@ async def test_memory_removed_before_a_cancel_is_on_the_outcome_row(world, monke
     assert world.trail.results == ["attempted", "error"]
     cleanup = world.trail.details[1]["memory_cleanup"]
     assert (cleanup["verbatim_turns_deleted"], cleanup["past_questions_deleted"]) == (turns, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_memory_store_that_never_answers_is_reported_and_does_not_hold_the_other(world, monkeypatch):
+    await _chat(world, SID)
+    monkeypatch.setattr(chat_memory_cleanup, "STORE_DELETE_LIMIT_S", 0.5)
+    monkeypatch.setattr(world.verbatim, "delete_session", lambda _session_id: asyncio.Event().wait())
+    result = await asyncio.wait_for(purge_chat_memory(SID), 5)
+    assert result["verbatim_error"] and result["verbatim_turns_deleted"] == 0
+    assert (result["past_questions_deleted"], result["past_questions_error"]) == (1, None)
 
 
 @pytest.mark.asyncio

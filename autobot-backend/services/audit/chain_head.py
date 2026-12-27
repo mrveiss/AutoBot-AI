@@ -86,11 +86,16 @@ return 1
 #: so never over a failure recorded since the run began. ARGV[5] is the time of its reading and ARGV[6] the field
 #: with that of the stored result: an older run leaves result and checkpoint alone. It still counts for its own
 #: scope, so the time goes into the next ARGV[7] fields, where it never takes the place of a later one; the fields
-#: after those are counters, each raised by one.
+#: after those are counters, each raised by one. A stored time that Redis's own clock has not reached came from a
+#: worker whose clock was ahead: it is replaced, or the stale alert could not fire until that time had passed.
 _STORE_VERIFIED = """
 if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
 local when = tonumber(ARGV[5])
-local function before(field) return (tonumber(redis.call('HGET', KEYS[1], field) or '') or 0) <= when end
+local now = tonumber(redis.call('TIME')[1]) + 1
+local function before(field)
+  local stored = tonumber(redis.call('HGET', KEYS[1], field) or '') or 0
+  return stored <= when or stored > now
+end
 if before(ARGV[6]) then
   if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[3]) end
   redis.call('SET', KEYS[3], ARGV[4])

@@ -26,7 +26,7 @@ _DEFAULT_STEP_TIMEOUT_S: int = 300  # 5 minutes
 _DEFAULT_MAX_STEPS: int = 100
 _DEFAULT_MAX_TOKENS: int = 50_000
 _DEFAULT_MAX_OUTPUT_BYTES: int = 10 * 1024 * 1024  # 10 MB
-DEFAULT_MAX_CONCURRENT: int = 3
+DEFAULT_CONCURRENT_EXECUTIONS: int = 3
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +43,7 @@ class WorkflowLimits:
     All fields have safe defaults; callers may override per workflow.
     """
 
-    max_concurrent: int = DEFAULT_MAX_CONCURRENT
+    max_concurrent: int = DEFAULT_CONCURRENT_EXECUTIONS
     max_steps: int = _DEFAULT_MAX_STEPS
     max_tokens: int = _DEFAULT_MAX_TOKENS
     max_output_bytes: int = _DEFAULT_MAX_OUTPUT_BYTES

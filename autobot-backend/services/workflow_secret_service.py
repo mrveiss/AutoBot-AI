@@ -151,8 +151,7 @@ class WorkflowSecretService:
             created_by=owner_id,
         )
         logger.info(
-            "Workflow secret created: name=%s owner=%s workflow=%s",
-            name,
+            "Workflow secret created: owner=%s workflow=%s",
             owner_id,
             workflow_id or "global",
         )
@@ -306,9 +305,7 @@ class WorkflowSecretService:
         for name in self._collect_referenced_names(text):
             value = self.get_secret_value(name, owner_id)
             if value is None:
-                logger.warning(
-                    "resolve_secrets: no secret found for name=%s owner=%s -- token left unresolved", name, owner_id
-                )
+                logger.warning("resolve_secrets: a referenced secret was not found owner=%s -- token left", owner_id)
                 continue
             resolved = resolved.replace(f"${{secrets.{name}}}", value)
             injected[name] = value

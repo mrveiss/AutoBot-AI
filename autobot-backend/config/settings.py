@@ -28,7 +28,7 @@ class ConfigSettings(BaseSettings):
     settings_file: str = Field(default="settings.json", validation_alias="SETTINGS_FILE")
 
     # Cache settings
-    cache_ttl: int = Field(default=300, validation_alias="CONFIG_CACHE_TTL")  # 5 minutes
+    config_cache_ttl: int = Field(default=300, validation_alias="CONFIG_CACHE_TTL")  # 5 minutes
     auto_reload: bool = Field(default=True, validation_alias="CONFIG_AUTO_RELOAD")
 
     # Redis settings for distributed config

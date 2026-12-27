@@ -164,9 +164,10 @@ async def _record_proposal_failed(approval_id: uuid.UUID, node_id: str, proposer
     logger.error("Credential proposal %s: approval creation failed (%s)", approval_id, type(exc).__name__)
     try:
         written = await record_realign_proposal_failed(approval_id, node_id, proposer, exc)
-    except Exception:
+    except Exception as audit_exc:
         written = False
-        logger.exception("Credential proposal %s: the proposal_failed audit write raised", approval_id)
+        what = type(audit_exc).__name__  # a database error's text can carry the row it was writing (#21900)
+        logger.error("Credential proposal %s: the proposal_failed audit write raised %s", approval_id, what)
     if not written:
         logger.error("Credential proposal %s: the 'proposed' audit row has NO compensating row", approval_id)
 

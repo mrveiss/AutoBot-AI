@@ -15,6 +15,7 @@ never removed here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable
@@ -24,8 +25,12 @@ from fastapi import HTTPException
 from api.schemas_chat_memory import MemoryCleanupResult
 from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
+from constants.ttl_constants import TIMEOUT_HTTP_LONG
 
 logger = get_logger(__name__)
+
+#: How long one store may take. A cancelled delete waits for the store in progress, and the vector client has no limit.
+STORE_DELETE_LIMIT_S = TIMEOUT_HTTP_LONG
 
 CHAT_KEPT = "The chat could not be deleted and is still there, but its saved memory is already gone. Try again."
 
@@ -71,7 +76,7 @@ async def purge_chat_memory(session_id: str, into: dict | None = None) -> dict:
 
     async def _purge(count_key: str, error_key: str, label: str, delete: Callable[[str], Awaitable[int]]) -> None:
         try:
-            result[count_key] += await delete(session_id)
+            result[count_key] += await asyncio.wait_for(delete(session_id), STORE_DELETE_LIMIT_S)
         except Exception as exc:  # the type only: a store's message may quote what it holds
             logger.error("Could not delete the %s of session %s (%s)", label, session_id, type(exc).__name__)
             result[error_key] = f"the {label} could not be deleted"

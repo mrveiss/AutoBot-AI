@@ -431,6 +431,20 @@ async def test_an_older_clean_run_that_ends_later_does_not_replace_the_newer_res
 
 
 @pytest.mark.asyncio
+async def test_a_time_stored_by_a_clock_that_ran_ahead_is_replaced_by_the_next_run(table, events) -> None:
+    await chain_watch.verify_scheduled()
+    ahead = await table.verify_chain(None, await chain_head.read_published())
+    ahead.checked_at += timedelta(days=1)
+    await chain_watch._record_ok(ahead, full=True)
+    table.append(2)
+    report = await chain_watch.verify_scheduled(full=True)
+    assert (await chain_watch.last_result())["head_seq"] == report.head_seq == 7
+    assert (await chain_head.read_published()).checkpoint.seq == 7
+    last_ok = (await chain_head.read_state()).last_ok[chain_head.SCOPE_FULL]
+    assert last_ok == pytest.approx(report.checked_at.timestamp()), "or the stale alert is silent for a day"
+
+
+@pytest.mark.asyncio
 async def test_a_clean_run_over_part_of_the_chain_is_not_stored_as_the_result(table, events) -> None:
     assert (await chain_watch.verify_now(4)).ok
     assert await chain_watch.last_result() is None and (await chain_head.read_published()).checkpoint is None
@@ -458,18 +472,19 @@ async def test_without_redis_the_run_reports_the_tail_as_unknown_and_stores_noth
 
 
 @pytest.mark.asyncio
-async def test_without_redis_a_break_the_audit_log_names_is_still_reported(table, events, monkeypatch) -> None:
+async def test_without_redis_a_break_the_audit_log_names_is_still_reported(table, events, redis, monkeypatch) -> None:
     await chain_watch.verify_scheduled()
     _cut(table)
     await chain_watch.verify_scheduled()
-    stored, working = await chain_watch.last_result(), chain_head.get_async_redis_client
+    working = chain_head.get_async_redis_client
     monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
     report = await chain_watch.verify_scheduled()
     assert not report.ok and _kinds(report) == {(chain.TAIL_TRUNCATED, 5)}
     assert report.tail_check == integrity.TAIL_UNAVAILABLE, "this tail was not compared"
     monkeypatch.setattr(chain_head, "get_async_redis_client", working)
-    await chain_watch._record_failed(report, covers_chain=True)  # Redis back in time for the write
-    assert await chain_watch.last_result() == stored and (await chain_head.read_state()).last_ok == {}
+    await redis.flushall()  # it comes back empty, so no failure on record refuses the write
+    await chain_watch._record_failed(report, covers_chain=True)
+    assert await chain_watch.last_result() is None and (await chain_head.read_state()).last_ok == {}
 
 
 @pytest.mark.asyncio

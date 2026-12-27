@@ -67,7 +67,7 @@ def main() -> int:
             try:
                 encrypted = encrypt_sso_config(config, provider_id=str(provider_id))
             except Exception as exc:
-                logger.error("Provider %s: encryption failed — %s", provider_id, exc)
+                logger.error("Provider %s: encryption failed — %s", provider_id, type(exc).__name__)
                 errors += 1
                 continue
 

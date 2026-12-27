@@ -77,6 +77,8 @@ async def read_imported_llc_secret_in_session(
         KeyError,
         ValueError,
     ) as exc:
-        logger.warning("Envelope read unusable for imported LLC secret %s: %s — falling back", source_id, exc)
+        logger.warning(
+            "Envelope read unusable for imported LLC secret %s: %s — falling back", source_id, type(exc).__name__
+        )
         return None
     return plaintext.decode("utf-8")

@@ -40,6 +40,7 @@ from autobot_shared.http_refusal import fixed_refusal, http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.security.redaction import safe_log_text
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
@@ -142,7 +143,7 @@ async def _load_owned_routine(session: AsyncSession, routine_id: uuid.UUID, ctx:
 async def list_routines(
     company_id: uuid.UUID,
     status: Optional[RoutineStatus] = Query(None),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -278,7 +279,7 @@ async def delete_routine(
 @router.get("/routines/{routine_id}/runs", response_model=List[RoutineRunRead])
 async def list_routine_runs(
     routine_id: uuid.UUID,
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),

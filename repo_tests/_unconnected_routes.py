@@ -145,10 +145,10 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     "/api/system/backup/status": "an administrator, over HTTP (no UI yet)",
     # #18395: the SLM backend (services/legacy_email_approval.py) reads and spends the legacy-email rewrite approval
     # with APPROVAL_PATH_TEMPLATE.format(...) and APPROVAL_CLAIM_PATH_TEMPLATE.format(...): constants, no literal.
+    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
     # #23730: the shared provider switch is set and cleared by an administrator; both verbs require the admin
     # permission. No screen offers it yet (#20970).
     "/api/llm/switch": "an administrator, over HTTP (no UI yet; #20970)",
-    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
 }
 
 

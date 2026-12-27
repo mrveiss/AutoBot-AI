@@ -30,6 +30,7 @@ import aiofiles
 from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
+from chat_history.message_schema import message_text
 from chat_history.session_lease import CHAT_LEASE_POLL_S, CHAT_LEASE_WAIT_S, SessionLeaseLost
 from constants.ttl_constants import TTL_24_HOURS
 
@@ -356,7 +357,7 @@ class FileIOMixin:
                 for msg in messages:
                     timestamp = msg.get("timestamp", "")
                     sender = msg.get("sender", "unknown")
-                    text = msg.get("text", "")
+                    text = message_text(msg)
                     lines.append(f"[{timestamp}] {sender}: {text}")
                 return "\n".join(lines)
             elif format == "md":
@@ -364,7 +365,7 @@ class FileIOMixin:
                 for msg in messages:
                     timestamp = msg.get("timestamp", "")
                     sender = msg.get("sender", "unknown")
-                    text = msg.get("text", "")
+                    text = message_text(msg)
                     lines.append(f"**{sender}** ({timestamp}):\n{text}\n")
                 return "\n".join(lines)
             else:

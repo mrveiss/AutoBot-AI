@@ -20,17 +20,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import SESSION_DEP, log_unexpected
 from user_management.services import TenantContext
 
 from ..adapters import get_adapter_for_agent
 from ..models.activity import ActorType
-from ..models.enums import LLCRunStatus
+from ..models.enums import LLCRunStatus, stored_run_statuses
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..services.run_checkouts import ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ._common import acting_user_id
 
 logger = get_logger(__name__)
+
+#: Diary entries are long texts, so a page of them is shorter than the platform default.
+_DIARY_PAGE_SIZE = 20
 
 router = APIRouter(prefix="/agents", tags=["llc-runs"])
 
@@ -60,7 +64,7 @@ def _run_to_dict(run: LLCHeartbeatRun) -> Dict[str, Any]:
 async def list_runs(
     agent_id: str,
     status: Optional[str] = Query(None),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -72,7 +76,7 @@ async def list_runs(
         LLCHeartbeatRun.company_id == ctx.org_id,
     )
     if status:
-        q = q.where(LLCHeartbeatRun.status == status)
+        q = q.where(LLCHeartbeatRun.status.in_(stored_run_statuses(status)))
     q = q.order_by(LLCHeartbeatRun.created_at.desc()).limit(limit).offset(offset)
     result = await session.execute(q)
     return [_run_to_dict(r) for r in result.scalars().all()]
@@ -81,7 +85,7 @@ async def list_runs(
 @heartbeat_runs_router.get("", response_model=List[Dict[str, Any]])
 async def list_org_heartbeat_runs(
     status: Optional[str] = Query(None),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -90,7 +94,7 @@ async def list_org_heartbeat_runs(
     """List heartbeat runs across the whole org, newest first (GH#9851)."""
     q = select(LLCHeartbeatRun).where(LLCHeartbeatRun.company_id == ctx.org_id)
     if status:
-        q = q.where(LLCHeartbeatRun.status == status)
+        q = q.where(LLCHeartbeatRun.status.in_(stored_run_statuses(status)))
     q = q.order_by(LLCHeartbeatRun.created_at.desc()).limit(limit).offset(offset)
     result = await session.execute(q)
     return [_run_to_dict(r) for r in result.scalars().all()]
@@ -211,7 +215,7 @@ async def _agent_belongs_to_org(session: AsyncSession, agent_id: str, org_id: An
 @router.get("/{agent_id}/diary", response_model=List[Dict[str, Any]])
 async def get_agent_diary(
     agent_id: str,
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(_DIARY_PAGE_SIZE, ge=1, le=100),
     offset: int = Query(0, ge=0),
     date_from: Optional[str] = Query(None, description="ISO date filter start (YYYY-MM-DD)"),
     date_to: Optional[str] = Query(None, description="ISO date filter end (YYYY-MM-DD)"),

@@ -117,7 +117,7 @@ async def test_dispatch_routes_create_task_to_llc_handler():
     """
     m = _mixin()
     with patch(
-        "chat_workflow.tool_handler.dispatch_llc_tool",
+        "llc.agent_tools.dispatch_llc_tool",
         new=AsyncMock(return_value={"status": "success", "entity_type": "work_item", "entity_id": "wi-1"}),
     ) as disp:
         msgs, exec_results = await _dispatch_create_task(m, "operator")
@@ -144,7 +144,7 @@ async def test_role_lacking_workflow_create_is_denied_through_dispatch():
     """
     m = _mixin()
     with patch(
-        "chat_workflow.tool_handler.dispatch_llc_tool",
+        "llc.agent_tools.dispatch_llc_tool",
         new=AsyncMock(return_value={"status": "success", "entity_type": "work_item", "entity_id": "wi-1"}),
     ) as disp:
         msgs, exec_results = await _dispatch_create_task(m, "user")

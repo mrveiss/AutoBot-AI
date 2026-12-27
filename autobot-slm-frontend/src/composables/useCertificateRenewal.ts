@@ -12,13 +12,13 @@
 
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { createLogger, isHttpClientError, isHttpError, useToast } from '@autobot/ui'
+import { createLogger, isHttpClientError, useToast } from '@autobot/ui'
+import { isUnanswered } from '@/utils/requestFailure'
 import type { useSlmApi } from '@/composables/useSlmApi'
 import type { TLSBulkRenewResult } from '@/types/api-responses'
 
 const logger = createLogger('CertificateRenewal')
 const EXPIRING_WITHIN_DAYS = 30
-const GATEWAY_TIMEOUT = 504
 
 type CertificateApi = Pick<
   ReturnType<typeof useSlmApi>,
@@ -47,8 +47,7 @@ export function useCertificateRenewal(api: CertificateApi, reload: () => Promise
 
   /** Why a request failed. The detail of a server error is for its log, not for the page. */
   function reasonOfFailure(err: unknown): string {
-    // Without an answer (a timeout, a lost connection) the server may still be at work.
-    if (!isHttpError(err) || err.status === GATEWAY_TIMEOUT) return t('securityView.mayStillBeRunning')
+    if (isUnanswered(err)) return t('securityView.mayStillBeRunning')
     return isHttpClientError(err) ? reasonOf(err.detail) : t('securityView.serverError')
   }
 
