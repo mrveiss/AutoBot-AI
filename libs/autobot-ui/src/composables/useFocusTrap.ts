@@ -92,6 +92,17 @@ export function tabStopsIn(root: HTMLElement): HTMLElement[] {
   return all.filter((el) => isTabStop(el, all))
 }
 
+/**
+ * Whether Tab (or Shift+Tab, with `backwards`) would leave the container from `focused`: it is one of the
+ * `stops` or a radio of a stop's group, and only radios of that same group lie ahead of it.
+ */
+function isAtBoundary(focused: Element, stops: HTMLElement[], backwards: boolean): boolean {
+  const ownStop = (stop: HTMLElement) => stop === focused || sameRadioGroup(focused, stop)
+  const ahead = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING
+  return stops.some(ownStop)
+    && !stops.some((stop) => !ownStop(stop) && (focused.compareDocumentPosition(stop) & ahead) !== 0)
+}
+
 export interface UseFocusTrapOptions {
   /** `deactivate()` refocuses the element that was focused at `activate()`. Default false. */
   restoreFocus?: boolean
@@ -141,26 +152,18 @@ export function useFocusTrap(
 
   function onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Tab' || !containerRef.value) return
+    // With `listenOnDocument`, Tab is heard outside the container too, where it is not ours to handle.
+    const focused = document.activeElement
+    if (!focused || !containerRef.value.contains(focused)) return
 
     // CSS-match → tabbability filter. The filter excludes aria-hidden /
     // inert / display:none descendants that the browser would skip
     // during Tab navigation but querySelectorAll returns by structure.
     const focusables = tabbables()
-    if (focusables.length === 0) return
+    if (!isAtBoundary(focused, focusables, event.shiftKey)) return // default Tab behavior
 
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    // The focused radio may be another one of its group than the checked one; Tab leaves the group from either.
-    const isAt = (stop: HTMLElement) => document.activeElement === stop || sameRadioGroup(document.activeElement, stop)
-
-    if (event.shiftKey && isAt(first)) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && isAt(last)) {
-      event.preventDefault()
-      first.focus()
-    }
-    // Otherwise allow default Tab behavior.
+    event.preventDefault()
+    focusables[event.shiftKey ? focusables.length - 1 : 0].focus()
   }
 
   function activate(): void {

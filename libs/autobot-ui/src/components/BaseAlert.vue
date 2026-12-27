@@ -35,7 +35,7 @@ export interface BaseAlertProps {
   dismissible?: boolean
   dismissLabel?: string
   bordered?: boolean
-  /** Milliseconds until the alert dismisses itself; 0 keeps it. */
+  /** Milliseconds for which the content is shown before the alert dismisses itself; 0 keeps it. */
   autoDismiss?: number
 }
 
@@ -67,20 +67,21 @@ const CLOSE_PATH = 'M6 18L18 6M6 6l12 12'
 const REGION_SETTLE_MS = 100
 
 const dismissed = ref(false)
+const settling = ref(true)
 let timer: ReturnType<typeof setTimeout> | undefined
+let settleTimer: ReturnType<typeof setTimeout> | undefined
 
 function clearTimer(): void {
   if (timer !== undefined) clearTimeout(timer)
   timer = undefined
 }
 
+/** The delay counts from the moment the content is shown, so while it is withheld settleRegion() starts it later. */
 function startTimer(): void {
   clearTimer()
+  if (settling.value) return
   timer = props.autoDismiss > 0 ? setTimeout(dismiss, props.autoDismiss) : undefined
 }
-
-const settling = ref(true)
-let settleTimer: ReturnType<typeof setTimeout> | undefined
 
 /** The region was just inserted: withhold its content until the region is known, so that showing it is a change. */
 function settleRegion(): void {
@@ -88,6 +89,7 @@ function settleRegion(): void {
   settling.value = true
   settleTimer = setTimeout(() => {
     settling.value = false
+    startTimer()
   }, REGION_SETTLE_MS)
 }
 
@@ -117,15 +119,14 @@ const assertive = computed(() => props.variant === 'error' || props.variant === 
 const iconPath = computed(() => ICON_PATHS[props.variant] ?? ICON_PATHS.info)
 
 function dismiss(): void {
-  clearTimer() // a manual dismissal must not be followed by the timer's second `dismiss`
+  // a manual dismissal must not be followed by the timer's second `dismiss`, also not while settling
+  clearTimeout(settleTimer)
+  clearTimer()
   dismissed.value = true
   emit('dismiss')
 }
 
-onMounted(() => {
-  settleRegion()
-  startTimer()
-})
+onMounted(settleRegion)
 
 onBeforeUnmount(() => {
   clearTimeout(settleTimer)

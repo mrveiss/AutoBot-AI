@@ -13,6 +13,8 @@ import BaseAlert, { type AlertVariant } from '../BaseAlert.vue'
 
 const VARIANTS: AlertVariant[] = ['success', 'info', 'warning', 'error', 'critical']
 const ASSERTIVE: AlertVariant[] = ['error', 'critical']
+/** Milliseconds for which the region stands before its content is shown. */
+const SETTLE = 100
 
 afterEach(() => {
   vi.useRealTimers()
@@ -88,10 +90,10 @@ describe('BaseAlert', () => {
     expect(wrapper.text()).toBe('b')
   })
 
-  it('autoDismiss dismisses after the delay and emits', async () => {
+  it('autoDismiss dismisses after the delay, counted from when the content is shown, and emits', async () => {
     vi.useFakeTimers()
     const wrapper = mount(BaseAlert, { props: { autoDismiss: 3000, message: 'm' } })
-    vi.advanceTimersByTime(2999)
+    vi.advanceTimersByTime(SETTLE + 2999)
     expect(wrapper.emitted('dismiss')).toBeUndefined()
     vi.advanceTimersByTime(1)
     await wrapper.vm.$nextTick()
@@ -105,7 +107,7 @@ describe('BaseAlert', () => {
     const wrapper = mount(BaseAlert, { props: { autoDismiss: 3000, message: 'first' } })
     vi.advanceTimersByTime(2000)
     await wrapper.setProps({ message: 'second' })
-    vi.advanceTimersByTime(1500) // 3500 ms after mount: the old timer would have fired at 3000
+    vi.advanceTimersByTime(1500) // 3500 ms after mount: the old timer would have fired at 3100
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('dismiss')).toBeUndefined()
     expect(wrapper.find('.aui-alert').exists()).toBe(true)
@@ -144,7 +146,7 @@ describe('BaseAlert', () => {
     const wrapper = mount(BaseAlert, { props: { autoDismiss: 3000, message: 'same', title: 'a' } })
     vi.advanceTimersByTime(2000)
     await wrapper.setProps({ title: 'b' })
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(SETTLE + 1000)
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('dismiss')).toHaveLength(1)
   })
@@ -152,12 +154,12 @@ describe('BaseAlert', () => {
   it('reshows a dismissed alert for a new message and dismisses it again on time', async () => {
     vi.useFakeTimers()
     const wrapper = mount(BaseAlert, { props: { autoDismiss: 1000, message: 'one' } })
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(SETTLE + 1000)
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.aui-alert').exists()).toBe(false)
     await wrapper.setProps({ message: 'two' })
     expect(wrapper.find('.aui-alert').exists()).toBe(true)
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(SETTLE + 1000)
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('dismiss')).toHaveLength(2)
   })
@@ -208,6 +210,31 @@ describe('BaseAlert', () => {
       vi.advanceTimersByTime(100)
       await wrapper.vm.$nextTick()
       expect(withheld(wrapper)).toBe(false)
+    })
+
+    it('an autoDismiss shorter than the wait still shows the content first, on mount and when it comes back', async () => {
+      vi.useFakeTimers()
+      const wrapper = mount(BaseAlert, { props: { autoDismiss: 50, message: 'one' } })
+      for (const dismissals of [1, 2]) {
+        vi.advanceTimersByTime(SETTLE)
+        await wrapper.vm.$nextTick()
+        expect(wrapper.find('.aui-alert').exists()).toBe(true)
+        expect(withheld(wrapper)).toBe(false)
+        vi.advanceTimersByTime(50)
+        await wrapper.vm.$nextTick()
+        expect(wrapper.emitted('dismiss')).toHaveLength(dismissals)
+        await wrapper.setProps({ message: `after ${dismissals}` })
+      }
+    })
+
+    it('an autoDismiss that changes during the wait does not shorten it', async () => {
+      vi.useFakeTimers()
+      const wrapper = mount(BaseAlert, { props: { autoDismiss: 3000, message: 'm' } })
+      await wrapper.setProps({ autoDismiss: 50 })
+      vi.advanceTimersByTime(SETTLE + 49)
+      expect(wrapper.emitted('dismiss')).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(wrapper.emitted('dismiss')).toHaveLength(1)
     })
 
     it('withheld content, buttons included, is out of the accessibility tree', () => {
