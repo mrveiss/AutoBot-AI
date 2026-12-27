@@ -9,6 +9,25 @@ interface SessionImporter {
   importSession(session: ChatSession): void
 }
 
+/** The store as a reload clears it. */
+interface SessionReloader extends SessionImporter {
+  activeChatContext?: Record<string, unknown>
+  currentSession?: ChatSession
+  clearAllSessions(): void
+}
+
+/**
+ * Clear the list for a reload. On a company's CEO page the open chat stays open and saved: the list route never
+ * returns CEO chats, so its answer does not say that the chat is gone (#24031).
+ */
+export function clearForReload(store: SessionReloader): void {
+  const open = store.activeChatContext?.company_id ? store.currentSession : undefined
+  store.clearAllSessions()
+  if (!open) return
+  store.importSession(open)
+  store.currentSessionId = open.id
+}
+
 /**
  * Put a loaded session list into the store. The store needs isActive (#9724). Dates are taken as the
  * repository mapped them (#20865): re-deriving them from snake_case fields it does not return produced

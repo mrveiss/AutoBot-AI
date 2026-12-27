@@ -1,7 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { type Ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
 import { useChatStore } from '@/stores/useChatStore'
 import { useCommandPaletteHotkey, useKeyboardShortcut } from '@/composables/useKeyboard'
 import { createLogger } from '@/utils/debugUtils'
@@ -29,6 +29,20 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   const router = useRouter()
   const chatStore = useChatStore()
 
+  // The page first, then the chat: the open chat is saved as that of the page on screen, so on a company's CEO
+  // page a personal chat would replace the company's (#24031). False when the page did not change to /chat.
+  async function openChatPage(): Promise<boolean> {
+    const failure = await router.push('/chat')
+    return !failure || isNavigationFailure(failure, NavigationFailureType.duplicated)
+  }
+
+  async function switchToNumbered(index: number): Promise<void> {
+    const chosen = chatStore.sessions[index]?.id
+    if (!chosen) return
+    logger.debug(`switching to session ${index}`)
+    if (await openChatPage()) chatStore.switchToSession(chosen)
+  }
+
   // Ctrl/Cmd+K — command palette
   useCommandPaletteHotkey(() => {
     logger.debug('Ctrl/Cmd+K: opening command palette')
@@ -37,10 +51,9 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
 
   // Ctrl/Cmd+N and Ctrl/Cmd+Shift+O — new chat. The second is the one the Chat mockup shows on the
   // New chat button (#18243); it also works while the composer has focus.
-  const newChat = (): void => {
+  const newChat = async (): Promise<void> => {
     logger.debug('new chat shortcut')
-    chatStore.createNewSession()
-    router.push('/chat')
+    if (await openChatPage()) chatStore.createNewSession()
   }
   useKeyboardShortcut('ctrl+n', newChat, { preventDefault: true })
   useKeyboardShortcut('meta+n', newChat, { preventDefault: true })
@@ -52,22 +65,7 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
     const digit = String(i)
     const index = i - 1
 
-    useKeyboardShortcut(`ctrl+${digit}`, () => {
-      const sessions = chatStore.sessions
-      if (index < sessions.length) {
-        logger.debug(`Ctrl+${digit}: switching to session ${index}`)
-        chatStore.switchToSession(sessions[index].id)
-        router.push('/chat')
-      }
-    }, { preventDefault: true })
-
-    useKeyboardShortcut(`meta+${digit}`, () => {
-      const sessions = chatStore.sessions
-      if (index < sessions.length) {
-        logger.debug(`Cmd+${digit}: switching to session ${index}`)
-        chatStore.switchToSession(sessions[index].id)
-        router.push('/chat')
-      }
-    }, { preventDefault: true })
+    useKeyboardShortcut(`ctrl+${digit}`, () => switchToNumbered(index), { preventDefault: true })
+    useKeyboardShortcut(`meta+${digit}`, () => switchToNumbered(index), { preventDefault: true })
   }
 }

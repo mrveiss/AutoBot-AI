@@ -189,6 +189,17 @@ describe('useChatStore', () => {
       expect(store.currentSessionId).toBeNull()
     })
 
+    it("keeps the chat of a company's CEO page, which the backend's list never holds (#24031)", () => {
+      const store = useChatStore()
+      store.setActiveChatContext({ company_id: 'c1' })
+      const id = store.createNewSession('CEO')
+
+      store.syncSessionsWithBackend([], true)
+
+      expect(store.sessions.map((s) => s.id)).toEqual([id])
+      expect(store.currentSessionId).toBe(id)
+    })
+
     it('should not delete local sessions when backend returns different sessions (intentionalEmpty=false)', () => {
       const store = useChatStore()
 

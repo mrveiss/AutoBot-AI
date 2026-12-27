@@ -6,7 +6,7 @@ import { navigateTo } from '@/test/utils/navigate'
 import { HttpError } from '@autobot/ui'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { useChatStore } from '@/stores/useChatStore'
 import i18n from '@/i18n'
@@ -29,6 +29,8 @@ vi.mock('@/components/chat/ChatInterface.vue', async () => {
 
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import CeoChatView from '../CeoChatView.vue'
+
+config.global.plugins = [i18n] // the page says that the chat is being opened, so every mount reads a text
 
 const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
 
@@ -148,7 +150,7 @@ describe('CeoChatView surface sessions (#23167)', () => {
     it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
       withoutRow()
       h.getMessages.mockRejectedValueOnce(new Error('network down'))
-      const wrapper = mount(CeoChatView, { global: { plugins: [i18n] } })
+      const wrapper = mount(CeoChatView)
       await flushPromises()
       expect(h.controller.createNewSession).not.toHaveBeenCalled()
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
@@ -162,6 +164,62 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(wrapper.findComponent(ChatInterface).exists()).toBe(true)
       expect(wrapper.text()).not.toContain(en.llc.ceoChat.openFailed)
     })
+  })
+
+  describe('while the chat is being opened or created (#24024)', () => {
+    const shown = (wrapper: ReturnType<typeof mount>) => ({
+      chat: wrapper.findComponent(ChatInterface).exists(),
+      opening: wrapper.text().includes(en.llc.ceoChat.opening),
+    })
+
+    it('has no message box during a pending lookup: nothing is created and the saved id stays', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      let release: (v: unknown[]) => void = () => {}
+      h.getMessages.mockReturnValue(new Promise((resolve) => { release = resolve }))
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: false, opening: true })
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
+      expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+
+      release([])
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+      expect(store.currentSession?.id).toBe('ceo-c1') // a message sent now goes to the company's chat
+    })
+
+    it('has no message box while the first chat of the company is being created', async () => {
+      let created: (id: string) => void = () => {}
+      h.controller.createNewSession.mockReturnValue(new Promise<string>((resolve) => { created = resolve }))
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: false, opening: true })
+
+      created('new-c1')
+      await flushPromises()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+    })
+
+    it('shows a listed chat at once, before its messages are loaded', async () => {
+      seed()
+      h.controller.switchToSession.mockReturnValue(new Promise(() => {}))
+      const wrapper = mount(CeoChatView)
+      await nextTick()
+      expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+    })
+  })
+
+  it('gives the open chat its company, listed or not, so that it is never taken for one only this browser has (#24031)', async () => {
+    const store = seed()
+    store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c2')
+    mount(CeoChatView)
+    await flushPromises()
+    navigateTo('/llc/companies/c2/ceo-chat')
+    h.route.params.companyId = 'c2'
+    await nextTick(); await flushPromises()
+    const companyOf = (id: string) => store.sessions.find((s) => s.id === id)?.companyId
+    expect([companyOf('ceo-c1'), companyOf('ceo-c2'), companyOf('p1')]).toEqual(['c1', 'c2', undefined])
   })
 
   describe('an enter that resolves after the visit ended applies nothing', () => {

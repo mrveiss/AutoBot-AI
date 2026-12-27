@@ -23,6 +23,11 @@
         <BaseButton variant="secondary" size="sm" @click="retry">{{ $t('common.retry') }}</BaseButton>
       </template>
     </BaseAlert>
+    <!-- Nor before the company's chat is known: a message sent now would go to another one (#24024) -->
+    <div v-else-if="!opened" class="flex h-full items-center justify-center gap-2.5 text-autobot-text-muted" role="status" data-testid="ceo-chat-opening">
+      <BaseSpinner size="sm" />
+      {{ $t('llc.ceoChat.opening') }}
+    </div>
     <ChatInterface v-else />
   </div>
 </template>
@@ -30,7 +35,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { BaseAlert, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSpinner } from '@autobot/ui'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
@@ -47,6 +52,8 @@ const companyId = computed(() => (route.params.companyId as string) ?? '')
 
 let scoped = false
 const openFailed = ref(false)
+// The open chat is this company's own. Loading its messages comes after: a message may already be sent to it.
+const opened = ref(false)
 const chatStore = useChatStore()
 const controller = useChatController()
 
@@ -69,8 +76,10 @@ async function openSavedSession(saved: string, company: string, isCurrent: () =>
       throw err
     }
     if (!isCurrent()) return true
-    chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false } as ChatSession)
   }
+  // Adds it, or gives a listed one its company back, which the list kept in the browser does not hold (#24031).
+  chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false, companyId: company } as ChatSession)
+  opened.value = true
   await controller.switchToSession(saved)
   return true
 }
@@ -91,6 +100,7 @@ async function enterScope(id: string) {
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   openFailed.value = false
+  opened.value = false
   try {
     // Throws on a failed storage read (unlike prime/leave, which have no way to report it): a replacement must
     // never be created over a saved chat that merely could not be read.
@@ -103,6 +113,7 @@ async function enterScope(id: string) {
     // surface that asked (createNewSession's origin surface); a later visit to this same company supersedes
     // the create (#23189): it is then listed but neither opened nor saved. Leaving alone does not.
     await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isNewestVisit)
+    if (isCurrent()) opened.value = true
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
     if (isCurrent()) openFailed.value = true

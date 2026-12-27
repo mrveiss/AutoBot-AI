@@ -15,6 +15,12 @@ export function beginCompanyVisit(company: string): () => boolean {
   return () => latestVisit.get(company) === mine
 }
 
+/** What a chat started under this request context is created with: its company, or nothing on the personal /chat. */
+export function companyMetadata(context?: Record<string, unknown>): Record<string, unknown> | undefined {
+  const company = context?.company_id
+  return typeof company === 'string' && company ? { company_id: company } : undefined
+}
+
 /**
  * Adopt a chat the backend just created into the local store (#23189).
  *

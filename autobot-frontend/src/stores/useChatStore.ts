@@ -692,8 +692,8 @@ export const useChatStore = defineStore('chat', () => {
    *
    * **MVA-164 Phase 3**: Enforces strict merge-only semantics except for explicit logout.
    * - Default behavior (intentionalEmpty=false): Merge backend sessions with local, never overwrite
-   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout)
-   *
+   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout); not on a company's CEO page (#24031):
+   *   the backend's list never holds the chat that is open there.
    * This prevents accidental data loss when backend returns incomplete results.
    *
    * @param backendSessions - Sessions returned by the backend
@@ -704,7 +704,7 @@ export const useChatStore = defineStore('chat', () => {
   function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false) {
     // MVA-164: Enforce strict rule: only overwrite local when intentionalEmpty=true
     // All other cases merge (add backend sessions to local, never remove local)
-    if (!intentionalEmpty) {
+    if (!intentionalEmpty || activeChatContext.value.company_id) {
       // Merge mode: add backend sessions that don't exist locally
       logger.debug(`🔄 Merge mode: Syncing sessions. Store has ${sessions.value.length}, Backend has ${backendSessions.length}`)
       const storeIds = new Set(sessions.value.map(s => s.id))
