@@ -140,6 +140,7 @@ _REAL_SERVICE_MODULES = (
     "certificate_deployment",  # #23971: its own test runs it, and api/tls.py imports it
     "certificate_renewal",  # #23965: api/tls.py tests an error against its exception class
     "inventory_files",  # #22262: inventory_builder re-exports its write_temp_* helpers, so it loads first
+    "fleet_redis",  # #24030: inventory_builder imports it, so it loads first
     "inventory_builder",
     "a2a_card_fetcher",
     "hf_token_validator",

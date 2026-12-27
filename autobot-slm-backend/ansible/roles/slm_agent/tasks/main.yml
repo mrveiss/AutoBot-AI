@@ -391,6 +391,18 @@
   when: not (_agent_internal_api_key | trim)
   tags: ['slm_agent', 'systemd', 'secrets']
 
+- name: "SLM Agent | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['slm_agent', 'systemd']
+  vars:
+    redis_address_for: SLM agent
+    redis_address_var: slm_agent_redis_host
+    redis_address_files:
+      - /etc/systemd/system/slm-agent.service
+  tags: ['slm_agent', 'systemd']
+
 - name: "SLM Agent | Deploy systemd service unit"
   template:
     src: slm-agent.service.j2
@@ -402,6 +414,7 @@
   notify:
     - Reload systemd
     - Restart SLM agent
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['slm_agent', 'systemd']
 
 - name: "SLM Agent | Configure firewall - Allow admin heartbeat port"

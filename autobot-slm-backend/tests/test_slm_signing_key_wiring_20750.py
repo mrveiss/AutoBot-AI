@@ -92,6 +92,35 @@ def test_the_step_asks_the_fleets_one_redis_or_none(redis_nodes, redis_host, exp
     assert ensure["when"] == "_slm_signing_redis_host | length > 0"
 
 
+@pytest.mark.parametrize(
+    "holder, used, expected",
+    [
+        ("db", "db-address", "db-address"),
+        ("db", "127.0.0.1", ""),  # kept from an earlier update: a key in the other Redis would sign nothing
+        ("slm", "127.0.0.1", "127.0.0.1"),
+        ("slm", "slm-address", "127.0.0.1"),
+        ("slm", "elsewhere", ""),
+    ],
+)
+def test_the_step_asks_the_named_redis_node_only_when_the_slm_uses_it(holder, used, expected) -> None:
+    """#24030: the SLM is in the `redis` group too, so on a split fleet the group alone cannot tell."""
+    unit = next(task for task in _yaml(f"roles/slm_manager/tasks/{_ENSURE}") if "block" in task)
+    step = unit["block"][0]
+    names = {
+        "groups": {"redis": ["db", "slm"]},
+        "inventory_hostname": "slm",
+        "ansible_host": "slm-address",
+        "slm_manager_redis_host": used,
+        "fleet_redis_node": holder,
+        "fleet_redis_host": f"{holder}-address",
+    }
+    environment = jinja2.Environment(autoescape=True)
+    for name, text in step["vars"].items():
+        names[name] = environment.compile_expression(text.strip().removeprefix("{{").removesuffix("}}"))(**names)
+    template = step["ansible.builtin.set_fact"]["_slm_signing_redis_host"]
+    assert environment.from_string(template).render(names).strip() == expected
+
+
 def test_every_internal_route_a_playbook_calls_is_signed() -> None:
     calls = 0
     for path in sorted((_ANSIBLE / "_shared" / "tasks").glob("realign_internal_api_key_*.yml")):

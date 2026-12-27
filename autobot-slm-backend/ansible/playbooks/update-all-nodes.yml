@@ -457,7 +457,7 @@
         src: "{{ deploy_tmp }}/shared.tar.gz"
         dest: "{{ autobot.base_dir }}/"
       become: true
-      tags: [slm, shared]
+      tags: [slm, slm-backend, shared]  # slm-backend: its new code may import a module that is new in here
 
     # #15462: must land BEFORE the npm ci / build tasks below, which resolve
     # @autobot/ui and the plugins through symlinks into these directories.
@@ -2854,7 +2854,9 @@
 
     # #21343: where the credential re-alignment stands, from each node that reported it; the proposal
     # step records it and never fails the update.
+    # `always` on these reports and the summary: a run limited with --tags collects findings too (#24030).
     - name: "Collect the credential re-alignment reports (#21343)"
+      tags: [always]
       ansible.builtin.set_fact:
         internal_key_realign_lines: >-
           {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'internal_api_key_realign_report')
@@ -2864,6 +2866,7 @@
              | select('defined') | list }}
 
     - name: "Collect what happened to each node's certificate (#23858)"
+      tags: [always]
       ansible.builtin.set_fact:
         node_cert_lines: >-
           {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
@@ -2873,8 +2876,14 @@
           {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
               + groups['database'] | default([])) | unique
              | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
+        redis_address_lines: >-
+          {{ (groups['all'] | default([]) | map('extract', hostvars, 'fleet_redis_problem') | select('defined')
+              | select | list
+              + groups['all'] | default([]) | map('extract', hostvars, 'redis_address_findings') | select('defined')
+              | flatten) | unique | list }}
 
     - name: Display update summary
+      tags: [always]
       debug:
         msg:
           - ""
@@ -2893,6 +2902,7 @@
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"
+          - "  Redis address: {{ redis_address_lines | default([]) | join(' | ') or 'nothing to report' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
 
