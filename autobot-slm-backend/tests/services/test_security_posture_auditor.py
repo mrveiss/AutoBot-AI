@@ -14,6 +14,7 @@ Covers:
 - audit_fleet_security_posture: creates events and dedups against open findings.
 """
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
@@ -196,3 +197,24 @@ class TestAuditFleet:
         assert created == 1
         assert len(session.added) == 1
         assert session.added[0].raw_data["port"] == 5432
+
+
+def test_one_cycle_runs_both_audits_even_when_the_first_fails(monkeypatch):
+    """#17551: the port audit and the Redis check do not depend on each other."""
+    ran = []
+
+    async def ports():
+        ran.append("ports")
+        raise RuntimeError("no database")
+
+    async def redis():
+        ran.append("redis")
+        spa._auditor_running = False  # the loop ends after this cycle
+        return 1
+
+    monkeypatch.setattr(spa, "audit_fleet_security_posture", ports)
+    monkeypatch.setattr(spa, "audit_open_redis", redis)
+    monkeypatch.setattr(spa, "_AUDIT_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(spa, "_auditor_running", False)
+    asyncio.run(asyncio.wait_for(spa._auditor_loop(), timeout=5))
+    assert ran == ["ports", "redis"]

@@ -199,6 +199,39 @@ def test_a_redis_that_does_not_answer_is_logged(monkeypatch, caplog) -> None:
     assert "did not answer the check" in caplog.text
 
 
-def test_the_hourly_audit_runs_it() -> None:
-    source = (_ROOT / "services/security_posture_auditor.py").read_text(encoding="utf-8")
-    assert "for audit in (audit_fleet_security_posture, audit_open_redis):" in source
+_NAMELESS = {"address": _ANY, "process": None}  # what the agent reports when it has to use netstat
+
+
+def test_the_default_port_is_asked_beside_a_configured_one(monkeypatch) -> None:
+    with monkeypatch.context() as other_port:
+        other_port.setattr(check, "config", SimpleNamespace(port=SimpleNamespace(redis=_ELSEWHERE), tls=config.tls))
+        ports = [{"port": port, **_NAMELESS} for port in (check._DEFAULT_PORT, _ELSEWHERE, 22)]
+        count, events = _audit(other_port, ports, True)
+    assert (count, {event.raw_data["port"] for event in events}) == (2, {check._DEFAULT_PORT, _ELSEWHERE})
+
+
+@pytest.mark.parametrize("port", [65536, 0, -1, None, "redis"])
+def test_a_reported_port_that_cannot_exist_is_not_asked(monkeypatch, port) -> None:
+    ports = [{"port": port, "address": _ANY, "process": "redis-server"}, *_redis(_ANY)]
+    count, (event,) = _audit(monkeypatch, ports, {config.port.redis: True})
+    assert (count, event.raw_data["port"]) == (1, config.port.redis)
+
+
+def test_an_error_at_one_node_does_not_end_the_check_of_the_others(monkeypatch, caplog) -> None:
+    nodes = [SimpleNamespace(node_id=n, ip_address=f"host-{n}", listening_ports=_redis(_ANY)) for n in ("bad", "good")]
+    recorded = FakeAsyncSession(default_result=[])
+    sessions = iter([FakeAsyncSession(results=[FakeResult(nodes)], default_result=[]), recorded])
+
+    async def ask(host, _port):
+        if host == "host-bad":
+            raise OverflowError("unexpected")
+        return True
+
+    @asynccontextmanager
+    async def session():
+        yield next(sessions)
+
+    monkeypatch.setattr(check, "answers_without_password", ask)
+    assert asyncio.run(check.record_open_redis(session, lambda _address: True)) == 1
+    assert [event.target_node_id for event in recorded.added] == ["good"]
+    assert "Redis check of node bad failed" in caplog.text

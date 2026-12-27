@@ -56,8 +56,10 @@ _PROTECTION = re.compile(_SETTING.format(name="protected-mode") + r"(\S+)", re.M
 #: the packaged service counts when it also writes a ``bind``: that is the configuration the launcher reads.
 _LAUNCHER = re.compile(r"redis-stack-server[ \t]+--|redis/redis-stack:|REDIS_ARGS=|image:\s*[\"']?(\S*/)?redis:")
 _CONDITION = re.compile(r"\{%[-+]?\s*(if|endif)\b.*?%\}", re.S)
-#: Where a service of a compose file begins: each one is looked at by itself.
-_COMPOSE_SERVICE = re.compile(r"^(?=  [\w-]+:[ \t]*$)", re.M)
+#: A command that goes on in the next line is one command.
+_CONTINUED = re.compile(r"[ \t]*\\\n[ \t]*")
+#: The services of a compose file, whatever the file is called, and the indentation of the first one.
+_SERVICES = re.compile(r"^services:[ \t]*\n\s*?(?P<block>(?P<indent>[ \t]+)\S.*\n?(?:[ \t]+\S.*\n?|[ \t]*\n)*)", re.M)
 _PASSWORD = re.compile(_SETTING.format(name="(?:requirepass|aclfile)") + r"(?!\"\"|'')\S", re.M)
 
 
@@ -83,8 +85,16 @@ def _without_conditions(text: str) -> str:
 def can_be_open(text: str, name: str) -> bool:
     """Whether *text*, read as the file *name*, sets all three at once for any Redis in it."""
     text = code_text(text, name=name, strip_trailing=name.endswith(".sh"))
-    is_compose = Path(name).name.startswith(("docker-compose", "compose"))
-    return any(map(_one_can_be_open, _COMPOSE_SERVICE.split(text) if is_compose else [text]))
+    return any(map(_one_can_be_open, _parts(_CONTINUED.sub(" ", text))))
+
+
+def _parts(text: str) -> list[str]:
+    """Each service under ``services:`` by itself, and what stands around them; else the whole *text*."""
+    services = _SERVICES.search(text)
+    if services is None:
+        return [text]
+    around = text[: services.start()] + text[services.end() :]
+    return [around, *re.split(rf"^(?={services['indent']}\S)", services["block"], flags=re.M)]
 
 
 def _one_can_be_open(text: str) -> bool:
@@ -99,7 +109,7 @@ def _one_can_be_open(text: str) -> bool:
 
 def _population(root: Path) -> list[str]:
     try:
-        tracked = tracked_paths(root, *_FOLDERS, "docker-compose*.yml", "compose*.yml")
+        tracked = tracked_paths(root, *_FOLDERS, "docker-compose*.yml")
     except EmptyEnumeration:
         return []
     return [rel for rel in tracked if rel.endswith(_SUFFIXES)]
@@ -111,7 +121,7 @@ def _reference_count(root: Path) -> int:
         listed = tracked_paths(root)
     except EmptyEnumeration:
         return 0
-    wanted = (*(f"{folder}/" for folder in _FOLDERS), "docker-compose", "compose")
+    wanted = (*(f"{folder}/" for folder in _FOLDERS), "docker-compose")
     return sum(rel.startswith(wanted) and rel.endswith(_SUFFIXES) for rel in listed)
 
 
@@ -130,6 +140,15 @@ def test_the_files_that_can_leave_redis_open_are_the_listed_ones() -> None:
     found = {rel for rel in _population(root) if can_be_open((root / rel).read_text(encoding="utf-8"), rel)}
     assert not found - set(OPEN_WITHOUT_PASSWORD), "these can leave Redis open to the network: set a password"
     assert not set(OPEN_WITHOUT_PASSWORD) - found, "these no longer can: take them off the list"
+
+
+def test_a_compose_file_in_the_root_has_a_name_the_sweep_reads() -> None:
+    """The sweep reads ``docker-compose*.yml`` there; its declared scope can name no file that does not exist yet."""
+    in_root = [rel for rel in tracked_paths(repo_root()) if "/" not in rel and rel.endswith((".yml", ".yaml"))]
+    compose = {rel for rel in in_root if rel.startswith(("docker-compose", "compose"))}
+    assert compose, "the root has a docker-compose.yml"
+    unread = compose - set(_population(repo_root()))
+    assert not unread, f"add {sorted(unread)} to the sweep, to its roots and to repo_tests/_reach_declared_scopes.py"
 
 
 _OPEN = "bind 0.0.0.0\nprotected-mode no\n"
@@ -176,7 +195,18 @@ def test_a_password_in_a_shell_comment_does_not_count() -> None:
     assert not can_be_open(f"{command} --requirepass x # why", "start.sh")
 
 
-def test_each_service_of_a_compose_file_is_looked_at_by_itself() -> None:
-    closed = "services:\n  one:\n    image: redis:7\n    command: redis-server --aclfile /run/users.acl\n"
-    assert not can_be_open(closed, "docker-compose.yml")
-    assert can_be_open(closed + "  two:\n    image: redis:7\n", "docker-compose.yml")
+def test_a_command_that_goes_on_in_the_next_line_is_read_as_one() -> None:
+    command = "redis-server --bind {} \\\n  --protected-mode no\n"
+    assert not can_be_open(command.format("127.0.0.1"), "start.sh")
+    assert not can_be_open(command.format("127.0.0.1 -::1"), "start.sh")
+    assert can_be_open(command.format("127.0.0.1 192.0.2.8"), "start.sh")
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yml", "stack.yml"])
+@pytest.mark.parametrize("indent", ["  ", "    "])
+def test_each_service_of_a_compose_file_is_looked_at_by_itself(name: str, indent: str) -> None:
+    closed = "services:\n\n  one:\n    image: redis:7\n    command: redis-server --aclfile /run/users.acl\n"
+    another = "  two:\n    image: redis:7\n"
+    volumes = "volumes:\n  data:\n"
+    assert not can_be_open((closed + volumes).replace("  ", indent), name)
+    assert can_be_open((closed + another + volumes).replace("  ", indent), name)

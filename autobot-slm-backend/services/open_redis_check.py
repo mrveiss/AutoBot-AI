@@ -37,6 +37,9 @@ logger = get_logger(__name__)
 EVENT_TYPE = "redis_without_password"
 _TIMEOUT_S = env_float_clamped("SLM_REDIS_PASSWORD_CHECK_TIMEOUT_S", 3.0, positive_finite=True)
 _AT_ONCE = 10
+#: Redis's own default, looked at whatever port is configured: a report may not name the process (netstat).
+_DEFAULT_PORT = type(config.port).model_fields["redis"].default
+_PORTS = range(1, 65536)
 _RESOLVED_NOTE = "Closed by the check: this port asks for a password or refuses other machines."
 
 #: Redis looks at the password before it looks at any of these, so they too answer a caller without one.
@@ -141,8 +144,8 @@ async def _record(db: Any, finding: Finding) -> bool:
 
 def _reachable_redis_ports(node_id: str, reported: list | None, is_public_address: Callable[[str], bool]) -> set[int]:
     """The reported ports that are Redis, by number or by process, and that other machines reach."""
-    entries = [entry for entry in reported or [] if isinstance(entry, dict)]
-    known = {config.port.redis, config.tls.redis_tls_port}
+    entries = [entry for entry in reported or [] if isinstance(entry, dict) and entry.get("port") in _PORTS]
+    known = {_DEFAULT_PORT, config.port.redis, config.tls.redis_tls_port}
     found = [e for e in entries if e.get("port") in known or (e.get("process") or "").startswith("redis")]
     if not entries:
         logger.info("Redis check: node %s has reported no ports", node_id)
@@ -203,7 +206,11 @@ async def record_open_redis(
 
     async def look(node: tuple) -> list[Finding]:
         async with limit:
-            return await _look(*node)
+            try:
+                return await _look(*node)
+            except Exception as exc:  # one node must not end the check of the others
+                logger.error("Redis check of node %s failed: %s", node[0], exc)
+                return []
 
     findings = [found for of_node in await asyncio.gather(*map(look, wanted)) for found in of_node]
     async with session() as db:
