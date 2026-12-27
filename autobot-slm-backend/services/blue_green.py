@@ -393,7 +393,7 @@ class BlueGreenService:
         for role in roles:
             if not _validate_role(role):
                 raise ValueError(f"Invalid role: {role}. Valid roles: {', '.join(sorted(VALID_ROLES))}")
-            self._get_role_services(role)
+            released_role_units(role)
 
     async def _validate_deployment_nodes(self, db: AsyncSession, data: BlueGreenCreate) -> Tuple[Node, Node]:
         """Validate blue and green nodes for deployment.

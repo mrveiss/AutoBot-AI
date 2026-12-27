@@ -182,7 +182,7 @@ def _noop_post_sync():
     """
     return patch(
         "api.code_sync._run_post_sync_steps",
-        side_effect=lambda comp, src, dep: (False, [], True),
+        side_effect=lambda comp, src, dep, snapshot: (False, [], True),
     )
 
 
@@ -232,7 +232,7 @@ def test_rsync_failure_returns_success_false(stub_user):
     )
     post_sync_calls: List[str] = []
 
-    async def spy_post_sync(comp, src, dep):
+    async def spy_post_sync(comp, src, dep, snapshot):
         post_sync_calls.append(comp)
         return False, [], True
 
@@ -331,7 +331,7 @@ def test_happy_path_includes_post_steps(stub_user):
     )
     post_patch = patch(
         "api.code_sync._run_post_sync_steps",
-        side_effect=lambda comp, src, dep: (
+        side_effect=lambda comp, src, dep, snapshot: (
             True,
             ["pip: install succeeded", "restart autobot-slm-backend: ok"],
             True,
