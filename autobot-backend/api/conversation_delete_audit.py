@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import Request
 
 from api.quarantine_read_audit import request_actor
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.session_lease import SessionLeaseError
@@ -28,7 +29,7 @@ from services.audit.outcome import (
     record_control_attempt,
     record_control_outcome,
 )
-from services.audit.taxonomy import AuditAction
+from services.audit.taxonomy import AuditAction, AuditEvent
 
 logger = get_logger(__name__)
 
@@ -67,6 +68,12 @@ async def _delete_files(manager: Any, conversation_id: str) -> tuple[list[str], 
     return [n for n in present if not validate_relative_path(n, chats_dir).exists()], errors
 
 
+async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, files: list[str]) -> None:
+    """Write the outcome row to its end even when the request is cancelled: the files are already gone."""
+    write = record_control_outcome(attempt, outcome, failure, {"files_deleted": files})
+    await asyncio.shield(fire_and_forget(write, name="chat delete outcome"))
+
+
 async def audited_conversation_delete(
     request: Request, manager: Any, conversation_id: str
 ) -> tuple[list[str], list[str]]:
@@ -86,8 +93,8 @@ async def audited_conversation_delete(
     try:
         files, errors = await _delete_files(manager, conversation_id)
     except (Exception, asyncio.CancelledError) as exc:
-        await record_control_outcome(attempt, ERROR, type(exc).__name__)
+        await _record_outcome(attempt, ERROR, type(exc).__name__, [])
         raise
     failure = "files_remain" if errors else None if files else "not_found"
-    await record_control_outcome(attempt, FAILED if failure else SUCCESS, failure, {"files_deleted": files})
+    await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, files)
     return files, errors

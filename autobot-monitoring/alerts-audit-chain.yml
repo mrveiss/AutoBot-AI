@@ -62,6 +62,22 @@ groups:
             in the expected time. Check the background worker and its log.
           runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
 
+      # The hourly runs keep the alert below quiet, so a daily full run that has never finished cleanly
+      # needs its own. Two daily runs and some room, like the limit above.
+      - alert: AuditChainFullVerificationUnknown
+        expr: absent(autobot_audit_chain_last_success_timestamp_seconds{scope="full"})
+        for: 50h
+        labels:
+          severity: warning
+          component: audit
+        annotations:
+          summary: "The whole audit log has not been verified yet"
+          description: >
+            No clean verification of the complete audit_logs hash chain has been reported for 50
+            hours. An edit to an older record is only seen by a complete one. Check the background
+            worker, its time limit and its log.
+          runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+
       # Not known is not the same as fine: Redis away, or no clean run since the install.
       - alert: AuditChainVerificationUnknown
         expr: absent(autobot_audit_chain_last_success_timestamp_seconds{scope="new_rows"})

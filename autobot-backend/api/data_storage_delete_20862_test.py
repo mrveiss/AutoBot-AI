@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The admin delete-conversation route removes chat files through the locked delete (#20862)."""
 
+import asyncio
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -188,6 +189,43 @@ def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):
     assert data_storage.get_dir_size(tmp_path) == (5, 1)
     removed, _freed, _errors = data_storage._scan_and_remove_files(tmp_path, None, False)[:3]
     assert removed == 1 and (tmp_path / "a_chat.json.lock").exists()
+
+
+@pytest.mark.parametrize("category", ["chats", "./chats", "reports/../chats", "."])
+async def test_a_bulk_cleanup_cannot_reach_the_chats(route, trail, category):
+    """#21988: it would remove every user's chats with no audit record and no session lease."""
+    chats, _ = route
+    (chats.parent / "reports").mkdir()
+    _plant(chats / "c1_chat.json")
+    request = data_storage.StorageCleanupRequest(category=category, dry_run=False)
+    with pytest.raises(HTTPException) as refused:
+        await data_storage.cleanup_category(request, None)
+    assert refused.value.status_code in (400, 403) and _content(chats / "c1_chat.json") == b"log"
+
+
+async def test_a_cancelled_delete_still_writes_its_outcome(route, trail, monkeypatch):
+    _chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    started, release, written = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    write = conversation_delete_audit.record_control_outcome
+
+    async def _slow(*args):
+        started.set()
+        await release.wait()
+        try:
+            return await write(*args)
+        finally:
+            written.set()
+
+    monkeypatch.setattr(conversation_delete_audit, "record_control_outcome", _slow)
+    delete = asyncio.create_task(data_storage.delete_conversation("c1", _REQUEST, None))
+    await started.wait()
+    delete.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    release.set()
+    await written.wait()
+    assert trail.results == ["attempted", "success"]
 
 
 bound_async_tests(globals())  # no pytest-timeout in the repo: bound each test here

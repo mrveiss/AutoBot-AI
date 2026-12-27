@@ -59,6 +59,9 @@ UNAVAILABLE = "unavailable"
 SCOPE_NEW_ROWS = "new_rows"
 SCOPE_FULL = "full"
 
+#: Breaks the mark carries. Past it the first one and the newest are kept; each is also in its failure event.
+MAX_BREAKS = 20
+
 _HEAD_FIELD = "head_seq"
 _GENERATION_FIELD = "generation"
 _LAST_OK_FIELD = "last_ok:"
@@ -78,13 +81,20 @@ if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
 return 1
 """
-#: Store a clean run (checkpoint ARGV[3], result ARGV[4], time ARGV[5] under the fields after it) only while
-#: the generation field ARGV[1] still holds ARGV[2], so never over a failure recorded since the run began.
-_STORE_SUCCESS = """
+#: Store a run (checkpoint ARGV[3], result ARGV[4]) only while the generation field ARGV[1] still holds ARGV[2],
+#: so never over a failure recorded since the run began. The time ARGV[5] goes into the next ARGV[6] fields;
+#: the fields after those are counters, each raised by one.
+_STORE_VERIFIED = """
 if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
 if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[3]) end
 redis.call('SET', KEYS[3], ARGV[4])
-for i = 6, #ARGV do redis.call('HSET', KEYS[1], ARGV[i], ARGV[5]) end
+for i = 7, #ARGV do
+  if i <= 6 + tonumber(ARGV[6]) then
+    redis.call('HSET', KEYS[1], ARGV[i], ARGV[5])
+  else
+    redis.call('HINCRBY', KEYS[1], ARGV[i], 1)
+  end
+end
 return 1
 """
 
@@ -97,8 +107,14 @@ class HeadMark:
     hash: str
     #: When a lost or unreadable mark was made again from the table.
     rebuilt_at: str | None = None
-    #: The first break found at the tail (``kind``, ``seq``, ``detail``, ``at``); it stays until a person clears it.
-    broken: dict[str, Any] | None = None
+    #: The breaks found at the tail (``kind``, ``seq``, ``detail``, ``at``), oldest first; they stay on record.
+    breaks: tuple[dict[str, Any], ...] = ()
+
+    @classmethod
+    def from_body(cls, body: str) -> HeadMark:
+        """The mark in a sealed JSON *body*."""
+        fields = json.loads(body)
+        return cls(**{**fields, "breaks": tuple(fields["breaks"])})
 
 
 @dataclass(frozen=True)
@@ -111,6 +127,13 @@ class Published:
     mark_raw: bytes = b""
     live_head: bytes = b""
     generation: bytes = b""
+    #: The breaks the audit log's own failure events name, read when there is no mark to say so.
+    restored: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def breaks(self) -> tuple[dict[str, Any], ...]:
+        """Every break on record."""
+        return self.mark.breaks if self.mark else self.restored
 
 
 @dataclass
@@ -152,7 +175,7 @@ def _opened(key: str, raw: bytes) -> HeadMark | None:
         body = envelope["body"]
         if not audit_chain.same_digest(_seal_mac(key, body), envelope["mac"]):
             return None
-        return HeadMark(**json.loads(body))
+        return HeadMark.from_body(body)
     except (ValueError, TypeError, KeyError):
         return None
 
@@ -205,29 +228,38 @@ async def record_live_head(published: Published, seq: int) -> None:
     await _with_redis(_replace, None)
 
 
-async def record_success(
+async def record_verified(
     published: Published,
     summary: dict[str, Any],
     checkpoint: HeadMark | None,
     when: float,
-    scopes: Iterable[str],
+    scopes: Iterable[str] = (),
+    kinds: Iterable[str] = (),
 ) -> bool:
-    """Store a clean result, its checkpoint and its time for each of *scopes*; False if a failure came first."""
+    """Store a run that found nothing new, with the checkpoint it reached; False if a failure came first.
+
+    A clean run gives the *scopes* whose last success it is, a run that repeats a break on record the
+    *kinds* to count again.
+    """
     sealed = _sealed(CHECKPOINT_KEY, checkpoint) if checkpoint else ""
-    fields = [_LAST_OK_FIELD + scope for scope in scopes]
+    times = [_LAST_OK_FIELD + scope for scope in scopes]
+    counters = [_FAILED_FIELD + kind for kind in sorted(kinds)]
 
     async def _store(client: Any) -> bool:
         keys = (STATE_KEY, CHECKPOINT_KEY, RESULT_KEY)
-        args = (_GENERATION_FIELD, published.generation, sealed, json.dumps(summary), when, *fields)
-        return bool(await client.eval(_STORE_SUCCESS, len(keys), *keys, *args))
+        args = (_GENERATION_FIELD, published.generation, sealed, json.dumps(summary), when, len(times))
+        return bool(await client.eval(_STORE_VERIFIED, len(keys), *keys, *args, *times, *counters))
 
     return await _with_redis(_store, False)
 
 
-async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> None:
-    """Store a failed result, count each finding kind once, and drop the checkpoint: the next run is a full one."""
+async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> bool:
+    """Store a failed result, count each finding kind once, and drop the checkpoint: the next run is a full one.
 
-    async def _store(client: Any) -> None:
+    False when Redis did not take it; the caller's audit event then has the same effect on the next run.
+    """
+
+    async def _store(client: Any) -> bool:
         pipe = client.pipeline(transaction=True)
         pipe.hincrby(STATE_KEY, _GENERATION_FIELD, 1)
         pipe.set(RESULT_KEY, json.dumps(summary))
@@ -235,8 +267,9 @@ async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> None:
         for kind in sorted(kinds):
             pipe.hincrby(STATE_KEY, _FAILED_FIELD + kind, 1)
         await pipe.execute()
+        return True
 
-    await _with_redis(_store, None)
+    return await _with_redis(_store, False)
 
 
 async def stored_result() -> dict[str, Any] | None:

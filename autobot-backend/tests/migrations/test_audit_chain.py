@@ -488,6 +488,22 @@ async def test_a_tail_replaced_by_later_writes_is_reported_when_the_head_is_publ
     await chain_watch.publish_head()
     events.assert_awaited_once()
     assert (await chain_watch.last_result())["finding_counts"] == {"replaced_head": 1}
+    assert _found(await chain_watch.verify_scheduled()) == {("replaced_head", 5)}
+    assert (await chain_watch.verify_scheduled()).from_seq > 1, "a break on record leaves the checkpoint in use"
+
+
+async def test_a_break_is_read_back_from_its_failure_event_when_redis_is_emptied(published) -> None:
+    from services.audit import chain_head, chain_watch, integrity
+
+    sessions, _ = published
+    await _insert(sessions, 5)
+    await chain_watch.verify_scheduled()
+    assert await integrity.recorded_breaks() == ()
+    await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
+    await chain_watch.publish_head()
+    assert await integrity.new_failure_after(4) and not await integrity.new_failure_after(5)
+    await (await chain_head.get_async_redis_client()).flushall()
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
 
 
 async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_state_was_read_is_not_a_fault(

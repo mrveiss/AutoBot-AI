@@ -35,14 +35,19 @@ from autobot_shared.user_management.models.audit import AuditLog
 from autobot_shared.user_management.models.audit_chain_anchor import GENESIS_KIND, AuditChainAnchor
 from services.audit import chain_head
 from services.audit.chain_head import HeadMark, Published
+from services.audit.taxonomy import AuditAction
 from user_management.database import db_session_context
 
 logger = get_logger(__name__)
 
 #: Rows read per batch while verifying.
 VERIFY_BATCH_SIZE = env_int("AUTOBOT_AUDIT_VERIFY_BATCH_SIZE", 1000)
-#: Findings a report lists; past it they are only counted, so a chain broken at every row stays a small report.
+#: Findings in rows a report lists; past it they are only counted, so a chain broken at every row stays a small
+#: report. What the tail comparison found is always listed, and first.
 MAX_LISTED_FINDINGS = env_int_clamped("AUTOBOT_AUDIT_VERIFY_MAX_FINDINGS", 200, min_v=1)
+
+#: Failure events looked through for the breaks on record: a day of hourly runs without Redis, and some room.
+_EVENTS_READ = 50
 
 # ``IntegrityReport.tail_check``: how the table compared with the published head.
 TAIL_NOT_STARTED = "not_started"  # nothing chained and nothing published
@@ -80,6 +85,8 @@ class IntegrityReport:
     finding_counts: Counter[str] = field(default_factory=Counter)
     #: What comparing the tail found in this run, as opposed to a break already on record.
     tail_finding: Finding | None = None
+    #: How many of the findings repeat a break already on record.
+    on_record: int = 0
     #: The published state read before this run, which its writes are checked against.
     published: Published = field(default_factory=lambda: Published(chain_head.UNAVAILABLE), repr=False)
 
@@ -90,6 +97,19 @@ class IntegrityReport:
             self.finding_counts[finding.kind] += 1
             if len(self.findings) < MAX_LISTED_FINDINGS:
                 self.findings.append(finding)
+
+    def add_tail(self, fresh: Finding | None, on_record: list[Finding]) -> None:
+        """Count and list what the tail comparison found, ahead of the findings in rows whatever their number."""
+        self.tail_finding, self.on_record = fresh, len(on_record)
+        found = [*([fresh] if fresh else []), *on_record]
+        self.ok = self.ok and not found
+        self.finding_counts.update(finding.kind for finding in found)
+        self.findings[:0] = found
+
+    @property
+    def nothing_new(self) -> bool:
+        """Whether this failed report only repeats breaks already on record."""
+        return not self.ok and self.tail_finding is None and self.finding_counts.total() == self.on_record
 
 
 _last_report: IntegrityReport | None = None
@@ -144,12 +164,45 @@ async def _published_finding(session: Any, published: Published, head_seq: int) 
     return None
 
 
-async def head_against(published: Published) -> tuple[int, str | None, Finding | None]:
-    """``(chain_seq, row_hash, finding)``: the current head, and how the table compares with *published*."""
+async def tail_report(published: Published) -> IntegrityReport:
+    """A report on the tail alone: the current head and how the table compares with *published*; no row is verified."""
     async with db_session_context() as session:
         await _snapshot(session)
-        seq, digest = await current_head(session)
-        return seq, digest, await _published_finding(session, published, seq)
+        head_seq, head_hash = await current_head(session)
+        report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc), from_seq=head_seq + 1)
+        report.head_seq, report.head_hash = head_seq, head_hash
+        await _check_tail(session, report, published)
+        genesis = await _genesis(session) if report.tail_finding else None
+        if genesis is not None:  # this report will be stored, so it carries the row counts like any other
+            report.chain_started, report.pre_chain_count = True, int(genesis.pre_chain_count)
+            report.unchained_count, unchained = await _unchained_finding(session, genesis, head_seq)
+            report.add([unchained] if unchained else [])
+        return report
+
+
+def _failure_events() -> Any:
+    return select(AuditLog.details).where(AuditLog.action == AuditAction.AUDIT_INTEGRITY_FAILED.value)
+
+
+async def recorded_breaks() -> tuple[dict[str, Any], ...]:
+    """The breaks at the tail that the newest failure event names: the copy that outlives the published state.
+
+    An event written while Redis was away names none, so a few of the newest are read.
+    """
+    async with db_session_context() as session:
+        stmt = _failure_events().order_by(AuditLog.created_at.desc()).limit(_EVENTS_READ)
+        events = (await session.execute(stmt)).scalars().all()
+    return next((tuple(details["breaks"]) for details in events if "breaks" in (details or {})), ())
+
+
+async def new_failure_after(seq: int) -> bool:
+    """Whether a failure event after row *seq* reports more than what was on record.
+
+    The checkpoint should be gone after one. It is still there when Redis did not take the failure.
+    """
+    async with db_session_context() as session:
+        events = (await session.execute(_failure_events().where(AuditLog.chain_seq > seq))).scalars().all()
+    return any(not (details or {}).get("nothing_new") for details in events)
 
 
 async def live_head_seq() -> int:
@@ -160,7 +213,7 @@ async def live_head_seq() -> int:
 
 def _tail_status(report: IntegrityReport, published: Published) -> str:
     fresh, mark = report.tail_finding, published.mark
-    if (fresh and fresh.kind != audit_chain.MARK_INVALID) or (mark and mark.broken):
+    if (fresh and fresh.kind != audit_chain.MARK_INVALID) or published.breaks:
         return TAIL_BROKEN
     if published.status == chain_head.MISSING and not report.head_seq:
         return TAIL_NOT_STARTED
@@ -168,14 +221,11 @@ def _tail_status(report: IntegrityReport, published: Published) -> str:
 
 
 async def _check_tail(session: Any, report: IntegrityReport, published: Published) -> None:
-    """Compare the tail with the published state, and repeat a break already on record until a person clears it."""
-    report.published, mark = published, published.mark
-    report.tail_finding = await _published_finding(session, published, report.head_seq)
-    report.add([report.tail_finding] if report.tail_finding else [])
-    if mark and mark.broken:
-        earlier = mark.broken
-        report.add([Finding(earlier["kind"], earlier["seq"], f"{earlier['detail']} (found {earlier['at']})")])
-    report.mark_rebuilt_at = mark.rebuilt_at if mark else None
+    """Compare the tail with the published state, and repeat every break already on record."""
+    report.published = published
+    earlier = [Finding(b["kind"], b["seq"], f"{b['detail']} (found {b['at']})") for b in published.breaks]
+    report.add_tail(await _published_finding(session, published, report.head_seq), earlier)
+    report.mark_rebuilt_at = published.mark.rebuilt_at if published.mark else None
     report.tail_check = _tail_status(report, published)
 
 

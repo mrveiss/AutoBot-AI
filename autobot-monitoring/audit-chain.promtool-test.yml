@@ -128,3 +128,27 @@ tests:
       - eval_time: 200m
         alertname: AuditChainVerificationFailed
         exp_alerts: []
+
+  # No full run has ever finished: reported after 50 hours.
+  - interval: 1h
+    input_series:
+      - series: "up"
+        values: "1+0x52"
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: AuditChainFullVerificationUnknown
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: AuditChainFullVerificationUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: full
+            exp_annotations:
+              summary: "The whole audit log has not been verified yet"
+              description: >
+                No clean verification of the complete audit_logs hash chain has been reported for 50
+                hours. An edit to an older record is only seen by a complete one. Check the background
+                worker, its time limit and its log.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"

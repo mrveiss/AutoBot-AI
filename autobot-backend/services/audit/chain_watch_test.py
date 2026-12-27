@@ -29,9 +29,10 @@ GENESIS = chain.genesis_hash(0, None)
 _START = datetime(2026, 12, 27, tzinfo=timezone.utc)
 
 
-def _row(seq: int, prev_hash: str, action: str = "auth.login") -> SimpleNamespace:
+def _row(seq: int, prev_hash: str, action: str, details: dict | None) -> SimpleNamespace:
+    created_at = _START + timedelta(seconds=seq)
     row = SimpleNamespace(
-        id=uuid.UUID(int=seq), chain_seq=seq, created_at=_START + timedelta(seconds=seq), action=action
+        id=uuid.UUID(int=seq), chain_seq=seq, created_at=created_at, action=action, details=details or {}
     )
     row.prev_hash = prev_hash
     row.row_hash, row.row_mac = chain.seal_row(row, prev_hash, KEY)
@@ -45,9 +46,10 @@ class Table:
         self.rows: list[SimpleNamespace] = []
         self.verified_from: list[int | None] = []
 
-    def append(self, count: int, action: str = "auth.login") -> None:
+    def append(self, count: int, action: str = "auth.login", details: dict | None = None) -> None:
         for _ in range(count):
-            self.rows.append(_row(len(self.rows) + 1, self.rows[-1].row_hash if self.rows else GENESIS, action))
+            before = self.rows[-1].row_hash if self.rows else GENESIS
+            self.rows.append(_row(len(self.rows) + 1, before, action, details))
 
     @property
     def head(self) -> tuple[int, str | None]:
@@ -59,8 +61,20 @@ class Table:
     async def live_head_seq(self) -> int:
         return len(self.rows)
 
-    async def head_against(self, published):
-        return (*self.head, await integrity._published_finding(None, published, self.head[0]))
+    async def tail_report(self, published) -> IntegrityReport:
+        report = IntegrityReport(ok=True, checked_at=datetime.now(timezone.utc))
+        report.head_seq, report.head_hash = self.head
+        await integrity._check_tail(None, report, published)
+        return report
+
+    def failures(self, after: int = 0) -> list[dict]:
+        return [row.details for row in self.rows[after:] if row.action == "audit.integrity_failed"]
+
+    async def recorded_breaks(self) -> tuple:
+        return next((tuple(d["breaks"]) for d in reversed(self.failures()) if "breaks" in d), ())
+
+    async def new_failure_after(self, seq: int) -> bool:
+        return any(not details["nothing_new"] for details in self.failures(seq))
 
     async def verify_chain(self, from_seq=None, published=None) -> IntegrityReport:
         self.verified_from.append(from_seq)
@@ -87,10 +101,8 @@ async def redis(monkeypatch):
 @pytest.fixture
 def table(monkeypatch, redis) -> Table:
     fake = Table()
-    monkeypatch.setattr(integrity, "verify_chain", fake.verify_chain)
-    monkeypatch.setattr(integrity, "hash_at", fake.hash_at)
-    monkeypatch.setattr(integrity, "head_against", fake.head_against)
-    monkeypatch.setattr(integrity, "live_head_seq", fake.live_head_seq)
+    for read in ("verify_chain", "tail_report", "hash_at", "live_head_seq", "recorded_breaks", "new_failure_after"):
+        monkeypatch.setattr(integrity, read, getattr(fake, read))
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
     monkeypatch.setattr(integrity, "_last_report", None)
     fake.append(5)
@@ -102,7 +114,7 @@ def events(monkeypatch, table) -> AsyncMock:
     """Recorded failure events; each adds a row to the chain, as the real one does."""
 
     async def _record(event) -> bool:
-        table.append(1, action=event.action)
+        table.append(1, action=event.action, details=event.metadata)
         return True
 
     recorded = AsyncMock(side_effect=_record)
@@ -152,28 +164,83 @@ async def test_a_cut_tail_is_reported_and_stays_on_record(table, events, regrow,
 
 
 @pytest.mark.asyncio
+async def test_a_break_on_record_does_not_make_every_run_a_full_one(table, events) -> None:
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    await chain_watch.verify_scheduled()
+    assert (await chain_watch.verify_scheduled()).from_seq == 1, "the run after a failure reads everything"
+    head = len(table.rows)
+    later = await chain_watch.verify_scheduled()
+    assert later.from_seq == head and later.rows_checked == 1 and later.nothing_new and not later.ok
+    assert [call.args[0].metadata["nothing_new"] for call in events.await_args_list] == [False, True, True]
+    state = await chain_head.read_state()
+    assert state.failures[chain.TAIL_TRUNCATED] == 3, "it is still counted, so the alert stays"
+    assert (await chain_watch.last_result())["ok"] is False
+
+
+@pytest.mark.asyncio
 async def test_after_a_break_the_mark_goes_on_covering_new_rows(table, events) -> None:
     await chain_watch.verify_scheduled()
     _cut(table)
     await chain_watch.verify_scheduled()
     table.append(6)
     await chain_watch.publish_head()
-    assert (await _mark()).seq == len(table.rows) and (await _mark()).broken["seq"] == 5
-    head = len(table.rows)
+    assert (await _mark()).seq == len(table.rows) and [b["seq"] for b in (await _mark()).breaks] == [5]
+    both = {(chain.TAIL_TRUNCATED, 5), (chain.TAIL_TRUNCATED, len(table.rows) - 1)}
     _cut(table, 2)
-    assert _kinds(await chain_watch.verify_scheduled()) == {(chain.TAIL_TRUNCATED, 5), (chain.TAIL_TRUNCATED, head - 1)}
+    assert _kinds(await chain_watch.verify_scheduled()) == both
+    assert _kinds(await chain_watch.verify_scheduled()) == both, "a second break stays on record like the first"
+
+
+@pytest.mark.asyncio
+async def test_the_mark_keeps_the_first_break_and_the_newest_ones(table, events, monkeypatch) -> None:
+    monkeypatch.setattr(chain_watch, "MAX_BREAKS", 3)
+    await chain_watch.verify_scheduled()
+    for _ in range(5):
+        table.append(3)
+        await chain_watch.publish_head()
+        _cut(table)
+        await chain_watch.publish_head()
+    seqs = [call.args[0].metadata["found_at"][0][1] for call in events.await_args_list]
+    assert seqs == [8, 11, 14, 17, 20] and [b["seq"] for b in (await _mark()).breaks] == [8, 17, 20]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("regrow", [0, 3], ids=["shorter", "regrown"])
-async def test_publishing_a_cut_tail_starts_a_verification(table, events, regrow) -> None:
+async def test_publishing_reports_a_cut_tail_once_and_verifies_nothing_itself(table, events, regrow) -> None:
     await chain_watch.verify_scheduled()
     _cut(table, regrow=regrow)
-    await chain_watch.publish_head()
+    assert await chain_watch.publish_head() == 4 + regrow
     events.assert_awaited_once()
-    assert (await chain_watch.last_result())["tail_check"] == integrity.TAIL_BROKEN
+    assert table.verified_from == [None], "a full run must not sit in the job that runs every minute"
+    result = await chain_watch.last_result()
+    assert result["ok"] is False and result["tail_check"] == integrity.TAIL_BROKEN
+    assert (await chain_head.read_published()).checkpoint is None, "the next scheduled run is a full one"
     await chain_watch.publish_head()
     events.assert_awaited_once()  # a break on record is not found anew every minute
+
+
+@pytest.mark.asyncio
+async def test_two_publications_that_see_the_same_break_report_it_once(table, events, monkeypatch) -> None:
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    seen = await chain_head.read_published()
+    await chain_watch.publish_head()
+    monkeypatch.setattr(chain_watch, "_read_published", AsyncMock(return_value=seen))
+    await chain_watch.publish_head()
+    events.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_failure_redis_did_not_take_still_makes_the_next_run_a_full_one(table, events, monkeypatch) -> None:
+    await chain_watch.verify_scheduled()
+    table.rows[2].action = "auth.logout"
+    with monkeypatch.context() as patched:
+        patched.setattr(chain_head, "record_failure", AsyncMock(return_value=False))
+        assert not (await chain_watch.verify_scheduled(full=True)).ok
+    assert (await chain_head.read_published()).checkpoint is not None, "control: the checkpoint survived"
+    assert not (await chain_watch.verify_scheduled()).ok
+    assert table.verified_from == [None, None, None]
 
 
 @pytest.mark.asyncio
@@ -225,6 +292,22 @@ async def test_a_cut_tail_is_still_found_when_the_mark_is_lost_too(table, events
     _cut(table)
     report = await chain_watch.verify_scheduled()
     assert _kinds(report) == {(chain.TAIL_TRUNCATED, 5)} and report.tail_check == integrity.TAIL_BROKEN
+    assert _kinds(await chain_watch.verify_scheduled()) == {(chain.TAIL_TRUNCATED, 5)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spoiled", [None, b"not a mark"], ids=["deleted", "overwritten"])
+async def test_a_break_outlives_the_mark_that_carried_it(table, events, redis, spoiled) -> None:
+    """Emptying Redis must not turn a cut chain into a clean one: the failure event names the break too."""
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    await chain_watch.publish_head()
+    await redis.flushall()
+    if spoiled:
+        await redis.set(chain_head.MARK_KEY, spoiled)
+    report = await chain_watch.verify_scheduled()
+    assert (chain.TAIL_TRUNCATED, 5) in _kinds(report) and report.tail_check == integrity.TAIL_BROKEN
+    assert report.mark_rebuilt_at is not None
     assert _kinds(await chain_watch.verify_scheduled()) == {(chain.TAIL_TRUNCATED, 5)}
 
 
@@ -284,7 +367,7 @@ async def test_a_clean_run_that_a_failure_overtook_is_not_stored(table, events, 
     clean = await table.verify_chain(None, seen)
     table.rows[2].action = "auth.logout"
     await chain_watch.verify_scheduled(full=True)
-    await chain_watch._record_ok(clean, seen, full=True)
+    await chain_watch._record_ok(clean, full=True)
     assert (await chain_watch.last_result())["ok"] is False
     assert (await chain_head.read_published()).checkpoint is None and (await chain_head.read_state()).last_ok == {}
 
@@ -308,12 +391,11 @@ async def test_a_start_past_the_end_is_refused_and_raises_no_alarm(table, events
 async def test_without_redis_the_run_reports_the_tail_as_unknown_and_stores_nothing(table, events, monkeypatch) -> None:
     working = chain_head.get_async_redis_client
     monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
-    unread = await chain_head.read_published()
     report = await chain_watch.verify_scheduled()
     assert report.ok and report.tail_check == integrity.TAIL_UNAVAILABLE and report.rows_checked == 5
     events.assert_not_awaited()
     monkeypatch.setattr(chain_head, "get_async_redis_client", working)
-    await chain_watch._record_ok(report, unread, full=True)  # Redis back in time for the write
+    await chain_watch._record_ok(report, full=True)  # Redis back in time for the write
     assert await chain_watch.last_result() is None and (await chain_head.read_state()).last_ok == {}
 
 
@@ -328,8 +410,9 @@ def test_a_report_lists_a_limited_number_of_findings_and_counts_them_all(monkeyp
     monkeypatch.setattr(integrity, "MAX_LISTED_FINDINGS", 3)
     report = IntegrityReport(ok=True, checked_at=_START)
     report.add(chain.Finding(chain.MAC_INVALID, seq) for seq in range(1, 11))
-    assert not report.ok and len(report.findings) == 3
-    assert integrity.report_summary(report)["finding_counts"] == {chain.MAC_INVALID: 10}
+    report.add_tail(chain.Finding(chain.TAIL_TRUNCATED, 11), [])
+    assert not report.ok and [f.kind for f in report.findings] == [chain.TAIL_TRUNCATED, *[chain.MAC_INVALID] * 3]
+    assert integrity.report_summary(report)["finding_counts"] == {chain.MAC_INVALID: 10, chain.TAIL_TRUNCATED: 1}
 
 
 @pytest.fixture

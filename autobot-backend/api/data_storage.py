@@ -24,6 +24,7 @@ from api.data_storage_categories import (
     category_dir,
     get_cleanable_categories,
     get_protected_categories,
+    is_protected_dir,
 )
 from api.schemas_system import (
     CleanupResult,
@@ -322,10 +323,7 @@ async def cleanup_category(
         if not dir_path.exists():
             raise HTTPException(status_code=404, detail=f"Category not found: {request.category}")
 
-        categories = {c.path: c for c in get_storage_categories()}
-        cat_info = categories.get(request.category)
-
-        if cat_info and not cat_info.can_cleanup:
+        if is_protected_dir(DATA_DIR, dir_path):
             raise HTTPException(
                 status_code=403,
                 detail=f"Category '{request.category}' is protected and cannot be cleaned up",
