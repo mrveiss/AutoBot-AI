@@ -25,6 +25,7 @@ from api.services import _get_node_or_404
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.network_utils import is_local_ip
+from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import communicate_or_kill
@@ -138,7 +139,7 @@ def _without_password(text: str) -> str:
     if not secret:
         return text
     escaped = "".join(_ESCAPES.get(b) or (chr(b) if 32 <= b < 127 else f"\\x{b:02x}") for b in secret.encode())
-    return text.replace(escaped, "***").replace(secret, "***")
+    return text.replace(escaped, LOG_MASK).replace(secret, LOG_MASK)
 
 
 @router.post(
