@@ -236,7 +236,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/api/work_items.py": 1251,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
     "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 770,  # #21433: adapter dispatch moved out
     "autobot-backend/llc/services/template.py": 636,
-    "autobot-backend/llc/services/work_item_service.py": 965,  # #23960: +4, the sprint and goal checks
+    "autobot-backend/llc/services/work_item_service.py": 945,  # #16000: 961 -> 945, one locked load
     "autobot-backend/llc/tests/conftest.py": 832,
     "autobot-backend/llc/tests/test_autobot_agent_adapter.py": 663,
     "autobot-backend/llc/tests/test_heartbeat_scheduler.py": 1006,

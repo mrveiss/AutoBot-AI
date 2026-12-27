@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Two companies: a write that names the other's sprint or goal is a 404 and writes nothing (#23960).
 
+The second half is #16000: the work-item methods that take a lock refuse the other company's item themselves.
 The routes and services run against a real session.
 """
 
@@ -226,3 +227,46 @@ async def test_a_copied_goal_is_left_out_when_it_is_another_companys(factory, st
 
     (bug,) = [row for row in await _rows(factory, LLCWorkItem) if row.type == WorkItemType.BUG]
     assert (subtask.goal_id, bug.goal_id) == (copied, copied)
+
+
+_AGENT = str(uuid.uuid4())
+_LOCKING = {
+    "checkout": lambda svc, s, i: svc.checkout(s, i, _AGENT, company_id=str(OURS)),
+    "release": lambda svc, s, i: svc.release(s, i, _AGENT, company_id=str(OURS)),
+    "claim": lambda svc, s, i: svc.claim_human(s, i, str(USER), str(OURS)),
+    "unclaim": lambda svc, s, i: svc.unclaim_human(s, i, str(USER), str(OURS)),
+    "enable-coworking": lambda svc, s, i: svc.enable_coworking(
+        s, i, "user", str(OURS), co_worker_user_id=str(USER), caller_role="owner"
+    ),
+    "disable-coworking": lambda svc, s, i: svc.disable_coworking(s, i, str(OURS), caller_role="owner"),
+}
+
+
+@pytest.mark.parametrize("call", list(_LOCKING.values()), ids=list(_LOCKING))
+async def test_a_method_that_locks_an_item_refuses_another_companys(factory, call) -> None:  # noqa: ANN001
+    """#16000: the same "not found" as for an item that does not exist, without help from the caller."""
+    item = _item("theirs", THEIRS)
+    await _add(factory, item)
+    async with factory() as session:
+        with pytest.raises(ValueError, match="not found"):
+            await call(WorkItemService(), session, str(item.id))
+        await session.commit()
+
+    (kept,) = await _rows(factory, LLCWorkItem)
+    assert (kept.version, kept.assignee_agent_id, kept.assignee_user_id) == (1, None, None)
+
+
+async def test_a_refused_checkout_gives_its_redis_lock_back(factory) -> None:  # noqa: ANN001
+    """The lock was taken before the row was read, so the other company's item must not stay blocked by it."""
+    item = _item("theirs", THEIRS)
+    await _add(factory, item)
+    redis, dropped = AsyncMock(set=AsyncMock(return_value=True)), AsyncMock()
+    module = "llc.services.work_item_service"
+    async with factory() as session:
+        with (
+            patch(f"{module}.get_async_redis_client", AsyncMock(return_value=redis)),
+            patch(f"{module}.drop_fence", dropped),
+        ):
+            with pytest.raises(ValueError, match="not found"):
+                await WorkItemService().checkout(session, str(item.id), _AGENT, run_id="r", company_id=str(OURS))
+    dropped.assert_awaited_once_with(redis, f"llc:checkout:{item.id}", f"{_AGENT}#r", True)

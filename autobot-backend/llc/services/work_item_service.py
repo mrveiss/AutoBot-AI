@@ -416,8 +416,9 @@ class WorkItemService(LLCServiceBase):
         agent_id: str,
         run_id: Optional[str] = None,
         work_intent: Optional[str] = None,
+        company_id: Optional[str] = None,
     ) -> LLCWorkItem:
-        """Atomically claim a work item for an agent.
+        """Atomically claim a work item for an agent; with a *company_id*, only an item of that company (#16000).
 
         Step 1: Redis SET NX EX as fast-path fence.
         Step 2: SELECT FOR UPDATE to prevent race across DB workers.
@@ -442,13 +443,11 @@ class WorkItemService(LLCServiceBase):
                     raise CheckoutConflict(f"Work item {work_item_id} already checked out by agent {existing}")
 
         # DB-level lock
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
+        try:
+            item = await self._load_locked(session, work_item_id, company_id)
+        except CompanyOsNotFound:
             await drop_fence(redis, redis_key, fence_value, acquired)
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+            raise
 
         if holder := other_checkout_holder(item, agent_id):
             await drop_fence(redis, redis_key, fence_value, acquired)
@@ -481,17 +480,15 @@ class WorkItemService(LLCServiceBase):
         work_item_id: str,
         agent_id: str,
         run_id: Optional[str] = None,
+        company_id: Optional[str] = None,
     ) -> LLCWorkItem:
         """Release the checkout lock held by agent_id; a given run_id must be the row's checkout generation (#21499).
 
+        With a *company_id*, only an item of that company (#16000): another's is "not found".
+
         Raises ValueError if the caller does not hold the lock, CheckoutConflict if a person does or run_id is stale.
         """
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+        item = await self._load_locked(session, work_item_id, company_id)
         refuse_release(item, agent_id, run_id)
         release_checkout(session, item, agent_id)
         await session.flush()
@@ -526,13 +523,11 @@ class WorkItemService(LLCServiceBase):
                 if existing and existing != redis_value:
                     raise CheckoutConflict(f"Work item {work_item_id} is already claimed (held by {existing})")
 
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
+        try:
+            item = await self._load_locked(session, work_item_id, company_id)
+        except CompanyOsNotFound:
             await drop_fence(redis, redis_key, redis_value, acquired)
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+            raise
 
         # Row lock is the authority (the fence may have expired): a live agent checkout is never overwritten.
         if holder := claim_conflict_holder(item, user_id):
@@ -581,12 +576,7 @@ class WorkItemService(LLCServiceBase):
         Bypasses the state machine (same privilege as checkout → IN_PROGRESS).
         Raises ValueError if the item is not found or the caller does not hold the claim.
         """
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+        item = await self._load_locked(session, work_item_id, company_id)
         if item.assignee_user_id is None or str(item.assignee_user_id) != user_id:
             raise CompanyOsError(f"User {user_id} does not hold claim for work item {work_item_id}")
 
@@ -654,12 +644,7 @@ class WorkItemService(LLCServiceBase):
         if co_type == AssigneeType.USER and not co_worker_user_id:
             raise CompanyOsError("co_worker_user_id required when co_worker_type is 'user'")
 
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+        item = await self._load_locked(session, work_item_id, company_id)
 
         before = _coworking_state(item)
 
@@ -705,12 +690,7 @@ class WorkItemService(LLCServiceBase):
         if denied := coworking_denial(caller_role):
             raise CoWorkingPermissionError(denied)
 
-        result = await session.execute(
-            select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)).with_for_update()
-        )
-        item = result.scalar_one_or_none()
-        if item is None:
-            raise CompanyOsNotFound(f"Work item {work_item_id} not found")
+        item = await self._load_locked(session, work_item_id, company_id)
 
         before = _coworking_state(item)
 
