@@ -1178,7 +1178,8 @@ app.post('/automation', async (req, res) => {
     }
     res.json({ success: true, action, result, session_id: sessionId, timestamp: new Date().toISOString() });
   } catch (error) {
-    logger.error('Automation error:', action, error);
+    // #24000: a failed fill's message repeats the value, so only the error's name and the target are logged.
+    logger.error('Automation error:', action, error.name, req.body && req.body.params && req.body.params.selector);
     res.status(500).json({ success: false, error: error.message, action });
   }
 });

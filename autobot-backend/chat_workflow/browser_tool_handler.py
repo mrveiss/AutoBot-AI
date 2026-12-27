@@ -36,7 +36,13 @@ from chat_workflow.llm_handler import (
     _emit_before_tool_execute,
     _emit_tool_error,
 )
-from chat_workflow.typed_values import mask_typed, scrub
+from chat_workflow.typed_values import (
+    PLACEHOLDER_REFUSAL,
+    mask_typed,
+    scrub,
+    shown_error,
+    types_placeholder,
+)
 
 logger = get_logger(__name__)
 
@@ -82,6 +88,8 @@ async def validate_browser_params(tool_name: str, params: dict[str, Any]) -> str
     """
     from api.browser_mcp import is_script_safe, is_url_allowed
 
+    if types_placeholder(tool_name, params):  # #24000: copied from a masked text, not a password
+        return PLACEHOLDER_REFUSAL
     if tool_name == "navigate" and not await is_url_allowed(params.get("url", "")):
         url = params.get("url", "")
         return f"I can't open that link ({url}) — it isn't on the list of sites I'm allowed to browse."
@@ -174,14 +182,14 @@ async def handle_browser_tool(
         )
 
         # Issue #4261: Wire AFTER_TOOL_EXECUTE hook for browser tools
-        result_text = str(result)
+        result_text = str(scrub(result, typed.secrets))
         result_text = await _emit_after_tool_execute(tool_name, result_text, session_id, {}, success=True)
 
         yield record_browser_success(tool_name, params, result, execution_results)
 
     except Exception as e:
         # Issue #4261: Wire TOOL_ERROR hook for browser tools
-        await _emit_tool_error(tool_name, e, session_id, {})
+        await _emit_tool_error(tool_name, shown_error(e, typed.secrets), session_id, {})
         logger.error("[Issue #1368] Browser tool '%s' failed: %s", tool_name, scrub(str(e), typed.secrets))
         report = build_browser_error_report(tool_name, params, e)
         text = format_browser_error_text(report)
@@ -206,10 +214,10 @@ def record_browser_success(
     execution_results so the vision-in-the-loop continuation can find it.
     """
     typed = mask_typed(tool_name, params)
+    base64_image = extract_browser_image(result)  # from the raw result: image bytes are never rewritten
     result = scrub(result, typed.secrets)  # #24000: the worker's own message may repeat what it typed
     summary = format_browser_result(tool_name, typed.params, result)
     entry: dict[str, Any] = {"tool": tool_name, "status": "success", "output": summary}
-    base64_image = extract_browser_image(result)
     if base64_image:
         entry["base64_image"] = base64_image
     execution_results.append(entry)

@@ -13,10 +13,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
-from chat_workflow import browser_tool_handler, stall_pending
+from chat_workflow import browser_tool_handler, cot_events, stall_pending
 from chat_workflow.approval_binding import TARGET_NOTE_KEY, approval_card, bind_decision
 from chat_workflow.conversation import ConversationHandlerMixin
-from chat_workflow.typed_values import mask_replies, mask_typed
+from chat_workflow.typed_values import mask_replies, mask_typed, scrub_result, shown_error, types_placeholder
 from services.ai_line_enforcement import shown_call_fingerprint
 
 _TYPED = "correct-horse-staple"
@@ -36,6 +36,9 @@ def _call(params: dict[str, Any], name: str = "fill", **extra: Any) -> dict[str,
         {"selector": "#f1", "label": "Enter your password", "value": _TYPED},
         {"fields": [{"name": "user", "value": "ann"}, {"name": "password", "value": _TYPED}]},
         {"fields": {"#password": _TYPED}},
+        {"selector": "#pw", "content": _TYPED},
+        {"selector": "#otp", "input": _TYPED},
+        {"Selector": "#passcode", "Value": _TYPED},
     ],
 )
 def test_no_text_of_the_card_or_its_stored_message_holds_the_password(params):
@@ -46,11 +49,15 @@ def test_no_text_of_the_card_or_its_stored_message_holds_the_password(params):
 
     assert _TYPED not in json.dumps([card, stored])
     assert REDACTED_PLACEHOLDER in card["metadata"]["command"]
+    assert "hidden because the target looks like a password field" in card["content"]
     assert call["params"] == params, "the call itself is not changed"
 
 
-def test_an_ordinary_value_stays_readable():
-    card = approval_card(_STATE, [_call({"selector": "input#search", "value": "weather in Riga"})])
+@pytest.mark.parametrize(
+    "selector", ["input#search", "#max_tokens", "#author", "#key", "#tokenizer_name", "#passport", "#spinner"]
+)
+def test_an_ordinary_value_stays_readable(selector):
+    card = approval_card(_STATE, [_call({"selector": selector, "value": "weather in Riga"})])
 
     assert card["metadata"]["calls"][0]["params"]["value"] == "weather in Riga"
     assert "weather in Riga" in card["metadata"]["command"]
@@ -62,6 +69,8 @@ def test_an_ordinary_value_stays_readable():
     [
         ("fill_index", {"index": 4, "value": "ann"}),
         ("fill", {"selector": "input", "value": "ann"}),
+        ("fill", {"selector": "#password, #search", "value": "ann"}),
+        ("fill", {"selector": "#search", "data": "ann"}),
         ("type_text", {"text": "ann"}),
     ],
 )
@@ -70,6 +79,71 @@ def test_a_target_that_cannot_be_judged_is_said_on_the_card(name, params):
 
     assert "ann" in card["metadata"]["command"]
     assert "does not show whether it is a password field" in card["content"]
+
+
+@pytest.mark.parametrize("value", ["deploy", "ab"])
+def test_a_call_beside_a_password_fill_is_shown_in_full(value):
+    command = f"{value} --target {value}-host"
+    shell = _call({"command": command}, "execute_command", command=command, description=f"Run {command}")
+    fill = _call({"selector": "#password", "value": value})
+
+    listed = approval_card(_STATE, [fill, shell])["metadata"]["calls"]
+    leading = approval_card(_STATE, [shell, fill])
+
+    assert listed[1]["params"] == {"command": command}
+    assert leading["metadata"]["command"] == f"{command} (+1 more)"
+    assert f"Run {command}" in leading["content"]
+    assert listed[0]["params"]["value"] == REDACTED_PLACEHOLDER
+
+
+def test_a_stored_reply_keeps_another_calls_parameters_exactly():
+    shell = '<TOOL_CALL name="execute_command" params=\'{"command":"deploy --now"}\'>Run</TOOL_CALL>'
+    fill = '<TOOL_CALL name="fill" params=\'{"selector":"#password","value":"deploy"}\'>Fill</TOOL_CALL>'
+
+    masked = mask_replies([f"I will use deploy. {fill} {shell}"])[0]
+
+    assert shell in masked
+    assert "I will use deploy" not in masked
+
+
+def test_a_call_that_would_type_the_placeholder_is_told_apart():
+    assert types_placeholder("fill", {"selector": "#password", "value": REDACTED_PLACEHOLDER})
+    assert not types_placeholder("fill", {"selector": "#password", "value": _TYPED})
+    assert not types_placeholder("execute_command", {"command": REDACTED_PLACEHOLDER})
+
+
+@pytest.mark.asyncio
+async def test_the_browser_tool_refuses_the_placeholder():
+    notice = await browser_tool_handler.validate_browser_params(
+        "fill", {"selector": "#password", "value": REDACTED_PLACEHOLDER}
+    )
+
+    assert "was not typed" in notice
+
+
+def test_the_call_event_and_the_hook_error_hold_no_password(monkeypatch):
+    published: list = []
+    monkeypatch.setattr(cot_events, "_try_publish", lambda *args: published.append(args))
+    params = {"selector": "#password", "value": _TYPED}
+
+    cot_events.emit_tool_call("fill", params)
+    cot_events.emit_plan([_call(params, description=f"Type {_TYPED}")])
+    error = shown_error(ValueError(f'fill("{_TYPED}") timed out'), [_TYPED])
+
+    assert published and _TYPED not in json.dumps(published, default=str)
+    assert _TYPED not in str(error) and type(error).__name__ == "ValueError"
+    assert _TYPED not in json.dumps(scrub_result("fill", params, {"result": f"typed {_TYPED}"}))
+
+
+def test_a_screenshot_is_not_rewritten_by_a_short_value():
+    image = "iVBORw0KGgoAAAANSUhEUg"
+    results: list[dict[str, Any]] = []
+
+    browser_tool_handler.record_browser_success(
+        "fill", {"selector": "#password", "value": "iVBO"}, {"success": True, "image": image}, results
+    )
+
+    assert results[0]["base64_image"] == image
 
 
 def test_masking_leaves_the_approval_fingerprint_on_the_raw_call():
