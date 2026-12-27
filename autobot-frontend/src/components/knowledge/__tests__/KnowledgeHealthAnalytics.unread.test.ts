@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseButton } from '@autobot/ui'
 
 const controller = vi.hoisted(() => ({ refreshStats: vi.fn(), getDetailedStats: vi.fn(), loadAllDocuments: vi.fn() }))
 vi.mock('@/models/controllers/index', () => ({ useKnowledgeController: () => controller }))
@@ -60,6 +60,22 @@ describe('knowledge figures that could not be read', () => {
       expect(await shown()).toEqual({ notice: true, figures: 0 })
     },
   )
+
+  it('shows neither while the first answer is pending', async () => {
+    controller.getDetailedStats.mockReturnValue(new Promise(() => undefined))
+    expect(await shown()).toEqual({ notice: false, figures: 0 })
+  })
+
+  it('reads again on Retry and then shows the figures', async () => {
+    controller.getDetailedStats.mockResolvedValueOnce({ status: 'online', degraded: true })
+    const stubs = { BaseAlert: { template: '<div><slot /><slot name="actions" /></div>' } }
+    const wrapper = shallowMount(KnowledgeHealthAnalytics, { global: { ...global, stubs } })
+    await flushPromises()
+    wrapper.getComponent(BaseButton).vm.$emit('click')
+    await flushPromises()
+    expect(controller.refreshStats).toHaveBeenCalledTimes(2)
+    expect(wrapper.findComponent(StatsOverviewCards).exists()).toBe(true)
+  })
 
   it('shows the notice when the read fails', async () => {
     controller.getDetailedStats.mockRejectedValue(new Error('down'))

@@ -119,7 +119,7 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
 
       const result = await repo.getDetailedKnowledgeStats()
 
-      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/detailed_stats')
+      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/detailed_stats', { skipCache: true })
       expect(result.status).toBe('online')
       expect(result.basic_stats.total_facts).toBe(0)
       expect(result.basic_stats.categories).toEqual(['autobot_memory'])
@@ -176,7 +176,7 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
       const { rows: result, degraded } = await repo.getCategories()
 
       expect(degraded).toBe(false)
-      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/categories')
+      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/categories', { skipCache: true })
       expect(result).toHaveLength(2)
       expect(result[0]).toEqual({ name: 'autobot_memory', count: 0, id: 'autobot_memory' })
       expect(result[1].count).toBe(5638)

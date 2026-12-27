@@ -422,7 +422,7 @@ export class KnowledgeController {
     try {
 
       await knowledgeRepository.cleanupKnowledge()
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -436,7 +436,7 @@ export class KnowledgeController {
     try {
 
       await knowledgeRepository.reindexKnowledgeBase()
-      await this.refreshStats()
+      void this.refreshStats()
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'

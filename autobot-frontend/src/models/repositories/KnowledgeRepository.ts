@@ -412,7 +412,7 @@ export class KnowledgeRepository extends ApiRepository {
    * `top_categories` that the backend never emits.
    */
   async getDetailedKnowledgeStats(): Promise<DetailedKnowledgeStats> {
-    const response = await this.get<DetailedKnowledgeStats>(`${getApiBase()}/knowledge_base/detailed_stats`)
+    const response = await this.get<DetailedKnowledgeStats>(`${getApiBase()}/knowledge_base/detailed_stats`, { skipCache: true })
     const data = response?.data
     return {
       status: data?.status ?? 'unknown',
@@ -446,10 +446,10 @@ export class KnowledgeRepository extends ApiRepository {
    * Issue #5215: backend returns `{categories: KnowledgeCategoryEntry[], total}`;
    * the previous declaration promised `string[]`. We unwrap the envelope so
    * callers receive real `{name, count, id}` rows. `degraded` (#22356): the counts could not
-   * be read, or there was no usable answer; an empty list then says nothing.
+   * be read, or there was no usable answer. Never cached: it is re-read after every change.
    */
   async getCategories(): Promise<{ rows: KnowledgeCategoryEntry[]; degraded: boolean }> {
-    const response = await this.get<KnowledgeCategoriesResponse>(`${getApiBase()}/knowledge_base/categories`)
+    const response = await this.get<KnowledgeCategoriesResponse>(`${getApiBase()}/knowledge_base/categories`, { skipCache: true })
     const list = response?.data?.categories
     return Array.isArray(list) ? { rows: list, degraded: response.data.degraded ?? true } : { rows: [], degraded: true }
   }

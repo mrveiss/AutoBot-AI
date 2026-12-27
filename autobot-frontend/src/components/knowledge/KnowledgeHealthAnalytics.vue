@@ -9,11 +9,17 @@
       </button>
     </div>
 
-    <!-- In place of figures that would all be 0 because nothing could be read (#22356) -->
-    <BaseAlert v-if="figuresUnread" variant="warning">{{ $t('knowledge.stats.figuresUnread') }}</BaseAlert>
+    <!-- In place of figures that would be 0 because nothing was read yet, or nothing could be (#22356) -->
+    <p v-if="figures === 'pending'" role="status">{{ $t('common.loading') }}</p>
+    <BaseAlert v-else-if="figures === 'unread'" variant="warning">
+      {{ $t('knowledge.stats.figuresUnread') }}
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" data-testid="figures-retry" @click="refreshStats">{{ $t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
 
     <!-- Vector Categories Distribution Chart -->
-    <VectorStatsSection v-if="!figuresUnread" />
+    <VectorStatsSection v-if="figures === 'read'" />
 
     <!-- Document Change Feed Section (PROMINENT) -->
     <div class="change-feed-section-wrapper">
@@ -26,7 +32,7 @@
 
     <!-- Compact Overview Row -->
     <StatsOverviewCards
-      v-if="!figuresUnread"
+      v-if="figures === 'read'"
       :document-count="store.documentCount"
       :category-count="store.categoryCount"
       :unique-tags-count="store.allTags.length"
@@ -38,7 +44,7 @@
 
     <!-- Charts Section -->
     <StatsChartsSection
-      v-if="!figuresUnread"
+      v-if="figures === 'read'"
       :top-categories="topCategories"
       :max-category-count="maxCategoryCount"
       :documents-by-type="documentsByType"
@@ -53,7 +59,7 @@
 
     <!-- Actions -->
     <StatsActionsPanel
-      v-if="!figuresUnread"
+      v-if="figures === 'read'"
       @export="exportStats"
       @generate-report="generateReport"
     />
@@ -71,7 +77,7 @@ import type { DetailedKnowledgeStats } from '@/models/repositories/KnowledgeRepo
 import { useKnowledgeController } from '@/models/controllers/index'
 import DocumentChangeFeed from '@/components/knowledge/DocumentChangeFeed.vue'
 import { formatFileSize, formatISOString, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseAlert, saveTextFile } from '@autobot/ui'
+import { BaseAlert, BaseButton, saveTextFile } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import {
@@ -120,8 +126,9 @@ try {
 
 // State
 const listStatus = useKnowledgeListStatus()
-const statsUnread = ref(false)
-const figuresUnread = computed(() => statsUnread.value || listStatus.categoriesDegraded)
+type Figures = 'pending' | 'read' | 'unread'
+const detailedStats = ref<Figures>('pending')
+const figures = computed<Figures>(() => (listStatus.categoriesDegraded ? 'unread' : detailedStats.value))
 const recentActivities = ref<Activity[]>([])
 const { message: errorMessage, show: showErrorNotification, clear: clearError } = useTransientError()
 
@@ -229,14 +236,14 @@ const refreshStats = async () => {
     if (controller && typeof controller.getDetailedStats === 'function') {
       const detail = await controller.getDetailedStats()
       // Only an explicit "not degraded" makes a 0 a fact; an answer without it says nothing (#22356).
-      statsUnread.value = detail?.degraded !== false || detail.status === 'offline'
+      detailedStats.value = detail?.degraded !== false || detail.status === 'offline' ? 'unread' : 'read'
     } else {
       logger.warn('Controller getDetailedStats method not available')
     }
 
     generateRecentActivities()
   } catch (error) {
-    statsUnread.value = true
+    detailedStats.value = 'unread'
     logger.error('Failed to refresh stats:', error)
     const errorMsg = error instanceof Error ? error.message : String(error)
     showErrorNotification(`Failed to load statistics: ${errorMsg}`)
