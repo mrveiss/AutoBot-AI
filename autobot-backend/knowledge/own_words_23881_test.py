@@ -9,7 +9,6 @@ The real ``store_fact`` and chunked ingest run over in-memory rows. Every write 
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -17,61 +16,18 @@ import pytest
 import knowledge.document_ingest as ingest_module
 from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.status_enums import OperationOutcome
-from knowledge.bulk import BulkOperationsMixin
 from knowledge.connectors.models import ConnectorConfig, ContentResult
 from knowledge.connectors.web_crawler import WebCrawlerConnector
-from knowledge.documents import DocumentsMixin
-from knowledge.fact_delete import FACT_NOT_FOUND
-from knowledge.fact_store import content_hash
 from knowledge.write_buffer import VectorWriteBuffer
-from tests.helpers._storing_kb import StoringFakeKB
+from tests.helpers._searchable_kb import searchable_kb
 from transcriber.knowledge.kb_push import _store_documents
 
 A, B, C, X = "The relay restarts at three.", "Lunch is at noon.", "The door is blue.", "Rain is expected."
 
 
-class _Vectors:
-    """The two deletes of a ChromaDB store, over the texts search would find."""
-
-    def __init__(self):
-        self.texts: dict = {}
-        self._collection = SimpleNamespace(delete=lambda ids: [self.texts.pop(i, None) for i in ids])
-
-    def delete(self, fact_id):
-        self.texts.pop(fact_id, None)
-
-
-class _KB(StoringFakeKB, DocumentsMixin, BulkOperationsMixin):
-    def __init__(self):
-        super().__init__(vector_store=_Vectors())
-
-    async def _vectorize_fact_in_chromadb(self, fact_id, content, _metadata, *_args, **_kwargs):
-        self.vector_store.texts.setdefault(fact_id, content)  # as ChromaDB's add: an id it has stays as it is
-
-    async def _find_duplicate(self, *_args, **_kwargs):
-        return {"fact_id": next(iter(self.rows))} if self.rows else None  # something similar is always there
-
-    async def delete_fact(self, fact_id, **_kwargs):
-        if (row := self.rows.pop(fact_id, None)) is None:
-            return {"status": "error", "message": FACT_NOT_FOUND}
-        self.vector_store.delete(fact_id)
-        self.redis_client.delete("fact:%s" % fact_id)
-        self.redis_client.delete("content_hash:%s" % content_hash(row["content"]))
-        return {"status": "success"}
-
-    @property
-    def found(self) -> list[str]:
-        """What search can find, which has to be what is stored."""
-        assert self.vector_store.texts == {fact_id: row["content"] for fact_id, row in self.rows.items()}
-        return sorted(self.vector_store.texts.values())
-
-
 @pytest.fixture
 def kb():
-    with (
-        patch.object(ingest_module, "chunk_plain_text", lambda text, _tokens: text.split("\n\n")),
-        _KB().rows_patched() as ready,
-    ):
+    with searchable_kb() as ready:
         yield ready
 
 
@@ -110,7 +66,7 @@ async def test_a_text_corrected_to_one_already_stored_leaves_no_old_words_in_sea
     await kb.store_fact(B, {}, "other")
     await _push(kb, *before)
     await _push(kb, *before[:-1], B)
-    assert kb.found == sorted([B, *before[:-1]])
+    assert kb.found == sorted([B, B, *before[:-1]])
 
 
 @pytest.mark.asyncio
@@ -123,7 +79,7 @@ async def test_passages_that_move_keep_all_their_words(kb, after) -> None:
     await _push(kb, A, B, C)
     result = await _push(kb, *after)
     assert result["status"] == "success"
-    assert kb.found == sorted(set(after))
+    assert kb.found == sorted(after)
     assert [kb.rows[fact_id]["content"] for fact_id in result["fact_ids"]] == list(after)
 
 
@@ -159,7 +115,7 @@ async def test_an_unchanged_document_is_not_stored_twice(kb) -> None:
 async def test_an_interrupted_chunk_with_the_earlier_versions_words_gets_the_new_ones(kb) -> None:
     await _push(kb, A, B)
     digest = ingest_module.content_digest("\n\n".join([A, C]))
-    extra = ingest_module._extra(digest, "doc", ["doc"])
+    extra = ingest_module._extra(digest, "doc", ["doc"], True)
     await ingest_module._write_record(kb, "doc", OperationOutcome.PARTIAL, 1, 2, extra)
 
     assert (await _push(kb, A, C))["status"] == "success"
@@ -178,8 +134,8 @@ async def test_a_source_that_now_holds_another_sources_text_is_not_found_by_its_
         assert [await sync("one", A), await sync("two", B)] == ["success", "success"]
         assert await sync("one", C) == "success"
         assert kb.found == sorted([B, C])
-        assert await sync("one", B) == "duplicate"
-    assert kb.found == [B]
+        assert [await sync("one", B), await sync("one", B)] == ["success", "duplicate"]
+    assert kb.found == [B, B]
 
 
 @pytest.mark.asyncio

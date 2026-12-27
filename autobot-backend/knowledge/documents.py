@@ -11,7 +11,6 @@ and file operations.
 
 import asyncio
 import json
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
@@ -54,7 +53,8 @@ class DocumentsMixin:
         Args:
             content: Document content
             metadata: Document metadata
-            doc_id: Optional document ID
+            doc_id: The document's own ID, for one that is stored again when it changes. Its text is then kept
+                apart from the same text elsewhere (#24057). Without one, an identical document is found again.
 
         Returns:
             Result dictionary: ``status`` ("success" | "partial" | "timeout" | "error"),
@@ -75,12 +75,47 @@ class DocumentsMixin:
                 self,
                 content,
                 metadata if metadata is not None else {},
-                doc_id or str(uuid.uuid4()),
+                doc_id,
                 kb_timeouts.document_add,
             )
         except Exception as e:
             logger.error("Document addition failed: %s", e)
             return {"status": "error", "message": "Document operation failed"}
+
+    async def identical_document(self, chunks: List[str], metadata: Dict[str, Any]) -> str | None:
+        """The id of a document of exactly these *chunks*, stored without an id of its own (#24057).
+
+        Only one that may answer this write (#18122). A document stored before named ones were marked counts as well.
+        """
+        from knowledge import fact_store  # lazy: pulls SQLAlchemy in
+        from knowledge.document_ingest import chunk_fact_id
+        from knowledge.source_copies import OWN_COPY
+
+        digests = [fact_store.content_hash(chunk) for chunk in chunks]
+        for fact_id, stored in await fact_store.facts_for_content_hash(digests[0]):
+            if stored.get(OWN_COPY) or stored.get("chunk_index") != 0 or stored.get("chunk_count") != len(chunks):
+                continue
+            ids = [chunk_fact_id(fact_id, index) for index in range(len(chunks))]
+            held = await fact_store.content_hashes(ids)
+            if [held.get(i) for i in ids] == digests and await self._answers_write(fact_id, stored, metadata):
+                return fact_id
+        return None
+
+    async def document_of_watched_file(self, folder_id: str, file_path: str) -> str | None:
+        """The id of the document last stored from a file of a watched folder, whatever id it was given (#24057)."""
+        from knowledge import fact_store  # lazy: pulls SQLAlchemy in
+
+        stored = await fact_store.facts_of_watched_file(folder_id, file_path)
+        if not stored:
+            return None
+        fact_id, metadata = max(stored, key=lambda fact: str(fact[1].get("timestamp") or ""))
+        return metadata.get("document_id") or fact_id
+
+    async def stored_chunk_count(self, doc_id: str) -> int:
+        """How many chunks the document stored under *doc_id* says it has; 0 when there is none in chunks (#24057)."""
+        stored = await self._read_fact_for_write(doc_id)
+        metadata = stored[1] if stored else {}
+        return int(metadata.get("chunk_count") or 0) if metadata.get("document_id") == doc_id else 0
 
     async def _add_document_internal(
         self,

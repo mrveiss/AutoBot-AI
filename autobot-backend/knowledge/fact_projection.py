@@ -34,7 +34,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter, defaultdict
-from typing import Any, Dict
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
@@ -45,6 +46,7 @@ from knowledge.ingestion_visibility import is_unowned
 from knowledge.ownership import VisibilityLevel
 from knowledge.ownership_index import ownership_changed
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
+from knowledge.source_copies import is_own_copy
 from knowledge.write_scope import current_caller_write
 
 logger = get_logger(__name__)
@@ -83,6 +85,32 @@ class FactProjectionMixin:
     async def _fact_to_replace(self, fact_id: str) -> tuple[Dict[str, Any], Dict[str, Any]] | None:
         """What a write under *fact_id* replaces; ``None`` when the id is new."""
         return await self._read_fact_for_write(fact_id)
+
+    @asynccontextmanager
+    async def _replacing(self, fact_id: str, replaced: tuple | None, new_metadata: Dict[str, Any]) -> AsyncIterator:
+        """Withdraw what the write inside replaces; when that write fails or is cut off, the earlier text comes back.
+
+        The earlier row is then still there but its vector is gone, so the fact is queued for the reconciler, which
+        embeds what is stored (#24057). It is queued only then: queued beforehand, the reconciler could write the
+        earlier vector again just before the new one, which ChromaDB would then leave out.
+        """
+        if replaced is None:
+            yield
+            return
+        try:
+            await self._withdraw_replaced(fact_id, replaced, new_metadata)
+            yield
+        except BaseException:  # a time limit cancels the write
+            await self._queue_for_vectorization(fact_id)
+            raise
+
+    async def _queue_for_vectorization(self, fact_id: str) -> None:
+        from background_vectorization import PENDING_SET_KEY
+
+        try:
+            await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
+        except Exception as exc:  # the reconciler's full scan still finds it
+            logger.warning("Could not queue fact %s to be embedded again: %s", fact_id, type(exc).__name__)
 
     async def _withdraw_replaced(self, fact_id: str, replaced: tuple, new_metadata: Dict[str, Any]) -> None:
         """Take the text a new one replaces out of search and the duplicate check (#23881).
@@ -154,8 +182,9 @@ class FactProjectionMixin:
                     "message": "Fact already exists with this unique key",
                 }
 
-        # Check for content duplicates (exact hash match)
-        existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
+        # Check for content duplicates (exact hash match); a source's own copy only against itself (#24057)
+        lookup = self._find_own_text if is_own_copy(metadata) else self._find_existing_fact
+        existing_id = await lookup(hash_content if hash_content is not None else content, metadata)
         if existing_id:
             logger.info("Duplicate content detected: %s", existing_id)
             await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
@@ -165,7 +194,7 @@ class FactProjectionMixin:
                 "message": "Fact with identical content already exists",
             }
 
-        if not near_match:
+        if not near_match or is_own_copy(metadata):
             return None
         # Issue #3788: Semantic similarity check against ChromaDB
         from autobot_shared.ssot_config import config as _cfg
@@ -266,6 +295,20 @@ class FactProjectionMixin:
         row = await fact_store.load_fact(fact_id)
         return row is None or row["content_hash"] in (None, digest)
 
+    async def _find_own_text(self, content: str, metadata: Dict[str, Any]) -> str | None:
+        """The fact's own id when it already holds *content* as a source's own copy (#24057).
+
+        One stored before copies were marked is written again in place, which marks it.
+        """
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        fact_id = metadata["fact_id"]
+        row = await fact_store.load_fact(fact_id)
+        if row is None or row["content_hash"] != fact_dedup_key(content) or not is_own_copy(row["metadata"]):
+            return None
+        return fact_id if await self._answers_write(fact_id, row["metadata"], metadata) else None
+
     async def _find_existing_fact(self, content: str, metadata: Dict[str, Any]) -> str | None:
         """The id of a fact with identical content that may answer the write of *metadata* (#18122).
 
@@ -286,12 +329,12 @@ class FactProjectionMixin:
             )
             current = indexed and await self._still_holds(indexed, content_hash)
             found = await self._first_answering([indexed] if current else [], metadata)
-            if found is not None:
+            if found is not None and not is_own_copy(found[2]):
                 return found[0]
             # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before
             # answering "no", which would store the content twice.
             for fact_id, row_metadata in await fact_store.facts_for_content_hash(content_hash):
-                if await self._answers_write(fact_id, row_metadata, metadata):
+                if not is_own_copy(row_metadata) and await self._answers_write(fact_id, row_metadata, metadata):
                     return fact_id
         except Exception as e:
             logger.debug("Error checking for existing fact: %s", e)

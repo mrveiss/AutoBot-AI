@@ -746,11 +746,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if duplicate_result:
                 return duplicate_result
 
-            if replaced is not None:
-                await self._withdraw_replaced(fact_id, replaced, metadata)
-            return await self._store_and_vectorize_fact(
-                fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
-            )
+            async with self._replacing(fact_id, replaced, metadata):
+                return await self._store_and_vectorize_fact(
+                    fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
+                )
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)

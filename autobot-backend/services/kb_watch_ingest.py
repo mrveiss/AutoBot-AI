@@ -18,6 +18,7 @@ line distinguished the fixed code from the broken code and ingestion still never
 landed a single file (#17022).
 """
 
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
@@ -59,6 +60,11 @@ def build_watch_metadata(folder_id: str, config: "WatchFolderConfig", file_path:
         "file_path": str(file_path),
         "collection": config.collection,
     }
+
+
+def watched_document_id(folder_id: str, file_path: Path) -> str:
+    """The id a watched file's text is stored under for the first time."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"watch-folder:{folder_id}:{file_path}"))
 
 
 #: How many collections one page of `list_collections` returns while resolving. The
@@ -216,8 +222,11 @@ async def ingest_watched_file(
     # document still sees what the folder was configured with (#17533).
     metadata["collection_name"] = metadata["collection"]
     metadata["collection"] = resolved["collection_id"]
+    # Named, so a changed file replaces its text and an identical file elsewhere keeps its own (#24057). What was
+    # stored before files had names is found by its path and taken over.
+    stored_as = await kb.document_of_watched_file(folder_id, str(file_path))
     with internal_write_scope():
-        return await kb.add_document(content=content, metadata=metadata)
+        return await kb.add_document(content, metadata, doc_id=stored_as or watched_document_id(folder_id, file_path))
 
 
 def ingest_stored(result: Dict[str, Any]) -> bool:

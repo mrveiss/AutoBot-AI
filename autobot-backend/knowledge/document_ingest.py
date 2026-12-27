@@ -17,11 +17,16 @@ fact id (so existing callers' ``fact_id`` stays addressable); later chunks use
 
 A retry with the same ``doc_id`` and the same content resumes after the last
 stored chunk instead of restarting.
+
+Every chunk is the document's own copy of its words, so another document that is corrected or deleted takes
+nothing from this one (#24057). A document pushed without an id is compared as a whole: an identical one that was
+stored that way is written again under its id, and each chunk then finds itself.
 """
 
 import asyncio
 import json
 import time
+import uuid
 from typing import Any, Dict, List
 
 from autobot_shared.content_digest import content_digest
@@ -32,6 +37,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import OperationOutcome
 from knowledge.chunk_provenance import chunk_page_metadata, locate_chunks
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.source_copies import OWN_COPY
 
 logger = get_logger(__name__)
 
@@ -60,6 +66,14 @@ async def read_ingest_record(kb, doc_id: str) -> Dict[str, str]:
     """Return the ingest record for *doc_id* (empty dict if none)."""
     raw = await asyncio.to_thread(kb.redis_client.hgetall, _record_key(doc_id))
     return {decode_redis_value(k): decode_redis_value(v) for k, v in (raw or {}).items()}
+
+
+async def _earlier_version(kb, doc_id: str) -> Dict[str, str]:
+    """The ingest record; once that has expired, only the number of chunks, from the stored document itself."""
+    if record := await read_ingest_record(kb, doc_id):
+        return record
+    total = await kb.stored_chunk_count(doc_id)
+    return {"chunks_total": str(total)} if total else {}
 
 
 async def _write_record(
@@ -95,27 +109,14 @@ async def _store_chunk(kb, text: str, metadata: Dict[str, Any], fact_id: str, in
     or still hold an earlier version's words (#23881): it is dropped and stored again, not taken for this text."""
     if interrupted:
         await _drop_chunk(kb, fact_id)
-    return await _store_in_place(kb, text, metadata, metadata["document_id"], metadata["chunk_index"])
+    return await _store_in_place(kb, text, metadata, fact_id)
 
 
-async def _store_in_place(kb, text: str, metadata: Dict[str, Any], doc_id: str, index: int) -> Dict[str, Any]:
-    """Store *text* as chunk *index* of *doc_id*, so that afterwards the chunk's own id holds it or nothing (#23881).
-
-    A later chunk of the same document may still hold these words from an earlier version. It is about to get other
-    words, so it cannot answer for this one: it is dropped and *text* stored here.
-    """
-    own_id = chunk_fact_id(doc_id, index)
-    result = await kb._add_document_internal(text, dict(metadata), own_id)
-    if result.get("status") == "duplicate" and _is_later_chunk(result.get("fact_id"), doc_id, index):
-        await _drop_chunk(kb, result["fact_id"])
-        result = await kb._add_document_internal(text, dict(metadata), own_id)
+async def _store_in_place(kb, text: str, metadata: Dict[str, Any], own_id: str) -> Dict[str, Any]:
+    """Store *text* under *own_id*, which afterwards holds it or nothing (#23881)."""
+    result = await kb._add_document_internal(text, metadata, own_id)
     await drop_replaced_by_duplicate(kb, own_id, result)
     return result
-
-
-def _is_later_chunk(fact_id: str | None, doc_id: str, index: int) -> bool:
-    prefix, number = "%s:chunk:" % doc_id, str(fact_id or "").rpartition(":")[2]
-    return str(fact_id or "").startswith(prefix) and number.isdigit() and int(number) > index
 
 
 async def drop_replaced_by_duplicate(kb, own_id: str, result: Dict[str, Any]) -> None:
@@ -144,46 +145,85 @@ def _outcome(
     }
 
 
-async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str, budget: float) -> Dict[str, Any]:
+async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str | None, budget: float) -> Dict[str, Any]:
     """A document within one chunk: stored as before, all-or-nothing."""
-    record = await read_ingest_record(kb, doc_id) if getattr(kb, "redis_client", None) is not None else {}
-    if record:
-        await _drop_orphans(kb, doc_id, 1, record)
+    if doc_id and getattr(kb, "redis_client", None) is not None:
+        if record := await _earlier_version(kb, doc_id):
+            await _drop_orphans(kb, doc_id, 1, record)
+    doc_id = doc_id or str(uuid.uuid4())
     try:
-        return await asyncio.wait_for(_store_in_place(kb, text, metadata, doc_id, 0), timeout=budget)
+        return await asyncio.wait_for(_store_in_place(kb, text, metadata, doc_id), timeout=budget)
     except asyncio.TimeoutError:
         logger.warning("Document addition timed out")
         return {"status": "timeout", "message": "Document addition timed out"}
 
 
-def _earlier_ids(record: Dict[str, str], stored: int) -> List[str] | None:
-    """The fact ids of the first *stored* chunks; None for a record from before they were kept."""
-    kept = json.loads(record.get("fact_ids") or "[]")
-    return kept[:stored] if len(kept) >= stored else None
+async def _chunks_to_skip(kb, doc_id: str, record: Dict[str, str], stored: int) -> List[str]:
+    """The fact ids of the first *stored* chunks when they are this document's own and all still there, else none.
+
+    The record outlives a deleted document, and one from before #24057 can name the facts of another document.
+    """
+    own = [chunk_fact_id(doc_id, index) for index in range(stored)]
+    if json.loads(record.get("fact_ids") or "[]")[:stored] != own:
+        return []
+    there = await asyncio.to_thread(lambda: all(kb.redis_client.exists("fact:%s" % fact_id) for fact_id in own))
+    return own if there else []
 
 
 async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], int | None, str | None]:
     """``(ids of the chunks to skip, chunk a prior attempt may have stopped on, chunk-0 fact id)``.
 
-    Drops the orphans of a longer earlier version. A record that did not keep the ids cannot name them, since a
-    chunk found already stored kept its own: then nothing is skipped and each chunk answers with its id again.
+    Drops the orphans of a longer earlier version. When nothing can be skipped, each chunk answers for itself.
     """
-    record = await read_ingest_record(kb, doc_id)
+    record = await _earlier_version(kb, doc_id)
     await _drop_orphans(kb, doc_id, total, record)
     if record.get("content_digest") != digest:
         return [], None, None
     stored = int(record.get("chunks_stored", 0))
-    return _earlier_ids(record, stored) or [], stored, record.get("first_fact_id")
+    return await _chunks_to_skip(kb, doc_id, record, stored), stored, record.get("first_fact_id")
 
 
-async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: str, budget: float) -> Dict[str, Any]:
+async def _identical_document(kb, chunks: List[str], metadata: Dict[str, Any]) -> str | None:
+    try:
+        return await kb.identical_document(chunks, metadata)
+    except Exception as exc:  # then it is stored a second time, which loses nothing
+        logger.warning("Could not look for an identical document: %s", type(exc).__name__)
+        return None
+
+
+async def _is_named(kb, doc_id: str, digest: str) -> bool:
+    """False for the rest of a document that was pushed without an id and got this one for the retry."""
+    record = await read_ingest_record(kb, doc_id)
+    return not (record.get("unnamed") and record.get("content_digest") == digest)
+
+
+async def ingest_document(
+    kb, content: str, metadata: Dict[str, Any], doc_id: str | None, budget: float
+) -> Dict[str, Any]:
     """Chunk *content* and store it within *budget* seconds, keeping what was stored on timeout."""
     chunks: List[str] = chunk_plain_text(content, KB_CHUNK_MAX_TOKENS)
     total = len(chunks)
     if total == 1:
-        return await _ingest_single(kb, content, metadata, doc_id, budget)
+        marked = {**metadata, OWN_COPY: True} if doc_id else metadata
+        return await _ingest_single(kb, content, marked, doc_id, budget)
     digest = content_digest(content)
-    fact_ids, interrupted_at, first_id = await _plan(kb, doc_id, digest, total)
+    named = bool(doc_id) and await _is_named(kb, doc_id, digest)
+    if named:
+        metadata = {**metadata, OWN_COPY: True}
+    return await _ingest_chunks(kb, content, chunks, metadata, doc_id, digest, named, budget)
+
+
+async def _ingest_chunks(
+    kb, content: str, chunks: List[str], metadata: Dict[str, Any], doc_id: str | None, digest: str, named, budget: float
+) -> Dict[str, Any]:
+    total = len(chunks)
+    fact_ids, interrupted_at, first_id = [], None, None
+    if doc_id is None and (identical := await _identical_document(kb, chunks, metadata)):
+        doc_id = identical  # each chunk then finds itself
+    elif doc_id is None:
+        doc_id = str(uuid.uuid4())
+    else:
+        fact_ids, interrupted_at, first_id = await _plan(kb, doc_id, digest, total)
     stored = len(fact_ids)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
@@ -214,10 +254,17 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
         if res.get("status") == "duplicate":
             reused.append((index, fact_id))
         stored = index + 1
-        await _write_record(kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id, fact_ids))
-    await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id, fact_ids))
+        await _write_record(
+            kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id, fact_ids, named)
+        )
+    await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id, fact_ids, named))
     return _outcome(status, doc_id, total, first_id, fact_ids, reused)
 
 
-def _extra(digest: str, first_id: str | None, fact_ids: List[str]) -> Dict[str, Any]:
-    return {"content_digest": digest, "first_fact_id": first_id or "", "fact_ids": json.dumps(fact_ids)}
+def _extra(digest: str, first_id: str | None, fact_ids: List[str], named: bool) -> Dict[str, Any]:
+    return {
+        "content_digest": digest,
+        "first_fact_id": first_id or "",
+        "fact_ids": json.dumps(fact_ids),
+        "unnamed": "" if named else "1",
+    }

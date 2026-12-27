@@ -180,6 +180,26 @@ async def facts_for_content_hash(digest: str) -> list[tuple[str, Dict[str, Any]]
         return [(fact_id, dict(metadata or {})) for fact_id, metadata in found.all()]
 
 
+async def content_hashes(fact_ids: Sequence[str]) -> Dict[str, str | None]:
+    """The recorded text digest of each of *fact_ids* that has a row (#24057)."""
+    columns = select(KnowledgeFact.id, KnowledgeFact.content_hash)
+    factory = get_async_session_factory()
+    async with factory() as session:
+        found = await session.execute(columns.where(KnowledgeFact.id.in_(list(fact_ids))))
+        return {fact_id: digest for fact_id, digest in found.all()}
+
+
+async def facts_of_watched_file(folder_id: str, file_path: str) -> list[tuple[str, Dict[str, Any]]]:
+    """``(id, metadata)`` of what was stored from one file of a watched folder (#24057)."""
+    recorded = KnowledgeFact.metadata_json
+    columns = select(KnowledgeFact.id, recorded).where(
+        recorded["file_path"].astext == file_path, recorded["folder_id"].astext == folder_id
+    )
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return [(fact_id, dict(metadata or {})) for fact_id, metadata in (await session.execute(columns)).all()]
+
+
 async def fact_ids_for_unique_key(unique_key: str) -> list[str]:
     """Every recorded fact carrying *unique_key*, for idempotent ingest."""
     factory = get_async_session_factory()

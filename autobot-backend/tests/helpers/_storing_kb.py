@@ -19,6 +19,7 @@ class _DictRedis:
     def __init__(self):
         self.strings: dict = {}
         self.hashes: dict = {}
+        self.sets: dict = {}
 
     def get(self, key):
         return self.strings.get(key)
@@ -36,11 +37,14 @@ class _DictRedis:
         self.strings.pop(key, None)
         self.hashes.pop(key, None)
 
+    def exists(self, key):
+        return key in self.hashes or key in self.strings
+
     def expire(self, key, ttl):
         pass
 
     def sadd(self, key, *values):
-        pass
+        self.sets.setdefault(key, set()).update(values)
 
 
 class StoringFakeKB(FactsFakeKB):
@@ -80,7 +84,16 @@ class StoringFakeKB(FactsFakeKB):
         async def by_unique_key(key):
             return [fact_id for fact_id, row in self.rows.items() if row["metadata"].get("unique_key") == key]
 
+        async def hashes(fact_ids):
+            return {fact_id: self.rows[fact_id]["content_hash"] for fact_id in fact_ids if fact_id in self.rows}
+
+        async def of_file(folder_id, file_path):
+            place = {"folder_id": folder_id, "file_path": file_path}
+            return [(i, row["metadata"]) for i, row in self.rows.items() if place.items() <= row["metadata"].items()]
+
         with (
+            patch.object(fact_store, "content_hashes", hashes),
+            patch.object(fact_store, "facts_of_watched_file", of_file),
             patch.object(fact_store, "persist_fact", persist),
             patch.object(fact_store, "load_fact", load),
             patch.object(fact_store, "facts_for_content_hash", by_hash),

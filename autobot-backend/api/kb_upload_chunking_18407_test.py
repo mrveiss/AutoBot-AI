@@ -29,6 +29,12 @@ class _KB(DocumentsMixin):
         self.stored[fact_id] = (content, dict(metadata or {}))
         return {"status": "success", "fact_id": fact_id}
 
+    async def identical_document(self, _chunks, _metadata):
+        return None
+
+    async def stored_chunk_count(self, _doc_id):
+        return 0
+
     async def _add_document_internal(self, content, metadata=None, doc_id=None):
         return await self.store_fact(content, metadata, doc_id)
 

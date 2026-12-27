@@ -24,7 +24,13 @@ from unittest.mock import patch
 
 import pytest
 
-from services.kb_watch_ingest import STORED_STATUSES, build_watch_metadata, ingest_stored, ingest_watched_file
+from services.kb_watch_ingest import (
+    STORED_STATUSES,
+    build_watch_metadata,
+    ingest_stored,
+    ingest_watched_file,
+    watched_document_id,
+)
 
 CONFIG = SimpleNamespace(category="uploads", tags=["manual"], collection="notes")
 FILE = Path("/watched/folder/report.txt")
@@ -42,6 +48,7 @@ class StrictKnowledgeBase:
 
     def __init__(self, result=None, collections=None):
         self.calls = []
+        self.known = {}
         self._result = result or {"status": "success", "fact_id": "fact-1"}
         # #17533: the ingest resolves the configured collection NAME to its id
         # before writing, so this double needs the lookup the real KnowledgeBase
@@ -57,6 +64,9 @@ class StrictKnowledgeBase:
             "collections": window,
             "has_more": offset + limit < len(self._collections),
         }
+
+    async def document_of_watched_file(self, folder_id, file_path):
+        return self.known.get((folder_id, file_path))
 
     async def add_document(self, content, metadata=None, doc_id=None):
         self.calls.append({"content": content, "metadata": metadata, "doc_id": doc_id})
@@ -105,6 +115,23 @@ async def test_the_ingest_calls_add_document_on_an_awaited_knowledge_base():
     assert result == {"status": "success", "fact_id": "fact-1"}
     assert kb.calls[0]["content"] == "the report body"
     assert kb.calls[0]["metadata"]["folder_id"] == "f1"
+
+
+@pytest.mark.asyncio
+async def test_a_file_keeps_its_id_and_takes_over_what_was_stored_from_it_before():
+    """#24057: a changed file replaces its text, and two identical files do not share one."""
+    kb = StrictKnowledgeBase()
+    other = FILE.with_name("copy.txt")
+    with patch.dict(sys.modules, {"knowledge": _knowledge_stub(kb)}):
+        for path in (FILE, FILE, other):
+            await ingest_watched_file("f1", CONFIG, path, "the report body")
+        kb.known = {("f1", str(FILE)): "earlier"}
+        await ingest_watched_file("f1", CONFIG, FILE, "the report body")
+
+    first, again, copy, taken_over = [call["doc_id"] for call in kb.calls]
+    assert first == again == watched_document_id("f1", FILE)
+    assert copy == watched_document_id("f1", other) != first
+    assert taken_over == "earlier"
 
 
 @pytest.mark.asyncio
