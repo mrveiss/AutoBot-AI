@@ -33,7 +33,7 @@ const statusBadgeClass = (status: string) => {
   if (status === 'active') return 'bg-green-100 text-green-700'
   if (status === 'done') return 'bg-autobot-bg-tertiary text-autobot-text-muted'
   if (status === 'paused') return 'bg-yellow-100 text-yellow-700'
-  return 'bg-red-100 text-red-600'
+  return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
 }
 </script>
 
