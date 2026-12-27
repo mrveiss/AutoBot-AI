@@ -76,7 +76,8 @@ has not been measured. A loaded model stays in the backend's memory (#20097). It
 cache, with no request to the model hub; a partly downloaded model counts as not installed.
 
 While the model is loading, a live utterance waits for it for at most
-`AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS` (30), then the usual model transcribes that utterance. It does not fall
+`AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS` (30), counted from the start of the load, then the usual
+model transcribes that utterance. It does not fall
 back at once because for such a language the usual model is close to useless, so a short wait gives a better answer.
 The load goes on in one thread of its own, waiting utterances hold no worker thread, and a later utterance uses the
 model once it is there. Recordings wait for the load.

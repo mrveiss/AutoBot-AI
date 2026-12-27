@@ -60,6 +60,7 @@ _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model tha
 _memory_lock = threading.Lock()
 _warned: set[tuple[str, str]] = set()
 _live_loads: dict[str, Future] = {}  # the last load started for live speech, per model
+_live_started_at: dict[str, float] = {}  # when that load began: the live wait counts from there, not per utterance
 _live_loads_lock = threading.Lock()
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
 
@@ -194,8 +195,16 @@ def _background_load(model: LanguageSpeechModel, *, restart: bool) -> Future:
         load = _live_loads.get(model.model_id)
         if load is None or (restart and load.done()):
             load = _live_loads[model.model_id] = Future()
+            _live_started_at[model.model_id] = time.monotonic()
             # A daemon thread of its own: a load that never ends holds no pool thread and no shutdown.
-            threading.Thread(target=_load_for_live, args=(model, load), name="speech-model-loader", daemon=True).start()
+            loader = threading.Thread(
+                target=_load_for_live, args=(model, load), name="speech-model-loader", daemon=True
+            )
+            try:
+                loader.start()
+            except RuntimeError as exc:  # no more threads: ended, so that a later utterance tries again
+                logger.warning("Could not start loading %s: %s", model.model_id, exc)
+                load.set_result((None, NOTE_LOAD_FAILED))
         return load
 
 
@@ -208,13 +217,15 @@ def _load_for_live(model: LanguageSpeechModel, load: Future) -> None:
 
 
 async def wait_for_live_model(language: str) -> None:
-    """Before live speech in *language*: start its own model loading and wait a limited time, holding no thread."""
+    """Before live speech in *language*: start its own model loading and wait for a limited time from
+    the start of the load, holding no thread."""
     own = language_speech_model(language)
     if own is None or for_recording() or own.model_id in _loaded:
         return
     load = asyncio.wrap_future(_background_load(own, restart=True))
     load.add_done_callback(lambda ended: ended.cancelled() or ended.exception())
-    done, _ = await asyncio.wait([load], timeout=float(env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS")))
+    limit = _live_started_at[own.model_id] + env("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS")
+    done, _ = await asyncio.wait([load], timeout=max(0.0, limit - time.monotonic()))
     if not done:
         await model_load.check_load_progress()  # a load that never ends is in time marked as stalled
 

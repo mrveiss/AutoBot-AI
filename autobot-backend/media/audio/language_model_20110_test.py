@@ -7,6 +7,7 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -31,6 +32,7 @@ def host(monkeypatch):
     monkeypatch.delenv("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB", raising=False)
     monkeypatch.delenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", raising=False)
     monkeypatch.setattr(recorded_model, "_live_loads", {})
+    monkeypatch.setattr(recorded_model, "_live_started_at", {})
     monkeypatch.setattr(recorded_model, "installed", lambda _model_id: True)
     monkeypatch.setattr(recorded_model, "free_memory_mb", lambda: 10**6)
     monkeypatch.setattr(recorded_model, "whisper_device_kwargs", lambda: {"device": "cuda"})
@@ -274,6 +276,37 @@ async def test_a_hung_load_ends_in_the_usual_models_text_not_in_a_503(host, monk
             assert loading.wait(5)
     finally:
         finish.set()
+        _loader_ended()
+
+
+@pytest.mark.asyncio
+async def test_the_wait_counts_from_the_start_of_the_load_not_from_each_utterance(host, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", "0")
+    loading, finish = _blocked_load(host, monkeypatch)
+    try:
+        await _live_utterance()
+        assert loading.wait(5)
+        monkeypatch.setenv("AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS", "3600")
+        recorded_model._live_started_at[_LATVIAN] -= 3600
+        assert await asyncio.wait_for(_live_utterance(), 10) == ("live-pipe", "language_model_loading")
+    finally:
+        finish.set()
+        _loader_ended()
+
+
+@pytest.mark.asyncio
+async def test_a_loader_thread_that_cannot_start_is_no_load_that_runs_for_ever(host, monkeypatch):
+    class NoThread:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(recorded_model, "threading", SimpleNamespace(Thread=NoThread))
+        await recorded_model.wait_for_live_model("lv")
+    assert recorded_model._live_loads[_LATVIAN].result(timeout=0) == (None, "load_failed")
 
 
 @pytest.mark.asyncio
