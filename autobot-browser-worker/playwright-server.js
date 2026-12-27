@@ -371,12 +371,12 @@ app.post('/type', async (req, res) => {
   }
   try {
     const page = await viewPage(req, sessionId);
-    logger.info('Type:', text.substring(0, 50));
+    logger.info('Type, characters:', text.length);
     await page.keyboard.type(text, { delay: 30 + Math.random() * 40 });
     await page.waitForTimeout(200);
     res.json(await navInteractionResponse(page));
   } catch (e) {
-    logger.error('type error:', e.message);
+    logger.error('type error:', e.name);
     res.status(500).json({ success: false, error: e.message });
   }
 });
@@ -511,7 +511,7 @@ app.post('/search', async (req, res) => {
 
 // Add comprehensive message testing endpoint
 app.post('/send-test-message', async (req, res) => {
-  logger.info('Received message test request:', req.body);
+  logger.info('Received message test request');
   try {
     const { frontend_url = FRONTEND_URL, message = 'what network scanning tools do we have available?' } = req.body;
 
@@ -560,7 +560,7 @@ app.post('/send-test-message', async (req, res) => {
         logger.info('Message input found');
 
         // Step 3: Type the test message
-        logger.info(`Typing message: "${message}"`);
+        logger.info('Typing the test message');
         await messageInput.fill(message);
         await page.waitForTimeout(1000);
 
@@ -679,7 +679,7 @@ app.post('/send-test-message', async (req, res) => {
     res.json(results);
 
   } catch (error) {
-    logger.error('Message test error:', error);
+    logger.error('Message test error:', error.name);
     res.status(500).json({
       success: false,
       error: error.message,

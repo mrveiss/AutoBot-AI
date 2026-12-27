@@ -160,3 +160,36 @@ test('the server opens no page, context or navigation around the guard', () => {
   assert.strictEqual(count(/page\.goto\(/g), 0, 'navigate with guardedGoto');
   assert.strictEqual(count(/\.request\.(get|post|fetch|newContext)\(/g), 0, 'direct requests skip the browser');
 });
+
+/** Every `logger.x(...)` call of *source*, with its whole argument list. */
+function loggerCalls(source) {
+  return [...source.matchAll(/logger\.(?:info|warn|error|debug)\(/g)].map((match) => {
+    let depth = 1;
+    let end = match.index + match[0].length;
+    for (; depth > 0 && end < source.length; end += 1) {
+      if (source[end] === '(') depth += 1;
+      if (source[end] === ')') depth -= 1;
+    }
+    return source.slice(match.index, end);
+  });
+}
+
+/** True when a logger call names typed text; its length may be logged. */
+function printsTypedText(call) {
+  const code = call.replace(/'[^']*'/g, "''").replace(/\b(?:text|value|message)\.length\b/g, '');
+  return /(?<![.\w])(?:text|value|message)\b|params\.(?:text|value)\b|req\.body\.(?:text|value|message)\b/.test(code);
+}
+
+test('no log line carries text that is typed into a page (#24000)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'playwright-server.js'), 'utf8');
+  const calls = loggerCalls(source);
+
+  assert.ok(calls.length > 40, 'the logger calls were not found');
+  assert.deepStrictEqual(calls.filter(printsTypedText), []);
+
+  assert.ok(printsTypedText("logger.info('Type:', text.substring(0, 50))"));
+  assert.ok(printsTypedText('logger.info(`Typing: ${message}`)'));
+  assert.ok(printsTypedText('logger.error(action, params.value)'));
+  assert.ok(!printsTypedText("logger.info('Type, characters:', text.length)"));
+  assert.ok(!printsTypedText("logger.error('the text failed:', e.message)"));
+});
