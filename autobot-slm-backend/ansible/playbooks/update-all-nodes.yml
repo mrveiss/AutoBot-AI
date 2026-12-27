@@ -377,7 +377,9 @@
         validate_certs: false
         status_code: [200, 404]
       ignore_errors: true
-      when: not deploy_is_rollback | bool
+      when:
+        - not deploy_is_rollback | bool
+        - "'all' in ansible_run_tags | default(['all'])"  # #20782: a partial run is not a fleet-wide release
 
 # =============================================================================
 # PLAY 1: Update SLM Server First
