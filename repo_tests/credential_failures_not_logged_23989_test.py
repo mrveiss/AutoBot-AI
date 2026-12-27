@@ -14,17 +14,20 @@ import ast
 import asyncio
 import builtins
 import copy
+import errno
 import inspect
 import logging
+import ssl
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi import HTTPException, status
 from repo_tests._paths import repo_root
 
 from autobot_shared.http_refusal import fixed_refusal
-from autobot_shared.security.failure_description import describe_failure, oauth_error_code
+from autobot_shared.security.failure_description import describe_failed_request, describe_failure, oauth_error_code
 from autobot_shared.security.redaction import safe_log_text
 from tools.lint import _parse_cache as parse_cache
 
@@ -34,6 +37,7 @@ _REAL = {
     "HTTPException": HTTPException,
     "status": status,
     "fixed_refusal": fixed_refusal,
+    "describe_failed_request": describe_failed_request,
     "describe_failure": describe_failure,
     "oauth_error_code": oauth_error_code,
     "safe_log_text": safe_log_text,
@@ -77,6 +81,18 @@ _SERVICE = SimpleNamespace(create_credential=AsyncMock(side_effect=_fails))
 _SLM = "autobot-slm-backend/"
 _USER = {"sub": "admin-1"}
 _AIOHTTP = SimpleNamespace(ClientError=RuntimeError, ClientTimeout=MagicMock())
+_PROJECTS = "autobot-backend/integrations/project_management_integration.py"
+_CONFIGURED = SimpleNamespace(
+    base_url=f"https://user:{VALUE}@example.com/{VALUE}", username="u", api_key="k", token="t"
+)
+
+
+class _Refused(RuntimeError):
+    """Telegram's refusal, which the service raises in place of the HTTP client's error."""
+
+    def __init__(self, status_code: int = 0) -> None:
+        super().__init__(f"HTTP {status_code}")
+
 
 _CASES = {
     "password change": (
@@ -132,15 +148,18 @@ _CASES = {
     "Telegram bot token in the address": (
         "autobot-backend/services/telegram_bot_service.py",
         "get_me",
-        {"get_http_client": _fails},
+        {"get_http_client": _fails, "TelegramRequestFailed": _Refused},
         (SimpleNamespace(bot_token=VALUE, base_url=VALUE),),
     ),
-    "Trello key in the address": (
-        "autobot-backend/integrations/project_management_integration.py",
-        "_trello_request",
-        {"get_http_client": _fails, "aiohttp": _AIOHTTP},
-        (SimpleNamespace(config=MagicMock(), logger=_LOG), "GET", "/boards"),
-    ),
+    **{
+        f"configured {tool} address": (
+            _PROJECTS,
+            f"_{tool}_request",
+            {"get_http_client": _fails, "aiohttp": _AIOHTTP},
+            (SimpleNamespace(config=_CONFIGURED, logger=_LOG, _instance_host=False), "GET", "/boards"),
+        )
+        for tool in ("jira", "trello", "asana")
+    },
     "Teams webhook address": (
         "autobot-backend/integrations/communication_integration.py",
         "_post_webhook",
@@ -185,7 +204,8 @@ def test_a_refused_api_key_request_does_not_log_the_key(name, caplog) -> None:
 
 def _answering(status_code: int, body: str):
     """An HTTP client whose every request is answered with *status_code* and *body*."""
-    response = MagicMock(status=status_code, text=AsyncMock(return_value=body))
+    parsed = {"ok": True, "result": {"id": 7}}
+    response = MagicMock(status=status_code, text=AsyncMock(return_value=body), json=AsyncMock(return_value=parsed))
     answered = MagicMock(__aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False))
     client = SimpleNamespace(post=AsyncMock(return_value=answered), tracked_request=MagicMock(return_value=answered))
     return lambda: client
@@ -237,25 +257,87 @@ _REFUSED_CALLS = {
 
 @pytest.mark.parametrize("name", _REFUSED_CALLS)
 def test_a_refused_telegram_request_logs_the_answer_without_the_credentials(name, caplog) -> None:
-    class Refused(RuntimeError):
-        def __init__(self, status_code: int) -> None:
-            super().__init__(f"HTTP {status_code}")
-
     path = "autobot-backend/services/telegram_bot_service.py"
     client = _answering(400, f"Bad Request\nfor bot{VALUE} with sent-with-the-request")
-    names = {"get_http_client": client, "TelegramRequestFailed": Refused}
+    names = {"get_http_client": client, "TelegramRequestFailed": _Refused}
     refuse, _scope = _handler(path, "_refused", names)
     run, _scope = _handler(path, name, names)
     service = SimpleNamespace(**vars(_CHAT), bot_token=VALUE)
     service._refused = lambda *args: refuse(service, *args)
     secret_too = name == "set_webhook"  # only this request carries the webhook's secret
 
-    with caplog.at_level(logging.DEBUG, logger=_LOG.name), pytest.raises(Refused) as raised:
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name), pytest.raises(_Refused) as raised:
         asyncio.run(run(service, *_REFUSED_CALLS[name]))
 
     assert "400" in caplog.text and "Bad Request" in caplog.text and VALUE not in caplog.text + str(raised.value)
     assert ("sent-with-the-request" in caplog.text) != secret_too
     assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("status_code", "account"), [(200, {"id": 7}), (401, None), (404, None), (429, _Refused), (503, _Refused)]
+)
+def test_only_a_refused_token_is_called_wrong(status_code, account) -> None:
+    """A limit or an outage says nothing about the token, so it is not answered like a wrong one."""
+    path = "autobot-backend/services/telegram_bot_service.py"
+    names = {"get_http_client": _answering(status_code, "no"), "TelegramRequestFailed": _Refused}
+    run, _scope = _handler(path, "get_me", {**names, "_TOKEN_REFUSED": (401, 404)})
+    service = SimpleNamespace(bot_token=VALUE, base_url=VALUE, _refused=AsyncMock(return_value=_Refused(status_code)))
+
+    if account is _Refused:
+        with pytest.raises(_Refused):
+            asyncio.run(run(service))
+    else:
+        assert asyncio.run(run(service)) == account
+
+
+def test_a_webhook_that_was_set_is_logged_by_its_host(caplog) -> None:
+    path = "autobot-backend/services/telegram_bot_service.py"
+    run, _scope = _handler(path, "set_webhook", {"get_http_client": _answering(200, ""), "urlsplit": urlsplit})
+
+    with caplog.at_level(logging.DEBUG, logger=_LOG.name):
+        asyncio.run(run(SimpleNamespace(bot_token="t", base_url="b"), f"https://hook.example.com/{VALUE}", "s"))
+
+    assert "hook.example.com" in caplog.text and VALUE not in caplog.text
+
+
+class _Wrapped(Exception):
+    """As ``aiohttp`` hands on the error of the call beneath."""
+
+    def __init__(self, os_error: OSError) -> None:
+        super().__init__(VALUE)
+        self.os_error = os_error
+
+
+_TLS = ssl.SSLError(1, VALUE)
+_TLS.reason = "CERTIFICATE_VERIFY_FAILED"
+
+
+@pytest.mark.parametrize(
+    ("failure", "described"),
+    [
+        (OSError(errno.ECONNREFUSED, VALUE), "ConnectionRefusedError (ECONNREFUSED)"),
+        (_Wrapped(OSError(errno.EHOSTUNREACH, VALUE)), "_Wrapped (EHOSTUNREACH)"),
+        (_Wrapped(_TLS), "_Wrapped (CERTIFICATE_VERIFY_FAILED)"),
+        (ssl.SSLError(1, VALUE), "SSLError"),
+        (OSError(VALUE), "OSError"),
+        (ValueError(VALUE), "ValueError"),
+    ],
+)
+def test_a_failed_system_call_is_described_by_the_name_of_its_reason(failure, described) -> None:
+    assert describe_failure(failure) == described
+
+
+@pytest.mark.parametrize(
+    ("address", "host"),
+    [
+        (f"https://user:{VALUE}@api.example.com:8443/bot{VALUE}?key={VALUE}", "api.example.com"),
+        (f"no address {VALUE}", "unknown host"),
+        (f"https://[{VALUE}", "unknown host"),
+    ],
+)
+def test_a_failed_request_is_described_by_its_host(address, host) -> None:
+    assert describe_failed_request("GET", address, ValueError(VALUE)) == f"GET {host}: ValueError"
 
 
 def test_a_refused_webhook_logs_the_host_and_the_status_only() -> None:

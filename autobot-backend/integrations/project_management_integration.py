@@ -22,7 +22,7 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.failure_description import describe_failed_request
 from integrations.base import (
     BaseIntegration,
     IntegrationAction,
@@ -287,8 +287,8 @@ class JiraIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Jira request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Jira request failed: %s", describe_failed_request(method, url, exc))
+            return {"status_code": 0, "error": type(exc).__name__}
 
 
 # =============================================================================
@@ -505,7 +505,7 @@ class TrelloIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Trello request to %s failed: %s", url, describe_failure(exc))  # never its text
+            self.logger.warning("Trello request failed: %s", describe_failed_request(method, url, exc))
             return {"status_code": 0, "error": type(exc).__name__}
 
 
@@ -739,5 +739,5 @@ class AsanaIntegration(BaseIntegration):
                 body = await resp.json()
                 return {"status_code": resp.status, "body": body}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Asana request to %s failed: %s", url, exc)
-            return {"status_code": 0, "error": str(exc)}
+            self.logger.warning("Asana request failed: %s", describe_failed_request(method, url, exc))
+            return {"status_code": 0, "error": type(exc).__name__}

@@ -7,23 +7,30 @@
 #18648 pinned handler error logs to the exception class name because an
 arbitrary exception text can echo a secret (``RuntimeError("echo <value>")``).
 A class name alone left #19476's ``TypeError`` undiagnosable. This keeps the
-rule and adds only what cannot carry a value:
+rule and adds:
 
-* the innermost frame's ``file:line in function`` (source coordinates), and
-* the exception message, only for classes whose text describes *types and
-  attribute names*, never operand values (``Object of type datetime is not
-  JSON serializable``).
+* the innermost frame's ``file:line in function`` (source coordinates),
+* for a failed system or TLS call, the fixed name of its reason
+  (``ECONNREFUSED``, ``CERTIFICATE_VERIFY_FAILED``), never its text, and
+* the message of a ``TypeError`` or an ``AttributeError``. Python's own texts
+  for these name types and attributes (``Object of type datetime is not JSON
+  serializable``). Code that raises one itself can write anything there, so
+  the message goes through ``safe_log_text``, which masks the shapes it knows
+  and no others. Do not put a value into such a text.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import ssl
 import traceback
+from urllib.parse import urlsplit
 
 from autobot_shared.security.redaction import safe_log_text
 
-#: Messages of these classes name types/attributes, not values.
+#: Python's own messages of these classes name types and attributes; see the module text for the others.
 _MESSAGE_SAFE = (TypeError, AttributeError)
 
 #: The error codes of RFC 6749 (4.1.2.1 and 5.2): fixed words that say why a sign-in server refused.
@@ -33,9 +40,21 @@ _OAUTH_ERROR_CODES = frozenset(
 )
 
 
+def _system_reason(exc: BaseException) -> str:
+    """The fixed name of a system or TLS call's reason; empty when there is none. ``aiohttp`` wraps the call's error."""
+    cause = getattr(exc, "os_error", exc)
+    if isinstance(cause, ssl.SSLError):  # its number is OpenSSL's own, not the system's
+        reason = getattr(cause, "reason", None)  # only OpenSSL's own errors have one
+        return reason if isinstance(reason, str) and reason.isidentifier() else ""
+    number = cause.errno if isinstance(cause, OSError) else None
+    return errno.errorcode.get(number, "") if number else ""
+
+
 def describe_failure(exc: BaseException) -> str:
-    """Return ``Class[: message] at file:line in func`` for a log line."""
+    """Return ``Class[ (REASON)][: message] at file:line in func`` for a log line."""
     text = type(exc).__name__
+    if reason := _system_reason(exc):
+        text += f" ({reason})"
     if type(exc) in _MESSAGE_SAFE:
         text += f": {safe_log_text(exc)}"
     frames = traceback.extract_tb(exc.__traceback__)
@@ -43,6 +62,15 @@ def describe_failure(exc: BaseException) -> str:
         last = frames[-1]
         text += f" at {os.path.basename(last.filename)}:{last.lineno} in {last.name}"
     return text
+
+
+def describe_failed_request(method: str, url: object, exc: BaseException) -> str:
+    """Return ``METHOD host: failure``. The rest of an address may hold a token, and the client's error may quote it."""
+    try:
+        host = urlsplit(str(url)).hostname
+    except ValueError:  # not an address
+        host = None
+    return f"{method} {safe_log_text(host or 'unknown host')}: {describe_failure(exc)}"
 
 
 def oauth_error_code(answer: str) -> str | None:

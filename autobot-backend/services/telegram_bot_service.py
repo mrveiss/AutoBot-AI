@@ -13,6 +13,7 @@ AES-256-GCM field encryption (see autobot_shared.field_encryption).
 """
 
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
 
 from autobot_shared.field_encryption import is_plaintext, open_tagged, seal_tagged, storage_context
 from autobot_shared.http_client import get_http_client
@@ -33,6 +34,10 @@ TELEGRAM_WEBHOOK_SECRET_KEY = "autobot:settings:telegram_webhook_secret"  # nose
 # The bot's own numeric Telegram user id (getMe().id), not a secret — feeds
 # the Gateway ingest self-filter (#14028), see api/telegram_bot.py.
 TELEGRAM_BOT_ID_KEY = "autobot:settings:telegram_bot_id"
+
+
+#: How Telegram answers a token it doesn't know, and one that isn't shaped like a token.
+_TOKEN_REFUSED = (401, 404)
 
 
 def _context(redis_key: str) -> str:
@@ -56,10 +61,13 @@ async def _read_sealed(redis: Any, redis_key: str) -> Optional[str]:
 
 
 class TelegramRequestFailed(RuntimeError):
-    """Telegram refused a request. The HTTP client's own error quotes the address, which holds the bot token."""
+    """Telegram refused a request, or gave no answer (no *status*).
 
-    def __init__(self, status: int) -> None:
-        super().__init__(f"Telegram answered HTTP {status}")
+    The HTTP client's own error quotes the address, which holds the bot token.
+    """
+
+    def __init__(self, status: Optional[int] = None) -> None:
+        super().__init__(f"Telegram answered HTTP {status}" if status else "Telegram gave no answer")
 
 
 class TelegramBotService:
@@ -228,7 +236,8 @@ class TelegramBotService:
                 raise await self._refused("setWebhook", response, secret_token)
 
             result = await response.json()
-            logger.info(f"Set Telegram webhook to {webhook_url}")
+            # The host only: a path can hold a token
+            logger.info("Set the Telegram webhook to host %s", urlsplit(webhook_url).hostname)
             return result
 
     async def get_webhook_info(self) -> Dict[str, Any]:
@@ -432,7 +441,10 @@ class TelegramBotService:
         and more correct than leaving that guard unconfigured by default.
 
         Returns:
-            Telegram's ``result`` object (id, username, …), or None on failure.
+            Telegram's ``result`` object (id, username, …), or None when there is no token or Telegram says it is wrong.
+
+        Raises:
+            TelegramRequestFailed: If Telegram said nothing about the token: a limit, an outage or no connection
         """
         if not self.bot_token or not self.base_url:
             return None
@@ -440,14 +452,17 @@ class TelegramBotService:
         try:
             url = f"{self.base_url}/getMe"
             async with get_http_client().tracked_request("GET", url) as response:
-                if response.status == 200:
-                    result = await response.json()
-                    if result.get("ok"):
-                        return result.get("result", {})
-            return None
+                if response.status in _TOKEN_REFUSED:
+                    return None
+                if response.status != 200:
+                    raise await self._refused("getMe", response)
+                result = await response.json()
+                return result.get("result", {}) if result.get("ok") else None
+        except TelegramRequestFailed:
+            raise
         except Exception as exc:
             logger.error(f"Failed to call Telegram getMe: {describe_failure(exc)}")
-            return None
+            raise TelegramRequestFailed() from None  # the cause quotes the address
 
     async def verify_token(self) -> bool:
         """
@@ -455,6 +470,9 @@ class TelegramBotService:
 
         Returns:
             True if token is valid, False otherwise
+
+        Raises:
+            TelegramRequestFailed: If Telegram said nothing about the token
         """
         bot_info = await self.get_me()
         if bot_info is not None:

@@ -15,10 +15,12 @@ name safe (it masks values), so a wrapped name is still refused; ``type(exc).__n
 and, for a class listed with its reason (``_OWN_TEXTS``, ``_SAFE_TEXTS_HERE``), ``safe_log_text(exc)`` pass.
 ``exc_info``, ``logger.exception`` and ``format_exc()`` print the exception text, so they are refused too. A slice or a
 string method does not change that: ``name[:8]`` and ``str(exc).strip()`` are refused. An argument annotated with a
-class named like an exception (``_EXCEPTION_NAMES``), or an annotated one called ``exc``, counts as a caught one.
+class named like an exception (``_EXCEPTION_NAMES``), or an annotated one called ``exc``, counts as a caught one. So
+does a variable that a handler gives the exception's text (``message = str(exc)``), as far as the handler goes.
 
 **The boundary, declared.** Not seen: a file whose name says none of the three words, except the parts in
-``_ALSO_READ``; a name held under another identifier; an exception passed in without an annotation, or under another
+``_ALSO_READ``; a name held under another identifier; an exception's text that is logged after its handler has ended, or
+that went through an attribute or a container; an exception passed in without an annotation, or under another
 name with a class not named like one; an answer of another service that is not an exception; an attribute of an
 exception (``refusal.reason``) or a value a helper computed from one; the text of a raised exception; a response built
 without ``HTTPException``; the ``names`` a helper is handed; a subclass whose texts say more than those of its listed
@@ -150,7 +152,11 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     "autobot-backend/api/terminal.py": ("create_terminal_session", "delete_terminal_session", "setup_ssh_keys"),
     "autobot-backend/auth_middleware.py": ("_get_rs256_keypair",),
     "autobot-backend/integrations/communication_integration.py": ("_post_webhook",),
-    "autobot-backend/integrations/project_management_integration.py": ("_trello_request",),
+    "autobot-backend/integrations/project_management_integration.py": (
+        "_jira_request",
+        "_trello_request",
+        "_asana_request",
+    ),
     "autobot-backend/security/enterprise/sso_integration.py": (
         "_initiate_saml_auth",
         "_initiate_oauth_auth",
@@ -211,7 +217,8 @@ _OWN_TEXTS = {
     "JWTExpiredError": "a fixed text",
     "JWTRefreshConflictError": "a fixed text with the token's id",
     "MalformedTokenClaims": "a fixed text",
-    "ProviderAuthError": "the provider's name with a claim, a class name or why an address was refused; no token",
+    "ProviderAuthError": "a provider's name with a field or claim of the token answer, a class name, or why an address "
+    "or an ID token was refused; no token",
     "RefreshNotSent": "the provider's name and the class of what failed",
     "RefreshWaitTimeout": "a fixed text with the provider's name",
     "RevocationCheckUnavailable": "a fixed text with the class of what failed",
@@ -379,11 +386,27 @@ def _exceptions_bound_by(node: ast.AST, safe: frozenset[str]) -> dict[str, bool]
     }
 
 
+def _texts_kept(handler: ast.ExceptHandler, caught: Mapping[str, bool]) -> dict[str, bool]:
+    """The variables that *handler* gives the text of a caught exception, with what holds for that exception."""
+    kept: dict[str, bool] = {}
+    assigned = [n for n in ast.walk(handler) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value]
+    for _pass in assigned:  # one text may be made from another
+        known = {**caught, **kept}
+        for n in assigned:
+            leaks = [m.id for leak in _leaks(n.value, known) for m in ast.walk(leak) if isinstance(m, ast.Name)]
+            quoted = [known[name] for name in leaks if name in known]
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            kept.update({t.id: any(quoted) for t in targets if quoted and isinstance(t, ast.Name)})
+    return kept
+
+
 def _calls(
     node: ast.AST, caught: Mapping[str, bool], safe: frozenset[str]
 ) -> Iterator[tuple[ast.Call, Mapping[str, bool]]]:
     """Every call under *node* with the exceptions bound where it stands."""
     caught = {**caught, **_exceptions_bound_by(node, safe)}
+    if isinstance(node, ast.ExceptHandler):
+        caught = {**caught, **_texts_kept(node, caught)}
     if isinstance(node, ast.Call):
         yield node, caught
     for child in ast.iter_child_nodes(node):
@@ -516,6 +539,23 @@ def test_an_exception_passed_in_counts_as_caught() -> None:
         ("text: str", "text", []),
     ):
         assert [leak for _line, leak in find(passed.format(argument, logged))] == leaks, argument
+
+
+def test_a_variable_that_holds_the_text_of_an_exception_counts_as_it() -> None:
+    raised = "def h():\n    try:\n        run()\n    except {} as exc:\n        {}\n"
+    for lines, leaks in (
+        ("text = str(exc); logger.error('failed: %s', text)", ["text"]),
+        ("text: str = f'why: {exc}'; logger.error(text)", ["text"]),
+        ("first = str(exc); text = first[:80]; logger.error(text)", ["text"]),
+        ("logger.error(text) if (text := repr(exc)) else None", ["text"]),
+        ("text = str(exc); logger.error(safe_log_text(text))", ["safe_log_text(text)"]),
+        ("text = describe_failure(exc); logger.error(text)", []),
+        ("kind = type(exc).__name__; logger.error(kind)", []),
+        ("code = exc.status; logger.error('failed: %s', code)", []),
+    ):
+        assert [leak for _line, leak in find(raised.format("ValueError", lines))] == leaks, lines
+    known = "text = str(exc); logger.error(safe_log_text(text))"
+    assert find(raised.format("JWTDecodeError", known)) == []
 
 
 def test_the_detector_passes_the_accepted_forms() -> None:

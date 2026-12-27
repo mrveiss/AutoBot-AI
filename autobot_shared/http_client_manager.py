@@ -39,6 +39,7 @@ from autobot_shared.http_egress_guard import (
 # `constants.threshold_constants`, an autobot-backend module that is itself a
 # pure re-export of ssot_constants — so autobot_shared depended on the backend
 # to reach its own constants, and could not be imported standalone.
+from autobot_shared.security.failure_description import describe_failed_request
 from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.tracing import get_trace_context
 
@@ -361,11 +362,10 @@ class HTTPClientManager:
             self._release_active_slot()
             # Default to ERROR so genuine outbound-call failures are visible.
             # Health-probe call sites opt out via suppress_error_log=True to avoid
-            # spamming for expected failures against optional services (#9767).
-            if suppress_error_log:
-                logger.debug("HTTP request failed: %s", e)
-            else:
-                logger.error("HTTP request failed: %s", e)
+            # spamming for expected failures against optional services (#9767). Not the error's text: it may quote the
+            # address with a token in it (#23989).
+            level = logging.DEBUG if suppress_error_log else logging.ERROR
+            logger.log(level, "HTTP request failed: %s", describe_failed_request(method, url, e))
             raise
         except BaseException:
             # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without

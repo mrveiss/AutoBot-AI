@@ -19,16 +19,16 @@ import pytest
 from autobot_shared.http_client import HTTPClientManager
 
 
-async def _run_request(suppress: bool) -> None:
+async def _run_request(suppress: bool, address: str = "http://unreachable") -> None:
     client = HTTPClientManager()
     fake_session = AsyncMock()
-    fake_session.request = AsyncMock(side_effect=ConnectionError("boom"))
+    fake_session.request = AsyncMock(side_effect=ConnectionError(f"boom {address}"))
     with (
         patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
         patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
     ):
         with pytest.raises(ConnectionError):
-            await client.request("GET", "http://unreachable", suppress_error_log=suppress)
+            await client.request("GET", address, suppress_error_log=suppress)
 
 
 def _failure_records(caplog, level):
@@ -49,6 +49,16 @@ async def test_request_failure_suppressed_logs_debug(caplog):
         await _run_request(suppress=True)
     assert _failure_records(caplog, logging.DEBUG), "suppressed failure must log at DEBUG"
     assert not _failure_records(caplog, logging.ERROR)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suppress", [False, True])
+async def test_a_failed_request_is_logged_by_its_host_and_never_by_its_address(caplog, suppress):
+    """#23989: a path or a query can hold a token, and the error's text quotes the address."""
+    with caplog.at_level(logging.DEBUG, logger="autobot_shared.http_client_manager"):
+        await _run_request(suppress, "https://unreachable.example/bot-hunter2/send?key=hunter2")
+    assert "GET unreachable.example: ConnectionError" in caplog.text
+    assert "hunter2" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
