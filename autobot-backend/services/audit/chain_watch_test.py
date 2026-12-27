@@ -236,7 +236,7 @@ async def test_a_failure_redis_did_not_take_still_makes_the_next_run_a_full_one(
     await chain_watch.verify_scheduled()
     table.rows[2].action = "auth.logout"
     with monkeypatch.context() as patched:
-        patched.setattr(chain_head, "record_failure", AsyncMock(return_value=False))
+        patched.setattr(chain_head, "record_chain_failure", AsyncMock(return_value=False))
         assert not (await chain_watch.verify_scheduled(full=True)).ok
     assert (await chain_head.read_published()).checkpoint is not None, "control: the checkpoint survived"
     assert not (await chain_watch.verify_scheduled()).ok

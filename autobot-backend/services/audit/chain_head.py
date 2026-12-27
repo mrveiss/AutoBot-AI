@@ -259,7 +259,7 @@ async def record_verified(
     return await _with_redis(_store, False)
 
 
-async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> bool:
+async def record_chain_failure(summary: dict[str, Any], kinds: Iterable[str]) -> bool:
     """Store a failed result, count each finding kind once, and drop the checkpoint: the next run is a full one.
 
     False when Redis did not take it; the caller's audit event then has the same effect on the next run.

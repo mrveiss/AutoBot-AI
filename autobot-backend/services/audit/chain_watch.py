@@ -126,7 +126,7 @@ async def _record_failed(report: IntegrityReport, *, covers_chain: bool) -> None
     """Store, count and record a failure. A run that only repeats a break on record keeps its checkpoint."""
     kinds, stored = dict(report.finding_counts), True
     if not report.nothing_new:
-        stored = await chain_head.record_failure(integrity.report_summary(report), kinds)
+        stored = await chain_head.record_chain_failure(integrity.report_summary(report), kinds)
     elif covers_chain:
         stored = await _store_verified(report, kinds=kinds)
     logger.error("Audit chain verification FAILED: head=%d findings=%s", report.head_seq, kinds)
