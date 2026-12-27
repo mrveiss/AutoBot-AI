@@ -54,6 +54,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import current_plugin, record_reversal
 from autobot_shared.url_safety import embedded_ipv4
 
 logger = get_logger(__name__)
@@ -247,6 +248,21 @@ def internal_origin_cache_warm() -> bool:
     return (cache is not None and cache[2]) or (cache is None and not _providers)
 
 
+def _leave_with_package(entries: list, entry: Callable) -> None:
+    """Have *entry* leave *entries* when the package whose code is adding it is unloaded (#23844)."""
+    owner = current_plugin()
+    if owner is None:
+        return
+
+    def remove(_owner: str) -> None:
+        with _state_lock:
+            if entry in entries:
+                entries.remove(entry)
+        invalidate_internal_origin_cache()
+
+    record_reversal(owner, remove)
+
+
 def register_internal_origin_provider(provider: OriginProvider) -> None:
     """Add an async callable yielding extra internal URLs/origins (e.g. SLM nodes).
 
@@ -256,6 +272,7 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
     with _state_lock:
         if provider not in _providers:
             _providers.append(provider)
+            _leave_with_package(_providers, provider)
         _cache = None
         _generation += 1
 
@@ -274,6 +291,7 @@ def register_internal_origin_source(source: OriginSource) -> None:
     with _state_lock:
         if source not in _sources:
             _sources.append(source)
+            _leave_with_package(_sources, source)
 
 
 def invalidate_internal_origin_cache() -> None:

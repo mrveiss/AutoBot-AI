@@ -34,6 +34,7 @@ import asyncio
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import current_plugin, record_reversal
 from autobot_shared.security.safe_response import safe_error_reason
 from models.approval import ApprovalComment, ApprovalStatus
 from services.audit_logger import audit_log
@@ -113,6 +114,36 @@ _SERVER_ONLY: set[str] = set()
 #: approving the deletion of a stored credential is an admin decision, not any signed-in person's.
 _ADMIN_ONLY: set[str] = set()
 
+#: ``("action" | "resume", name)`` -> the package that registered it (#23844). It outlives the package: the name stays
+#: that package's, and an approval naming it stays frozen, until the base registers the name itself.
+_PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
+
+
+def _claim_name(kind: str, name: str, *, taken: bool) -> None:
+    """Record the package registering *name*, so its handlers are removed when it is unloaded (#23844).
+
+    Raises:
+        PermissionError: a package registers a name the base or another package holds.
+    """
+    owner, key = current_plugin(), (kind, name)
+    if owner is None:
+        _PACKAGE_OWNERS.pop(key, None)
+        return
+    holder = _PACKAGE_OWNERS.get(key)
+    if holder != owner and (holder is not None or taken):
+        raise PermissionError(f"package {owner!r} cannot register the {kind} {name!r}: it is already held")
+    _PACKAGE_OWNERS[key] = owner
+    record_reversal(owner, _remove_package_handlers)
+
+
+def _remove_package_handlers(owner: str) -> None:
+    """Forget the handlers of an unloaded package; who may decide or create its approvals stays as declared."""
+    for (kind, name), holder in _PACKAGE_OWNERS.items():
+        if holder == owner:
+            for store in (_RESUME_HANDLERS,) if kind == "resume" else (_REGISTRY, _PROPOSERS, _DECLINED_HANDLERS):
+                store.pop(name, None)
+
+
 #: Attribute carrying the VERIFIED decider's user id from the decision route to the handler. Never persisted and
 #: never parsed from ``decided_by_user``, which is a display name on one route and a different shape on the other.
 _DECIDER_ATTR = "_verified_decider_id"
@@ -168,9 +199,10 @@ def context_change_violation(old: "dict | None", new: "dict | None") -> str | No
     old, new = old or {}, new or {}
     if old.get("action") != new.get("action"):
         return "context.action"
-    if old.get("action") not in _REGISTRY:
+    action = old.get("action")
+    if action not in _REGISTRY and ("action", action) not in _PACKAGE_OWNERS:
         return None
-    free = _FREE_TEXT_KEYS.get(old["action"], frozenset())
+    free = _FREE_TEXT_KEYS.get(action, frozenset())
     for key in sorted((set(old) | set(new)) - free - _DISPLAY_ONLY_KEYS):
         if old.get(key) != new.get(key):
             return f"context.{key}"
@@ -209,6 +241,7 @@ def register_post_approval_action(
         raise ValueError("a post-approval action needs a non-empty name")
     if not proposed_by or not proposed_by.strip():
         raise ValueError(f"action {action!r} must name the production module that proposes it (#17315)")
+    _claim_name("action", action, taken=action in _REGISTRY)
     _REGISTRY[action] = handler
     _PROPOSERS[action] = proposed_by.strip()
     if server_only:
@@ -230,6 +263,7 @@ def register_resume_handler(source: str, handler: PostApprovalAction) -> None:
     """
     if not source or not source.strip():
         raise ValueError("a resume handler needs a non-empty source")
+    _claim_name("resume", source, taken=source in _RESUME_HANDLERS)
     _RESUME_HANDLERS[source] = handler
 
 
@@ -360,11 +394,17 @@ async def release_declined_action(approval: "Approval", session: "AsyncSession")
     """Run the ``on_declined`` handler of a gate that ended rejected, expired or withdrawn (#22384).
 
     A no-op for any other status (a revision request keeps the proposal alive) and for an action with no
-    handler. Like the post-approval dispatch it never raises: the decision is already committed.
+    handler, unless its package is unloaded, which is recorded. Like the post-approval dispatch it never raises:
+    the decision is already committed.
     """
     action = (approval.context or {}).get("action")
     handler = _DECLINED_HANDLERS.get(action) if isinstance(action, str) else None
-    if handler is None or approval.status not in _DECLINED_STATUSES:
+    if approval.status not in _DECLINED_STATUSES:
+        return
+    if handler is None:
+        if isinstance(action, str) and action not in _REGISTRY and ("action", action) in _PACKAGE_OWNERS:
+            reason = "the package that registered it is not loaded, so anything it held back is not released"
+            await _record_dispatch_failure(approval, session, action=f"declined:{action}", reason=reason)
         return
     try:
         await handler(approval, session)

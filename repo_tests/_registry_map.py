@@ -31,8 +31,14 @@ POINTS: dict[str, str] = {
 _STATE = "holds live state of this process or deployment, not implementations a package supplies"
 _TABLE = "a fixed table of data, not implementations a package supplies"
 
-_APPROVAL = "what may be approved and what runs after a decision; not in the first set of points"
-_EGRESS = "addresses the base treats as internal: a security allowlist, not a point for packages to fill"
+_APPROVAL = (
+    "what may be approved and what runs after a decision, not in the first set of points; a package's handlers are"
+    " removed with the package, the limits on who may decide stay"
+)
+_EGRESS = (
+    "addresses the base treats as internal: a security allowlist, not a point for packages to fill; what a package"
+    " adds is removed with the package"
+)
 
 #: ``<path>::<name>`` to why it is no connection point today.
 EXCLUDED: dict[str, str] = {
@@ -79,7 +85,7 @@ EXCLUDED: dict[str, str] = {
     f"{_BACKEND}services/security_tool_parsers.py::ToolParserRegistry": (
         "parsers of security tool output; not in the first set of points"
     ),
-    f"{_BACKEND}services/approval_execution.py::_REGISTRY": "what runs after an approval; not in the first set",
+    f"{_BACKEND}services/approval_execution.py::_REGISTRY": _APPROVAL,
     f"{_BACKEND}services/orphan_storage.py::_REGISTRY": "finders of orphaned storage; not in the first set",
     f"{_BACKEND}services/scheduler_registry.py::REGISTRY": "the list of the base's scheduled jobs",
     f"{_BACKEND}knowledge/retrieval_gate.py::RETRIEVER_REGISTRY": "retrievers an evaluation command line accepts",
