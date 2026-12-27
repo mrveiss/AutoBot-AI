@@ -313,6 +313,15 @@ async def test_a_guard_that_cannot_be_switched_on_does_not_fail_the_verification
 
 
 @pytest.mark.asyncio
+async def test_a_clean_run_over_an_empty_chain_still_looks_for_lifted_triggers(monkeypatch) -> None:
+    monkeypatch.setattr(db_guard, "check", AsyncMock())
+    monkeypatch.setattr(db_guard, "_switch_on", AsyncMock())
+    await db_guard.ensure_on(IntegrityReport(ok=True, checked_at=_START, head_seq=0, head_hash=None))
+    db_guard.check.assert_awaited_once_with()
+    db_guard._switch_on.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_cut_tail_is_still_found_when_the_mark_is_lost_too(table, events, redis) -> None:
     await chain_watch.verify_scheduled()
     await redis.delete(chain_head.MARK_KEY)

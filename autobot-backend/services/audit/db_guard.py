@@ -119,6 +119,7 @@ async def ensure_on(report: IntegrityReport) -> None:
     guard was on. A failure in here does not fail the verification that called it; the next full run tries again.
     """
     if not (report.ok and report.head_seq):
+        await check()  # nothing to switch it on from, for example no row yet: a lifted trigger is still reported
         return
     try:
         was_on, missing = await _switch_on(report)
