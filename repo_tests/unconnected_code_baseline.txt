@@ -1069,7 +1069,6 @@ route:autobot-backend/api/llm_awareness.py:POST /inject-context	#20970
 route:autobot-backend/api/llm_optimization.py:GET /config	#20970
 route:autobot-backend/api/llm_optimization.py:GET /models/available	#20970
 route:autobot-backend/api/llm_providers.py:GET /providers	#20970
-route:autobot-backend/api/llm_providers.py:POST /switch	#20970
 route:autobot-backend/api/log_forwarding.py:GET /destination-types	#20974
 route:autobot-backend/api/log_forwarding.py:GET /known-hosts	#20974
 route:autobot-backend/api/logs.py:GET /list	#20974

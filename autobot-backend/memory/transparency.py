@@ -518,7 +518,7 @@ async def _forget_verbatim(user_id: str, memory_id: str) -> bool:
     if not _owns_chroma_item(existing, "user_id", user_id):
         logger.warning("forget_verbatim: tenant mismatch chunk=%s caller=%s", memory_id, user_id)
         return False
-    await collection.delete(ids=[memory_id])
+    await store.delete_chunk(memory_id, index_first=True)  # #23954: the words leave the index too
     logger.info("forget_verbatim: deleted chunk %s", memory_id)
     return True
 

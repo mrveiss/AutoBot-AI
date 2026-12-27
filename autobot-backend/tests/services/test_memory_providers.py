@@ -25,7 +25,9 @@ from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS, OwnerScope
 from services.memory import (
     PostgresMemoryProvider,
     RedisMemoryProvider,
+    redis_provider,
 )
+from testkit.redis_standin import hand_out
 
 
 def _spec_graph():
@@ -163,17 +165,33 @@ class TestRedisMemoryProvider:
         yield provider
 
     @pytest.mark.asyncio
-    async def test_initialize(self, provider):
-        """Test Redis provider initialization."""
+    async def test_initialize(self, provider, monkeypatch):
+        """The provider takes the shared async client of the "main" database."""
         mock_client = AsyncMock()
-        async_mock_func = AsyncMock(return_value=mock_client)
-        with patch(
-            "services.memory.redis_provider.get_redis_client",
-            new=async_mock_func,
-        ):
+        asked = hand_out(monkeypatch, mock_client, redis_provider)
+
+        await provider.initialize()
+
+        assert provider.redis is mock_client
+        assert asked == ["main"]
+
+    @pytest.mark.asyncio
+    async def test_initialize_without_redis_raises(self, provider, monkeypatch):
+        """No client, no provider: the router then stays on the built-in one (#23954)."""
+        hand_out(monkeypatch, None, redis_provider)
+
+        with pytest.raises(RuntimeError):
             await provider.initialize()
 
-            assert provider.redis is not None
+    @pytest.mark.asyncio
+    async def test_close_leaves_the_shared_client_open(self, provider):
+        mock_redis = AsyncMock()
+        provider.redis = mock_redis
+
+        await provider.close()
+
+        assert provider.redis is None
+        mock_redis.close.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_cache_sync(self, provider):

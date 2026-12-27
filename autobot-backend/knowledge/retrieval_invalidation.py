@@ -82,6 +82,7 @@ WRITE_ENTRY_POINTS: tuple[WriteEntryPoint, ...] = (
     WriteEntryPoint(COMPOSED, "KnowledgeBase.store_fact", "fact_added"),
     WriteEntryPoint(COMPOSED, "KnowledgeBase.update_fact", "fact_updated"),
     WriteEntryPoint(COMPOSED, "KnowledgeBase.delete_fact", "fact_deleted"),
+    WriteEntryPoint(COMPOSED, "KnowledgeBase.revert_to_version", "fact_reverted"),
     WriteEntryPoint(COMPOSED, "KnowledgeBase.delete_facts_by_session", "session_facts_deleted"),
     WriteEntryPoint(COMPOSED, "KnowledgeBase.delete_collection", "collection_deleted"),
     WriteEntryPoint(COMPOSED, "KnowledgeBase.bulk_delete_collection_facts", "collection_facts_deleted"),
