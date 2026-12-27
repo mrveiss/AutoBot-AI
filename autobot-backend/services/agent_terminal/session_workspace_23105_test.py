@@ -36,6 +36,7 @@ from services.agent_terminal.session_workspace import GENERIC_REFUSAL
 from services.agent_terminal.workspace_fence import CHAT_NOT_YOURS
 from services.command_approval_manager import AgentRole
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats, config_for
+from utils.workspaces_root import overlaps_install_root
 
 #: What the process-local maps of the workspace are keyed on for chat ``conv-1`` of the test company.
 CHAT_KEY = (uuid.UUID(COMPANY), "chat:conv-1")
@@ -147,12 +148,12 @@ def test_a_sibling_whose_name_extends_the_install_root_is_not_inside_it():
     install = Path(str(PATH.PROJECT_ROOT)).resolve()
     sibling = install.parent / f"{install.name}-evil"
 
-    assert session_workspace._outside_install_root(sibling) == sibling
+    assert not overlaps_install_root(sibling)
 
 
 def test_a_path_in_a_sibling_whose_name_extends_the_root_is_refused(tmp_path, monkeypatch):
     """``<root>-evil/x`` is outside ``<root>``: containment is by path, never by string prefix."""
-    monkeypatch.setattr(session_workspace, "_outside_install_root", lambda resolved: resolved)  # only the root check
+    monkeypatch.setattr(session_workspace, "overlaps_install_root", lambda resolved: False)  # only the root check
     with pytest.raises(session_workspace.WorkspaceUnavailable):
         session_workspace._contained(tmp_path / "ws-evil" / "x", (tmp_path / "ws").resolve())
 

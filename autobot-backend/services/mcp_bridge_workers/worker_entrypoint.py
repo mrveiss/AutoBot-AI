@@ -61,7 +61,8 @@ from services.mcp_isolation_config import (  # noqa: E402
     apply_rlimits,
     renew_cpu_allowance,
 )
-from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES  # noqa: E402
+from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES, WRITE_REFUSAL  # noqa: E402
+from utils.workspaces_root import bind_workspace_claim  # noqa: E402
 
 logger = get_logger("mcp_worker")
 
@@ -223,6 +224,8 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         logger.warning("worker: JWT auth rejected: %s", exc)
         return _error(req_id, -32001, "run_jwt: the call's token was not accepted")
 
+    # #22474: what the main process verified in this call's token; rebound every call, so none outlives its own
+    bind_workspace_claim(params.get("workspace_claim"))
     tool = params.get("tool")
     args = params.get("arguments") or {}
     try:
@@ -232,7 +235,8 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         return _error(req_id, -32602, str(exc))
     except HTTPException as exc:  # the handler's own refusal: its detail stays in the log
         logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, exc.detail)
-        return _error(req_id, -32000, f"{tool}: refused with status {exc.status_code}")
+        fixed = exc.detail == WRITE_REFUSAL  # a fixed public text; any other detail stays in the log
+        return _error(req_id, -32000, WRITE_REFUSAL if fixed else f"{tool}: refused with status {exc.status_code}")
     except Exception:
         logger.exception("worker: tool %s raised", tool)
         return _error(req_id, -32000, f"{tool}: the tool failed")

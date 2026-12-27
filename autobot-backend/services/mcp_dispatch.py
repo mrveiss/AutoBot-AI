@@ -340,6 +340,7 @@ class MCPDispatcher:
         user_id: str | None = None,
         user_role: str | None = None,
         session_id: str | None = None,
+        workspace_company: str | None = None,
     ) -> str | None:
         """Mint a short-lived run JWT scoped to *bridge* (#13265), bound to the verified caller when given (#23347).
 
@@ -361,6 +362,7 @@ class MCPDispatcher:
                 user_id=user_id,
                 user_role=user_role,
                 chat_session_id=session_id,
+                workspace_company=workspace_company,
             )
         except (RuntimeError, ValueError) as exc:
             logger.warning(
@@ -424,12 +426,13 @@ class MCPDispatcher:
         user_id: str | None,
         session_id: str | None,
         ok: bool,
+        workspace: str | None = None,
     ) -> dict:
         """Body (#18122) and headers (#23347) of the in-process bridge request: the caller's short-lived run JWT,
         so the bridge's ``get_current_user`` resolves the chat user, plus the signed single-use grant for a
         person-approved call to a bridge that redeems one."""
         headers = grant_headers(tool_name, bridge, arguments, user_id, session_id) if ok else {}
-        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role, session_id):
+        if jwt := cls._mint_bridge_jwt(bridge, tool_name, user_id, role, session_id, workspace):
             headers["Authorization"] = f"Bearer {jwt}"
         body = {} if tool_name in GET_TOOLS else {"json": bridge_body(bridge, arguments)}
         return {**body, **({"headers": headers} if headers else {})}
@@ -476,16 +479,26 @@ class MCPDispatcher:
 
         in_process = bridge in IN_PROCESS_ONLY_BRIDGES  # #22474: its limits for a chat are the route's
         isolated = None if in_process else await get_isolated_registry().get_or_create(bridge)
+        claim: dict = {}
+        if bridge == "filesystem_mcp":  # #22474: the chat's own workspace, checked here where the accounts are
+            from services.agent_terminal.bridge_workspace import workspace_claim_for
+
+            claim = await workspace_claim_for(tool_name, user_id, session_id)
         if isolated is not None:
             # #13265: the worker validates a run JWT when MCP_RUN_JWT_ENFORCE=1.
             # It cannot read one from its environment (_WORKER_ENV_ALLOW scrubs
             # MCP_RUN_JWT by design), so it must be passed per request.
-            return await isolated.call_tool(tool_name, arguments, run_jwt=self._mint_bridge_jwt(bridge, tool_name))
+            # The worker's token stays unbound (#23347); what was just checked goes beside it (#22474)
+            return await isolated.call_tool(
+                tool_name, arguments, run_jwt=self._mint_bridge_jwt(bridge, tool_name), workspace_claim=claim
+            )
 
         try:
             http_client = get_http_client()
             url = self._resolve_bridge_url(endpoint)  # #18355: registry endpoints are relative; resolved here
-            sent = self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved)
+            sent = self._bridge_request_kwargs(
+                tool_name, bridge, arguments, role, user_id, session_id, person_approved, claim.get("workspace_company")
+            )
             if in_process and "Authorization" not in sent.get("headers", {}):  # #22474: unmarked, it reads as a person
                 return {"success": False, "result": "no run token could be made for this call", "bridge": bridge}
             # sock_connect: a connect that times out is told apart from a reply that does, as nothing ran (#22474)

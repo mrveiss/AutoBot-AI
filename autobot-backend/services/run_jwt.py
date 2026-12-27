@@ -117,6 +117,7 @@ _FALLBACK_SCOPES: list[str] = ["task:read"]
 
 _USER_CLAIM = "user_id"
 _USER_ROLE_CLAIM = "user_role"
+_WORKSPACE_CLAIM = "workspace_company"  # #22474: the company of the chat whose own workspace the call may use
 #: Where an UNBOUND run JWT is accepted by ``get_current_user`` (SEC-2 #6473). Never a user-bound one.
 _RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
 #: A user-bound run JWT reaches only ``RUN_JWT_BRIDGE_ROUTES`` (#23347), named in ``run_jwt_bridge_routes``.
@@ -142,6 +143,8 @@ def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
         role = str(claims.get(_USER_ROLE_CLAIM) or "user")
         principal.update({"user_id": str(claims[_USER_CLAIM]), "role": role, "user_bound": True})
         principal["chat_session_id"] = claims.get("chat_session_id")  # #22474: for the audit record
+        if claims.get(_WORKSPACE_CLAIM):
+            principal[_WORKSPACE_CLAIM] = str(claims[_WORKSPACE_CLAIM])
     return principal
 
 
@@ -222,6 +225,7 @@ def mint_run_jwt(
     user_id: str | None = None,
     user_role: str | None = None,
     chat_session_id: str | None = None,
+    workspace_company: str | None = None,
 ) -> str:
     """Mint a short-lived run-scoped JWT.
 
@@ -235,6 +239,7 @@ def mint_run_jwt(
             it, from the server-verified context, never from tool arguments; ``run_jwt_principal`` reads it back.
         user_role: That user's role, carried with ``user_id`` so the bridge authorises as the user would be.
         chat_session_id: The chat the call is made in, signed with ``user_id`` so the bridge can record it.
+        workspace_company: The chat's company, once the dispatcher confirmed *user_id* owns the chat (#22474).
 
     Returns:
         Signed JWT string.
@@ -261,6 +266,8 @@ def mint_run_jwt(
     if user_id:
         payload.update({_USER_CLAIM: str(user_id), _USER_ROLE_CLAIM: str(user_role or "")})
         payload.update({"chat_session_id": chat_session_id} if chat_session_id else {})
+        if chat_session_id and workspace_company:
+            payload[_WORKSPACE_CLAIM] = str(workspace_company)
     token = encode_jwt(payload, secret=_secret(), expires_delta=timedelta(seconds=ttl))
 
     audit_record(

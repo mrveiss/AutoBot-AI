@@ -34,6 +34,20 @@ TOOL_ROUTE_NAMES: dict[str, str] = {
     "browser_state": "state",
 }
 
+#: The filesystem tools that change something.
+WRITE_TOOLS = frozenset({"write_file", "edit_file", "create_directory", "move_file"})
+
+#: The filesystem bridge's refusal of a write outside its writable folders. A fixed text with no path, so
+#: a worker passes it on to the model as it is.
+WRITE_REFUSAL = (
+    "Access denied: files can be written only inside this chat's workspace folder or the temporary folder, "
+    "and never in .git or .env files"
+)
+#: Said in each write tool's description.
+WRITE_SCOPE_NOTE = (
+    "Writes only inside this chat's workspace folder or the temporary folder; list_allowed_directories names them."
+)
+
 #: Tools served by a GET route; they take no arguments.
 GET_TOOLS = frozenset({"database_list_databases", "list_allowed_directories"})
 

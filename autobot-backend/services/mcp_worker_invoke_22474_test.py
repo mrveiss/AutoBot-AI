@@ -34,6 +34,7 @@ CHAT_USER = "11111111-1111-1111-1111-111111111111"
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     monkeypatch.setattr(filesystem, "ALLOWED_DIRECTORIES", [f"{tmp_path}/"])
+    monkeypatch.setattr("api.filesystem_mcp_io.TEMP_WRITE_DIR", str(tmp_path))
     (tmp_path / "note.txt").write_text("hello", encoding="utf-8")
     return tmp_path
 

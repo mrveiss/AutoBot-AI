@@ -26,7 +26,6 @@ from sqlalchemy.exc import IntegrityError
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from constants.path_constants import PATH
 from llc.exceptions import refusal_text_keeping_public_reason
 from llc.services.workspace_lease import (
     LEASE_TTL_SECONDS,
@@ -43,6 +42,7 @@ from security.session_owner_errors import SessionOwnerUnreadable
 from services.simple_pty import simple_pty_manager
 from user_management.database import get_async_session_factory
 from user_management.platform_admin import is_platform_admin
+from utils.workspaces_root import overlaps_install_root, resolved_workspaces_root, workspace_owner
 
 from . import workspace_fence as fence
 from .conversation_owner import ConversationNotOwnedError, verified_conversation_owner
@@ -134,11 +134,6 @@ def _unavailable(detail: str, quiet: bool = False) -> WorkspaceUnavailable:
     return WorkspaceUnavailable(GENERIC_REFUSAL)
 
 
-def workspace_owner(conversation_id: str) -> str:
-    """The lease owner of a chat's workspace: one per chat, shared by its agent terminal, overseer and terminal."""
-    return f"chat:{conversation_id}"
-
-
 def user_owner(principal_id: str) -> str:
     """The lease owner of a user's own workspace, keyed on the stable principal id: a username can be renamed."""
     return f"user:{principal_id}"
@@ -149,25 +144,20 @@ def owner_key(conversation_id: Optional[str], principal_id: Optional[str]) -> st
     return workspace_owner(conversation_id) if conversation_id else user_owner(principal_id or "")
 
 
-def _outside_install_root(resolved: Path) -> Path:
-    """*resolved*, if it is neither inside the installation root nor containing it."""
-    install_root = Path(str(PATH.PROJECT_ROOT)).resolve()
-    if resolved.is_relative_to(install_root) or install_root.is_relative_to(resolved):
-        raise _unavailable("the workspaces root overlaps the installation root")
-    return resolved
-
-
 def _workspaces_root() -> Path:
     """The configured workspaces root, resolved; refused when unset or overlapping the installation root."""
     if not config.path.workspaces_dir:
         raise _unavailable("no workspaces root is configured")
-    return _outside_install_root(config.path.resolve(config.path.workspaces_dir).resolve())
+    root = resolved_workspaces_root(config.path)
+    if overlaps_install_root(root):
+        raise _unavailable("the workspaces root overlaps the installation root")
+    return root
 
 
 def _contained(path: Path, root: Path) -> Path:
     """*path* resolved (symlinks included) BEFORE it is created: it must lie under *root*, outside the install root."""
-    resolved = _outside_install_root(path.resolve())
-    if not resolved.is_relative_to(root):
+    resolved = path.resolve()
+    if overlaps_install_root(resolved) or not resolved.is_relative_to(root):
         raise _unavailable("the session workspace is outside the workspaces root")
     return resolved
 

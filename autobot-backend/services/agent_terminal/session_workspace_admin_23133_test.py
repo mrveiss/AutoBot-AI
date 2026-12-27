@@ -14,11 +14,12 @@ import pytest
 from api.schemas_terminal import SecurityLevel
 from api.terminal_handlers import TerminalWebSocket
 from autobot_shared.eventually import eventually
-from llc.services.workspace_lease import SESSION_RELEASE_REASON, session_workspace_path
+from llc.services.workspace_lease import SESSION_RELEASE_REASON
 from services.agent_terminal import session_workspace
 from services.agent_terminal.models import REFUSAL_KEY, WORKSPACE_KEY
 from services.agent_terminal.session_workspace import ADMIN_WORKSPACE_COMPANY, WorkspaceUnavailable
 from testkit.agent_terminal_workspace import ALICE, COMPANY, Chats, drain_event_loop
+from utils.workspaces_root import session_workspace_path
 
 ADMIN_ID = str(uuid.uuid4())
 

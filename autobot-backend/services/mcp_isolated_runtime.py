@@ -100,6 +100,7 @@ def _resolved_paths_env(inherited_pythonpath: str) -> Dict[str, str]:
         "AUTOBOT_PROJECT_ROOT": str(root),
         "AUTOBOT_BASE_DIR": str(config.base_dir),
         "AUTOBOT_DATA_DIR": str(config.path.data_path),
+        "AUTOBOT_WORKSPACES_DIR": config.path.workspaces_dir,  # where the worker may write; empty stays empty
         "PYTHONPATH": os.pathsep.join(
             filter(None, [str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent), inherited_pythonpath])
         ),
@@ -290,6 +291,7 @@ class IsolatedBridgeClient:
         arguments: Dict[str, Any],
         timeout: float = config.timeout.mcp_call,
         run_jwt: str | None = None,
+        workspace_claim: Dict[str, str] | None = None,
     ) -> Dict[str, Any]:
         """Invoke a tool on the isolated bridge.
 
@@ -302,12 +304,15 @@ class IsolatedBridgeClient:
                 can validate it before dispatching the tool.  Workers that have
                 JWT enforcement enabled will reject calls with an invalid or
                 missing token.
+            workspace_claim: The chat whose own workspace the call may use, checked by the dispatcher (#22474).
         """
         async with self._lock:
             await self._ensure_alive()
             params: Dict[str, Any] = {"tool": tool_name, "arguments": arguments}
             if run_jwt:
                 params["run_jwt"] = run_jwt
+            if workspace_claim:
+                params["workspace_claim"] = workspace_claim
             try:
                 resp = await self._exchange({"method": "call", "params": params}, timeout)
             except _RequestTooLarge:

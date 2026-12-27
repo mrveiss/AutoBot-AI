@@ -103,6 +103,7 @@ Other MCP bridges can follow this pattern by:
 
 import asyncio
 import base64
+import contextvars
 import fnmatch
 import mimetypes
 import os
@@ -115,7 +116,15 @@ import aiofiles
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.filesystem_edit import apply_edits_off_loop
-from api.filesystem_mcp_io import read_batch, replace_file
+from api.filesystem_mcp_io import (
+    TEMP_WRITE_DIR,
+    bind_chat_workspace,
+    chat_workspace_folder,
+    reaches_another_workspace,
+    read_batch,
+    replace_file,
+    write_roots,
+)
 from api.schemas_code import (
     CreateDirectoryRequest,
     DirectoryTreeRequest,
@@ -161,6 +170,7 @@ from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH as LEGACY_DATA_ROOT
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_tool_routes import WRITE_REFUSAL, WRITE_SCOPE_NOTE
 from type_defs.common import Metadata
 from utils.catalog_http_exceptions import raise_internal_error, raise_invalid_input, raise_not_found
 from utils.io_executor import run_in_file_executor
@@ -198,7 +208,7 @@ async def _get_file_lock(filepath: str) -> asyncio.Lock:
 
 
 logger = get_logger(__name__)
-router = APIRouter(tags=["filesystem_mcp", "mcp"])
+router = APIRouter(tags=["filesystem_mcp", "mcp"], dependencies=[Depends(bind_chat_workspace)])
 
 
 # Security Configuration: Allowed Directories
@@ -206,7 +216,7 @@ router = APIRouter(tags=["filesystem_mcp", "mcp"])
 _BASE_DIR = config.base_dir
 ALLOWED_DIRECTORIES = [
     f"{_BASE_DIR}/",  # Project root
-    "/tmp/autobot/",  # Temporary files  # nosec B108
+    TEMP_WRITE_DIR,  # Temporary files
 ]
 
 # Maximum file size for read operations (10MB)
@@ -278,8 +288,18 @@ _EXCLUDED_ROOTS = [Path(os.path.realpath(str(p))) for p in _EXCLUDED_DIR_PATHS]
 _ENV_TEMPLATE_ALLOWLIST = frozenset({".env.example", ".env.sample", ".env.template"})
 
 
-def _is_excluded_path(resolved: Path) -> bool:
+def _in_nested_workspace(resolved: Path, excluded_root: Path, workspaces: Path | None) -> bool:
+    """Whether *resolved* is in a chat workspace that itself lies inside *excluded_root* (#22474)."""
+    if workspaces is None or workspaces == excluded_root or not workspaces.is_relative_to(excluded_root):
+        return False
+    return resolved.is_relative_to(workspaces)
+
+
+def _is_excluded_path(resolved: Path, workspaces: Path | None = None) -> bool:
     """Refuse ``.git/``, ``.env*`` and the data directory (#14081, #14124, #14125).
+
+    *workspaces* is the calling chat's own workspace: what is in it is not refused for lying in the data
+    directory, when the workspaces folder is configured there. ``.git`` and ``.env*`` are refused there too.
 
     Checked against the *resolved* (symlink-followed, canonicalized) path so
     a symlink or an encoded traversal that lands inside an excluded subtree
@@ -315,13 +335,10 @@ def _is_excluded_path(resolved: Path) -> bool:
     leaf = lowered[-1] if lowered else ""
     if leaf not in _ENV_TEMPLATE_ALLOWLIST and fnmatch.fnmatch(leaf, ".env*"):
         return True
-    for excluded_root in _EXCLUDED_ROOTS:
-        try:
-            resolved.relative_to(excluded_root)
-            return True
-        except ValueError:
-            continue
-    return False
+    return any(
+        resolved.is_relative_to(excluded_root) and not _in_nested_workspace(resolved, excluded_root, workspaces)
+        for excluded_root in _EXCLUDED_ROOTS
+    )
 
 
 def _should_include_file(filename: str, pattern: str, exclude_patterns: list) -> bool:
@@ -331,7 +348,7 @@ def _should_include_file(filename: str, pattern: str, exclude_patterns: list) ->
     return not any(fnmatch.fnmatch(filename, pat) for pat in exclude_patterns)
 
 
-def _resolve_allowed_path(path: str):
+def _resolve_allowed_path(path: str, *, write: bool = False):
     """Resolve *path* inside :data:`ALLOWED_DIRECTORIES` or raise ``ValueError``.
 
     Single validation seam for this bridge so the boolean check
@@ -348,8 +365,15 @@ def _resolve_allowed_path(path: str):
     """
     if "\\" in path:
         raise ValueError("Path contains a backslash; use '/' as the separator")
-    resolved = validate_path(path, allowed_roots=ALLOWED_DIRECTORIES)
-    if _is_excluded_path(resolved):
+    folder = chat_workspace_folder()  # #22474: the calling chat's own workspace, or None
+    roots = write_roots(folder) if write else [*ALLOWED_DIRECTORIES, *([str(folder)] if folder else [])]
+    resolved = validate_path(path, allowed_roots=roots)  # no roots: refused
+    # #22474: a write target is inside a writable folder, never the folder itself nor around an excluded one
+    if write and (str(resolved) in roots or any(root.is_relative_to(resolved) for root in _EXCLUDED_ROOTS)):
+        raise ValueError("Path is not a writable target")
+    if reaches_another_workspace(resolved, folder, write):
+        raise ValueError("Path reaches another workspace")
+    if _is_excluded_path(resolved, folder):
         raise ValueError("Path is within an excluded subtree (.git, .env, or the data directory)")
     return resolved
 
@@ -372,7 +396,7 @@ def is_path_allowed(path: str) -> bool:
         return False
 
 
-def _validated_path(path: str) -> str:
+def _validated_path(path: str, *, write: bool = False) -> str:
     """Validate and return the resolved path string (#1721).
 
     Unlike ``is_path_allowed`` (which returns a bool), this helper
@@ -384,11 +408,11 @@ def _validated_path(path: str) -> str:
         HTTPException 403 when path is outside allowed directories.
     """
     try:
-        return str(_resolve_allowed_path(path))
+        return str(_resolve_allowed_path(path, write=write))
     except ValueError:
         raise HTTPException(
             status_code=403,
-            detail="Access denied: Path not in allowed directories",
+            detail=WRITE_REFUSAL if write else "Access denied: Path not in allowed directories",
         )
 
 
@@ -479,7 +503,7 @@ def _create_write_file_tool() -> MCPTool:
     """
     return MCPTool(
         name="write_file",
-        description=("Create new file or completely overwrite existing file with" "provided content"),
+        description=f"Create new file or completely overwrite existing file with provided content. {WRITE_SCOPE_NOTE}",
         input_schema={
             "type": "object",
             "properties": {
@@ -501,7 +525,7 @@ def _create_edit_file_tool() -> MCPTool:
         name="edit_file",
         description=(
             "Exact find-and-replace edits; a miss or occurrence-count mismatch fails with the"
-            " closest span and nothing is written"
+            f" closest span and nothing is written. {WRITE_SCOPE_NOTE}"
         ),
         input_schema={
             "type": "object",
@@ -570,7 +594,7 @@ def _create_directory_tool() -> MCPTool:
     """
     return MCPTool(
         name="create_directory",
-        description=("Create directory with automatic parent directory creation (recursive" "mkdir)"),
+        description=f"Create directory with automatic parent directory creation (recursive mkdir). {WRITE_SCOPE_NOTE}",
         input_schema={
             "type": "object",
             "properties": {
@@ -657,7 +681,7 @@ def _get_directory_management_tools() -> List[MCPTool]:
         _list_directory_with_sizes_tool(),
         MCPTool(
             name="move_file",
-            description="Move or rename files and directories to new location",
+            description=f"Move or rename files and directories to new location. {WRITE_SCOPE_NOTE}",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -951,13 +975,12 @@ async def write_file_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_path = _validated_path(request.path)
+    safe_path = _validated_path(request.path, write=True)
 
     # Create parent directories if needed
     parent_dir = os.path.dirname(safe_path)
     parent_exists = await run_in_file_executor(os.path.exists, parent_dir) if parent_dir else True
     if parent_dir and not parent_exists:
-        _validated_path(parent_dir)  # validate parent too
         await run_in_file_executor(os.makedirs, parent_dir, exist_ok=True)
 
     try:
@@ -996,7 +1019,7 @@ async def _validate_file_path(path: str) -> str:
         HTTPException: If path is not allowed, doesn't exist,
         or isn't a file
     """
-    safe = _validated_path(path)
+    safe = _validated_path(path, write=True)
 
     path_exists = await run_in_file_executor(os.path.exists, safe)
     if not path_exists:
@@ -1071,7 +1094,7 @@ async def create_directory_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_path = _validated_path(request.path)
+    safe_path = _validated_path(request.path, write=True)
 
     try:
         await run_in_file_executor(os.makedirs, safe_path, exist_ok=True)
@@ -1260,8 +1283,8 @@ async def move_file_mcp(
 
     Issue #744: Requires admin authentication.
     """
-    safe_source = _validated_path(request.source)
-    safe_dest = _validated_path(request.destination)
+    safe_source = _validated_path(request.source, write=True)
+    safe_dest = _validated_path(request.destination, write=True)
 
     source_exists = await run_in_file_executor(os.path.exists, safe_source)
     if not source_exists:
@@ -1373,7 +1396,8 @@ async def directory_tree_mcp(
         try:
             for name in sorted(os.listdir(path)):
                 full_path = os.path.join(path, name)
-                if os.path.isdir(full_path):
+                # #22474: a linked folder is entered only if it is readable itself, not another chat's workspace
+                if os.path.isdir(full_path) and (not os.path.islink(full_path) or is_path_allowed(full_path)):
                     tree["children"].append(build_tree(full_path))
                 else:
                     tree["children"].append({"name": name, "type": "file", "path": full_path})
@@ -1383,7 +1407,7 @@ async def directory_tree_mcp(
         return tree
 
     try:
-        tree = await run_in_file_executor(build_tree, safe_path)
+        tree = await run_in_file_executor(contextvars.copy_context().run, build_tree, safe_path)
 
         return {"success": True, "root_path": request.path, "tree": tree}
     except Exception:
@@ -1451,10 +1475,12 @@ async def list_allowed_directories_mcp(
 
     Issue #744: Requires admin authentication.
     """
+    folder = chat_workspace_folder()
+    directories = [*ALLOWED_DIRECTORIES, *([f"{folder}/"] if folder else [])]
     return {
         "success": True,
-        "allowed_directories": ALLOWED_DIRECTORIES,
-        "directory_count": len(ALLOWED_DIRECTORIES),
+        "allowed_directories": directories,
+        "directory_count": len(directories),
         "security_info": {
             "path_traversal_blocked": True,
             "symlink_validation": True,
