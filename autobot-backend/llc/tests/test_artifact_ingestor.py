@@ -94,6 +94,18 @@ def ingestor():
     return ArtifactIngestor()
 
 
+_COMPANY = str(uuid.uuid4())
+
+
+def _found(row) -> MagicMock:
+    return MagicMock(scalar_one_or_none=MagicMock(return_value=row))
+
+
+def _answer_product_then_project(session, product, company_id=_COMPANY) -> None:
+    """The two reads of ``ingest``: the product, then the project whose company the write guard checks."""
+    session.execute.side_effect = [_found(product), _found(MagicMock(company_id=company_id))]
+
+
 @pytest.fixture
 def mock_session():
     session = AsyncMock()
@@ -107,9 +119,7 @@ async def test_ingest_indexes_content_text(ingestor, mock_session):
     product = _make_product(content_text="def hello(): pass", type=WorkProductType.CODE)
     project_id = str(uuid.uuid4())
 
-    mock_scalar = MagicMock()
-    mock_scalar.scalar_one_or_none = MagicMock(return_value=product)
-    mock_session.execute.return_value = mock_scalar
+    _answer_product_then_project(mock_session, product)
 
     mock_collection = AsyncMock()
     mock_client = AsyncMock()
@@ -121,6 +131,7 @@ async def test_ingest_indexes_content_text(ingestor, mock_session):
             work_product_id=str(product.id),
             project_id=project_id,
             work_item_identifier="MVA-1",
+            company_id=_COMPANY,
         )
 
     assert result is True
@@ -131,15 +142,14 @@ async def test_ingest_indexes_content_text(ingestor, mock_session):
 @pytest.mark.asyncio
 async def test_ingest_skips_when_no_project(ingestor, mock_session):
     product = _make_product(content_text="some text")
-    mock_scalar = MagicMock()
-    mock_scalar.scalar_one_or_none = MagicMock(return_value=product)
-    mock_session.execute.return_value = mock_scalar
+    _answer_product_then_project(mock_session, product)
 
     result = await ingestor.ingest(
         mock_session,
         work_product_id=str(product.id),
         project_id=None,
         work_item_identifier="MVA-2",
+        company_id=_COMPANY,
     )
 
     assert result is False
@@ -158,6 +168,7 @@ async def test_ingest_returns_false_for_missing_product(ingestor, mock_session):
         work_product_id=str(uuid.uuid4()),
         project_id=str(uuid.uuid4()),
         work_item_identifier="MVA-3",
+        company_id=_COMPANY,
     )
     assert result is False
 
@@ -167,15 +178,14 @@ async def test_ingest_skips_binary_storage_path(ingestor, mock_session):
     product = _make_product(
         storage_path="/tmp/binary.png"  # nosec B108  # test/controlled code uses tmpdir intentionally
     )
-    mock_scalar = MagicMock()
-    mock_scalar.scalar_one_or_none = MagicMock(return_value=product)
-    mock_session.execute.return_value = mock_scalar
+    _answer_product_then_project(mock_session, product)
 
     result = await ingestor.ingest(
         mock_session,
         work_product_id=str(product.id),
         project_id=str(uuid.uuid4()),
         work_item_identifier="MVA-4",
+        company_id=_COMPANY,
     )
 
     assert result is False
@@ -185,15 +195,14 @@ async def test_ingest_skips_binary_storage_path(ingestor, mock_session):
 @pytest.mark.asyncio
 async def test_ingest_skips_product_with_no_content(ingestor, mock_session):
     product = _make_product()  # no content_text, no storage_path
-    mock_scalar = MagicMock()
-    mock_scalar.scalar_one_or_none = MagicMock(return_value=product)
-    mock_session.execute.return_value = mock_scalar
+    _answer_product_then_project(mock_session, product)
 
     result = await ingestor.ingest(
         mock_session,
         work_product_id=str(product.id),
         project_id=str(uuid.uuid4()),
         work_item_identifier="MVA-5",
+        company_id=_COMPANY,
     )
 
     assert result is False
@@ -217,6 +226,7 @@ async def test_ingest_all_pending_calls_ingest_for_each(ingestor, mock_session):
             work_item_id=str(item_id),
             project_id=str(uuid.uuid4()),
             work_item_identifier="MVA-6",
+            company_id=_COMPANY,
         )
 
     assert count == 2
@@ -244,6 +254,7 @@ async def test_ingest_all_pending_counts_only_successful(ingestor, mock_session)
             work_item_id=str(item_id),
             project_id=str(uuid.uuid4()),
             work_item_identifier="MVA-7",
+            company_id=_COMPANY,
         )
 
     assert count == 1
@@ -295,34 +306,29 @@ async def test_ingest_enforces_write_guard_on_ancestor_collection(ingestor, mock
 
 
 @pytest.mark.asyncio
-async def test_ingest_skips_guard_when_no_company_id(ingestor, mock_session):
-    """Verify ingest() does not call guard if company_id is not provided."""
-    product_id = uuid.uuid4()
-    project_id = uuid.uuid4()
+async def test_ingest_asks_the_write_guard_about_the_projects_company(ingestor, mock_session):
+    """Every ingest is guarded: the guard gets the caller's company and the project's (#15989)."""
+    owner = str(uuid.uuid4())
+    _answer_product_then_project(mock_session, _make_product(), company_id=owner)
+    with patch("llc.kb.artifact_ingestor.assert_not_writing_to_ancestor_kb", new=AsyncMock()) as guard:
+        await ingestor.ingest(
+            mock_session,
+            work_product_id=str(uuid.uuid4()),
+            project_id=str(uuid.uuid4()),
+            work_item_identifier="MVA-999",
+            company_id=_COMPANY,
+        )
+    guard.assert_awaited_once_with(requester_org_id=_COMPANY, target_org_id=owner, session=mock_session)
 
-    product = _make_product(id=product_id, content_text="test content")
-    product_result = MagicMock()
-    product_result.scalar_one_or_none.return_value = product
 
-    mock_session.execute.return_value = product_result
-
-    with patch(
-        "llc.kb.artifact_ingestor.assert_not_writing_to_ancestor_kb",
-        new=AsyncMock(),
-    ) as mock_guard:
-        # Mock ChromaDB client
-        mock_client = AsyncMock()
-        mock_collection = AsyncMock()
-        mock_client.get_or_create_collection.return_value = mock_collection
-
-        with patch("llc.kb.artifact_ingestor.kb_chroma_client", new=AsyncMock(return_value=mock_client)):
-            await ingestor.ingest(
-                mock_session,
-                work_product_id=str(product_id),
-                project_id=str(project_id),
-                work_item_identifier="MVA-999",
-                company_id=None,  # No company_id, guard should not be called
-            )
-
-        # Guard should not be called if company_id is None
-        mock_guard.assert_not_called()
+@pytest.mark.asyncio
+async def test_ingest_has_no_unguarded_form(ingestor, mock_session):
+    """Before #15989 a caller that named no company skipped the guard; now the call itself fails."""
+    with pytest.raises(TypeError, match="company_id"):
+        await ingestor.ingest(
+            mock_session,
+            work_product_id=str(uuid.uuid4()),
+            project_id=str(uuid.uuid4()),
+            work_item_identifier="MVA-999",
+        )
+    mock_session.execute.assert_not_awaited()

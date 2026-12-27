@@ -270,11 +270,9 @@ class PortabilityImportMixin:
             self.session, template, company_id, run.created_entities, run.skipped, run.warnings, create_item, run.landed
         )
 
-    async def _goal_titles_exist(self, titles: List[str], company_id: Optional[uuid.UUID] = None) -> List[str]:
+    async def _goal_titles_exist(self, titles: List[str], company_id: uuid.UUID) -> List[str]:
         if not titles:
             return []
-        q = select(LLCGoal.title).where(LLCGoal.title.in_(titles))
-        if company_id is not None:
-            q = q.where(LLCGoal.company_id == str(company_id))
+        q = select(LLCGoal.title).where(LLCGoal.title.in_(titles), LLCGoal.company_id == str(company_id))
         result = await self.session.execute(q)
         return [r[0] for r in result]

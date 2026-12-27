@@ -127,6 +127,7 @@ async def test_write_from_run_calls_diary_and_patterns() -> None:
             status="succeeded",
             work_item_id="item-1",
             context_snapshot={"title": "Do something"},
+            company_id=None,
         )
 
     m_diary.assert_awaited_once()
@@ -140,7 +141,7 @@ async def test_write_from_run_skips_non_terminal_status() -> None:
         patch.object(writer, "_write_diary_entry", new=AsyncMock()) as m_diary,
         patch.object(writer, "_write_patterns", new=AsyncMock()) as m_patterns,
     ):
-        await writer.write_from_run(run_id="run-x", agent_id="agent-A", status="running")
+        await writer.write_from_run(run_id="run-x", agent_id="agent-A", status="running", company_id=None)
 
     m_diary.assert_not_awaited()
     m_patterns.assert_not_awaited()
@@ -153,7 +154,7 @@ async def test_write_from_run_failed_status_is_terminal() -> None:
         patch.object(writer, "_write_diary_entry", new=AsyncMock()) as m_diary,
         patch.object(writer, "_write_patterns", new=AsyncMock()),
     ):
-        await writer.write_from_run(run_id="run-f", agent_id="agent-A", status="failed")
+        await writer.write_from_run(run_id="run-f", agent_id="agent-A", status="failed", company_id=None)
 
     m_diary.assert_awaited_once()
 
@@ -166,7 +167,7 @@ async def test_write_from_run_handles_diary_exception() -> None:
         patch.object(writer, "_write_patterns", new=AsyncMock()),
     ):
         # Must not raise — write_from_run is fully best-effort
-        await writer.write_from_run(run_id="run-err", agent_id="agent-A", status="succeeded")
+        await writer.write_from_run(run_id="run-err", agent_id="agent-A", status="succeeded", company_id=None)
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +267,7 @@ async def test_write_patterns_skips_when_no_outcomes() -> None:
 
     with patch.dict(sys.modules, {"knowledge._composed": knowledge_mod}):
         writer = AgentDiaryKbWriter()
-        await writer._write_patterns("run-1", "agent-A", "succeeded", {"outcomes": []})
+        await writer._write_patterns("run-1", "agent-A", "succeeded", {"outcomes": []}, company_id=None)
 
     kb_mock.store_fact.assert_not_awaited()
 
@@ -278,7 +279,7 @@ async def test_write_patterns_skips_when_no_snapshot() -> None:
 
     with patch.dict(sys.modules, {"knowledge._composed": knowledge_mod}):
         writer = AgentDiaryKbWriter()
-        await writer._write_patterns("run-1", "agent-A", "succeeded", None)
+        await writer._write_patterns("run-1", "agent-A", "succeeded", None, company_id=None)
 
     kb_mock.store_fact.assert_not_awaited()
 
@@ -308,7 +309,7 @@ async def test_write_patterns_indexes_learned_strategy() -> None:
 
     with patch.dict(sys.modules, {"knowledge._composed": knowledge_mod, **tpl_modules}):
         writer = AgentDiaryKbWriter()
-        await writer._write_patterns("run-1", "agent-A", "succeeded", snap)
+        await writer._write_patterns("run-1", "agent-A", "succeeded", snap, company_id=None)
 
     kb_mock.store_fact.assert_awaited_once()
     call_kwargs = kb_mock.store_fact.call_args.kwargs
@@ -327,7 +328,7 @@ async def test_write_patterns_swallows_learner_exception() -> None:
     with patch.dict(sys.modules, tpl_modules):
         writer = AgentDiaryKbWriter()
         # Must not raise
-        await writer._write_patterns("run-1", "agent-A", "failed", snap)
+        await writer._write_patterns("run-1", "agent-A", "failed", snap, company_id=None)
 
 
 # ---------------------------------------------------------------------------

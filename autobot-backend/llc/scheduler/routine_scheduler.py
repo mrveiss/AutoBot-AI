@@ -88,7 +88,8 @@ class RoutineScheduler:
             svc = RoutineService()
             factory = get_async_session_factory()
             async with factory() as session:
-                routines = await svc.list(session, status=RoutineStatus.ACTIVE, limit=10000)
+                # One scheduler runs the routines of every company.
+                routines = await svc.list(session, company_id=None, status=RoutineStatus.ACTIVE, limit=10000)
         except Exception as exc:
             logger.warning("Failed to load routines for scheduling: %s", exc)
             return

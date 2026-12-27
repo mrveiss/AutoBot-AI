@@ -95,7 +95,8 @@ class AgentDiaryKbWriter:
         status: str,
         work_item_id: Optional[str] = None,
         context_snapshot: Optional[Dict[str, Any]] = None,
-        company_id: Optional[str] = None,
+        *,
+        company_id: Optional[str],
         session: Optional[AsyncSession] = None,
     ) -> None:
         """Write diary entry and patterns for a completed heartbeat run.
@@ -106,7 +107,7 @@ class AgentDiaryKbWriter:
             status: Terminal status — ``"succeeded"`` or ``"failed"``.
             work_item_id: Optional work item the run was scoped to.
             context_snapshot: JSONB snapshot from ``LLCHeartbeatRun.context_snapshot``.
-            company_id: UUID of the requester's company (for write guard).
+            company_id: UUID of the requester's company (for write guard); ``None`` for a run without a work item.
             session: Async SQLAlchemy session (required if company_id is provided).
 
         Raises:
@@ -242,7 +243,7 @@ class AgentDiaryKbWriter:
         agent_id: str,
         status: str,
         context_snapshot: Optional[Dict[str, Any]],
-        company_id: Optional[str] = None,
+        company_id: Optional[str],
     ) -> None:
         """Run TaskPatternLearner on available outcomes and index results."""
         try:

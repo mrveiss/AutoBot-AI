@@ -151,7 +151,7 @@ async def test_a_new_child_of_an_old_parent_with_no_project_must_name_one(sessio
 
 async def test_updating_an_old_item_with_no_project_works_when_project_and_parent_are_untouched(session):
     old = await _legacy(session, T.TASK)
-    updated = await WorkItemService().update(session, str(old.id), title="renamed", priority="high")
+    updated = await WorkItemService().update(session, str(old.id), title="renamed", priority="high", company_id=COMPANY)
     assert updated.title == "renamed" and updated.project_id is None
 
 
@@ -160,14 +160,14 @@ async def test_moving_an_old_item_with_no_project_under_a_project_less_parent_is
     old_pbi = await _legacy(session, T.PBI)
     old_task = await _legacy(session, T.TASK)
     with pytest.raises(ProjectRequired):
-        await WorkItemService().update(session, str(old_task.id), parent_id=str(old_pbi.id))
+        await WorkItemService().update(session, str(old_task.id), parent_id=str(old_pbi.id), company_id=COMPANY)
     assert old_task.parent_id is None
 
 
 async def test_moving_an_old_item_with_no_project_under_a_parent_with_one_gives_it_that_project(session):
     epic = await _make(session, T.EPIC)
     old_pbi = await _legacy(session, T.PBI)
-    moved = await WorkItemService().update(session, str(old_pbi.id), parent_id=str(epic.id))
+    moved = await WorkItemService().update(session, str(old_pbi.id), parent_id=str(epic.id), company_id=COMPANY)
     assert str(moved.project_id) == PROJECT
 
 
@@ -189,14 +189,14 @@ async def test_parent_from_another_company_is_refused(session):
 async def test_self_parent_is_refused(session):
     pbi = await _make(session, T.PBI)
     with pytest.raises(HierarchyViolation, match="own parent"):
-        await WorkItemService().update(session, str(pbi.id), parent_id=str(pbi.id))
+        await WorkItemService().update(session, str(pbi.id), parent_id=str(pbi.id), company_id=COMPANY)
 
 
 async def test_cycle_is_refused_and_the_walk_terminates(session):
     task = await _legacy(session, T.TASK)
     pbi = await _legacy(session, T.PBI, parent_id=task.id)  # legacy: a PBI under its own Task
     with pytest.raises(HierarchyViolation, match="cycle"):
-        await WorkItemService().update(session, str(task.id), parent_id=str(pbi.id))
+        await WorkItemService().update(session, str(task.id), parent_id=str(pbi.id), company_id=COMPANY)
 
 
 async def test_a_parent_chain_that_already_loops_is_refused_not_walked_forever(session):
@@ -227,7 +227,7 @@ async def test_reparenting_moves_the_whole_subtree(session):
     pbi = await _make(session, T.PBI, parent=epic_a)
     task = await _make(session, T.TASK, parent=pbi)
     sub = await _make(session, T.SUBTASK, parent=task)
-    await WorkItemService().update(session, str(pbi.id), parent_id=str(epic_b.id))
+    await WorkItemService().update(session, str(pbi.id), parent_id=str(epic_b.id), company_id=COMPANY)
     for row in (pbi, task, sub):
         await session.refresh(row)
         assert str(row.project_id) == other
@@ -238,11 +238,11 @@ async def test_update_that_leaves_parent_alone_works_on_an_invalid_row(session):
     epic_proj = str(uuid.uuid4())
     epic = await _make(session, T.EPIC, project=epic_proj)
     bad = await _legacy(session, T.TASK, parent_id=epic.id, project_id=PROJECT)  # wrong type, wrong project
-    updated = await WorkItemService().update(session, str(bad.id), title="renamed")
+    updated = await WorkItemService().update(session, str(bad.id), title="renamed", company_id=COMPANY)
     assert updated.title == "renamed"
     assert updated.parent_id == epic.id and str(updated.project_id) == PROJECT
     # passing the unchanged parent back (a form that resends every field) is also not a re-check
-    await WorkItemService().update(session, str(bad.id), parent_id=str(epic.id), title="again")
+    await WorkItemService().update(session, str(bad.id), parent_id=str(epic.id), title="again", company_id=COMPANY)
 
 
 async def test_the_read_only_report_names_invalid_rows_and_changes_nothing(session):
@@ -351,7 +351,7 @@ async def test_agent_create_task_without_a_project_gets_an_error_it_can_act_on(s
 async def test_agent_create_task_under_a_parent_inherits_its_project(session):
     pbi = await _make(session, T.PBI)
     made = await _create_task(session, COMPANY, None, {"title": "child", "parent_id": str(pbi.id)})
-    row = await WorkItemService().get(session, made["entity_id"])
+    row = await WorkItemService().get(session, made["entity_id"], company_id=COMPANY)
     assert str(row.project_id) == PROJECT and row.parent_id == pbi.id
 
 
@@ -360,7 +360,7 @@ async def test_template_seed_goes_through_the_rules_into_the_template_project(se
     template = {"work_items": [{"title": "Seed", "type": "epic", "is_seed": True, "project_id": "old-p"}]}
     svc = PortabilityService(session=session)
     await svc._import_seed_items(template, uuid.UUID(COMPANY), {"old-p": PROJECT}, created, skipped, warnings)
-    row = await WorkItemService().get(session, created["work_items"][0])
+    row = await WorkItemService().get(session, created["work_items"][0], company_id=COMPANY)
     assert str(row.project_id) == PROJECT and row.type == T.EPIC and skipped["work_items"] == []
 
 
@@ -442,7 +442,7 @@ async def test_detaching_a_projectless_legacy_item_enforces_the_project_rule(ses
     epic = await _legacy(session, T.EPIC)
     pbi = await _legacy(session, T.PBI, parent_id=epic.id)  # legacy: neither has a project
     with pytest.raises(ProjectRequired):
-        await WorkItemService().update(session, str(pbi.id), parent_id=None)
+        await WorkItemService().update(session, str(pbi.id), parent_id=None, company_id=COMPANY)
     await session.refresh(pbi)
     assert pbi.parent_id == epic.id
 
@@ -450,11 +450,13 @@ async def test_detaching_a_projectless_legacy_item_enforces_the_project_rule(ses
 async def test_detaching_an_item_that_has_a_project_is_allowed_and_a_noop_detach_stays_a_noop(session):
     epic = await _make(session, T.EPIC, project=PROJECT)
     pbi = await _make(session, T.PBI, parent=epic)
-    await WorkItemService().update(session, str(pbi.id), parent_id=None)
+    await WorkItemService().update(session, str(pbi.id), parent_id=None, company_id=COMPANY)
     await session.refresh(pbi)
     assert pbi.parent_id is None and str(pbi.project_id) == PROJECT
     legacy = await _legacy(session, T.EPIC)  # no parent, no project: nothing changes, so nothing is checked
-    assert (await WorkItemService().update(session, str(legacy.id), title="x", parent_id=None)).title == "x"
+    assert (
+        await WorkItemService().update(session, str(legacy.id), title="x", parent_id=None, company_id=COMPANY)
+    ).title == "x"
 
 
 async def test_unfiled_recovery_with_no_work_item_lands_in_the_company_activity_feed(session):
