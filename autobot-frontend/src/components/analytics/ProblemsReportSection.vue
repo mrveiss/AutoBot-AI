@@ -125,7 +125,7 @@
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import { useShowMore } from '@autobot/ui'
+import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
@@ -173,7 +173,7 @@ const problemsBySeverity = useGroupingMemo(
     }
     props.problems.forEach(p => {
       const sev = (p.severity || 'low').toLowerCase()
-      if (groups[sev]) groups[sev].push(p)
+      ownValue(groups, sev, null)?.push(p)
     })
     return groups
   },
@@ -184,7 +184,7 @@ const problemsBySeverity = useGroupingMemo(
 // Issue #4036: Memoized complex grouping with severity counts
 const problemsByType = useGroupingMemo(
   () => {
-    const groups: Record<string, { problems: Problem[], severityCounts: Record<string, number> }> = {}
+    const groups: Record<string, { problems: Problem[], severityCounts: Record<string, number> }> = Object.create(null)
     props.problems.forEach(p => {
       const type = p.problem_type || p.type || 'unknown'
       if (!groups[type]) {
@@ -192,7 +192,7 @@ const problemsByType = useGroupingMemo(
       }
       groups[type].problems.push(p)
       const sev = (p.severity || 'low').toLowerCase()
-      if (groups[type].severityCounts[sev] !== undefined) {
+      if (ownValue(groups[type].severityCounts, sev, null) !== null) {
         groups[type].severityCounts[sev]++
       }
     })

@@ -451,7 +451,7 @@ const scoreCircle = computed(() => {
 const categoryStats = computed(() => {
   if (!lastResult.value) return []
 
-  const stats: Record<string, { critical: number; high: number; medium: number; low: number; total: number }> = {}
+  const stats: Record<string, { critical: number; high: number; medium: number; low: number; total: number }> = Object.create(null)
 
   lastResult.value.issues.forEach(issue => {
     if (!stats[issue.category]) {

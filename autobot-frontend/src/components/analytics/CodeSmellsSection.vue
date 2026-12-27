@@ -200,7 +200,7 @@ const summary = computed(() => summarizeSmells(props.smells))
 // Issue #4036: Memoized type grouping with severity counts
 const smellsByType = useGroupingMemo(
   () => {
-    const groups: Record<string, { smells: CodeSmell[], severityCounts: Record<string, number> }> = {}
+    const groups: Record<string, { smells: CodeSmell[], severityCounts: Record<string, number> }> = Object.create(null)
     props.smells.forEach(s => {
       const type = s.smell_type || 'unknown'
       const group = ownValue(groups, type, { smells: [], severityCounts: summary.value.byType[type] })

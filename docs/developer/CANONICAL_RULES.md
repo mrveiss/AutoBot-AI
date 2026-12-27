@@ -42,8 +42,12 @@ Added in PR for issue #10577 (umbrella #10569). All rules are Python AST rules r
 |---|---|---|---|---|---|
 | `fe-table-lookup-fallback` | #24005 | Frontend | block | `table[key] ?? fallback` or `\|\|` on a plain table: for a key such as `constructor` it finds what every object inherits. Use `ownValue(table, key, fallback)` from `@autobot/ui` | 0 |
 
-It is a text rule: it knows a table by its declaration in the same file or by an UPPER_CASE name. A table reached
-through a chain the file does not declare (`store.statuses[id]`) is left to review.
+It is a text rule: it knows a table by its declaration in the same file or by an UPPER_CASE name. Left to review:
+
+- a table reached through a chain the file does not declare (`store.statuses[id]`), or kept in a class field or an object;
+- a literal looked up in place (`{...}[key] ?? x`), and a member of the entry (`table[key]?.length ?? 0`);
+- a fallback in another statement: `if (table[key])`, `table[key] ? a : b`. Use `ownValue(table, key, null)` there too;
+- filling a table by keys from outside (`if (!groups[key]) groups[key] = []`): start it as `Object.create(null)`.
 
 **Severity rationale:**
 

@@ -544,7 +544,7 @@ const legendItems = useGroupingMemo(
 // Issue #4036: Memoized grouping - avoid recalculating pattern categories
 const patternsByCategory = useGroupingMemo(
   () => {
-    const grouped: Record<string, Pattern[]> = {}
+    const grouped: Record<string, Pattern[]> = Object.create(null)
     patterns.value.forEach(pattern => {
       if (!grouped[pattern.category]) {
         grouped[pattern.category] = []

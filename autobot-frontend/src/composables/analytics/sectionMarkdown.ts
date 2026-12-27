@@ -292,7 +292,11 @@ function _generateEnvCategories(env: EnvExportData): string {
 
 function _generateEnvHardcodedValues(env: EnvExportData): string {
   if (!env.hardcoded_values || env.hardcoded_values.length === 0) return ''
-  const byPriority = { high: [], medium: [], low: [] } as Record<string, typeof env.hardcoded_values>
+  const byPriority: Record<string, typeof env.hardcoded_values> = Object.assign(Object.create(null), {
+    high: [],
+    medium: [],
+    low: [],
+  })
   env.hardcoded_values.forEach(v => {
     const sev = (v.severity || 'low').toLowerCase()
     if (!byPriority[sev]) byPriority[sev] = []

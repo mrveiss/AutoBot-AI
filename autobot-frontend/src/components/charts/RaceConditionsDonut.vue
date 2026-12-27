@@ -175,7 +175,8 @@ function formatCategoryLabel(category: string): string {
   }
 
   const key = category.toLowerCase().replace(/[^a-z_]/g, '_').replace(/__+/g, '_')
-  if (labels[key]) return labels[key]
+  const label = ownValue(labels, key, null)
+  if (label) return label
 
   // Convert snake_case to Title Case
   return category
