@@ -29,6 +29,9 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   const router = useRouter()
   const chatStore = useChatStore()
 
+  // Loaded on use, because this composable is part of the app's first load.
+  const chatController = async () => (await import('@/models/controllers')).useChatController()
+
   // The page first, then the chat: the open chat is saved as that of the page on screen, so on a company's CEO
   // page a personal chat would replace the company's (#24031). False when the way did not end on /chat.
   async function openChatPage(): Promise<boolean> {
@@ -44,7 +47,12 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
     const chosen = chatStore.sessions.filter((s) => !s.unlisted)[index]?.id // an unlisted one has its own page
     if (!chosen) return
     logger.debug(`switching to session ${index}`)
-    if (await openChatPage()) chatStore.switchToSession(chosen)
+    if (!(await openChatPage())) return
+    try {
+      await (await chatController()).switchToSession(chosen) // the controller's: it loads the messages too (#24051)
+    } catch (error) {
+      logger.error('Could not open the chat:', error)
+    }
   }
 
   // Ctrl/Cmd+K — command palette
@@ -59,10 +67,8 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
     logger.debug('new chat shortcut')
     if (!(await openChatPage())) return
     try {
-      // The controller's: the server has the chat too, so a file can go to it before the first message. Loaded on
-      // use, because this composable is part of the app's first load.
-      const { useChatController } = await import('@/models/controllers')
-      await useChatController().createNewSession()
+      // The controller's: the server has the chat too, so a file can go to it before the first message.
+      await (await chatController()).createNewSession()
     } catch (error) {
       logger.error('Could not start a new chat:', error) // the controller tells the person when the server refused
     }

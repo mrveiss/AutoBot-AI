@@ -17,6 +17,7 @@ import { clearForReload, importLoadedSessions } from './loadedSessions'
 import { adoptCreatedSession, companyMetadata } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
+import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
@@ -138,6 +139,8 @@ export class ChatController {
       originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
+      // #24051: making a chat for this message, or a list loaded in between, ended the indicator
+      if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true)
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',
@@ -229,8 +232,13 @@ export class ChatController {
     }
   }
 
+  /** An answer runs in the chat, or an approval waits there. */
+  private isBusy(sessionId: string): boolean {
+    return this._activeStreams.has(sessionId) || this.chatStore.isPendingApproval(sessionId)
+  }
+
   /** #21357: the open chat shows typing while it has a generating operation that is not paused for approval. */
-  private syncTyping(sessionId: string | undefined): void {
+  syncTyping(sessionId: string | undefined): void {
     if (!this.isOpenChat(sessionId)) return
     const generating = sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)
     this.chatStore.setTyping(generating)
@@ -617,7 +625,8 @@ export class ChatController {
         return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      clearForReload(this.chatStore, held) // clear first: no duplicates
+      const listed = new Set(Array.isArray(sessions) ? sessions.map((s) => s.id) : [])
+      clearForReload(this.chatStore, held, (id) => listed.has(id) && this.isBusy(id)) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)
@@ -778,6 +787,7 @@ export class ChatController {
     // the local store and persisted state.
     try {
       const beforeCount = this.chatStore.sessions.length
+      const openBefore = this.chatStore.currentSessionId
 
       this.chatStore.deleteSession(sessionId)
 
@@ -785,27 +795,11 @@ export class ChatController {
       if (afterCount < beforeCount) {
         logger.debug('Chat successfully deleted from store:', sessionId)
 
-        // Pinia persistence is automatic; give it a tick to flush to localStorage
-        // before verifying below.
-        await new Promise(resolve => setTimeout(resolve, 100))
+        // #24051: the chat that opens in its place gets its messages and its indicator, like one the person picks
+        const next = this.chatStore.currentSessionId
+        if (next && next !== openBefore) void this.switchToSession(next)
 
-        // Verify persistence by checking localStorage directly
-        try {
-          const persistedData = localStorage.getItem('autobot-chat-store')
-          if (persistedData) {
-            const parsed = JSON.parse(persistedData)
-            const persistedSession = parsed.sessions?.find(
-              (s: { id?: string }) => s.id === sessionId
-            )
-            if (!persistedSession) {
-              logger.debug('Chat deletion confirmed in localStorage')
-            } else {
-              logger.warn('Chat still exists in localStorage - persistence may have failed')
-            }
-          }
-        } catch (persistError) {
-          logger.warn('Could not verify localStorage persistence:', persistError)
-        }
+        await confirmDeletionPersisted(sessionId)
       } else {
         logger.warn('Store deletion did not reduce session count - session may not have existed')
       }

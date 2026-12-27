@@ -1065,6 +1065,7 @@ const initializeChatInterface = async () => {
         // Backend JSON boundary: raw session objects match ChatSession at runtime
         store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
         closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
+        controller.syncTyping(store.currentSessionId ?? undefined) // a stale indicator ends, a running answer's stays
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)

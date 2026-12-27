@@ -10,8 +10,8 @@ import { useChatStore } from '@/stores/useChatStore'
 import { companySessionKey, PERSONAL_SESSION_KEY } from '@/stores/chatSurfaceSession'
 import { navigateTo } from '@/test/utils/navigate'
 
-const h = vi.hoisted(() => ({ createNewSession: vi.fn() }))
-vi.mock('@/models/controllers', () => ({ useChatController: () => ({ createNewSession: h.createNewSession }) }))
+const h = vi.hoisted(() => ({ createNewSession: vi.fn(), switchToSession: vi.fn() }))
+vi.mock('@/models/controllers', () => ({ useChatController: () => h }))
 
 function makeKeyEvent(key: string, opts: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', {
@@ -30,6 +30,7 @@ describe('useGlobalShortcuts', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     h.createNewSession.mockImplementation(async () => useChatStore().createNewSession())
+    h.switchToSession.mockReset().mockImplementation(async (id: string) => useChatStore().switchToSession(id))
     router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -165,7 +166,8 @@ describe('useGlobalShortcuts', () => {
     document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
     await flushPromises()
 
-    expect(switchSpy).toHaveBeenCalledWith(sessionId)
+    await vi.waitFor(() => expect(switchSpy).toHaveBeenCalledWith(sessionId))
+    expect(h.switchToSession).toHaveBeenCalledWith(sessionId) // the controller's, which loads the messages (#24051)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
   })
 
@@ -193,6 +195,7 @@ describe('useGlobalShortcuts', () => {
     await flushPromises()
 
     expect(switchSpy).not.toHaveBeenCalled()
+    expect(h.switchToSession).not.toHaveBeenCalled()
     expect(pushSpy).not.toHaveBeenCalled()
   })
 
@@ -223,7 +226,8 @@ describe('useGlobalShortcuts', () => {
     document.dispatchEvent(makeKeyEvent('9', { ctrlKey: true }))
     await flushPromises()
 
-    expect(switchSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(switchSpy).toHaveBeenCalledTimes(1))
+    expect(h.switchToSession).toHaveBeenCalledWith(ids[0])
     expect(pushSpy).toHaveBeenCalledWith('/chat')
   })
 
@@ -264,7 +268,7 @@ describe('useGlobalShortcuts', () => {
       const store = await onCeoPage()
       document.dispatchEvent(makeKeyEvent('1', { ctrlKey: true }))
       await flushPromises()
-      expect(store.currentSessionId).toBe('p1')
+      await vi.waitFor(() => expect(store.currentSessionId).toBe('p1'))
       expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe('p1')
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
     })
