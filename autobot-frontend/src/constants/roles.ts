@@ -75,6 +75,6 @@ export const ROLE_RANK: Readonly<Record<Role, number>> = ROLE_PRIORITY
 
 /** True when `role` meets or exceeds `minRole` in the ranking above. Unknown/missing `role` never meets any `minRole`. */
 export function meetsMinRole(role: string | null | undefined, minRole: Role): boolean {
-  if (!role || !(role in ROLE_RANK)) return false
+  if (!role || !Object.hasOwn(ROLE_RANK, role)) return false
   return ROLE_RANK[role as Role] >= ROLE_RANK[minRole]
 }

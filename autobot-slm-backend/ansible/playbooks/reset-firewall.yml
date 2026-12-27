@@ -30,6 +30,7 @@
       include_role:
         name: common
         tasks_from: main
+      # #20782: no `apply`, the role's own tasks carry both tags
       tags: ['firewall', 'firewall-reset']
 
     - name: Display post-reset firewall status

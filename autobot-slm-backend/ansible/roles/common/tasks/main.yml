@@ -127,6 +127,8 @@
   when: ufw_reset_rules | default(false) | bool
   tags: ['common', 'firewall', 'firewall-reset']
 
+# #20782: `firewall-reset` on every rule task below too: the reset turns the firewall on again without its
+# allow rules (SSH among them), so a run limited to that tag has to put them back.
 - name: "Common | Configure firewall - Set default policies"
   ufw:
     state: enabled
@@ -137,7 +139,7 @@
     - { direction: 'outgoing', policy: "{{ ufw_default_outgoing_policy }}" }
     - { direction: 'routed', policy: "{{ ufw_default_routed_policy }}" }
   become: true
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 - name: "Common | Allow all localhost traffic (#2722)"
   ufw:
@@ -146,12 +148,12 @@
     to_ip: 127.0.0.1
     comment: "Allow localhost"
   become: true
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 - name: "Common | Merge base and role-specific firewall rules (#894)"
   set_fact:
     merged_firewall_rules: "{{ (security.base_firewall_rules | default([])) + (security.firewall_rules | default([])) }}"
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 - name: "Common | Configure firewall - Apply merged rules (#894)"
   ufw:
@@ -165,20 +167,20 @@
   become: true
   notify: reload firewall
   when: merged_firewall_rules | length > 0
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 - name: "Common | Configure firewall - Set logging level (#887)"
   ufw:
     logging: "{{ ufw_logging }}"
   become: true
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 - name: "Common | Enable firewall"
   ufw:
     state: enabled
   become: true
   when: ufw_enabled | bool
-  tags: ['common', 'firewall']
+  tags: ['common', 'firewall', 'firewall-reset']
 
 # #9956: Identify the SLM manager by `slm_server` group membership, NOT by a
 # hardcoded display name or name-substring. The wizard may label the node
@@ -274,6 +276,9 @@
 # unbounded and can fill /var, taking down every service at once.
 - name: "Common | Configure unified /var/log/autobot log rotation (#12294)"
   ansible.builtin.include_tasks: logrotate.yml
+  args:
+    apply:
+      tags: [common, logging, logrotate]
   tags: ['common', 'logging', 'logrotate']
 
 - name: "Common | Display configuration summary"

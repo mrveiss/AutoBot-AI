@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ApiResponse, RequestOptions } from '@/types/models'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { silenceLimit } from '@/utils/silenceLimit'
 import { describeFailedResponse, extractErrorMessage, isRequestTimeout } from '@/utils/errorExtract'
 import { getApiBase, getBackendUrl } from '@/config/ssot-config'
 import i18n from '@/i18n'
@@ -130,52 +131,48 @@ export class ApiRepository {
       ...options
     }
 
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout)
+    const silence = silenceLimit(this.timeout)
 
     try {
-      const response = await fetchWithAuth(url, {
+      const answer = await fetchWithAuth(url, {
         ...config,
-        signal: controller.signal
+        signal: silence.signal
       })
 
       const endTime = performance.now()
 
-      if (!response.ok) {
-        this.trackApiCall(method, endpoint, startTime, endTime, response.status)
+      if (!answer.ok) {
+        this.trackApiCall(method, endpoint, startTime, endTime, answer.status)
         // #17528: read the body before throwing. Every reason the backend computed for
         // the rejection lives there, and this line used to discard all of it -- the
         // knowledge upload endpoint tells a user their PDF is a scan needing OCR, names
         // the 10MB limit and lists the accepted extensions, and none of it ever arrived.
         //
-        // The abort timer stays ARMED across that read and is cleared after it. Reading
-        // the body is a second trip to the network: a server that sends headers and then
-        // stalls would otherwise hang here forever, because clearing the timer first
-        // disarms the only thing that bounds it. Aborting mid-read rejects response.text(),
-        // which describeFailedResponse catches, so the deadline degrades to the bare
+        // The silence limit stays armed across that read: a server that sends headers and
+        // then stalls would otherwise hang here forever. Aborting mid-read rejects
+        // response.text(), which describeFailedResponse catches, so it degrades to the bare
         // status line instead of a hang.
-        const message = await describeFailedResponse(response)
-        clearTimeout(timeoutId)
+        const message = await describeFailedResponse(silence.follow(answer))
         throw new Error(message)
       }
 
-      clearTimeout(timeoutId)
-
-      const contentType = response.headers.get('content-type')
+      const contentType = answer.headers.get('content-type')
 
       // CRITICAL FIX: For streaming responses, return raw Response without consuming body
       if (contentType?.includes('text/event-stream')) {
-        this.trackApiCall(method, endpoint, startTime, endTime, response.status)
+        silence.stop() // a stream may be silent for long, and its reader watches it
+        this.trackApiCall(method, endpoint, startTime, endTime, answer.status)
         return {
-          data: response as unknown as T, // Return raw response for streaming
-          ok: response.ok,
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers
+          data: answer as unknown as T, // Return raw response for streaming
+          ok: answer.ok,
+          status: answer.status,
+          statusText: answer.statusText,
+          headers: answer.headers
         } as ApiResponse<T>
       }
 
-      // Parse response data for non-streaming responses
+      // Parse response data for non-streaming responses; a body that stalls ends as a timeout (#23996)
+      const response = silence.follow(answer)
       let data: T
 
       if (contentType?.includes('application/json')) {
@@ -185,6 +182,7 @@ export class ApiRepository {
       } else {
         data = await response.blob() as T
       }
+      silence.stop()
 
       // Cache successful GET responses
       if (method === 'GET' && !options.skipCache) {
@@ -204,10 +202,10 @@ export class ApiRepository {
 
     } catch (error: unknown) {
       const endTime = performance.now()
-      clearTimeout(timeoutId)
+      silence.stop()
 
       if (error instanceof Error && error.name === 'AbortError') {
-        const timeoutError = new Error(`Request timeout: ${method} ${endpoint} took longer than ${this.timeout}ms`)
+        const timeoutError = new Error(`Request timeout: ${method} ${endpoint} got no data for ${this.timeout}ms`)
         // The only abort source is this request's own timer, so an abort here is a timeout (#21583).
         this.trackApiCall(method, endpoint, startTime, endTime, 'timeout', timeoutError, true)
         throw timeoutError

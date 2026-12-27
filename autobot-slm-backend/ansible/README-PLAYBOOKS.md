@@ -117,6 +117,8 @@ ansible-playbook update-all-nodes.yml --tags backend --skip-tags restart
 ansible-playbook update-all-nodes.yml --tags backend,npu
 ```
 
+A run with `--tags` updates only that part. Every run first fetches the code and builds the archives, also `--tags restart`. The nodes stay listed as not up to date until a full update has run.
+
 **Speed Comparison:**
 - Full provision: 5-10 minutes per node
 - Code update: 30 seconds per node

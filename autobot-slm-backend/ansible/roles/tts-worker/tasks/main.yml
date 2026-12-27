@@ -167,12 +167,16 @@
   ansible.builtin.include_role:
     name: python_interpreter
     public: true  # #16750: role defaults (python_interpreter_binary) must reach the pip tasks below
+    apply:
+      tags: [tts, venv]
   tags: ['tts', 'venv']
 
 - name: "TTS Worker | Enforce venv target Python version (env-drift fix)"
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: ensure_venv_version
+    apply:
+      tags: [tts, venv]
   vars:
     venv_path: "{{ tts_install_dir }}/venv"
     venv_python: "{{ python_interpreter_binary }}"
@@ -215,6 +219,9 @@
 # does it, shared with watermark_packages.yml so the watermark install reads the same manifest.
 - name: "TTS Worker | Read the manifest requirements this role installs (#18127, #23316)"
   ansible.builtin.include_tasks: manifest_requirements.yml
+  args:
+    apply:
+      tags: [tts, packages]
   tags: ['tts', 'packages']
 
 - name: "TTS Worker | Install torch CPU-only from the CPU wheel index"
@@ -238,6 +245,9 @@
 # file is staged onto the node first and read from there.
 - name: "Stage the manifests this node's pip step reads (#17246, #17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [always]
   when: not (autobot_shared_manifests_staged | default(false))
   # Tagged `always` for the reason update-all-nodes.yml gives at its own
   # staging task: the staged file is a precondition of the pip step below,
@@ -388,6 +398,9 @@
 # #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
 - name: "TTS Worker | Install the watermark packages (#23316)"
   ansible.builtin.include_tasks: watermark_packages.yml
+  args:
+    apply:
+      tags: [tts, packages]
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
@@ -399,6 +412,9 @@
 # rather than duplicated, so provisioning and update share one definition.
 - name: "TTS Worker | Deploy service files"
   ansible.builtin.include_tasks: code_only.yml
+  args:
+    apply:
+      tags: [tts, deploy]
   tags: ['tts', 'deploy']
 
 # ============================================================

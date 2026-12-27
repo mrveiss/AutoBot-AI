@@ -102,7 +102,7 @@ async def test_worker_status_sends_session_id_as_query_param():
         await get_worker_status(session_id="conversation-A")
 
     assert calls[0]["url"].endswith("/status")
-    assert calls[0]["payload"] == {"session_id": "conversation-A"}
+    assert calls[0]["payload"] == {"session_id": "conversation-A", "access": "operator"}  # #16562
 
 
 @pytest.mark.asyncio

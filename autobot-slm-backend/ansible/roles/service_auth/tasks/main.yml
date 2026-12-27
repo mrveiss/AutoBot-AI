@@ -7,11 +7,17 @@
 ---
 - name: "ServiceAuth | Deploy service keys"
   ansible.builtin.include_tasks: deploy-keys.yml
+  args:
+    apply:
+      tags: [service_auth, keys]
   when: service_auth_enabled | bool
   tags: ['service_auth', 'keys']
 
 - name: "ServiceAuth | Configure enforcement mode"
   ansible.builtin.include_tasks: configure-enforcement.yml
+  args:
+    apply:
+      tags: [service_auth, enforcement]
   when:
     - service_auth_enabled | bool
     - inventory_hostname in groups['backend']
@@ -19,6 +25,9 @@
 
 - name: "ServiceAuth | Configure systemd integration"
   ansible.builtin.include_tasks: configure-systemd.yml
+  args:
+    apply:
+      tags: [service_auth, systemd]
   when:
     - service_auth_enabled | bool
     - inventory_hostname in groups['backend']
@@ -26,11 +35,17 @@
 
 - name: "ServiceAuth | Configure monitoring"
   ansible.builtin.include_tasks: configure-monitoring.yml
+  args:
+    apply:
+      tags: [service_auth, monitoring]
   when: service_auth_enabled | bool
   tags: ['service_auth', 'monitoring']
 
 - name: "ServiceAuth | Configure rotation timer"
   ansible.builtin.include_tasks: configure-rotation-timer.yml
+  args:
+    apply:
+      tags: [service_auth, rotation]
   when:
     - service_auth_enabled | bool
     - service_auth_rotation_timer_enabled | bool

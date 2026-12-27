@@ -898,6 +898,8 @@
     ansible.builtin.include_role:
       name: python_interpreter
       tasks_from: resolve
+      apply:
+        tags: [always]
     tags: ['always']
 
   - name: Check if venv directory itself is a symlink (legacy layout)
@@ -1377,6 +1379,8 @@
   - name: "Backend | Configure PostgreSQL for user management (#2953)"
     ansible.builtin.include_role:
       name: postgresql
+      apply:
+        tags: [backend, postgresql]
     vars:
       db_user: "{{ backend_postgres_user | default('autobot_app') }}"
       db_env_prefix: "AUTOBOT"

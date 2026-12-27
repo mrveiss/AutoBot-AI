@@ -1,10 +1,11 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 //
-// The kit adapter maps every --aui-table-* token to a --tbl-* token (#14778). The SLM
-// must define each of those in every theme, contrast and mono included, or the mapped
-// value is invalid and the table loses its sizes, borders and type.
-import { readFileSync } from 'node:fs'
+// The kit adapter maps every --aui-table-* token to a --tbl-* token (#14778). Each must be
+// defined in every theme, contrast and mono included, or the mapped value is invalid and the
+// table loses its sizes, borders and type. The sizes that follow the layout density come from
+// the kit's density.css, for both apps (#22008); the SLM defines the rest and restates none.
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
@@ -12,6 +13,7 @@ import { describe, it, expect } from 'vitest'
 const here = dirname(fileURLToPath(import.meta.url))
 const read = (rel: string) => readFileSync(resolve(here, rel), 'utf-8')
 const ADAPTER = read('../../../../libs/autobot-ui/src/tokens/adapter.css')
+const DENSITY = read('../../../../libs/autobot-ui/src/tokens/density.css')
 const SCHEME = read('./slm-scheme.css')
 
 const ALL_THEMES = ":root[data-app='slm']"
@@ -28,8 +30,10 @@ function declaredUnder(selector: string): Set<string> {
   return names
 }
 
+const densityNames = new Set([...DENSITY.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((m) => m[1]))
+
 const missingIn = (selectors: string[]) => {
-  const defined = new Set(selectors.flatMap((s) => [...declaredUnder(s)]))
+  const defined = new Set([...densityNames, ...selectors.flatMap((s) => [...declaredUnder(s)])])
   return consumed.filter((name) => !defined.has(name))
 }
 
@@ -42,6 +46,18 @@ describe('SLM table tokens', () => {
   it('defines every adapter table token for every theme', () => {
     // one selector now serves all four themes: the legacy high-contrast block is folded into contrast (#18239)
     expect(missingIn([ALL_THEMES])).toEqual([])
+  })
+
+  it('no stylesheet of the SLM restates a density token or scope (#22008)', () => {
+    const sheets = readdirSync(resolve(here, '..'), { recursive: true, encoding: 'utf-8' }).filter((f) => f.endsWith('.css'))
+    expect(sheets).toEqual(expect.arrayContaining(['styles/main.css', 'styles/slm-scheme.css']))
+    expect(densityNames.size).toBeGreaterThan(10)
+    for (const file of sheets) {
+      const css = read(`../${file}`).replace(/\/\*[\s\S]*?\*\//g, '')
+      const restated = [...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]).filter((name) => densityNames.has(name))
+      expect(restated, file).toEqual([])
+      expect(css, file).not.toContain('data-layout-density')
+    }
   })
 
   it('keeps no separate legacy high-contrast block', () => {

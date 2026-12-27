@@ -22,6 +22,7 @@ from .analytics_tasks import (
     run_pattern_analysis,
     run_security_analysis,
 )
+from .audit_chain import publish_audit_chain_head, verify_audit_chain
 from .audit_log_retention import cleanup_expired_audit_logs
 from .batch_job_tasks import dispatch_due_batch_schedules, run_batch_job
 from .capability_audit_task import run_capability_audit_task
@@ -87,6 +88,9 @@ __all__ = [
     "cleanup_expired_files",
     "cleanup_expired_audit_logs",
     "cleanup_expired_kb_entries",
+    # #22005: the audit hash chain
+    "verify_audit_chain",
+    "publish_audit_chain_head",
     # Previously unregistered: worker never imported these modules, so their
     # @celery_app.task decorators never ran and beat-scheduled runs raised
     # "Received unregistered task of type ...".

@@ -14,4 +14,6 @@
       ansible.builtin.include_role:
         name: common
         tasks_from: main
+        apply:
+          tags: [common]  # #20782: not `firewall`, the role's own tasks carry it
       tags: ['firewall', 'common']

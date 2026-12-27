@@ -47,6 +47,7 @@ describe('knowledge figures that could not be read', () => {
     setActivePinia(createPinia())
     controller.refreshStats.mockResolvedValue(undefined)
     controller.getDetailedStats.mockResolvedValue({ status: 'online', degraded: false })
+    controller.loadAllDocuments.mockImplementation(async () => useKnowledgeListStatus().loaded(false))
   })
 
   it('shows the figures and no notice when everything was read', async () => {
