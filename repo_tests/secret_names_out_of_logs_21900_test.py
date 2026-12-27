@@ -62,14 +62,18 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
 }
 _LOG_METHODS = frozenset({"debug", "info", "warning", "error", "exception", "critical", "log"})
 _NAME_HOLDERS = frozenset({"name", "names", "key", "secret_name", "key_name", "key_path", "secret_key_name"})
-#: Calls a value passes through unchanged as far as a NAME is concerned; an exception stops at the redactors.
-_TEXT_CALLS = frozenset({"str", "repr", "join", "format", "list", "sorted"})
+#: Calls whose result holds their arguments' text, and the receiver's: ``sanitize_log_value`` escapes and shortens,
+#: it masks nothing.
+_TEXT_CALLS = frozenset({"str", "repr", "join", "format", "list", "sorted", "sanitize_log_value"})
 _STRING_METHODS = frozenset(
     "lower upper title casefold strip lstrip rstrip replace split rsplit splitlines encode __str__ "
     "removeprefix removesuffix".split()
 )  # the receiver's text is kept
+#: String methods with an argument that ends up in the text, and its position; the other arguments only select.
+_INSERTED_ARGUMENT = {"replace": 1}
 _TRACEBACK_TEXT = frozenset({"format_exc", "format_exception"})
-_REDACTORS = frozenset({"safe_log_text", "sanitize_log_value", "redact_text", "redact_content"})
+#: These mask values, so an exception may pass through them; a name is still a name.
+_REDACTORS = frozenset({"safe_log_text", "redact_text", "redact_content"})
 
 _SLM_ROUTES = "autobot-slm-backend/api/secrets.py"
 _PROPOSALS = "autobot-backend/api/internal_slm_credential_proposals.py"
@@ -143,10 +147,14 @@ def _leaks(node: ast.AST, caught: frozenset[str], redacted: bool = False) -> Ite
     elif isinstance(node, ast.Call):
         called = _call_name(node)
         if called in _TEXT_CALLS | _REDACTORS:
-            for arg in [*node.args, *(k.value for k in node.keywords)]:
+            receiver = [node.func.value] if isinstance(node.func, ast.Attribute) else []
+            for arg in [*receiver, *node.args, *(k.value for k in node.keywords)]:
                 yield from _leaks(arg, caught, redacted or called in _REDACTORS)
         elif called in _STRING_METHODS and isinstance(node.func, ast.Attribute):
-            yield from _leaks(node.func.value, caught, redacted)
+            at = _INSERTED_ARGUMENT.get(called)
+            inserted = node.args[at : at + 1] if at is not None else []
+            for text in [node.func.value, *inserted]:
+                yield from _leaks(text, caught, redacted)
         elif called in _TRACEBACK_TEXT and not redacted:
             yield node.func
     elif isinstance(node, ast.Subscript):  # a slice or an item of a text: name[:8], str(exc)[:200]
@@ -162,7 +170,7 @@ def _sink_texts(call: ast.Call) -> list[ast.AST]:
     called = _call_name(call)
     if called == "log_once" or (called in _LOG_METHODS and "log" in owner):
         texts = call.args[3:] if called == "log_once" else call.args
-        return [*texts, *(k.value for k in call.keywords if k.arg == "extra")]
+        return [*texts, *(k.value for k in call.keywords if k.arg in ("msg", "extra"))]
     if called == "HTTPException":
         return [*call.args[1:2], *(k.value for k in call.keywords if k.arg == "detail")]
     return list(call.args) if called == "append" and "errors" in owner else []
@@ -264,6 +272,11 @@ def test_the_detector_sees_each_shape_it_refuses() -> None:
         ('logger.log(logging.ERROR, "failed: %s", exc)', "exc"),
         ('log_once(logger, logging.ERROR, "one", "failed: %s", exc)', "exc"),
         ('logger.info("stored", extra={"secret": name})', "name"),
+        ("logger.info(msg=name)", "name"),
+        ('log_once(logger, logging.ERROR, "one", msg=name)', "name"),
+        ('logger.error("failed: %s", sanitize_log_value(exc))', "exc"),
+        ('logger.info("stored x".replace("x", name))', "name"),
+        ('logger.info(name.join(["a", "b"]))', "name"),
         ('result["errors"].append(f"no key {row[\'name\']}")', "row['name']"),
     ):
         assert [found for _line, found in find(raised.format(line))] == [leak], line
@@ -277,6 +290,10 @@ def test_the_detector_passes_the_accepted_forms() -> None:
         'logger.error("failed: %s", safe_log_text(exc))',
         'logger.info("deleted (ref: %s)", secret_log_ref(name))',
         'logger.error("failed", exc_info=False)',
+        'logger.info("stored x".replace("x", "y"))',
+        'logger.info("stored x".replace(name, "a secret"))',
+        'logger.info("stored x".removeprefix(name))',
+        'log_once(logger, logging.ERROR, name, msg="failed")',
         'log_once(logger, logging.ERROR, name, "failed: %s", type(exc).__name__)',
         'logger.info("%s stored", count[:2])',
         "raise fixed_refusal(404)",

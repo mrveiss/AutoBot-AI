@@ -23,7 +23,6 @@ from __future__ import annotations
 import logging
 from typing import Callable, Dict, Generic, List, Optional, TypeVar
 
-from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = logging.getLogger(__name__)
@@ -97,7 +96,7 @@ def gated_registry_singleton(
         try:
             populate(registry)
         except Exception as exc:  # config issues must never break callers
-            _log.warning("%s auto-registration failed: %s", type(registry).__name__, safe_log_text(exc))
+            _log.warning("%s auto-registration failed: %s", type(registry).__name__, type(exc).__name__)
         if post_populate is not None:
             post_populate(registry)
         return registry
