@@ -9,6 +9,9 @@
  * DISABLED as an automatic watcher: it produced duplicate approval dialogs for auto-approved SAFE
  * commands. Only `requires_approval` metadata from the backend drives the approval UI. ChatMessages
  * exposes `detectToolCalls` so the path stays reachable instead of being deleted.
+ *
+ * One marker is one command, so CommandPermissionDialog shows a single command by design. An approval that
+ * covers several calls has no marker; it carries `metadata.calls`, which ChatMessageApproval lists (#23591).
  */
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
 import { createLogger } from '@/utils/debugUtils'
