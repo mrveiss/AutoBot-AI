@@ -5,9 +5,9 @@
 /**
  * Permission Store - Claude Code Style Permission System
  *
- * Manages permission system state including:
- * - Current permission mode
- * - Permission rules (allow/ask/deny)
+ * Reads permission system state and keeps approval memory:
+ * - Current permission mode (read only, #23919)
+ * - Permission rules (allow/ask/deny, read only)
  * - Project approval memory
  *
  * Issue: Permission System v2 - Claude Code Style
@@ -153,12 +153,12 @@ export const usePermissionStore = defineStore('permission', () => {
   /**
    * Fetch current permission mode
    */
-  async function fetchMode(isAdmin = false): Promise<void> {
+  async function fetchMode(): Promise<void> {
     loading.value = true
     error.value = null
 
     try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/mode?is_admin=${isAdmin}`)
+      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/mode`)
       const response = await fetchWithAuth(url, { signal: getSignal() })
 
       if (!response.ok) {
@@ -177,43 +177,6 @@ export const usePermissionStore = defineStore('permission', () => {
       const msg = e instanceof Error ? e.message : 'Unknown error'
       logger.error('Failed to fetch permission mode:', msg)
       error.value = msg
-    } finally {
-      loading.value = false
-    }
-  }
-
-  /**
-   * Set permission mode
-   */
-  async function setMode(mode: PermissionMode, isAdmin = false): Promise<boolean> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/mode?is_admin=${isAdmin}`)
-      const response = await fetchWithAuth(url, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode })
-      })
-
-      if (!response.ok) {
-        const errorData = await response.json()
-        throw HttpError.withDetail(response.status, response.statusText, errorData.detail || undefined)
-      }
-
-      const data: PermissionModeResponse = await response.json()
-      currentMode.value = data.mode as PermissionMode
-      isAdminOnly.value = data.is_admin_only
-      allowedModes.value = data.allowed_modes as PermissionMode[]
-
-      logger.info('Permission mode set to:', mode)
-      return true
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Unknown error'
-      logger.error('Failed to set permission mode:', msg)
-      error.value = msg
-      return false
     } finally {
       loading.value = false
     }
@@ -255,91 +218,14 @@ export const usePermissionStore = defineStore('permission', () => {
   }
 
   /**
-   * Add a new permission rule
-   */
-  async function addRule(
-    tool: string,
-    pattern: string,
-    action: PermissionAction,
-    description = '',
-    isAdmin = false
-  ): Promise<boolean> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/rules?is_admin=${isAdmin}`)
-      const response = await fetchWithAuth(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool, pattern, action, description })
-      })
-
-      if (!response.ok) {
-        const errorData = await response.json()
-        throw HttpError.withDetail(response.status, response.statusText, errorData.detail || undefined)
-      }
-
-      // Refresh rules after adding
-      await fetchRules()
-
-      logger.info('Permission rule added:', { tool, pattern, action })
-      return true
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Unknown error'
-      logger.error('Failed to add permission rule:', msg)
-      error.value = msg
-      return false
-    } finally {
-      loading.value = false
-    }
-  }
-
-  /**
-   * Remove a permission rule
-   */
-  async function removeRule(tool: string, pattern: string): Promise<boolean> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/rules`)
-      const response = await fetchWithAuth(url, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool, pattern })
-      })
-
-      if (!response.ok) {
-        const errorData = await response.json()
-        throw HttpError.withDetail(response.status, response.statusText, errorData.detail || undefined)
-      }
-
-      // Refresh rules after removing
-      await fetchRules()
-
-      logger.info('Permission rule removed:', { tool, pattern })
-      return true
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Unknown error'
-      logger.error('Failed to remove permission rule:', msg)
-      error.value = msg
-      return false
-    } finally {
-      loading.value = false
-    }
-  }
-
-  /**
    * Check what action would be taken for a command
    */
   async function checkCommand(
     command: string,
-    tool = 'Bash',
-    isAdmin = false
+    tool = 'Bash'
   ): Promise<{ result: string; pattern?: string; description?: string } | null> {
     try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/check?is_admin=${isAdmin}`)
+      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/check`)
       const response = await fetchWithAuth(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -477,11 +363,11 @@ export const usePermissionStore = defineStore('permission', () => {
    * Initialize store - fetch status and rules.
    * Aborts any pending requests from previous initialization (#820).
    */
-  async function initialize(isAdmin = false): Promise<void> {
+  async function initialize(): Promise<void> {
     abortPendingRequests()
     await fetchStatus()
     if (enabled.value) {
-      await Promise.all([fetchMode(isAdmin), fetchRules()])
+      await Promise.all([fetchMode(), fetchRules()])
     }
   }
 
@@ -509,10 +395,7 @@ export const usePermissionStore = defineStore('permission', () => {
     // Actions
     fetchStatus,
     fetchMode,
-    setMode,
     fetchRules,
-    addRule,
-    removeRule,
     checkCommand,
     fetchProjectApprovals,
     storeApproval,
