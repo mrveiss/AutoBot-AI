@@ -53,4 +53,13 @@ describe('useInitialFocus', () => {
     await useInitialFocus(ref(el)).focusFirst()
     expect(document.activeElement?.id).toBe('field')
   })
+
+  it.each([
+    ['the container', '<input type="radio" name="g" id="a"><input type="radio" name="g" id="b" checked>'],
+    ['a marked wrapper', '<button></button><div data-autofocus><input type="radio" name="g" id="a"><input type="radio" name="g" id="b" checked></div>'],
+  ])('lands on the checked radio of a group that comes first in %s', async (_where, html) => {
+    const el = container(html)
+    await useInitialFocus(ref(el)).focusFirst()
+    expect(document.activeElement?.id).toBe('b')
+  })
 })

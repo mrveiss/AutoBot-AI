@@ -5,6 +5,7 @@
  * "Start in" is a radiogroup, and both write the shared useUiMode state.
  */
 import { describe, it, expect, beforeEach } from 'vitest'
+import userEvent from '@testing-library/user-event'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
@@ -12,6 +13,8 @@ import UiModeSettingsCard from './UiModeSettingsCard.vue'
 import { useUiMode } from '@/composables/useUiMode'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+const start = (wrapper: ReturnType<typeof mountCard>, value: string) =>
+  wrapper.get<HTMLInputElement>(`[role="radiogroup"] input[value="${value}"]`)
 const mountCard = () => mount(UiModeSettingsCard, { attachTo: document.body, global: { plugins: [i18n] } })
 
 beforeEach(() => {
@@ -27,7 +30,7 @@ describe('UiModeSettingsCard', () => {
     const wrapper = mountCard()
     expect(wrapper.get('[data-testid="ui-mode-full"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.get('[data-testid="ui-mode-minimal"]').attributes('aria-pressed')).toBe('false')
-    expect(wrapper.get('[data-testid="ui-start-last"]').attributes('aria-checked')).toBe('true')
+    expect(start(wrapper, 'last').element.checked).toBe(true)
     expect(wrapper.get('[role="radiogroup"]').exists()).toBe(true)
   })
 
@@ -41,11 +44,13 @@ describe('UiModeSettingsCard', () => {
 
   it('picking a start option stores it; arrow keys move the radio', async () => {
     const wrapper = mountCard()
-    await wrapper.get('[data-testid="ui-start-minimal"]').trigger('click')
+    const user = userEvent.setup()
+    await user.click(start(wrapper, 'minimal').element)
     expect(useUiMode().uiStart.value).toBe('minimal')
 
-    await wrapper.get('[role="radiogroup"]').trigger('keydown', { key: 'ArrowRight' })
+    await user.keyboard('{ArrowRight}')
     expect(useUiMode().uiStart.value).toBe('full')
-    expect(wrapper.get('[data-testid="ui-start-full"]').attributes('aria-checked')).toBe('true')
+    expect(start(wrapper, 'full').element.checked).toBe(true)
+    expect(document.activeElement).toBe(start(wrapper, 'full').element)
   })
 })

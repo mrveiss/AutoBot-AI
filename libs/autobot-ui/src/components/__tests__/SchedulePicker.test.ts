@@ -98,7 +98,7 @@ describe('SchedulePicker', () => {
 describe('SchedulePicker cron-only gate', () => {
   const okPreview = () => vi.fn().mockResolvedValue({ valid: true, next_runs: ['2030-01-01T09:00:00Z'] })
   const radio = (w: ReturnType<typeof make>, label: string) =>
-    w.findAll('label.aui-seg__item').find((l) => l.text() === label)!.find('input')
+    w.findAll('label[data-slot="segmented-item"]').find((l) => l.text() === label)!.find('input')
 
   async function toMonthly(w: ReturnType<typeof make>) {
     await radio(w, 'schedule.repeat.monthly').setValue(true)

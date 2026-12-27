@@ -86,6 +86,12 @@ function isTabStop(el: HTMLElement, among: HTMLElement[]): boolean {
   return !among.some((other) => sameRadioGroup(el, other) && (other as HTMLInputElement).checked)
 }
 
+/** The elements inside `root` that Tab stops at, in order; a radio group counts once, at its checked radio. */
+export function tabStopsIn(root: HTMLElement): HTMLElement[] {
+  const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isTabbable)
+  return all.filter((el) => isTabStop(el, all))
+}
+
 export interface UseFocusTrapOptions {
   /** `deactivate()` refocuses the element that was focused at `activate()`. Default false. */
   restoreFocus?: boolean
@@ -130,11 +136,7 @@ export function useFocusTrap(
   let active = false
 
   function tabbables(): HTMLElement[] {
-    if (!containerRef.value) return []
-    const all = Array.from(
-      containerRef.value.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-    ).filter(isTabbable)
-    return all.filter((el) => isTabStop(el, all))
+    return containerRef.value ? tabStopsIn(containerRef.value) : []
   }
 
   function onKeydown(event: KeyboardEvent): void {

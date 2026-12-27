@@ -24,23 +24,14 @@
 
       <div class="header-right">
         <div class="mode-toggle">
-          <span class="mode-label">{{ $t('knowledge.verification.modeLabel') }}</span>
-          <button
-            class="mode-btn"
-            :class="{ active: store.verificationConfig.mode === 'autonomous' }"
-            @click="setMode('autonomous')"
-            :disabled="configLoading"
-          >
-            {{ $t('knowledge.verification.autonomous') }}
-          </button>
-          <button
-            class="mode-btn"
-            :class="{ active: store.verificationConfig.mode === 'collaborative' }"
-            @click="setMode('collaborative')"
-            :disabled="configLoading"
-          >
-            {{ $t('knowledge.verification.collaborative') }}
-          </button>
+          <span id="verification-mode-label" class="mode-label">{{ $t('knowledge.verification.modeLabel') }}</span>
+          <BaseSegmented
+            :model-value="store.verificationConfig.mode"
+            :options="modes"
+            :aria-busy="configLoading"
+            aria-labelledby="verification-mode-label"
+            @update:model-value="setMode"
+          />
         </div>
       </div>
     </div>
@@ -246,7 +237,7 @@ import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
 import type { VerificationConfig } from '@/types/knowledgeBase'
 import { formatDate } from '@/utils/formatHelpers'
 import { useBatchSelection } from '@/composables/useBatchSelection'
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import QualityScoreBadge from './QualityScoreBadge.vue'
 import { createLogger } from '@/utils/debugUtils'
@@ -343,7 +334,13 @@ async function rejectSource(factId: string) {
   }
 }
 
+const modes = computed<SegmentedOption<VerificationConfig['mode']>[]>(() => [
+  { value: 'autonomous', label: t('knowledge.verification.autonomous') },
+  { value: 'collaborative', label: t('knowledge.verification.collaborative') },
+])
+
 async function setMode(mode: VerificationConfig['mode']) {
+  if (configLoading.value) return // one save at a time; the switch stays enabled, or it would lose the focus
   try {
     configLoading.value = true
     const newConfig: VerificationConfig = {
@@ -495,35 +492,6 @@ onMounted(() => {
   font-weight: 500;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-}
-
-.mode-btn {
-  padding: var(--spacing-1-5) var(--spacing-3);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  font-family: var(--font-sans);
-  cursor: pointer;
-  transition: all var(--duration-150) var(--ease-in-out);
-}
-
-.mode-btn:hover:not(:disabled) {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.mode-btn.active {
-  background: var(--color-info-bg);
-  color: var(--color-info);
-  border-color: var(--color-info);
-}
-
-.mode-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* Stats Bar */

@@ -23,6 +23,7 @@ import badgeSrc from '../BaseBadge.vue?raw'
 import chipSrc from '../BaseChip.vue?raw'
 import textareaSrc from '../BaseTextarea.vue?raw'
 import checkboxSrc from '../BaseCheckbox.vue?raw'
+import segmentedSrc from '../BaseSegmented.vue?raw'
 
 // The root's own part plus every descendant's, once each (find may or may not include the root).
 const slots = (w: ReturnType<typeof mount>): string[] =>
@@ -91,6 +92,7 @@ const PARTS: Record<string, { prefix: string; source: string; parts: string[] }>
   BaseChip: { prefix: "aui-chip", source: chipSrc, parts: ["chip", "chip-icon", "chip-label"] },
   BaseTextarea: { prefix: "aui-textarea", source: textareaSrc, parts: ["textarea"] },
   BaseCheckbox: { prefix: "aui-checkbox", source: checkboxSrc, parts: ["checkbox", "checkbox-box", "checkbox-input", "checkbox-mark", "checkbox-label"] },
+  BaseSegmented: { prefix: "aui-segmented", source: segmentedSrc, parts: ["segmented", "segmented-item", "segmented-input", "segmented-label"] },
 }
 
 const mountAll = () => ({
