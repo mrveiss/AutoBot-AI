@@ -197,6 +197,11 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
+    "repo_tests/redis_open_without_password_17551_test.py": (
+        "autobot-infrastructure",
+        "autobot-slm-backend/ansible",
+        "docker",
+    ),
     "repo_tests/repo_root_bootstrap_22566_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/restated_literal_one_home_test.py": (
         "autobot-backend",

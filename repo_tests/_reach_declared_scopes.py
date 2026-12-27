@@ -46,6 +46,7 @@ _HERE_DECLARED_SCOPES = {
     ),
     "edge-configs-proxying-api-20046": ("autobot-infrastructure", "autobot-slm-backend", "docker"),
     "llc-exception-text-sweep-files-21579": ("autobot-backend/llc",),
+    "redis-open-without-password-17551": ("autobot-slm-backend/ansible", "autobot-infrastructure", "docker"),
     "slm-users-db-scan": ("autobot-slm-backend",),
     "slm-manager-no-literal-tls-port-19832": ("autobot-slm-backend/ansible/roles/slm_manager",),
     "slm-backend-unit-renderers-19832": ("autobot-slm-backend/ansible",),
