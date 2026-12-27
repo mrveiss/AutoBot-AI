@@ -354,11 +354,13 @@ slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'
   - 'autobot-slm-backend/user_management/models/**'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: the triggers one migration installs
   - '.github/workflows/slm-migration-gate.yml'
 slm-postgres-copy:
   - 'docker/postgres/**'
   - 'docker-compose.yml'
   - 'repo_tests/slm_postgres_copy_20639_test.py'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: a guarded database is copied and restored
   - '.github/workflows/slm-postgres-copy.yml'
 ssot-coverage:
   - '**/*.py'
