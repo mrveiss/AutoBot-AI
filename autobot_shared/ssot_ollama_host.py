@@ -15,14 +15,16 @@ Two things are derived, and they are not the same:
 
 Precedence, first one that names a dialable address wins:
 
-1. ``AUTOBOT_OLLAMA_ENDPOINT``, then 2. ``AUTOBOT_OLLAMA_URL``. Scheme optional, ``http``/``https`` only, a
-   trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's default and a bare host takes
-   ``AUTOBOT_OLLAMA_PORT``.
+1. ``AUTOBOT_OLLAMA_ENDPOINT``, then 2. ``AUTOBOT_OLLAMA_URL``, then ``OLLAMA_URL``. Scheme optional,
+   ``http``/``https`` only, a trailing slash or ``/api`` removed. Without a port, a URL keeps its scheme's
+   default and a bare host takes ``AUTOBOT_OLLAMA_PORT``.
 3. ``AUTOBOT_OLLAMA_HOST`` (with ``AUTOBOT_OLLAMA_PORT``); only the host is read from it.
 4. ``OLLAMA_HOST``, a legacy input. Ollama's own server reads this name as its BIND address, so it may be
    a bare host, ``host:port``, ``:port`` or a URL. A port it names (or its URL scheme implies) wins over a
    default ``AUTOBOT_OLLAMA_PORT``; any other ``AUTOBOT_OLLAMA_PORT`` wins over it.
 5. Loopback.
+
+``OLLAMA_URL`` is a legacy name, read so an installation that sets only it keeps working.
 
 A bind-all address (``0.0.0.0``, ``::``) is never dialed. In ``OLLAMA_HOST`` its port is still used, because a
 server bound on all interfaces is reachable on loopback at that port. Credentials written in an address are not
@@ -67,6 +69,7 @@ class OllamaAddressSettings(RedactedReprMixin, BaseSettings):
 
     legacy_host: str = Field(default="", alias="OLLAMA_HOST")
     client_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
+    legacy_url: str = Field(default="", alias="OLLAMA_URL")
     #: The host ``AUTOBOT_OLLAMA_HOST`` chose, kept because ``vm.ollama`` is overwritten with the node.
     _chosen_host: str | None = PrivateAttr(default=None)
 
@@ -249,6 +252,7 @@ def resolve_ollama_address(config: AutoBotConfig) -> OllamaTarget:
     for name, value in (
         ("AUTOBOT_OLLAMA_ENDPOINT", config.llm.ollama_endpoint),
         ("AUTOBOT_OLLAMA_URL", config.ollama_inputs.client_url),
+        ("OLLAMA_URL", config.ollama_inputs.legacy_url),
     ):
         named = _named_address(name, value, config.port.ollama, default_port)
         if named:

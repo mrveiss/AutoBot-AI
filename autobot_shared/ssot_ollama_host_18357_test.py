@@ -22,6 +22,7 @@ _VARIABLES = (
     "AUTOBOT_OLLAMA_HOST",
     "AUTOBOT_OLLAMA_PORT",
     "OLLAMA_HOST",
+    "OLLAMA_URL",
 )
 
 
@@ -299,3 +300,29 @@ def test_the_chosen_host_is_remembered_from_an_env_file(monkeypatch, tmp_path, l
     )
 
     assert chosen_ollama_host(config) == chosen
+
+
+@pytest.mark.parametrize(
+    ("env", "url"),
+    [
+        ({"OLLAMA_URL": "http://legacy.example.test:11434"}, "http://legacy.example.test:11434"),
+        (
+            {"OLLAMA_URL": "http://legacy.example.test:11434", "AUTOBOT_OLLAMA_HOST": "node.example.test"},
+            "http://legacy.example.test:11434",
+        ),
+        (
+            {"OLLAMA_URL": "http://legacy.example.test:11434", "AUTOBOT_OLLAMA_URL": "http://url.example.test:11434"},
+            "http://url.example.test:11434",
+        ),
+        (
+            {"OLLAMA_URL": "ftp://legacy.example.test", "AUTOBOT_OLLAMA_HOST": "node.example.test"},
+            "http://node.example.test:11434",
+        ),
+        (
+            {"OLLAMA_URL": "http://127.0.0.1:11434", "AUTOBOT_OLLAMA_HOST": "node.example.test"},
+            "http://node.example.test:11434",
+        ),
+    ],
+)
+def test_the_legacy_ollama_url_ranks_after_autobot_ollama_url_and_passes_the_same_gate(monkeypatch, env, url):
+    assert _config(monkeypatch, **env).ollama_url == url
