@@ -251,11 +251,18 @@ if [ -n "$PLAYWRIGHT_CONTAINER" ]; then
         PLAYWRIGHT_ENV_ARGS=(--env-file "$PROJECT_ROOT/docker/.env.secrets")
     fi
     docker compose "${PLAYWRIGHT_ENV_ARGS[@]}" -f "$PLAYWRIGHT_COMPOSE" up -d || {
-        echo "❌ Failed to bring up '$PLAYWRIGHT_CONTAINER'."
-        echo "   A container created outside this compose file has to be removed once:"
-        echo "   docker rm -f $PLAYWRIGHT_CONTAINER"
-        echo "   then run this script again."
-        exit 1
+        # A container that is still up and healthy must not keep the backend from starting.
+        PLAYWRIGHT_STATE="$(docker inspect -f '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+            "$PLAYWRIGHT_CONTAINER" 2>/dev/null)"
+        if [ "$PLAYWRIGHT_STATE" = "running/healthy" ] || [ "$PLAYWRIGHT_STATE" = "running/" ]; then
+            echo "⚠️  Could not update '$PLAYWRIGHT_CONTAINER'; continuing with the running container."
+        else
+            echo "❌ Failed to bring up '$PLAYWRIGHT_CONTAINER'."
+            echo "   A container created outside this compose file has to be removed once:"
+            echo "   docker rm -f $PLAYWRIGHT_CONTAINER"
+            echo "   then run this script again."
+            exit 1
+        fi
     }
 
     # Wait for service to be ready

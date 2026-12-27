@@ -141,6 +141,11 @@ def test_shared_first_runs_ahead_of_the_slm_agent(monkeypatch) -> None:
     assert _shared_first_rsyncs(monkeypatch, "autobot-slm-agent") == ["autobot_shared"]
 
 
+def test_shared_first_runs_ahead_of_the_browser_worker(monkeypatch) -> None:
+    """#16562: the worker runs its egress proxy from autobot_shared, so a resolve must sync it first."""
+    assert _shared_first_rsyncs(monkeypatch, "autobot-browser-worker") == ["autobot_shared"]
+
+
 def test_shared_first_skips_a_component_that_does_not_import_it(monkeypatch) -> None:
     assert _shared_first_rsyncs(monkeypatch, "autobot-frontend") == []
 
