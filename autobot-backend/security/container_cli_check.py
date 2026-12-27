@@ -259,6 +259,9 @@ def _stdin_program(tokens: List[str], literal: FrozenSet[str]) -> Optional[str]:
 
 #: What stands for a substitution that downloads: its value is text nobody has read.
 _FETCHED = "__downloaded__"
+#: Stands in front of a substitution in which a shell or interpreter runs what is piped to the command around it.
+_RUNS_INPUT = "__runs_input__"
+_PROGRAM_MARKS = frozenset({_FETCHED, _RUNS_INPUT + _FETCHED})
 _SOURCES = frozenset({"source", "."})
 _INPUT_RUNNERS = frozenset({"xargs", "parallel"})
 _VARIABLE_COMMAND = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
@@ -273,14 +276,28 @@ def _downloads(text: str) -> bool:
     return any(command.name in NETWORK_TOOL_COMMANDS for command in parse_shell_line(text).commands)
 
 
-def _mark_download(whole: str, inner: str) -> str:
-    """:data:`_FETCHED` for a substitution that downloads; any other one stays as written."""
-    masked = _marked(inner)
-    return _FETCHED if any(_downloads(segment) for segment in command_segments(masked)) else whole
+def _runs_its_input(line: str) -> bool:
+    """True when a command of ``line``, or of a substitution marked in it, runs what is piped to the whole line."""
+    commands = piped_segments(line, lambda _segment: frozenset({"piped"}))  # one behind a pipe has other input
+    return any(_RUNS_INPUT in text or _fed_program(text) for text, piped in commands if not piped)
 
 
-def _marked(command: str) -> str:
-    split = split_substitutions(command, _mark_download)
+def _marked(command: str, lines: List[str], nested: bool = False) -> str:
+    """``command`` with each substitution that downloads replaced by :data:`_FETCHED`; any other stays as written.
+
+    One that runs its input (``| tee >(sh)``) also gets :data:`_RUNS_INPUT` in front. Every substitution is a
+    command line of its own: each one's marked text is added to ``lines`` once, here, where it is read. In such a
+    ``nested`` text an ordinary substitution becomes one plain word, so none is read again at every level.
+    """
+
+    def mark(whole: str, inner: str) -> str:
+        masked = _marked(inner, lines, nested=True)
+        lines.append(masked)
+        downloads = any(_downloads(segment) for segment in command_segments(masked))
+        text = _FETCHED if downloads else "_" if nested else whole
+        return _RUNS_INPUT + text if _runs_its_input(masked) else text
+
+    split = split_substitutions(command, mark)
     return command if split is None else split[0]
 
 
@@ -360,15 +377,23 @@ def piped_shell_findings(command: str) -> List[str]:
     """
     if too_many_expansions(command):
         return ["Too many substitutions to read (#23300)"]
-    found, marks = [], frozenset({_FETCHED})
-    for segment, upstream in piped_segments(_marked(command), _upstream_facts):
+    inner_lines: List[str] = []
+    line = _marked(command, inner_lines)
+    found = [finding for text in (line, *inner_lines) for finding in _fed_shell_findings(text)]
+    return list(dict.fromkeys(found))
+
+
+def _fed_shell_findings(line: str) -> List[str]:
+    """:func:`piped_shell_findings` for one marked line, the text inside its substitutions aside."""
+    found, marks = [], _PROGRAM_MARKS
+    for segment, upstream in piped_segments(line, _upstream_facts):
         downloaded = ("download", "") in upstream
         if downloaded:
             marks |= _read_marks(segment)
         program = _runs_fetched(segment, marks)
         if program:
             found.append(f"A network download is run by {program}, unread (#23300)")
-        program = _fed_program(segment) if upstream else None
+        program = (_fed_program(segment) or ("sh" if _RUNS_INPUT in segment else None)) if upstream else None
         if not program:
             continue
         clis = sorted(name for kind, name in upstream if kind == "cli")
@@ -376,7 +401,7 @@ def piped_shell_findings(command: str) -> List[str]:
             found.append(f"Container CLI feeds a shell that reads its program from stdin: {clis[0]}")
         if downloaded:
             found.append(f"A network download feeds {program}, which runs it unread (#23300)")
-    return list(dict.fromkeys(found))
+    return found
 
 
 def container_cli_findings(command: str, depth: int = 0) -> List[str]:
