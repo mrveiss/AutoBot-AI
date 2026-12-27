@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { ChatController } from '../ChatController'
+import { useAppStore } from '@/stores/useAppStore'
 import { useChatStore, type ChatSession } from '@/stores/useChatStore'
 import { chatRepository } from '@/models/repositories'
 
@@ -71,7 +72,9 @@ describe('the first load of the list', () => {
   /** What the chat page does with the list it asked for when it opened. */
   const listArrives = () => {
     const store = useChatStore()
+    const before = store.isTyping
     store.syncSessionsWithBackend([row('a'), row('b')])
+    expect(store.isTyping).toBe(before) // the store doesn't know which answers run
     controller.syncTyping(store.currentSessionId ?? undefined)
   }
   const sending = () => {
@@ -99,6 +102,7 @@ describe('the first load of the list', () => {
     repo.createNewChat.mockReturnValue(new Promise((resolve) => { made = () => resolve(undefined as never) }) as never)
     const { sent, answer } = sending()
     listArrives()
+    expect(store.isTyping).toBe(true)
     made()
     await flushPromises()
     expect(repo.sendMessage).toHaveBeenCalled()
@@ -120,6 +124,14 @@ describe('deleting a chat', () => {
     await controller.deleteChatSession('a')
     expect(useChatStore().currentSessionId).toBe('b')
     expect(repo.getChatMessages).toHaveBeenCalledWith('b')
+  })
+
+  it('says nothing when that chat is gone too, as when several are deleted', async () => {
+    const shown = vi.spyOn(useAppStore(), 'setGlobalError')
+    repo.getChatMessages.mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
+    await controller.deleteChatSession('a')
+    await flushPromises()
+    expect(shown).not.toHaveBeenCalled()
   })
 
   it('leaves the indicator of the open chat when another one is deleted', async () => {

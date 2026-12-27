@@ -75,6 +75,7 @@ export class ChatController {
   private retryDelay = 1000
 
   private _activeStreams = new ActiveStreams() // #21357
+  private _makingChat = false // #24051: a first message waits for its chat, which has no id to count yet
   private _throttle = new StreamThrottle({ // Issue #1312
     updateMessage: (id, updates, sid) => this.chatStore.updateMessage(id, updates, sid),
     setPreview: preview => this.chatStore.setStreamingPreview(preview),
@@ -136,11 +137,12 @@ export class ChatController {
       // creates a session as a side effect (that was a major churn source —
       // see #6745). Order: session-first, then attach message.
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
+      this._makingChat = !this.chatStore.currentSession
       originSessionId = this.chatStore.currentSession?.id ?? (await this.createNewSession())
+      this._makingChat = false
       this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
       registered = true
-      // #24051: making a chat for this message, or a list loaded in between, ended the indicator
-      if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true)
+      if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',
@@ -228,6 +230,7 @@ export class ChatController {
     } finally {
       // #21357: typing belongs to the chat that sent; another open chat keeps its own indicator
       if (registered) this._activeStreams.end(originSessionId)
+      this._makingChat = false
       this.syncTyping(originSessionId)
     }
   }
@@ -240,7 +243,8 @@ export class ChatController {
   /** #21357: the open chat shows typing while it has a generating operation that is not paused for approval. */
   syncTyping(sessionId: string | undefined): void {
     if (!this.isOpenChat(sessionId)) return
-    const generating = sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)
+    const generating = (this._makingChat && !this.chatStore.currentSession)
+      || (sessionId !== undefined && this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId))
     this.chatStore.setTyping(generating)
   }
 
@@ -797,7 +801,8 @@ export class ChatController {
 
         // #24051: the chat that opens in its place gets its messages and its indicator, like one the person picks
         const next = this.chatStore.currentSessionId
-        if (next && next !== openBefore) void this.switchToSession(next)
+        // In the background: when several are deleted, this one may be the next to go
+        if (next && next !== openBefore) this.switchToSession(next, true).catch((e) => logger.debug('Not loaded:', e))
 
         await confirmDeletionPersisted(sessionId)
       } else {
@@ -822,14 +827,14 @@ export class ChatController {
     this.chatStore.toggleSidebar()
   }
 
-  async switchToSession(sessionId: string): Promise<void> {
+  async switchToSession(sessionId: string, background = false): Promise<void> {
     logger.debug(`Switching to session: ${sessionId}`)
     this.chatStore.switchToSession(sessionId)
     // #21357: the store resets typing on a switch; a chat whose stream is still running gets its indicator back
     if (this._activeStreams.has(sessionId) && !this.chatStore.isPendingApproval(sessionId)) this.chatStore.setTyping(true)
     logger.debug('Calling loadChatMessages...')
     // Load messages from backend when switching sessions
-    await this.loadChatMessages(sessionId)
+    await this.loadChatMessages(sessionId, { background })
     logger.debug(`Switch complete, currentSessionId: ${this.chatStore.currentSessionId}`)
   }
 
