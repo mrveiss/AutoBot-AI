@@ -2616,6 +2616,22 @@
     "certificateRenewed": "Certificate renewed successfully. New expiry: {expiry}",
     "certificateRotated": "Certificate rotated successfully. New expiry: {expiry}",
     "unknownExpiry": "Unknown",
+    "certificateNotOnNode": "The new certificate was made, but it was not confirmed on the node. {reason}",
+    "mayStillBeRunning": "No answer from the server, which may still be working on it. Check the list before you try again.",
+    "failedWithReason": "{what}: {reason}",
+    "nodeAndReason": "{node}: {reason}",
+    "noReasonGiven": "The server gave no reason; its log has more.",
+    "serverError": "The server reported an error; its log has more.",
+    "renewExpiring": "Renew Expiring ({count})",
+    "enterResolutionNotes": "Enter resolution notes:",
+    "eventUser": "User: {user}",
+    "eventAddress": "IP: {address}",
+    "eventTypes": {
+      "redis_without_password": {
+        "title": "Redis on {node} answers without a password",
+        "description": "Redis on port {port} of node {node} answered the SLM manager without a password. Any machine that reaches this port can read and change what is stored there. AutoBot keeps working; turning the password on needs an administrator's approval."
+      }
+    },
     "confirmEnableTls": "Enable TLS on {services}?\n\nThis will:\n1. Deploy TLS certificates to the nodes\n2. Configure services for HTTPS\n3. Restart affected services\n\nContinue?",
     "enableTlsForService": "Enable TLS for {name}",
     "renewCertificateFor": "Renew certificate for {hostname}",
