@@ -45,7 +45,7 @@ class _FakeKB(DocumentsMixin):
 
     def __init__(self, delay=0.0):
         self.delay, self.redis_client = delay, _FakeRedis()
-        self.stored, self.revectorized, self.deleted = {}, [], []
+        self.stored, self.deleted = {}, []
 
     async def _add_document_internal(self, content, metadata=None, doc_id=None):
         await asyncio.sleep(self.delay)
@@ -58,10 +58,6 @@ class _FakeKB(DocumentsMixin):
         self.redis_client.facts.discard("fact:%s" % fact_id)
         self.deleted.append(fact_id)
         return {"status": "success"}
-
-    async def vectorize_existing_fact(self, fact_id):
-        self.revectorized.append(fact_id)
-        return {"status": "success", "fact_id": fact_id}
 
 
 @pytest.fixture(autouse=True)

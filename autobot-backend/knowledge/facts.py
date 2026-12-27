@@ -672,7 +672,13 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         return metadata
 
     async def _store_and_vectorize_fact(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self,
+        fact_id: str,
+        content: str,
+        metadata: Dict[str, Any],
+        *,
+        hash_content: str | None = None,
+        is_new: bool = True,
     ) -> Dict[str, Any]:
         """Record the fact durably, then project it into Redis and ChromaDB.
 
@@ -685,6 +691,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             hash_content: raw, pre-redaction content for the dedup content-hash
                 (#13708 round 4) -- see _check_for_duplicates for why. Defaults
                 to `content` (post-redaction) when not given.
+            is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
         # Lazy: fact_store pulls SQLAlchemy, absent from the startup-import smoke env.
         from knowledge import fact_store
@@ -697,10 +704,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        await asyncio.gather(
-            self._increment_stat("total_facts"),
-            self._increment_stat("total_vectors"),
-        )
+        if is_new:
+            await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
         # #13708 round 4: callers that need to do something ELSE with the content
         # after storing it (bulk.py's backup restore is the one that does) must
@@ -709,8 +714,15 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         return {"status": "success", "fact_id": fact_id, "action": "created", "content": content}
 
     @invalidates_fact_rows
-    async def store_fact(self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None) -> Dict[str, Any]:
-        """Store a new fact in Redis and vectorize it (Issue #398: refactored)."""
+    async def store_fact(
+        self, content: str, metadata: Dict[str, Any] = None, fact_id: str = None, *, near_match: bool = False
+    ) -> Dict[str, Any]:
+        """Store a fact and vectorize it (Issue #398: refactored). A *fact_id* that has a text gets this one instead.
+
+        Only identical text, or the same ``unique_key``, is answered ``duplicate``. With *near_match* a similar fact
+        answers too, and these words are then NOT stored: right for a single statement that a second wording adds
+        nothing to (#3788), never for the text of a source (#23881).
+        """
         self.ensure_initialized()
         if error := reserved_fact_id_error(fact_id):  # #17530: the only rejected ids; other colon ids are valid
             return error
@@ -724,14 +736,21 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             return {"status": "error", "message": "Empty content, or nothing left after injection sanitizing"}
 
         try:
+            replaced = await self._fact_to_replace(fact_id) if fact_id else None
             fact_id = fact_id or str(uuid.uuid4())
             metadata = self._prepare_fact_metadata(fact_id, metadata, content)
 
-            duplicate_result = await self._check_for_duplicates(content, metadata, hash_content=raw_content)
+            duplicate_result = await self._check_for_duplicates(
+                content, metadata, hash_content=raw_content, near_match=near_match
+            )
             if duplicate_result:
                 return duplicate_result
 
-            return await self._store_and_vectorize_fact(fact_id, content, metadata, hash_content=raw_content)
+            if replaced is not None:
+                await self._withdraw_replaced(fact_id, replaced, metadata)
+            return await self._store_and_vectorize_fact(
+                fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
+            )
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)

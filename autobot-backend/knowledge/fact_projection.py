@@ -42,6 +42,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
 from knowledge.ingestion_visibility import is_unowned
+from knowledge.ownership import VisibilityLevel
+from knowledge.ownership_index import ownership_changed
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
 from knowledge.write_scope import current_caller_write
 
@@ -78,6 +80,28 @@ class FactProjectionMixin:
         logger.info("Fact %s served from the durable row; its Redis projection is missing", fact_id)
         return {"content": row["content"], "timestamp": ""}, row["metadata"]
 
+    async def _fact_to_replace(self, fact_id: str) -> tuple[Dict[str, Any], Dict[str, Any]] | None:
+        """What a write under *fact_id* replaces; ``None`` when the id is new."""
+        return await self._read_fact_for_write(fact_id)
+
+    async def _withdraw_replaced(self, fact_id: str, replaced: tuple, new_metadata: Dict[str, Any]) -> None:
+        """Take the text a new one replaces out of search and the duplicate check (#23881).
+
+        The row and the hash are overwritten by the write that follows. The vector is not: ChromaDB's ``add`` leaves
+        an id it has as it is, so search would go on finding the old words. And the old text's hash entry would
+        answer a later write of those words with this fact, which no longer holds them. The vector goes first: when
+        that fails nothing has changed yet, and the write is reported as failed.
+        """
+        decoded, metadata = replaced
+        await self._delete_fact_from_vector_store(fact_id)
+        if old_content := decoded.get("content"):
+            key = "content_hash:%s" % fact_dedup_key(old_content)
+            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
+                await asyncio.to_thread(self.redis_client.delete, key)
+        manager = getattr(self, "ownership_manager", None)
+        if manager and ownership_changed(metadata, new_metadata):  # the write files it under its new owner
+            await manager.cleanup_ownership_indexes(fact_id, {**metadata, "visibility": VisibilityLevel.SYSTEM})
+
     async def _serve_again_if_superseded(self, fact_id: str) -> None:
         """Clear the withheld-pending-removal mark of a fact an exact duplicate just re-used (#22617).
 
@@ -95,10 +119,10 @@ class FactProjectionMixin:
             logger.warning("Could not serve fact %s again after an exact duplicate: %s", fact_id, exc)
 
     async def _check_for_duplicates(
-        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None, near_match: bool = False
     ) -> Dict[str, Any] | None:
         """
-        Check for duplicate facts by unique_key, content hash, or semantic similarity.
+        Check for duplicate facts by unique_key, content hash, or, when asked, semantic similarity.
 
         Issue #281: Extracted helper for duplicate detection.
         Issue #3788: Added semantic similarity check via ChromaDB.
@@ -114,6 +138,7 @@ class FactProjectionMixin:
                 `content` (#13708 round 4) -- the caller's raw, pre-redaction submission,
                 so two different secrets that both redact to the same placeholder don't
                 collide into a false "duplicate". Defaults to `content` when not given.
+            near_match: Whether a similar fact answers as well; see ``store_fact`` (#23881).
 
         Returns:
             Duplicate result dict if found, None otherwise
@@ -140,6 +165,8 @@ class FactProjectionMixin:
                 "message": "Fact with identical content already exists",
             }
 
+        if not near_match:
+            return None
         # Issue #3788: Semantic similarity check against ChromaDB
         from autobot_shared.ssot_config import config as _cfg
 
@@ -226,6 +253,19 @@ class FactProjectionMixin:
             logger.debug("Error finding fact by unique key: %s", e)
         return None
 
+    async def _still_holds(self, fact_id: str, digest: str) -> bool:
+        """Whether the text the index names *fact_id* for is still the fact's (#23881).
+
+        The index is keyed by the text as it was sent, which is kept nowhere when it held a credential, so the entry
+        of a replaced text can't always be removed (#17030). Answering from it would lose the text being stored.
+        A fact without a row, or from before the hash was recorded, has nothing to compare with.
+        """
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        row = await fact_store.load_fact(fact_id)
+        return row is None or row["content_hash"] in (None, digest)
+
     async def _find_existing_fact(self, content: str, metadata: Dict[str, Any]) -> str | None:
         """The id of a fact with identical content that may answer the write of *metadata* (#18122).
 
@@ -244,7 +284,8 @@ class FactProjectionMixin:
             indexed = decode_redis_value(
                 await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
             )
-            found = await self._first_answering([indexed] if indexed else [], metadata)
+            current = indexed and await self._still_holds(indexed, content_hash)
+            found = await self._first_answering([indexed] if current else [], metadata)
             if found is not None:
                 return found[0]
             # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before

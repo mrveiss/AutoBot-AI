@@ -85,7 +85,7 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_in_kb, ingest_whole_in_kb, partial_note, stored_or_refused
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -694,16 +694,17 @@ async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict,
     user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id = await _store_fact_in_kb(kb, content, owned)
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if refused else "success",
     )
+    if refused:
+        raise refused
     return fact_id
 
 
@@ -1251,7 +1252,6 @@ async def ingest_uploaded_document(
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
         outcome="success",
     )
 

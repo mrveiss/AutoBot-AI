@@ -152,6 +152,11 @@ class VectorWriteBuffer:
             await self._flush()
         return True
 
+    async def discard(self, id: str) -> None:
+        """Forget a write that waits for the next flush; its fact is being deleted or gets another text."""
+        async with self._lock:
+            self._buffer.pop(id, None)
+
     async def flush_now(self) -> int:
         """Force an immediate flush. Returns number of entries flushed."""
         return await self._flush()

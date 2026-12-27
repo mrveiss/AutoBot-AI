@@ -8,8 +8,9 @@ from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 from knowledge import fact_store
+from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
-from tests.helpers.fake_kb import FactsFakeKB
+from tests.helpers._fake_kb import FactsFakeKB
 
 
 class _DictRedis:
@@ -31,6 +32,13 @@ class _DictRedis:
     def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 
+    def delete(self, key):
+        self.strings.pop(key, None)
+        self.hashes.pop(key, None)
+
+    def expire(self, key, ttl):
+        pass
+
     def sadd(self, key, *values):
         pass
 
@@ -50,6 +58,12 @@ class StoringFakeKB(FactsFakeKB):
 
     async def _vectorize_fact_in_chromadb(self, *_args, **_kwargs):
         pass
+
+    async def _fact_to_replace(self, fact_id):
+        return await self._read_fact_for_write(fact_id)
+
+    async def _still_holds(self, fact_id, digest):
+        return await FactsMixin._still_holds(self, fact_id, digest)
 
     @contextmanager
     def rows_patched(self):

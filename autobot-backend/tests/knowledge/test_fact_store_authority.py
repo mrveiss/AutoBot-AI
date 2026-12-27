@@ -27,7 +27,7 @@ from sqlalchemy.ext.compiler import compiles
 import knowledge.facts as facts_module
 from knowledge import fact_store
 from models.knowledge_fact import KnowledgeFact
-from tests.helpers.fake_kb import FactsFakeKB
+from tests.helpers._fake_kb import FactsFakeKB
 
 
 def _passthrough(f, *args, **kwargs):

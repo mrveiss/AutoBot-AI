@@ -148,7 +148,13 @@ async def load_fact(fact_id: str) -> Dict[str, Any] | None:
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
-        return None if row is None else {"content": row.content, "metadata": dict(row.metadata_json or {})}
+        if row is None:
+            return None
+        return {
+            "content": row.content,
+            "metadata": dict(row.metadata_json or {}),
+            "content_hash": row.content_hash,
+        }
 
 
 async def existing_fact_ids(fact_ids: Sequence[str]) -> set[str]:

@@ -4,6 +4,8 @@
 # Author: mrveiss
 """What ``kb.add_document`` actually did, reported honestly to the caller (#17530)."""
 
+from typing import Awaitable
+
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingestion_visibility import stamp_if_document
 from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
@@ -51,20 +53,32 @@ async def ingest_whole_in_kb(kb, content: str, metadata: dict) -> dict:
         try:
             result = await ingest_in_kb(kb, content, metadata, doc_id=doc_id)
         except UploadRejection as exc:  # its "nothing was saved" is not true here: the earlier parts are
-            raise _incomplete(stored, total) from exc
+            raise _incomplete(doc_id, stored, total) from exc
         if result.get("status") == "partial" and (result.get("chunks_stored") or 0) <= stored:
-            raise _incomplete(stored, total)
+            raise _incomplete(doc_id, stored, total)
     return result
 
 
-def _incomplete(stored: int, total: int | None) -> UploadRejection:
-    return UploadRejection(
+async def stored_or_refused(storing: Awaitable[str]) -> tuple[str, UploadRejection | None]:
+    """The fact id, and the refusal when only a part of the text is stored under it, for the caller's audit entry."""
+    try:
+        return await storing, None
+    except UploadRejection as refused:
+        if refused.detail_code != UploadRejectionCode.INGEST_INCOMPLETE.value:
+            raise  # nothing is stored
+        return refused.stored_as, refused
+
+
+def _incomplete(doc_id: str, stored: int, total: int | None) -> UploadRejection:
+    refused = UploadRejection(
         UploadRejectionCode.INGEST_INCOMPLETE,
         f"Only {stored} of {total} parts could be stored.",
         status_code=500,
         stored=stored,
         total=total,
     )
+    refused.stored_as = doc_id
+    return refused
 
 
 def stored_fact_ids(result: dict) -> list[str]:

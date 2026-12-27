@@ -72,6 +72,12 @@ async def _write_record(
     await asyncio.to_thread(kb.redis_client.expire, key, KB_INGEST_RECORD_TTL_SECONDS)
 
 
+async def _drop_chunk(kb, fact_id: str) -> None:
+    result = await kb.delete_fact(fact_id)
+    if result.get("status") == "error" and result.get("message") != FACT_NOT_FOUND:
+        raise RuntimeError(f"could not drop replaced chunk {fact_id}: {result.get('message')}")
+
+
 async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str]) -> None:
     """Delete this document's own chunks past the new count when shorter content replaces longer.
 
@@ -79,19 +85,43 @@ async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str])
     would keep serving text the document no longer contains.
     """
     for index in range(max(new_total, 1), int(record.get("chunks_total", 0))):
-        result = await kb.delete_fact(chunk_fact_id(doc_id, index))
-        if result.get("status") == "error" and result.get("message") != FACT_NOT_FOUND:
-            raise RuntimeError(f"could not drop replaced chunk {index} of {doc_id}: {result.get('message')}")
+        await _drop_chunk(kb, chunk_fact_id(doc_id, index))
     if new_total == 1 and record:
         await asyncio.to_thread(kb.redis_client.delete, _record_key(doc_id))
 
 
 async def _store_chunk(kb, text: str, metadata: Dict[str, Any], fact_id: str, interrupted: bool) -> Dict[str, Any]:
-    """Store one chunk. The chunk a prior attempt was interrupted on may already be half-written
-    (durable row, vector missing) -- that one is re-vectorized rather than deduplicated away."""
-    if interrupted and await asyncio.to_thread(kb.redis_client.exists, "fact:%s" % fact_id):
-        return await kb.vectorize_existing_fact(fact_id)
-    return await kb._add_document_internal(text, metadata, fact_id)
+    """Store one chunk. The one a prior attempt was interrupted on may be half-written (durable row, vector missing)
+    or still hold an earlier version's words (#23881): it is dropped and stored again, not taken for this text."""
+    if interrupted:
+        await _drop_chunk(kb, fact_id)
+    return await _store_in_place(kb, text, metadata, metadata["document_id"], metadata["chunk_index"])
+
+
+async def _store_in_place(kb, text: str, metadata: Dict[str, Any], doc_id: str, index: int) -> Dict[str, Any]:
+    """Store *text* as chunk *index* of *doc_id*, so that afterwards the chunk's own id holds it or nothing (#23881).
+
+    A later chunk of the same document may still hold these words from an earlier version. It is about to get other
+    words, so it cannot answer for this one: it is dropped and *text* stored here.
+    """
+    own_id = chunk_fact_id(doc_id, index)
+    result = await kb._add_document_internal(text, dict(metadata), own_id)
+    if result.get("status") == "duplicate" and _is_later_chunk(result.get("fact_id"), doc_id, index):
+        await _drop_chunk(kb, result["fact_id"])
+        result = await kb._add_document_internal(text, dict(metadata), own_id)
+    await drop_replaced_by_duplicate(kb, own_id, result)
+    return result
+
+
+def _is_later_chunk(fact_id: str | None, doc_id: str, index: int) -> bool:
+    prefix, number = "%s:chunk:" % doc_id, str(fact_id or "").rpartition(":")[2]
+    return str(fact_id or "").startswith(prefix) and number.isdigit() and int(number) > index
+
+
+async def drop_replaced_by_duplicate(kb, own_id: str, result: Dict[str, Any]) -> None:
+    """Drop what *own_id* held when its new text was found stored under another id: search would keep the old words."""
+    if result.get("status") == "duplicate" and result.get("fact_id") not in (None, "?", own_id):
+        await _drop_chunk(kb, own_id)
 
 
 def _outcome(
@@ -120,7 +150,7 @@ async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str, b
     if record:
         await _drop_orphans(kb, doc_id, 1, record)
     try:
-        return await asyncio.wait_for(kb._add_document_internal(text, metadata, doc_id), timeout=budget)
+        return await asyncio.wait_for(_store_in_place(kb, text, metadata, doc_id, 0), timeout=budget)
     except asyncio.TimeoutError:
         logger.warning("Document addition timed out")
         return {"status": "timeout", "message": "Document addition timed out"}

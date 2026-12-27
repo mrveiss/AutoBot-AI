@@ -577,7 +577,7 @@ class AbstractConnector(ABC):
         Uses the global KB singleton so the connector does not need a direct
         reference to the KnowledgeBase instance at construction time.
         """
-        from knowledge import get_knowledge_base
+        from knowledge import document_ingest, get_knowledge_base
 
         kb = await get_knowledge_base()
         ingest_metadata = {
@@ -595,6 +595,7 @@ class AbstractConnector(ABC):
 
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
+            await document_ingest.drop_replaced_by_duplicate(kb, fact_id, stored)  # the source's earlier text
         if stored.get("status") == "error":
             raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)

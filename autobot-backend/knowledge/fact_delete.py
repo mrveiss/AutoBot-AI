@@ -83,6 +83,8 @@ class FactDeleteMixin:
 
     async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
         """Delete the fact's vector (#620). RAISES on failure: the caller must not report a delete that left it."""
+        if (buffer := getattr(self, "_write_buffer", None)) is not None:
+            await buffer.discard(fact_id)  # else the next flush would write it after the delete (#23881)
         if self.vector_store:
             await delete_fact_vector(self.vector_store, fact_id)
 
