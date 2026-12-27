@@ -80,7 +80,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
     "autobot-frontend/src/components/vision/ScreenCaptureViewer.vue": 826,
     "autobot-frontend/src/components/vision/VideoProcessor.vue": 863,
-    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 930,
+    "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 910,
     "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1874,
     "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1017,  # #16744: 1020 -> 1019
     "autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue": 618,

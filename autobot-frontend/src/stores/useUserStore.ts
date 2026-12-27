@@ -124,10 +124,10 @@ export const useUserStore = defineStore('user', () => {
 
   const preferences = computed(() => currentUser.value?.preferences || defaultPreferences)
 
-  const isTokenExpired = computed(() => {
-    if (!authState.value.expiresAt) return false
-    return new Date() >= authState.value.expiresAt
-  })
+  /** Asked anew each time: a computed value would keep the answer it gave before the token ran out (#21941). */
+  function isTokenExpired(): boolean {
+    return !!authState.value.expiresAt && new Date() >= authState.value.expiresAt
+  }
 
   // Actions
   function login(user: UserProfile, tokens: { token: string; refreshToken?: string; expiresIn?: number }) {
