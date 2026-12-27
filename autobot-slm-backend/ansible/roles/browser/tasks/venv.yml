@@ -29,6 +29,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     public: true  # #16750: role defaults (python_interpreter_binary) must reach the pip task below
+    apply:
+      tags: [browser, packages]
   tags: ['browser', 'packages']
 
 # #15684: this used to restate the four packages as a `name:` list here while
@@ -55,6 +57,9 @@
 # file is staged onto the node first and read from there.
 - name: "Stage the manifests this node's pip step reads (#17246, #17331)"
   ansible.builtin.include_tasks: ../../_shared/tasks/stage_shared_manifests.yml
+  args:
+    apply:
+      tags: [always]
   when: not (autobot_shared_manifests_staged | default(false))
   # Tagged `always` for the reason update-all-nodes.yml gives at its own
   # staging task: the staged file is a precondition of the pip step below,

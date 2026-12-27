@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.async_compat import retain_until_done
+from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
@@ -34,7 +35,8 @@ from config import settings
 from models.database import BlueGreenDeployment, BlueGreenStatus, Node, NodeStatus
 from models.schemas import BlueGreenCreate, BlueGreenResponse, EligibleNodeResponse
 from services.ansible_utils import run_single_host_playbook
-from services.purge_playbook import PURGE_PLAYBOOK_TEMPLATE as _PURGE_PLAYBOOK_TEMPLATE
+from services.manifest_units import released_role_units, released_units_by_role
+from services.purge_playbook import purge_playbook_text
 
 # The purge playbook lives in its own module because this file is at its
 # grandfathered size ceiling (#14236) and may not grow (#16071).
@@ -308,7 +310,7 @@ class BlueGreenService:
         # Stop services first
         stopped_services = []
         for role in roles:
-            services = self._get_role_services(role)
+            services = self._get_role_services(role, node, roles)
             for service in services:
                 if not _validate_service_name(service):
                     logger.warning("Invalid service name skipped: %s", service)
@@ -387,10 +389,11 @@ class BlueGreenService:
     # =========================================================================
 
     def _validate_roles(self, roles: List[str]) -> None:
-        """Validate all roles against allowlist. Raises ValueError if invalid."""
+        """Validate all roles against allowlist. Raises ValueError if invalid, or if its units are unknown (#16025)."""
         for role in roles:
             if not _validate_role(role):
                 raise ValueError(f"Invalid role: {role}. Valid roles: {', '.join(sorted(VALID_ROLES))}")
+            released_role_units(role)
 
     async def _validate_deployment_nodes(self, db: AsyncSession, data: BlueGreenCreate) -> Tuple[Node, Node]:
         """Validate blue and green nodes for deployment.
@@ -478,21 +481,12 @@ class BlueGreenService:
         memory_headroom = 100 - (node.memory_percent or 0)
         return (cpu_headroom + memory_headroom) / 2
 
-    def _get_role_services(self, role: str) -> List[str]:
-        """Get systemd services associated with a role."""
-        role_service_map = {
-            "slm-agent": ["slm-agent", "autobot-agent"],
-            "redis": ["redis-stack-server"],
-            "backend": ["autobot-backend", "autobot"],
-            "frontend": ["autobot-frontend"],
-            "npu-worker": ["autobot-npu-worker"],
-            "browser-automation": ["playwright-server", "browser-automation"],
-            "monitoring": ["prometheus", "grafana-server", "node_exporter"],
-            "ai-stack": ["autobot-ai-stack"],
-            "llm": ["ollama"],
-            "vnc": ["vnc-server", "vnc-websockify"],
-        }
-        return role_service_map.get(role, [role])
+    def _get_role_services(self, role: str, node: Node, released: List[str]) -> List[str]:
+        """Units to stop with a role, from its manifest (#16025); raises ValueError when no manifest names it.
+
+        Not those that a role *node* keeps, i.e. one outside *released*, runs too.
+        """
+        return released_role_units(role, set(node.roles or []) - set(released))
 
     async def _cancel_deployment_tasks(self, bg_deployment_id: str) -> None:
         """Cancel any running deployment or monitoring tasks."""
@@ -1087,7 +1081,7 @@ class BlueGreenService:
     async def _stop_role_services(self, node: Node, roles: List[str]) -> None:
         """Stop all services associated with roles on a node."""
         for role in roles:
-            services = self._get_role_services(role)
+            services = self._get_role_services(role, node, roles)
             for service in services:
                 if not _validate_service_name(service):
                     logger.warning("Invalid service name skipped: %s", service)
@@ -1178,11 +1172,8 @@ class BlueGreenService:
         try:
             playbook_path = self.ansible_dir / "purge.yml"
 
-            # Create purge playbook if it doesn't exist
-            if not playbook_path.exists():
-                await self._create_purge_playbook(playbook_path)
-
             self._validate_roles(roles)
+            await self._write_purge_playbook(playbook_path)
             roles_str = ",".join(roles)
 
             failure = await run_single_host_playbook(
@@ -1204,15 +1195,17 @@ class BlueGreenService:
             logger.error("Purge error: %s", e)
             return False
 
-    async def _create_purge_playbook(self, path: Path) -> None:
-        """Create the role purge playbook.
+    async def _write_purge_playbook(self, path: Path) -> None:
+        """Write the role purge playbook unless the file already says the same (#16025).
 
-        Writes the Ansible purge playbook template to the specified path.
-
-        Related to: Issue #665 (function length reduction via template extraction)
+        A copy an earlier release wrote names that release's units. It lists every role, so two purges at the same
+        time write the same text.
         """
-        await asyncio.to_thread(path.write_text, _PURGE_PLAYBOOK_TEMPLATE, encoding="utf-8")
-        logger.info("Created purge playbook: %s", path)
+        text = purge_playbook_text(await asyncio.to_thread(released_units_by_role, VALID_ROLES))
+        if path.exists() and await asyncio.to_thread(path.read_text, encoding="utf-8") == text:
+            return
+        await asyncio.to_thread(write_atomically, path, text)  # a purge that starts now reads the old or the new one
+        logger.info("Wrote purge playbook: %s", path)
 
     async def _broadcast_deployment_event(self, bg_deployment_id: str, event_type: str, message: str) -> None:
         """Broadcast deployment event via WebSocket."""

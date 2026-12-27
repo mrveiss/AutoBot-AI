@@ -16,6 +16,9 @@
 # main.yml has read them already on the provision path; the settings Apply reads them here.
 - name: "TTS Worker | Read the watermark package requirements (#23316)"
   ansible.builtin.include_tasks: manifest_requirements.yml
+  args:
+    apply:
+      tags: [tts, packages]
   when:
     - tts_watermark_enabled | bool
     - _tts_manifest_requirements is not defined
@@ -70,6 +73,8 @@
   ansible.builtin.include_role:
     name: python_interpreter
     tasks_from: resolve
+    apply:
+      tags: [tts, packages]
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 

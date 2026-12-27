@@ -122,11 +122,23 @@ jobs:
           echo "${RUNNER_TEMP}/ansible-venv/bin" >> "${GITHUB_PATH}"
 
       # #22030: ansible-core routes `ansible.builtin.archive` (remove-role.yml) to community.general, which the
-      # fleet installs from requirements.yml; without it the playbook fails to load. Same version range as the fleet.
+      # fleet installs from requirements.yml; without it the playbook fails to load.
+      # #24034: from the collection's git repository, not the public Galaxy server, whose outage stopped every run here.
+      # The commit is release 12.6.8. 13.0.0 and later need a newer ansible-core than the fleet runs; the check says so.
       - name: "Install the fleet's community.general collection (#22030)"
+        env:
+          COMMUNITY_GENERAL_COMMIT: 3bc13b2246a3961b0be7719eb1d94217d9d42e0b  # pragma: allowlist secret (a public git commit id)
         run: |
-          spec=$("${RUNNER_TEMP}/ansible-venv/bin/python" -c "import yaml; c = yaml.safe_load(open('autobot-slm-backend/ansible/requirements.yml', encoding='utf-8'))['collections']; print(next(f\"{x['name']}:{x['version']}\" for x in c if x['name'] == 'community.general'))")
-          "${RUNNER_TEMP}/ansible-venv/bin/ansible-galaxy" collection install "$spec"
+          src="$(mktemp -d "${RUNNER_TEMP}/community-general.XXXXXX")"
+          git init --quiet "$src"
+          git -C "$src" fetch --quiet --no-tags --depth=1 https://github.com/ansible-collections/community.general.git "$COMMUNITY_GENERAL_COMMIT"
+          git -C "$src" checkout --quiet --detach FETCH_HEAD
+          "${RUNNER_TEMP}/ansible-venv/bin/python" autobot-slm-backend/ansible/ci_checks/check_community_general_pin.py \
+            "$src" autobot-slm-backend/ansible/requirements.yml constraints/ansible-core.txt
+          # Not the default ~/.ansible: runners on one host share it, and an older copy there would be used first.
+          collections="${RUNNER_TEMP}/ansible-collections"
+          "${RUNNER_TEMP}/ansible-venv/bin/ansible-galaxy" collection install --offline --no-deps --force -p "$collections" "$src"
+          echo "ANSIBLE_COLLECTIONS_PATH=${collections}" >> "${GITHUB_ENV}"
 
       # #20903: this job's lint scripts and the two ci_checks import autobot_shared, which refuses an
       # interpreter below the .python-version floor. The venv above is built on the runner's
@@ -315,7 +327,7 @@ jobs:
 
       - name: "The fleet-address facts tests ran, not skipped (#19944)"
         run: |
-          out=$(python3 -m pytest repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py repo_tests/gpu_detection_finds_wsl2_19731_test.py repo_tests/remove_role_rejects_hostile_dir_22030_test.py -q -rs) || { echo "$out"; exit 1; }
+          out=$(python3 -m pytest repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py repo_tests/gpu_detection_finds_wsl2_19731_test.py repo_tests/remove_role_rejects_hostile_dir_22030_test.py repo_tests/ansible_keeps_redis_address_in_use_24030_test.py -q -rs) || { echo "$out"; exit 1; }
           echo "$out"
           if grep -q SKIPPED <<< "$out"; then
             echo "::error::a fleet-address facts test was skipped"

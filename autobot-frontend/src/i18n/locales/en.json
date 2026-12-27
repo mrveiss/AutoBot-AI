@@ -9312,6 +9312,7 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "opening": "Opening this company's chat…",
       "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
