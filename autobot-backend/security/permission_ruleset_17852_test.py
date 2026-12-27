@@ -100,6 +100,13 @@ def test_the_default_matcher_reads_the_base_ruleset() -> None:
     assert PermissionConfig.model_fields["rules_file"].default == ""
     assert base_ruleset_path() == project_root() / SOURCE_RULESET
 
+    with patch.object(config.permission, "rules_file", ""):
+        matcher = PermissionMatcher()
+
+    assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK)
+    assert matcher.unavailable_reason is None
+    assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
+
 
 def _with_override(tmp_path: Path, body: str) -> PermissionMatcher:
     """The default matcher with ``AUTOBOT_PERMISSION_RULES_FILE`` naming a file holding *body*."""
@@ -129,8 +136,16 @@ def test_a_configured_deny_is_added_and_can_be_removed(tmp_path: Path) -> None:
     assert matcher.remove_rule("Bash", "extra-deny") is True
 
 
-def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path) -> None:
-    matcher = _with_override(tmp_path, "{}")
+def test_a_configured_file_that_is_the_old_stub_is_passed_over(tmp_path: Path) -> None:
+    matcher = _with_override(tmp_path, _STUB)
+
+    assert matcher.unavailable_reason is None
+    assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK)
+
+
+@pytest.mark.parametrize("body", ["", "[]", "{{{", "other: {}", "default_rules: {}"])
+def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path, body: str) -> None:
+    matcher = _with_override(tmp_path, body)
 
     assert matcher.match("Bash", "ls")[0] == MatchResult.ASK
     assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY

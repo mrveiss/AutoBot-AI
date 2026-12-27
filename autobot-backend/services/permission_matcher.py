@@ -60,7 +60,7 @@ from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
 from security.command_forms import ParsedLine, parse_shell_line
 from security.command_segments import command_segments
-from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
+from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, is_legacy_stub, read_rules
 from security.rule_patterns import pattern_names_a_command, reads_targets, unreadable_target
 
 logger = get_logger(__name__)
@@ -209,6 +209,9 @@ class PermissionMatcher:
             rules_path: The ruleset file. If it cannot be used, every line is ASK.
             base: Whether these are the base rules, whose denies and asks cannot be removed
         """
+        if not base and is_legacy_stub(rules_path):  # it adds nothing, and the base rules are loaded
+            logger.warning("Passing over the empty permission ruleset stub at %s", rules_path)
+            return
         try:
             entries = read_rules(rules_path)
         except RulesetUnavailable as e:

@@ -13,7 +13,8 @@ A deployed tree reads the first of these that is there:
    which the baked copy above therefore outranks;
 3. ``infrastructure_dir()``: code_source's copy, else the one the first install left.
 
-The ``{}`` stub that older installs hold in 1 or 2 is passed over. Any other file
+The ``{}`` stub that older installs hold in 1 or 2 is passed over, also when
+``AUTOBOT_PERMISSION_RULES_FILE`` still names it. Any other file
 that is there is the answer, even a broken one: it is never replaced by an older copy.
 
 This guards against mistakes, not against the service's own account: on an Ansible host
@@ -64,7 +65,7 @@ def base_ruleset_path(root: Path | None = None) -> Path:
     )
     present = [path for path in candidates if path.is_file()]
     for path in present:
-        if not _is_legacy_stub(path):
+        if not is_legacy_stub(path):
             return path
         logger.warning("Passing over the empty permission ruleset stub at %s", path)
     logger.error("No permission ruleset at any of: %s", ", ".join(map(str, candidates)))
@@ -75,7 +76,7 @@ def _load(path: Path) -> Any:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _is_legacy_stub(path: Path) -> bool:
+def is_legacy_stub(path: Path) -> bool:
     """Whether *path* is the ``{}`` file installs made before #17852 hold."""
     try:
         return _load(path) == {}
