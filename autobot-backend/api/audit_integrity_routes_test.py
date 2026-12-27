@@ -101,6 +101,18 @@ def test_the_read_route_returns_the_last_result() -> None:
     assert body["last_result"]["ok"] is False and body["last_result"]["findings"][0]["seq"] == 2
 
 
+def test_the_read_route_reads_the_result_before_the_head() -> None:
+    """#22006: the audit screen reads a head below the last result as rows removed since then."""
+    order: list[str] = []
+    with (
+        _head(),
+        patch("api.audit.last_result", AsyncMock(side_effect=lambda: order.append("result"))),
+        patch("api.audit.current_head", AsyncMock(side_effect=lambda _session: order.append("head") or (3, None))),
+    ):
+        assert _client().get("/api/audit/integrity").status_code == 200
+    assert order == ["result", "head"]
+
+
 def test_the_run_route_reports_findings_and_never_locks_anything_out() -> None:
     failed = _report([Finding("removed_row", 3, "gap")])
     with patch("api.audit.verify_now", AsyncMock(return_value=failed)) as verify:

@@ -59,6 +59,9 @@ modified row, a removed row (gap), a reordered row, a row whose MAC does not ver
 without a chain entry (the count of unchained rows differs from the genesis), and a stored `chain_seq` below 1. A failed verification is a
 report; it never locks an operation out.
 
+The admin audit screen shows this result on its dashboard and runs the check with "Verify now". A finding links to the
+entry it names: `GET /api/admin/event-logs?chain_seq=N` returns that one row whatever its category (#22006).
+
 ### Schedule and published head (#22005)
 
 Deleting the last rows leaves a chain that still verifies, so the head is also published outside the table.

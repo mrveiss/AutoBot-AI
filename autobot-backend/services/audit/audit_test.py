@@ -308,8 +308,20 @@ class TestReadPath:
             resource_type="fact",
             resource_id="f1",
             metadata=(("organization_id", "o1"),),
+            chain_seq=7,
         )
-        assert len(store.where_clauses(flt)) == 7
+        assert len(store.where_clauses(flt)) == 8
+
+    @pytest.mark.asyncio
+    async def test_one_chain_entry_is_found_whatever_its_category(self) -> None:
+        """#22006: a chain verification names entries of every category; the event log alone is compliance only."""
+        with patch.object(store, "select_events", new=AsyncMock(return_value=[])) as select:
+            await audit.query_events(chain_seq=7)
+            await audit.query_events()
+        assert [call.args[0] for call in select.await_args_list] == [
+            AuditFilter(chain_seq=7),
+            AuditFilter(category=AuditCategory.COMPLIANCE),
+        ]
 
     def test_a_row_reads_back_as_the_event_it_was_written_from(self) -> None:
         ev = _event(AuditCategory.COMPLIANCE, "user.login", "alice", at=1_700_000_000.0, resource_id="/api/x")

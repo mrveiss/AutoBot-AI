@@ -42,7 +42,9 @@ function render(role: 'admin' | 'user') {
       plugins: [i18n],
       stubs: {
         AuditStatistics: true, AuditFilters: true, AuditLogTable: true, AuditTimeline: true, BaseModal: true,
-        BaseButton: true, Icon: true, AuditEventLogsPanel: { template: '<div data-testid="event-panel" />' },
+        BaseButton: true, Icon: true,
+        AuditEventLogsPanel: { props: ['chainSeq'], template: '<div data-testid="event-panel">{{ chainSeq }}</div>' },
+        AuditChainPanel: { template: `<button data-testid="chain-panel" @click="$emit('show-entry', 12)" />` },
         AuditCommandHistoryPanel: { template: '<div data-testid="history-panel" />' },
       },
     },
@@ -69,6 +71,15 @@ describe('AuditLogsView admin tabs', () => {
 
     expect(tab(w, en.views.auditLogs.eventLogs)).toBeUndefined()
     expect(tab(w, en.views.auditLogs.commandHistory)).toBeUndefined()
+  })
+
+  it('shows the audit chain to admins only, and opens the event log at the entry it names', async () => {
+    const w = render('admin')
+    await flushPromises()
+
+    await w.find('[data-testid="chain-panel"]').trigger('click')
+    expect(w.find('[data-testid="event-panel"]').text()).toBe('12')
+    expect(render('user').find('[data-testid="chain-panel"]').exists()).toBe(false)
   })
 
   it('exposes the tabs as a tablist with selection and panel relationships', async () => {

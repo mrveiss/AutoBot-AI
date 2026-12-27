@@ -82461,6 +82461,7 @@ export interface operations {
                 to_ts?: number | null;
                 limit?: number;
                 offset?: number;
+                chain_seq?: number | null;
             };
             header?: never;
             path?: never;

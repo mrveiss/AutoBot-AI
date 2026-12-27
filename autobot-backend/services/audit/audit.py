@@ -299,9 +299,12 @@ async def query(
     to_ts: float | None = None,
     limit: int = 100,
     offset: int = 0,
+    chain_seq: int | None = None,
 ) -> List[Dict[str, Any]]:
     """Query audit events; "everything for user U in window W" is ``query(actor_id=U, ...)``."""
-    flt = AuditFilter(category=category, actor_id=actor_id, action=action, from_ts=from_ts, to_ts=to_ts)
+    flt = AuditFilter(
+        category=category, actor_id=actor_id, action=action, from_ts=from_ts, to_ts=to_ts, chain_seq=chain_seq
+    )
     return await query_filtered(flt, limit=limit, offset=offset)
 
 
@@ -312,10 +315,16 @@ async def query_events(
     to_ts: float | None = None,
     limit: int = 100,
     offset: int = 0,
+    chain_seq: int | None = None,
 ) -> List[Dict[str, Any]]:
-    """Compliance events (the admin event-log view; was ``services.event_log.query_events``)."""
+    """Compliance events (the admin event-log view; was ``services.event_log.query_events``).
+
+    *chain_seq* asks for one entry of the hash chain by its number, whatever its category: a chain
+    verification names entries of every category (#22006).
+    """
     return await query(
-        category=AuditCategory.COMPLIANCE,
+        category=AuditCategory.COMPLIANCE if chain_seq is None else None,
+        chain_seq=chain_seq,
         actor_id=user_id,
         action=event_type,
         from_ts=from_ts,

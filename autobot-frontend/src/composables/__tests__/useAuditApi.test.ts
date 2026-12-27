@@ -353,6 +353,29 @@ describe('useAuditApi.queryEventLogs', () => {
   })
 })
 
+describe('useAuditApi audit chain (#22006)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('reads the status, and answers null, not a clean chain, when the call fails', async () => {
+    const status = { last_result: null, head_seq: 0 }
+    mockCall.mockResolvedValueOnce(status).mockRejectedValueOnce(new Error('503'))
+
+    expect(await useAuditApi().getChainStatus()).toBe(status)
+    expect(mockCall).toHaveBeenCalledWith('get', '/api/audit/integrity')
+    expect(await useAuditApi().getChainStatus()).toBeNull()
+  })
+
+  it('verifies through the verify route and lets a refusal reach the caller', async () => {
+    const refused = new Error('409')
+    mockCall.mockRejectedValue(refused)
+
+    await expect(useAuditApi().verifyChain()).rejects.toBe(refused)
+    expect(mockCall).toHaveBeenCalledWith('post', '/api/audit/integrity/verify', expect.anything())
+  })
+})
+
 describe('useAuditApi.getCommandHistory', () => {
   beforeEach(() => {
     vi.clearAllMocks()

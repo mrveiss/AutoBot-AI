@@ -43,6 +43,9 @@ async def list_event_logs(
     to_ts: float | None = Query(None, description="Unix timestamp upper bound"),
     limit: int = Query(default=100, ge=1, le=1000, description="Max results"),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
+    chain_seq: int | None = Query(
+        None, ge=-(2**62), le=2**62, description="Only the audit chain entry with this number, of any category"
+    ),
     _admin: bool = Depends(check_admin_permission),
 ) -> dict:
     """Return compliance events with optional filters.
@@ -60,6 +63,7 @@ async def list_event_logs(
         to_ts=to_ts,
         limit=limit,
         offset=offset,
+        chain_seq=chain_seq,
     )
     return {
         "events": events,

@@ -446,10 +446,11 @@ async def list_operation_types(request: Request, admin_check: bool = Depends(che
 )
 async def get_audit_integrity(request: Request, admin_check: bool = Depends(check_admin_permission)):
     """The last recorded chain verification of any process and the chain's current head (#17219, #22005)."""
+    last = await last_result()  # before the head: read after it, a run that ends in between looks like removed rows
     async with db_session_context() as session:
         head_seq, head_hash = await current_head(session)
     return {
-        "last_result": await last_result(),
+        "last_result": last,
         "head_seq": head_seq,
         "head_hash": head_hash,
     }
