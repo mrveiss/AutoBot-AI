@@ -45,7 +45,9 @@ _NEVER_END = frozenset({"MONITOR", "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "SYN
 #: Formatted output marks an error reply, and quotes stored text, so the two differ. ``-e`` would need redis-cli 7.
 _FORMATTED = "--no-raw"
 #: ``redis-cli`` exits 0 on an error reply. ``INFO`` prints one without the mark: ``NOAUTH Authentication…``.
-_ERROR_REPLY = re.compile(r"\(error\) |[A-Z]{3,} ")
+_ERROR_REPLY = re.compile(r"\(error\) |(?:ERR|NOAUTH|NOPERM|LOADING|MASTERDOWN) ")
+#: How formatted output writes these bytes; any other byte outside printable ASCII is ``\xNN``.
+_ESCAPES = {34: '\\"', 92: "\\\\", 10: "\\n", 13: "\\r", 9: "\\t", 7: "\\a", 8: "\\b"}
 
 
 class NodeRedisCommandRequest(BaseModel):
@@ -76,7 +78,7 @@ def _redis_command_words(command: str) -> list[str]:
         words = shlex.split(command)
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The command has a quote that is not closed.") from exc
-    selects = len(words) > 1 and words[0] == "-n" and words[1].isdecimal()
+    selects = len(words) > 1 and words[0] == "-n" and words[1].isascii() and words[1].isdecimal()
     redis_words = words[2:] if selects else words
     if redis_words and redis_words[0].startswith("-"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only the option -n <database> is allowed before a command.")
@@ -124,12 +126,18 @@ async def _run_redis_command(node: Node, words: list[str]) -> tuple[int, str, st
 
 def _outcome(code: int | None, stdout: str, stderr: str) -> tuple[int, str, str]:
     """An error reply becomes a failure on stderr; the configured password (``CONFIG GET requirepass``) is masked."""
-    secret = config.redis.password
-    if secret:
-        stdout, stderr = stdout.replace(secret, "***"), stderr.replace(secret, "***")
     if code == 0 and _ERROR_REPLY.match(stdout):
-        return 1, "", stdout.removeprefix("(error) ")
-    return 1 if code is None else code, stdout, stderr
+        code, stdout, stderr = 1, "", stdout.removeprefix("(error) ")
+    return 1 if code is None else code, _without_password(stdout), _without_password(stderr)
+
+
+def _without_password(text: str) -> str:
+    """*text* with the configured password masked, as it is and as formatted output escapes it."""
+    secret = config.redis.password
+    if not secret:
+        return text
+    escaped = "".join(_ESCAPES.get(b) or (chr(b) if 32 <= b < 127 else f"\\x{b:02x}") for b in secret.encode())
+    return text.replace(escaped, "***").replace(secret, "***")
 
 
 @router.post(

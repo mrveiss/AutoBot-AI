@@ -102,7 +102,8 @@ export function useFleetTools() {
         body: { command: redisCommand.value },
       })
       if (!data.success) throw new Error(data.stderr || t('toolsView.redisCommandFailed'))
-      return t('toolsView.redisResponse', { output: data.stdout || t('toolsView.noOutput') })
+      const output = [data.stdout, data.stderr].filter(Boolean).join('\n')
+      return t('toolsView.redisResponse', { output: output || t('toolsView.noOutput') })
     }, 'toolsView.redisCommandFailed')
   }
 

@@ -206,7 +206,7 @@ describe('ToolsView remote-exec transport', () => {
     expect(JSON.parse(init.body as string)).toEqual({ ip_address: '10.0.0.9', auth_method: 'key' })
   })
 
-  it('gives an SSH-backed exec the long budget, not the client default', async () => {
+  it.each(['runAnsibleCommand', 'runRedisCommand'] as const)('gives %s the long budget, not the client default', async (run) => {
     // A raw fetch had no timeout; the client's 30s default would abort a long
     // ansible run. The abort must therefore fire on the remote-exec budget.
     vi.useFakeTimers()
@@ -225,13 +225,14 @@ describe('ToolsView remote-exec transport', () => {
 
       const vm = wrapper.vm as unknown as {
         ansibleCommand: string
+        redisCommand: string
         selectedNode: string
-        runAnsibleCommand: () => Promise<void>
-      }
+      } & Record<typeof run, () => Promise<void>>
       vm.selectedNode = 'node-a'
       vm.ansibleCommand = 'uptime'
-      vm.runAnsibleCommand()
-      await Promise.resolve()
+      vm.redisCommand = 'PING'
+      void vm[run]()
+      await flushPromises()
 
       expect(captured).toBeInstanceOf(AbortSignal)
       // Still alive well past the 30s default the client would have applied.

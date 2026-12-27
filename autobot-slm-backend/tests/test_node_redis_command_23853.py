@@ -110,6 +110,7 @@ async def test_a_command_on_this_host_runs_without_ssh_or_shell(world) -> None:
         "--eval x",
         "-n 1 -h x PING",
         "-n 1",
+        "-n \u0661 PING",
         " ",
         "GET 'a",
         "'SET key abc'",
@@ -165,7 +166,9 @@ async def test_an_error_reply_is_a_failure_although_redis_cli_exits_0(world, pri
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("printed", ['"(error) stored text"\n', "OK\n", "# Server\nredis_version:7\n", "(integer) 5\n"])
+@pytest.mark.parametrize(
+    "printed", ['"(error) stored text"\n', "OK\n", "JOB STARTED\n", "# Server\nredis_version:7\n", "(integer) 5\n"]
+)
 async def test_a_reply_that_is_no_error_stays_an_answer(world, printed: str) -> None:
     world.answer.return_value = (printed.encode(), b"")
     answer = await _run("GET key")
@@ -173,8 +176,21 @@ async def test_a_reply_that_is_no_error_stays_an_answer(world, printed: str) -> 
 
 
 @pytest.mark.asyncio
-async def test_the_configured_password_is_masked_in_the_answer(world) -> None:
-    world.answer.return_value = (f'1) "requirepass"\n2) "{_SAMPLE}"\n'.encode(), b"")
+@pytest.mark.parametrize(
+    ("configured", "printed"),
+    [(_SAMPLE, _SAMPLE), ('q"b\\s \u00e9\t\x01', r"q\"b\\s \xc3\xa9\t\x01")],
+    ids=["plain", "escaped by redis-cli"],
+)
+async def test_the_configured_password_is_masked_in_the_answer(world, monkeypatch, configured, printed) -> None:
+    monkeypatch.setattr(_mod.config.redis, "password", configured)
+    world.answer.return_value = (f'1) "requirepass"\n2) "{printed}"\n'.encode(), b"")
     answer = await _run("CONFIG GET requirepass")
-    assert _SAMPLE not in answer.model_dump_json()
-    assert answer.success is True
+    assert (answer.success, answer.stdout) == (True, '1) "requirepass"\n2) "***"\n')
+
+
+@pytest.mark.asyncio
+async def test_an_error_is_seen_before_the_password_is_masked(world, monkeypatch) -> None:
+    monkeypatch.setattr(_mod.config.redis, "password", "NOAUTH")
+    world.answer.return_value = (b"NOAUTH Authentication required.\n", b"")
+    answer = await _run("INFO")
+    assert (answer.success, answer.stderr) == (False, "*** Authentication required.\n")
