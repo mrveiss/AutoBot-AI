@@ -874,7 +874,7 @@
       "modelsLoaded": "Models Loaded",
       "queueDepth": "Queue Depth",
       "utilization": "Utilization",
-      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory | Max {value1} concurrent"
+      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory · Max {value1} concurrent"
     },
     "nPUPerformanceMetrics": {
       "avgLatencyMs": "Avg Latency (ms)",
@@ -1329,7 +1329,13 @@
       "type": "Type",
       "unresolved": "Unresolved",
       "resolvedByAt": "By {by} at {at}",
-      "paginationAria": "Error list pages"
+      "paginationAria": "Error list pages",
+      "status": "Status",
+      "severity": "Severity",
+      "time": "Time",
+      "loadFailed": "The errors could not be loaded",
+      "refreshFailed": "The errors could not be loaded again, so what you see may be out of date",
+      "loading": "Loading..."
     },
     "fleetMetricsCard": {
       "acrossValue0Nodes": "Across {value0} nodes",
@@ -2172,7 +2178,10 @@
         "6h": "6h",
         "24h": "24h",
         "7d": "7d"
-      }
+      },
+      "tableAria": "Traces",
+      "loadingTraces": "Loading traces...",
+      "showSpansOf": "Spans of {name}, {time}"
     }
   },
   "performanceView": {
@@ -2381,11 +2390,11 @@
     "online": "Online",
     "optionalRoleWithout": "⚠ Optional role. Without it: {detail}",
     "pending": "Pending",
-    "placeholderAnsiblePlaybook": "deploy-backend.yml",
-    "placeholderDisplayName": "e.g. Redis Server",
+    "placeholderAnsiblePlaybook": "playbooks/deploy_role.yml",
+    "placeholderDisplayName": "e.g. Monitoring Server",
     "placeholderHealthCheckPath": "/health",
     "placeholderHealthCheckPort": "8000",
-    "placeholderName": "e.g. redis-server",
+    "placeholderName": "e.g. monitoring",
     "placeholderPostSyncCmd": "systemctl restart autobot-slm",
     "placeholderPreSyncCmd": "systemctl stop autobot-slm",
     "placeholderSourcePaths": "autobot-slm-backend/, autobot_shared/",
@@ -2607,6 +2616,22 @@
     "certificateRenewed": "Certificate renewed successfully. New expiry: {expiry}",
     "certificateRotated": "Certificate rotated successfully. New expiry: {expiry}",
     "unknownExpiry": "Unknown",
+    "certificateNotOnNode": "The new certificate was made, but it was not confirmed on the node. {reason}",
+    "mayStillBeRunning": "No answer from the server, which may still be working on it. Check the list before you try again.",
+    "failedWithReason": "{what}: {reason}",
+    "nodeAndReason": "{node}: {reason}",
+    "noReasonGiven": "The server gave no reason; its log has more.",
+    "serverError": "The server reported an error; its log has more.",
+    "renewExpiring": "Renew Expiring ({count})",
+    "enterResolutionNotes": "Enter resolution notes:",
+    "eventUser": "User: {user}",
+    "eventAddress": "IP: {address}",
+    "eventTypes": {
+      "redis_without_password": {
+        "title": "Redis on {node} answers without a password",
+        "description": "Redis on port {port} of node {node} answered the SLM manager without a password. Any machine that reaches this port can read and change what is stored there. AutoBot keeps working; turning the password on needs an administrator's approval."
+      }
+    },
     "confirmEnableTls": "Enable TLS on {services}?\n\nThis will:\n1. Deploy TLS certificates to the nodes\n2. Configure services for HTTPS\n3. Restart affected services\n\nContinue?",
     "enableTlsForService": "Enable TLS for {name}",
     "renewCertificateFor": "Renew certificate for {hostname}",
@@ -2618,7 +2643,10 @@
     "disableCertificateFor": "Disable certificate for {hostname}",
     "enableCertificateFor": "Enable certificate for {hostname}",
     "disablePolicy": "Disable policy: {name}",
-    "enablePolicy": "Enable policy: {name}"
+    "enablePolicy": "Enable policy: {name}",
+    "expired": "Expired",
+    "daysShort": "{days}d",
+    "fleetCertsLoadFailed": "Could not load the certificates of the fleet"
   },
   "secretsHomeLink": {
     "checking": "Checking...",
@@ -2797,6 +2825,10 @@
         "idleTimeoutBeforeUnloading": "Idle timeout before unloading",
         "kVCacheType": "KV Cache Type",
         "keepAlive": "Keep Alive",
+        "keyStatusLabel": "API key:",
+        "keyNotSet": "Not set",
+        "keyStored": "Stored",
+        "keyUnsaved": "Entered, not saved yet",
         "lLMConfiguration": "LLM Configuration",
         "lightweightModelsThatRun": "Lightweight models that run well on CPU (<= 3B parameters)",
         "listenHost": "Listen Host",
@@ -4321,7 +4353,8 @@
       "startServiceFailed": "Failed to start service",
       "stopServiceFailed": "Failed to stop service",
       "restartServiceFailed": "Failed to restart service",
-      "fetchLogsFailed": "Failed to fetch logs"
+      "fetchLogsFailed": "Failed to fetch logs",
+      "noNodeSelected": "No node selected"
     }
   },
   "toolsView": {

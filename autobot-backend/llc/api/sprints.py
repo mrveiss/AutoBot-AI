@@ -64,6 +64,7 @@ from ..models.sprint import LLCPortfolio, LLCProgram, LLCProject, LLCSprint
 from ..models.work_item import LLCWorkItem, LLCWorkItemRelation
 from ..services.agent_scorecard import AgentScorecardService
 from ..services.approval import ApprovalNotFoundError, ApprovalService, ApprovalStateError
+from ..services.delete_guard import load_in_org, release_sprints, require_empty
 from ..services.disposal_policy import get_disposal_policy
 from ..services.project_disposal import commit_and_drain, dispose
 from ..services.sprint_autoclose import SprintAutoCloseService
@@ -437,7 +438,8 @@ async def delete_portfolio(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    portfolio = await _load_owned_portfolio(portfolio_id, session, ctx)
+    portfolio = await load_in_org(session, LLCPortfolio, portfolio_id, ctx.org_id, "Portfolio", lock="delete")
+    await require_empty(session, "programs", LLCProgram.portfolio_id, portfolio_id)
     await session.delete(portfolio)
     await session.commit()
 
@@ -469,7 +471,7 @@ async def create_program(
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProgram:
     # IDOR guard (#10148): verify the portfolio belongs to the caller's org before creating.
-    pf_row = await _load_owned_portfolio(portfolio_id, session, ctx)
+    pf_row = await load_in_org(session, LLCPortfolio, portfolio_id, ctx.org_id, "Portfolio", lock="keep")
     program = LLCProgram(
         # #10261: tenant comes from the path or the validated parent row.
         company_id=pf_row.company_id,
@@ -511,8 +513,8 @@ async def update_program(
     # IDOR guard (#10148).
     if program is None or str(program.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Program not found")
-    if body.portfolio_id is not None:  # the new parent must be the caller's too
-        await _load_owned_portfolio(body.portfolio_id, session, ctx)
+    if body.portfolio_id is not None:  # #12695: a program moves only into a portfolio of its own company
+        await load_in_org(session, LLCPortfolio, body.portfolio_id, ctx.org_id, "Portfolio", lock="keep")
     body.apply_to(program)
     await session.commit()
     await session.refresh(program)
@@ -526,11 +528,8 @@ async def delete_program(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    result = await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))
-    program = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if program is None or str(program.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    program = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="delete")
+    await require_empty(session, "projects", LLCProject.program_id, program_id)
     await session.delete(program)
     await session.commit()
 
@@ -580,9 +579,7 @@ async def create_project(
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
     # IDOR guard (#10148): verify the program belongs to the caller's org before creating.
-    prog = (await session.execute(select(LLCProgram).where(LLCProgram.id == program_id))).scalar_one_or_none()
-    if prog is None or str(prog.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Program not found")
+    prog = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="keep")
     await require_member_targets(session, prog.company_id, body.lead_user_id, body.lead_agent_id)
     project = LLCProject(
         # #10261: tenant comes from the path or the validated parent row.
@@ -886,11 +883,8 @@ async def delete_sprint(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> None:
-    result = await session.execute(select(LLCSprint).where(LLCSprint.id == sprint_id))
-    sprint = result.scalar_one_or_none()
-    # IDOR guard (#10148).
-    if sprint is None or str(sprint.company_id) != str(ctx.org_id):
-        raise HTTPException(status_code=404, detail="Sprint not found")
+    sprint = await load_in_org(session, LLCSprint, sprint_id, ctx.org_id, "Sprint", lock="delete")
+    await release_sprints(session, [sprint_id])
     await session.delete(sprint)
     await session.commit()
     # #13920: drop the KB collection with its entity (post-commit, non-fatal).

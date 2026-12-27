@@ -141,7 +141,7 @@ const direction = computed(() => resolveDirection(props.dir))
 }
 
 .aui-menu__item--danger {
-  color: var(--aui-color-error);
+  color: var(--aui-color-error-text);
 }
 
 .aui-menu__item[data-disabled] {

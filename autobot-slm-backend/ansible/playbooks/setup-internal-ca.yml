@@ -80,73 +80,19 @@
   gather_facts: false
   become: true
   vars:
-    ca_dir: /etc/autobot/ca
-    ca_key: /etc/autobot/ca/ca-key.pem
-    ca_cert: /etc/autobot/ca/ca-cert.pem
+    ca_dir: &fleet_ca_dir "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
+    ca_key: "{{ ca_dir }}/ca-key.pem"
+    ca_cert: "{{ ca_dir }}/ca-cert.pem"
     ca_days: "{{ _ca_days | default(3650) }}"
     ca_subject: "/CN=AutoBot-CA/O=AutoBot/OU=Fleet/C=US"
 
   tags: ['ca_setup', 'ca_only']
 
   tasks:
-    - name: "CA | Create CA directory"
-      ansible.builtin.file:
-        path: "{{ ca_dir }}"
-        state: directory
-        mode: "0700"
-        owner: root
-        group: root
-
-    - name: "CA | Check existing CA cert"
-      ansible.builtin.stat:
-        path: "{{ ca_cert }}"
-      register: _ca_stat
-
-    - name: "CA | Check CA cert expiry (if exists)"
-      ansible.builtin.command:
-        cmd: >-
-          openssl x509 -noout -checkend
-          {{ (ca_days | int * 86400 / 2) | int }}
-          -in {{ ca_cert }}
-      register: _ca_valid
-      changed_when: false
-      failed_when: false
-      when: _ca_stat.stat.exists
-
-    - name: "CA | Generate CA private key"
-      ansible.builtin.command:
-        cmd: openssl genrsa -out {{ ca_key }} 4096
-      args:
-        creates: "{{ ca_key }}"
-      changed_when: true
-
-    - name: "CA | Restrict CA key permissions"
-      ansible.builtin.file:
-        path: "{{ ca_key }}"
-        mode: "0600"
-        owner: root
-        group: root
-
-    - name: "CA | Generate CA self-signed certificate"
-      ansible.builtin.command:
-        cmd: >-
-          openssl req -x509 -new -nodes
-          -key {{ ca_key }}
-          -sha256
-          -days {{ ca_days }}
-          -out {{ ca_cert }}
-          -subj '{{ ca_subject }}'
-      when: >-
-        not _ca_stat.stat.exists
-        or (_ca_valid.rc | default(1)) != 0
-      changed_when: true
-
-    - name: "CA | Set CA cert permissions"
-      ansible.builtin.file:
-        path: "{{ ca_cert }}"
-        mode: "0644"
-        owner: root
-        group: root
+    - name: "CA | Create it when missing, renew it at half its life"
+      ansible.builtin.import_tasks: ../_shared/tasks/ensure_fleet_ca.yml
+      vars:
+        fleet_ca_renew: true
 
     - name: "CA | Display CA fingerprint"
       ansible.builtin.command:
@@ -170,8 +116,9 @@
   become: true
   serial: 1
   vars:
-    ca_cert: /etc/autobot/ca/ca-cert.pem
-    ca_key: /etc/autobot/ca/ca-key.pem
+    ca_dir: *fleet_ca_dir
+    ca_cert: "{{ ca_dir }}/ca-cert.pem"
+    ca_key: "{{ ca_dir }}/ca-key.pem"
     # #19366: the one spelling in this file; later plays alias it.
     cert_dir: &node_cert_dir "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
     node_cert: "{{ cert_dir }}/server-cert.pem"
@@ -261,6 +208,26 @@
       become: true
       when: _key_gen is not skipped
 
+    - name: "Node [{{ inventory_hostname }}] | Resolve the names the cert is valid for (#23858)"
+      ansible.builtin.include_tasks: ../_shared/tasks/node_cert_names.yml
+      vars:
+        node_cert_names_trust_facts: "{{ inventory_hostname == slm_manager_inventory_host }}"
+      when: _key_gen is not skipped
+
+    # `openssl x509 -req` drops what the CSR asks for, so the names are given here.
+    - name: "Node [{{ inventory_hostname }}] | Write the certificate extensions to SLM"
+      ansible.builtin.copy:
+        content: |
+          subjectAltName = {{ autobot_node_cert_san }}
+          basicConstraints = critical, CA:FALSE
+          keyUsage = critical, digitalSignature, keyEncipherment
+          extendedKeyUsage = serverAuth, clientAuth
+        dest: "/tmp/ansible-sign-{{ inventory_hostname }}.ext"
+        mode: "0600"
+      delegate_to: "{{ slm_manager_inventory_host }}"
+      become: true
+      when: _key_gen is not skipped
+
     - name: "Node [{{ inventory_hostname }}] | Sign CSR with internal CA on SLM"
       ansible.builtin.command:
         cmd: >-
@@ -272,6 +239,7 @@
           -out /tmp/ansible-sign-{{ inventory_hostname }}.crt
           -days {{ node_cert_days }}
           -sha256
+          -extfile /tmp/ansible-sign-{{ inventory_hostname }}.ext
       delegate_to: "{{ slm_manager_inventory_host }}"
       become: true
       when: _key_gen is not skipped
@@ -356,6 +324,7 @@
         state: absent
       loop:
         - "/tmp/ansible-sign-{{ inventory_hostname }}.csr"
+        - "/tmp/ansible-sign-{{ inventory_hostname }}.ext"
         - "/tmp/ansible-sign-{{ inventory_hostname }}.crt"
       delegate_to: "{{ slm_manager_inventory_host }}"
       become: true
@@ -386,11 +355,12 @@
   tags: ['distribute_ca']
   vars:
     cert_dir: *node_cert_dir
+    ca_dir: *fleet_ca_dir
 
   tasks:
     - name: "CA Dist | Fetch CA cert from SLM"
       ansible.builtin.slurp:
-        src: /etc/autobot/ca/ca-cert.pem
+        src: "{{ ca_dir }}/ca-cert.pem"
       register: _ca_cert_b64
       delegate_to: "{{ slm_manager_inventory_host }}"
 
@@ -425,6 +395,7 @@
   gather_facts: false
   vars:
     cert_dir: *node_cert_dir
+    ca_dir: *fleet_ca_dir
 
   tasks:
     - name: "Summary | Display result"
@@ -436,8 +407,8 @@
           - "╚═══════════════════════════════════════════════════════════════╝"
           - ""
           - "CA location  : {{ slm_manager_inventory_host }} ({{ slm_host | default(hostvars[slm_manager_inventory_host]['ansible_host'] | default('127.0.0.1')) }})"
-          - "CA key       : /etc/autobot/ca/ca-key.pem  (root:root 0600)"
-          - "CA cert      : /etc/autobot/ca/ca-cert.pem (root:root 0644)"
+          - "CA key       : {{ ca_dir }}/ca-key.pem  (root:root 0600)"
+          - "CA cert      : {{ ca_dir }}/ca-cert.pem (root:root 0644)"
           - ""
           - "Node certs   : {{ cert_dir }}/server-cert.pem (all fleet nodes)"
           - "Node keys    : {{ cert_dir }}/server-key.pem  (root:root 0600)"

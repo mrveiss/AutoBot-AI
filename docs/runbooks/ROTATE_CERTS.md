@@ -2,7 +2,7 @@
 
 # Runbook: Rotate TLS Certificates
 
-**Issue #926 Phase 7** | Last updated: 2026-02-18
+**Issue #926 Phase 7** | Last updated: 2026-12-26
 
 ---
 
@@ -95,19 +95,27 @@ ansible-playbook playbooks/setup-internal-ca.yml -i inventory/slm-nodes.yml --ta
 
 ## Upgrading from Self-Signed to CA-Signed Certs
 
-If you want to move from per-node self-signed certs to CA-signed certs (recommended for
-production), use `setup-internal-ca.yml` instead:
+A normal update from the SLM's update page does this; no playbook has to be run by hand (#23858).
+On each node the update:
 
-```bash
-ansible-playbook playbooks/setup-internal-ca.yml -i inventory/slm-nodes.yml
-```
+1. Asks the SLM manager, which holds the fleet CA in `/etc/autobot/ca/`, to sign a new certificate for
+   the node's existing private key. The key never leaves the node and does not change.
+2. Copies the old certificate to `server-cert.pem.<UTC date and time>.<random>` beside it, puts the new
+   one in place and reloads nginx. If the new certificate does not verify, or nginx does not accept it,
+   the old one stays in use.
+3. Puts the CA certificate at `/etc/autobot/certs/ca-cert.pem`, but only once every node has a
+   certificate that the CA signed.
 
-This:
-1. Generates a CA key + root cert on SLM (.19) — `/etc/autobot/ca/`
-2. Issues CA-signed node certs for all fleet nodes
-3. Distributes the CA cert to `/etc/autobot/certs/ca-cert.pem` on all nodes
-4. Adds CA cert to system trust store (`/usr/local/share/ca-certificates/`)
-5. Reports cert metadata to SLM API (visible in Security > TLS Certificates)
+Two lines in the update summary show the result: **Certificates** says what happened to each node's
+certificate, and **Fleet CA** names the nodes that others are still waiting for. Update those nodes, then
+update the rest once more.
+
+A certificate that AutoBot did not make, such as one from your own CA, is left alone, also when it is about to
+expire: renew it yourself.
+
+**`rotate-certs.yml` makes self-signed certificates.** Where the nodes have the CA, they refuse a node
+that was rotated this way until an update has given it a certificate from the CA again. Run that update
+right after the rotation.
 
 ---
 
@@ -127,19 +135,18 @@ ansible 00-SLM-Manager -i inventory/slm-nodes.yml -m shell \
   --become
 ```
 
+The commands above restore the copy that `rotate-certs.yml` makes. An update keeps dated copies instead
+(`server-cert.pem.<UTC date and time>.<random>`): use the name of the one you want in place of
+`server-cert.pem.bak`. The private key is the same, so nothing else has to be restored. The next update
+replaces the old certificate again.
+
 ---
 
 ## Automation: Pre-emptive Renewal
 
-Set up a cron job on the Ansible control node to check and rotate certs before expiry:
-
-```bash
-# Check monthly; rotate if any cert expires within 30 days
-0 2 1 * * cd /path/to/AutoBot/autobot-slm-backend/ansible && \
-  ansible-playbook playbooks/rotate-certs.yml --tags check 2>&1 | \
-  grep -q "Expiring\|expired" && \
-  ansible-playbook playbooks/rotate-certs.yml
-```
+Every update renews a certificate from the fleet CA that expires within 30 days, so a fleet that is
+updated regularly needs no separate job. The SLM backend logs a warning when a certificate is close to
+its end; update that node.
 
 The SLM dashboard Security > TLS Certificates page shows days-until-expiry for all nodes.
 

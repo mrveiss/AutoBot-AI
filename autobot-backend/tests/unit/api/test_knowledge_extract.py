@@ -115,6 +115,7 @@ async def test_extract_url_endpoint_success_with_ingest() -> None:
             return_value=(extract_result, MagicMock()),
         ),
         patch("api.knowledge_extract._maybe_ingest", new_callable=AsyncMock) as mock_ingest,
+        patch("api.knowledge_extract.check_knowledge_write_permission", new_callable=AsyncMock),
     ):
         response = await extract_url_endpoint(req)
 
@@ -244,6 +245,7 @@ async def _ingest_request(fetch: AsyncMock):
         patch("web_fetch.WebFetcher.fetch", fetch),
         patch("llm_shared.structured_ops.extract", new_callable=AsyncMock, return_value={"name": "Widget"}),
         patch("api.knowledge_extract.ingest_markdown", new_callable=AsyncMock) as mock_ingest,
+        patch("api.knowledge_extract.check_knowledge_write_permission", new_callable=AsyncMock),
     ):
         response = await extract_url_endpoint(req)
     return response, mock_ingest

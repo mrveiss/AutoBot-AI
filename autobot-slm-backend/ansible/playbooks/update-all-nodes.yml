@@ -91,12 +91,16 @@
     # baseline. pre-flight-code-sync.yml and provision-fleet-roles.yml clone
     # the same repo without `depth:` already; this playbook was the one
     # inconsistent with them.
+    # #14570: under the lock that every run holds. A run the SLM started finds the checkout synced
+    # (`code_source_sync`), so nothing changes it while the run uses it.
+    # `script`, because this can be another machine than the one that has the playbook.
     - name: "[PRE-FLIGHT] Sync code from GitHub"
-      git:
-        repo: "{{ github_repo }}"
-        dest: "{{ git_repo_root }}"
-        version: "{{ deploy_ref }}"
-        force: true
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/sync_code_tree.sh
+          {{ git_repo_root | quote }} {{ deploy_ref | quote }} {{ code_source_sync | default('') | quote }}
+        executable: bash
+      changed_when: false
 
     # #16310: no `depth:` above stops a FUTURE clone from starting shallow,
     # but the checkout that is actually on disk came from initial
@@ -1267,38 +1271,15 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # Full user management requires the autobot_app DB password (#10636).
-    #
-    # GH#12883: this used to read ONLY /etc/autobot/autobot-db-credentials.env.
-    # On a live host that file was a month stale and held a value PostgreSQL
-    # rejects — that is what tried to overwrite a working credential and would
-    # have taken the database out on the next backend restart.
-    #
-    # /etc/autobot/db-credentials.env is the canonical store: PLAY 1 already
-    # slurps it for the SLM migrations above, and its value is the one that
-    # actually authenticates. Prefer it; keep the legacy file as a fallback for
-    # hosts provisioned before it existed.
-    #
-    # `tail -n 1` is load-bearing, not defensive. db-credentials.env is appended
-    # to rather than rewritten, so this key can appear more than once with the
-    # CURRENT value LAST. That matches `set -a; . file` semantics (last
-    # assignment wins); a `head -1` would read the stale first copy and
-    # reintroduce the exact outage this fixes.
+    # Full user management requires the autobot_app DB password (#10636). Which file holds it, and
+    # which of two assignments counts, is the shared reader's business (#12883, #21336): a copy of
+    # it here is how this play and the roles came to read different files.
     - name: "[PLAY 2] Backend | Read autobot_app DB password (#10636, #12883)"
-      ansible.builtin.shell:
-        cmd: |
-          k=AUTOBOT_DB_PASSWORD
-          v=$(grep -oP "^${k}=\K.*" /etc/autobot/db-credentials.env 2>/dev/null | tail -n 1)
-          if [ -z "$v" ]; then
-            v=$(grep -oP "^${k}=\K.*" /etc/autobot/autobot-db-credentials.env 2>/dev/null | tail -n 1)
-          fi
-          printf '%s' "$v"
-      register: existing_autobot_db_password
-      become: true
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/read_postgres_app_credentials.yml
+        apply:
+          tags: [backend, env]
       when: "'backend' in group_names"
-      failed_when: false
-      changed_when: false
-      no_log: true
       tags: [backend, env]
 
     # Initial platform-admin password — backend seeds the default admin into
@@ -1343,11 +1324,11 @@
     - name: "[PLAY 2] Backend | Refuse to overwrite a working DB password (#12883)"
       vars:
         _current: "{{ current_env_db_password.stdout | default('') | trim }}"
-        _incoming: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        _incoming: "{{ _postgres_app_password_read | default('') }}"
       ansible.builtin.fail:
         msg: >-
-          Refusing to rewrite .env: the DB password in
-          /etc/autobot/autobot-db-credentials.env differs from the one currently
+          Refusing to rewrite .env: the DB password in the node's
+          database credentials file differs from the one currently
           authenticating in {{ autobot.base_dir }}/autobot-backend/.env. Writing it would
           break PostgreSQL auth on the next backend restart (#12883). Reconcile
           the two credential stores, then re-run. The working value is the one in
@@ -1384,7 +1365,7 @@
         backend_jwt_secret: "{{ (existing_slm_secret_key.stdout | default('') | trim) if (existing_slm_secret_key.stdout | default('') | trim) | length > 0 else (existing_secret_key.stdout | default('') | trim) }}"
         # #10636: full-user-management DB password, read from /etc/autobot above. The internal
         # service API key is the fact resolved above (#20750), not passed here.
-        backend_postgres_password: "{{ existing_autobot_db_password.stdout | default('') | trim }}"
+        backend_postgres_password: "{{ _postgres_app_password_read | default('') }}"
         # #10636: seed the default platform admin on first boot (full user mgmt).
         autobot_admin_password: "{{ _admin_seed_password_read | default('') }}"
       tags: [backend, env]
@@ -2536,6 +2517,50 @@
         msg: "{{ inventory_hostname }} updated"
 
 # =============================================================================
+# PLAY 2b-cert: certificates from the fleet CA (#23858)
+# =============================================================================
+# The certificate AutoBot made for a node was signed by that node, so no other node can check it. This
+# gives it one from the fleet CA for the same key. After Plays 1/2/2b, which make sure there is a
+# certificate; `--limit` bounds it to the nodes being updated. A failed step leaves the old one in use.
+- name: "Play 2b-cert - Move nodes to certificates from the fleet CA"
+  hosts: slm_server:infrastructure:database
+  gather_facts: false
+  tags: [certificates]
+
+  tasks:
+    # One of the names a machine has here does the work, for all of them.
+    - name: "[PLAY 2b-cert] Certificate | Find the inventory names of this machine"
+      ansible.builtin.import_tasks: ../_shared/tasks/node_cert_rows.yml
+
+    # The condition stays on the include: inside, it would also decide the CA steps, which run once.
+    - name: "[PLAY 2b-cert] Certificate | Replace one that AutoBot signed itself"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/replace_node_cert.yml
+        apply:
+          tags: [certificates]
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+      when:
+        - autobot_restart_services | default(true) | bool
+        - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
+
+    # Before Play 2c, which gives Prometheus and Alertmanager the CA. The backend and the frontend's proxy
+    # take it with their next update, when their configuration is written with the file in place.
+    - name: "[PLAY 2b-cert] Certificate | Put the fleet CA on the node once every node can be verified"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/place_fleet_ca.yml
+        apply:
+          tags: [certificates]
+      vars:
+        node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+        fleet_ca_rows: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique }}
+      when:
+        - autobot_restart_services | default(true) | bool
+        - inventory_hostname == (node_cert_names_rows | intersect(ansible_play_hosts) | sort | first)
+
+# =============================================================================
 # PLAY 2c: Re-render the monitoring config (#18994)
 # =============================================================================
 # Plays 1/2/2b deploy component code and role-owned files, but nothing here ever
@@ -2707,6 +2732,17 @@
           {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'internal_api_key_realign_report')
              | select('defined') | list }}
 
+    - name: "Collect what happened to each node's certificate (#23858)"
+      ansible.builtin.set_fact:
+        node_cert_lines: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique
+             | map('extract', hostvars, 'node_cert_report') | select('defined') | list }}
+        node_ca_lines: >-
+          {{ (groups['slm_server'] | default([]) + groups['infrastructure'] | default([])
+              + groups['database'] | default([])) | unique
+             | map('extract', hostvars, 'node_ca_report') | select('defined') | list }}
+
     - name: Display update summary
       debug:
         msg:
@@ -2723,6 +2759,8 @@
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
+          - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
+          - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
 

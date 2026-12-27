@@ -18,7 +18,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +28,7 @@ from models.schemas import (
     TLSCredentialUpdate,
     TLSEndpointResponse,
 )
+from services.certificate_renewal import renewed_certificate
 from services.encryption import get_encryption_service
 
 logger = logging.getLogger(__name__)
@@ -284,62 +284,6 @@ class TLSCredentialService:
         )
         return list(result.scalars().all())
 
-    def _generate_certificate_key_pair(self, common_name: str) -> tuple[str, str]:
-        """Generate RSA key pair and self-signed X.509 certificate.
-
-        Helper for renew_certificate (Issue #665).
-
-        Args:
-            common_name: Common name for the certificate subject
-
-        Returns:
-            Tuple of (cert_pem, key_pem) as PEM-encoded strings
-        """
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import rsa
-        from cryptography.x509.oid import NameOID
-
-        # Generate new RSA key pair
-        key = rsa.generate_private_key(
-            public_exponent=65537,
-            key_size=2048,
-        )
-
-        # Build certificate with 1 year validity
-        now = datetime.now(timezone.utc)
-        cert_builder = x509.CertificateBuilder()
-        cert_builder = cert_builder.subject_name(
-            x509.Name(
-                [
-                    x509.NameAttribute(NameOID.COMMON_NAME, common_name),
-                ]
-            )
-        )
-        cert_builder = cert_builder.issuer_name(
-            x509.Name(
-                [
-                    x509.NameAttribute(NameOID.COMMON_NAME, "SLM-CA"),
-                ]
-            )
-        )
-        cert_builder = cert_builder.not_valid_before(now)
-        cert_builder = cert_builder.not_valid_after(now + timedelta(days=365))
-        cert_builder = cert_builder.serial_number(x509.random_serial_number())
-        cert_builder = cert_builder.public_key(key.public_key())
-
-        # Sign with SHA256
-        new_cert = cert_builder.sign(key, hashes.SHA256())
-
-        # Serialize to PEM format
-        cert_pem = new_cert.public_bytes(serialization.Encoding.PEM).decode()
-        key_pem = key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        ).decode()
-
-        return cert_pem, key_pem
-
     async def _create_renewed_credential(
         self,
         db: AsyncSession,
@@ -396,9 +340,11 @@ class TLSCredentialService:
         """
         Renew a TLS certificate.
 
-        Generates a new certificate with extended validity period,
-        keeping the same CN and other metadata. The old certificate
+        Generates a new key and a new certificate with the same subject and names. The old certificate
         is kept but can be deactivated.
+
+        Raises:
+            CertificateNotRenewable: a certificate authority signed it, so only that authority can renew it.
         """
         credential = await self.get_credential(db, credential_id)
         if not credential or not credential.encrypted_data:
@@ -408,8 +354,7 @@ class TLSCredentialService:
         existing = json.loads(self.encryption.decrypt(credential.encrypted_data))
 
         # Generate new key pair and certificate
-        common_name = credential.tls_common_name or "renewed-cert"
-        cert_pem, key_pem = self._generate_certificate_key_pair(common_name)
+        cert_pem, key_pem = renewed_certificate(existing["server_cert"])
 
         # Create and save new credential
         new_credential = await self._create_renewed_credential(
@@ -417,7 +362,7 @@ class TLSCredentialService:
             credential=credential,
             cert_pem=cert_pem,
             key_pem=key_pem,
-            ca_cert=existing.get("ca_cert", ""),
+            ca_cert=cert_pem,  # self-signed, so it is its own authority
         )
 
         logger.info(

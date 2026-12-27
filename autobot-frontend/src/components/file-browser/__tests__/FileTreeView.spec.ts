@@ -25,6 +25,14 @@ describe('FileTreeView (#22349)', () => {
     expect(nodes[1].attributes('aria-expanded')).toBeUndefined()
   })
 
+  it('a long name ends in an ellipsis through the kit, with the icons outside the label (#22362)', () => {
+    const node = mountTree().findAll('[data-testid="tree-node"]')[0]
+    expect(node.classes()).toContain('aui-btn--truncate')
+    const label = node.get('[data-slot="button-label"]')
+    expect(label.text()).toBe('src')
+    expect(label.element.children).toHaveLength(0)
+  })
+
   it('shows nested children only while the folder is expanded', () => {
     const nested = (expanded: boolean) => [
       { name: 'src', path: '/src', is_dir: true, expanded, children: [{ name: 'lib', path: '/src/lib', is_dir: true }] }

@@ -68,6 +68,9 @@ class FactDeleteMixin:
 
     async def _cleanup_fact_mappings(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
         """Clean up Redis mappings for a deleted fact (#620, #688): content hash, unique key, session and ownership."""
+        from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
+
+        await asyncio.to_thread(self.redis_client.srem, PENDING_SET_KEY, fact_id)  # #21522: nothing left to vectorize
         if content:
             await asyncio.to_thread(self.redis_client.delete, "content_hash:%s" % fact_dedup_key(content))
 

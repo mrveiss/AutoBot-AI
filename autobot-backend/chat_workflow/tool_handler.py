@@ -2156,7 +2156,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         from chat_workflow.delegation import (
             DELEGATION_ENABLED,
             MAX_DELEGATIONS_PER_TURN,
-            run_delegated_subtask,
+            run_delegation_call,
         )
 
         params = tool_call.get("params", {})
@@ -2204,43 +2204,8 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if ctx is not None and ctx.context is not None:
             ctx.context["delegations_this_turn"] = delegations_this_turn + 1
 
-        agent_type = params.get("agent_type", "research_agent")
-        engine = params.get("engine", "claude_code")
-        depth = int(ctx_dict.get("delegation_depth", 0))
-        from chat_workflow.session_role import DEFAULT_AUTH_ROLE  # noqa: PLC0415
-
-        try:
-            result = await run_delegated_subtask(
-                task,
-                agent_type=agent_type,
-                depth=depth,
-                engine=engine,
-                auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
-                parent=ctx,  # #16950: the child inherits the parent's authority
-            )
-            execution_results.append(
-                {
-                    "tool": "delegate",
-                    "task": task,
-                    "agent_type": agent_type,
-                    "engine": engine,
-                    "status": "completed",
-                    "result": result,
-                }
-            )
-            yield WorkflowMessage(
-                type="delegation",
-                content=f"Subagent ({agent_type}) completed: {result[:200]}",
-                metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
-            )
-        except Exception as exc:
-            logger.warning("[GH#11207] Delegation failed: %s", exc)
-            execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"Delegation failed: {exc}",
-                metadata={"message_type": "delegate_tool", "error": True},
-            )
+        async for msg in run_delegation_call(task, params, ctx, execution_results):
+            yield msg
 
     # #14469: the browser-tool handling below moved to browser_tool_handler.py
     # to bring this file under its file-size ceiling (see that module's
@@ -2571,9 +2536,11 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
     async def _exec_crawl_site(self, params: dict) -> str:
         """BFS crawl seed URLs and return a markdown index. Issue #7509."""
+        from knowledge.connectors.claim import ingest_note, new_tally
         from knowledge.connectors.models import ConnectorConfig
         from knowledge.connectors.web_crawler import WebCrawlerConnector
         from knowledge.query_sanitizer import sanitize_and_wrap_web_content
+        from knowledge.write_scope import agent_write_scope
 
         seed_urls: list = params.get("seed_urls", [])
         max_depth: int = int(params.get("max_depth", 1))
@@ -2589,20 +2556,17 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             config={"urls": seed_urls, "max_depth": max_depth, "max_pages": max_pages},
         )
         connector = WebCrawlerConnector(cfg)
-        results = await connector.crawl(
-            seed_urls=seed_urls,
-            max_depth=max_depth,
-            max_pages=max_pages,
-            respect_robots=respect_robots,
-            ingest=ingest,
-            same_origin=same_origin,
-        )
+        tally = new_tally("agent_crawl")
+        with agent_write_scope():  # #18122: ingested pages are the turn's user's own, never an admin's
+            results = await connector.crawl(
+                seed_urls, max_depth, max_pages, respect_robots, ingest, same_origin, sync_result=tally
+            )
         # #12757: crawled page text is untrusted third-party content.
         # #12758: preview by default — expand one page via scrape_url.
         return sanitize_and_wrap_web_content(
             _format_crawl_results(seed_urls, results, preview=bool(params.get("preview", True))),
             ", ".join(seed_urls),
-        )
+        ) + ingest_note(tally, ingest)
 
     async def _exec_map_site(self, params: dict) -> str:
         """Discover URLs for a domain via sitemap or BFS. Issue #7509."""

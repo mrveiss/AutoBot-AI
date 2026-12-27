@@ -47,6 +47,7 @@ _RESOLVE = textwrap.dedent(f"""
 _ENV = {
     "AUTOBOT_BACKEND_HOST": "10.0.0.1", "AUTOBOT_BACKEND_PORT": "18001",
     "AUTOBOT_FRONTEND_HOST": "10.0.0.2", "AUTOBOT_FRONTEND_PORT": "15173",
+    "AUTOBOT_FRONTEND_SERVED_BY": "nginx", "AUTOBOT_FRONTEND_TLS_ENABLED": "true", "AUTOBOT_FRONTEND_TLS_PORT": "18443",
     "AUTOBOT_REDIS_HOST": "10.0.0.3", "AUTOBOT_REDIS_PORT": "16379",
     "AUTOBOT_OLLAMA_HOST": "10.0.0.4", "AUTOBOT_OLLAMA_PORT": "21434",
     "AUTOBOT_AI_STACK_HOST": "10.0.0.5", "AUTOBOT_AI_STACK_PORT": "18080",
@@ -55,7 +56,7 @@ _ENV = {
 }  # fmt: skip
 _EXPECTED = {
     "backend": "http://10.0.0.1:18001",
-    "frontend": "http://10.0.0.2:15173",
+    "frontend": "https://10.0.0.2:18443",
     "redis": "redis://10.0.0.3:16379",
     "ollama": "http://10.0.0.4:21434",
     "ai-stack": "http://10.0.0.5:18080",
@@ -97,6 +98,15 @@ def test_resolved_url_per_service_follows_the_ssot_env_names(tmp_path) -> None:
     done = _run(_RESOLVE, tmp_path, _ENV)
     assert done.returncode == 0, done.stderr[-800:]
     assert json.loads(done.stdout.splitlines()[-1]) == _EXPECTED
+
+
+def test_the_frontend_is_its_served_url_or_left_out_never_a_guess(tmp_path) -> None:
+    """#23691: 15173 is the Vite dev server's port, so only the vite profile dials it."""
+    for served_by, expected in (("vite", "http://10.0.0.2:15173"), ("apache", None)):
+        done = _run(_RESOLVE, tmp_path, {**_ENV, "AUTOBOT_FRONTEND_SERVED_BY": served_by})
+        assert done.returncode == 0, done.stderr[-800:]
+        services = json.loads(done.stdout.splitlines()[-1])
+        assert services.get("frontend") == expected and len(services) == len(_EXPECTED) - (expected is None)
 
 
 def test_retired_vnc_host_name_is_not_honoured_the_browser_name_is(tmp_path) -> None:

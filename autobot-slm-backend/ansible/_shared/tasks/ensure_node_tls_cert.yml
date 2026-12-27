@@ -65,6 +65,38 @@
   when: autobot_node_cert_stat.stat.exists
   become: true
 
+# #23858: only one that AutoBot signed itself is made again. One from the fleet CA is renewed by the update, with
+# the same key; signed by the node itself, the other nodes would refuse it. One from elsewhere is its owner's.
+- name: "TLS | Read who signed the shared node certificate"
+  ansible.builtin.command:
+    cmd: openssl x509 -noout -subject -issuer -nameopt RFC2253 -in {{ autobot_node_cert_dir }}/server-cert.pem
+  register: autobot_node_cert_names_read
+  changed_when: false
+  failed_when: false  # unreadable: a new one is made below
+  when: autobot_node_cert_stat.stat.exists
+  become: true
+
+- name: "TLS | Decide whether to make a new one"
+  ansible.builtin.set_fact:
+    autobot_node_cert_make: >-
+      {{ not autobot_node_cert_stat.stat.exists
+         or (autobot_node_cert_names_read.rc | default(1)) != 0
+         or ((autobot_node_cert_valid.rc | default(1)) != 0
+             and (autobot_node_cert_names_read.stdout_lines | map('regex_replace', '^(subject|issuer)=', '')
+                  | unique | list | length) == 1
+             and 'O=AutoBot' in (autobot_node_cert_names_read.stdout_lines | first
+                                 | regex_replace('^subject=', '')).split(',')) }}
+
+- name: "TLS | Copy the old certificate and key aside"
+  ansible.builtin.command:
+    cmd: cp -p {{ item }} {{ item }}.{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}
+    removes: "{{ item }}"
+  loop:
+    - "{{ autobot_node_cert_dir }}/server-cert.pem"
+    - "{{ autobot_node_cert_dir }}/server-key.pem"
+  when: autobot_node_cert_make | bool
+  become: true
+
 - name: "TLS | Generate the shared node keypair when missing or expiring"
   ansible.builtin.include_tasks: generate_self_signed_cert.yml
   vars:
@@ -73,9 +105,13 @@
     _key_file: "{{ autobot_node_cert_dir }}/server-key.pem"
     _cert_file: "{{ autobot_node_cert_dir }}/server-cert.pem"
     _cert_subject: "/C=US/ST=State/L=City/O=AutoBot/CN={{ inventory_hostname }}.autobot.internal"
-  when: >-
-    not autobot_node_cert_stat.stat.exists
-    or (autobot_node_cert_valid.rc | default(1)) != 0
+  when: autobot_node_cert_make | bool
+
+# #23858: provisioning signs a certificate it has just made with the fleet CA, and only that one.
+- name: "TLS | Remember that this run made the certificate"
+  ansible.builtin.set_fact:
+    autobot_node_cert_created: true
+  when: autobot_node_cert_make | bool
 
 # #16020: names the missing path and the task that was supposed to provide it,
 # rather than letting a silent generation failure surface later as nginx's

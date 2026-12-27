@@ -2,335 +2,94 @@
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <!-- Author: mrveiss -->
 <!--
-  BoardsView (GH#10219) — lists a company's Kanban and Sprint boards as a card
-  grid, giving the previously-orphaned board views a navigation entry point.
-  Clicking a card opens the corresponding Kanban or Sprint board.
-
-  GH#12213 — adds the "New Kanban Board" flow: the board *create* endpoints
-  (POST /api/llc/boards/kanban) had no frontend caller, so a company with no
-  boards could never make one. A project picker now creates (get-or-create) a
-  kanban board and opens it.
+  BoardsView (GH#10219) — a company's Kanban and Sprint boards. Each tile opens its board and has a menu
+  to rename it; both kinds can be made here (GH#12213, #12695).
+  Design: docs/design/mockups/refined-ui/screens/Boards.dc.html
 -->
 <template>
-  <div class="llc-browser">
-    <header class="browser-header">
-      <h2 class="browser-title">{{ $t('llc.boards.title') }}</h2>
-      <span class="browser-count">{{ $t('llc.boards.count', { count: boards.length }) }}</span>
-      <button type="button" class="btn btn-primary new-board-btn" @click="openCreate">
-        {{ $t('llc.boards.newKanban') }}
-      </button>
-    </header>
-
-    <div v-if="isLoading" class="browser-state">{{ $t('llc.boards.loading') }}</div>
-    <div v-else-if="!boards.length" class="browser-state">
-      <p class="empty-text">{{ $t('llc.boards.empty') }}</p>
-      <button type="button" class="btn btn-primary" @click="openCreate">
-        {{ $t('llc.boards.newKanban') }}
-      </button>
-    </div>
-
-    <div v-else class="card-grid">
-      <button v-for="b in boards" :key="b.id" type="button" class="entity-card" @click="openBoard(b)">
-        <div class="card-top">
-          <h3 class="card-name">{{ b.name }}</h3>
-          <span class="status-badge" :class="`type-${b.type}`">{{ b.type }}</span>
-        </div>
-        <p class="card-meta">{{ $t('llc.boards.created', { date: formatDate(b.created_at) }) }}</p>
-      </button>
-    </div>
-
-    <BaseModal
-      v-if="showCreate"
-      :close-label="$t('ui.modal.closeDialog')"
-      :model-value="true"
-      :title="$t('llc.boards.createTitle')"
-      size="sm"
-      @close="closeCreate"
-    >
-      <form class="create-form" @submit.prevent="submitCreate">
-        <label class="field">
-          <span class="field-label">{{ $t('llc.boards.project') }}</span>
-          <select v-model="selectedProjectId" class="field-input" :disabled="projectsLoading">
-            <option value="" disabled>
-              {{ projectsLoading ? $t('llc.boards.loadingProjects') : $t('llc.boards.selectProject') }}
-            </option>
-            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
-        </label>
-        <p v-if="!projectsLoading && !projects.length" class="form-hint">
-          {{ $t('llc.boards.noProjects') }}
-        </p>
-        <p v-if="createError" class="form-error">{{ createError }}</p>
-      </form>
-
+  <div class="flex flex-col gap-5 p-6">
+    <PageHeader class="boards-header" size="xl" :title="$t('llc.boards.title')" :subtitle="subtitle">
       <template #actions>
-        <button type="button" class="btn btn-ghost" @click="closeCreate">
-          {{ $t('common.cancel') }}
-        </button>
-        <button
-          type="button"
-          class="btn btn-primary"
-          :disabled="creating || !selectedProjectId"
-          @click="submitCreate"
-        >
-          {{ creating ? $t('llc.boards.creating') : $t('llc.boards.create') }}
-        </button>
+        <BaseButton variant="secondary" :title="$t('llc.boards.typeSprintHint')" data-testid="new-sprint-board" @click="creating = 'sprint'">
+          <Icon name="plus" size="sm" />
+          {{ $t('llc.boards.newSprint') }}
+        </BaseButton>
+        <BaseButton v-if="isLoading || error || boards.length" variant="primary" @click="creating = 'kanban'">
+          <Icon name="plus" size="sm" />
+          {{ $t('llc.boards.newKanban') }}
+        </BaseButton>
       </template>
-    </BaseModal>
+    </PageHeader>
+
+    <p v-if="isLoading" class="m-0 text-autobot-text-secondary" role="status">{{ $t('llc.boards.loading') }}</p>
+    <BaseAlert v-else-if="error" variant="error" :message="$t('llc.boards.loadFailed')" data-testid="boards-load-error">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" @click="listBoards">{{ $t('llc.board.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
+    <ListEmptyState
+      v-else-if="!boards.length"
+      icon="columns"
+      :title="$t('llc.boards.empty')"
+      :message="$t('llc.boards.emptyHint')"
+      :action-label="$t('llc.boards.newKanban')"
+      data-testid="boards-empty"
+      @action="creating = 'kanban'"
+    />
+    <nav v-else class="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-3" :aria-label="$t('llc.boards.title')">
+      <BoardTile v-for="b in boards" :key="b.id" :board="b" :company-id="companyId" @renamed="onRenamed" />
+    </nav>
+
+    <BoardCreateModal v-if="creating" :kind="creating" :company-id="companyId" @close="creating = null" @created="openCreated" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { BaseModal } from '@autobot/ui'
-import { useApiClient } from '@/plugins/api'
+import { BaseAlert, BaseButton, PageHeader } from '@autobot/ui'
+import BoardCreateModal from '@/components/llc/BoardCreateModal.vue'
+import BoardTile from '@/components/llc/BoardTile.vue'
+import ListEmptyState from '@/components/llc/ListEmptyState.vue'
+import Icon from '@/components/ui/Icon.vue'
 import { useKanbanBoardsApi, type BoardSummary } from '@/composables/llc/useKanbanBoardsApi'
-import { createLogger } from '@/utils/debugUtils'
-import { createDateFormatter } from '@/utils/formatHelpers'
 
-interface ProjectOption {
-  id: string
-  name: string
-}
-
-const logger = createLogger('BoardsView')
-const api = useApiClient()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { boards, isLoading, listBoards, createKanbanBoard } = useKanbanBoardsApi()
+const { boards, isLoading, error, listBoards } = useKanbanBoardsApi()
 
 const companyId = computed(() => route.params.companyId as string)
+const creating = ref<BoardSummary['type'] | null>(null)
 
-const showCreate = ref(false)
-const projects = ref<ProjectOption[]>([])
-const projectsLoading = ref(false)
-const selectedProjectId = ref('')
-const creating = ref(false)
-const createError = ref('')
+const subtitle = computed(() => {
+  const count = boards.value.length
+  const kinds = t('llc.boards.kinds')
+  return count ? `${t('llc.boards.count', { count }, count)} · ${kinds}` : kinds
+})
 
-const formatDate = createDateFormatter({ kind: 'date', emptyText: '—', invalidText: '—' })
-
-function openBoard(b: BoardSummary): void {
-  const name = b.type === 'sprint' ? 'llc-sprint-board' : 'llc-kanban-board'
-  router.push({ name, params: { companyId: companyId.value, boardId: b.id } })
+function openCreated(board: BoardSummary): void {
+  creating.value = null
+  void router.push({
+    name: board.type === 'sprint' ? 'llc-sprint-board' : 'llc-kanban-board',
+    params: { companyId: companyId.value, boardId: board.id },
+  })
 }
 
-async function loadProjects(): Promise<void> {
-  projectsLoading.value = true
-  try {
-    projects.value = await api.get<ProjectOption[]>(
-      `/api/llc/companies/${companyId.value}/projects`,
-    )
-  } catch (err) {
-    logger.error('Failed to load projects', err)
-    projects.value = []
-  } finally {
-    projectsLoading.value = false
-  }
-}
-
-function openCreate(): void {
-  showCreate.value = true
-  createError.value = ''
-  selectedProjectId.value = ''
-  void loadProjects()
-}
-
-function closeCreate(): void {
-  showCreate.value = false
-}
-
-async function submitCreate(): Promise<void> {
-  if (!selectedProjectId.value || creating.value) return
-  creating.value = true
-  createError.value = ''
-  try {
-    const board = await createKanbanBoard(companyId.value, selectedProjectId.value)
-    showCreate.value = false
-    router.push({
-      name: 'llc-kanban-board',
-      params: { companyId: companyId.value, boardId: board.id },
-    })
-  } catch (err: unknown) {
-    createError.value = (err instanceof Error && err.message) || 'Failed to create board.'
-    logger.error('Failed to create kanban board', err)
-  } finally {
-    creating.value = false
-  }
+function onRenamed(updated: BoardSummary): void {
+  boards.value = boards.value.map((b) => (b.id === updated.id ? { ...b, name: updated.name, updated_at: updated.updated_at } : b))
 }
 
 onMounted(listBoards)
 </script>
 
 <style scoped>
-.llc-browser {
-  padding: 1.5rem;
-}
-
-.browser-header {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.browser-title {
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.browser-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.new-board-btn {
-  margin-left: auto;
-}
-
-.browser-state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-  padding: 2rem 0;
-  color: var(--text-secondary);
-}
-
-.empty-text {
-  margin: 0;
-}
-
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  gap: 1rem;
-}
-
-.entity-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 1rem;
-  text-align: left;
-  cursor: pointer;
-  border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.entity-card:hover {
-  border-color: var(--color-accent);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-
-.card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.card-name {
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.card-meta {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  margin: 0;
-}
-
-.status-badge {
-  flex: none;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-}
-
-.type-kanban {
-  background: var(--color-info-bg);
-  color: var(--color-info-dark);
-}
-
-.type-sprint {
-  background: var(--chart-purple-bg);
-  color: var(--color-purple-dark);
-}
-
-.create-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.field-label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--text-secondary);
-}
-
-.field-input {
-  padding: 0.4rem 0.5rem;
-  border-radius: var(--radius-sm, 6px);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-}
-
-.form-hint {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-}
-
-.form-error {
-  margin: 0;
-  font-size: 0.8rem;
-  color: var(--color-error);
-}
-
-.btn {
-  padding: 0.45rem 0.9rem;
-  border-radius: var(--radius-sm, 6px);
-  font-size: 0.85rem;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-
-.btn-ghost {
-  background: transparent;
-  border-color: var(--border-default);
-  color: var(--text-secondary);
-}
-
-.btn-primary {
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+/* The page has its own padding and no bar behind the title. */
+.boards-header {
+  --aui-page-header-px: 0;
+  --aui-page-header-py: 0;
+  --aui-page-header-bg: transparent;
+  --aui-page-header-border: transparent;
 }
 </style>

@@ -324,7 +324,7 @@ function getStatusColor(status: string): string {
                   >
                     <div
                       v-if="selectedPlaybookId === playbook.id"
-                      class="w-2 h-2 bg-white rounded-full"
+                      class="w-2 h-2 bg-autobot-bg-secondary rounded-full"
                     />
                   </div>
                   <div class="flex-1">
