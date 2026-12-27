@@ -27,11 +27,13 @@ Issue #49 - Additional MCP Bridges (Browser, HTTP, Database, Git)
 
 import asyncio
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.git_resource_address import FORM, GitResourceAddress
 from api.schemas_code import (
     GIT_DEFAULT_REPO_PATH,
     GitBlameRequest,
@@ -51,7 +53,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.git_probe import start_git
-from autobot_shared.git_refs import is_safe_ref
+from autobot_shared.git_refs import is_branch_name, is_safe_ref
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.path_validator import validate_path
@@ -902,9 +904,19 @@ async def get_git_mcp_status() -> Metadata:
     }
 
 
-# ---------------------------------------------------------------------------
 # MCP Resources and Prompts (Issue MVA-2165)
-# ---------------------------------------------------------------------------
+
+
+def _allowed_resource(uri: str) -> GitResourceAddress:
+    """The resource *uri* names, in a repository on the allow-list; 400 or 403 otherwise."""
+    if (address := GitResourceAddress.parse(uri)) is None:
+        raise HTTPException(status_code=400, detail=f"Invalid git:// URI. Expected: {FORM}")
+    if not is_repository_allowed(address.repo_path):
+        raise HTTPException(status_code=403, detail="Repository not in whitelist")
+    if address.kind == "branch" and not is_branch_name(address.identifier):
+        raise HTTPException(status_code=400, detail="Invalid branch name")
+    # git gets the path that was checked, not another spelling of it
+    return replace(address, repo_path=str(validate_path(address.repo_path, allowed_roots=ALLOWED_REPOSITORIES)))
 
 
 @router.get("/mcp/resources")
@@ -920,9 +932,9 @@ async def list_git_resources() -> Metadata:
     Issue MVA-2165: Exposes git commits, branches, and diffs as browseable resources.
 
     Resources use git:// URI scheme:
-    - git://repo/commit/<SHA> - specific commit
-    - git://repo/branch/<name> - branch tip commit
-    - git://repo/diff/<base>..<head> - diff between commits
+    - git://<repository path>/commit/<SHA> - specific commit
+    - git://<repository path>/branch/<name> - branch tip commit
+    - git://<repository path>/diff/<base>..<head> - diff between commits
     """
     if not await _rate_limiter.acquire_window(_RATE_LIMIT_KEY, MAX_GIT_OPS_PER_MINUTE, RATE_LIMIT_WINDOW_SECONDS):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -942,7 +954,7 @@ async def list_git_resources() -> Metadata:
                         sha, message = parts
                         resources.append(
                             {
-                                "uri": f"git://{repo_path}/commit/{sha}",
+                                "uri": str(GitResourceAddress(repo_path, "commit", sha)),
                                 "name": f"Commit {sha[:7]}",
                                 "description": message,
                                 "mime_type": "text/x-git-commit",
@@ -954,11 +966,11 @@ async def list_git_resources() -> Metadata:
         if result["success"]:
             for line in result["stdout"].strip().split("\n"):
                 if line:
-                    branch = line.strip().lstrip("* ").strip()
-                    if branch and not branch.startswith("remotes/"):
+                    branch = line.lstrip("*+ ").strip()  # "+": checked out in another worktree
+                    if is_branch_name(branch) and not branch.startswith("remotes/"):
                         resources.append(
                             {
-                                "uri": f"git://{repo_path}/branch/{branch}",
+                                "uri": str(GitResourceAddress(repo_path, "branch", branch)),
                                 "name": f"Branch: {branch}",
                                 "description": f"Branch {branch} tip commit",
                                 "mime_type": "text/x-git-branch",
@@ -992,19 +1004,9 @@ async def read_git_resource(request: Metadata) -> Metadata:
     if not await _rate_limiter.acquire_window(_RATE_LIMIT_KEY, MAX_GIT_OPS_PER_MINUTE, RATE_LIMIT_WINDOW_SECONDS):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
 
-    uri = request.get("uri", "")
-    if not uri.startswith("git://"):
-        raise HTTPException(status_code=400, detail="Only git:// URIs are supported")
-
-    # Parse URI: git://repo/type/identifier
-    parts = uri[6:].split("/", 2)  # Remove 'git://'
-    if len(parts) < 3:
-        raise HTTPException(status_code=400, detail="Invalid git:// URI format")
-
-    repo_path, resource_type, identifier = parts
-
-    if not is_repository_allowed(repo_path):
-        raise HTTPException(status_code=403, detail="Repository not in whitelist")
+    uri = str(request.get("uri", ""))
+    address = _allowed_resource(uri)
+    repo_path, resource_type, identifier = address.repo_path, address.kind, address.identifier
 
     try:
         if resource_type == "commit":
@@ -1016,14 +1018,12 @@ async def read_git_resource(request: Metadata) -> Metadata:
             mime_type = "text/x-git-commit"
 
         elif resource_type == "branch":
-            # Show branch tip commit
-            if not sanitize_git_args([identifier]):
-                raise HTTPException(status_code=400, detail="Invalid branch name")
-            result = await execute_git_command(repo_path, ["show", identifier])
+            # Show branch tip commit; the full ref can be neither an option nor a tag of the same name
+            result = await execute_git_command(repo_path, ["show", f"refs/heads/{identifier}"])
             content = result["stdout"]
             mime_type = "text/x-git-branch"
 
-        elif resource_type == "diff":
+        else:
             # Show diff between commits
             if ".." in identifier:
                 base, head = identifier.split("..", 1)
@@ -1034,9 +1034,6 @@ async def read_git_resource(request: Metadata) -> Metadata:
                 raise HTTPException(status_code=400, detail="Diff URI must use base..head format")
             content = result["stdout"]
             mime_type = "text/x-git-diff"
-
-        else:
-            raise HTTPException(status_code=400, detail=f"Unknown resource type: {resource_type}")
 
         if not result["success"]:
             raise HTTPException(status_code=500, detail="Git command failed")
@@ -1088,22 +1085,7 @@ async def subscribe_git_resource(
     """
     from services.mcp_subscription_manager import get_mcp_subscription_manager
 
-    # Validate URI
-    if not request.uri.startswith("git://"):
-        raise HTTPException(status_code=400, detail="Only git:// URIs are supported for git subscriptions")
-
-    # Parse URI to validate format
-    parts = request.uri[6:].split("/", 2)  # Remove 'git://'
-    if len(parts) < 3:
-        raise HTTPException(status_code=400, detail="Invalid git:// URI format. Expected: git://repo/type/identifier")
-
-    repo_path, resource_type, identifier = parts
-
-    if not is_repository_allowed(repo_path):
-        raise HTTPException(status_code=403, detail="Repository not in whitelist")
-
-    if resource_type not in ["commit", "branch", "diff"]:
-        raise HTTPException(status_code=400, detail=f"Unknown resource type: {resource_type}")
+    _allowed_resource(request.uri)
 
     # Subscribe via subscription manager
     success = await get_mcp_subscription_manager().subscribe(request.session_id, request.uri)
@@ -1158,9 +1140,7 @@ async def unsubscribe_git_resource(
     """
     from services.mcp_subscription_manager import get_mcp_subscription_manager
 
-    # Validate URI
-    if not request.uri.startswith("git://"):
-        raise HTTPException(status_code=400, detail="Only git:// URIs are supported for git subscriptions")
+    _allowed_resource(request.uri)
 
     # Unsubscribe via subscription manager
     success = await get_mcp_subscription_manager().unsubscribe(request.session_id, request.uri)
