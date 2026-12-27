@@ -211,8 +211,12 @@ def _seconds(line: str) -> float:
     return min(once() for _ in range(3))
 
 
-@pytest.mark.parametrize("unit", ["0", "#", ' >"a"', " 2>a", ") >a"])
-def test_a_long_redirection_is_read_in_step_with_its_length(unit: str) -> None:
+@pytest.mark.parametrize(
+    "start, unit",
+    [("(ls) >", "0"), ("(ls) >", "#"), ("(ls) >", ' >"a"'), ("(ls) >", " 2>a"), ("(ls) >", ") >a")]
+    + [("ls ", ")"), ("ls ", "}"), ("ls ", ") ")],
+)
+def test_a_long_run_is_read_in_step_with_its_length(start: str, unit: str) -> None:
     """Sixteen times the length takes about sixteen times as long; re-reading it would take 256 times."""
-    short, long = (f"(ls) >{unit * count}\nx" for count in (1_000, 16_000))
+    short, long = (f"{start}{unit * count}\nx" for count in (1_000, 16_000))
     assert _seconds(long) < 100 * max(_seconds(short), 1e-4)

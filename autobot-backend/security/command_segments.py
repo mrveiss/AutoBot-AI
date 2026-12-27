@@ -297,12 +297,14 @@ def _without_redirected_closers(segment: str) -> str:
 
 def _without_unbalanced_closers(segment: str) -> str:
     """Drop trailing ``)``/``}`` left by an opener on another segment; ``<(sh)`` keeps its own."""
-    while segment and segment[-1] in ")}":
-        closer, opener = segment[-1], "(" if segment[-1] == ")" else "{"
-        if segment.count(closer) <= segment.count(opener):
-            break
-        segment = segment[:-1].rstrip()
-    return segment
+    excess = {closer: segment.count(closer) - segment.count(opener) for opener, closer in ("()", "{}")}
+    end = len(segment)
+    while end and excess.get(segment[end - 1], 0) > 0:
+        end -= 1
+        excess[segment[end]] -= 1
+        while end and segment[end - 1].isspace():
+            end -= 1
+    return segment[:end]
 
 
 def _append(pairs: List[Tuple[str, str]], segment: str, op: str, unwrap: bool) -> None:
