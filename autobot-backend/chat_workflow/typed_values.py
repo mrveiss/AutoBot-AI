@@ -292,7 +292,9 @@ def _scrub_prose(text: str, secrets: Sequence[str]) -> str:
 def mask_replies(replies: Sequence[str]) -> List[str]:
     """The model's replies as they may be stored: password values masked in their typing calls and in their prose."""
     secrets: List[str] = []
-    spelled = [normalize_tool_call_text(reply or "") for reply in replies]
+    # A call can run from either spelling: a failover reply is parsed as it came, a streamed one normalised.
+    as_sent = [_mask_tags(reply or "", secrets) for reply in replies]
+    spelled = [normalize_tool_call_text(reply) for reply in as_sent]
     masked = [_mask_tags(reply, secrets) for reply in spelled]
     safe = [_scrub_prose(reply, secrets) for reply in masked]
-    return [reply or "" if new == was else new for reply, was, new in zip(replies, spelled, safe)]
+    return [sent if new == was else new for sent, was, new in zip(as_sent, spelled, safe)]

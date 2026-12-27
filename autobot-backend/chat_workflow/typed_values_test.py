@@ -255,3 +255,14 @@ def test_a_value_beside_an_unfinished_entity_is_masked_and_the_rest_stays():
 
     assert masked.startswith(f"see {REDACTED_PLACEHOLDER}s, a &lt; b. <TOOL_CALL")
     assert "deploykey" not in masked
+
+
+@pytest.mark.parametrize("description", ["Fill", "Fill the [tool call form]"])
+def test_a_quoted_attribute_selector_is_judged_and_the_text_around_it_stays(description):
+    params = """{"selector":"input[type='password']","value":"deploykey"}"""
+    fill = f"<TOOL_CALL name=\"fill\" params='{params}'>{description}</TOOL_CALL>"
+
+    masked = mask_replies([f"I typed deploykey. {fill} See d['a']."])[0]
+
+    assert "deploykey" not in masked and masked.count(REDACTED_PLACEHOLDER) == 2
+    assert masked.startswith(f"I typed {REDACTED_PLACEHOLDER}. <TOOL_CALL") and masked.endswith(" See d['a'].")

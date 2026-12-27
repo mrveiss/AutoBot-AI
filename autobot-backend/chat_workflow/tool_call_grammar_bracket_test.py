@@ -53,6 +53,23 @@ def test_a_mixed_bracket_call_parses() -> None:
     assert TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(mixed)) is not None
 
 
+@pytest.mark.parametrize("close", ["']", "'>"])
+def test_a_quoted_bracket_inside_params_is_not_the_end_of_the_tag(close: str) -> None:
+    """`']` in a selector stays; the real terminator of either shape is found after it."""
+    params = """{"selector":"input[type='password']","value":"x"}"""
+    raw = f'[TOOL_CALL name="fill" params=\'{params}{close}Fill[/TOOL_CALL]'
+
+    match = TOOL_CALL_PATTERN.search(normalize_tool_call_brackets(raw))
+
+    assert match is not None and match.group(3) == params
+
+
+def test_a_complete_call_does_not_change_the_text_after_it() -> None:
+    call = '<TOOL_CALL name="run" params=\'{"a":1}\'>do it</TOOL_CALL>'
+    text = f"{call} then read d['a'] and {call}"
+    assert normalize_tool_call_brackets(text) == text
+
+
 def test_normalising_is_idempotent_on_angle_brackets() -> None:
     """CONTROL. Without this, a normaliser that rewrote everything would pass above."""
     angle = '<TOOL_CALL name="run" params="{}">do it</TOOL_CALL>'

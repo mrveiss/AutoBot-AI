@@ -129,10 +129,10 @@ TOOL_CALL_PATTERN = re.compile(
 # idempotent), both of which are asserted in tool_call_grammar_bracket_test.py.
 TOOL_CALL_SQUARE_CLOSE_RE = re.compile(r"\[\s*/\s*tool_?\s*call\b\s*[\]>]?", re.IGNORECASE)
 TOOL_CALL_SQUARE_OPEN_RE = re.compile(r"\[(?=\s*tool_?\s*call\b)", re.IGNORECASE)
-TOOL_CALL_SQUARE_OPEN_TERM_RE = re.compile(
-    r"(<\s*tool_?\s*call\b[^\]>]*?params=([\"'])(?:.+?)\2\s*)\]",
-    re.IGNORECASE | re.DOTALL,
-)
+TOOL_CALL_PARAMS_RE = re.compile(r"<\s*tool_?\s*call\b[^\]>]*?params=([\"'])", re.IGNORECASE)
+#: Per params quote: the end of the tag after a JSON object, and, for params that hold none, after any quote.
+#: A `']` inside the object (`input[type='password']`) has no `}` before it, so it is not the end.
+_TAG_ENDS = {q: (re.compile(rf"\}}\s*{q}\s*([\]>])"), re.compile(rf"{q}\s*([\]>])")) for q in "\"'"}
 
 
 def decode_reply(text: str) -> str:
@@ -156,6 +156,19 @@ def normalize_tool_call_text(text: str) -> str:
     return normalize_tool_call_brackets(text)
 
 
+def _close_square_tags(text: str) -> str:
+    """Rewrite the `]` that ends an opening tag to `>`; each tag is searched only up to the next one."""
+    tags = list(TOOL_CALL_PARAMS_RE.finditer(text))
+    pieces, done = [], 0
+    for tag, following in zip(tags, [*(t.start() for t in tags[1:]), len(text)]):
+        after_object, after_quote = _TAG_ENDS[tag.group(1)]
+        end = after_object.search(text, tag.end(), following) or after_quote.search(text, tag.end(), following)
+        if end and end.group(1) == "]":
+            pieces += [text[done : end.start(1)], ">"]
+            done = end.end(1)
+    return "".join([*pieces, text[done:]])
+
+
 def normalize_tool_call_brackets(text: str) -> str:
     """Rewrite square/mixed-bracket TOOL_CALL tags to the angle-bracket spelling.
 
@@ -167,7 +180,7 @@ def normalize_tool_call_brackets(text: str) -> str:
         return text
     text = TOOL_CALL_SQUARE_CLOSE_RE.sub("</TOOL_CALL>", text)
     text = TOOL_CALL_SQUARE_OPEN_RE.sub("<", text)
-    return TOOL_CALL_SQUARE_OPEN_TERM_RE.sub(r"\1>", text)
+    return _close_square_tags(text)
 
 
 def call_opening_re(text: str) -> re.Pattern:

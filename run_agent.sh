@@ -252,7 +252,7 @@ if [ -n "$PLAYWRIGHT_CONTAINER" ]; then
     fi
     docker compose "${PLAYWRIGHT_ENV_ARGS[@]}" -f "$PLAYWRIGHT_COMPOSE" up -d || {
         # A running container may keep the backend starting only if it says its egress guard runs.
-        if curl -sf "http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health" 2>/dev/null \
+        if curl -sf --max-time 5 "http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health" 2>/dev/null \
             | grep -q '"egress_guard":"running"'; then
             echo "⚠️  Could not update '$PLAYWRIGHT_CONTAINER'; continuing with the running container."
         else
