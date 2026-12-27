@@ -272,3 +272,22 @@ def test_a_wrapper_added_to_the_table_reveals_the_container_command(wrapper: str
     risk = _check_argument_aware_risk(f"{wrapper} docker run --privileged alpine")
     assert risk and risk[0] == CommandRisk.FORBIDDEN
     assert not _check_argument_aware_risk(f"{wrapper} docker ps")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv {0}/session/link/../state.db /tmp/x",
+        "mv /tmp/x {0}/session/link/../state.db",
+        "mv -t {0}/session/link/.. /tmp/x",
+    ],
+)
+def test_a_link_is_followed_before_the_parent_part_of_a_move(tmp_path, monkeypatch, base, command: str) -> None:
+    (tmp_path / "inst" / "data" / "sub").mkdir(parents=True)
+    (tmp_path / "session").mkdir()
+    (tmp_path / "session" / "link").symlink_to(tmp_path / "inst" / "data" / "sub")
+    monkeypatch.setattr(config.path, "base_dir", str(tmp_path / "inst"))
+    monkeypatch.setattr(config.path, "data_dir", "data")
+
+    assert _verdict(base, command.format(tmp_path)) is MatchResult.DENY
+    assert _verdict(base, f"mv {tmp_path}/session/a/../b /tmp/x") is not MatchResult.DENY

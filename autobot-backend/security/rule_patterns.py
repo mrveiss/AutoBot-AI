@@ -98,12 +98,31 @@ def _move_operands(args: Tuple[str, ...]) -> Tuple[List[str], str]:
     return (words[:-1], words[-1]) if len(words) > 1 else (words, "")
 
 
+def _spelled(word: str) -> str:
+    """*word* as written, with ``~`` spelled as a home directory; "" for a relative path."""
+    if word.startswith("~"):
+        user = word[1:].partition("/")[0]
+        home = "/root" if user == "root" else f"/home/{user or '~'}"
+        word = home + word[1 + len(user) :]
+    return word if word.startswith("/") else ""
+
+
 def _absolute(word: str) -> str:
     """*word* normalised, with ``~`` spelled as a home directory; "" for a relative path."""
-    if word.startswith("~"):
-        user, _, rest = word[1:].partition("/")
-        word = f"/root/{rest}" if user == "root" else f"/home/{user or '~'}/{rest}"
-    return "/" + posixpath.normpath(word).lstrip("/") if word.startswith("/") else ""
+    spelled = _spelled(word)
+    return "/" + posixpath.normpath(spelled).lstrip("/") if spelled else ""
+
+
+def _followed(word: str) -> str:
+    """Where *word* leads: links are followed before a ``..`` is applied, as the system does it.
+
+    The last part stays as named unless the spelling goes through it (``link/``, ``..``).
+    """
+    spelled = _spelled(word)
+    head, last = posixpath.split(spelled)
+    if last in ("", ".", ".."):
+        return realpath(spelled)
+    return posixpath.join(realpath(head), last)
 
 
 def _may_be_a_dot_entry(part: str) -> bool:
@@ -194,11 +213,9 @@ def _passed_over(word: str, path: str, linked: bool) -> bool:
 
 def _kept_from_both_sides(word: str, path: str, linked: bool) -> bool:
     """A path nothing is moved out of or into, as written or with its links followed."""
-    if _passed_over(word, path, linked):
+    if ".." not in word.split("/") and _passed_over(word, path, linked):
         return False
-    real = realpath(path if word.endswith("/") else posixpath.dirname(path))
-    if not word.endswith("/"):
-        real = posixpath.join(real, posixpath.basename(path))
+    real = _followed(word)
     return any(_in_system_tree(p) or _in_a_home_dot_entry(p) or _in_the_installation(p) for p in {path, real})
 
 
@@ -233,6 +250,8 @@ def _moves_the_system(args: Tuple[str, ...], linked: bool) -> bool:
     if any(word.startswith(("$", "`")) for word in (*sources, destination)):
         return True
     if any(_takes_a_whole_folder(path) or _kept_from_both_sides(word, path, linked) for word, path in moved):
+        return True
+    if any(_takes_a_whole_folder(_followed(word)) for word, _path in moved if ".." in word.split("/")):
         return True
     into = _absolute(destination)
     # A move into a link to a folder lands in that folder, so the destination's last part is followed too.

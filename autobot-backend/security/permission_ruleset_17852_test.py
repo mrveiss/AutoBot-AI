@@ -4,6 +4,8 @@
 # Author: mrveiss
 """One base ruleset in every install, deny and ask active, allow not (#17852)."""
 
+import asyncio
+import itertools
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -332,6 +334,23 @@ def test_auto_approve_moderate_does_not_answer_an_ask_rule(asked: bool, approved
     data = {"risk": CommandRisk.MODERATE.value, "permission_ask": asked}
 
     assert SecurityLayer._check_auto_approve_moderate(layer, "cmd", data) is approved
+
+
+@pytest.mark.asyncio
+async def test_two_approval_requests_in_the_same_second_are_answered_separately() -> None:
+    layer = SecurityLayer.__new__(SecurityLayer)
+    layer.pending_approvals, layer.approval_results, layer.security_config = {}, {}, {}
+    layer._approval_serial, layer.audit_log = itertools.count(), lambda **_: None
+    data = {"command": "true", "risk": CommandRisk.HIGH.value, "reasons": [], "timestamp": 7.0}
+
+    waiting = [asyncio.create_task(layer._command_approval_callback(dict(data))) for _ in range(2)]
+    await asyncio.sleep(0)
+    ids = [pending["command_id"] for pending in layer.get_pending_approvals()]
+    for command_id in ids:
+        layer.approve_command(command_id, True)
+
+    assert len(set(ids)) == 2
+    assert await asyncio.wait_for(asyncio.gather(*waiting), timeout=5) == [True, True]
 
 
 @pytest.mark.asyncio

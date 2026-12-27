@@ -414,15 +414,26 @@ def without_comment(segment: str) -> str:
 SUBSTITUTED = "$_"
 
 
+#: Finding where each expansion closes rescans the line, so a line with more of them than this is not read.
+_MAX_EXPANSIONS = 100
+
+
+def too_many_expansions(command: str) -> bool:
+    """True when ``command`` opens more substitutions than are read; a caller refuses such a line."""
+    return sum(command.count(opener) for opener in ("$(", "<(", ">(")) > _MAX_EXPANSIONS
+
+
 def split_substitutions(
     command: str, mask: Callable[[str, str], str] = lambda whole, inner: SUBSTITUTED
 ) -> Optional[Tuple[str, List[str]]]:
     """``command`` with each ``$(...)``, backtick and ``<(...)`` replaced by :data:`SUBSTITUTED`, and their texts.
 
-    None if one never closes. Single quotes, comments and quoted here-doc bodies keep their text as
-    data; double quotes and unquoted bodies still expand (#23920). Lines are joined first.
+    None if one never closes or there are too many to read. Single quotes, comments and quoted here-doc
+    bodies keep their text as data; double quotes and unquoted bodies still expand (#23920). Lines are joined first.
     ``mask(whole, inner)`` chooses what stands in each place.
     """
+    if too_many_expansions(command):
+        return None
     command = join_continuations(command)
     reader = _Reader(command)
     kept: List[str] = []
