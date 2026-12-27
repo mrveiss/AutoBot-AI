@@ -110,7 +110,7 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "secret-names-out-of-logs-scan",
     discover=_population,
-    floor=120,  # 139 files on this branch; new in this PR, so no base declaration to compute it from yet (#23582)
+    floor=119,  # mid-window: population 139, window (99, 139)
     growth=40,
     what="non-test secrets, credential and vault python files",
     roots=_ROOTS,
