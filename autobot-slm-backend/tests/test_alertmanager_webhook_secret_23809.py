@@ -91,8 +91,8 @@ def test_no_webhook_turns_certificate_verification_off(ca_installed: bool, tls: 
 
 def test_the_ca_file_is_in_place_before_the_config_names_it() -> None:
     tasks = _tasks("alertmanager_credential.yml")
-    (copy,) = [i for i, t in enumerate(tasks) if t.get("ansible.builtin.copy", {}).get("remote_src")]
-    assert tasks[copy]["ansible.builtin.copy"]["dest"] == "{{ alertmanager_backend_ca_file }}"
+    (copy,) = [i for i, t in enumerate(tasks) if t.get("ansible.builtin.include_tasks") == "backend_ca.yml"]
+    assert tasks[copy]["vars"]["backend_ca_dest"] == "{{ alertmanager_backend_ca_file }}"
     assert tasks[-1]["register"] == "_alertmanager_backend_ca" and copy < len(tasks) - 1
     steps = _tasks("alertmanager_config.yml")
     (render,) = [i for i, t in enumerate(steps) if "ansible.builtin.template" in t]

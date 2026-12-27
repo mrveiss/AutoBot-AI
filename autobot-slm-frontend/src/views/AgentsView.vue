@@ -488,7 +488,7 @@ onMounted(() => {
 }
 
 .stat-card {
-  background: var(--color-white);
+  background: var(--bg-secondary);
   padding: var(--spacing-5);
   border-radius: var(--radius-xl);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
@@ -514,7 +514,7 @@ onMounted(() => {
 }
 
 .agents-list {
-  background: var(--color-white);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   padding: var(--spacing-4);
@@ -578,7 +578,7 @@ onMounted(() => {
 }
 
 .agent-detail {
-  background: var(--color-white);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   padding: var(--spacing-6);
@@ -653,7 +653,7 @@ onMounted(() => {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   font-size: var(--text-sm);
-  background: var(--color-white);
+  background: var(--bg-input);
   cursor: pointer;
 }
 

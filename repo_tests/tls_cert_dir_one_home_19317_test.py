@@ -62,6 +62,7 @@ PINNED: dict[str, frozenset[str]] = {
     "autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py": frozenset({_DIR}),  # standalone
     "autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py": frozenset({_REMOTE}),  # no autobot_shared
     "autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py": frozenset({_REMOTE}),  # ditto
+    f"{_ANSIBLE}/deploy-certificate.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/distribute-tls-certs.yml": frozenset({_DIR, _REMOTE}),
     f"{_ANSIBLE}/enable-tls.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/health-check.yml": frozenset({_REMOTE}),
@@ -74,7 +75,9 @@ PINNED: dict[str, frozenset[str]] = {
     f"{_ANSIBLE}/backup-node-data.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/setup-user-frontend.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/playbooks/bootstrap-node.yml": frozenset({_REMOTE}),
+    f"{_ANSIBLE}/playbooks/deploy-slm-manager.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/playbooks/enroll-node.yml": frozenset({_REMOTE}),
+    f"{_ANSIBLE}/playbooks/provision-fleet-roles.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/playbooks/rotate-certs.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/playbooks/setup-internal-ca.yml": frozenset({_REMOTE}),
     f"{_ANSIBLE}/playbooks/update-all-nodes.yml": frozenset({_REMOTE}),
