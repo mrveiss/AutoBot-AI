@@ -359,8 +359,8 @@ export class ChatRepository {
       return messages as ChatMessage[]
     } catch (error: unknown) {
       logger.error('Failed to get chat messages:', error)
-      // Return empty array on error to prevent UI breakage
-      return []
+      // An empty list would read as a chat without messages (#23996)
+      throw error
     }
   }
 
@@ -453,7 +453,7 @@ export class ChatRepository {
       return (response.data || response) as { messages: ChatMessage[] }
     } catch (error: unknown) {
       logger.warn('Failed to get chat history (legacy):', error)
-      return { messages: [] }
+      throw error // not an empty history (#23996)
     }
   }
 

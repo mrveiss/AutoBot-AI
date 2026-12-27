@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 
 from .llm_oauth_registry import (
     LLM_OAUTH_PROVIDER_LABELS,
@@ -209,12 +210,14 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
     try:
         return await single_flight_refresh(provider_name, subject, *_refresher(session, auth, provider_name, subject))
     except (RefreshWaitTimeout, RefreshNotSent) as exc:  # nothing failed at the provider: no backoff
-        logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, exc)
+        logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, safe_log_text(exc))
         return None
     except TokenRevokedError:
         logger.warning("%s %s sign-in was revoked by the provider; it needs a new sign-in", provider_name, source)
     except ProviderAuthError as exc:
-        logger.warning("%s %s sign-in token unusable (%s); trying the next source", provider_name, source, exc)
+        logger.warning(
+            "%s %s sign-in token unusable (%s); trying the next source", provider_name, source, safe_log_text(exc)
+        )
     return None
 
 

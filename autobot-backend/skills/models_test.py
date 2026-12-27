@@ -26,7 +26,7 @@ def test_skill_package_defaults():
 
 def test_skill_repo_types():
     """SkillRepo accepts all four RepoType variants without error."""
-    for t in [RepoType.GIT, RepoType.LOCAL, RepoType.HTTP, RepoType.MCP]:
+    for t in [RepoType.GIT, RepoType.LOCAL, RepoType.HTTP_CATALOG, RepoType.MCP]:
         repo = SkillRepo(name="r", url="x", repo_type=t)
         assert repo.repo_type == t
 

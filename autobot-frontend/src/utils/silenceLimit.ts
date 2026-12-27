@@ -19,6 +19,18 @@ export interface SilenceLimit {
   stop: () => void
 }
 
+/** *reply* with what only `fetch` can set, taken from *original*: a `Response` made here has none of it. */
+function describedAs(original: Response, reply: Response): Response {
+  const { url, redirected, type } = original
+  const clone = () => describedAs(original, Response.prototype.clone.call(reply))
+  return Object.defineProperties(reply, {
+    url: { value: url },
+    redirected: { value: redirected },
+    type: { value: type },
+    clone: { value: clone },
+  })
+}
+
 export function silenceLimit(limitMs: number): SilenceLimit {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -29,17 +41,32 @@ export function silenceLimit(limitMs: number): SilenceLimit {
   }
 
   function follow(response: Response): Response {
+    if (typeof response.body?.getReader !== 'function') {
+      stop() // no body to watch
+      return response
+    }
     start()
-    if (typeof response.body?.pipeThrough !== 'function') return response // no body to watch
-    const watched = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(part, out) {
-        start()
-        out.enqueue(part)
+    const reader = response.body.getReader()
+    const watched = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        start() // only while a part is awaited: a caller that takes its time is not a silent server
+        try {
+          const { done, value } = await reader.read()
+          stop()
+          if (done) out.close()
+          else out.enqueue(value)
+        } catch (error) {
+          stop()
+          out.error(error)
+        }
       },
-      flush: stop,
-    }))
+      cancel(reason) {
+        stop()
+        return reader.cancel(reason)
+      },
+    }, { highWaterMark: 0 })
     const { status, statusText, headers } = response
-    return new Response(watched, { status, statusText, headers })
+    return describedAs(response, new Response(watched, { status, statusText, headers }))
   }
 
   start()

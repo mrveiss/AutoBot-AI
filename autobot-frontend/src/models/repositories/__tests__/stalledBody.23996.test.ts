@@ -95,6 +95,21 @@ describe('ChatRepository, once the headers have arrived', () => {
     await vi.advanceTimersByTimeAsync(LIMIT + 1)
     expect(await outcome).toBe('AbortError')
   })
+
+  it.each([
+    ['getChatMessages', (repo: ChatRepository) => repo.getChatMessages('chat-1')],
+    ['getChatHistory', (repo: ChatRepository) => repo.getChatHistory()],
+  ])('%s fails with it, and does not answer with an empty history', async (_name, read) => {
+    serve('application/json', (body) => body.enqueue(part('{"half":')))
+    const outcome = read(new ChatRepository()).catch((error: Error) => error.name)
+    await vi.advanceTimersByTimeAsync(60_001) // the repository's own limit
+    expect(await outcome).toBe('AbortError')
+  })
+
+  it.each([403, 404])('passes on a %i for the messages of a chat, which its caller tells apart by status', async (status) => {
+    vi.mocked(fetchWithAuth).mockResolvedValue(new Response('{}', { status }))
+    await expect(new ChatRepository().getChatMessages('chat-1')).rejects.toMatchObject({ status })
+  })
 })
 
 describe('ApiEndpointMapper, once the headers have arrived', () => {

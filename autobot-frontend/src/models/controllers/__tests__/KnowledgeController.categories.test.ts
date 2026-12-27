@@ -117,12 +117,27 @@ describe('the category read of the knowledge screens', () => {
     repository.getCategories.mockReturnValue(never)
     await controller.loadAllDocuments()
     expect(useKnowledgeStore().categories[0].documentCount).toBe(9)
-    useKnowledgeStore().bulkDeleteDocuments(['e1', 'not-listed'])
+    useKnowledgeStore().deleteDocument('e1')
     expect(useKnowledgeStore().categories[0].documentCount).toBe(8)
     useKnowledgeStore().categories[0].documentCount = 0
     await controller.loadAllDocuments()
-    useKnowledgeStore().bulkDeleteDocuments(['e1'])
+    useKnowledgeStore().deleteDocument('e1')
     expect(useKnowledgeStore().categories[0].documentCount).toBe(0)
+  })
+
+  it('takes the counts after an approved delete from the server, also when the entries cannot be read', async () => {
+    await controller.loadAllDocuments()
+    repository.getCategories.mockResolvedValueOnce(answer(9)) // read after the delete ran, before its event came
+    await controller.loadCategories()
+    useKnowledgeStore().bulkDeleteDocuments(['e1', 'not-listed'])
+    expect(useKnowledgeStore().documents).toEqual([])
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(9)
+
+    repository.getAllEntries.mockRejectedValueOnce(new Error('down'))
+    repository.getCategories.mockResolvedValueOnce(answer(7))
+    await controller.loadAllDocuments()
+    await flushPromises()
+    expect(useKnowledgeStore().categories[0].documentCount).toBe(7)
   })
 
   it('a pending /stats read does not put the entries table into its loading state', async () => {

@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from api.knowledge_code_indexing import trigger_code_graph_index
+from api.secrets_failure_log import describe_failure
 from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -63,7 +64,7 @@ async def _resolve_token(credential_id: str) -> str | None:
         # #14126: returning None sent the caller to _build_clone_url, which
         # then built a TOKEN-LESS url — a store fault silently downgraded an
         # authenticated clone to an anonymous one.
-        logger.warning("Failed to resolve credential %s: %s", credential_id, exc)
+        logger.warning("Failed to resolve credential %s: %s", credential_id, describe_failure(exc))
         raise SecretsStoreUnavailable(f"credential {credential_id}") from exc
 
 

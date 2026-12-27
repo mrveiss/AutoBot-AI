@@ -39,9 +39,12 @@ def _findall_oracle(text, patterns, case_sensitive):
 
 @pytest.mark.parametrize("text", _CORPUS, ids=lambda t: f"len{len(t)}")
 @pytest.mark.parametrize("case_sensitive", [False, True])
-def test_search_reports_the_same_patterns_as_findall(text, case_sensitive):
+@pytest.mark.parametrize("mode", list(pid.TextMode), ids=lambda m: m.value)
+def test_search_reports_the_same_patterns_as_findall(text, case_sensitive, mode):
     detector = pid.PromptInjectionDetector()
-    for patterns, label, _key, _risk, use_regex, _case in detector._get_pattern_check_configs("conversation_context"):
+    for patterns, label, _key, _risk, use_regex, _case in detector._get_pattern_check_configs(
+        "conversation_context", mode
+    ):
         if not use_regex:
             continue
         got = detector._check_pattern_list(text, patterns, label, use_regex=True, case_sensitive=case_sensitive)
@@ -63,7 +66,8 @@ def test_long_benign_input_detects_nothing():
 
 def test_module_patterns_are_compiled_at_import_not_per_call():
     before = pid._compiled_pattern.cache_info()
-    pid.PromptInjectionDetector().detect_injection(_CORPUS[0], context="conversation_context")
+    for mode in pid.TextMode:
+        pid.PromptInjectionDetector().detect_injection(_CORPUS[0], context="conversation_context", mode=mode)
     after = pid._compiled_pattern.cache_info()
     assert after.misses == before.misses, "a module-level pattern was compiled on the request path"
     assert after.hits > before.hits

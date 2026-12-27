@@ -45,6 +45,9 @@ async function render(failure: Error, refreshInterval = 0) {
   await flushPromises()
 }
 
+const signIn = (token: string) =>
+  localStorage.setItem('autobot_auth', JSON.stringify({ isAuthenticated: true, token }))
+
 const statusCalls = () => get.mock.calls.filter(([url]) => String(url).includes('/agents/status')).length
 
 describe('Agent Activity Monitor, when the agents could not be read', () => {
@@ -64,6 +67,34 @@ describe('Agent Activity Monitor, when the agents could not be read', () => {
     expect(widget.text()).toContain(A.sessionExpired)
     await vi.advanceTimersByTimeAsync(POLL_MS * 3)
     expect(statusCalls()).toBe(1)
+  })
+
+  it('stays on the page after a rejected token, forgets that token and asks no more', async () => {
+    signIn('old')
+    const user = useUserStore()
+    user.login({ id: 'u', username: 'u', displayName: 'U', role: 'user' } as UserProfile, { token: 'old' })
+    await render(new HttpError(401, 'Unauthorized'), POLL_MS)
+    await vi.dynamicImportSettled()
+    expect(get.mock.calls.every(([, options]) => options.keepSessionOn401)).toBe(true)
+    expect(widget.text()).toContain(A.sessionExpired)
+    expect([localStorage.getItem('autobot_auth'), user.isAuthenticated]).toEqual([null, false])
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+    expect(statusCalls()).toBe(1)
+  })
+
+  it('keeps a session that began while the rejected request was under way', async () => {
+    signIn('old')
+    get.mockImplementation(async () => {
+      await Promise.resolve() // both reads are under way with the old token
+      signIn('new')
+      throw new HttpError(401, 'Unauthorized')
+    })
+    widget = mount(AgentActivityVisualization, {
+      props: { refreshInterval: 0 },
+      global: { plugins: [i18n, router], stubs: { Icon: true } },
+    })
+    await flushPromises()
+    expect(localStorage.getItem('autobot_auth')).toContain('new')
   })
 
   it('leads to the login page although the store still counts the person as signed in', async () => {
@@ -114,7 +145,7 @@ describe('Agent Activity Monitor, when the agents could not be read', () => {
 
   it('asks again after a 401 once the person has signed in elsewhere', async () => {
     await render(new HttpError(401, 'Unauthorized'), POLL_MS)
-    localStorage.setItem('autobot_auth', JSON.stringify({ isAuthenticated: true, token: 't' }))
+    signIn('t')
     get.mockResolvedValue({ agents: [] })
     await vi.advanceTimersByTimeAsync(POLL_MS)
     expect(widget.text()).toContain(A.noAgents)
@@ -139,5 +170,15 @@ describe('Agent Activity Monitor, when the agents could not be read', () => {
     widget.unmount()
     await vi.advanceTimersByTimeAsync(AGENT_RETRY_BASE_MS * 20)
     expect(statusCalls()).toBe(1)
+  })
+
+  it('ends a retry that is under way when the widget goes away', async () => {
+    await render(new HttpError(503, 'Service Unavailable'))
+    get.mockReturnValue(new Promise(() => {}))
+    await vi.advanceTimersByTimeAsync(AGENT_RETRY_BASE_MS)
+    const { signal } = get.mock.calls.at(-1)![1]
+    expect([statusCalls(), signal.aborted]).toEqual([2, false])
+    widget.unmount()
+    expect(signal.aborted).toBe(true)
   })
 })

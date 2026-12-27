@@ -23,6 +23,7 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { getAuthToken } from '@/utils/fetchWithAuth'
+import { forgetRejectedSession } from '@/utils/rejectedSession'
 import type { components } from '@/types/generated/api'
 
 const logger = createLogger('useAgentActivityData')
@@ -210,6 +211,11 @@ function failureOf(e: unknown): AgentLoadFailure {
   return e instanceof TypeError ? 'network' : 'other' // fetch reports an unreachable host as a TypeError
 }
 
+/** After a 401 for the token *sent*: forget it, unless the person has signed in again since. */
+function forgetIfRejected(e: unknown, sent: string | null): void {
+  if (sent && isHttpError(e) && e.status === 401 && getAuthToken() === sent) forgetRejectedSession()
+}
+
 // ── Composable ────────────────────────────────────────────────────────────────
 
 export function useAgentActivityData() {
@@ -221,17 +227,20 @@ export function useAgentActivityData() {
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let failedAttempts = 0
   let running: Promise<void> | undefined
-  let disposed = false
+  const gone = new AbortController()
+  // Optional widget: a failed read is handled here, so no console noise. A 401 is said in the widget, which offers the
+  // sign-in, instead of taking the page away. A read ends with the widget, the client's own repeats included.
+  const readOptions = { suppressErrorLog: true, keepSessionOn401: true, signal: gone.signal }
 
   if (getCurrentScope()) {
     onScopeDispose(() => {
-      disposed = true
+      gone.abort()
       clearTimeout(retryTimer)
     })
   }
 
   function retryLater(): void {
-    if (disposed) return
+    if (gone.signal.aborted) return
     const delay = backoffDelay(failedAttempts++, { base: AGENT_RETRY_BASE_MS, max: AGENT_RETRY_MAX_MS })
     clearTimeout(retryTimer)
     retryTimer = setTimeout(() => void fetchAgents(), delay)
@@ -248,12 +257,11 @@ export function useAgentActivityData() {
   async function readAgents(): Promise<void> {
     clearTimeout(retryTimer)
     let answered = false
+    const sent = getAuthToken()
     try {
       const data: AgentStatusListResponse = await apiClient.get(
         `${getApiBase()}/agents/status`,
-        // Optional widget: a 404 (endpoint unmounted) or timeout is handled
-        // below, so don't emit console noise. 404s are not retried by the client.
-        { suppressErrorLog: true },
+        readOptions,
       )
       answered = true
       agents.value = (data.agents ?? []).map(toAgent)
@@ -263,6 +271,7 @@ export function useAgentActivityData() {
       // Visible empty/error state — do NOT fall back to fabricated sample data.
       agents.value = []
       failure.value = answered ? 'other' : failureOf(e) // an answer that can't be read says nothing about the network
+      forgetIfRejected(e, sent)
       logger.debug('Agent status unavailable:', failure.value, e)
       if (failure.value === 'server' || failure.value === 'network') retryLater()
     }
@@ -270,12 +279,13 @@ export function useAgentActivityData() {
   }
 
   async function fetchEvents(): Promise<void> {
+    const sent = getAuthToken()
     try {
       // Issue #552: Fixed path - backend uses /api/analytics/agents/tasks/recent
       // (analytics_agents.py has prefix="/agents" and is included into analytics.py router)
       const data = await apiClient.get<{ tasks?: unknown[]; data?: { tasks?: unknown[] } }>(
         `${getApiBase()}/analytics/agents/tasks/recent?limit=10`,
-        { suppressErrorLog: true }
+        readOptions
       )
       // Backend returns tasks, not events - adapt response structure
       if (data.tasks || data.data?.tasks) {
@@ -303,6 +313,7 @@ export function useAgentActivityData() {
     } catch (e) {
       // Empty feed on failure — no fabricated events.
       recentEvents.value = []
+      forgetIfRejected(e, sent)
       logger.debug('Recent agent events unavailable:', e instanceof Error ? e.message : e)
     }
   }

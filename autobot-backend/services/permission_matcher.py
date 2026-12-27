@@ -8,7 +8,7 @@ Permission Matcher - Claude Code Style Permission System
 Provides glob-pattern matching for commands with precedence handling.
 Supports Allow/Ask/Deny rules with wildcard patterns.
 
-Precedence: DENY > ASK > ALLOW > DEFAULT (risk-based)
+Precedence: DENY > ASK > ALLOW > NO_RULE_MATCHED (risk-based)
 
 Usage:
     from services.permission_matcher import PermissionMatcher, MatchResult
@@ -25,7 +25,7 @@ Usage:
     elif result == MatchResult.DENY:
         # Block the command
         pass
-    elif result == MatchResult.DEFAULT:
+    elif result == MatchResult.NO_RULE_MATCHED:
         # Fall back to risk-based assessment
         pass
 """
@@ -51,7 +51,7 @@ class MatchResult(Enum):
     ALLOW = PermissionAction.ALLOW.value  # Auto-approve without prompting (#19730)
     ASK = PermissionAction.ASK.value  # Always prompt for approval
     DENY = PermissionAction.DENY.value  # Block completely
-    DEFAULT = "default"  # Fall back to risk-based assessment
+    NO_RULE_MATCHED = "default"  # Fall back to risk-based assessment
 
 
 @dataclass
@@ -94,7 +94,7 @@ class PermissionMatcher:
     Claude Code-style permission system that matches commands against
     allow/ask/deny rules with proper precedence.
 
-    Precedence order: DENY > ASK > ALLOW > DEFAULT
+    Precedence order: DENY > ASK > ALLOW > NO_RULE_MATCHED
 
     Attributes:
         allow_rules: List of rules that auto-approve commands
@@ -209,7 +209,7 @@ class PermissionMatcher:
         """
         Match a command against permission rules.
 
-        Applies precedence: DENY > ASK > ALLOW > DEFAULT
+        Applies precedence: DENY > ASK > ALLOW > NO_RULE_MATCHED
 
         Args:
             tool: Tool name (e.g., "Bash", "Read", "Write")
@@ -228,7 +228,7 @@ class PermissionMatcher:
         if mode_result is not None:
             return mode_result, None
 
-        # Precedence: DENY > ASK > ALLOW > DEFAULT
+        # Precedence: DENY > ASK > ALLOW > NO_RULE_MATCHED
 
         # 1. Check DENY rules first (highest precedence)
         for rule in self.deny_rules:
@@ -248,9 +248,9 @@ class PermissionMatcher:
                 logger.debug(f"ALLOW rule matched: {rule.pattern}")
                 return MatchResult.ALLOW, rule
 
-        # 4. No rule matched - use DEFAULT (risk-based)
+        # 4. No rule matched - use NO_RULE_MATCHED (risk-based)
         logger.debug(f"No rule matched for {tool}: {command[:50]}...")
-        return MatchResult.DEFAULT, None
+        return MatchResult.NO_RULE_MATCHED, None
 
     def _check_mode_override(self, tool: str, command: str) -> MatchResult | None:
         """

@@ -17,8 +17,9 @@ after ``neutralize_untrusted`` (applied inside the frame) (content cannot forge 
 preamble saying it is data -- the #15651 convention and its shared helpers. A long
 chat is summarised in chunks rather than cut at a size limit.
 
-**Detection is secondary, and deliberately narrow.** The shared detector flags a
-bare ``;``, ``>`` or backtick as HIGH risk, and its injection list includes
+**Detection is secondary, and deliberately narrow.** The summariser only reads the
+transcript, so it is rated in the detector's read mode (#23751), where a bare ``;``,
+``>`` or backtick does not count. Its injection list still includes
 ``--force``, ``~/.ssh/`` and ``user:``. Blocking on either would refuse nearly
 every coding or ops chat, which is this product's ordinary content, while a
 summary prompt executes nothing. So a transcript is refused only for one of the
@@ -51,7 +52,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from chat_history.summarization_prompt import InputTooLong
-from security.prompt_injection_detector import get_prompt_injection_detector
+from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
 
 logger = get_logger(__name__)
 
@@ -169,7 +170,7 @@ def vet_transcript(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     # Cleaned before detection, and serialised unescaped: see the module docstring.
     serialised = json.dumps(messages, indent=2, ensure_ascii=False)
     transcript = _clean(serialised, detector.strip_invisible_unicode)
-    result = detector.detect_injection(transcript, context="user_input")
+    result = detector.detect_injection(transcript, context="user_input", mode=TextMode.READ)
     overrides = _override_findings(result.detected_patterns)
     if overrides or result.hard_blocked:
         logger.warning(

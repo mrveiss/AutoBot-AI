@@ -354,17 +354,10 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   }
 
   function deleteDocument(documentId: string) {
-    const docIndex = documents.value.findIndex(doc => doc.id === documentId)
-    if (docIndex !== -1) {
-      const category = documents.value[docIndex].category
-      documents.value.splice(docIndex, 1)
-      updateCategoryCount(category, -1)
-
-      // Clear selection if deleted document was selected
-      if (selectedDocument.value?.id === documentId) {
-        selectedDocument.value = null
-      }
-    }
+    const deleted = documents.value.find(doc => doc.id === documentId)
+    if (!deleted) return
+    bulkDeleteDocuments([documentId])
+    updateCategoryCount(deleted.category, -1)
   }
 
   function selectDocument(document: KnowledgeDocument) {
@@ -659,8 +652,9 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   }
 
   // Batch operations
+  /** Takes the rows away and leaves the counts: after an approved delete the server's may already be without them. */
   function bulkDeleteDocuments(documentIds: string[]) {
-    documentIds.forEach(deleteDocument)
+    documents.value = documents.value.filter(doc => !documentIds.includes(doc.id))
 
     // Clear selection if any deleted document was selected
     if (selectedDocument.value && documentIds.includes(selectedDocument.value.id)) {
