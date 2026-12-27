@@ -6,6 +6,7 @@ The file browser sends a multi-file selection as one request per file, so the ro
 (type, size, content, existing-file refusal) judges each file. These tests drive the real route.
 """
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.files as files_api
+from autobot_shared.async_compat import fire_and_forget
 
 
 @pytest.fixture
@@ -75,3 +77,20 @@ def test_an_existing_file_is_refused_unless_overwrite_is_sent(client, tmp_path):
     assert "already exists" in refused.json()["detail"]
     assert _post(client, "a.txt", b"new\n", overwrite="true").status_code == 200
     assert (tmp_path / "docs" / "a.txt").read_bytes() == b"new\n"
+
+
+def test_the_answer_does_not_wait_for_the_skills_that_read_the_document(client, monkeypatch):
+    """#14490: with a document skill switched on, every upload took as long as the extraction."""
+    launched = []
+
+    async def _endless_skill(_target):
+        await asyncio.Event().wait()
+
+    def _launch(coro, *, name):
+        launched.append(name)
+        return fire_and_forget(coro, name=name)
+
+    monkeypatch.setattr(files_api, "_emit_document_uploaded", _endless_skill)
+    monkeypatch.setattr(files_api, "fire_and_forget", _launch)
+    assert _post(client, "a.txt").status_code == 200
+    assert launched == ["document-uploaded-trigger"]

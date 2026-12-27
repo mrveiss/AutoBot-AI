@@ -270,7 +270,7 @@ class OperationCheckpointManager:
             return checkpoints
 
         # Issue #14187: one pre-migration (pickle) entry -- or any other
-        # single malformed entry -- no longer aborts the whole batch (the
+        # single malformed or mistyped entry -- no longer aborts the whole batch (the
         # original loop lived entirely inside one try/except, so the first
         # bad entry lost every later one it hadn't reached yet). Each entry
         # is now handled individually and always recovered via the
@@ -289,6 +289,9 @@ class OperationCheckpointManager:
                     await self.redis_client.delete(key)
                 except Exception as e:
                     logger.warning("Failed to delete stale checkpoint cache entry %s: %s", key, e)
+                continue
+            except TypeError:  # #14438: not a legacy entry, so it is kept for a person to look at
+                logger.warning("Checkpoint cache entry %s holds a %s; skipped", key, type(data).__name__)
                 continue
             try:
                 checkpoints.append(self._parse_checkpoint_data(checkpoint_data))

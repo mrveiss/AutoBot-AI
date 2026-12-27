@@ -237,3 +237,15 @@ async def test_list_checkpoints_recovers_legacy_entry_via_file_store(tmp_path, m
 
     assert not pickle_loads_calls, "pickle.loads must never be called on Redis-cached checkpoint data"
     assert {c.checkpoint_id for c in all_checkpoints} == {"cp-legacy", "cp-fresh"}
+
+
+@pytest.mark.asyncio
+async def test_an_entry_of_an_unexpected_type_costs_only_itself(tmp_path):
+    """#14438: the comment promised it, but a value that is no text ended the whole listing."""
+    redis_client = _FakeAsyncRedis()
+    manager = _manager(tmp_path, redis_client)
+    redis_client._hashes["checkpoint:op-1:cp-odd"] = {"data": 7}
+    await manager.save_checkpoint("op-1", "cp-fresh", 10.0, {"k": "fresh"})
+
+    assert {c.checkpoint_id for c in await manager._list_checkpoints_from_redis("op-1")} == {"cp-fresh"}
+    assert "checkpoint:op-1:cp-odd" in redis_client._hashes, "it is no legacy entry, so it is not deleted"

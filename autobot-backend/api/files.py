@@ -40,6 +40,7 @@ from api.schemas_system import (
     FileViewResponse,
 )
 from auth_middleware import check_admin_permission, get_auth_middleware
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
@@ -582,10 +583,9 @@ async def upload_file(
     # Write file (Issue #281: uses helper)
     await _write_upload_file(target_file, content, overwrite)
 
-    # #14406: the file is now on disk at a real path, which is what
-    # DocumentAnalysisSkill needs and what makes it the honest emission point
-    # for the `document_uploaded` trigger it declares.
-    await _emit_document_uploaded(target_file)
+    # #14406: the file is now on disk, which is what the skills on this trigger need. #14490: in the
+    # background, so that the uploader does not wait for a document's extraction.
+    fire_and_forget(_emit_document_uploaded(target_file), name="document-uploaded-trigger")
 
     # Get file info for response
     relative_path = str(target_file.relative_to(root))
