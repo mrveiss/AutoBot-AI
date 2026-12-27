@@ -38,8 +38,10 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
+from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
 from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
+from .withheld_notice_delivery import delivering_withheld_notices
 
 logger = get_logger(__name__)
 
@@ -66,6 +68,10 @@ class LlmCallTimeout(TimeoutError):
         super().__init__(f"LLM call exceeded {limit_name}={seconds}s")
         self.env_name = limit_name
         self.cap_seconds = seconds
+
+
+#: What ends a whole turn: a model call passes these on instead of answering with its own error message.
+TURN_ENDS = (LlmCallTimeout, ProviderTurnRefused)
 
 
 def _fired_limit(exc: TimeoutError) -> LlmCallTimeout:
@@ -97,6 +103,7 @@ async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
     Owns the active-request slot ``post`` takes on success: released once when the scope exits, however it exits. A
     failed ``post`` already released its own slot before raising, so nothing is released on that path.
     """
+    await ollama_turn_model(str(payload.get("model") or ""), named=True)  # a resumed turn too (#23730)
     timeout = aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT)
     async with (
         llm_call_cap(),
@@ -267,7 +274,8 @@ async def _run_turn(body: TurnBody, queue: BoundedEventQueue, turn: _Turn) -> No
     """Execute *body* under the turn timeout and signal the end via the queue sentinel."""
     try:
         async with asyncio.timeout(CHAT_TURN_TIMEOUT_SECONDS) as deadline:
-            await body(queue)
+            async with delivering_withheld_notices(turn.session_id, queue.put_overbound):  # #17820
+                await body(queue)
     except asyncio.CancelledError:
         await _finish_cancelled(turn, queue)
         raise
@@ -357,6 +365,19 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
 
     return stream_turn(session_id, body, unfinished)
+
+
+async def failed_turn(manager, session_id: str, error: Exception, collected: list) -> WorkflowMessage:
+    """The older path's error message for the turn. A provider refusal is stored after what it *collected* (#23730)."""
+    if not isinstance(error, ProviderTurnRefused):
+        return manager._create_processing_error_message(session_id, error, collected)
+    message = WorkflowMessage(type="error", content=str(error), metadata={"error": True})
+    kept = [item for item in collected if item.content]  # not the empty stream markers
+    try:
+        await manager._persist_workflow_messages(session_id, [*kept, message], [], selected_model="")
+    except Exception as exc:  # noqa: BLE001 - the user is still told
+        logger.error("Failed to persist a refused turn for session %s: %s", session_id, exc, exc_info=True)
+    return message
 
 
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:

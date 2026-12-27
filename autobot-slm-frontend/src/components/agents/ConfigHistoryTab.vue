@@ -221,12 +221,12 @@ watch([entityType, entityId], () => {
 </template>
 
 <style scoped>
-.selector-bar { display: flex; align-items: flex-end; gap: var(--spacing-4); margin-bottom: var(--spacing-6); background: white; padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+.selector-bar { display: flex; align-items: flex-end; gap: var(--spacing-4); margin-bottom: var(--spacing-6); background: var(--bg-secondary); padding: var(--spacing-4) var(--spacing-5); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
 .selector-group { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .selector-group label { font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .selector-group select, .selector-group input { padding: var(--spacing-2) var(--spacing-3); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); font-size: var(--text-sm); min-width: 180px; }
 .revisions-layout { display: grid; grid-template-columns: 400px 1fr; gap: var(--spacing-6); }
-.revisions-list { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); max-height: 700px; overflow-y: auto; }
+.revisions-list { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); max-height: 700px; overflow-y: auto; }
 .revisions-list h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .revision-item { display: block; width: 100%; text-align: start; font: inherit; color: inherit; background: none; padding: var(--spacing-3); border-radius: var(--radius-lg); cursor: pointer; margin-bottom: var(--spacing-1); border: 1px solid transparent; }
 .revision-item:hover { background: var(--bg-tertiary); }
@@ -239,7 +239,7 @@ watch([entityType, entityId], () => {
 .revision-by { font-size: 13px; font-weight: 500; color: var(--text-primary); }
 .revision-time { font-size: 11px; color: var(--text-secondary); margin-left: auto; }
 .changed-keys { font-size: var(--text-xs); color: var(--text-secondary); margin-top: var(--spacing-1); }
-.diff-panel { background: white; border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); }
+.diff-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: var(--spacing-5); }
 .diff-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--spacing-4); }
 .diff-header h3 { font-size: var(--text-lg); font-weight: 600; margin: 0; color: var(--text-primary); }
 .diff-actions { display: flex; align-items: center; gap: var(--spacing-2); }

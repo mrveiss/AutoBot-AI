@@ -78,6 +78,23 @@ def split_refused(tool_calls: List[Dict[str, Any]], decision: Dict[str, Any]) ->
     return [tc for tc in tool_calls if not tc.get("needs_approval")], results
 
 
+async def nothing_approved(manager, state: Mapping[str, Any], refusals: list, messages: list, started: float) -> dict:
+    """``execute_tools`` when the person refused every call: the refusals are the results, and the turn goes on."""
+    from chat_workflow.cot_events import emit_step_complete
+    from chat_workflow.graph_planner import advance_after_tools
+
+    session_id = state.get("session_id")
+    emit_step_complete("execute_tools", started, output_summary="approval denied", session_id=session_id)
+    return {
+        "should_continue": True,
+        "execution_history": [*state.get("execution_history", []), *refusals],
+        "workflow_messages": messages,
+        "tool_calls": [],
+        "approval_decision": None,
+        **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
+    }
+
+
 async def dispatch_approved_calls(
     manager, exec_ctx, state: Mapping[str, Any], tool_calls: list, iteration: int, messages: list, stream_cb
 ) -> Tuple[List[Dict[str, Any]], bool]:

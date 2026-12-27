@@ -72,8 +72,9 @@ register_env_var(
         default=60,
         description=(
             "Seconds between publications of the audit chain head outside the table (#22005). Rows removed before "
-            "their head was published cannot be detected, so this is the length of that window. Values below 10 are "
-            "raised to 10; read by autobot-backend/utils/celery_schedules.py."
+            "their head was published cannot be detected. That is normally one interval; after the first start or a "
+            "loss of the Redis state it lasts until the next verification publishes a head again. Values below 10 "
+            "are raised to 10; read by autobot-backend/utils/celery_schedules.py."
         ),
         component="security",
     )

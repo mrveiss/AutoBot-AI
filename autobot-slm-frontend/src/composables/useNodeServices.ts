@@ -41,7 +41,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
    */
   async function fetchServices(): Promise<Service[]> {
     if (!resolvedNodeId.value) {
-      error.value = 'No node ID provided'
+      error.value = i18n.global.t('tools.nodeServices.noNodeSelected')
       return []
     }
 

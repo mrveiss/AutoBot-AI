@@ -75,7 +75,7 @@ class ConversationFileManager(ConversationFileRouteApi):
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 
     @staticmethod
-    def _get_default_paths() -> tuple:
+    def default_paths() -> tuple:
         """Get default storage directory and database path from environment or defaults."""
         data = runtime_data_dir(_PROJECT_ROOT / "data")
         storage = Path(getattr(config, "storage_dir", None) or str(data / "conversation_files"))
@@ -106,7 +106,7 @@ class ConversationFileManager(ConversationFileRouteApi):
             redis_host: Redis server host
             redis_port: Redis server port
         """
-        default_storage, default_db = self._get_default_paths()
+        default_storage, default_db = self.default_paths()
         self.storage_dir = storage_dir or default_storage
         self.db_path = db_path or default_db
         self.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -1012,12 +1012,12 @@ class ConversationFileManager(ConversationFileRouteApi):
         return len(file_ids)
 
     async def delete_session_files(self, session_id: str, hard_delete: bool = False) -> int:
-        """Delete all files associated with a session."""
+        """Take a session's files and return how many; one that another session uses stays there (#24033)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                files = await self._get_session_file_ids(connection, session_id)
-                deleted_count = await self._delete_files_batch(connection, files, hard_delete)
+                files, released = await self._release_shared_files(connection, session_id)
+                deleted_count = released + await self._delete_files_batch(connection, files, hard_delete)
                 await connection.commit()
                 await self._invalidate_session_cache(session_id)
                 logger.info(

@@ -26,13 +26,13 @@ from sqlalchemy import select
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from autobot_shared.redis_client import get_async_redis_client
 from user_management.database import get_async_session_factory
 
 from ..models.enums import LLCRunStatus
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
-from .base import PollLoopScheduler
 
 logger = get_logger(__name__)
 

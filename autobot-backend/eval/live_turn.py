@@ -130,6 +130,7 @@ async def _deny_pending_approval(manager: Any, graph: Any, session_id: str, snap
 
 async def _delete_history(session_id: str) -> None:
     """Remove the chat-history session ``process_message`` persisted under this eval's own id, and only that id."""
+    from api.chat_memory_cleanup import purge_chat_memory
     from chat_history import ChatHistoryManager
 
     if not _OWN_SESSION.fullmatch(session_id):
@@ -138,6 +139,7 @@ async def _delete_history(session_id: str) -> None:
         await ChatHistoryManager().delete_session(session_id)
     except Exception:  # noqa: BLE001 - a leftover transient row must not turn a measured run into a crash
         logger.warning("could not delete the chat history of %s", session_id, exc_info=True)
+    await purge_chat_memory(session_id)  # #23894: its saved memory goes too; failures are logged there
 
 
 async def _cleanup(session_id: str) -> None:

@@ -218,7 +218,7 @@ async def test_a_declared_category_extends_the_baseline_and_never_shrinks_it(fac
 
 
 async def test_an_unreadable_line_store_refuses(factory, world):
-    with patch.object(enforcement, "stored_line", AsyncMock(side_effect=RuntimeError("db down"))):
+    with patch("llc.services.ai_lines.stored_line", AsyncMock(side_effect=RuntimeError("db down"))):
         verdict = await _act("crm", {"action": "read"})
     assert verdict.outcome is Outcome.REFUSE and verdict.resolution.source == "store_unavailable"
 

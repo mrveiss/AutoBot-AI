@@ -8,9 +8,10 @@ The triggers come with a migration and refuse nothing until ``audit_chain_anchor
 (``autobot_shared/audit_chain_guard.py``). ``ensure_on`` writes that row after a clean verification of the
 whole chain, so a table that is already damaged is reported before it is frozen as it is. Nothing here takes
 the guard off again. Whoever uses the role that owns the tables, or a superuser, can: by dropping or disabling
-a trigger, or by replacing its function. PostgreSQL keeps no record of that, so every full verification, clean
-or not, looks for the triggers, and records an ``audit.guard_missing`` event naming the ones that are missing
-or disabled although the guard was put into effect. A replaced function is not noticed.
+a trigger, or by replacing its function. PostgreSQL keeps no record of that, so every full verification through
+``chain_watch`` (the daily task, the admin route), clean or not, looks for the triggers, and records an
+``audit.guard_missing`` event naming the ones that are missing or disabled although the guard was put into
+effect. A replaced function is not noticed.
 """
 
 from __future__ import annotations

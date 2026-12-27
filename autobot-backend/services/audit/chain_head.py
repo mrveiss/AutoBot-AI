@@ -15,8 +15,8 @@ the table with it. Four keys under ``KEY_PREFIX``:
 * ``state``: the counters and times behind the metrics, and ``generation``, which each failure raises.
 
 A run reads all of it once, before it reads the table (:func:`read_published`), and every write names
-what that read saw: a run that was overtaken cannot put an older head back or store a clean result
-over a failure. An unreachable Redis never raises from here; the caller is told the state is
+what that read saw: a run that was overtaken cannot put an older head back, or store a clean result over
+a failure or over a newer result. An unreachable Redis never raises from here; the caller is told the state is
 ``unavailable`` and says so in its report.
 """
 
@@ -26,7 +26,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Awaitable, Callable, TypeVar
 
 from redis.exceptions import RedisError, ResponseError
@@ -64,6 +64,7 @@ MAX_BREAKS = 20
 
 _HEAD_FIELD = "head_seq"
 _GENERATION_FIELD = "generation"
+_STORED_AT_FIELD = "stored_at"
 _LAST_OK_FIELD = "last_ok:"
 _FAILED_FIELD = "failed:"
 
@@ -82,15 +83,27 @@ redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
 return 1
 """
 #: Store a run (checkpoint ARGV[3], result ARGV[4]) only while the generation field ARGV[1] still holds ARGV[2],
-#: so never over a failure recorded since the run began. The time ARGV[5] goes into the next ARGV[6] fields;
-#: the fields after those are counters, each raised by one.
+#: so never over a failure recorded since the run began. ARGV[5] is the time of its reading and ARGV[6] the field
+#: with that of the stored result: an older run leaves result and checkpoint alone. It still counts for its own
+#: scope, so the time goes into the next ARGV[7] fields, where it never takes the place of a later one; the fields
+#: after those are counters, each raised by one. A stored time that Redis's own clock has not reached came from a
+#: worker whose clock was ahead: it is replaced, or the stale alert could not fire until that time had passed.
 _STORE_VERIFIED = """
 if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
-if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[3]) end
-redis.call('SET', KEYS[3], ARGV[4])
-for i = 7, #ARGV do
-  if i <= 6 + tonumber(ARGV[6]) then
-    redis.call('HSET', KEYS[1], ARGV[i], ARGV[5])
+local when = tonumber(ARGV[5])
+local now = tonumber(redis.call('TIME')[1]) + 1
+local function before(field)
+  local stored = tonumber(redis.call('HGET', KEYS[1], field) or '') or 0
+  return stored <= when or stored > now
+end
+if before(ARGV[6]) then
+  if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[3]) end
+  redis.call('SET', KEYS[3], ARGV[4])
+  redis.call('HSET', KEYS[1], ARGV[6], ARGV[5])
+end
+for i = 8, #ARGV do
+  if i <= 7 + tonumber(ARGV[7]) then
+    if before(ARGV[i]) then redis.call('HSET', KEYS[1], ARGV[i], ARGV[5]) end
   else
     redis.call('HINCRBY', KEYS[1], ARGV[i], 1)
   end
@@ -109,6 +122,8 @@ class HeadMark:
     rebuilt_at: str | None = None
     #: The breaks found at the tail (``kind``, ``seq``, ``detail``, ``at``), oldest first; they stay on record.
     breaks: tuple[dict[str, Any], ...] = ()
+    #: Set with a new break, and cleared once the audit log has the event that names it.
+    event_due: bool = False
 
     @classmethod
     def from_body(cls, body: str) -> HeadMark:
@@ -225,6 +240,15 @@ async def replace_mark(published: Published, mark: HeadMark) -> bool:
     return await _with_redis(_replace, False)
 
 
+async def event_recorded(breaks: Iterable[dict[str, Any]]) -> None:
+    """The audit log has an event naming *breaks*: a mark that carries no others needs none any more."""
+    named = {(item["kind"], item["seq"]) for item in breaks}
+    published = await read_published()
+    mark = published.mark
+    if mark and mark.event_due and named.issuperset((item["kind"], item["seq"]) for item in mark.breaks):
+        await replace_mark(published, replace(mark, event_due=False))
+
+
 async def record_live_head(published: Published, seq: int) -> None:
     """Store the head the table has now. It can go down, so a reader that was overtaken must not write its older one."""
 
@@ -244,6 +268,8 @@ async def record_verified(
 ) -> bool:
     """Store a run that found nothing new, with the checkpoint it reached; False if a failure came first.
 
+    When a run that began later is stored already, only the times and counters of this one are.
+
     A clean run gives the *scopes* whose last success it is, a run that repeats a break on record the
     *kinds* to count again.
     """
@@ -253,13 +279,14 @@ async def record_verified(
 
     async def _store(client: Any) -> bool:
         keys = (STATE_KEY, CHECKPOINT_KEY, RESULT_KEY)
-        args = (_GENERATION_FIELD, published.generation, sealed, json.dumps(summary), when, len(times))
+        stored = (sealed, json.dumps(summary), when, _STORED_AT_FIELD)
+        args = (_GENERATION_FIELD, published.generation, *stored, len(times))
         return bool(await client.eval(_STORE_VERIFIED, len(keys), *keys, *args, *times, *counters))
 
     return await _with_redis(_store, False)
 
 
-async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> bool:
+async def record_chain_failure(summary: dict[str, Any], kinds: Iterable[str]) -> bool:
     """Store a failed result, count each finding kind once, and drop the checkpoint: the next run is a full one.
 
     False when Redis did not take it; the caller's audit event then has the same effect on the next run.

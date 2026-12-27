@@ -5,7 +5,7 @@
  * and the SLM text link are gone, Platform admin is a gated external shield,
  * and every icon carries an accessible name and a tooltip.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
@@ -131,5 +131,31 @@ describe('AppHeader links', () => {
     const wrapper = await mountHeader('admin')
     expect(wrapper.get('[data-nav-item][href="/home"]').attributes('aria-current')).toBe('page')
     expect(wrapper.get('[data-nav-item][href="/chat"]').attributes('aria-current')).toBeUndefined()
+  })
+})
+
+describe('AppHeader Minimal note (#22098)', () => {
+  async function showAll(phone: boolean) {
+    useUiMode().setMode('minimal')
+    const wrapper = await mountHeader('admin')
+    const toggle = wrapper.get('[data-testid="ui-mode-toggle"]')
+    // In a browser an element that is not displayed takes no focus; jsdom applies no stylesheet, so say it here.
+    if (phone) vi.spyOn(toggle.element as HTMLElement, 'focus').mockImplementation(() => undefined)
+    const showAllButton = wrapper.get('[data-testid="minimal-note"] button')
+    ;(showAllButton.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(showAllButton.element)
+    await showAllButton.trigger('click')
+    expect(useUiMode().uiMode.value).toBe('full')
+    return { wrapper, toggle }
+  }
+
+  it('moves focus from its button to the mode toggle, which stays visible', async () => {
+    const { toggle } = await showAll(false)
+    expect(document.activeElement).toBe(toggle.element)
+  })
+
+  it('moves focus to the menu button where the toggle is not displayed', async () => {
+    const { wrapper } = await showAll(true)
+    expect(document.activeElement).toBe(wrapper.get('[aria-controls="mobile-nav"]').element)
   })
 })

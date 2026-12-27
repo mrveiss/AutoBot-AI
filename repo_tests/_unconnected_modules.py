@@ -21,7 +21,10 @@ WHAT A CALLER IS
   dotted string (``importlib.import_module("a.b")``, the router registry's string entries);
 * a production non-Python file (shell, YAML, systemd unit, Jinja, TOML, Dockerfile, Makefile)
   that names the dotted module (``python -m a.b``, ``uvicorn a.b:app``, a celery ``include``) or
-  its path (``autobot-backend/a/b.py``, ``a/b.py``).
+  its path (``autobot-backend/a/b.py``, ``a/b.py``);
+* a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
+  when the module lies inside that package and production Python names the point. A declaration of a point nobody
+  asks for, or of another package's module, connects nothing: the loader refuses the second as well.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -47,10 +50,12 @@ WHAT THIS CANNOT SEE
 
 from __future__ import annotations
 
+import json
 import re
 
 from repo_tests._unconnected_common import Tree
 
+from autobot_shared.plugin_sdk.connection_points import DECLARATION_FILE
 from tools.lint._main_guard import source_has_main_guard
 
 #: Trees whose modules are candidates. The first two are not packages (dashed names), so their
@@ -206,6 +211,27 @@ def _launched(tree: Tree, wanted: dict[str, str]) -> set[str]:
     return out
 
 
+def _asked_for(tree: Tree, point: str) -> bool:
+    """Whether production Python names the connection point *point* as a string."""
+    return any(f'"{point}"' in tree.text(rel) for rel in tree.select(".py"))
+
+
+def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names their own package's ``connection_points.json`` offers for a point the code asks for (#23842)."""
+    out = set()
+    for rel in tree.select(f"/{DECLARATION_FILE}", under=BACKEND_ROOTS):
+        package = ".".join(_package_parts(rel))
+        try:
+            entries = dict(json.loads(tree.text(rel)))
+        except (ValueError, TypeError):
+            continue  # the loader refuses an unreadable file too, so it connects nothing
+        for point, target in entries.items():
+            name = str(target).partition(":")[0]
+            if name in wanted and name.startswith(f"{package}.") and _asked_for(tree, point):
+                out.add(name)
+    return out
+
+
 def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """Candidates no live production file reaches, sorted.
 
@@ -215,7 +241,7 @@ def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """
     cands = candidates(tree) if cands is None else cands
     wanted = {candidate_import_name(rel): rel for rel in cands}
-    importers, launched = _importers(tree, wanted), _launched(tree, wanted)
+    importers, launched = _importers(tree, wanted), _launched(tree, wanted) | _provided(tree, wanted)
     dead = {name for name in wanted if name not in launched and not importers[name]}
     while True:
         dead_rels = {wanted[name] for name in dead}

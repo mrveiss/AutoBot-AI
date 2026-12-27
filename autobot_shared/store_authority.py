@@ -380,6 +380,15 @@ STORE_AUTHORITY: dict[str, Concept] = {
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
     ),
+    "llm_provider_switch": Concept(
+        name="llm_provider_switch",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/llm_provider_switch.py",),
+        rebuilt_by="Nothing to rebuild: an administrator switches again.",
+        note="Deliberate exception (#23730). One operator override shared by every worker, kept until cleared; "
+        "the configured providers it chooses between live in settings.",
+    ),
     "agent_work_claims": Concept(
         name="agent_work_claims",
         system_of_record=Store.REDIS,
