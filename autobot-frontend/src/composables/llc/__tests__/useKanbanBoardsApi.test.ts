@@ -12,9 +12,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 const get = vi.fn()
 const post = vi.fn()
+const put = vi.fn()
 
 vi.mock('@/plugins/api', () => ({
-  useApiClient: () => ({ get, post }),
+  useApiClient: () => ({ get, post, put }),
 }))
 
 vi.mock('@/utils/debugUtils', () => ({
@@ -27,6 +28,16 @@ describe('useKanbanBoardsApi', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()
+    put.mockReset()
+  })
+
+  it('renames a board with its new name only (#12695)', async () => {
+    put.mockResolvedValue({ id: 'b1', name: 'Launch' })
+
+    const board = await useKanbanBoardsApi().renameBoard('b1', 'Launch')
+
+    expect(put).toHaveBeenCalledWith('/api/llc/boards/b1', { name: 'Launch' })
+    expect(board.name).toBe('Launch')
   })
 
   it('listBoards() GETs /api/llc/boards and stores the parsed result', async () => {
