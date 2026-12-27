@@ -47,10 +47,10 @@ from security.script_file_check import (
     INTERPRETERS,
     SHELL_VALUE_OPTS,
     STDIN_PATHS,
-    interpreter_reads_stdin,
     option_values,
     program_source,
     quoted_redirect_words,
+    read_invocation,
     split_redirections,
 )
 
@@ -228,17 +228,32 @@ def _ordered(segment: str) -> Tuple[List[str], bool, FrozenSet[str]]:
     split = split_substitutions(segment, lambda whole, _inner: SUBSTITUTED if whole[0] in "<>" else whole)
     text = segment if split is None else split[0]
     literal = quoted_redirect_words(text)
-    rest, moved, replaced, _stdin = split_redirections(split_or_fallback(text), literal)
-    return rest + moved, replaced, literal
+    rest, moved, _replaced, _stdin = split_redirections(split_or_fallback(text), literal)
+    return rest + moved, _stdin_replaced(segment), literal
+
+
+#: From the first ``$((`` to the last ``))``: a ``<`` in between compares. Hiding too much only refuses more.
+_ARITHMETIC = re.compile(r"\$\(\(.*\)\)", re.DOTALL)
+
+
+def _stdin_replaced(segment: str) -> bool:
+    """True when a redirection of ``segment`` itself, not of a substitution in it, replaces its standard input."""
+    split = split_substitutions(segment)
+    text = _ARITHMETIC.sub(SUBSTITUTED, segment if split is None else split[0])
+    return split_redirections(split_or_fallback(text), quoted_redirect_words(text))[2]
 
 
 def _stdin_program(tokens: List[str], literal: FrozenSet[str]) -> Optional[str]:
-    """The interpreter in ``tokens`` (behind any wrapper) that runs what it is piped, or None."""
+    """The interpreter in ``tokens`` (behind any wrapper) that takes its program from standard input, or None.
+
+    Whether a redirection replaced that input is the caller's to know: see :func:`_stdin_replaced`.
+    """
     head = command_args(tokens, INTERPRETERS)
     if not head:
         return None
     heads = (command_args(tokens, SHELL_BINARIES), head)
-    reads = any(interpreter_reads_stdin([strip_docker_quoting(t) for t in h], literal) for h in heads if h)
+    invocations = (read_invocation([strip_docker_quoting(t) for t in h], literal) for h in heads if h)
+    reads = any(found.program == "stdin" for found in invocations)
     return os.path.basename(strip_docker_quoting(head[0])) if reads else None
 
 
@@ -292,7 +307,8 @@ def _runs_fetched(segment: str, marks: FrozenSet[str]) -> Optional[str]:
         return None
     parts = shell_c_parts(head) if command_args(tokens, SHELL_BINARIES) else None
     source = (parts[0] if parts else program_source([strip_docker_quoting(t) for t in head], literal)) or ""
-    return os.path.basename(strip_docker_quoting(head[0])) if any(mark in source for mark in marks) else None
+    run = [source, *fish_init_commands(head)]
+    return os.path.basename(strip_docker_quoting(head[0])) if any(m in code for m in marks for code in run) else None
 
 
 def _fed_program(segment: str, depth: int = 0) -> Optional[str]:
