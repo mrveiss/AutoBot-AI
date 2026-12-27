@@ -66,7 +66,7 @@ onMounted(load)
     :message="$t('settings.admin.nPUWorkersSettings.assignedNotPaired', { hostname: worker.hostname })"
   >
     <template #actions>
-      <BaseButton size="sm" :loading="pairing === worker.url" @click="pair(worker)">
+      <BaseButton size="sm" :loading="pairing === worker.url" :disabled="pairing !== ''" @click="pair(worker)">
         {{ $t('settings.admin.nPUWorkersSettings.pairWorker') }}
       </BaseButton>
     </template>

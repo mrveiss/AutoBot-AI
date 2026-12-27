@@ -61,6 +61,27 @@ describe('the answer to pairing an NPU worker', () => {
     expect(wrapper.text()).not.toContain(NOTICE)
   })
 
+  it('keeps the notice of the first worker when a second one is paired', async () => {
+    api.pairNPUWorker.mockResolvedValueOnce(NOTICE).mockResolvedValueOnce('Successfully paired with the second')
+    const wrapper = await mounted()
+    await pairByAddress(wrapper)
+    await pairByAddress(wrapper)
+    expect(wrapper.text()).toContain(NOTICE)
+    expect(wrapper.text()).toContain('Successfully paired with the second')
+  })
+
+  it('cannot be closed while a pairing runs, so its refusal is not lost', async () => {
+    let refuse: (reason: Error) => void = () => undefined
+    api.pairNPUWorker.mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await pairByAddress(await mounted())
+    const cancel = body.findAll('[role="dialog"] button').find((b) => b.text() === t.cancel)!
+    expect(cancel.attributes('disabled')).toBeDefined()
+    await body.find('.aui-dialog-overlay').trigger('click')
+    refuse(new HttpError(400, 'Bad Request', { detail: REASON }))
+    await flushPromises()
+    expect(body.find('[role="dialog"] [role="alert"]').text()).toBe(REASON)
+  })
+
   it('shows in the open dialog why a worker was refused', async () => {
     api.pairNPUWorker.mockRejectedValue(new HttpError(400, 'Bad Request', { detail: REASON }))
     await pairByAddress(await mounted())

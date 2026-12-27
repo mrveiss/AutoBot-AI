@@ -30,7 +30,7 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const success = ref<string | null>(null)
-const pairAnswer = ref('') // the backend's text; it can say the worker must be updated, so it stays until dismissed
+const pairAnswers = reactive(new Set<string>()) // each can say its worker must be updated, so it stays until dismissed
 const saveError = ref('') // shown in the dialog, and not cleared by the next poll as `error` is
 const testingWorker = ref<Record<string, boolean>>({})
 
@@ -188,7 +188,7 @@ async function saveWorker(): Promise<void> {
       })
       success.value = t('settings.admin.nPUWorkersSettings.workerUpdated')
     } else {
-      pairAnswer.value = await api.pairNPUWorker({ url, name: workerForm.name, enabled: workerForm.enabled })
+      pairAnswers.add(await api.pairNPUWorker({ url, name: workerForm.name, enabled: workerForm.enabled }))
     }
 
     closeModal()
@@ -289,7 +289,7 @@ onMounted(() => {
     <PollingPausedAlert :poller="workersPoller" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" @retry="workersPoller.start('')" />
     <BaseAlert v-if="error" variant="error" :message="error" dismissible :dismiss-label="$t('settings.admin.nPUWorkersSettings.dismissError')" @dismiss="error = null" />
     <BaseAlert v-if="success" variant="success" :message="success" :auto-dismiss="3000" @dismiss="success = null" />
-    <BaseAlert v-if="pairAnswer" variant="success" :title="$t('settings.admin.nPUWorkersSettings.workerPaired')" :message="pairAnswer" dismissible :dismiss-label="$t('settings.admin.nPUWorkersSettings.close')" @dismiss="pairAnswer = ''" />
+    <BaseAlert v-for="answer in pairAnswers" :key="answer" variant="success" :title="$t('settings.admin.nPUWorkersSettings.workerPaired')" :message="answer" dismissible :dismiss-label="$t('settings.admin.nPUWorkersSettings.close')" @dismiss="pairAnswers.delete(answer)" />
 
     <!-- Header -->
     <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6">
@@ -309,7 +309,7 @@ onMounted(() => {
         </button>
       </div>
 
-      <NPUAssignedWorkersPanel @paired="(answer) => { pairAnswer = answer; void fetchWorkers() }" />
+      <NPUAssignedWorkersPanel @paired="(answer) => { pairAnswers.add(answer); void fetchWorkers() }" />
       <!-- Stats Grid -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="p-4 bg-autobot-bg-secondary rounded-lg text-center">
@@ -554,7 +554,7 @@ onMounted(() => {
 
     <!-- Add/Edit Worker Modal -->
     <BaseModal
-      :close-on-esc="!saving"
+      :locked="saving"
       v-model="showModal"
       :title="editingWorker ? $t('settings.admin.nPUWorkersSettings.editWorker') : $t('settings.admin.nPUWorkersSettings.pairNewWorker')"
       size="sm"
@@ -608,7 +608,7 @@ onMounted(() => {
       </div>
       <template #actions>
         <button
-          @click="closeModal"
+          @click="closeModal" :disabled="saving"
           class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active"
         >
           {{ $t('settings.admin.nPUWorkersSettings.cancel') }}
