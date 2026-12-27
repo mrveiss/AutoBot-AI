@@ -19,6 +19,7 @@ from fastapi import Request
 from api.chat_memory_cleanup import (
     CHAT_KEPT,
     MemoryCleanupRefused,
+    empty_cleanup,
     kept_chat_errors,
     memory_purged_for_delete,
     purge_memory_after_delete,
@@ -83,9 +84,8 @@ async def _delete_chat(manager: Any, conversation_id: str, done: dict[str, Any])
 
     *done* is filled step by step, so the outcome row of a delete that stops halfway holds what was removed.
     """
-    async with memory_purged_for_delete(manager, conversation_id) as memory_before:
-        if memory_before is not None:
-            done["memory_cleanup"] = memory_before
+    done["memory_cleanup"] = progress = empty_cleanup()
+    async with memory_purged_for_delete(manager, conversation_id, progress) as memory_before:
         errors = await _delete_files(manager, conversation_id, done)
     errors += await kept_chat_errors(manager, conversation_id, memory_before)
     done["memory_cleanup"] = await purge_memory_after_delete(conversation_id, memory_before)

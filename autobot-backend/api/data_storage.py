@@ -375,7 +375,7 @@ async def cleanup_old_backups(
         bytes_freed = 0
 
         for item in DATA_DIR.iterdir():
-            if item.is_dir() and (item.name.endswith(".old") or item.name.endswith(".backup")):
+            if item.is_dir() and item.name.endswith((".old", ".backup")) and not is_protected_dir(DATA_DIR, item):
                 size, _ = get_dir_size(item)
                 directories_found.append(
                     {

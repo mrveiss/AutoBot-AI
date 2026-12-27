@@ -223,6 +223,8 @@ async def live_head_seq() -> int:
 
 def _tail_status(report: IntegrityReport, published: Published) -> str:
     fresh, mark = report.tail_finding, published.mark
+    if published.status == chain_head.UNAVAILABLE:
+        return TAIL_UNAVAILABLE  # breaks known from the audit log are findings, but this tail was not compared
     if (fresh and fresh.kind != audit_chain.MARK_INVALID) or published.breaks:
         return TAIL_BROKEN
     if published.status == chain_head.MISSING and not report.head_seq:

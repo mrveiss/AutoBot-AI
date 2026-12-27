@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from fastapi import HTTPException
 
 from api.schemas_chat_memory import MemoryCleanupResult
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -49,21 +50,34 @@ async def _delete_past_questions(session_id: str) -> int:
     return await (await get_trajectory_store()).delete_session(session_id)
 
 
-async def purge_chat_memory(session_id: str) -> dict:
-    """Delete one chat's rows from both stores; a store that fails is reported, the other still runs."""
-    result = MemoryCleanupResult().model_dump()
+def empty_cleanup() -> dict:
+    """The result of a cleanup that has removed nothing yet."""
+    return MemoryCleanupResult().model_dump()
+
+
+async def purge_chat_memory(session_id: str, into: dict | None = None) -> dict:
+    """Delete one chat's rows from both stores; a store that fails is reported, the other still runs.
+
+    What went is added to *into* store by store, so a caller that is cancelled halfway still has it: the store
+    being cleared is let finish first.
+    """
+    result = empty_cleanup() if into is None else into
     if not session_id:
         return result
     stores = (
         ("verbatim_turns_deleted", "verbatim_error", "verbatim turns", _delete_verbatim),
         ("past_questions_deleted", "past_questions_error", "past questions", _delete_past_questions),
     )
-    for count_key, error_key, label, delete in stores:
+
+    async def _purge(count_key: str, error_key: str, label: str, delete: Callable[[str], Awaitable[int]]) -> None:
         try:
-            result[count_key] = await delete(session_id)
+            result[count_key] += await delete(session_id)
         except Exception as exc:  # the type only: a store's message may quote what it holds
             logger.error("Could not delete the %s of session %s (%s)", label, session_id, type(exc).__name__)
             result[error_key] = f"the {label} could not be deleted"
+
+    for store in stores:
+        await finish_through_cancel(_purge(*store), name="chat memory cleanup")
     return result
 
 
@@ -73,14 +87,14 @@ async def _chat_is_stored(manager, session_id: str) -> bool:
     return await chat_is_stored(manager, session_id)
 
 
-async def purge_memory_before_delete(manager, session_id: str) -> dict | None:
+async def purge_memory_before_delete(manager, session_id: str, into: dict | None = None) -> dict | None:
     """Purge a stored chat's memory; None when there is no such chat, 503 when a store failed.
 
     Call it under the session lease (:func:`memory_purged_for_delete`).
     """
     if not session_id or not await _chat_is_stored(manager, session_id):
         return None
-    result = await purge_chat_memory(session_id)
+    result = await purge_chat_memory(session_id, into)
     errors = [result[key] for key in ("verbatim_error", "past_questions_error") if result[key]]
     if errors:
         detail = f"The chat was not deleted: {' and '.join(errors)}. Try deleting it again."
@@ -89,8 +103,8 @@ async def purge_memory_before_delete(manager, session_id: str) -> dict | None:
 
 
 @asynccontextmanager
-async def memory_purged_for_delete(manager, session_id: str) -> AsyncIterator[dict | None]:
-    """Hold the session lease, purge the chat's memory, and let the body delete the chat.
+async def memory_purged_for_delete(manager, session_id: str, into: dict | None = None) -> AsyncIterator[dict | None]:
+    """Hold the session lease, purge the chat's memory (counted in *into*), and let the body delete the chat.
 
     The lease is re-entrant in this task, so ``delete_session`` in the body joins it. A body
     that fails and leaves the chat stored answers that the memory is gone, never "not found".
@@ -98,7 +112,7 @@ async def memory_purged_for_delete(manager, session_id: str) -> AsyncIterator[di
     from chat_history.session_lease import session_lease
 
     async with session_lease(session_id, "delete_session"):
-        before = await purge_memory_before_delete(manager, session_id)
+        before = await purge_memory_before_delete(manager, session_id, into)
         try:
             yield before
         except Exception as exc:
@@ -116,15 +130,13 @@ async def kept_chat_errors(manager, session_id: str, before: dict | None) -> lis
 
 
 async def purge_memory_after_delete(session_id: str, before: dict | None) -> dict:
-    """Sweep what was saved while the chat was being deleted, and add it to the first pass."""
+    """Sweep what was saved while the chat was being deleted, and add it to the first pass, *before*."""
     if before is None:
-        return MemoryCleanupResult().model_dump()
-    after = await purge_chat_memory(session_id)
+        return empty_cleanup()
+    after = await purge_chat_memory(session_id, before)
     for key, store in (("verbatim_error", "verbatim turns"), ("past_questions_error", "past questions")):
         if after[key]:  # the chat is gone, so nothing will retry this
             logger.error("Deleted session %s may have rows left in the %s store", session_id, store)
-    for key in ("verbatim_turns_deleted", "past_questions_deleted"):
-        after[key] += before[key]
     return after
 
 

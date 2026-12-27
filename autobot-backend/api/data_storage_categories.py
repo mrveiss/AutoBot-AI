@@ -8,12 +8,13 @@ Extracted from ``api/data_storage.py``. Every category lives under the data
 directory except the legacy conversation transcripts, which live where their
 retired writer put them (``legacy_conversation_transcripts_dir``). That category
 is PROTECTED: bulk cleanup cannot remove sessions whose turns exist only there. So
-are the chat sessions (#21988): each delete is recorded, one chat at a time.
+are the chat sessions (#21988), wherever they are configured to be: each delete is recorded, one chat at a time.
 """
 
 from pathlib import Path
 
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
+from chat_history.base import configured_chats_directory
 
 #: The category id of the legacy transcripts -- the store_authority concept name, not
 #: a directory: the directory comes from SSOT config (#18293).
@@ -35,8 +36,9 @@ def category_dir(data_dir: Path, category_path: str) -> Path:
 def is_protected_dir(data_dir: Path, directory: Path) -> bool:
     """Whether cleaning *directory* would reach a protected category, whatever the request called it."""
     target = directory.resolve()
-    protected = (category_dir(data_dir, category["path"]).resolve() for category in get_protected_categories())
-    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in protected)
+    protected = [category_dir(data_dir, category["path"]) for category in get_protected_categories()]
+    protected.append(Path(configured_chats_directory()))  # may be any folder, one of the cleanable ones too
+    return any(target.is_relative_to(path) or path.is_relative_to(target) for path in (p.resolve() for p in protected))
 
 
 def get_protected_categories() -> list[dict]:

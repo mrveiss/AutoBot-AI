@@ -122,6 +122,11 @@ def events(monkeypatch, table) -> AsyncMock:
     return recorded
 
 
+async def _refused(_event) -> bool:
+    """An audit log that takes no event."""
+    return False
+
+
 def _kinds(report: IntegrityReport) -> set[tuple[str, int]]:
     return {(f.kind, f.seq) for f in report.findings}
 
@@ -311,6 +316,36 @@ async def test_a_break_outlives_the_mark_that_carried_it(table, events, redis, s
     assert _kinds(await chain_watch.verify_scheduled()) == {(chain.TAIL_TRUNCATED, 5)}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found_by", ["publish_head", "verify_scheduled"])
+async def test_an_event_the_audit_log_refused_is_written_by_a_later_publication(table, events, redis, found_by) -> None:
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    write, events.side_effect = events.side_effect, _refused
+    await getattr(chain_watch, found_by)()
+    await chain_watch.publish_head()
+    assert events.await_count == 2 and (await _mark()).event_due and not table.failures(), "control: none was written"
+
+    events.side_effect = write
+    await chain_watch.publish_head()
+    await chain_watch.publish_head()
+    (written,) = table.failures()
+    assert [b["seq"] for b in written["breaks"]] == [5] and not written["nothing_new"]
+    assert not (await _mark()).event_due
+    await redis.flushall()
+    assert (chain.TAIL_TRUNCATED, 5) in _kinds(await chain_watch.verify_scheduled())
+
+
+@pytest.mark.asyncio
+async def test_an_event_does_not_stand_for_a_break_it_does_not_name(table, events) -> None:
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    events.side_effect = _refused
+    await chain_watch.publish_head()
+    await chain_head.event_recorded([{"kind": chain.TAIL_TRUNCATED, "seq": 99}])
+    assert (await _mark()).event_due
+
+
 def test_a_later_event_that_does_not_name_a_break_does_not_hide_it() -> None:
     """A run that began before the break was recorded and failed over something else writes such an event."""
     first, second = ({"kind": chain.TAIL_TRUNCATED, "seq": seq, "detail": "cut", "at": str(seq)} for seq in (5, 9))
@@ -380,6 +415,22 @@ async def test_a_clean_run_that_a_failure_overtook_is_not_stored(table, events, 
 
 
 @pytest.mark.asyncio
+async def test_an_older_clean_run_that_ends_later_does_not_replace_the_newer_result(table, events) -> None:
+    await chain_watch.verify_scheduled()
+    seen = await chain_head.read_published()
+    slow_full = await table.verify_chain(None, seen)
+    table.append(2)
+    newer = await chain_watch.verify_scheduled()
+    before = (await chain_head.read_state()).last_ok[chain_head.SCOPE_NEW_ROWS]
+    await chain_watch._record_ok(slow_full, full=True)
+    assert (await chain_watch.last_result())["head_seq"] == newer.head_seq == 7
+    assert (await chain_head.read_published()).checkpoint.seq == 7, "the next run must not start further back"
+    times = (await chain_head.read_state()).last_ok
+    assert times[chain_head.SCOPE_NEW_ROWS] == before, "nor may the last success go back"
+    assert times[chain_head.SCOPE_FULL] == pytest.approx(slow_full.checked_at.timestamp()), "it was a full run"
+
+
+@pytest.mark.asyncio
 async def test_a_clean_run_over_part_of_the_chain_is_not_stored_as_the_result(table, events) -> None:
     assert (await chain_watch.verify_now(4)).ok
     assert await chain_watch.last_result() is None and (await chain_head.read_published()).checkpoint is None
@@ -404,6 +455,21 @@ async def test_without_redis_the_run_reports_the_tail_as_unknown_and_stores_noth
     monkeypatch.setattr(chain_head, "get_async_redis_client", working)
     await chain_watch._record_ok(report, full=True)  # Redis back in time for the write
     assert await chain_watch.last_result() is None and (await chain_head.read_state()).last_ok == {}
+
+
+@pytest.mark.asyncio
+async def test_without_redis_a_break_the_audit_log_names_is_still_reported(table, events, monkeypatch) -> None:
+    await chain_watch.verify_scheduled()
+    _cut(table)
+    await chain_watch.verify_scheduled()
+    stored, working = await chain_watch.last_result(), chain_head.get_async_redis_client
+    monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=None))
+    report = await chain_watch.verify_scheduled()
+    assert not report.ok and _kinds(report) == {(chain.TAIL_TRUNCATED, 5)}
+    assert report.tail_check == integrity.TAIL_UNAVAILABLE, "this tail was not compared"
+    monkeypatch.setattr(chain_head, "get_async_redis_client", working)
+    await chain_watch._record_failed(report, covers_chain=True)  # Redis back in time for the write
+    assert await chain_watch.last_result() == stored and (await chain_head.read_state()).last_ok == {}
 
 
 @pytest.mark.asyncio

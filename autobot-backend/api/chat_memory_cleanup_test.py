@@ -277,6 +277,37 @@ async def test_a_delete_that_stops_after_the_files_are_gone_records_what_was_rem
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("cancelled_in", "turns"), [(1, 1), (2, 2)], ids=["first pass", "sweep"])
+async def test_memory_removed_before_a_cancel_is_on_the_outcome_row(world, monkeypatch, cancelled_in, turns):
+    """The verbatim turns are gone when the cancel comes, and the past questions are being removed."""
+    await _chat(world, SID)
+    started, release, passes = asyncio.Event(), asyncio.Event(), []
+    real = world.questions.delete_session
+
+    async def _slow(session_id):
+        passes.append(session_id)
+        if len(passes) == cancelled_in:
+            started.set()
+            await release.wait()
+        removed = await real(session_id)
+        if len(passes) == 1:
+            await _async_write_verbatim(SID, 1, "assistant", "late", utc_timestamp(), "alice")  # for the sweep
+        return removed
+
+    monkeypatch.setattr(world.questions, "delete_session", _slow)
+    delete = asyncio.create_task(data_storage.delete_conversation(SID, MagicMock(), None))
+    await asyncio.wait_for(started.wait(), 5)
+    delete.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await delete
+    assert world.trail.results == ["attempted", "error"]
+    cleanup = world.trail.details[1]["memory_cleanup"]
+    assert (cleanup["verbatim_turns_deleted"], cleanup["past_questions_deleted"]) == (turns, 1)
+
+
+@pytest.mark.asyncio
 async def test_a_non_owner_delete_touches_no_memory(world):
     await _chat(world, SID)
 

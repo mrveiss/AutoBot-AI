@@ -15,6 +15,7 @@ place. When it finds a break it moves the mark past it with the break on record,
 whose move succeeded reports it: one break, one failure, and never a verification of the whole chain inside
 a job that runs every minute. A break stays in the mark, and in every later report, while the mark goes on
 covering new rows. Its failure event names it too, so a mark that is lost gets it back from the audit log.
+Until that event is written the mark says that one is due, and every publication tries again.
 """
 
 from __future__ import annotations
@@ -49,15 +50,21 @@ class StartBeyondHead(ValueError):
 async def _read_published() -> Published:
     """The published state; with no usable mark, the breaks come from the audit log's own failure events."""
     published = await chain_head.read_published()
-    if published.status in (chain_head.MISSING, chain_head.INVALID):
+    if published.mark is None:
         return replace(published, restored=await integrity.recorded_breaks())
     return published
 
 
+def _new_break(report: IntegrityReport) -> audit_chain.Finding | None:
+    """The break *report* found at the tail, if it found one. A mark that cannot be read is none."""
+    finding = report.tail_finding
+    return None if finding is None or finding.kind == audit_chain.MARK_INVALID else finding
+
+
 def _breaks(report: IntegrityReport) -> tuple[dict[str, Any], ...]:
     """The breaks to keep on record after *report*: those already there, and the one it found."""
-    kept, finding = report.published.breaks, report.tail_finding
-    if finding is None or finding.kind == audit_chain.MARK_INVALID:
+    kept, finding = report.published.breaks, _new_break(report)
+    if finding is None:
         return kept
     found = {"kind": finding.kind, "seq": finding.seq, "detail": finding.detail, "at": report.checked_at.isoformat()}
     return chain_head.kept_breaks((*kept, found))
@@ -72,9 +79,9 @@ async def _settle_mark(report: IntegrityReport) -> bool:
         await _advance(published, report.head_seq, report.head_hash)
         return False
     rebuilt_at = mark.rebuilt_at if mark is not None else report.checked_at.isoformat()
-    if not await chain_head.replace_mark(
-        published, HeadMark(report.head_seq, report.head_hash or "", rebuilt_at, _breaks(report))
-    ):
+    due = _new_break(report) is not None or (mark is not None and mark.event_due)
+    moved = HeadMark(report.head_seq, report.head_hash or "", rebuilt_at, _breaks(report), due)
+    if not await chain_head.replace_mark(published, moved):
         return False
     if mark is None:
         report.mark_rebuilt_at = rebuilt_at
@@ -102,8 +109,17 @@ async def _store_verified(report: IntegrityReport, **counted: Iterable[str]) -> 
     return await chain_head.record_verified(report.published, summary, checkpoint, when, **counted)
 
 
+async def _write_event(report: IntegrityReport) -> None:
+    """Write the event of a failed run; when the audit log refuses it, the mark goes on saying that one is due."""
+    if await audit.record(_failure_event(report)):
+        await chain_head.event_recorded(_breaks(report))
+    else:
+        logger.error("Audit chain: the event of this failure was not written; the next publication tries again")
+
+
 def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
     """The event of a failed run. ``breaks`` and ``nothing_new`` are read back by ``integrity``."""
+    mark = report.published.mark
     return audit.AuditEvent(
         category=audit.AuditCategory.SECURITY,
         action=AuditAction.AUDIT_INTEGRITY_FAILED.value,
@@ -116,7 +132,7 @@ def _failure_event(report: IntegrityReport) -> audit.AuditEvent:
             "first_seq": min(finding.seq for finding in report.findings),
             "head_seq": report.head_seq,
             "from_seq": report.from_seq,
-            "nothing_new": report.nothing_new,
+            "nothing_new": report.nothing_new and not (mark and mark.event_due),
             "breaks": list(_breaks(report)),
         },
     )
@@ -127,12 +143,12 @@ async def _record_failed(report: IntegrityReport, *, covers_chain: bool) -> None
     kinds, stored = dict(report.finding_counts), True
     if not report.nothing_new:
         stored = await chain_head.record_chain_failure(integrity.report_summary(report), kinds)
-    elif covers_chain:
+    elif covers_chain and report.tail_check != integrity.TAIL_UNAVAILABLE:
         stored = await _store_verified(report, kinds=kinds)
     logger.error("Audit chain verification FAILED: head=%d findings=%s", report.head_seq, kinds)
     if not stored:
         logger.error("Audit chain: that result was not stored; Redis failed, or another failure came first")
-    await audit.record(_failure_event(report))
+    await _write_event(report)
 
 
 async def _record_ok(report: IntegrityReport, *, full: bool) -> None:
@@ -192,6 +208,8 @@ async def publish_head() -> int:
     await _publish_live(published, report.head_seq, report.head_hash)
     if finding is None:
         await _advance(published, report.head_seq, report.head_hash)
+        if published.mark is not None and published.mark.event_due:
+            await _write_event(report)
         return report.head_seq
     logger.error("Audit chain: %s at %d while publishing the head", finding.kind, finding.seq)
     if await _settle_mark(report):  # the mark is past the break now, so the next publication does not find it again
