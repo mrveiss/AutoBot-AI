@@ -337,7 +337,7 @@ const emit = defineEmits<{
   </div>
 </template>
 
-<style scoped src="@/design-system/styles/panel-dependencies-charts-shared.css"></style>
+<style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
 .refresh-btn {

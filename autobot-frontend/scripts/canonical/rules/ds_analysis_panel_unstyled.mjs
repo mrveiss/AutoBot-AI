@@ -16,8 +16,8 @@ export const TARGETS = ["autobot-frontend/src/components/analytics"];
 export const EXTENSIONS = [".vue"];
 export const DESCRIPTION =
   "a code analysis panel that uses a class of analysis-panel-shared.css without loading that file or styling the class itself";
-export const SHARED_STYLESHEET = "autobot-frontend/src/design-system/styles/analysis-panel-shared.css";
-export const FIX_HINT = `Add \`<style scoped src="@/design-system/styles/${basename(SHARED_STYLESHEET)}"></style>\` to the component`;
+export const SHARED_STYLESHEET = "autobot-frontend/src/components/analytics/styles/analysis-panel-shared.css";
+export const FIX_HINT = `Add \`<style scoped src="@/components/analytics/styles/${basename(SHARED_STYLESHEET)}"></style>\` to the component`;
 
 const COMMENT = /\/\*[\s\S]*?\*\//g;
 //: Every class in a selector: `.summary-card`, and both of `.plain-section .section-content`.

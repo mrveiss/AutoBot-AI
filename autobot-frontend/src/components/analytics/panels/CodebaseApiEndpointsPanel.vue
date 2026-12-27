@@ -292,7 +292,7 @@ function getCoverageClass(percentage: number): string {
 const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 </script>
 
-<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 /* Charts Section Styles */

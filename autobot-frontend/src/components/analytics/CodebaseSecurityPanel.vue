@@ -164,7 +164,7 @@ const getTabCount = (tabId: string): number => {
 }
 </script>
 
-<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 <style scoped>
 .code-intelligence-section h3 {
   display: flex;
