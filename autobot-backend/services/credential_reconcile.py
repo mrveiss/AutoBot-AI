@@ -152,7 +152,9 @@ async def reconcile_connector_credentials(
     try:
         sqlite_state, report.undecryptable = _read_sqlite_state(sqlite_path, fernet)
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
-        logger.warning("Reconcile aborted — canonical SQLite store unreadable (%s): %s", sqlite_path, exc)
+        logger.warning(
+            "Reconcile aborted — canonical SQLite store unreadable (%s): %s", sqlite_path, type(exc).__name__
+        )
         report.aborted = True
         return report
 

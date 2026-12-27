@@ -22,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.redaction import safe_log_text
 from models.database import Node, SystemSecret
 from models.schemas import (
     ApplySecretsRequest,
@@ -57,6 +59,18 @@ HF_REJECTED_DETAIL = (
     "HuggingFace rejected this token (401): it appears invalid or revoked. "
     "Generate a new token at https://huggingface.co/settings/tokens and try again."
 )
+
+
+def _refused(status_code: int, why: str, names: list[str], roles: tuple[str, ...] | list[str] = ()) -> HTTPException:
+    """The fixed refusal for *status_code*: *why* and the key and role names go to the log only (#21734)."""
+    logger.warning(
+        "Secret request refused with %s: %s (keys: %s; roles: %s)",
+        status_code,
+        why,
+        safe_log_text(", ".join(names)),
+        safe_log_text(", ".join(roles)),
+    )
+    return fixed_refusal(status_code)
 
 
 def _drop_pepper_cache_for(key: str) -> None:
@@ -162,21 +176,19 @@ async def create_secret(
     """Create a new system secret in the SLM vault (admin only)."""
     _refuse_bootstrap_key(data.key)
     if await _entry_for(db, data.key) is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{data.key}' already exists")
+        raise _refused(status.HTTP_409_CONFLICT, "the secret already exists", [data.key])
     warning = await _validate_if_hf_token(data.key, data.value)
     await _store(db, data.key, data.value, _actor_of(user), data.category, data.description, create_only=True)
     _drop_pepper_cache_for(data.key)
-    logger.info("System secret created: %s [%s]", data.key, data.category)
+    logger.info("System secret created [%s]", safe_log_text(data.category))
     return _response(await _require_entry(db, data.key), warning=warning)
 
 
 def _refuse_bootstrap_key(key: str) -> None:
     """The auth-bootstrap key is read from its legacy row only, so a vault-only write would never be served."""
     if key in IRREDUCIBLE_KEYS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Secret '{key}' is the auth-bootstrap credential; it is set in the SLM's configuration, not here",
-        )
+        why = "the auth-bootstrap credential is set in the SLM's configuration, not here"
+        raise _refused(status.HTTP_409_CONFLICT, why, [key])
 
 
 async def _store(
@@ -198,7 +210,7 @@ async def _store(
         await slm_vault.set_secret(db, key, value, secret_type=SECRET_TYPE, actor=actor, **fields)
     except (slm_vault.SlmVaultEntryExists, slm_vault.SlmVaultConflict) as exc:  # a concurrent create won
         await db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Secret '{key}' already exists") from exc
+        raise _refused(status.HTTP_409_CONFLICT, "a concurrent create stored the secret first", [key]) from exc
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
@@ -208,7 +220,7 @@ async def _store(
 async def _require_entry(db: AsyncSession, key: str) -> _Entry:
     entry = await _entry_for(db, key)
     if entry is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
+        raise _refused(status.HTTP_404_NOT_FOUND, "no such secret", [key])
     return entry
 
 
@@ -250,18 +262,18 @@ class RotationKey(BaseModel):
 
 
 async def _rotation_step(step: Any, body: RotationKey, db: AsyncSession, user: dict) -> None:
-    """Run an audited rotation step and commit; 409 lists entries blocking an abort, 404 when none is marked."""
+    """Run an audited rotation step and commit; 409 when entries block it (the log names them), 404 when none runs."""
     try:
         done = await step(db, body.new_root_key, actor=_actor_of(user))
         await db.commit()
     except (slm_vault.SlmVaultRotationNotAbortable, slm_vault.SlmVaultRotationNotFinishable) as exc:
         await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise _refused(status.HTTP_409_CONFLICT, type(exc).__name__, exc.names) from exc
     except slm_vault.SlmVaultError as exc:
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
     if not done:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No root-key rotation is in progress")
+        raise _refused(status.HTTP_404_NOT_FOUND, "no root-key rotation is in progress", [])
 
 
 @router.post("/vault/rotation/abort")
@@ -272,7 +284,7 @@ async def abort_vault_rotation(
 ) -> dict[str, bool]:
     """Lift the write block of a root-key rotation abandoned before any entry moved (admin only, audited).
 
-    409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
+    409 when an entry is already sealed under the new key (the log names them): finish the rotation instead.
     """
     await _rotation_step(slm_vault.rotation().abort_rotation, body, db, user)
     return {"aborted": True}
@@ -355,10 +367,7 @@ async def get_secret_value(
     except slm_vault.SlmVaultError as exc:  # the vault holds the key but cannot open it: never serve an older copy
         raise slm_vault.refusal_http(exc) from exc
     if value is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Secret not found",
-        )
+        raise _refused(status.HTTP_404_NOT_FOUND, "no such secret", [key])
     return {"key": key, "value": value}
 
 
@@ -380,7 +389,7 @@ async def update_secret(
         _drop_pepper_cache_for(key)
     else:
         await _update_metadata(db, key, data)
-    logger.info("System secret updated: %s", key)
+    logger.info("System secret updated")
     return _response(await _require_entry(db, key), warning=warning)
 
 
@@ -390,7 +399,7 @@ async def _update_metadata(db: AsyncSession, key: str, data: SecretUpdate) -> No
         legacy = await _legacy_row(db, key)
         if legacy is None:  # deleted between the route's lookup and this write
             await db.rollback()
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
+            raise _refused(status.HTTP_404_NOT_FOUND, "the secret was deleted during the update", [key])
         legacy.category = data.category or legacy.category
         legacy.description = data.description if data.description is not None else legacy.description
     await db.commit()
@@ -417,7 +426,7 @@ async def delete_secret(
     await _drop_earlier_copy(db, key, _actor_of(user))
     await db.commit()
     _drop_pepper_cache_for(key)
-    logger.info("System secret deleted: %s", key)
+    logger.info("System secret deleted")
 
 
 async def _drop_earlier_copy(db: AsyncSession, key: str, actor: str) -> None:
@@ -489,22 +498,12 @@ async def apply_secret(
     """
     dependent_roles = _SECRET_TO_DEPENDENT_ROLES.get(payload.key)
     if not dependent_roles:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                f"Secret '{payload.key}' has no lightweight apply mapping — "
-                "use the role's Migrate/Redeploy action instead"
-            ),
-        )
+        why = "no lightweight apply mapping; use the role's Migrate/Redeploy action"
+        raise _refused(status.HTTP_422_UNPROCESSABLE_CONTENT, why, [payload.key])
 
     target_node_ids = await _find_node_ids_for_roles(db, dependent_roles)
     if not target_node_ids:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"No nodes are currently running roles that depend on " f"'{payload.key}': {', '.join(dependent_roles)}"
-            ),
-        )
+        raise _refused(status.HTTP_404_NOT_FOUND, "no node runs a dependent role", [payload.key], dependent_roles)
 
     return await _run_apply_secrets(payload.key, dependent_roles, target_node_ids)
 
@@ -530,17 +529,13 @@ async def _run_apply_secrets(
     from services.playbook_executor import PlaybookExecutor
 
     executor = PlaybookExecutor()
-    logger.info(
-        "Applying secret %s to its dependent roles on nodes %s",
-        key,
-        target_node_ids,
-    )
+    logger.info("Applying a secret to its dependent roles on nodes %s", target_node_ids)
     result = await executor.execute_playbook(
         playbook_name="apply-secrets.yml",
         limit=target_node_ids,
         extra_vars={"apply_roles_csv": ",".join(dependent_roles)},
     )
-    logger.info("Apply-secrets for %s: success=%s", key, result["success"])
+    logger.info("Apply-secrets on nodes %s: success=%s", target_node_ids, result["success"])
     return ApplySecretsResponse(
         success=result["success"],
         key=key,

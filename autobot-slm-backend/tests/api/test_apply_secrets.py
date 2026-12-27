@@ -503,7 +503,7 @@ def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_rou
     assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
 
 
-def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(vault_routes):
+def test_the_abort_route_is_a_409_that_names_the_moved_entries_in_the_log_only(vault_routes, caplog):
     from fastapi import HTTPException
 
     _run(
@@ -519,7 +519,8 @@ def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(v
     with pytest.raises(HTTPException) as refused:
         _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
 
-    assert refused.value.status_code == 409 and _KEY in refused.value.detail
+    assert (refused.value.status_code, refused.value.detail) == (409, "Conflict")
+    assert _KEY in caplog.text
     db.rollback.assert_awaited()
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
 

@@ -172,10 +172,10 @@ class SecretManagementMixin:
             entity = await self._create_and_link_secret_entity(
                 name, secret_type, owner_id, scope, session_id, shared_with, metadata, org_id
             )
-            logger.info("Created secret entity: %s (scope: %s)", name, scope)
+            logger.info("Created a secret entity (scope: %s)", scope)
             return entity
         except Exception as e:
-            logger.error("Failed to create secret entity: %s", e)
+            logger.error("Failed to create secret entity: %s", type(e).__name__)
             raise
 
     async def _create_secret_usage_audit(
@@ -222,7 +222,7 @@ class SecretManagementMixin:
             return entity
 
         except Exception as e:
-            logger.error("Failed to create secret usage audit: %s", e)
+            logger.error("Failed to create secret usage audit: %s", type(e).__name__)
             raise
 
     def _secret_matches_filters(
@@ -318,5 +318,5 @@ class SecretManagementMixin:
             return owned + shared
 
         except Exception as e:
-            logger.error("Failed to get user secrets: %s", e)
+            logger.error("Failed to get user secrets: %s", type(e).__name__)
             return []

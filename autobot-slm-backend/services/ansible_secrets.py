@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 
+from autobot_shared.security.redaction import safe_log_text
 from services import database, slm_vault, system_secrets_vault
 
 logger = logging.getLogger(__name__)
@@ -443,7 +444,7 @@ def references_names(ansible_dir: Path, playbook: Path, names: tuple[str, ...]) 
                 return True
             todo.extend(_referenced_files(text, path, ansible_dir))
     except (OSError, _Unresolved) as exc:
-        logger.warning("references_names: cannot rule out a consumer (%s) -- treated as one", exc)
+        logger.warning("references_names: cannot rule out a consumer (%s) -- treated as one", safe_log_text(exc))
         return True
     except Exception as exc:  # an unforeseen scan failure must not escape resolve_deploy_secrets: fail closed
         logger.warning("references_names: unexpected %s -- treated as a consumer", type(exc).__name__)
@@ -470,7 +471,8 @@ async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> dict[
     except DeploySecretUnavailable as exc:
         if await asyncio.to_thread(consumes_deploy_secrets, ansible_dir, ansible_dir / playbook_name):
             raise
-        logger.warning("%s; %s does not consume the deploy secrets, so it runs without them", exc, playbook_name)
+        what = type(exc).__name__  # its text names the key, which stays out of the log (#21900)
+        logger.warning("%s: %s does not consume the deploy secrets, so it runs without them", what, playbook_name)
         return {}
 
 

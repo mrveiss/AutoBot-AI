@@ -58,7 +58,10 @@ async def _decrypt_imported(session, row, secret_id: str, owner_id: str, root_ke
         )
     except unusable as exc:
         logger.warning(
-            "Envelope read unusable for imported secret %s (owner %s): %s — falling back", secret_id, owner_id, exc
+            "Envelope read unusable for imported secret %s (owner %s): %s — falling back",
+            secret_id,
+            owner_id,
+            type(exc).__name__,
         )
         return None
 

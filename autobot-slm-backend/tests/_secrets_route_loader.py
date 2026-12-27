@@ -20,6 +20,7 @@ import sys
 import types
 from unittest.mock import MagicMock
 
+import autobot_shared.http_refusal  # noqa: F401 -- real before the stubs, so the route answers with the real texts
 from autobot_shared.paths import project_root
 
 # The real enums (a dependency-free module models.database re-exports), so models/schemas.py builds

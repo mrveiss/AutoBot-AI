@@ -259,6 +259,7 @@ REACH_ROOTS = {
     ),
     "repo_tests/script_module_names_unique_14873_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/search_mode_one_home_19335_test.py": ("autobot-backend",),
+    "repo_tests/secret_names_out_of_logs_21900_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/service_port_homes_test.py": (
         ".env.example",
         "autobot-backend",

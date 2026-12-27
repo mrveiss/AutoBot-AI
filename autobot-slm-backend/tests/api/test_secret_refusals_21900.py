@@ -1,0 +1,80 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A refused secret request answers a fixed text; the key and role names are in the log only (#21900, #21734)."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+from _slm_secrets_route_loader import load_secrets_route  # tests/ is on sys.path via tests/conftest.py
+from fastapi import HTTPException
+
+from autobot_shared.http_refusal import REFUSAL_TEXT
+from testkit.fake_async_session import FakeAsyncSession
+
+_KEY = "billing_gateway_login"
+_ROLE = "tts-worker"
+_USER = {"sub": "admin-1"}
+_routes = load_secrets_route("_secrets_refusals_21900_test")
+
+
+def _db(rows=()) -> FakeAsyncSession:
+    return FakeAsyncSession(default_result=list(rows))
+
+
+def _create():
+    return _routes.create_secret(_routes.SecretCreate(key=_KEY, value="v-0123456789"), _db(), _USER)
+
+
+def _create_existing(monkeypatch):
+    monkeypatch.setattr(_routes, "_entry_for", AsyncMock(return_value=object()))
+    return _create()
+
+
+def _create_the_bootstrap_key(monkeypatch):
+    monkeypatch.setattr(_routes, "IRREDUCIBLE_KEYS", frozenset({_KEY}))
+    return _create()
+
+
+def _read_a_missing_one(monkeypatch):
+    monkeypatch.setattr(_routes, "_entry_for", AsyncMock(return_value=None))
+    return _routes.get_secret(_KEY, _db(), _USER)
+
+
+def _apply_without_a_mapping(monkeypatch):
+    monkeypatch.setattr(_routes, "_SECRET_TO_DEPENDENT_ROLES", {})
+    return _routes.apply_secret(_routes.ApplySecretsRequest(key=_KEY), _db(), _USER)
+
+
+def _apply_without_a_node(monkeypatch):
+    monkeypatch.setattr(_routes, "_SECRET_TO_DEPENDENT_ROLES", {_KEY: [_ROLE]})
+    return _routes.apply_secret(_routes.ApplySecretsRequest(key=_KEY), _db([("node-1", ["backend"])]), _USER)
+
+
+@pytest.mark.parametrize(
+    "request_it, status_code, logged",
+    [
+        (_create_existing, 409, [_KEY]),
+        (_create_the_bootstrap_key, 409, [_KEY]),
+        (_read_a_missing_one, 404, [_KEY]),
+        (_apply_without_a_mapping, 422, [_KEY]),
+        (_apply_without_a_node, 404, [_KEY, _ROLE]),
+    ],
+)
+def test_the_body_is_the_fixed_text_and_the_names_are_logged(monkeypatch, caplog, request_it, status_code, logged):
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(request_it(monkeypatch))
+
+    assert (refused.value.status_code, refused.value.detail) == (status_code, REFUSAL_TEXT[status_code])
+    assert _KEY not in refused.value.detail and _ROLE not in refused.value.detail
+    assert all(name in caplog.text for name in logged)
+
+
+def test_a_line_break_in_a_key_cannot_forge_a_log_line(caplog):
+    _routes._refused(404, "no such secret", ["a\nERROR forged"])
+
+    assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
