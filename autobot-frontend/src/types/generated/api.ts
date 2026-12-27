@@ -38401,6 +38401,16 @@ export interface components {
              * @default
              */
             message: string;
+            /**
+             * Duplicate
+             * @default false
+             */
+            duplicate: boolean;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
         } & {
             [key: string]: unknown;
         };
@@ -38618,6 +38628,16 @@ export interface components {
              * @default
              */
             message: string;
+            /**
+             * Duplicate
+             * @default false
+             */
+            duplicate: boolean;
+            /**
+             * Reused Parts
+             * @default 0
+             */
+            reused_parts: number;
         } & {
             [key: string]: unknown;
         };

@@ -3225,6 +3225,8 @@
       "errorUnsupportedFormat": "File \"{name}\" has an unsupported format",
       "errorUploadFiles": "Failed to upload files",
       "successTextAdded": "Text added to knowledge base successfully",
+      "alreadyStored": "The knowledge base already has this content, or nearly the same. Nothing was added, and the existing entry keeps the access it has.",
+      "partsAlreadyStored": "Added. {count} part of it was already stored and keeps the access it has. | Added. {count} parts of it were already stored and keep the access they have.",
       "successUrlImported": "URL content imported successfully",
       "characters": "{count} characters"
     },

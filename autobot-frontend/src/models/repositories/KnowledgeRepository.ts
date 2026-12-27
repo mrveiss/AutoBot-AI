@@ -98,6 +98,18 @@ export interface RagSearchResponse {
   message?: string
 }
 
+/** The answer to an added text or page. */
+export interface AddedEntry {
+  success: boolean
+  document_id?: string
+  title?: string
+  content?: string
+  message?: string
+  /** An entry already had this content; it was left as it is, its access included (#24012). */
+  duplicate?: boolean
+  reused_parts?: number // parts of a new text that were stored already; they keep their access as well
+}
+
 /**
  * Request to add text content to knowledge base
  * Supports both 'text' and 'content' fields for backward compatibility
@@ -281,13 +293,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Add text content to knowledge base
    * Supports both 'text' and 'content' fields for backward compatibility
    */
-  async addTextToKnowledge(request: AddTextRequest): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    message?: string
-  }> {
+  async addTextToKnowledge(request: AddTextRequest): Promise<AddedEntry> {
     // Support both 'text' and 'content' fields
     const textContent = request.text || request.content || ''
     const response = await this.post<{ success: boolean; document_id?: string; title?: string; content?: string; message?: string }>(`${getApiBase()}/knowledge_base/facts`, {
@@ -314,13 +320,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Add URL content to knowledge base
    * Fetches and processes content from the URL
    */
-  async addUrlToKnowledge(request: AddUrlRequest): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    message?: string
-  }> {
+  async addUrlToKnowledge(request: AddUrlRequest): Promise<AddedEntry> {
     const response = await this.post<{ success: boolean; document_id?: string; title?: string; content?: string; message?: string }>(`${getApiBase()}/knowledge_base/url`, {
       url: request.url,
       title: request.title,

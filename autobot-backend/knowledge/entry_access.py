@@ -14,6 +14,8 @@ from collections import Counter
 from contextlib import nullcontext
 from typing import Any, ContextManager, Dict, List
 
+from fastapi import HTTPException
+
 from autobot_shared.principal import require_principal_id
 from knowledge.ownership_index import PLATFORM_WIDE_ACCESS, PLATFORM_WIDE_VISIBILITY
 from knowledge.utils import decode_id_list
@@ -25,16 +27,18 @@ def default_visibility(access_level: str) -> str:
     return "system" if access_level in PLATFORM_WIDE_ACCESS else "private"
 
 
-def contradictory_access(access_level: str, visibility: str) -> str | None:
-    """Why the two choices contradict each other, or None.
+def refuse_contradictory_access(access_level: str | None, visibility: str) -> None:
+    """400 with the reason when the two choices contradict each other.
 
     The access level is read first: with "general" or "autobot" everybody may read the entry, whatever the visibility.
     """
     if access_level not in PLATFORM_WIDE_ACCESS or visibility in PLATFORM_WIDE_VISIBILITY:
-        return None
-    return (
-        f"An entry with the access level '{access_level}' can be read by everyone, so it can't have the visibility "
-        f"'{visibility}'. Choose the visibility 'system' or another access level."
+        return
+    chosen = getattr(visibility, "value", visibility)  # an enum member prints its class name
+    raise HTTPException(
+        status_code=400,
+        detail=f"An entry with the access level '{access_level}' can be read by everyone, so it can't have the "
+        f"visibility '{chosen}'. Choose a visibility that is open to everyone, or another access level.",
     )
 
 

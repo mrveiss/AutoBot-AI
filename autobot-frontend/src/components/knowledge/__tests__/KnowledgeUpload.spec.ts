@@ -101,8 +101,8 @@ const stubT = (key: string, _params?: object) => key
 function makeControllerMock() {
   return {
     loadCategories: vi.fn().mockResolvedValue(undefined),
-    addTextDocument: vi.fn().mockResolvedValue(undefined),
-    addUrlDocument: vi.fn().mockResolvedValue(undefined),
+    addTextDocument: vi.fn().mockResolvedValue({ success: true }),
+    addUrlDocument: vi.fn().mockResolvedValue({ success: true }),
     addFileDocument: vi.fn().mockResolvedValue(undefined),
     loadAllDocuments: vi.fn().mockResolvedValue(undefined)
   }

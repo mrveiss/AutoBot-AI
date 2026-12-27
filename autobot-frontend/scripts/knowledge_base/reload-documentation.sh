@@ -67,6 +67,8 @@ try:
     result = json.load(sys.stdin)
     if result.get('status') == 'success':
         print(f\"   ${GREEN}✅ {result.get('fact_id', 'unknown')} ({result.get('text_length', 0):,} chars)${NC}\")
+    elif result.get('status') == 'duplicate':
+        print(f\"   ${GREEN}✅ already stored: {result.get('fact_id', 'unknown')}${NC}\")
     else:
         print(f\"   ${RED}❌ Error: {result.get('detail', result.get('message', 'unknown'))}${NC}\")
 except Exception as e:

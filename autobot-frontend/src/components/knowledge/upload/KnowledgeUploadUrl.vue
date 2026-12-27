@@ -54,10 +54,16 @@ async function submit(): Promise<void> {
   feedback.startProgress(t('knowledge.upload.importingFromUrl'), t('knowledge.upload.fetchingContent'))
   const ticker = feedback.simulateProgress(PROGRESS_CEILING, PROGRESS_STEP, PROGRESS_TICK_MS)
   try {
-    await controller.addUrlDocument(entry.url, entry.category || 'Web Content', parseTags(entry.tagsInput))
+    const added = await controller.addUrlDocument(entry.url, entry.category || 'Web Content', parseTags(entry.tagsInput))
     clearInterval(ticker)
+    if (added.duplicate) {
+      feedback.showError(t('knowledge.upload.alreadyStored'))
+      return feedback.hideProgress()
+    }
     feedback.completeProgress(t('knowledge.upload.importComplete'))
-    feedback.showSuccess(t('knowledge.upload.successUrlImported'), feedback.hideProgress)
+    feedback.showSuccess(added.reused_parts
+      ? t('knowledge.upload.partsAlreadyStored', { count: added.reused_parts }, added.reused_parts)
+      : t('knowledge.upload.successUrlImported'), feedback.hideProgress)
     resetFormFields(entry)
   } catch (error: unknown) {
     clearInterval(ticker)

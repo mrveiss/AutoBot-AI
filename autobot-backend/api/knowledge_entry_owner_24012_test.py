@@ -30,14 +30,14 @@ ROUTES = {
 }
 
 
-async def _add(route, body, user=ALICE) -> dict:
-    """The metadata *route* stores for *body*, sent by *user*, and the person whose write it is."""
+async def _add(route, body, user=ALICE, **result) -> dict:
+    """What *route* stores and answers for *body*, sent by *user*, and the person whose write it is."""
     stored = {}
 
     async def add_document(_content, metadata):
         caller = current_caller_write()
         stored.update(metadata=metadata, written_by=caller and caller.user_id)
-        return {"status": "success", "fact_id": "f1"}
+        return {"status": "success", "fact_id": "f1", **result}
 
     middleware = MagicMock()
     middleware.get_user_from_request.return_value = user
@@ -47,8 +47,8 @@ async def _add(route, body, user=ALICE) -> dict:
         patch.object(mod, "_fetch_and_extract_url", AsyncMock(return_value=("page text", "Page"))),
         patch.object(mod, "audit_record", MagicMock()),
     ):
-        await route(admin_check=True, request=body, req=SimpleNamespace(app=None, client=None))
-    return stored
+        answer = await route(admin_check=True, request=body, req=SimpleNamespace(app=None, client=None))
+    return {**stored, "answer": answer.model_dump()}
 
 
 @pytest.mark.asyncio
@@ -61,6 +61,26 @@ async def test_an_added_entry_is_given_to_its_author_and_to_nobody_else(name) ->
     assert (metadata["owner_id"], stored["written_by"]) == ("alice", "alice")
     assert await ownership.check_access("f1", "alice", metadata) is True
     assert await ownership.check_access("f1", "bob", metadata) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ROUTES)
+@pytest.mark.parametrize(
+    "result", [{"status": "duplicate"}, {"duplicate_chunks": [(0, "f1"), (1, "f2")], "chunks_total": 2}]
+)
+async def test_a_repeat_is_not_reported_as_added(name, result) -> None:
+    """The stored entry keeps its access, whatever the repeat chose, so its author has to be told."""
+
+    def said(answer) -> bool:
+        return answer.get("duplicate") is True or answer.get("status") == "duplicate"
+
+    repeat = (await _add(*ROUTES[name](), **result))["answer"]
+    assert said(repeat) and "This content is already stored" in repeat["message"]
+    part = (await _add(*ROUTES[name](), duplicate_chunks=[(0, "f1")], chunks_total=2))["answer"]
+    assert not said(part) and part["reused_parts"] == 1
+    assert "1 of 2 parts were already stored" in part["message"]
+    first = (await _add(*ROUTES[name]()))["answer"]
+    assert not said(first) and "already" not in first["message"]
 
 
 @pytest.mark.asyncio

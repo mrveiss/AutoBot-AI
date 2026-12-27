@@ -32,7 +32,7 @@
       <!-- Issue #685: hierarchical access controls -->
       <div class="grid grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-3">
         <BaseSelectMenu v-model="entry.accessLevel" :label="$t('knowledge.upload.accessLevel')" :options="accessOptions" />
-        <BaseSelectMenu v-model="entry.visibility" :label="$t('knowledge.upload.visibility')" :options="visibilityOptions" />
+        <BaseSelectMenu v-model="entry.visibility" :label="$t('knowledge.upload.visibility')" :options="visibilityOptions" @update:model-value="keepVisibility" />
       </div>
       <p class="m-0 text-xs text-[var(--muted)]">
         <span class="block">{{ $t('knowledge.upload.accessHint') }}</span>
@@ -86,9 +86,21 @@ const visibilityOptions = computed(() => [
 
 // #24012: everyone may read "General" and "AutoBot" knowledge, so "Private" can't stay chosen with them.
 const READ_BY_EVERYONE = ['general', 'autobot']
+let opened = false // "System" was put there for "Private"; it goes back with the access level
 watch(() => entry.accessLevel, (level) => {
-  if (READ_BY_EVERYONE.includes(level) && entry.visibility === 'private') entry.visibility = 'system'
+  if (!READ_BY_EVERYONE.includes(level)) {
+    if (opened && entry.visibility === 'system') entry.visibility = 'private'
+    opened = false
+  } else if (entry.visibility === 'private') {
+    entry.visibility = 'system'
+    opened = true
+  }
 })
+
+/** What the person chose stays, whatever the access level becomes. */
+function keepVisibility(): void {
+  opened = false
+}
 
 async function submit(): Promise<void> {
   if (!entry.content.trim()) return
@@ -98,11 +110,14 @@ async function submit(): Promise<void> {
 
   props.feedback.begin()
   try {
-    await controller.addTextDocument(entry.content, entry.title, entry.category, parseTags(entry.tagsInput), {
+    const added = await controller.addTextDocument(entry.content, entry.title, entry.category, parseTags(entry.tagsInput), {
       access_level: entry.accessLevel,
       visibility: entry.visibility,
     })
-    props.feedback.showSuccess(t('knowledge.upload.successTextAdded'))
+    if (added.duplicate) return props.feedback.showError(t('knowledge.upload.alreadyStored'))
+    props.feedback.showSuccess(added.reused_parts
+      ? t('knowledge.upload.partsAlreadyStored', { count: added.reused_parts }, added.reused_parts)
+      : t('knowledge.upload.successTextAdded'))
     resetFormFields(entry, ACCESS_DEFAULTS)
   } catch (error: unknown) {
     props.feedback.showError((error as Error).message || t('knowledge.upload.errorAddText'))

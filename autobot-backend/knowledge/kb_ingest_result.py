@@ -50,6 +50,20 @@ def reused_parts(result: dict) -> list:
     return [(0, result["fact_id"])] if result.get("status") == "duplicate" else []
 
 
+def duplicate_note(result: dict) -> dict:
+    """Response fields saying what was there already and stays as it is; empty when all of it is new (#24012).
+
+    A long text is stored in parts and answers ``success`` also when every part was there before.
+    """
+    reused, total = len(reused_parts(result)), result.get("chunks_total") or 1
+    if not reused:
+        return {}
+    if reused < total:
+        kept = f"{reused} of {total} parts were already stored and keep the access they have."
+        return {"reused_parts": reused, "message": kept}
+    return {"duplicate": True, "message": "This content is already stored; the entry keeps the access it has."}
+
+
 def partial_note(result: dict) -> dict:
     """Response fields saying how much of a ``partial`` ingest was stored; empty for a complete one."""
     if result.get("status") != "partial":

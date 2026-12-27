@@ -34,6 +34,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
+from knowledge.entry_access import refuse_contradictory_access
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -124,6 +125,7 @@ def _apply_visibility_to_metadata(
             )
         permissions_request.organization_id = user_org_id
 
+    refuse_contradictory_access(metadata.get("access_level"), permissions_request.visibility)
     metadata["visibility"] = permissions_request.visibility
     metadata["organization_id"] = permissions_request.organization_id
     metadata["group_ids"] = permissions_request.group_ids or []

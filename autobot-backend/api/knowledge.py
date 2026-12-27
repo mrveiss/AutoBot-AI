@@ -81,11 +81,11 @@ from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
-from knowledge.entry_access import contradictory_access, default_visibility, entry_write_scope, with_owner
+from knowledge.entry_access import default_visibility, entry_write_scope, refuse_contradictory_access, with_owner
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import duplicate_note, ingest_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -507,12 +507,6 @@ async def get_knowledge_categories(
     )
 
 
-def _refuse_contradiction(access_level: str, visibility: str) -> None:
-    """400 with the reason when the two choices contradict each other (#24012)."""
-    if refusal := contradictory_access(access_level, visibility):
-        raise HTTPException(status_code=400, detail=refusal)
-
-
 def _extract_add_text_fields(request: dict) -> tuple:
     """Helper for add_text_to_knowledge. Ref: #1088.
 
@@ -539,7 +533,7 @@ def _extract_add_text_fields(request: dict) -> tuple:
     board_id = request.get("board_id")
     if not text:
         raise ValueError("Text content is required")
-    _refuse_contradiction(access_level, visibility)
+    refuse_contradictory_access(access_level, visibility)
     logger.info(
         "Adding text to knowledge: title='%s', source='%s', " "access_level='%s', visibility='%s', length=%d",
         title,
@@ -669,17 +663,17 @@ async def add_text_to_knowledge(
         board_id=board_id,
     )
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, text, metadata)
-
+    stored = await _store_entry_of_caller(req, kb_to_use, text, metadata)
+    note = duplicate_note(stored)
     return AddTextResponse(
-        status="success",
-        message="Fact stored successfully",
-        fact_id=fact_id,
+        status="duplicate" if note.pop("duplicate", False) else "success",
+        fact_id=stored["fact_id"],
         text_length=len(text),
         title=title,
         source=source,
         access_level=access_level,
         visibility=visibility,
+        **{"message": "Fact stored successfully", **note},
     )
 
 
@@ -694,22 +688,22 @@ async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
     return (await ingest_in_kb(kb, content, metadata))["fact_id"]
 
 
-async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> str:
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> dict:
     """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
     user = get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id = await _store_fact_in_kb(kb, content, owned)
+        stored = await ingest_in_kb(kb, content, owned)
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
-        resource_id=fact_id,
+        resource_id=stored["fact_id"],
         ip_address=req.client.host if req and req.client else "unknown",
         session_id=None,
         outcome="success",
     )
-    return fact_id
+    return stored
 
 
 def _fallback_html_strip(html_content: str) -> tuple:
@@ -908,7 +902,7 @@ async def add_facts_to_knowledge(
         raise InternalError("Knowledge base not initialized - please check logs for errors")
 
     visibility = request.visibility or default_visibility(request.access_level)
-    _refuse_contradiction(request.access_level, visibility)
+    refuse_contradictory_access(request.access_level, visibility)
     logger.info(f"Adding fact: title='{request.title}', source='{request.source}', len={len(request.content)}")
 
     metadata: dict = {
@@ -923,14 +917,13 @@ async def add_facts_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         metadata["board_id"] = request.board_id
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
-
+    stored = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
     return AddFactResponse(
         success=True,
-        document_id=fact_id,
+        document_id=stored["fact_id"],
         title=request.title,
         content=(request.content[:100] + "..." if len(request.content) > 100 else request.content),
-        message="Document added successfully",
+        **{"message": "Document added successfully", **duplicate_note(stored)},
     )
 
 
@@ -1010,14 +1003,13 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
-
+    stored = await _store_entry_of_caller(req, kb_to_use, content, url_metadata)
     return AddUrlResponse(
         success=True,
-        document_id=fact_id,
+        document_id=stored["fact_id"],
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
-        message=f"URL content added ({len(content)} chars)",
+        **{"message": f"URL content added ({len(content)} chars)", **duplicate_note(stored)},
     )
 
 

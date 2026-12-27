@@ -24,6 +24,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.api_routing.deprecated_redirects import add_deprecated_redirects
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from knowledge.entry_access import refuse_contradictory_access
 from knowledge.search_filters import can_read_fact, fact_not_found, object_metadata
 from knowledge_factory import get_or_create_knowledge_base
 
@@ -148,6 +149,8 @@ async def update_fact_visibility(
             status_code=403,
             detail="Only the owner can change visibility",
         )
+
+    refuse_contradictory_access(metadata.get("access_level"), request_body.visibility)
 
     # Update visibility in metadata
     metadata["visibility"] = request_body.visibility

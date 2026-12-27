@@ -8,18 +8,20 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { BaseSelectMenu } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
-import { useKnowledgeUploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
+import { useKnowledgeUploadFeedback, type UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 import KnowledgeUploadText from './KnowledgeUploadText.vue'
 
 const addTextDocument = vi.fn()
 vi.mock('@/models/controllers', () => ({ useKnowledgeController: () => ({ addTextDocument }) }))
 
+let feedback: UploadFeedback
 function mountForm() {
+  feedback = useKnowledgeUploadFeedback()
   const pinia = createPinia()
   setActivePinia(pinia)
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   return mount(KnowledgeUploadText, {
-    props: { feedback: useKnowledgeUploadFeedback() },
+    props: { feedback },
     global: { plugins: [pinia, i18n] },
   })
 }
@@ -35,7 +37,7 @@ describe('KnowledgeUploadText', () => {
   })
 
   it('sends both choices, and the same defaults again for the next entry (#24012)', async () => {
-    addTextDocument.mockResolvedValue('d1')
+    addTextDocument.mockResolvedValue({ success: true })
     const wrapper = mountForm()
     for (const content of ['first', 'second']) {
       await wrapper.find('textarea').setValue(content)
@@ -49,7 +51,7 @@ describe('KnowledgeUploadText', () => {
   })
 
   it('leaves "Private" when the access level lets everyone read the entry (#24012)', async () => {
-    addTextDocument.mockResolvedValue('d1')
+    addTextDocument.mockResolvedValue({ success: true })
     const wrapper = mountForm()
     const access = wrapper.findAllComponents(BaseSelectMenu).find((menu) => menu.props('modelValue') === 'user')!
     access.vm.$emit('update:modelValue', 'general')
@@ -57,5 +59,41 @@ describe('KnowledgeUploadText', () => {
     await wrapper.findAll('button').at(-1)!.trigger('click')
     await flushPromises()
     expect(addTextDocument.mock.lastCall?.[4]).toEqual({ access_level: 'general', visibility: 'system' })
+  })
+
+  it('goes back to "Private" with the access level, unless "System" was chosen (#24012)', async () => {
+    addTextDocument.mockResolvedValue({ success: true })
+    const wrapper = mountForm()
+    const [, access, visibility] = wrapper.findAllComponents(BaseSelectMenu)
+    const choose = async (menu: typeof access, value: string) => {
+      menu.vm.$emit('update:modelValue', value)
+      await flushPromises()
+    }
+    for (const level of ['general', 'autobot', 'user']) await choose(access, level)
+    expect(visibility.props('modelValue')).toBe('private')
+    await choose(access, 'general')
+    for (const chosen of ['private', 'system']) await choose(visibility, chosen)
+    await choose(access, 'user')
+    expect(visibility.props('modelValue')).toBe('system')
+  })
+
+  it('says that the text is there already, and keeps what was typed (#24012)', async () => {
+    addTextDocument.mockResolvedValue({ success: true, duplicate: true })
+    const wrapper = mountForm()
+    await wrapper.find('textarea').setValue('again')
+    await wrapper.findAll('button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(feedback.errorMessage.value).toBe(en.knowledge.upload.alreadyStored)
+    expect(feedback.successMessage.value).toBe('')
+    expect(wrapper.find('textarea').element.value).toBe('again')
+  })
+
+  it('says how much of a long text was there already (#24012)', async () => {
+    addTextDocument.mockResolvedValue({ success: true, reused_parts: 2 })
+    const wrapper = mountForm()
+    await wrapper.find('textarea').setValue('long')
+    await wrapper.findAll('button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(feedback.successMessage.value).toBe('Added. 2 parts of it were already stored and keep the access they have.')
   })
 })

@@ -28,7 +28,7 @@ class AddTextResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    status: str = Field(..., description="'success' on insert")
+    status: str = Field(..., description="'success' on insert, 'duplicate' when an entry already had the text")
     message: str = ""
     fact_id: str | None = None
     text_length: int = 0
@@ -52,6 +52,8 @@ class AddFactResponse(BaseModel):
     title: str = ""
     content: str = Field("", description="Truncated to first 100 chars + ellipsis")
     message: str = ""
+    duplicate: bool = Field(False, description="An entry already had this content and was left as it is")
+    reused_parts: int = Field(0, description="Parts of a new text that were stored already and keep their access")
 
 
 class AddUrlResponse(BaseModel):
@@ -68,6 +70,8 @@ class AddUrlResponse(BaseModel):
     title: str = ""
     content: str = ""
     message: str = ""
+    duplicate: bool = Field(False, description="An entry already had this content and was left as it is")
+    reused_parts: int = Field(0, description="Parts of a new text that were stored already and keep their access")
 
 
 class UploadFileResponse(BaseModel):
