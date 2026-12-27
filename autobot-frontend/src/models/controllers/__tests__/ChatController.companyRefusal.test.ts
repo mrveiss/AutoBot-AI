@@ -84,4 +84,21 @@ describe('ChatController company refusal - #23167', () => {
     expect(store.currentSessionId).toBe(closed ? null : 'ceo')
     if (closed) expect(chatRepository.sendMessage).toHaveBeenCalledTimes(1)
   })
+
+  it('lets go of a chat that is gone before it asks for the list, so a list that fails cannot keep it (#24031)', async () => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'ceo'
+    vi.mocked(chatRepository.getChatMessages).mockRejectedValue(forbidden())
+    const heldWhenAsked: string[][] = []
+    vi.mocked(chatRepository.getChatList).mockImplementation(async () => {
+      heldWhenAsked.push(store.sessions.map((s) => s.id))
+      throw new Error('network down')
+    })
+
+    await expect(new ChatController().sendMessage('hello')).rejects.toBeInstanceOf(CompanyRefusalHandled)
+
+    expect(heldWhenAsked).toEqual([[]])
+    expect([store.currentSessionId, store.sessions]).toEqual([null, []])
+  })
 })

@@ -184,7 +184,7 @@ export class ChatController {
           lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, i18n.global.t('common.unknownError'))), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
           // #23167: another company's chat is closed, never retried, and the send FAILS (the composer restores the draft)
-          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, (gone) => this.loadChatSessions(true, gone),
+          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
             (m) => this.getAppStore()?.setGlobalError(m))) {
             this.chatStore.updateMessage(userMessageId, { status: 'error' }, originSessionId)
             throw new CompanyRefusalHandled()
@@ -605,8 +605,8 @@ export class ChatController {
     return sessionId
   }
 
-  /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997); `gone`: see clearForReload. */
-  async loadChatSessions(keepOpen = false, gone?: string): Promise<void> {
+  /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997). */
+  async loadChatSessions(keepOpen = false): Promise<void> {
     const seq = ++this._listSeq
     try {
       const named = this.chatStore.activeChatContext?.company_id
@@ -614,10 +614,10 @@ export class ChatController {
       if (seq !== this._listSeq) return // a newer load started: this response is stale, never clear for it
       // #16905: the scope (Company OS names one; /chat none) changed mid-request, so this is another list
       if (this.chatStore.activeChatContext?.company_id !== named)
-        return this.loadChatSessions(keepOpen, gone)
+        return this.loadChatSessions(keepOpen)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      clearForReload(this.chatStore, gone) // clear first: no duplicates
+      clearForReload(this.chatStore) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)

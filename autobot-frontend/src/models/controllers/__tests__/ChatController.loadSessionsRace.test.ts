@@ -53,11 +53,23 @@ describe('an open chat that the server never lists (#24031)', () => {
     expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
   })
 
+  it('keeps its running answer and its pending approval when the list is loaded again', async () => {
+    const store = openChat(true)
+    store.isTyping = true
+    store.setPendingApproval(true)
+    await new ChatController().loadChatSessions()
+    expect([store.isTyping, store.hasPendingApproval]).toEqual([true, true])
+    getChatMessages.mockReset()
+    await new ChatController().loadChatMessages('ceo-c1')
+    expect(getChatMessages).not.toHaveBeenCalled() // a poll is still held back
+  })
+
   it('an ordinary chat still closes when the list no longer has it', async () => {
     navigateTo('/chat')
     const store = openChat(false)
+    store.isTyping = true
     await new ChatController().loadChatSessions()
-    expect(store.currentSessionId).toBeNull()
+    expect([store.currentSessionId, store.isTyping]).toEqual([null, false])
     expect(store.sessions.map((s) => s.id)).toEqual(['other'])
   })
 })

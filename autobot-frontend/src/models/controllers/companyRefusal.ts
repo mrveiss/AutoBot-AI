@@ -9,6 +9,7 @@
  */
 import i18n from '@/i18n'
 import { chatRepository } from '@/models/repositories'
+import { dropGoneChat, type HeldChats } from './loadedSessions'
 
 const GONE_STATUSES = [403, 404]
 
@@ -37,21 +38,18 @@ export class CompanyRefusalHandled extends Error {
   }
 }
 
-interface ScopedChats {
-  sessions: ReadonlyArray<{ id: string; unlisted?: boolean }>
-}
-
 export async function closeOnCompanyRefusal(
   error: unknown,
   sessionId: string,
-  chats: ScopedChats,
-  reloadScoped: (gone?: string) => Promise<void>,
+  chats: HeldChats,
+  reloadScoped: () => Promise<void>,
   notify: (message: string) => void,
 ): Promise<boolean> {
   if ((error as { status?: number } | null)?.status !== 403) return false
   const unlisted = chats.sessions.some((s) => s.id === sessionId && s.unlisted)
-  // the reload drops an open chat the active company's list does not hold, and an unlisted one found to be gone
-  await reloadScoped(unlisted && (await isGone(sessionId)) ? sessionId : undefined)
+  // before the reload, which may fail or be overtaken by a newer one: neither may bring this chat back
+  if (unlisted && (await isGone(sessionId))) dropGoneChat(chats, sessionId)
+  await reloadScoped() // drops an open chat that the active company's list does not hold
   if (chats.sessions.some((s) => s.id === sessionId)) return false
   notify(i18n.global.t('chat.errors.otherCompany'))
   return true

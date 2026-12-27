@@ -9,22 +9,36 @@ interface SessionImporter {
   importSession(session: ChatSession): void
 }
 
-/** The store as a reload clears it. */
-interface SessionReloader extends SessionImporter {
-  sessions: ChatSession[]
-  clearAllSessions(): void
+/** The parts of the store that say which chats are held and which one is open. */
+export interface HeldChats {
+  sessions: Array<{ id: string; unlisted?: boolean }>
+  currentSessionId: string | null
+  isTyping: boolean
+}
+
+/**
+ * Hold only the chats that `stays` accepts, and close the open one unless it is among them. Those that stay never
+ * leave the list, so a running answer and a pending approval stay with them: the store drops an approval as soon as
+ * its chat is not in the list.
+ */
+function holdOnly(store: HeldChats, stays: (chat: { id: string; unlisted?: boolean }) => boolean): void {
+  store.sessions = store.sessions.filter(stays)
+  if (store.sessions.some((s) => s.id === store.currentSessionId)) return
+  store.currentSessionId = null
+  store.isTyping = false
 }
 
 /**
  * Clear the list for a reload. A chat that the server never lists stays, and stays open: its absence from the
- * list does not say that it is gone (#24031). `gone` names the one the server did refuse.
+ * list does not say that it is gone (#24031).
  */
-export function clearForReload(store: SessionReloader, gone?: string): void {
-  const open = store.currentSessionId
-  const kept = store.sessions.filter((s) => s.unlisted && s.id !== gone)
-  store.clearAllSessions()
-  kept.forEach((s) => store.importSession(s))
-  if (kept.some((s) => s.id === open)) store.currentSessionId = open
+export function clearForReload(store: HeldChats): void {
+  holdOnly(store, (s) => s.unlisted === true)
+}
+
+/** Let go of a chat that the server says is gone. No list could say it, so this does not wait for one (#24031). */
+export function dropGoneChat(store: HeldChats, sessionId: string): void {
+  holdOnly(store, (s) => s.id !== sessionId)
 }
 
 /**
