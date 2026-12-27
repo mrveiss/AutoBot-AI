@@ -36,6 +36,7 @@ from chat_workflow.llm_handler import (
     _emit_before_tool_execute,
     _emit_tool_error,
 )
+from chat_workflow.typed_values import mask_typed, scrub
 
 logger = get_logger(__name__)
 
@@ -111,14 +112,15 @@ async def handle_browser_tool(
     """
     tool_name = tool_call["name"]
     params = tool_call.get("params", {})
-    description = tool_call.get("description", f"Browser: {tool_name}")
+    typed = mask_typed(tool_name, params)  # #24000: logs, events and history never carry a typed password
+    description = scrub(tool_call.get("description", f"Browser: {tool_name}"), typed.secrets)
 
-    logger.info("[Issue #1368] Browser tool: %s params=%s", tool_name, params)
+    logger.info("[Issue #1368] Browser tool: %s params=%s", tool_name, typed.params)
 
     yield WorkflowMessage(
         type="tool_execution",
         content=f"Executing browser action: {description}",
-        metadata={"tool": tool_name, "params": params},
+        metadata={"tool": tool_name, "params": typed.params},
     )
 
     try:
@@ -180,7 +182,7 @@ async def handle_browser_tool(
     except Exception as e:
         # Issue #4261: Wire TOOL_ERROR hook for browser tools
         await _emit_tool_error(tool_name, e, session_id, {})
-        logger.error("[Issue #1368] Browser tool '%s' failed: %s", tool_name, e)
+        logger.error("[Issue #1368] Browser tool '%s' failed: %s", tool_name, scrub(str(e), typed.secrets))
         report = build_browser_error_report(tool_name, params, e)
         text = format_browser_error_text(report)
         execution_results.append({"tool": tool_name, "status": "error", "error": text, "error_detail": report})
@@ -203,7 +205,9 @@ def record_browser_success(
     Issue #11538: also carries the raw screenshot (if any) into
     execution_results so the vision-in-the-loop continuation can find it.
     """
-    summary = format_browser_result(tool_name, params, result)
+    typed = mask_typed(tool_name, params)
+    result = scrub(result, typed.secrets)  # #24000: the worker's own message may repeat what it typed
+    summary = format_browser_result(tool_name, typed.params, result)
     entry: dict[str, Any] = {"tool": tool_name, "status": "success", "output": summary}
     base64_image = extract_browser_image(result)
     if base64_image:
@@ -211,7 +215,7 @@ def record_browser_success(
     execution_results.append(entry)
     metadata: dict[str, Any] = {
         "tool": tool_name,
-        "params": params,
+        "params": typed.params,
         "result": persisted_result(result, PAGE_TEXT_KEYS),  # #21772: the wrapped excerpt is in ``content``
         "status": "success",
     }

@@ -18,10 +18,14 @@ import json
 from typing import Any, Dict, FrozenSet, List, Mapping, Sequence, Tuple
 
 from autobot_shared.secret_redaction import redact_nested
+from chat_workflow.typed_values import mask_typed, scrub
 from services.ai_line_enforcement import shown_call_fingerprint
 
 #: Set on a planned call by the verifier's plan-time check, never from the model: the reason the card shows (#21843).
 VERIFIER_FLAG_KEY = "verifier_flag"
+#: Set on a shown call whose typed value stays readable although nothing says what field it goes into (#24000).
+TARGET_NOTE_KEY = "target_note"
+_TARGET_NOTE = "The target of this value does not show whether it is a password field."
 
 
 def _params(tool_call: Mapping[str, Any]) -> Dict[str, Any]:
@@ -33,16 +37,29 @@ def ai_line_calls_shown(shown: Sequence[Mapping[str, Any]]) -> List[Dict[str, An
     """What the interrupt displays for every call that needs a person: tool and redacted params.
 
     The card shows the redacted params while the fingerprint binds the raw ones, so an element name the redactor
-    masks on the card is still the exact name the browser worker enforces (#23348).
+    masks on the card is still the exact name the browser worker enforces (#23348). A value typed into a password
+    field is masked too, wherever one of these calls repeats it (#24000).
     """
+    typed = [mask_typed(tc.get("name", ""), _params(tc)) for tc in shown]
+    secrets = _typed_secrets(shown)
     return [
         {
             "tool": tc.get("name", ""),
-            "params": redact_nested(_params(tc)),
-            **({VERIFIER_FLAG_KEY: tc[VERIFIER_FLAG_KEY]} if tc.get(VERIFIER_FLAG_KEY) else {}),
+            "params": redact_nested(scrub(call.params, secrets)),
+            **({VERIFIER_FLAG_KEY: scrub(tc[VERIFIER_FLAG_KEY], secrets)} if tc.get(VERIFIER_FLAG_KEY) else {}),
+            **({TARGET_NOTE_KEY: _TARGET_NOTE} if call.unjudged else {}),
         }
-        for tc in shown
+        for tc, call in zip(shown, typed)
     ]
+
+
+def _typed_secrets(shown: Sequence[Mapping[str, Any]]) -> List[str]:
+    """Every password-field value the shown calls type: none may appear in any text of the card."""
+    return [s for tc in shown for s in mask_typed(tc.get("name", ""), _params(tc)).secrets]
+
+
+def _note_lines(calls: Sequence[Mapping[str, Any]]) -> str:
+    return "\n".join(f"{c['tool']}: {c[TARGET_NOTE_KEY]}" for c in calls if c.get(TARGET_NOTE_KEY))
 
 
 def _flag_lines(calls: Sequence[Mapping[str, Any]]) -> str:
@@ -86,12 +103,14 @@ def card_id(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> str
 def approval_card(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """The interrupt payload the chat UI renders: every shown call, and a one-line command for a non-shell tool."""
     pending, calls = shown[0], ai_line_calls_shown(shown)
+    secrets = _typed_secrets(shown)
+    texts = (scrub(pending.get("description", ""), secrets), _flag_lines(calls), _note_lines(calls))
     return {
         "id": card_id(state, shown),
         "type": "command_approval_request",
-        "content": "\n".join(t for t in (pending.get("description", ""), _flag_lines(calls)) if t),
+        "content": "\n".join(t for t in texts if t),
         "metadata": {
-            "command": _card_command(pending, calls),
+            "command": scrub(_card_command(pending, calls), secrets),
             "host": pending.get("host", ""),
             "risk_level": pending.get("risk_level", "medium"),
             "session_id": state["session_id"],

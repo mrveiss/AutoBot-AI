@@ -571,7 +571,6 @@ class SyncOrchestrator:
         success, msg, ctx = await self._get_node_and_role_info(node_id, role_name)
         if not success:
             return False, msg, None
-
         cache_path = self.cache_dir / commit
         if not cache_path.exists():
             return False, f"Commit not cached: {commit}", None
