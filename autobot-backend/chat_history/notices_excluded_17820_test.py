@@ -65,12 +65,17 @@ async def test_a_compiled_chat_leaves_the_notice_out(kind) -> None:
     history = {"messages": [spoken, {**_record(kind), "content": _NOTICE_TEXT}]}
     manager.chat_history_manager = SimpleNamespace(get_chat_history=lambda _chat_id: history)
     manager.chat_contexts, manager.file_associations = {}, {}
-    manager.knowledge_base = SimpleNamespace(add_content=AsyncMock(return_value="kb-1"))
+    store_fact = AsyncMock(return_value={"status": "success", "fact_id": "kb-1"})
+    manager.knowledge_base = SimpleNamespace(store_fact=store_fact)
 
-    await manager.compile_chat_to_knowledge("chat-17820")
+    compiled = await manager.compile_chat_to_knowledge("chat-17820")
 
     [prompt] = llm.prompts
     assert _SPOKEN["text"] in prompt and _NOTICE_TEXT not in prompt
+    stored = store_fact.await_args.kwargs
+    assert compiled["kb_id"] == "kb-1" and stored["content"] == "a summary"
+    assert stored["metadata"]["message_stats"]["total"] == 1  # the notice is not counted either
+    assert _NOTICE_TEXT not in str(stored)
 
 
 @pytest.mark.parametrize("export_format", ["txt", "md"])
