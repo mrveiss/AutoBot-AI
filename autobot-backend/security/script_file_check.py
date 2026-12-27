@@ -180,20 +180,37 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
 STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
 
 
-def interpreter_reads_stdin(words: List[str]) -> bool:
+def _stdin_is_replaced(words: List[str], literal: FrozenSet[str]) -> bool:
+    """True when the last redirection of standard input puts a file or text there, wherever it stands.
+
+    A duplicated or closed descriptor (``<&3``) or ``< /dev/stdin`` may still be the pipe, so neither counts.
+    """
+    replaced, i = False, 1
+    while i < len(words):
+        tok, nxt = words[i], words[i + 1] if i + 1 < len(words) else None
+        op, fd, used = ("", "", 0) if tok in literal else redirection(tok, nxt)
+        if op.startswith("<") and fd in ("", "0"):
+            target = tok.partition(op)[2].lstrip(">") or nxt
+            replaced = op != "<&" and not (op == "<" and target in STDIN_PATHS)
+        i += used or 1
+    return replaced
+
+
+def interpreter_reads_stdin(words: List[str], literal: FrozenSet[str] = frozenset()) -> bool:
     """True when the interpreter at ``words[0]`` takes its program from standard input (#23300).
 
     No script operand, no inline code and no module; or ``-`` / ``/dev/stdin`` named as the script. A stdin
-    redirection replaces the pipe, so the program then comes from the file or text instead.
+    redirection replaces the pipe, so the program then comes from the file or text instead. ``literal``: as in
+    ``_runs_operand_file``.
     """
+    if _stdin_is_replaced(words, literal):
+        return False
     fam = _family(_interpreter_base(words[0]))
     i = 1
     while i < len(words):
         tok = words[i]
-        op, fd, used = redirection(tok, words[i + 1] if i + 1 < len(words) else None)
+        _op, used = _word_redirection(words, i, literal)
         if used:
-            if op in ("<", "<<", "<<<") and fd in ("", "0"):
-                return False
             i += used
         elif tok == "--":
             return i + 1 == len(words) or words[i + 1] in STDIN_PATHS
@@ -284,7 +301,7 @@ def raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
         yield "".join(c for c, _ in cur), [q for _, q in cur]
 
 
-def _quoted_redirect_words(command: str) -> FrozenSet[str]:
+def quoted_redirect_words(command: str) -> FrozenSet[str]:
     """Redirect-looking words whose operator characters the line quoted or escaped (``'>job.py'``, ``">"job.py``).
 
     Only the fd prefix and operator count: in ``>"out.txt"`` the ``>`` is bare, so it is a redirection, while in
@@ -307,6 +324,6 @@ def script_file_findings(tokens: List[str], unquoted_separators: bool = True, co
     ends = _LINE_END if unquoted_separators else frozenset()
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in ends, head)]
     base = _interpreter_base(words[0])
-    if _runs_operand_file(words, _family(base), _quoted_redirect_words(command)):
+    if _runs_operand_file(words, _family(base), quoted_redirect_words(command)):
         return [f"{base} runs a file that was not inspected"]
     return []

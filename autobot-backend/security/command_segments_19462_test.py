@@ -55,7 +55,7 @@ def executor() -> SecureCommandExecutor:
         ('echo $"a;b" ; sh', ['echo $"a;b"', "sh"]),
         ("ls\rsh", ["ls\rsh"]),
         ("cat x\r\nsh", ["cat x", "sh"]),
-        ("ls \\\nsh", ["ls \\\nsh"]),
+        ("ls \\\nsh", ["ls sh"]),  # the shell removes the pair and joins the lines
         ("cat <<< 'a;b' && sh", ["cat <<< 'a;b'", "sh"]),
         ("cat <<<x\nsh", ["cat <<<x", "sh"]),
     ],

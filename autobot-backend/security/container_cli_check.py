@@ -45,6 +45,7 @@ from security.script_file_check import (
     STDIN_PATHS,
     interpreter_reads_stdin,
     program_source,
+    quoted_redirect_words,
     redirection,
 )
 
@@ -261,7 +262,9 @@ def _stdin_program(segment: str) -> Optional[str]:
         return None
     words = [strip_docker_quoting(t) for t in head]
     shell = command_args(tokens, SHELL_BINARIES)
-    reads = (shell is not None and _shell_reads_stdin(shell)) or interpreter_reads_stdin(words)
+    reads = (shell is not None and _shell_reads_stdin(shell)) or interpreter_reads_stdin(
+        words, quoted_redirect_words(segment)
+    )
     return os.path.basename(words[0]) if reads else None
 
 
