@@ -19,6 +19,7 @@ from chat_history import context_overflow, rolling_summary
 from chat_workflow import compact_hook, llm_failover, planner_client
 from code_intelligence.code_generation.generator import LLMCodeGenerator
 from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.types import ProviderType
 from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestrator import Orchestrator
 from services import llm_default_route, llm_provider_switch
@@ -240,11 +241,12 @@ def test_a_pinned_conversation_s_planner_call_does_not_follow_the_switch(monkeyp
     fake.pins["s"] = "gamma"
     _shared(monkeypatch, _SWITCHED)
     monkeypatch.setattr(planner_client, "get_provider_registry", lambda: fake)
+    monkeypatch.setattr(planner_client, "configured_provider", lambda: ProviderType.OLLAMA)
     monkeypatch.setattr(planner_client, "record_response_usage", AsyncMock())
 
     asyncio.run(planner_client.PlannerLLMClient("turn-model", "s").generate("p", 0.1))
 
-    assert fake.calls == [("alpha", "turn-model")]  # as with no switch
+    assert fake.calls == [("ollama", "turn-model")]  # the configured provider, as with no switch
 
 
 def test_the_planner_reports_a_switched_provider_it_cannot_get(monkeypatch):

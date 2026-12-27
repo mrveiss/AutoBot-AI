@@ -421,13 +421,11 @@ async def create_service_client(service_id: str, redis_manager=None) -> ServiceH
     """
     try:
         if redis_manager is None:
-            from autobot_shared.redis_client import get_async_redis_client
+            from autobot_shared.redis_client import get_redis_client as get_redis_manager
 
-            redis = await get_async_redis_client(database="main")
-            if redis is None:
-                raise RuntimeError("Redis unavailable")
-        else:
-            redis = await redis_manager.main()
+            redis_manager = await get_redis_manager()
+
+        redis = await redis_manager.main()
 
         # Get service key from Redis
         service_key = await redis.get(f"service:key:{service_id}")

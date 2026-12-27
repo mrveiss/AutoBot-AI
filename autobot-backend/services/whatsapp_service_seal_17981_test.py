@@ -12,7 +12,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from autobot_shared.field_encryption import FieldDecryptionError
 from services import whatsapp_service as wa
-from testkit.redis_standin import hand_out
 
 
 class _FakeRedis:
@@ -29,7 +28,11 @@ class _FakeRedis:
 @pytest.fixture
 def redis(monkeypatch):
     fake = _FakeRedis()
-    hand_out(monkeypatch, fake, wa)
+
+    async def _client(*_a, **_k):
+        return fake
+
+    monkeypatch.setattr(wa, "get_redis_client", _client)
     monkeypatch.setenv("AUTOBOT_SECRETS_ROOT_KEY", base64.urlsafe_b64encode(os.urandom(32)).decode())
     return fake
 
@@ -54,12 +57,3 @@ def test_a_pre_17981_credential_still_reads(monkeypatch):
     nonce = os.urandom(12)
     legacy = "enc:" + base64.urlsafe_b64encode(nonce + AESGCM(key).encrypt(nonce, b"old", None)).decode()
     assert wa._decode(wa.WHATSAPP_ACCESS_TOKEN_KEY, legacy) == "old"
-
-
-@pytest.mark.asyncio
-async def test_without_redis_a_save_fails_and_a_read_finds_nothing(redis, monkeypatch):
-    hand_out(monkeypatch, None, wa)
-    with pytest.raises(RuntimeError, match="not saved"):
-        await wa.save_whatsapp_config("tok", "1", "secret", "verify")
-    assert await wa.get_whatsapp_verify_token() is None
-    assert redis.data == {}

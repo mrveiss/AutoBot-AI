@@ -27,7 +27,13 @@ from llm_shared.models import LLMRequest
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 from llm_shared.run_credentials import get_run_credentials
 from services.llm_fallback_chain import resolve_attempt_provider
-from services.llm_provider_switch import ProviderSwitch, SwitchStore, SwitchStoreUnavailable, shared_switch_store
+from services.llm_provider_switch import (
+    SWITCH_UNREADABLE,
+    ProviderSwitch,
+    SwitchStore,
+    SwitchStoreUnavailable,
+    shared_switch_store,
+)
 
 logger = get_logger(__name__)
 
@@ -319,8 +325,9 @@ async def active_provider(store: SwitchStore, registry: Any) -> dict:
     """What a default request is served by now, for the status route: the switch, else the selection."""
     try:
         switch = await store.load()
-    except SwitchStoreUnavailable as exc:
-        return {"active_provider": "", "switched": False, "switch_error": str(exc)}
+    except SwitchStoreUnavailable:
+        logger.warning("The provider switch cannot be read; no active provider is reported", exc_info=True)
+        return {"active_provider": "", "switched": False, "switch_error": SWITCH_UNREADABLE}
     if switch is not None:
         return {"active_provider": switch.provider, "switched": True, "switch_error": ""}
     try:

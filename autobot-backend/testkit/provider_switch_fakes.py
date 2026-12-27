@@ -47,6 +47,7 @@ def _provider(name: str, calls: list, error: str | None, default_model: str) -> 
         chat_completion=chat_completion,
         stream_completion=stream_completion,
         _default_model_name=lambda: default_model,
+        answers_with=lambda request: (request.model_name or default_model, f"endpoint-of-{name}"),
     )
 
 

@@ -167,7 +167,7 @@ async def test_search_symbolic_respects_session_filter(monkeypatch, fake_redis):
     store = _store_with_collection(collection)
     await store._index_symbolic("c1", "ClientX pricing note")
     results = await store.search_symbolic("clientx pricing", user_id=UNSCOPED_ALL_USERS, session_filter="s1")
-    assert results == []  # candidate belongs to a different session
+    assert results is None  # the candidate belongs to a different session: no match, so semantic search runs
 
 
 @pytest.mark.asyncio

@@ -419,7 +419,7 @@ async def test_summarize_endpoint_works_on_a_local_only_configuration():
     assert gateway.chat.await_count == 1
     kwargs = gateway.chat.await_args.kwargs
     assert kwargs["model_name"] == "llama3.2:3b"  # the configured local model, no hosted default
-    assert "provider_name" not in kwargs  # no vendor pinned by the summariser
+    assert kwargs["provider_name"] == "ollama"  # the selected model is an Ollama one (#23730)
 
 
 @pytest.mark.asyncio
