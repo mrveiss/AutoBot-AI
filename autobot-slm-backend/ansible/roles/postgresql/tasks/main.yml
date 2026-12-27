@@ -8,23 +8,35 @@
 
 - name: Include installation tasks
   ansible.builtin.include_tasks: install.yml
+  args:
+    apply:
+      tags: [postgresql, install]
   tags:
     - postgresql
     - install
 
 - name: Include configuration tasks
   ansible.builtin.include_tasks: configure.yml
+  args:
+    apply:
+      tags: [postgresql, configure]
   tags:
     - postgresql
     - configure
 
 - name: Include database creation tasks
   ansible.builtin.include_tasks: databases.yml
+  args:
+    apply:
+      tags: [postgresql, databases]
   tags:
     - postgresql
     - databases
 - name: Include scheduled backup tasks
   ansible.builtin.include_tasks: backup.yml
+  args:
+    apply:
+      tags: [postgresql, backup]
   when: postgresql_backup_enabled | bool
   tags:
     - postgresql

@@ -8,7 +8,9 @@ One ``genesis`` row, written by the first chained insert (never by the migration
 that old code wrote between the migration and the restart are counted too). It records how
 many ``audit_logs`` rows predate the chain: those rows are *pre-chain*, identified by
 ``chain_seq IS NULL``, never rewritten and never reported as faults. A ``reanchor`` row is
-the shape a future approved purge would write (#17038); none is written today.
+the shape a future approved purge would write (#17038); none is written today. A ``guard`` row
+puts the triggers of ``autobot_shared/audit_chain_guard.py`` into effect (#22004): it names the last
+chained row at that moment, and from then on the database refuses to change or remove any anchor.
 """
 
 from datetime import datetime
@@ -20,10 +22,11 @@ from autobot_shared.user_management.models.base import Base
 
 GENESIS_KIND = "genesis"
 REANCHOR_KIND = "reanchor"
+GUARD_KIND = "guard"
 
 
 class AuditChainAnchor(Base):
-    """A point the chain is verified from: the genesis, or a later re-anchor.
+    """A point of the chain: where it is verified from (genesis, re-anchor), or since when it is guarded.
 
     ``created_at`` / ``updated_at`` come from ``Base``.
     """

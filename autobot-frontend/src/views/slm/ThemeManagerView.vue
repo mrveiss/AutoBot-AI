@@ -72,7 +72,7 @@ onMounted(refresh)
       </p>
       <input type="file" accept=".zip" :disabled="busy" @change="onUpload" />
     </template>
-    <p v-if="error" class="error text-red-500 mt-2">{{ error }}</p>
+    <p v-if="error" class="error text-autobot-error mt-2">{{ error }}</p>
     <ul class="mt-4 space-y-2">
       <li v-for="t in themes" :key="t.id" class="flex items-center gap-3">
         <strong>{{ t.name }}</strong>
