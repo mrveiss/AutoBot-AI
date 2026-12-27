@@ -83,6 +83,6 @@ async function verify() {
   if (verifyErrorKey.value) await load() // the server may have stored a result that never reached this page
 }
 
-watch(() => props.refreshTick, load)
+watch(() => props.refreshTick, retry)
 onMounted(load)
 </script>

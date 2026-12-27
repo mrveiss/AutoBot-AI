@@ -8761,6 +8761,7 @@
       "emptyHint": "No entry has been added to the chain yet, so there is nothing to check.",
       "newVerifiedHint": "This check read only the entries added since the one before it. \"Verify now\" checks the whole chain.",
       "shorterHint": "The newest entry has a lower number than at the last check, so entries were removed since then. Use \"Verify now\" to check the chain.",
+      "notSharedHint": "No shared check result is available. This is the last check of one server process, and another may have found a fault since.",
       "tailRebuilt": "The entries match, but the record of the newest one had to be made again. Entries removed from the end before that would not be noticed.",
       "tailUnknown": "The entries match, but the end of the chain could not be compared. Entries removed from the end would not be noticed.",
       "failedHint": "The check found {count} fault. Nothing is blocked. | The check found {count} faults. Nothing is blocked.",

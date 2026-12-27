@@ -263,7 +263,7 @@ class AuditFilter:
     ``actions`` matches any of a set (the knowledge permission-change view);
     ``metadata`` matches by key equality (``organization_id``, ``vm_name``). ``actor_ids`` matches any of a set: a
     user's id together with the username older rows stored (#22338). ``chain_seq`` is the number of one entry of
-    the hash chain, which only a stored row has.
+    the hash chain. Only the table has it, so :meth:`matches` answers no for every event dict when it is set.
     """
 
     category: AuditCategory | None = None

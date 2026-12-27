@@ -40,6 +40,7 @@ describe('AuditChainCard', () => {
     ['checked before the first entry', { status: chainStatus(notStarted) }, L.states.noResult],
     ['verified', { status: chainStatus() }, L.states.verified],
     ['only the new entries verified', { status: chainStatus(chainReport({ from_seq: 900 })) }, L.states.newVerified],
+    ['only this process has a result', { status: chainStatus(chainReport({ this_process_only: true })) }, L.states.unknown],
     ['fewer entries than at the last check', { status: { ...chainStatus(), head_seq: 1100 } }, L.states.shorter],
     ['failed', { status: chainStatus(failedReport()) }, L.states.failed],
     ['running', { status: chainStatus(), verifying: true }, L.states.running],
@@ -126,6 +127,18 @@ describe('AuditChainPanel', () => {
     await w.setProps({ refreshTick: 1 })
     await flushPromises()
     expect(stateOf(w)).toBe(L.states.failed)
+  })
+
+  it('drops the reason of a refused check with the next refresh', async () => {
+    verifyChain.mockRejectedValue(new HttpError(409))
+    const w = await panel()
+    await button(w, L.verifyNow)!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain(L.errors.alreadyRunning)
+
+    await w.setProps({ refreshTick: 1 })
+    await flushPromises()
+    expect(w.text()).not.toContain(L.errors.alreadyRunning)
   })
 
   it('shows unknown when the route cannot be read, and reads it again on request', async () => {

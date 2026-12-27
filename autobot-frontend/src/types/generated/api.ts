@@ -42232,6 +42232,11 @@ export interface components {
             finding_counts: {
                 [key: string]: number;
             };
+            /**
+             * This Process Only
+             * @default false
+             */
+            this_process_only: boolean;
         } & {
             [key: string]: unknown;
         };

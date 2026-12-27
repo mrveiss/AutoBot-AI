@@ -21,6 +21,7 @@ export function chainReport(changes: Partial<AuditChainReport> = {}): AuditChain
     tail_check: 'matched',
     mark_rebuilt_at: null,
     finding_counts: {},
+    this_process_only: false,
     ...changes,
   }
 }

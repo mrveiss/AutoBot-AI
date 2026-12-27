@@ -65,7 +65,7 @@ import type { AuditChainFinding, AuditChainStatus } from '@/composables/useAudit
 import { formatDateTime, formatNumber } from '@/utils/formatHelpers'
 
 /** What a stored result says about the chain. Only the last two say that it was checked and matches. */
-type ResultState = 'noResult' | 'empty' | 'failed' | 'shorter' | 'endUnchecked' | 'newVerified' | 'verified'
+type ResultState = 'noResult' | 'empty' | 'failed' | 'shorter' | 'notShared' | 'endUnchecked' | 'newVerified' | 'verified'
 type ChainState = 'loading' | 'unknown' | 'running' | ResultState
 
 /** Findings listed one by one; the total is always given. */
@@ -78,6 +78,7 @@ const STATE_VARIANTS: Record<ChainState, BadgeVariant> = {
   empty: 'neutral',
   failed: 'error',
   shorter: 'warning',
+  notShared: 'warning',
   endUnchecked: 'warning',
   newVerified: 'success',
   verified: 'success',
@@ -90,6 +91,7 @@ const STATE_KEYS: Record<ChainState, string> = {
   empty: 'audit.chain.states.empty',
   failed: 'audit.chain.states.failed',
   shorter: 'audit.chain.states.shorter',
+  notShared: 'audit.chain.states.unknown',
   endUnchecked: 'audit.chain.states.endUnchecked',
   newVerified: 'audit.chain.states.newVerified',
   verified: 'audit.chain.states.verified',
@@ -135,6 +137,7 @@ function resultState(status: AuditChainStatus): ResultState {
   if (!last.ok) return 'failed'
   if (!last.chain_started) return 'empty'
   if (status.head_seq < last.head_seq) return 'shorter'
+  if (last.this_process_only) return 'notShared'
   if (last.tail_check !== 'matched') return 'endUnchecked'
   return last.from_seq > 1 ? 'newVerified' : 'verified'
 }
@@ -151,6 +154,7 @@ const note = computed<{ key: string; warning?: boolean } | null>(() => {
   if (known.value === 'empty') return { key: 'audit.chain.emptyHint' }
   if (known.value === 'newVerified') return { key: 'audit.chain.newVerifiedHint' }
   if (known.value === 'shorter') return { key: 'audit.chain.shorterHint', warning: true }
+  if (known.value === 'notShared') return { key: 'audit.chain.notSharedHint', warning: true }
   if (known.value !== 'endUnchecked') return null
   const rebuilt = report.value?.tail_check === 'rebuilt'
   return { key: rebuilt ? 'audit.chain.tailRebuilt' : 'audit.chain.tailUnknown', warning: true }

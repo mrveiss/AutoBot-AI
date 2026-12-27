@@ -73,6 +73,8 @@ class AuditIntegrityReport(BaseModel):
     tail_check: str
     mark_rebuilt_at: Optional[str] = None
     finding_counts: Dict[str, int]
+    #: No shared result is available: this is the last run of one server process, which can be out of date.
+    this_process_only: bool = False
 
 
 class AuditIntegrityStatus(BaseModel):

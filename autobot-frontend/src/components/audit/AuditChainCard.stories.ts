@@ -46,6 +46,10 @@ export const UnreachableAfterAFailedCheck: Story = {
   args: { status: chainStatus(failedReport()), unreachable: true },
 };
 
+export const OnlyOneProcessHasAResult: Story = {
+  args: { status: chainStatus(chainReport({ this_process_only: true })) },
+};
+
 export const Loading: Story = { args: { status: null, loading: true } };
 
 export const Unreachable: Story = { args: { status: null, unreachable: true } };
