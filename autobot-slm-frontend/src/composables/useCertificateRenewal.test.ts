@@ -71,6 +71,19 @@ describe('useCertificateRenewal', () => {
     expect(used.renewingCredentialId.value).toBeNull()
   })
 
+  it.each([
+    [500, en.securityView.serverError],
+    [504, en.securityView.mayStillBeRunning],
+    [409, en.securityView.noReasonGiven],
+  ])('words an answer with status %i and never shows the detail of a server error', async (status, reason) => {
+    const details = status >= 500 ? { detail: 'internal text' } : {}
+    api.renewTlsCertificate.mockRejectedValue(new HttpError(status, 'x', details))
+    await use().renewTlsCertificate('a')
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      `${en.securityView.failedToRenewCertificate}: ${reason}`, 'error',
+    )
+  })
+
   it('warns that the server may still be at work when no answer came, and reloads the list', async () => {
     api.rotateTlsCertificate.mockRejectedValue(new Error('Request timeout after 300000ms'))
     await use().rotateTlsCertificate('a')

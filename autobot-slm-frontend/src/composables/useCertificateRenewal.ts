@@ -12,7 +12,7 @@
 
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { createLogger, isHttpError, useToast } from '@autobot/ui'
+import { createLogger, isHttpClientError, isHttpError, useToast } from '@autobot/ui'
 import type { useSlmApi } from '@/composables/useSlmApi'
 import type { TLSBulkRenewResult } from '@/types/api-responses'
 
@@ -45,12 +45,16 @@ export function useCertificateRenewal(api: CertificateApi, reload: () => Promise
     showToast(t(doneKey, { expiry: result.expires_at || t('securityView.unknownExpiry') }), 'success')
   }
 
+  /** Why a request failed. The detail of a server error is for its log, not for the page. */
+  function reasonOfFailure(err: unknown): string {
+    // Without an answer (a timeout, a lost connection) the server may still be at work.
+    if (!isHttpError(err) || err.status === GATEWAY_TIMEOUT) return t('securityView.mayStillBeRunning')
+    return isHttpClientError(err) ? reasonOf(err.detail) : t('securityView.serverError')
+  }
+
   function showFailure(err: unknown, failedKey: string) {
     logger.error('Certificate request failed:', err)
-    // Without an answer (a timeout, a lost connection) the server may still be at work.
-    const answered = isHttpError(err) && err.status !== GATEWAY_TIMEOUT
-    const reason = answered ? reasonOf(err.status < 500 ? err.detail : null) : t('securityView.mayStillBeRunning')
-    showToast(t('securityView.failedWithReason', { what: t(failedKey), reason }), 'error')
+    showToast(t('securityView.failedWithReason', { what: t(failedKey), reason: reasonOfFailure(err) }), 'error')
   }
 
   async function renewTlsCertificate(credentialId: string) {

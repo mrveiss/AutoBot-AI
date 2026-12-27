@@ -2621,6 +2621,7 @@
     "failedWithReason": "{what}: {reason}",
     "nodeAndReason": "{node}: {reason}",
     "noReasonGiven": "The server gave no reason; its log has more.",
+    "serverError": "The server reported an error; its log has more.",
     "renewExpiring": "Renew Expiring ({count})",
     "enterResolutionNotes": "Enter resolution notes:",
     "eventUser": "User: {user}",
