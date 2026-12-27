@@ -70,10 +70,12 @@ class AuditIntegrityReport(BaseModel):
     unchained_count: int
     from_seq: int
     findings: List[AuditIntegrityFinding]
+    tail_check: str
+    mark_rebuilt_at: Optional[str] = None
 
 
 class AuditIntegrityStatus(BaseModel):
-    """The last verification run in this process (None before the first) and the chain's current head."""
+    """The last recorded verification of any process (None before the first) and the chain's current head."""
 
     last_result: Optional[AuditIntegrityReport] = None
     head_seq: int

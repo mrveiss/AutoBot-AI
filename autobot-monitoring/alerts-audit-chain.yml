@@ -1,0 +1,45 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+#
+# Issue #22005: the audit log's hash chain.
+#
+# A scheduled verification re-computes the chain over audit_logs and compares its end
+# with a head published outside the table. A failure is a report, never a lockout, so
+# these alerts are how a person learns of one. The failure counter exports every kind
+# at 0 from the start, so the first failure is a visible increase.
+---
+
+groups:
+  - name: audit_chain_alerts
+    interval: 1m
+    rules:
+      # The window is twice the default verification interval (one hour), so a fault that
+      # stays in place keeps the alert firing between runs.
+      - alert: AuditChainVerificationFailed
+        expr: sum by (kind) (increase(autobot_audit_chain_verification_failures_total[2h])) > 0
+        labels:
+          severity: critical
+          component: audit
+        annotations:
+          summary: "The audit log failed its integrity check ({{ $labels.kind }})"
+          description: >
+            A verification of the audit_logs hash chain reported {{ $labels.kind }}: audit
+            records were changed, removed or added outside the application. No operation is
+            blocked. Read the finding and its sequence number in the audit integrity result,
+            and keep the database as it is until it has been looked at.
+          runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+
+      # audit_logs only grows, so its last sequence number never goes down. This fires within
+      # a minute or two of a cut tail, without waiting for the next verification.
+      - alert: AuditChainHeadDecreased
+        expr: resets(autobot_audit_chain_head_seq[1h]) > 0
+        labels:
+          severity: critical
+          component: audit
+        annotations:
+          summary: "The audit log lost rows from its end"
+          description: >
+            The last sequence number of the audit_logs hash chain went down in the last hour.
+            Rows were removed, or the database was restored from an older copy.
+          runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
