@@ -63,6 +63,7 @@ def test_a_component_sync_restarts_the_units_it_always_did_and_the_agents_real_o
             "autobot-celery",
             "autobot-celery-beat",
             "autobot-npu-worker",
+            "autobot-playwright",  # its egress proxy runs the shared code (#16562); autobot-vnc runs none of it
             "autobot-slm-backend",
         ],
         "autobot-ai-stack": ["autobot-chromadb", "autobot-ai-stack"],

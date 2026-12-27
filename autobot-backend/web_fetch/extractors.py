@@ -110,12 +110,15 @@ async def _passed_title(title: str, body: str, url: str) -> str:
 
     Inspected composed, not alone: a phrase split across the two would pass each half.
     """
-    from security.content_firewall import ContentSource, FirewallAction, get_content_firewall
+    from security.content_firewall import ContentSource, FirewallAction, TextMode, get_content_firewall
 
     document = _prepend_title(body, title)
     if document == body:
         return ""  # no title, or the body opens with its own heading: ingest stores the body alone
-    verdict = await get_content_firewall().inspect(document, source=ContentSource.WEB, context_label=url)
+    firewall = get_content_firewall()
+    verdict = await firewall.inspect(
+        document, source=ContentSource.WEB, context_label=url, mode=TextMode.READ, notice_kind="web_title"
+    )
     if verdict.blocked or verdict.escalated or verdict.action != FirewallAction.PASS:
         logger.warning("title of %s left out of the stored page: the firewall did not pass it with the body", url)
         return ""
@@ -124,7 +127,8 @@ async def _passed_title(title: str, body: str, url: str) -> str:
 
 async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
     """Fetch and inspect *url*: the page, and the framed text a model may read."""
-    from security.content_firewall import ContentSource, FirewallAction, apply_verdict, get_content_firewall
+    from security.content_firewall import ContentSource, FirewallAction, TextMode, apply_verdict, get_content_firewall
+    from security.withheld_notices import WITHHELD_STATUS
     from web_fetch import FetchResult, RenderMode, WebFetcher
 
     result: FetchResult = await WebFetcher.fetch(url, render=RenderMode(render))
@@ -134,9 +138,11 @@ async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
     safe_markdown = _strip_script_blocks(result.markdown or "")
 
     # #10552: inspect web content through the content firewall before it reaches the LLM
-    fw_verdict = await get_content_firewall().inspect(safe_markdown, source=ContentSource.WEB, context_label=url)
-    if fw_verdict.blocked or fw_verdict.escalated:
-        raise RuntimeError(f"web_content_withheld_by_firewall: risk={fw_verdict.risk.value}")
+    fw_verdict = await get_content_firewall().inspect(
+        safe_markdown, source=ContentSource.WEB, context_label=url, mode=TextMode.READ
+    )
+    if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+        raise RuntimeError(f"web_content_withheld_by_firewall: {WITHHELD_STATUS}")
     stored = safe_markdown if fw_verdict.action == FirewallAction.PASS else None
     title = await _passed_title(result.title, stored, url) if stored is not None else ""
     return InspectedPage(url=result.url, title=title, markdown=stored), apply_verdict(fw_verdict, safe_markdown)

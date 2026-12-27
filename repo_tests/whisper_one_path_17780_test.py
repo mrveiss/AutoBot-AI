@@ -132,8 +132,13 @@ def test_the_whisper_loader_goes_through_load_verified() -> None:
     mod = _module(_PIPELINE)
     assert _mentions(_function(mod, "get_whisper_pipeline"), "_attempt_load"), "the loader no longer attempts a load"
     # #23664: the model for recordings loads beside it; both build through `build_speech_pipeline`.
-    for loader in (_function(mod, "_attempt_load"), _function(_module(_RECORDED), "load_recorded")):
+    recorded = _module(_RECORDED)
+    for loader in (_function(mod, "_attempt_load"), _function(recorded, "_load_if_it_fits")):
         _assert_built_inside_load_verified(loader)
+    assert _calls_to(_function(recorded, "load_recorded"), "_load_if_it_fits"), "load_recorded no longer loads there"
+    assert len(_calls_to(recorded, "build_speech_pipeline")) == len(
+        _calls_to(_function(recorded, "_load_if_it_fits"), "build_speech_pipeline")
+    ), "a pipeline is built in the recorded-model module outside the verified load"
 
     pipeline_calls = _calls_to(_function(mod, "build_speech_pipeline"), "hf_pipeline")
     assert pipeline_calls, "build_speech_pipeline no longer calls hf_pipeline; this guard's premise moved"
@@ -224,7 +229,7 @@ def _mentions(node: ast.AST, name: str) -> bool:
 
 
 #: Each hands out a loaded pipeline; ``recorded_pipeline`` as the first item of a pair.
-_PIPELINE_LOADERS = ("get_whisper_pipeline", "load_recorded", "recorded_pipeline")
+_PIPELINE_LOADERS = ("get_whisper_pipeline", "load_recorded", "_load_if_it_fits", "recorded_pipeline")
 
 
 def _bound_pipeline_names(tree: ast.AST) -> set[str]:

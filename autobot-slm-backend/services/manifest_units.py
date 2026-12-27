@@ -46,8 +46,9 @@ _COMPONENT_ROLES = {
     "autobot-frontend": ["frontend"],
     "autobot-slm-frontend": ["slm-frontend"],
     # #10248: every Python service imports autobot_shared, so a sync of it restarts them all.
+    # The browser worker's egress proxy runs it too (#16562); its optional VNC unit does not, see _LIBRARY.
     # #11496: slm-backend is LAST. Its restart ends this process (#11460); nothing listed after it would restart.
-    "autobot_shared": ["backend", "ai-stack", "celery", "scheduler", "npu-worker", "slm-backend"],
+    "autobot_shared": ["backend", "ai-stack", "celery", "scheduler", "npu-worker", "browser-service", "slm-backend"],
     # chromadb runs from the ai-stack venv (MVA-79) and starts first, as in roles/ai-stack/handlers/main.yml.
     "autobot-ai-stack": ["chromadb", "ai-stack"],
     "autobot-npu-worker": ["npu-worker"],
@@ -56,12 +57,16 @@ _COMPONENT_ROLES = {
 }
 
 
+#: Not a role's own tree but a library in it. The optional units (VNC, exporters) load none of our Python code.
+_LIBRARY = "autobot_shared"
+
+
 class RoleUnitsUnknownError(ValueError):
     """No loaded manifest names the role, so which units it runs is unknown -- not "none"."""
 
 
-def _own_units(role_name: str, manifests: Dict[str, RoleManifest]) -> List[str]:
-    """The role's own units, optional ones included.
+def _own_units(role_name: str, manifests: Dict[str, RoleManifest], optional: bool = True) -> List[str]:
+    """The role's own units, the optional ones included unless ``optional`` is false.
 
     A manifest can serve several roles: ``backend`` owns the whole autobot-backend manifest, but its celery units are
     tagged for the ``celery`` and ``scheduler`` roles and are theirs. ``monitoring`` is the one name with no role of
@@ -73,13 +78,13 @@ def _own_units(role_name: str, manifests: Dict[str, RoleManifest]) -> List[str]:
     if owns_whole and role_name != "monitoring":
         own = [svc for svc in manifest.services if not svc.slm_roles or role_name in svc.slm_roles]
         manifest = manifest.model_copy(update={"services": own})
-    return systemd_units(role_name, manifest, owns_whole, include_optional=True)
+    return systemd_units(role_name, manifest, owns_whole, include_optional=optional)
 
 
-def _known_units(role_name: str, manifests: Dict[str, RoleManifest]) -> List[str]:
+def _known_units(role_name: str, manifests: Dict[str, RoleManifest], optional: bool = True) -> List[str]:
     """``_own_units``, or ``[]`` (logged) when no manifest names the role."""
     try:
-        return _own_units(role_name, manifests)
+        return _own_units(role_name, manifests, optional)
     except RoleUnitsUnknownError as exc:
         logger.error("%s", exc)
         return []
@@ -104,7 +109,7 @@ def component_restart_table(self_unit: str) -> Tuple[Dict[str, List[str]], Dict[
     for component, roles in _COMPONENT_ROLES.items():
         table[component] = []
         for role in roles:
-            units = [self_unit] if role == "slm-backend" else _known_units(role, manifests)
+            units = [self_unit] if role == "slm-backend" else _known_units(role, manifests, component != _LIBRARY)
             table[component] += units
             if not units:
                 gaps.setdefault(component, []).append(role)

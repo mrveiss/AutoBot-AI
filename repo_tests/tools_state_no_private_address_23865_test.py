@@ -85,6 +85,7 @@ def test_the_deployment_check_uses_the_configured_addresses(monkeypatch: pytest.
         "config",
         SimpleNamespace(
             backend_url="https://backend.invalid:9443",
+            ollama_url="https://gateway.invalid/llm",
             vm=SimpleNamespace(**{name: f"{name}.invalid" for name in names}),
             port=SimpleNamespace(vnc=1, npu=2, redis=3, aistack=4, ollama=5, browser=6),
         ),
@@ -94,6 +95,7 @@ def test_the_deployment_check_uses_the_configured_addresses(monkeypatch: pytest.
     assert checks["Backend"] == ("https", "backend.invalid", 9443)
     assert checks["Frontend"] == ("https", "frontend.invalid", 443)
     assert checks["Redis Stack"] == ("http", "redis.invalid", 3)
+    assert checks["Ollama"] == ("https", "gateway.invalid", 443), "the address clients dial (#18357)"
     assert all(host.endswith(".invalid") for _scheme, host, _port in checks.values())
     monkeypatch.setattr(module, "try_frontend_url", lambda _config: None)
     assert "Frontend" not in {c.name for c in module._build_service_definitions()}

@@ -19,6 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
 from celery_app import celery_app
 from tasks.retention_audit import emit_deletion_audit
+from tasks.retention_failure import fail_on_errors
 
 logger = get_logger(__name__)
 
@@ -108,4 +109,4 @@ def cleanup_expired_files(self, retention_days: int = None, dry_run: bool = Fals
     """
     if retention_days is None:
         retention_days = _FILE_RETENTION_DAYS
-    return _cleanup_expired_files(retention_days, dry_run)
+    return fail_on_errors(_cleanup_expired_files(retention_days, dry_run))

@@ -12,7 +12,6 @@ and approval workflows.
 from __future__ import annotations
 
 import asyncio
-import html
 import inspect
 import json
 import re
@@ -69,7 +68,7 @@ from chat_workflow.module_tool_handler import ModuleToolMixin
 from chat_workflow.step_evidence import begin_step
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply
 from chat_workflow.tool_dispatch_guards import (
     COMMAND_APPROVED_KEY,
     COMMAND_FORCE_APPROVAL_KEY,
@@ -1190,7 +1189,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             "[_parse_tool_calls] Searching for TOOL_CALL markers in text of length %d",
             len(text),
         )
-        text = html.unescape(text)
+        text = decode_reply(text)
         has_tool_call, has_planning = self._detect_tool_call_markers(text)
 
         if self._should_defer_for_planning(is_first_iteration, has_planning, has_tool_call):
@@ -2608,18 +2607,18 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         uses (``llm_shared.structured_ops.extract``, #11520) with a single
         free-text ``answer`` field described by the goal instead of a full
         JSON Schema, and the same content-firewall gate ``extract_url()``
-        applies (#10552) before any web content reaches the LLM. ``extract()``
-        auto-chunks input over ``AUTOBOT_EXTRACT_CHUNK_THRESHOLD`` chars — the
-        context-budget-aware cap in place of OpenManus's fixed 2000-char clip.
+        applies (#10552); a withheld page raises (#17820). ``extract()``
+        auto-chunks input over ``AUTOBOT_EXTRACT_CHUNK_THRESHOLD`` chars, the context-budget-aware cap.
         """
         from llm_shared.structured_ops import extract
-        from security.content_firewall import ContentSource, apply_verdict, get_content_firewall
+        from security.content_firewall import ContentSource, ContentWithheld, apply_verdict, get_content_firewall
+        from security.detection_modes import TextMode
 
         fw_verdict = await get_content_firewall().inspect(
-            markdown, source=ContentSource.WEB, context_label=url or "live_page"
+            markdown, source=ContentSource.WEB, context_label=url or "live_page", mode=TextMode.READ
         )
-        if fw_verdict.blocked or fw_verdict.escalated:
-            return f"extract_content withheld by content firewall (risk={fw_verdict.risk.value})"
+        if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
+            raise ContentWithheld()
 
         answer_schema = {
             "type": "object",

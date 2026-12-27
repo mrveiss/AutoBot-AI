@@ -2550,7 +2550,7 @@ async def _restart_dependents_with_health(component: str, snapshot: Optional[str
 # Python backend components that embed an autobot_shared symlink (#10912).
 _BACKEND_COMPONENTS = frozenset(_COMPONENT_PIP_PATHS.keys())
 # Every component whose code imports autobot_shared: a resolve syncs the library first (#11611, #18094).
-_SHARED_IMPORTERS = _BACKEND_COMPONENTS | {"autobot-npu-worker", "autobot-slm-agent"}
+_SHARED_IMPORTERS = _BACKEND_COMPONENTS | {"autobot-npu-worker", "autobot-slm-agent", "autobot-browser-worker"}
 
 
 def _get_deploy_base() -> Path:
@@ -2642,7 +2642,7 @@ async def _ensure_autobot_shared_synced(component: str, force: bool = False) -> 
     a chicken-and-egg that needed a manual recovery).
 
     Enforce autobot_shared-first ordering at the per-component deploy sites: for every
-    component in ``_SHARED_IMPORTERS`` (the backends, the NPU worker and the SLM agent, #18094),
+    component in ``_SHARED_IMPORTERS`` (the backends, the NPU and browser workers, the SLM agent, #18094),
     rsync the shared library from code_source ahead of the component's own rsync + restart so
     every new shared import resolves. No-op (success) for the rest, which do not import it.
 

@@ -279,8 +279,9 @@ async def list_tasks_for_goal(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> List[WorkItemSummaryResponse]:
-    """Return all work items linked to a goal (GH#6469)."""
-    await _get_authorized_goal(session, goal_id, ctx)
-    result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.goal_id == goal_id))
+    """Return the work items of the goal's own company that are linked to it (GH#6469, #23960)."""
+    goal = await _get_authorized_goal(session, goal_id, ctx)
+    own = LLCWorkItem.company_id == uuid.UUID(str(goal.company_id))
+    result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.goal_id == goal_id, own))
     items = result.scalars().all()
     return [WorkItemSummaryResponse.model_validate(item) for item in items]

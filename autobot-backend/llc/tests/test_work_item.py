@@ -131,7 +131,11 @@ class TestCreate:
         explicit_goal_id = str(uuid.uuid4())
         parent_item = _make_item(goal_id=uuid.uuid4())
         with patch.object(service, "_next_identifier", new=AsyncMock(return_value="PRJ-4")):
-            with patch.object(service, "get", new=AsyncMock(return_value=parent_item)):
+            with (
+                patch.object(service, "get", new=AsyncMock(return_value=parent_item)),
+                # whether it is the company's goal: test_company_references_23960.py
+                patch("llc.services.work_item_references.load_in_org", new=AsyncMock()),
+            ):
                 item = await service.create(
                     mock_session,
                     company_id=str(uuid.uuid4()),

@@ -4,11 +4,15 @@ services:
     container_name: autobot-playwright
     network_mode: host
     working_dir: /app
+    depends_on:
+      - playwright-egress-guard  # #16562: `up playwright-service` must bring the proxy
     environment:
       - DISPLAY=${DISPLAY:-:0}
       - XAUTHORITY=${XAUTHORITY:-/home/${USER:-autobot}/.Xauthority}
       - HEADLESS=${HEADLESS:-false}
       - PLAYWRIGHT_PORT=${AUTOBOT_BROWSER_SERVICE_PORT:-9001}  # the fleet's port.browser (#19418)
+      - AUTOBOT_BROWSER_GUARD_PUBLIC_PORT=${AUTOBOT_BROWSER_GUARD_PUBLIC_PORT:-9011}
+      - AUTOBOT_BROWSER_GUARD_INTERNAL_PORT=${AUTOBOT_BROWSER_GUARD_INTERNAL_PORT:-9012}
     volumes:
       # One canonical server + every module in the worker manifest's deploy.files (#18549, #21852);
       # repo_tests/browser_worker_one_manifest_21852_test.py fails when this list drifts from it.
@@ -17,6 +21,7 @@ services:
       - ../../../../autobot-browser-worker/element-index.js:/app/element-index.js
       - ../../../../autobot-browser-worker/search-snippet.js:/app/search-snippet.js
       - ../../../../autobot-browser-worker/session-page.js:/app/session-page.js
+      - ../../../../autobot-browser-worker/egress-guard.js:/app/egress-guard.js
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${HOME}/.Xauthority:${HOME}/.Xauthority:rw
     # Remove /dev/dri for compatibility
@@ -52,6 +57,24 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+
+  # #16562: the browser connects only through this proxy. The browser image has no matching Python, so it runs
+  # beside it, sharing its loopback; with it down, pages do not load.
+  playwright-egress-guard:
+    image: python:3.14-slim-bookworm
+    network_mode: host
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ../../../../autobot_shared:/app/autobot_shared:ro
+    command: >
+      python -m autobot_shared.browser.egress_proxy
+      --public-port ${AUTOBOT_BROWSER_GUARD_PUBLIC_PORT:-9011}
+      --internal-port ${AUTOBOT_BROWSER_GUARD_INTERNAL_PORT:-9012}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 networks:
   autobot-network:

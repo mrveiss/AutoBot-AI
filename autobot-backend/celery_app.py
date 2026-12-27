@@ -185,6 +185,9 @@ from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_RE
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
 from user_management.legacy_email_audit import USER_EMAIL_AUDIT_SCHEDULE  # noqa: E402
 from utils.celery_schedules import (  # noqa: E402
+    AUDIT_CHAIN_FULL_VERIFY_SCHEDULE,
+    AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS,
+    AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS,
     CAPABILITY_AUDIT_SCHEDULE,
     SERVICE_HEALTH_PROBE_INTERVAL_SECONDS,
     crontab_from_string,
@@ -330,6 +333,22 @@ celery_app.conf.beat_schedule = {
     "service-health-probe": {
         "task": "tasks.probe_service_health",
         "schedule": timedelta(seconds=SERVICE_HEALTH_PROBE_INTERVAL_SECONDS),
+    },
+    # #22005: the audit hash chain. New rows often, the whole chain daily, and its head published in between.
+    "audit-chain-verify": {
+        "task": "tasks.verify_audit_chain",
+        "schedule": timedelta(seconds=AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS},  # no backlog after a worker outage
+    },
+    "audit-chain-verify-full-daily": {
+        "task": "tasks.verify_audit_chain",
+        "schedule": crontab_from_string(AUDIT_CHAIN_FULL_VERIFY_SCHEDULE),
+        "kwargs": {"full": True},
+    },
+    "audit-chain-publish-head": {
+        "task": "tasks.publish_audit_chain_head",
+        "schedule": timedelta(seconds=AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS},
     },
     # GH#8995: data-hygiene retention tasks (nightly, staggered to avoid Redis contention)
     # All tasks are no-ops when their respective retention_days == 0 (safe default).

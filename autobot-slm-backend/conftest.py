@@ -209,6 +209,7 @@ _REAL_SERVICE_MODULES = (
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
+    "role_shared_sync",  # #16562: sync_orchestrator takes its source list from it; its co-located test imports it
     "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
     # #16025: code_sync and service_orchestrator read their unit names from the manifests at import; a MagicMock here
     # would restart nothing and look healthy. Dependency order, manifest_units last.

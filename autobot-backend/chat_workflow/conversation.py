@@ -38,6 +38,7 @@ from chat_history.conversation_tombstone import (
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
+from .typed_values import mask_replies
 
 logger = get_logger(__name__)
 
@@ -279,6 +280,7 @@ class ConversationHandlerMixin:
             llm_response: LLM response
             model: The model the turn used; the rolling-summary refresh folds with it (#20852)
         """
+        llm_response = mask_replies([llm_response])[0]  # #24000: history and its cache hold no typed password
         self._update_conversation_history(session, message, llm_response, session_id)
         # #20852: fold the older turns off the reply path, from the durable history.
         schedule_refresh(session, model)
@@ -302,6 +304,7 @@ class ConversationHandlerMixin:
         When the durable write fails nothing is cached (and the in-process history is not extended), so a later
         fallback read cannot serve a reply the system of record never saw. Returns the proof message or None.
         """
+        all_llm_responses = mask_replies(all_llm_responses)  # #24000
         try:
             proof = await self._persist_workflow_messages(
                 session_id, workflow_messages, all_llm_responses, raise_on_failure=True, **persist_kwargs
