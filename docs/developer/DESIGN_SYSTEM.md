@@ -174,7 +174,9 @@ The status red as a text colour is a sixth: it is a design value in a place wher
 replaces it on every surface of every theme. Error words are `text-autobot-error` or `var(--alert-text)`; on a
 status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the control plane's dark bar
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
-`--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
+`--alert-text`, and the pill's text is the colour of the page. A box with more than the error words in it, and every
+`card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
+with its own surfaces must set `--alert-text`.
 
 The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
 (`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
