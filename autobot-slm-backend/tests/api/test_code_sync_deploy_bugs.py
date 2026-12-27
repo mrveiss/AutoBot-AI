@@ -1404,14 +1404,14 @@ def test_wait_component_healthy_returns_true_on_timeout_no_failure() -> None:
     assert any("unit not failed" in s or "did not respond" in s for s in steps)
 
 
-def test_wait_component_healthy_skips_when_no_url() -> None:
-    """Components with no health URL are considered healthy immediately (#11378)."""
-    steps: list[str] = []
-    with patch("api.code_sync._COMPONENT_HEALTH_URLS", {}):
-        result = _run(_wait_component_healthy("autobot-slm-backend", steps))
+def test_wait_component_healthy_watches_the_units_when_no_url() -> None:
+    """A component with no health URL is judged by its units, not passed unseen (#24021)."""
+    watch = AsyncMock(return_value=False)
+    with patch("api.code_sync._COMPONENT_HEALTH_URLS", {}), patch("api.code_sync.watch_units", watch):
+        result = _run(_wait_component_healthy("autobot-slm-backend", []))
 
-    assert result is True
-    assert any("skipped" in s for s in steps)
+    assert result is False
+    assert watch.await_args.args[0] == ["autobot-slm-backend"]
 
 
 def test_run_post_sync_steps_rolls_back_on_unhealthy(tmp_path) -> None:

@@ -1172,7 +1172,7 @@ onMounted(async () => {
 
 .close-btn:hover {
   border-color: var(--color-error);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Progress bar */
@@ -1338,7 +1338,7 @@ onMounted(async () => {
 .status-badge.error,
 .status-badge.offline {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-badge.enrolling {
@@ -1731,7 +1731,7 @@ input.full-width {
 
 .health-badge.critical {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Complete panel */

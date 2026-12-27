@@ -116,7 +116,7 @@ describe('ChatSidebar', () => {
     const w = render()
     expect((await menuItem(w, 'Reset Chat')).hasAttribute('data-disabled')).toBe(true)
     await menuItem(w, 'Refresh List').then((i) => i.click())
-    expect(h.controller.loadChatSessions).toHaveBeenCalled()
+    expect(h.controller.loadChatSessions).toHaveBeenCalledWith(true) // the open chat stays open (#24031)
     h.rs.currentSessionId = 'a'
     w.unmount()
   })

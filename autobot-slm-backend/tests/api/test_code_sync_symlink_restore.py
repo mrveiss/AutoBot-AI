@@ -381,13 +381,14 @@ def test_autobot_shared_component_restores_both_backends(tmp_path) -> None:
         # #13312: the autobot_shared branch fans out through
         # _restart_dependents_with_health, which health-polls EVERY dependent
         # that has a health URL.  Unmocked that is ~180s of real httpx traffic
-        # per dependent; _is_systemd_unit_failed likewise spawns a real
-        # systemctl for the dependents that have none, and _snapshot_component
+        # per dependent; installed_units likewise spawns a real systemctl
+        # for every dependent, and _snapshot_component
         # rsyncs the live deployed dir.  This test asserts the symlink fan-out
         # only.
         patch("api.code_sync._snapshot_component", AsyncMock(return_value=None)),
         patch("api.code_sync._wait_component_healthy", AsyncMock(return_value=True)),
-        patch("api.code_sync._is_systemd_unit_failed", AsyncMock(return_value=False)),
+        patch("api.code_sync.watch_units", AsyncMock(return_value=True)),
+        patch("api.code_sync.installed_units", AsyncMock(side_effect=lambda units, steps: units)),
         patch("api.code_sync._rollback_component", AsyncMock()),
     ):
         _run(

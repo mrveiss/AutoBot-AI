@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { ChatController } from '../ChatController'
 import { CompanyRefusalHandled } from '../companyRefusal'
+import { dropGoneChat } from '../loadedSessions'
 import { useChatStore } from '@/stores/useChatStore'
 import { useAppStore } from '@/stores/useAppStore'
 import { chatRepository } from '@/models/repositories'
@@ -64,5 +65,49 @@ describe('ChatController company refusal - #23167', () => {
     await expect(controller.sendMessage('hello')).rejects.toBeDefined()
 
     expect(notify).not.toHaveBeenCalledWith(en.chat.errors.otherCompany)
+  })
+
+  it.each([
+    ['refuses it: closed, not retried', forbidden(), true],
+    ['has it: the 403 was about something else, and the chat stays open', null, false],
+    ['cannot say: the chat stays open', new Error('network down'), false],
+  ])('asks for a chat that no list holds, and the server %s (#24031)', async (_name, answer, closed) => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'ceo'
+    vi.mocked(chatRepository.getChatList).mockResolvedValue([])
+    if (answer) vi.mocked(chatRepository.getChatMessages).mockRejectedValue(answer)
+    const controller = new ChatController()
+    ;(controller as unknown as { retryDelay: number }).retryDelay = 0
+
+    await expect(controller.sendMessage('hello')).rejects.toBeDefined()
+
+    expect(store.currentSessionId).toBe(closed ? null : 'ceo')
+    if (closed) expect(chatRepository.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the chat alone that was opened while the server was asked (#24031)', () => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'mine' // the saved chat of another page, not in this list
+    dropGoneChat(store, 'ceo')
+    expect([store.currentSessionId, store.sessions]).toEqual(['mine', []])
+  })
+
+  it('lets go of a chat that is gone before it asks for the list, so a list that fails cannot keep it (#24031)', async () => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'ceo'
+    vi.mocked(chatRepository.getChatMessages).mockRejectedValue(forbidden())
+    const heldWhenAsked: string[][] = []
+    vi.mocked(chatRepository.getChatList).mockImplementation(async () => {
+      heldWhenAsked.push(store.sessions.map((s) => s.id))
+      throw new Error('network down')
+    })
+
+    await expect(new ChatController().sendMessage('hello')).rejects.toBeInstanceOf(CompanyRefusalHandled)
+
+    expect(heldWhenAsked).toEqual([[]])
+    expect([store.currentSessionId, store.sessions]).toEqual([null, []])
   })
 })
