@@ -18,7 +18,7 @@ from fastapi import HTTPException, Request
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.security.constant_time import secure_compare
-from autobot_shared.service_signing import _service_signature
+from autobot_shared.service_signing import _service_signature, service_key_name
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_90_DAYS
 from utils.catalog_http_exceptions import raise_auth_error, raise_server_error
@@ -63,7 +63,7 @@ class ServiceAuthManager:
             service_id: Unique identifier for the service (e.g., 'main-backend', 'npu-worker')
             key_hex: Hex-encoded key, as returned by ``generate_key_material``
         """
-        await self.redis.set(f"service:key:{service_id}", key_hex, ex=TTL_90_DAYS)
+        await self.redis.set(service_key_name(service_id), key_hex, ex=TTL_90_DAYS)
         logger.info("Stored service key for %s", service_id, extra={"service_id": service_id})
 
     async def generate_service_key(self, service_id: str) -> str:
@@ -90,7 +90,7 @@ class ServiceAuthManager:
         Returns:
             Service key if exists, None otherwise
         """
-        key = await self.redis.get(f"service:key:{service_id}")
+        key = await self.redis.get(service_key_name(service_id))
         return key if key else None
 
     def generate_signature(self, service_id: str, service_key: str, method: str, path: str, timestamp: int) -> str:

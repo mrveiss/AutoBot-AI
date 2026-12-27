@@ -1,0 +1,49 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #20750: the signature the backend's service-auth middleware asks for on /api/internal/..., for one
+# request a playbook sends on the SLM's behalf. Signed on the SLM (`delegate_to: localhost`, as
+# read_redis_password.yml), by the same code the SLM itself signs with, so the key stays in the SLM's
+# secrets file: no task argument, variable or process list ever holds it.
+#
+# Import it (import_tasks) right before the request: a signature is valid for a few minutes.
+# Caller sets `slm_sign_method` and `slm_sign_path` (the URL's path). Sets `slm_signed_headers`.
+# With no key it FAILS with a key-free message, so the request is never sent unsigned.
+---
+
+- name: "SLM request | Sign it on the SLM (#20750)"
+  ansible.builtin.command:
+    argv:
+      - "{{ slm_service_key_python | default(autobot.base_dir ~ '/autobot-slm-backend/venv/bin/python') }}"
+      - "-m"
+      - "autobot_shared.slm_service_key"
+      - "--secrets-file"
+      - "{{ internal_api_key_canonical_file | default('/etc/autobot/slm-secrets.env') }}"
+      - "sign"
+      - "{{ slm_sign_method }}"
+      - "{{ slm_sign_path }}"
+  environment:
+    PYTHONPATH: "{{ slm_service_key_pythonpath | default(autobot.base_dir) }}"
+    PYTHONDONTWRITEBYTECODE: "1"
+  register: _slm_signature
+  changed_when: false
+  failed_when: false
+  delegate_to: localhost
+  become: false  # as resolve_internal_api_key.yml: the SLM reads its own file
+  no_log: true
+
+- name: "SLM request | Refuse to send it unsigned (#20750)"
+  ansible.builtin.fail:
+    msg: >-
+      the SLM could not sign the request (no signing key in its secrets file, or the signer failed), so
+      it was not sent
+  when:
+    - not ansible_check_mode
+    - _slm_signature.rc | default(1) != 0
+
+- name: "SLM request | Keep the signed headers for the next request (#20750)"
+  ansible.builtin.set_fact:
+    slm_signed_headers: "{{ _slm_signature.stdout | default('{}', true) | from_json }}"
+  no_log: true

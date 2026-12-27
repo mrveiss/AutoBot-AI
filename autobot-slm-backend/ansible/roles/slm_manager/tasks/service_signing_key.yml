@@ -1,0 +1,86 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #20750: the key the SLM signs its requests to the backend's internal routes with. Nothing ever
+# created it, so the backend refused every such request. The builtin updater (update-all-nodes.yml
+# Play 1) and the installer (provision-fleet-roles.yml, after the data layer) include this file.
+#
+# autobot_shared/slm_service_key.py decides. It creates a key only when the SLM's secrets file AND
+# Redis are both confirmed to hold none, puts the SLM's same key back when the Redis copy expired,
+# and renews the expiry when both hold the same key. One side only, two different keys or a side that
+# cannot be read is reported and nothing is changed: that needs a person's approval (#17038).
+#
+# It runs as root because install.sh leaves the secrets file 640 root:<service user>. The line is added
+# in place, so the file's owner and rights stay what they are.
+#
+# It must ask the Redis the backend asks. That is `redis_host`, or the one node with the redis role: the
+# updater's inventory names no `redis_host`, and the role's loopback default is another Redis, or none, when
+# Redis runs elsewhere. With no such node, or several, it is unknown: reported, and nothing is created.
+#
+# No failure here stops an update or an install; `slm_service_key_report` says what happened.
+---
+
+- name: "SLM | Ensure the SLM's signing key without ever failing the run (#20750)"
+  tags: ['slm', 'secrets']
+  block:
+    - name: "SLM | Resolve the fleet's Redis for the signing key (#20750)"
+      ansible.builtin.set_fact:
+        _slm_signing_redis_host: >-
+          {{ slm_manager_redis_host if (redis_host is defined or groups['redis'] | default([]) == [inventory_hostname])
+             else (hostvars[groups['redis'][0]]['ansible_host'] | default('')
+                   if groups['redis'] | default([]) | length == 1 else '') }}
+      no_log: true
+
+    - name: "SLM | Create, put back or renew the SLM's signing key (#20750)"
+      ansible.builtin.command:
+        argv:
+          - "{{ slm_backend_dir }}/venv/bin/python"
+          - "-m"
+          - "autobot_shared.slm_service_key"
+          - "--secrets-file"
+          - "{{ slm_credentials_dir }}/{{ slm_credentials_file }}"
+          - "ensure"
+      environment:
+        PYTHONPATH: "{{ slm_base_dir }}"
+        PYTHONDONTWRITEBYTECODE: "1"
+        AUTOBOT_PROJECT_ROOT: "{{ slm_base_dir }}"
+        REDIS_HOST: "{{ _slm_signing_redis_host }}"
+        AUTOBOT_REDIS_HOST: "{{ _slm_signing_redis_host }}"
+      register: _slm_service_key_result
+      changed_when: (_slm_service_key_result.stdout | default('{}', true) | from_json).outcome | default('') in ['created', 'put_back']
+      timeout: "{{ [lookup('env', 'AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S') | int(900), 1] | max }}"  # as every optional step
+      become: true
+      no_log: true
+      when: _slm_signing_redis_host | length > 0
+
+    - name: "SLM | Note where the SLM's signing key stands (#20750)"
+      ansible.builtin.set_fact:
+        slm_service_key_report: "{{ (_slm_service_key_result.stdout | from_json).report }}"
+      no_log: true
+      when:
+        - not ansible_check_mode
+        - _slm_signing_redis_host | length > 0
+
+    - name: "SLM | Note that the fleet's Redis is unknown (#20750)"
+      ansible.builtin.set_fact:
+        slm_service_key_report: >-
+          FINDING #20750: this run's inventory does not name one Redis (no redis_host, and not exactly one node
+          with the redis role), so the SLM's signing key was neither checked nor created.
+      no_log: true
+      when: _slm_signing_redis_host | length == 0
+
+  rescue:
+    # Names no error text: whatever failed may have quoted the file or a setting.
+    - name: "SLM | Note that the signing key step failed (#20750)"
+      ansible.builtin.set_fact:
+        slm_service_key_report: >-
+          FINDING #20750: the step that creates or renews the SLM's signing key failed, so whether the
+          SLM can sign its requests to the backend is unknown. Nothing was replaced; the run continues.
+
+- name: "SLM | Say where the SLM's signing key stands (#20750)"
+  ansible.builtin.debug:
+    msg: "SLM signing key: {{ slm_service_key_report }}"
+  when: slm_service_key_report is defined
+  tags: ['slm', 'secrets']

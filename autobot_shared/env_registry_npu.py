@@ -73,6 +73,30 @@ _register(
     "slm",
 )
 _register(
+    "SLM_SERVICE_KEY",
+    str,
+    "",
+    "Key the SLM signs its requests to the backend's internal routes with; Redis holds the same one. "
+    "The installer or the builtin updater creates it in slm-secrets.env, once, and never replaces it. "
+    "Empty means the SLM refuses to send those requests (#20750).",
+    "slm",
+)
+_register(
+    "SLM_SERVICE_ID",
+    str,
+    "slm-backend",
+    "Service id the SLM signs as; the name its key is stored under in Redis (#20750).",
+    "slm",
+)
+_register(
+    "SLM_SECRETS_FILE",
+    str,
+    "",
+    "The secrets file the SLM's unit loads, set by the unit itself, so a signing key created while the "
+    "SLM runs is found without a restart. Empty means only the environment is read (#20750).",
+    "slm",
+)
+_register(
     "SLM_JWT_SECRET_FILE",
     str,
     "",

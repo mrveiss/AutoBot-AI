@@ -6,7 +6,7 @@
 Canonical service-to-service request signing.
 
 Holds the HMAC-SHA256 signature formula shared by the caller side
-(``autobot_shared.http_client.sign_request``) and the receiver side
+(:func:`sign_request`) and the receiver side
 (``security.service_auth.ServiceAuthManager.generate_signature``).
 
 This module depends on nothing but the standard library. That is its
@@ -20,6 +20,7 @@ without an HTTP stack.
 
 import hashlib
 import hmac
+from typing import Dict
 
 #: Headers of a body-covering request signature (:func:`request_signature`).
 NONCE_HEADER = "X-Service-Nonce"
@@ -41,7 +42,7 @@ def _service_signature(
     Canonical HMAC-SHA256 signature for service-to-service requests (#12766).
 
     Single source of truth for the signature computation shared by
-    ``autobot_shared.http_client.sign_request`` (caller side) and
+    :func:`sign_request` (caller side) and
     ``security.service_auth.ServiceAuthManager.generate_signature``
     (receiver side, ``autobot-backend``) — the two previously duplicated an
     identical ``hmac.new(key, "service_id:method:path:timestamp", sha256)``
@@ -67,6 +68,50 @@ def _service_signature(
         message.encode(encoding="utf-8"),
         hashlib.sha256,
     ).hexdigest()
+
+
+def service_key_name(service_id: str) -> str:
+    """The Redis key (database ``main``) holding *service_id*'s signing key, for writer and verifier alike."""
+    return f"service:key:{service_id}"
+
+
+def sign_request(
+    service_id: str,
+    service_key: str,
+    method: str,
+    path: str,
+    timestamp: int,
+) -> Dict[str, str]:
+    """
+    Generate HMAC-SHA256 authentication headers for service-to-service requests.
+
+    Produces the three headers that ``ServiceAuthManager.validate_signature``
+    expects on the receiving end:
+
+    * ``X-Service-ID``        — caller's service identifier
+    * ``X-Service-Signature`` — HMAC-SHA256 over ``service_id:method:path:timestamp``
+    * ``X-Service-Timestamp`` — Unix epoch seconds as a decimal string
+
+    This is a pure, synchronous function with no I/O — safe to call from any
+    async or sync context.
+
+    Args:
+        service_id: This service's identifier (e.g. ``'main-backend'``).
+        service_key: 256-bit hex-encoded secret shared with the destination.
+        method: HTTP method in upper-case (e.g. ``'GET'``, ``'POST'``).
+        path: URL path component only (e.g. ``'/api/inference'``).
+        timestamp: Unix timestamp (seconds).  Must be within the receiver's
+            replay-attack window (default ±300 s).
+
+    Returns:
+        Dict mapping header name → value, ready to merge into request headers.
+    """
+    signature = _service_signature(service_id, method, path, timestamp, service_key)
+    return {
+        "X-Service-ID": service_id,
+        "X-Service-Signature": signature,
+        "X-Service-Timestamp": str(timestamp),
+    }
 
 
 def request_signature(
@@ -114,4 +159,6 @@ __all__ = [
     "REQUEST_SIGNATURE_VERSION",
     "_service_signature",
     "request_signature",
+    "service_key_name",
+    "sign_request",
 ]

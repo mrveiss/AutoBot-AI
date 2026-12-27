@@ -67,15 +67,19 @@ async def propose_password_deletion(node: Node) -> bool:
         )
         return False
     base_url = node_proxy.resolve_node_url(settings.authority_base_url)
-    if not base_url or not node_proxy.internal_api_key():
-        logger.warning("Deletion of node %s's stored SSH password not proposed: backend URL or key unset", node.node_id)
+    if not base_url or not node_proxy.can_call_internal_routes():
+        logger.warning(
+            "Deletion of node %s's stored SSH password not proposed: backend URL or a key unset", node.node_id
+        )
         return False
     body: dict[str, Any] = {"action": SSH_PASSWORD_DELETE.name, "node_id": node.node_id}
     url = f"{base_url}{PROPOSAL_PATH}"
     try:
         await assert_egress_policy(url)  # #17576: the backend's address comes from config, still checked
         async with node_proxy.node_client() as client:
-            response = await client.post(url, json=body, headers=node_proxy.internal_headers())
+            response = await client.post(
+                url, json=body, headers=node_proxy.signed_internal_headers("POST", PROPOSAL_PATH)
+            )
         response.raise_for_status()
     except (httpx.HTTPError, EgressBlockedError) as exc:  # enrollment has committed: this never raises out
         if isinstance(exc, EgressBlockedError):
@@ -110,16 +114,17 @@ class DeletionRefused(Exception):
 async def _claim_approval(approval_id: uuid.UUID, node_id: str) -> None:
     """Have the backend verify the approval is a human's, for this node, and unused -- and spend it."""
     base_url = node_proxy.resolve_node_url(settings.authority_base_url)
-    if not base_url or not node_proxy.internal_api_key():
+    if not base_url or not node_proxy.can_call_internal_routes():
         raise DeletionRefused(503, "the backend cannot be asked to verify the approval")
-    url = f"{base_url}{claim_path(str(approval_id))}"
+    path = claim_path(str(approval_id))
+    url = f"{base_url}{path}"
     try:
         await assert_egress_policy(url)  # #17576
         async with node_proxy.node_client() as client:
             response = await client.post(
                 url,
                 json={"action": SSH_PASSWORD_DELETE.name, "node_id": node_id},
-                headers=node_proxy.internal_headers(),
+                headers=node_proxy.signed_internal_headers("POST", path),
             )
     except EgressBlockedError as exc:
         raise DeletionRefused(503, "the backend's address is refused by the egress policy") from exc

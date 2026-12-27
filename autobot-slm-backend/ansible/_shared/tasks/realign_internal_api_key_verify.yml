@@ -11,14 +11,35 @@
 # restarted backend authenticates the SLM's key. If it doesn't, the outcome is reported as failed with
 # the OLD key, and the run stops on this node saying what state it is in. Nothing is rolled back blindly:
 # the env files hold the SLM's key, and whichever key the running backend took is what it now accepts.
+#
+# Both reports go to the same route, so one signature (sign_slm_request.yml) covers them.
 ---
+
+- name: "Internal key | Sign the outcome report without ever failing the update (#20750, #21343)"
+  block:
+    - name: "Internal key | Sign the outcome report (#20750)"
+      ansible.builtin.import_tasks: sign_slm_request.yml
+      vars:
+        slm_sign_method: POST
+        slm_sign_path: "/api/internal/slm/credential-approvals/{{ internal_api_key_realign_approval_id }}/outcome"
+
+    - name: "Internal key | The outcome report is signed (#20750)"
+      ansible.builtin.set_fact:
+        _internal_key_outcome_signed: true
+
+  rescue:
+    - name: "Internal key | WARNING: the outcome could not be signed, so it was not sent (#20750)"
+      ansible.builtin.set_fact:
+        _internal_key_outcome_signed: false
+        internal_api_key_realign_report: >-
+          FINDING #20750: this node's backend env files now hold the SLM's AUTOBOT_INTERNAL_API_KEY, but the SLM could
+          not sign the outcome report. It was not sent, the new key was not checked, and the approval shows no outcome.
 
 - name: "Internal key | Report the applied realign, with the new key (#20750)"
   ansible.builtin.uri:
     url: "{{ internal_api_key_backend_url }}/api/internal/slm/credential-approvals/{{ internal_api_key_realign_approval_id }}/outcome"
     method: POST
-    headers:
-      X-Internal-API-Key: "{{ internal_api_key_canonical }}"
+    headers: "{{ slm_signed_headers | combine({'X-Internal-API-Key': internal_api_key_canonical}) }}"
     body_format: json
     body:
       action: slm_backend_internal_key_realign
@@ -28,13 +49,13 @@
   register: _internal_key_realign_applied
   failed_when: false
   no_log: true
+  when: _internal_key_outcome_signed | bool
 
 - name: "Internal key | Report the failed realign, with the old key (#20750)"
   ansible.builtin.uri:
     url: "{{ internal_api_key_backend_url }}/api/internal/slm/credential-approvals/{{ internal_api_key_realign_approval_id }}/outcome"
     method: POST
-    headers:
-      X-Internal-API-Key: "{{ internal_api_key_realign_old_key }}"
+    headers: "{{ slm_signed_headers | combine({'X-Internal-API-Key': internal_api_key_realign_old_key}) }}"
     body_format: json
     body:
       action: slm_backend_internal_key_realign
@@ -46,7 +67,9 @@
   register: _internal_key_realign_failed_report
   failed_when: false
   no_log: true
-  when: _internal_key_realign_applied.status | default(0) != 204
+  when:
+    - _internal_key_outcome_signed | bool
+    - _internal_key_realign_applied.status | default(0) != 204
 
 - name: "Internal key | The realign did not take: say what state the node is in (#20750)"
   ansible.builtin.fail:
@@ -57,4 +80,6 @@
          if _internal_key_realign_failed_report.status | default(0) == 204
          else 'The backend accepts neither key now; the outcome could not be recorded. Check the backend process and its env file.' }}
       Nothing was rolled back.
-  when: _internal_key_realign_applied.status | default(0) != 204
+  when:
+    - _internal_key_outcome_signed | bool
+    - _internal_key_realign_applied.status | default(0) != 204
