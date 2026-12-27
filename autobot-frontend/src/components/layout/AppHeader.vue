@@ -33,10 +33,11 @@
       <TopNavLinks :items="navItems" />
       <span class="flex-1 lg:hidden" aria-hidden="true"></span>
 
-      <div class="hidden sm:block"><NavIconCluster /></div>
+      <div class="hidden sm:block"><NavIconCluster ref="iconCluster" /></div>
       <ProfileMenu class="ms-2" @open-profile="emit('open-profile')" @open-status="emit('open-status')" />
 
       <button
+        ref="menuButton"
         type="button"
         class="inline-flex items-center justify-center rounded p-2 text-autobot-text-primary hover:bg-autobot-bg-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-autobot-primary lg:hidden"
         aria-controls="mobile-nav"
@@ -111,10 +112,17 @@ const navItems = computed(() =>
 
 const { setMode } = useUiMode()
 const announceMode = useUiModeAnnouncer()
+const iconCluster = ref<InstanceType<typeof NavIconCluster> | null>(null)
+const menuButton = ref<HTMLButtonElement | null>(null)
 
 function showAllFeatures(): void {
   setMode('full')
   announceMode('full')
+  // The note holding this button is display:none in Full mode; focus would fall to <body> (#22098). On a phone the
+  // mode toggle is not displayed and takes no focus, so there it goes to the menu button.
+  const pressed = document.activeElement
+  iconCluster.value?.focusModeToggle()
+  if (document.activeElement === pressed || document.activeElement === document.body) menuButton.value?.focus()
 }
 
 function closeThen(event: 'open-profile' | 'open-status'): void {
