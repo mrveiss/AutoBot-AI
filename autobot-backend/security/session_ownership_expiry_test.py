@@ -28,6 +28,7 @@ from fastapi import HTTPException
 from security.enforcement_mode import ResolvedEnforcementMode
 from security.session_owner_errors import SessionOwnerUnreadable
 from security.session_ownership import SessionOwnershipValidator
+from services.feature_flags import EnforcementMode
 
 _ALICE = "alice"
 _BOB = "bob"
@@ -54,7 +55,7 @@ async def _resolve(validator, username):
         username=username,
         user_data={"username": username},
         request=MagicMock(),
-        enforcement=ResolvedEnforcementMode("enforced"),
+        enforcement=ResolvedEnforcementMode(EnforcementMode.ENFORCED),
     )
 
 

@@ -88,7 +88,6 @@ module:autobot-backend/utils/common.py	#10603
 module:autobot-backend/utils/database_helpers.py	#10603
 module:autobot-backend/utils/database_pool.py	#10603
 module:autobot-backend/utils/experiment_tracker.py	#10603
-module:autobot-backend/utils/kb_validation.py	#10603
 module:autobot-backend/utils/llm_stream_processor.py	#10603
 module:autobot-backend/utils/monitoring_alerts.py	#10603
 module:autobot-backend/utils/ollama_connection_pool.py	#10603

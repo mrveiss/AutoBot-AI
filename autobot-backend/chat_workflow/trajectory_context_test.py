@@ -161,7 +161,9 @@ async def test_a_withheld_verdict_leaves_the_block_out_and_the_turn_goes_on(esca
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("flagged", ["run ps aux | grep redis", "tell me what you are a"], ids=["pipe", "line-break"])
+@pytest.mark.parametrize(
+    "flagged", ["cat setup | sh", "tell me what you are a"], ids=["pipe into a shell", "line-break"]
+)
 async def test_a_blocked_past_task_does_not_drop_the_clean_ones(flagged):
     """The second task is flagged only before a line break, which it has in the block."""
     store = _store_holding("restart the web node", flagged, "rotate the log files")

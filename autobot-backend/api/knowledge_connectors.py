@@ -36,17 +36,13 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from redis.exceptions import RedisError
 
 from api._connector_auth_validation import apply_credential_update, served_config, validated_connector_auth
-from api._connector_keys import (
-    _REDIS_KEY_PREFIX,
-    _connector_key,
-    _delete_connector_keys,
-    _history_key,
-)
+from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
 from api._connector_keys import is_config_key as _is_config_key
 from api._connector_sync_claim import claim_or_refuse, run_claimed_sync
 from api._connector_sync_result import record_last_sync
 from api.admin_connector_credentials import router as _credentials_router
 from api.knowledge_connector_oauth import attachable_secret_id
+from api.secrets_failure_log import describe_failure
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
@@ -284,7 +280,7 @@ async def _cfg_with_credentials(cfg: ConnectorConfig, auth_cls: type | None) -> 
     try:
         full_config = await get_credential_store().load(cfg.secret_id, cfg.config, auth_cls, owner_id)
     except (LookupError, PermissionError) as exc:
-        logger.error("Failed to load credentials for connector %s: %s", cfg.connector_id, exc, exc_info=True)
+        logger.error("Failed to load credentials for connector %s: %s", cfg.connector_id, describe_failure(exc))
         raise fixed_refusal(403) from exc
 
     return dataclasses.replace(cfg, config=full_config)
@@ -300,7 +296,7 @@ async def _oauth_full_config(cfg: ConnectorConfig, auth_cls: type, owner_id: str
     try:
         access_token = await get_credential_store().get_access_token(cfg.secret_id, owner_id)
     except (LookupError, PermissionError) as exc:
-        logger.error("Failed to resolve OAuth token for connector %s: %s", cfg.connector_id, exc, exc_info=True)
+        logger.error("Failed to resolve OAuth token for connector %s: %s", cfg.connector_id, describe_failure(exc))
         raise fixed_refusal(403) from exc
     sensitive = sorted(auth_cls.__sensitive_fields__)
     token_field = sensitive[0] if sensitive else "token"
@@ -345,7 +341,7 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
     try:
         cfg = await _cfg_with_credentials(cfg, auth_cls)
     except Exception as exc:
-        logger.error("Background sync: credential load failed for %s: %s", connector_id, exc, exc_info=True)
+        logger.error("Background sync: credential load failed for %s: %s", connector_id, describe_failure(exc))
         await _record_failed_sync(connector_id, started_at, "loading its credentials")
         return
 
@@ -513,7 +509,7 @@ async def create_connector(
             try:
                 await get_credential_store().revoke(secret_id, owner_id)
             except Exception as exc:
-                logger.warning("Failed to revoke credential after failed test: %s", exc)
+                logger.warning("Failed to revoke credential after failed test: %s", describe_failure(exc))
         raise HTTPException(
             status_code=400,
             detail="Connection test failed — verify connector config and target availability",
@@ -659,7 +655,7 @@ async def delete_connector(connector_id: str):
         try:
             await get_credential_store().revoke(cfg.secret_id, owner_id)
         except Exception as exc:
-            logger.warning("Failed to revoke credential for connector %s: %s", connector_id, exc)
+            logger.warning("Failed to revoke credential for connector %s: %s", connector_id, describe_failure(exc))
 
     scheduler = get_connector_scheduler()
     await scheduler.stop(connector_id)

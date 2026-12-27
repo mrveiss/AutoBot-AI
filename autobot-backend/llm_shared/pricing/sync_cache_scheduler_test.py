@@ -5,7 +5,7 @@
 """`PricingCacheScheduler`'s tick contract (#16230, #16233 AC3).
 
 Separate from `sync_cache_test.py` because this is the half that needs
-`llc.scheduler.base`, and therefore Python 3.11+. Keeping it here means a
+`autobot_shared.poll_loop_scheduler`, and therefore Python 3.11+. Keeping it here means a
 sub-floor interpreter loses these tests and nothing else -- rather than losing
 every cache test at collect time, which is what the combined file did.
 """

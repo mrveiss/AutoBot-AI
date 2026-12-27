@@ -33,6 +33,7 @@
 #   - autobot-backend/services/knowledge/sync_queue.py            (SyncStatus — domain sync states)
 #   - autobot-backend/services/load_balancer.py                   (WorkerStatus — load-balancer states)
 #   - autobot-backend/services/provider_health/base.py            (ProviderHealthStatus — health, separate concept)
+#   - autobot-backend/llc/models/enums.py                         (Company OS enums' one home — portfolio, program and project states)
 #
 # Suppression: append `# noqa: status-shape` to the offending line (last resort).
 
@@ -87,6 +88,7 @@ EXEMPT_PATHS=(
     "autobot-backend/utils/todowrite_optimizer.py"
     "autobot_shared/plugin_sdk/base.py"
     "autobot-backend/llc/services/company_os/plan_types.py"
+    "autobot-backend/llc/models/enums.py"
 )
 
 is_exempt() {

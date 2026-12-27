@@ -17,13 +17,20 @@
     <div v-if="!companyId" class="flex h-full items-center justify-center text-autobot-text-muted">
       {{ $t('llc.ceoChat.selectCompany') }}
     </div>
+    <!-- In place of the chat: a message sent now would start a chat outside this company -->
+    <BaseAlert v-else-if="openFailed" variant="error" class="m-5" :message="$t('llc.ceoChat.openFailed')" data-testid="ceo-chat-open-failed">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" @click="retry">{{ $t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
     <ChatInterface v-else />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { BaseAlert, BaseButton } from '@autobot/ui'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
@@ -39,6 +46,7 @@ const route = useRoute()
 const companyId = computed(() => (route.params.companyId as string) ?? '')
 
 let scoped = false
+const openFailed = ref(false)
 const chatStore = useChatStore()
 const controller = useChatController()
 
@@ -82,6 +90,7 @@ async function enterScope(id: string) {
   const isNewestVisit = beginCompanyVisit(id)
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
+  openFailed.value = false
   try {
     // Throws on a failed storage read (unlike prime/leave, which have no way to report it): a replacement must
     // never be created over a saved chat that merely could not be read.
@@ -96,6 +105,7 @@ async function enterScope(id: string) {
     await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isNewestVisit)
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
+    if (isCurrent()) openFailed.value = true
   }
 }
 
@@ -126,6 +136,11 @@ function primeCompanySession(id: string) {
   chatStore.currentSessionId = id ? readSurfaceSessionOrUnknown(companySessionKey(id)) : null
 }
 primeCompanySession(companyId.value)
+
+function retry() {
+  primeCompanySession(companyId.value)
+  void enterScope(companyId.value)
+}
 
 onMounted(() => enterScope(companyId.value))
 watch(companyId, async (id) => {

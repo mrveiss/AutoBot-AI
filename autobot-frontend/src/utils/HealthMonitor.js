@@ -9,6 +9,7 @@
 import { cacheBuster } from './CacheBuster.js';
 import { createLogger } from '@/utils/debugUtils';
 import { fetchWithAuth } from '@/utils/fetchWithAuth';
+import { silenceLimit } from '@/utils/silenceLimit';
 import { getApiBase } from '@/config/ssot-config';
 
 // Create scoped logger for HealthMonitor
@@ -275,19 +276,15 @@ class HealthMonitor {
     async checkBackendHealth() {
         const startTime = performance.now();
 
+        const silence = silenceLimit(8000); // 8 second timeout, for the headers and for a body that stalls (#23996)
         try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
-
             const response = await fetchWithAuth(`${getApiBase()}/system/health`, {
-                signal: controller.signal,
+                signal: silence.signal,
                 headers: cacheBuster.getBustHeaders()
             });
 
-            clearTimeout(timeoutId);
-
             if (response.ok) {
-                const healthData = await response.json();
+                const healthData = await silence.follow(response).json();
 
                 // Extract initialization status if available
                 if (healthData.initialization) {
@@ -320,6 +317,8 @@ class HealthMonitor {
                 error: error.message,
                 consecutiveFailures: this.consecutiveFailures.backend
             };
+        } finally {
+            silence.stop();
         }
     }
 

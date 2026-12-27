@@ -11,12 +11,12 @@ dataclass + coercion logic.
 """
 
 import json
-import logging
 
 from autobot_shared.http_egress_guard import assert_egress_policy
+from autobot_shared.logging_manager import get_logger
 from services.slm_client import get_slm_client
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 async def fetch_slm_policy_json(key: str) -> dict | None:

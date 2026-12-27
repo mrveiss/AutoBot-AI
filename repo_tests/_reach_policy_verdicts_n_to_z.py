@@ -166,6 +166,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
     ),
+    "secret-names-out-of-logs-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python files named after secrets, credentials or a vault, plus a short list, under three roots; "
+        "all tracked Python grows at its own rate, so a share would sink with nothing wrong (#21900).",
+    ),
     "session-ownership-validator-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

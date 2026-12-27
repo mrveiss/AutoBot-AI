@@ -230,11 +230,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         "the one enumeration of every tracked compose file at any depth (#17500); the stacks under "
         "autobot-infrastructure/ are outside the python filter's trees",
     ),
-    "docker/*.yml": (
-        {"repo_tests/_compose_files.py"},
-        "the one compose-file enumeration (#17500), shared by the ChromaDB bind (#15317) and "
-        "exposure/credentials guards; `docker/` is outside the python filter's trees",
-    ),
     "libs/autobot-sdk-ts/src/resources/*.ts": (
         {"repo_tests/sdk_ts_request_contract_test.py"},
         "reads the TS SDK's own resource-method source to check it against the backend's routes (#15528, "

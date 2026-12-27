@@ -41,6 +41,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
 from chat_history.context_overflow import ConversationSummarizer
+from chat_history.message_schema import NOTICE_MESSAGE_TYPES, message_type
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.ownership_index import drop_ownership_unless_admin
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
@@ -427,7 +428,7 @@ class ChatKnowledgeManager:
         if not chat_history or not chat_history.get("messages"):
             raise ValueError(f"No chat history found for {chat_id}")
 
-        messages = chat_history["messages"]
+        messages = [m for m in chat_history["messages"] if message_type(m) not in NOTICE_MESSAGE_TYPES]
         if not include_system_messages:
             messages = [m for m in messages if m.get("role") != CategoryDefaults.ROLE_SYSTEM]
 

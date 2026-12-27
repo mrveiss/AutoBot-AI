@@ -7,7 +7,7 @@
 Runs every 60 seconds. Finds heartbeat runs where status='running' and
 started_at is older than the per-agent timeout (default 30 minutes).
 For each stuck run:
-  1. Marks the run status = timed_out
+  1. Marks the run status = timeout
   2. Calls adapter.cancel() (best-effort)
   3. Releases every checkout the run made (keyed on checkout_run_id; its Redis fence is dropped
      once the transaction commits), one activity entry per item. An item still in progress is set to
@@ -31,11 +31,12 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 from autobot_shared.redis_client import get_async_redis_client
 from user_management.database import get_async_session_factory
 
 from ..models.activity import ActorType
-from ..models.enums import ActivityEventType, WorkItemStatus, WorkItemType
+from ..models.enums import ActivityEventType, LLCRunStatus, WorkItemStatus, WorkItemType
 from ..models.heartbeat_run import LLCHeartbeatRun
 from ..models.sprint import LLCProject
 from ..models.work_item import LLCWorkItem
@@ -44,7 +45,7 @@ from ..services.activity_log import LLCActivityLogService
 from ..services.actor import audit
 from ..services.run_checkouts import ReleasedCheckout, ReleaseWhy, drop_released_fences, release_checkouts_for_run
 from ..services.work_item_hierarchy import HierarchyViolation, parent_if_allowed
-from .base import PollLoopScheduler
+from ..services.work_item_references import own_goal_or_none
 from .dispatch_gate import agent_ref_block_reason
 
 logger = get_logger(__name__)
@@ -147,8 +148,8 @@ class LivenessMonitor(PollLoopScheduler):
             run.started_at,
         )
 
-        # Step 1: Mark run as timed_out
-        run.status = "timed_out"
+        # Step 1: Mark the run as timed out, with the value every other writer uses (#14772)
+        run.status = LLCRunStatus.TIMEOUT.value
         run.finished_at = datetime.now(tz=timezone.utc)
         session.add(run)
 
@@ -192,7 +193,7 @@ class LivenessMonitor(PollLoopScheduler):
         title = f"Recovery: agent {agent_id} timed out on {identifier}"
         description = (
             f"Automatic recovery item. Run {run.id} for agent {agent_id} "
-            f"exceeded the liveness timeout and was marked timed_out. "
+            f"exceeded the liveness timeout and was marked {LLCRunStatus.TIMEOUT.value}. "
             f"{_released_sentence(released_items or ([work_item] if work_item else []))}"
             f"Investigate and unblock manually."
         )
@@ -208,6 +209,7 @@ class LivenessMonitor(PollLoopScheduler):
             str(work_item.parent_id) if work_item and work_item.parent_id else None,
             project_id,
         )
+        goal_id = await own_goal_or_none(session, company_id, work_item.goal_id if work_item else None)
         try:
             await svc.create(
                 session,
@@ -219,7 +221,7 @@ class LivenessMonitor(PollLoopScheduler):
                 assignee_agent_id=await self._resolve_manager(session, company_id, agent_id),
                 parent_id=parent_id,
                 project_id=project_id,
-                goal_id=str(work_item.goal_id) if work_item and work_item.goal_id else None,
+                goal_id=str(goal_id) if goal_id else None,
             )
         except HierarchyViolation as exc:
             recovery = _UnfiledRecovery(company_id, f"{title}. {description}", exc, run, agent_id)
@@ -258,7 +260,7 @@ class LivenessMonitor(PollLoopScheduler):
             event_type=ActivityEventType.HEARTBEAT_FAILED,
             entity_type="heartbeat_run",
             entity_id=str(run.id),
-            after={"status": "timed_out"},
+            after={"status": LLCRunStatus.TIMEOUT.value},
             metadata={"agent_id": str(agent_id), "reason": LIVENESS_REASON},
         )
 

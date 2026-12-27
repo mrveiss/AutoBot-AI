@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from autobot_shared.field_encryption import FieldDecryptionError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 
 logger = get_logger(__name__)
 
@@ -30,5 +31,5 @@ def register_credential_handlers(app: FastAPI) -> None:
     @app.exception_handler(FieldDecryptionError)
     async def _credential_unreadable(request: Request, exc: FieldDecryptionError) -> JSONResponse:
         # The message names where the value is stored, never the value.
-        logger.error("stored credential unreadable on %s %s: %s", request.method, request.url.path, exc)
+        logger.error("stored credential unreadable on %s %s: %s", request.method, request.url.path, safe_log_text(exc))
         return JSONResponse(status_code=503, content={"detail": CREDENTIAL_UNREADABLE})

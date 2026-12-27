@@ -152,6 +152,6 @@ autobot-frontend/src/views/WorkflowBuilderView.vue	3
 autobot-frontend/src/views/llc/CompanyCreationWizard.vue	2
 autobot-frontend/src/views/llc/CompanySelectorView.vue
 autobot-frontend/src/views/llc/CostDashboard.vue
-autobot-frontend/src/views/llc/HeartbeatMonitor.vue	3
+autobot-frontend/src/views/llc/HeartbeatMonitor.vue	2
 autobot-frontend/src/views/llc/ProjectBrowserView.vue	3
 autobot-frontend/src/views/voice/VoiceBundleInfo.vue

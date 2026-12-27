@@ -322,14 +322,23 @@ class AgentScorecardService(LLCServiceBase):
         )
 
     def _summarize_run_counts(self, status_counts: Dict[str, int]) -> tuple[int, int, int]:
-        """Collapse {status: count} into (total, terminal, completed) using the canonical classifier."""
+        """Collapse {status: count} into (total, terminal, completed) using the canonical classifier.
+
+        Total over every stored value: the column is a plain string, so a value the enum does not know
+        counts in the total, is logged, and never costs the agent its scorecard (#14772).
+        """
         total = sum(status_counts.values())
         terminal = 0
         completed = 0
         for status, n in status_counts.items():
-            if LLCRunStatus(status).is_terminal():
+            try:
+                run_status = LLCRunStatus(status)
+            except ValueError:
+                logger.warning("Scorecard: %d run(s) have the unknown status %r; counted in the total only", n, status)
+                continue
+            if run_status.is_terminal():
                 terminal += n
-                if status == LLCRunStatus.COMPLETED.value:
+                if run_status is LLCRunStatus.COMPLETED:
                     completed += n
         return total, terminal, completed
 

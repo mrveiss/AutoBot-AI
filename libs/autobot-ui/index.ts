@@ -121,6 +121,13 @@ export {
 } from './src/composables/themeScheme'
 export type { EffectiveTheme, Theme } from './src/composables/themeScheme'
 
+// Layout density names, storage and `data-layout-density` shared by both apps (#22008).
+export {
+  DEFAULT_LAYOUT_DENSITY, LAYOUT_DENSITIES, PREFERENCES_STORAGE_KEY,
+  applyLayoutDensity, normaliseLayoutDensity, readStoredLayoutDensity, writeStoredLayoutDensity,
+} from './src/composables/layoutDensity'
+export type { LayoutDensity } from './src/composables/layoutDensity'
+
 // Dialog-a11y composables — the focus-trap / scroll-lock / focus-restore /
 // initial-focus primitives shared by every dialog and modal consumer.
 export { useFocusTrap, isTabbable, FOCUSABLE_SELECTOR } from './src/composables/useFocusTrap'

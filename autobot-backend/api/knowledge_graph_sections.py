@@ -6,7 +6,6 @@
 
 from typing import Any, Dict, List
 
-from api.knowledge_graph_codebase import codebase_count_for_graph, codebase_nodes_for_graph
 from api.knowledge_graph_facts import FactsPage
 from api.schemas_knowledge_graph import GraphRequest
 from autobot_shared.logging_manager import get_logger
@@ -23,6 +22,7 @@ from knowledge.graph_buckets import (
     section_report,
 )
 from knowledge.own_store import with_own_store
+from module_connections import KNOWLEDGE_CODE_COUNT, KNOWLEDGE_CODE_NODES, connections
 
 logger = get_logger(__name__)
 
@@ -74,11 +74,15 @@ async def _built_buckets(kb: Any, body: GraphRequest, viewer: Any) -> Dict[str, 
 
 async def _fold_codebases(built: Dict[str, Any], body: GraphRequest, current_user: Any, viewer: Any) -> None:
     """Put the per-codebase nodes inside the code section the registry defines; no section of their own (#20945)."""
+    count_codebases = connections.provider(KNOWLEDGE_CODE_COUNT)
+    codebase_nodes = connections.provider(KNOWLEDGE_CODE_NODES)
+    if count_codebases is None or codebase_nodes is None:
+        return  # no module analyses codebases here: the section holds its collections only (#23842)
     if body.offset:  # the nodes sit on page one, but the section's visible total does not change with the page
-        if count := await codebase_count_for_graph(current_user, viewer):
+        if count := await count_codebases(current_user, viewer):
             attach_section_nodes(built, CODE_SECTION_KEY, [], [], total_share=count)
         return
-    nodes, edges = await codebase_nodes_for_graph(current_user, viewer)
+    nodes, edges = await codebase_nodes(current_user, viewer)
     if nodes:
         attach_section_nodes(built, CODE_SECTION_KEY, nodes, edges)
 

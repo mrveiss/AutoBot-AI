@@ -37,6 +37,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
+from project_state_tracker import track_user_action
 from services.user_behavior_analytics import UserEvent, get_behavior_analytics
 
 logger = get_logger(__name__)
@@ -83,6 +84,9 @@ async def track_user_event(
     )
 
     success = await analytics.track_event(event)
+    if success:
+        # Counted by feature and kind, so a client cannot post an event that is logged as a login (#23835).
+        await track_user_action(f"{request.feature}:{request.event_type}")
 
     return {
         "status": "tracked" if success else "failed",

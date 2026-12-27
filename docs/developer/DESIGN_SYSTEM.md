@@ -397,7 +397,7 @@ counterpart); otherwise declare the shared name with the SLM's value.
 | Side | Sources read | Not read |
 |---|---|---|
 | SLM declarations | every `*.css` under `autobot-slm-frontend/src`; the `<style>` blocks and inline `style` values of every `*.vue`; `index.html`; `setProperty('--x')` and `{'--x': v}` in `*.ts` / `*.vue`. Same-line declarations count (`a{--x:1;--y:2}`). | declarations built from a runtime string (`setProperty(name, ...)` with a variable name) |
-| Shared names | the user frontend's `design-tokens.css`, `tailwind.css`, `themes/*.css`, and the kit's `tokens/contract.css` and `tokens/adapter.css` | a name declared only in some other user-frontend component or view is **not** shared |
+| Shared names | the user frontend's `design-tokens.css`, `tailwind.css`, `themes/*.css`, and the kit's `tokens/contract.css`, `tokens/density.css` and `tokens/adapter.css` | a name declared only in some other user-frontend component or view is **not** shared |
 
 Three checks run over that population: an SLM-only name must be in the table above; every `var(--x)` in SLM source must
 resolve to a declared name; and no class list may give a state variant (`hover:`, `focus:`, `active:`,

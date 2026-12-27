@@ -1,0 +1,16 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Machines set up before #17849 have a rule that opens the development port to everyone. A rule for the
+# internal network does not replace it, so it is deleted by itself; deleting an absent rule is a no-op.
+# One home: the frontend role and the two playbooks that serve a development frontend include this file.
+
+- name: "Frontend | Delete the rule that opened the development port to everyone (#17849)"
+  community.general.ufw:
+    rule: allow
+    port: "{{ frontend_port | string }}"
+    proto: tcp
+    delete: true
+  become: true

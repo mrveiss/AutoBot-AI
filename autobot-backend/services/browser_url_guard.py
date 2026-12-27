@@ -46,10 +46,10 @@ import asyncio
 import ipaddress
 import socket
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.url_safety import is_public_url_async
+from autobot_shared.url_safety import is_public_url_async, resolve_egress_addresses
 from services.fleet_registry import FleetSnapshot, fleet_snapshot
 
 logger = get_logger(__name__)
@@ -198,3 +198,32 @@ async def classify_url(url: str) -> UrlDecision:
 async def is_url_allowed(url: str) -> bool:
     """Boolean face of :func:`classify_url`, kept for existing call sites."""
     return (await classify_url(url)).allowed
+
+
+#: Sent to the browser worker only for a trusted caller (#16562). ``operator`` may act on the page an internal
+#: navigation left open; ``internal`` opens an internal address, in a context kept apart from untrusted ones.
+ACCESS_OPERATOR = "operator"
+ACCESS_INTERNAL = "internal"
+
+
+async def _is_internal_address(url: str) -> bool:
+    """True only if the name resolves in time and every address is one the internal listener would dial."""
+    try:
+        await resolve_egress_addresses(urlsplit(url).hostname or "", internal=True)
+    except ValueError:
+        return False
+    return True
+
+
+async def browser_access(params: object, internal_ok: bool) -> dict[str, str]:
+    """The ``access`` entry of a worker payload: empty unless the backend itself vouches for the caller.
+
+    ``internal`` is chosen only for an address that is wholly internal. A public, mixed, slow or failed lookup is
+    ``operator``, which navigates in the public context, where the proxy decides.
+    """
+    if not internal_ok:
+        return {}
+    url = params.get("url") if isinstance(params, dict) else None
+    if url and await _is_internal_address(str(url)):
+        return {"access": ACCESS_INTERNAL}
+    return {"access": ACCESS_OPERATOR}
