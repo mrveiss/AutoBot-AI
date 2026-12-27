@@ -50,7 +50,8 @@ def test_a_node_is_named_by_what_others_use_to_reach_it() -> None:
 def test_a_play_that_gathers_no_facts_reads_them_first() -> None:
     first = yaml.safe_load(_NAMES.read_text(encoding="utf-8"))[0]
     assert first["ansible.builtin.setup"] == {"gather_subset": ["!all", "network"]}
-    assert "ansible_facts['default_ipv4'] is not defined" in first["when"]
+    missing = "ansible_facts['default_ipv4'] is not defined or ansible_facts['fqdn'] is not defined"
+    assert missing in first["when"], "the certificate carries both"
 
 
 @pytest.mark.parametrize("subject", [{"_cert_subject": "/CN=autobot-slm/O=AutoBot"}, {"node_cn": "autobot-slm"}])
