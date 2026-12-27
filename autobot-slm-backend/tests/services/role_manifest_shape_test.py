@@ -12,10 +12,8 @@ exists only for ``role_registry.py``'s own ``models.database``/``sqlalchemy``
 imports, which this module does not have).
 """
 
-import ast
-
 import pytest
-from _slm_role_manifest_fixtures import REGISTRY_SOURCE, REPO_ROOT, real_manifests, registry_role_fields
+from _slm_role_manifest_fixtures import REPO_ROOT, real_manifests, registry_role_fields
 
 from models.manifest import (
     ManifestDeploy,
@@ -387,10 +385,11 @@ def test_one_unparsable_manifest_fails_its_role_not_the_others(tmp_path):
         rms.apply_manifest_shape({"name": "backend"}, manifests, _PLACEHOLDERS)
 
 
-def test_a_role_that_declares_its_own_shape_needs_no_manifest():
-    """tts-worker, vnc and docker have no manifest; their static values stand."""
+def test_a_shape_of_its_own_does_not_replace_a_missing_manifest():
+    """#16025: the manifest is the only declaration; a literal beside it would be the second source again."""
     role = {"name": "tts-worker", "source_paths": ["autobot-tts-worker/"], "target_path": "/x"}
-    assert rms.apply_manifest_shape(dict(role), {}, _PLACEHOLDERS) == role
+    with pytest.raises(rms.RoleManifestMissingError, match="autobot-tts-worker"):
+        rms.apply_manifest_shape(role, {}, _PLACEHOLDERS)
 
 
 def test_a_syncing_manifest_without_a_sync_target_is_refused():
@@ -441,44 +440,44 @@ def test_a_failed_load_is_not_cached_and_the_cache_keys_on_the_placeholders(monk
 # #16025 AC1 -- role shape is declared in one place: the registry restates none of it
 # ---------------------------------------------------------------------------
 
-#: Roles whose registry literal unit is the ONLY declaration: no manifest names a systemd unit for them.
-_LITERAL_UNIT_ROLES = frozenset({"slm-frontend", "tts-worker", "vnc"})
+#: What a manifest declares; ``apply_manifest_shape`` sets these, so a registry entry naming one is a second source.
+_MANIFEST_OWNED = {
+    "source_paths",
+    "target_path",
+    "systemd_service",
+    "health_check_port",
+    "health_check_path",
+    "ports",
+    "canonical_name",
+}
 
 
-def _registry_unit_literals() -> dict[str, object]:
-    """``role name -> the systemd_service literal`` (str or list) the registry source holds."""
-    tree = ast.parse(REGISTRY_SOURCE.read_text(encoding="utf-8"))
-    found = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Dict):
-            fields = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
-            name, unit = fields.get("name"), fields.get("systemd_service")
-            if isinstance(name, ast.Constant) and "display_name" in fields and unit is not None:
-                found[name.value] = ast.literal_eval(unit)
-    return found
+def test_the_registry_restates_nothing_a_manifest_declares():
+    fields = registry_role_fields()
+    assert len(fields) >= 21, f"only {sorted(fields)} were examined"
+    restated = {name: sorted(_MANIFEST_OWNED & own) for name, own in fields.items() if _MANIFEST_OWNED & own}
+    assert not restated, f"role_registry.py declares what the manifests own: {restated}"
 
 
-def test_the_registry_restates_no_unit_a_manifest_declares():
+def test_the_roles_that_got_their_manifest_last_keep_the_shape_the_registry_gave_them():
+    """#16025: the values are those of the literals they replace."""
     manifests = real_manifests()
-    restated = []
-    for name, fields in registry_role_fields().items():
-        if "systemd_service" not in fields or name in _LITERAL_UNIT_ROLES:
-            continue
-        shaped = rms.apply_manifest_shape(
-            {"name": name, "source_paths": [], "target_path": "/x"}, manifests, _PLACEHOLDERS
-        )
-        if shaped.get("systemd_service"):
-            restated.append(name)
-    assert not restated, f"role_registry.py still declares the unit of manifest-backed roles: {restated}"
+    expected = {
+        "tts-worker": (["autobot-tts-worker/"], f"{_BASE}/autobot-tts-worker", ["autobot-tts-worker"]),
+        "vnc": ([], "/usr/bin/Xtigervnc", ["vnc-server"]),
+        "docker": ([], "", None),
+        "slm-frontend": (["autobot-slm-frontend/"], f"{_BASE}/autobot-slm-frontend", ["nginx"]),
+    }
+    for name, shape in expected.items():
+        role = rms.apply_manifest_shape({"name": name}, manifests, _PLACEHOLDERS)
+        assert (role["source_paths"], role["target_path"], role.get("systemd_service")) == shape, name
 
 
-def test_the_literal_unit_roles_have_no_manifest_unit():
-    manifests = real_manifests()
-    for name in _LITERAL_UNIT_ROLES:
-        shaped = rms.apply_manifest_shape(
-            {"name": name, "source_paths": [], "target_path": "/x"}, manifests, _PLACEHOLDERS
-        )
-        assert not shaped.get("systemd_service"), f"{name} now has a manifest unit; drop its registry literal"
+def test_an_optional_unit_is_not_asked_of_the_role_detector():
+    services = [_svc("main"), _svc("extra", optional=True)]
+    manifest = _manifest("autobot-x", services=services)
+    assert rms.systemd_units("x", manifest, True) == ["main"]
+    assert rms.systemd_units("x", manifest, True, include_optional=True) == ["main", "extra"]
 
 
 def test_the_static_unit_reader_in_repo_tests_agrees_with_the_runtime_projection():
@@ -486,19 +485,20 @@ def test_the_static_unit_reader_in_repo_tests_agrees_with_the_runtime_projection
 
     manifests = real_manifests()
     static = registry_role_units(REPO_ROOT)
-    literals = _registry_unit_literals()
     for name, units in static.items():
-        role = {"name": name, "source_paths": [], "target_path": "/x"}
-        if name in literals:
-            role["systemd_service"] = literals[name]
-        shaped = rms.apply_manifest_shape(role, manifests, _PLACEHOLDERS)
+        shaped = rms.apply_manifest_shape({"name": name}, manifests, _PLACEHOLDERS)
         assert units == (shaped.get("systemd_service") or []), name
 
 
 def test_the_static_unit_reader_defaults_a_missing_type_to_systemd_like_the_manifest_model():
     from repo_tests._registry_role_units import _units_of
 
-    services = [{"name": "untyped"}, {"name": "built", "type": "oneshot"}, {"name": "typed", "type": "systemd"}]
+    services = [
+        {"name": "untyped"},
+        {"name": "built", "type": "oneshot"},
+        {"name": "typed", "type": "systemd"},
+        {"name": "o", "optional": True},
+    ]
     assert _units_of(services, None) == ["untyped", "typed"]
     assert ManifestService(name="untyped").type == ServiceType.SYSTEMD
 

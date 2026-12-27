@@ -19,9 +19,8 @@ manifest's explicit ``role_health`` entry, never inferred from ``health.endpoint
 ``sync_target``), for every role a manifest resolves to. ``sync_target`` is what the code-sync rsyncs INTO, which
 equals the manifest's ``destination`` (the install directory the unit runs from, #21974), except the service-level
 ``sync_target`` of a data directory the role detector probes. A test pins the two together.
-Since #16025 AC1 the registry no longer restates the derived units, health port or health path: a manifest-backed role
-carries none of them in ``role_registry.py`` (only a role no manifest resolves to, or slm-frontend's ``nginx``
-fallback, keeps a literal unit). NOT derived, and still declared only in ``role_registry.py``:
+Since #16025 AC1 every role has a manifest and ``role_registry.py`` restates none of these fields. NOT derived, and
+still declared only in ``role_registry.py``:
 ``display_name``, ``sync_type``, ``auto_restart``, ``post_sync_cmd``, ``required``, ``degraded_without``,
 ``ansible_playbook``.
 """
@@ -91,8 +90,10 @@ def find_role_manifest(role_name: str, manifests: Dict[str, RoleManifest]) -> Tu
     return None, False
 
 
-def systemd_units(role_name: str, manifest: RoleManifest, owns_whole_manifest: bool) -> List[str]:
-    """The systemd units role_name runs, per the resolved manifest.
+def systemd_units(
+    role_name: str, manifest: RoleManifest, owns_whole_manifest: bool, include_optional: bool = False
+) -> List[str]:
+    """The systemd units role_name runs, per the resolved manifest; an ``optional`` one only when asked for.
 
     Only ``type: systemd`` services count -- a ``oneshot`` build step (the
     frontend roles' ``npm run build``) is not a unit to detect or restart.
@@ -100,7 +101,11 @@ def systemd_units(role_name: str, manifest: RoleManifest, owns_whole_manifest: b
     services = manifest.services
     if not owns_whole_manifest:
         services = [svc for svc in services if role_name in svc.slm_roles]
-    return [svc.system_service or svc.name for svc in services if svc.type == ServiceType.SYSTEMD]
+    return [
+        svc.system_service or svc.name
+        for svc in services
+        if svc.type == ServiceType.SYSTEMD and (include_optional or not svc.optional)
+    ]
 
 
 def sync_from_manifest(
@@ -144,18 +149,11 @@ def manifest_ports(manifest: RoleManifest) -> List[Dict]:
     ]
 
 
-def _as_unit_list(value) -> List[str] | None:
-    """Wrap an existing bare systemd_service string into a single-element list."""
-    if not value or isinstance(value, list):
-        return None
-    return [value]
-
-
 _default_roles_cache: Dict[Tuple, List[Dict]] = {}
 
 
 class RoleManifestMissingError(RuntimeError):
-    """A role that declares no ``source_paths`` / ``target_path`` of its own resolved to no loaded manifest (#16025)."""
+    """A role resolved to no loaded manifest, which is the only declaration of its shape (#16025)."""
 
 
 def default_roles_for(
@@ -229,26 +227,19 @@ def apply_manifest_shape(
 
     Mutates and returns the same (already-copied) dict the caller passes in;
     every registry-only field (post_sync_cmd, ansible_playbook, ...) is left
-    untouched. A role no manifest resolves to keeps its own static
-    ``source_paths`` / ``target_path``; a role that declares neither and resolves to no manifest raises
-    ``RoleManifestMissingError`` (the manifest is its only declaration, so nothing may stand in for it).
+    untouched. A role that resolves to no manifest raises ``RoleManifestMissingError`` (the manifest is its
+    only declaration, so nothing may stand in for it).
     ``placeholders`` defaults to none: a manifest ``sync_target`` that uses one then raises, naming it.
     """
     name = role_data["name"]
     manifest, owns_whole = find_role_manifest(name, manifests)
     if manifest is None:
-        missing = [f for f in ("source_paths", "target_path") if f not in role_data]
-        if missing:
-            raise RoleManifestMissingError(
-                f"role {name!r} declares no {missing} of its own and no loaded manifest resolves to it "
-                f"(expected a manifest with role {canonical_manifest_role(name)!r}, or a service tagging "
-                f"{name!r} in slm_roles; loaded: {sorted(manifests)}); a manifest that failed to parse or an "
-                f"unresolved infrastructure directory leaves it out -- see the manifest loader's log"
-            )
-        wrapped = _as_unit_list(role_data.get("systemd_service"))
-        if wrapped is not None:
-            role_data["systemd_service"] = wrapped
-        return role_data
+        raise RoleManifestMissingError(
+            f"no loaded manifest resolves to role {name!r} "
+            f"(expected a manifest with role {canonical_manifest_role(name)!r}, or a service tagging "
+            f"{name!r} in slm_roles; loaded: {sorted(manifests)}); a manifest that failed to parse or an "
+            f"unresolved infrastructure directory leaves it out -- see the manifest loader's log"
+        )
 
     role_data["canonical_name"] = manifest.role
     role_data["ports"] = manifest_ports(manifest)
@@ -259,10 +250,6 @@ def apply_manifest_shape(
     units = systemd_units(name, manifest, owns_whole)
     if units:
         role_data["systemd_service"] = units
-    else:
-        wrapped = _as_unit_list(role_data.get("systemd_service"))
-        if wrapped is not None:
-            role_data["systemd_service"] = wrapped
 
     _apply_health(role_data, name, manifest)
 

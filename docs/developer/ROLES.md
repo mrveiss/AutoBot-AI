@@ -251,7 +251,7 @@ These conflicts drive the default fleet layout:
 | **Default node** | Portable — can co-locate with frontend or any available node |
 | **Required** | no |
 | **Systemd service** | `autobot-tts-worker` |
-| **Port** | 8082 (FastAPI, proxied via nginx) |
+| **Port** | 8083 (FastAPI, proxied via nginx) |
 | **Install dir** | `/opt/autobot/autobot-tts-worker` |
 | **Python** | 3.12 (venv) |
 | **Node.js** | — |
@@ -494,7 +494,7 @@ These conflicts drive the default fleet layout:
 | 8001 | backend (uvicorn) | .20 | localhost only |
 | 8080 | ai-stack | .24 | via nginx |
 | 8081 | npu-worker | .22 | via nginx |
-| 8082 | tts-worker | portable | via nginx |
+| 8083 | tts-worker | portable | via nginx |
 | 8443 | backend (nginx HTTPS) | .20 | external HTTPS |
 | 9090 | prometheus | .19 | via nginx |
 | 9100 | node-exporter | all nodes | internal (scraped by Prometheus) |
@@ -527,7 +527,7 @@ slm-agent (all nodes)
 
 optional roles:
   npu-worker (.22) :8081
-  tts-worker (portable) :8082
+  tts-worker (portable) :8083
   browser-service (.25) :3000
   autobot-llm-cpu (.26) :11434
   autobot-llm-gpu (.20) :11434
@@ -573,7 +573,7 @@ optional roles:
 ┌──────────────────┐    ┌──────────────────┐    ┌────────────────────────────────┐
 │  .26  LLM-CPU    │    │  .22  NPU/TTS    │    │  .25  BROWSER                  │
 │  ollama :11434   │    │  npu-worker:8081 │    │  autobot-playwright :3000      │
-│  CPU models      │    │  tts-worker:8082 │    │  Chromium/Firefox headless     │
+│  CPU models      │    │  tts-worker:8083 │    │  Chromium/Firefox headless     │
 │  ≤3B params      │    │  (optional GPU)  │    │  VNC :5901 (optional)          │
 └──────────────────┘    └──────────────────┘    └────────────────────────────────┘
 

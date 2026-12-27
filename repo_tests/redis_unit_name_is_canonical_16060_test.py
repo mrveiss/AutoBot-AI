@@ -63,20 +63,13 @@ def test_the_registry_names_the_stack_unit():
     assert _registry_unit() == _CANONICAL
 
 
-def test_the_reconciler_looks_for_the_unit_that_exists():
-    """It was looking for two units that are not on any provisioned node.
+def test_the_reconciler_holds_no_unit_table_of_its_own():
+    """It looked for two units that are not on any provisioned node.
 
-    Order matters: the canonical name must come first, so a node carrying both
-    a legacy and a Stack unit resolves to the one the role installs.
+    #16025 removed its table: nothing read it any more, and the manifests name the unit.
     """
     source = (_SLM / "services" / "reconciler.py").read_text(encoding="utf-8")
-    match = re.search(r'"redis":\s*\[([^\]]*)\]', source)
-    assert match, "ROLE_SERVICE_MAP has no redis entry"
-    candidates = [c.strip().strip('"') for c in match.group(1).split(",") if c.strip()]
-    assert candidates[0] == _CANONICAL, (
-        f"the reconciler tries {candidates} in order; {_CANONICAL} must be first "
-        "because the others do not exist on a provisioned node (#16060)"
-    )
+    assert not re.search(r'"redis":\s*\[', source), "a table of unit names per role is back in services/reconciler.py"
 
 
 def test_no_service_management_path_hardcodes_an_absent_unit():

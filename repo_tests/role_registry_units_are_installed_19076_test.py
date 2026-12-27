@@ -27,7 +27,7 @@ PACKAGE_UNITS = frozenset({"postgresql"})
 
 
 def _registry_units(root: Path) -> list[tuple[str, str]]:
-    """(role, unit) pairs DEFAULT_ROLES holds: a manifest's units where one resolves, else the registry literal (#16025)."""
+    """(role, unit) pairs DEFAULT_ROLES holds, from the role manifests (#16025)."""
     return [(name, unit) for name, units in registry_role_units(root).items() for unit in units]
 
 

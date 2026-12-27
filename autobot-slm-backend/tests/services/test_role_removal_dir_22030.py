@@ -91,11 +91,12 @@ def test_a_directory_containing_or_inside_another_roles_directory_is_kept():
 
 
 def test_a_role_with_no_manifest_keeps_its_target_path_only_inside_the_root(manifests):
-    assert (
-        removal_path("tts-worker", [], manifests, {"tts-worker": f"{ROOT}/autobot-tts-worker"}) == "autobot-tts-worker"
-    )
+    """Every shipped role has a manifest since #16025, so the names here are ones none declares."""
+    assert removal_path("extra", [], manifests, {"extra": f"{ROOT}/autobot-extra"}) == "autobot-extra"
+    assert removal_path("tts-worker", [], manifests, {}) == "autobot-tts-worker"
+    assert removal_path("vnc", [], manifests, {}) is None
     for outside in ("/usr/bin/Xtigervnc", ROOT, ROOT + "/", "/opt/autobotx/y", f"{ROOT}/../etc", f"{ROOT}/.", "", None):
-        assert removal_path("vnc", [], manifests, {"vnc": outside}) is None, outside
+        assert removal_path("extra", [], manifests, {"extra": outside}) is None, outside
 
 
 @pytest.mark.parametrize(

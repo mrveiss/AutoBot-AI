@@ -1,0 +1,61 @@
+role: autobot-tts-worker
+description: "Text-to-speech worker — voice synthesis over HTTP"
+version: "1.0.0"
+
+deploy:
+  source: autobot-tts-worker/
+  destination: /opt/autobot/autobot-tts-worker/
+  sync_target: "{base_dir}/autobot-tts-worker"   # #16025: what role_registry rsyncs INTO; equals `destination`
+  shared: true
+  infrastructure: true
+
+system_dependencies:
+  - python3
+  - python3-pip
+  - python3-venv
+  - libsndfile1
+
+services:
+  - name: autobot-tts-worker
+    type: systemd
+    start_order: 1
+    user: autobot-tts
+
+ports:
+  - port: 8083   # = tts_port (roles/tts-worker) and port.tts in the SSOT; manifest_units_test.py pins them
+    protocol: http
+    public: false
+    loopback_only: false
+    description: "TTS worker HTTP API (called by the backend)"
+
+# No `health:` block: the SLM checks the role through `role_health`, the only place its port and path are read from.
+role_health:
+  tts-worker:
+    checked: true
+    port: 8083
+    path: /health
+
+secrets:
+  own: []
+  shared:
+    - service_auth_token
+
+tls:
+  auto_rotate: false   # Internal HTTP (service auth via token)
+
+service_account: autobot-tts
+
+system_updates:
+  policy: security
+  reboot_strategy: scheduled
+
+coexistence:
+  compatible_with:
+    - autobot-slm-agent
+    - autobot-shared
+  conflicts_with: []
+  warns_with: []
+
+depends_on: []
+
+ansible_role: tts-worker

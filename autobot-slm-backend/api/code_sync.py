@@ -131,6 +131,7 @@ from services.drift_checker import (
 )
 from services.fleet_sync_guard import assert_no_running_sync, fleet_sync_lock
 from services.git_tracker import DEFAULT_BRANCH, DEFAULT_REPO_PATH, get_git_tracker
+from services.manifest_units import component_restart_table
 from services.node_events import get_slm_self_node, split_enrollment_failed
 from services.pending_role_provisioning import ARCHIVE_BUILD_HOST, provision_pending_roles, run_update_all_nodes
 from services.pending_role_resume import schedule_marked_provisioning
@@ -1697,49 +1698,9 @@ def _restart_is_pending() -> bool:
     return _restart_pending
 
 
-_COMPONENT_SERVICES: Dict[str, List[str]] = {
-    "autobot-backend": ["autobot-backend"],
-    "autobot-slm-backend": ["autobot-slm-backend"],
-    "autobot-frontend": ["nginx"],
-    "autobot-slm-frontend": ["nginx"],
-    # #10248: autobot_shared is imported by every Python service, so syncing it
-    # must restart them all (else they keep running the old shared code and may
-    # ImportError on a newly-referenced symbol). Restarts tolerate absent units
-    # (distributed nodes won't have every service) — failures are logged, not fatal.
-    # #11496: our own unit (_SELF_SERVICE_NAME) is deliberately LAST — its restart
-    # kills this process (#11460), so any service listed after it would never be
-    # restarted and no post-restart health verification could run.
-    "autobot_shared": [
-        "autobot-backend",
-        "autobot-ai-stack",
-        "autobot-celery",
-        "autobot-celery-beat",
-        "autobot-npu-worker",
-        "autobot-slm-backend",
-    ],
-    # #12450: worker components. The unit name is NOT derivable from the
-    # component name for half of these — each mapping is traced to the systemd
-    # unit its own ansible role actually installs, because restarting the wrong
-    # (or no) unit is precisely the silent half-update this wiring must avoid.
-    #
-    # ai-stack: roles/ai-stack/tasks/main.yml installs BOTH units from this one
-    # component tree (:235 autobot-chromadb, :244 autobot-ai-stack) and the
-    # chroma binary lives inside the component's venv (MVA-79), so a sync of
-    # this component affects both. Order mirrors the role's own restart order —
-    # roles/ai-stack/handlers/main.yml defines `restart chromadb` before
-    # `restart ai-stack`, and ansible runs handlers in definition order, so
-    # chromadb comes up first. (The tasks at :251/:258 are `state: started`
-    # enable-and-start steps, not the restart path.)
-    "autobot-ai-stack": ["autobot-chromadb", "autobot-ai-stack"],
-    "autobot-npu-worker": ["autobot-npu-worker"],
-    # browser: roles/browser/tasks/main.yml:295-298 installs autobot-playwright;
-    # autobot-vnc (:281-284) is optional (install_vnc, default false). Restarts
-    # tolerate absent units, so listing it is safe on nodes without VNC.
-    "autobot-browser-worker": ["autobot-playwright", "autobot-vnc"],
-    # slm-agent: the unit is autobot-agent, NOT autobot-slm-agent
-    # (roles/slm_agent/tasks/main.yml:27, :33).
-    "autobot-slm-agent": ["autobot-agent"],
-}
+#: #16025: read from the role manifests; services/manifest_units.py holds which roles each component restarts, in order.
+#: Restarts tolerate a unit the node does not have. The second table: roles whose units no loaded manifest names.
+_COMPONENT_SERVICES, _COMPONENT_UNIT_GAPS = component_restart_table(_SELF_SERVICE_NAME)
 
 
 # _deploy_constraints_dir and _deploy_repo_root_requirements live in
@@ -2862,6 +2823,10 @@ async def _run_post_sync_steps(
     else:
         pip_ok = True
         steps.append(f"post-sync: no service or build step for {component}")
+
+    if gaps := _COMPONENT_UNIT_GAPS.get(component):
+        steps.append(f"restart: FAILED for {', '.join(gaps)}: no usable role manifest names the service to restart")
+        pip_ok = False
 
     return deps_changed, steps, pip_ok
 

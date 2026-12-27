@@ -35,7 +35,7 @@ RECONCILER = REPO_ROOT / "autobot-slm-backend/services/reconciler.py"
 
 # Floor. Evaluated before every substantive assertion so a sweep that stopped
 # finding manifests fails by name rather than passing on an empty set.
-MIN_MANIFESTS = 13
+MIN_MANIFESTS = 16
 
 
 def _manifest_paths() -> list[Path]:

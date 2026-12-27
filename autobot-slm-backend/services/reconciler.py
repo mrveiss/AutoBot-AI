@@ -81,17 +81,6 @@ from services.unit_names import discovered_unit_name_ok
 
 logger = logging.getLogger(__name__)
 
-# Role to systemd service mapping
-ROLE_SERVICE_MAP: Dict[str, list] = {
-    "slm-agent": ["slm-agent"],
-    "redis": ["redis-stack-server", "redis-server", "redis"],  # canonical 1st (#16060)
-    "backend": ["autobot-backend", "autobot"],
-    "frontend": ["autobot-frontend"],
-    "npu-worker": ["autobot-npu-worker"],
-    "browser-automation": ["playwright-server", "browser-automation"],
-    "monitoring": ["prometheus", "grafana-server", "node_exporter"],
-}
-
 # Maximum remediation attempts before requiring human intervention
 MAX_REMEDIATION_ATTEMPTS = 3
 # How often to poll manifest health endpoints (seconds)

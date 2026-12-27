@@ -124,6 +124,13 @@ class ManifestService(BaseModel):
     type: ServiceType = Field(default=ServiceType.SYSTEMD)
     system_service: str | None = Field(default=None, description="Underlying system service (e.g. nginx, postgresql)")
     start_order: int = Field(default=1, description="Start order (lower = starts first)")
+    optional: bool = Field(
+        default=False,
+        description=(
+            "Not every node with the role has this unit (#16025). The role detector does not ask for it; it is "
+            "restarted and stopped with the role."
+        ),
+    )
     exec_start: str | None = Field(default=None, description="Override ExecStart command")
     user: str | None = Field(default=None, description="Override service user (default: autobot-<role>)")
     environment_file: str | None = Field(default=None, description="Override environment file path")

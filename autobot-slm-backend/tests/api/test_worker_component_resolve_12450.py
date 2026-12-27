@@ -163,14 +163,14 @@ def test_every_worker_has_an_explicit_restart_target():
 def test_restart_targets_that_do_not_match_the_component_name():
     """These two are the reason a name-derived mapping is unsafe.
 
-    slm-agent's unit is autobot-agent (roles/slm_agent/tasks/main.yml:27,:33) and
+    slm-agent's unit is slm-agent (roles/slm_agent; it removes a unit named autobot-agent, #917) and
     browser-worker's is autobot-playwright (roles/browser/tasks/main.yml:295-298).
     Deriving "autobot-slm-agent" / "autobot-browser-worker" would restart units
     that do not exist, leaving the worker running pre-sync code.
     """
     cs = _load_code_sync()
 
-    assert cs._COMPONENT_SERVICES["autobot-slm-agent"] == ["autobot-agent"]
+    assert cs._COMPONENT_SERVICES["autobot-slm-agent"] == ["slm-agent"]
     assert cs._COMPONENT_SERVICES["autobot-browser-worker"][0] == "autobot-playwright"
 
 

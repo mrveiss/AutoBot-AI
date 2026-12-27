@@ -1,0 +1,53 @@
+role: autobot-docker
+description: "Docker Engine for containers the SLM deploys to a node"
+version: "1.0.0"
+
+deploy:
+  source: autobot-docker/
+  destination: /var/lib/docker   # the engine's own data directory; outside the install root, so never removed
+  sync: false   # #16025: provisioned from packages, no repo code of its own to rsync
+  sync_target: ""   # nothing is synced (`sync: false`) and the role detector probes no path
+  shared: false
+  infrastructure: true
+
+system_dependencies:
+  - ca-certificates
+  - curl
+  - gnupg
+
+# `optional`: the unit is not reported to the role detector, which has never probed this role.
+services:
+  - name: docker
+    type: systemd
+    optional: true
+    start_order: 1
+    user: root
+
+ports: []   # each container brings its own
+
+# #22032: the health check of each SLM registry role this manifest serves; `checked: false` is an explicit none.
+role_health:
+  docker:
+    checked: false
+
+secrets:
+  own: []
+  shared: []
+
+tls:
+  auto_rotate: false
+
+system_updates:
+  policy: security
+  reboot_strategy: scheduled
+
+coexistence:
+  compatible_with:
+    - autobot-slm-agent
+    - autobot-shared
+  conflicts_with: []
+  warns_with: []
+
+depends_on: []
+
+ansible_role: docker

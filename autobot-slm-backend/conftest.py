@@ -121,8 +121,13 @@ import importlib.util as _importlib_util  # noqa: E402
 # directory is not on pytest.ini's pythonpath, so a bare `import status_enums` would
 # not reach it. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
+import os  # noqa: E402
+
 for _top in ("status_enums", "service_status"):
     _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
+
+# #16025: the manifests of this checkout, not the production default, which a dev or CI host does not have.
+os.environ.setdefault("SLM_INFRA_BASE_DIR", str(_SLM_ROOT.parent / "autobot-infrastructure"))
 
 _REAL_SERVICE_MODULES = (
     "code_tree_lock",  # #14570: ansible_utils and playbook_executor import it, so it loads first
@@ -202,6 +207,13 @@ _REAL_SERVICE_MODULES = (
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
     "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
+    # #16025: code_sync and service_orchestrator read their unit names from the manifests at import; a MagicMock here
+    # would restart nothing and look healthy. Dependency order, manifest_units last.
+    "role_manifest_errors",
+    "role_manifest_shape",
+    "manifest_loader",
+    "manifest_units",
+    "purge_playbook",
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for

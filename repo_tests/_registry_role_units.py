@@ -4,18 +4,16 @@
 # Author: mrveiss
 """The systemd units each role of ``role_registry.DEFAULT_ROLES`` runs, read statically (#16025 AC1).
 
-``role_registry.py`` no longer restates a manifest-backed role's units: the manifests under
-``autobot-infrastructure`` are their only declaration, and ``role_manifest_shape.systemd_units`` projects them
-onto the registry at runtime. A guard that parses the registry source for ``systemd_service`` therefore sees only
-the literal fallbacks (a role no manifest names, or whose manifest declares no systemd service). This module is
-that guard's reader: it parses the registry and the manifests (neither is imported -- ``role_registry`` needs
-``models.database``) and applies the same resolution rule, so a guard checks the units the SLM actually holds.
+``role_registry.py`` no longer restates a role's units: the manifests under ``autobot-infrastructure`` are their
+only declaration, and ``role_manifest_shape.systemd_units`` projects them onto the registry at runtime. A guard
+that parses the registry source for ``systemd_service`` therefore sees nothing. This module is that guard's reader:
+it parses the registry and the manifests (neither is imported -- ``role_registry`` needs ``models.database``) and
+applies the same resolution rule, so a guard checks the units the SLM actually holds.
 
 The rule is ``services/role_manifest_shape.py``'s ``find_role_manifest`` + ``systemd_units``: a manifest whose
 ``role`` is the canonical spelling of the role owns all its systemd services; otherwise a manifest whose service
-lists the role in ``slm_roles`` contributes just those services; a manifest with no systemd service leaves the
-registry literal in force. ``autobot-slm-backend/tests/services/role_manifest_shape_test.py`` pins this
-reader to the runtime function.
+lists the role in ``slm_roles`` contributes just those services. An ``optional`` service is not among them.
+``autobot-slm-backend/tests/services/role_manifest_shape_test.py`` pins this reader to the runtime function.
 """
 
 from __future__ import annotations
@@ -52,7 +50,9 @@ def _units_of(services: list[dict], role: str | None) -> list[str]:
     return [
         s.get("system_service") or s["name"]
         for s in services
-        if s.get("type", "systemd") == "systemd" and (role is None or role in (s.get("slm_roles") or []))
+        if s.get("type", "systemd") == "systemd"
+        and not s.get("optional")
+        and (role is None or role in (s.get("slm_roles") or []))
     ]
 
 
@@ -67,14 +67,8 @@ def manifest_units(role: str, manifests: dict[str, list[dict]]) -> list[str]:
     return []
 
 
-def _literal_units(node: ast.expr | None) -> list[str]:
-    if isinstance(node, ast.Constant) and node.value:
-        return [node.value]
-    return [e.value for e in getattr(node, "elts", []) if isinstance(e, ast.Constant) and e.value]
-
-
 def registry_role_units(root: Path) -> dict[str, list[str]]:
-    """``role name -> units`` as ``DEFAULT_ROLES`` holds them: the manifest's, else the registry literal."""
+    """``role name -> units`` as ``DEFAULT_ROLES`` holds them, from the manifests."""
     if not (root / _REGISTRY).is_file():
         return {}
     tree = parse_cache.parse((root / _REGISTRY).read_text(encoding="utf-8"))
@@ -87,7 +81,7 @@ def registry_role_units(root: Path) -> dict[str, list[str]]:
         name = fields.get("name")
         if not isinstance(name, ast.Constant) or not isinstance(name.value, str) or "display_name" not in fields:
             continue
-        resolved = manifest_units(name.value, manifests) or _literal_units(fields.get("systemd_service"))
+        resolved = manifest_units(name.value, manifests)
         if resolved:
             units[name.value] = resolved
     return units

@@ -27,6 +27,11 @@ services:
     system_service: grafana-server
     start_order: 2
     user: grafana
+  - name: node_exporter
+    type: systemd
+    optional: true   # only with monitoring_install_node_exporter
+    start_order: 3
+    user: node_exporter
 
 ports:
   - port: 9090

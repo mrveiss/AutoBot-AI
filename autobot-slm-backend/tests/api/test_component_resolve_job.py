@@ -226,6 +226,21 @@ def test_run_post_sync_steps_restart_false_frontend() -> None:
     assert any("restart deferred" in s for s in steps)
 
 
+def test_a_sync_whose_service_is_unknown_is_reported_as_failed() -> None:
+    """#16025: without a usable manifest nothing is restarted, so the component must not read as updated."""
+    with (
+        patch("api.code_sync._compute_deps_changed", AsyncMock(return_value=False)),
+        patch("api.code_sync._snapshot_component", AsyncMock(return_value=None)),
+        patch("api.code_sync._run_post_sync_worker_branch", AsyncMock(return_value=True)),
+        patch("api.code_sync._COMPONENT_UNIT_GAPS", {"autobot-npu-worker": ["npu-worker"]}),
+    ):
+        _, steps, npu_ok = _run(_run_post_sync_steps("autobot-npu-worker", "/src/x", "/opt/x"))
+        _, _, agent_ok = _run(_run_post_sync_steps("autobot-slm-agent", "/src/y", "/opt/y"))
+
+    assert npu_ok is False and agent_ok is True
+    assert any("restart: FAILED for npu-worker" in s for s in steps)
+
+
 def test_run_post_sync_steps_restart_false_shared_library() -> None:
     """restart=False defers restart for the autobot_shared library component."""
     restart_mock = AsyncMock()
