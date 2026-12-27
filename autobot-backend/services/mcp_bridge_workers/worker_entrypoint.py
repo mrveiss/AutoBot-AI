@@ -32,18 +32,31 @@ import importlib
 import inspect
 import json
 import logging
+import os
 import sys
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, get_origin
 
-from fastapi.encoders import jsonable_encoder
-from fastapi.params import Depends
-from pydantic import BaseModel, ValidationError
+from autobot_shared.stream_logging import route_console_to_stderr
 
-from autobot_shared.async_compat import run_or_schedule
-from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
-from autobot_shared.logging_manager import get_logger, setup_logging
-from autobot_shared.ssot_config import config
-from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES
+# Stdout is the JSON-RPC pipe. Before anything that logs or imports a bridge: the protocol keeps a private handle
+# to it, and file descriptor 1 (console logs, a stray print) points at stderr (#22474).
+_PROTOCOL_FD = 1
+if __name__ == "__main__":
+    route_console_to_stderr()
+    _PROTOCOL_FD = os.dup(1)
+    os.dup2(2, 1)
+
+from fastapi import HTTPException  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
+from fastapi.params import Depends  # noqa: E402
+from pydantic import BaseModel, ValidationError  # noqa: E402
+
+from autobot_shared.async_compat import run_or_schedule  # noqa: E402
+from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError  # noqa: E402
+from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
+from services.mcp_isolation_config import RPC_LINE_LIMIT_BYTES  # noqa: E402
+from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES  # noqa: E402
 
 logger = get_logger("mcp_worker")
 
@@ -96,9 +109,15 @@ def _tool_endpoint(bridge: Any, tool_name: str) -> Callable:
 
 
 def _body_argument(annotation: Any, tool_name: str, arguments: Dict[str, Any]) -> Any:
-    """*arguments* as the handler declares its body: validated into a model, else unchanged."""
-    if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
+    """*arguments* as the handler declares its body: validated into a model, or as they are for a plain dict.
+
+    Any other declaration (the request itself, an ``Annotated`` dependency, a single value) is something FastAPI
+    would supply and a worker cannot, so the call is refused.
+    """
+    if annotation is inspect.Parameter.empty or annotation is dict or get_origin(annotation) is dict:
         return arguments
+    if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
+        raise RuntimeError(f"tool {tool_name} declares a parameter a worker cannot supply")
     try:
         return annotation.model_validate(arguments)
     except ValidationError as exc:
@@ -198,11 +217,7 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         await _validate_run_jwt_param(params)
     except PermissionError as exc:
         logger.warning("worker: JWT auth rejected: %s", exc)
-        return {
-            "jsonrpc": _JSONRPC,
-            "id": req_id,
-            "error": {"code": -32001, "message": str(exc)},
-        }
+        return _error(req_id, -32001, "run_jwt: the call's token was not accepted")
 
     tool = params.get("tool")
     args = params.get("arguments") or {}
@@ -210,21 +225,32 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         result = await _invoke_tool(bridge, tool, args)
         return {"jsonrpc": _JSONRPC, "id": req_id, "result": result}
     except ToolArgumentsError as exc:
-        return {"jsonrpc": _JSONRPC, "id": req_id, "error": {"code": -32602, "message": str(exc)}}
-    except Exception as exc:  # surface to parent via RPC error
+        return _error(req_id, -32602, str(exc))
+    except HTTPException as exc:  # the handler's own refusal: its detail stays in the log
+        logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, exc.detail)
+        return _error(req_id, -32000, f"{tool}: refused with status {exc.status_code}")
+    except Exception:
         logger.exception("worker: tool %s raised", tool)
-        return {
-            "jsonrpc": _JSONRPC,
-            "id": req_id,
-            "error": {"code": -32000, "message": str(exc)[:500]},
-        }
+        return _error(req_id, -32000, f"{tool}: the tool failed")
+
+
+def _error(req_id: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": _JSONRPC, "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _encode(response: Dict[str, Any]) -> bytes:
+    """*response* as one protocol line, or an error under the same id when it is over the line limit."""
+    line = (json.dumps(response) + "\n").encode("utf-8")
+    if len(line) <= RPC_LINE_LIMIT_BYTES:
+        return line
+    return (json.dumps(_error(response.get("id"), -32000, "the result is too large to return")) + "\n").encode("utf-8")
 
 
 async def _serve(bridge_module: str) -> None:
     """Stdio serve loop: read one JSON line, dispatch, write one JSON line."""
     bridge = _load_bridge(bridge_module)
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
+    reader = asyncio.StreamReader(limit=RPC_LINE_LIMIT_BYTES)
     protocol = asyncio.StreamReaderProtocol(reader)
     try:
         await loop.connect_read_pipe(lambda: protocol, sys.stdin)
@@ -233,7 +259,10 @@ async def _serve(bridge_module: str) -> None:
         raise
 
     try:
-        writer_transport, writer_protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, sys.stdout)
+        protocol_out = os.fdopen(_PROTOCOL_FD, "wb", buffering=0)
+        writer_transport, writer_protocol = await loop.connect_write_pipe(
+            asyncio.streams.FlowControlMixin, protocol_out
+        )
     except Exception as exc:
         logger.error("worker: failed to connect stdout: %s", exc)
         raise
@@ -247,17 +276,13 @@ async def _serve(bridge_module: str) -> None:
         try:
             req = json.loads(line)
         except json.JSONDecodeError as exc:
-            err = {
-                "jsonrpc": _JSONRPC,
-                "id": None,
-                "error": {"code": -32700, "message": f"parse error: {exc}"},
-            }
-            writer.write((json.dumps(err) + "\n").encode("utf-8"))
+            logger.warning("worker: unreadable request: %s", exc)
+            writer.write(_encode(_error(None, -32700, "parse error")))
             await writer.drain()
             continue
 
         resp = await _handle_request(bridge, req)
-        writer.write((json.dumps(resp) + "\n").encode("utf-8"))
+        writer.write(_encode(resp))
         await writer.drain()
 
         if req.get("method") == "shutdown":

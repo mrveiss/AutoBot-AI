@@ -486,6 +486,8 @@ class MCPDispatcher:
             http_client = get_http_client()
             url = self._resolve_bridge_url(endpoint)  # #18355: registry endpoints are relative; resolved here
             sent = self._bridge_request_kwargs(tool_name, bridge, arguments, role, user_id, session_id, person_approved)
+            if in_process and "Authorization" not in sent.get("headers", {}):  # #22474: unmarked, it reads as a person
+                return {"success": False, "result": "no run token could be made for this call", "bridge": bridge}
             limit = aiohttp.ClientTimeout(total=30)
             pending = (
                 http_client.get(url, timeout=limit, guard_egress=EGRESS_POLICY, **sent)

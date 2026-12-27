@@ -18,8 +18,9 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_paths import ssot_project_root
 from autobot_shared.subprocess_reap import kill_and_reap
-from services.mcp_isolation_config import BridgePolicy, IsolationMode, policy_for
+from services.mcp_isolation_config import RPC_LINE_LIMIT_BYTES, BridgePolicy, IsolationMode, policy_for
 
 logger = get_logger(__name__)
 
@@ -27,6 +28,7 @@ _JSONRPC = "2.0"
 # Seconds a stopping worker gets after SIGTERM before SIGKILL, and a kill gets to be reaped (was a literal 3.0).
 _STOP_GRACE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_STOP_GRACE_S", 3.0, min_v=0.1, max_v=60.0)
 _WORKER_SCRIPT = str(Path(__file__).parent / "mcp_bridge_workers" / "worker_entrypoint.py")
+_BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 _WORKER_ENV_ALLOW = frozenset(
     {
@@ -73,6 +75,27 @@ def _resolve_run_jwt_secret() -> str:
     return os.environ.get("RUN_JWT_SECRET", "") or config.run_jwt_secret or ""
 
 
+class _RequestTooLarge(Exception):
+    """The request is over the pipe's line limit; nothing was written."""
+
+
+class _OutOfStep(ValueError):
+    """A reply that does not answer the request just sent: the pipe can no longer be trusted."""
+
+
+def _resolved_paths_env(inherited_pythonpath: str) -> Dict[str, str]:
+    """The roots this process resolved, so a worker excludes and imports what this process does (#22474)."""
+    root = ssot_project_root()
+    return {
+        "AUTOBOT_PROJECT_ROOT": str(root),
+        "AUTOBOT_BASE_DIR": str(config.base_dir),
+        "AUTOBOT_DATA_DIR": str(config.path.data_path),
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent), inherited_pythonpath])
+        ),
+    }
+
+
 class IsolatedBridgeClient:
     """Client for a single bridge running as a subprocess worker."""
 
@@ -86,6 +109,7 @@ class IsolatedBridgeClient:
         self._restart_count = 0
         self._last_restart_ts = 0.0
         self._permanently_failed = False
+        self._crashed = False  # a discarded worker still counts against the restart budget
 
     def _build_worker_env(self) -> Dict[str, str]:
         """Build the scrubbed child environment for a worker subprocess.
@@ -98,6 +122,7 @@ class IsolatedBridgeClient:
         env["MCP_WORKER_MEM_MB"] = str(self._policy.memory_mb)
         env["MCP_WORKER_NOFILE"] = str(self._policy.nofile)
         env["MCP_WORKER_LOG_LEVEL"] = config.log_level
+        env.update(_resolved_paths_env(env.get("PYTHONPATH", "")))
         # #13265: without the signing secret the worker cannot verify the run JWT
         # it receives, and MCP_RUN_JWT_ENFORCE=1 would reject every isolated call.
         # Only the dedicated run-JWT key may cross this boundary — never the
@@ -135,7 +160,8 @@ class IsolatedBridgeClient:
             self._bridge,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=None,  # inherited: an unread pipe would fill and stall the worker (#22474)
+            limit=RPC_LINE_LIMIT_BYTES,
             env=env,
             start_new_session=True,
         )
@@ -151,20 +177,18 @@ class IsolatedBridgeClient:
         try:
             await self._raw_request({"method": "shutdown"}, timeout=2.0)
         except Exception:
-            pass
+            logger.debug("mcp_isolation: bridge %s did not answer shutdown", self._bridge, exc_info=True)
         if self._proc.returncode is None:
             await kill_and_reap(self._proc, terminate_first=True, bounded=True, grace=_STOP_GRACE_S)
         self._proc = None
 
     async def _ensure_alive(self) -> None:
-        """Restart worker if it died; honour circuit breaker."""
-        if self._proc is None or self._proc.returncode is not None:
-            if self._proc is not None:
-                logger.warning(
-                    "mcp_isolation: bridge %s worker exited rc=%s, restarting",
-                    self._bridge,
-                    self._proc.returncode,
-                )
+        """Restart worker if it died or was discarded after a fault; honour circuit breaker."""
+        exited = self._proc is not None and self._proc.returncode is not None
+        if self._proc is None or exited:
+            if exited or self._crashed:
+                self._crashed = False
+                logger.warning("mcp_isolation: bridge %s worker was lost, restarting", self._bridge)
                 self._restart_count += 1
                 metrics = get_metrics_manager()
                 metrics.record_mcp_worker_restart(self._bridge, self._restart_count)
@@ -191,12 +215,34 @@ class IsolatedBridgeClient:
         self._req_id += 1
         return self._req_id
 
+    async def _discard_worker(self, *, crashed: bool) -> None:
+        """Kill the worker and forget it, so nothing it has yet to say reaches a later request."""
+        proc, self._proc = self._proc, None
+        self._crashed = self._crashed or crashed
+        if proc is not None and proc.returncode is None:
+            await asyncio.shield(kill_and_reap(proc, bounded=True, grace=_STOP_GRACE_S))
+
+    async def _exchange(self, req, timeout):
+        """:meth:`_raw_request`, discarding the worker whenever the pipe's state is no longer known."""
+        try:
+            return await self._raw_request(req, timeout=timeout)
+        except _RequestTooLarge:
+            raise
+        except asyncio.CancelledError:
+            await self._discard_worker(crashed=False)
+            raise
+        except Exception:
+            await self._discard_worker(crashed=True)
+            raise
+
     async def _raw_request(self, req, timeout=config.timeout.mcp_call):
-        """Send one JSON-RPC request and await its response line."""
+        """Send one JSON-RPC request and await the response line that carries its id."""
         assert self._proc is not None and self._proc.stdin is not None
         assert self._proc.stdout is not None
-        req_full = {"jsonrpc": _JSONRPC, "id": await self._next_id(), **req}
-        line = (json.dumps(req_full) + "\n").encode("utf-8")
+        req_id = await self._next_id()
+        line = (json.dumps({"jsonrpc": _JSONRPC, "id": req_id, **req}) + "\n").encode("utf-8")
+        if len(line) > RPC_LINE_LIMIT_BYTES:
+            raise _RequestTooLarge()
         self._proc.stdin.write(line)
         await self._proc.stdin.drain()
         try:
@@ -205,7 +251,13 @@ class IsolatedBridgeClient:
             raise TimeoutError("bridge " + self._bridge + " did not respond within " + str(timeout) + "s")
         if not raw:
             raise EOFError("bridge " + self._bridge + " closed stdout")
-        return json.loads(raw.decode("utf-8"))
+        resp = json.loads(raw.decode("utf-8"))
+        if not isinstance(resp, dict) or resp.get("id") != req_id:
+            raise _OutOfStep("bridge " + self._bridge + " answered another request")
+        return resp
+
+    def _failure(self, message: str) -> Dict[str, Any]:
+        return {"success": False, "result": message, "bridge": self._bridge}
 
     async def call_tool(
         self,
@@ -232,11 +284,10 @@ class IsolatedBridgeClient:
             if run_jwt:
                 params["run_jwt"] = run_jwt
             try:
-                resp = await self._raw_request(
-                    {"method": "call", "params": params},
-                    timeout=timeout,
-                )
-            except (TimeoutError, EOFError) as exc:
+                resp = await self._exchange({"method": "call", "params": params}, timeout)
+            except _RequestTooLarge:
+                return self._failure(f"{tool_name}: the request is too large")
+            except (TimeoutError, EOFError, ValueError, OSError) as exc:
                 logger.error(
                     "mcp_isolation: bridge %s transport error: %s",
                     self._bridge,
@@ -244,9 +295,7 @@ class IsolatedBridgeClient:
                 )
                 metrics = get_metrics_manager()
                 metrics.set_mcp_circuit_breaker_activated(self._bridge, True)
-                if self._proc is not None and self._proc.returncode is None:
-                    await kill_and_reap(self._proc, bounded=True, grace=_STOP_GRACE_S)
-                return {"success": False, "result": str(exc), "bridge": self._bridge}
+                return self._failure(f"{tool_name}: the tool's worker did not answer; the call may have run")
 
             if "error" in resp:
                 metrics = get_metrics_manager()
@@ -267,7 +316,7 @@ class IsolatedBridgeClient:
         async with self._lock:
             try:
                 await self._ensure_alive()
-                resp = await self._raw_request({"method": "ping"}, timeout=2.0)
+                resp = await self._exchange({"method": "ping"}, 2.0)
                 return bool(resp.get("result", {}).get("pong"))
             except Exception as exc:
                 logger.warning(

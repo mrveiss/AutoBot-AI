@@ -26,6 +26,7 @@ from autobot_shared.security.ssrf_guard import HopCheck, SSRFError, pinned_reque
 from constants.network_constants import NetworkConstants
 from services.mcp_admin_access import run_token_principal
 from type_defs.common import JSONObject
+from utils.catalog_http_exceptions import raise_auth_error
 
 _CHAT_RUN: ContextVar[bool] = ContextVar("http_client_chat_run", default=False)
 
@@ -48,9 +49,16 @@ async def mark_run_caller(request: Request) -> None:
     """Router dependency, after the admin gate: whether this request carries a chat's run token.
 
     Read from the token itself, not from how the gate admitted the request: with authentication off the gate
-    admits without looking at it.
+    admits without looking at it. For the same reason a Bearer token that is neither a valid run token nor a
+    valid sign-in token is refused here, rather than counted as an administrator's.
     """
-    _CHAT_RUN.set(await run_token_principal(request) is not None)
+    from auth_middleware import get_auth_middleware  # noqa: PLC0415  (the sign-in token check)
+
+    chat_run = await run_token_principal(request) is not None
+    _CHAT_RUN.set(chat_run)
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme == "Bearer" and token and not chat_run and get_auth_middleware().verify_jwt_token(token) is None:
+        raise_auth_error("AUTH_0002")
 
 
 async def _outside_only(url: str, *, allowlist: HopCheck) -> None:

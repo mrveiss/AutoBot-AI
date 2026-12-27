@@ -47,6 +47,10 @@ class BridgePolicy:
     restart_max: int
 
 
+#: The longest line, request or reply, either end of a worker's pipe takes. The filesystem bridge's largest file
+#: is 10 MiB and JSON can spend six bytes on one of its bytes; the rest is room for the envelope.
+RPC_LINE_LIMIT_BYTES = 6 * 10 * 1024 * 1024 + 1024 * 1024
+
 # Per-bridge risk categorisation (#3229 issue table).
 _HIGH_RISK = frozenset({"filesystem_mcp", "browser_mcp", "vnc_mcp"})
 _ALWAYS_INPROCESS = frozenset({"knowledge_mcp", "sequential_thinking_mcp", "structured_thinking_mcp"})

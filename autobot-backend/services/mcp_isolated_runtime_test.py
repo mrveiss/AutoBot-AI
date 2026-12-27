@@ -192,8 +192,9 @@ class TestConcurrentRequestIds:
 
         # readline returns a unique success payload on every call so
         # _raw_request can parse it without crashing.
-        async def _readline():
-            return (json.dumps({"jsonrpc": "2.0", "id": 0, "result": {"pong": True}}) + "\n").encode("utf-8")
+        async def _readline():  # a reply carries the id of the request it answers (#22474)
+            reply = {"jsonrpc": "2.0", "id": captured_ids[-1], "result": {"pong": True}}
+            return (json.dumps(reply) + "\n").encode("utf-8")
 
         proc.stdout = MagicMock()
         proc.stdout.readline = AsyncMock(side_effect=_readline)

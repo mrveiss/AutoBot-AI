@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -19,6 +19,7 @@ from pydantic import ValidationError
 import auth_rbac
 from api.schemas_system import VNCStatusRequest
 from services import mcp_admin_access
+from services.mcp_dispatch import MCPDispatcher
 from services.mcp_tool_routes import run_agent_id, run_task_id
 from services.run_jwt import mint_run_jwt
 from tests.conftest import load_real_auth_middleware
@@ -88,3 +89,16 @@ def test_the_vnc_status_tool_takes_only_the_known_connection_types(value: str) -
 
 def test_the_known_connection_types_are_accepted() -> None:
     assert [VNCStatusRequest(vnc_type=t).vnc_type for t in ("browser", "desktop")] == ["browser", "desktop"]
+
+
+@pytest.mark.asyncio
+async def test_an_http_client_call_with_no_run_token_is_not_sent() -> None:
+    client = MagicMock()
+    with (
+        patch("services.mcp_dispatch.get_http_client", return_value=client),
+        patch.object(MCPDispatcher, "_mint_bridge_jwt", return_value=None),
+    ):
+        result = await MCPDispatcher()._call_bridge("http_get", "http_client_mcp", "/api/http_client/mcp/get", {})
+
+    assert not result["success"]
+    assert not client.method_calls

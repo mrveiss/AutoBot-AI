@@ -142,5 +142,15 @@ async def test_with_authentication_off_a_chat_still_reaches_no_internal_destinat
 
 
 @pytest.mark.asyncio
+async def test_a_bearer_token_that_does_not_validate_is_refused_with_authentication_off() -> None:
+    verifier = SimpleNamespace(verify_jwt_token=lambda _token: None)
+    with (
+        patch(f"{__name__}.mint_run_jwt", return_value="not-a-token"),
+        patch("auth_middleware.get_auth_middleware", return_value=verifier, create=True),
+    ):
+        assert await _call("get", PUBLIC, chat=True, replies=[_response(200, None)], auth_off=True) == (401, [])
+
+
+@pytest.mark.asyncio
 async def test_a_signed_in_administrator_keeps_the_internal_destination() -> None:
     assert await _call("get", LOOPBACK, chat=False, replies=[_response(200, None)]) == (200, [LOOPBACK])
