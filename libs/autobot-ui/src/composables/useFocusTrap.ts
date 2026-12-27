@@ -82,7 +82,7 @@ function sameRadioGroup(a: Element | null, b: Element | null): boolean {
 
 /** False for a radio that Tab skips, because another one of its group is checked. */
 function isTabStop(el: HTMLElement, among: HTMLElement[]): boolean {
-  if (!(el instanceof HTMLInputElement) || el.checked) return true
+  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || el.checked) return true
   return !among.some((other) => sameRadioGroup(el, other) && (other as HTMLInputElement).checked)
 }
 

@@ -21,14 +21,16 @@ vi.mock('@/models/repositories/KnowledgeRepository', () => ({
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const update = vi.mocked(knowledgeRepository.updateVerificationConfig)
+const read = vi.mocked(knowledgeRepository.getVerificationConfig)
 let pinia: Pinia
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  update.mockReset()
   pinia = createPinia()
   setActivePinia(pinia)
   vi.mocked(knowledgeRepository.getPendingVerifications).mockResolvedValue({ sources: [], total: 0, page: 1 })
-  vi.mocked(knowledgeRepository.getVerificationConfig).mockResolvedValue({ mode: 'autonomous', quality_threshold: 0.7 })
+  read.mockReset().mockResolvedValue({ mode: 'autonomous', quality_threshold: 0.7 })
 })
 
 async function mountQueue() {
@@ -36,7 +38,7 @@ async function mountQueue() {
   await flushPromises()
   const group = wrapper.get('[role="radiogroup"]')
   const option = (mode: string) => group.get<HTMLInputElement>(`input[value="${mode}"]`)
-  return { group, option }
+  return { wrapper, group, option }
 }
 
 describe('KnowledgeVerificationQueue mode switch', () => {
@@ -71,5 +73,44 @@ describe('KnowledgeVerificationQueue mode switch', () => {
 
     await option('collaborative').setValue(true)
     expect(update).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes no choice and shows no setting until the first read has answered', async () => {
+    let answer: (config: VerificationConfig) => void = () => {}
+    read.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const { wrapper, option } = await mountQueue()
+    expect(option('autonomous').element.disabled).toBe(true)
+    expect(option('autonomous').element.checked || option('collaborative').element.checked).toBe(false)
+    expect(wrapper.get('.stats-bar').text()).not.toMatch(/\d\.\d/)
+
+    answer({ mode: 'collaborative', quality_threshold: 0.9 })
+    await flushPromises()
+    expect(option('collaborative').element.disabled).toBe(false)
+    expect(option('collaborative').element.checked).toBe(true)
+    expect(wrapper.get('.stats-bar').text()).toContain('0.9')
+  })
+
+  it('reads the setting again before it saves a choice made after a failed read', async () => {
+    read.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ mode: 'autonomous', quality_threshold: 0.95 })
+    update.mockImplementation(async (config) => ({ status: 'success', config }))
+    const { option } = await mountQueue()
+    expect(option('autonomous').element.checked).toBe(false)
+
+    await option('collaborative').setValue(true)
+    await flushPromises()
+    expect(update).toHaveBeenCalledExactlyOnceWith({ mode: 'collaborative', quality_threshold: 0.95 })
+    expect(option('collaborative').element.checked).toBe(true)
+  })
+
+  it('saves nothing while the setting cannot be read', async () => {
+    read.mockRejectedValue(new Error('offline'))
+    const { group, option } = await mountQueue()
+
+    await option('collaborative').setValue(true)
+    await flushPromises()
+    expect(update).not.toHaveBeenCalled()
+    expect(option('collaborative').element.checked).toBe(false)
+    expect(option('collaborative').element.disabled).toBe(false)
+    expect(group.attributes('aria-busy')).toBe('false')
   })
 })

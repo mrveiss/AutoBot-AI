@@ -26,8 +26,9 @@
         <div class="mode-toggle">
           <span id="verification-mode-label" class="mode-label">{{ $t('knowledge.verification.modeLabel') }}</span>
           <BaseSegmented
-            :model-value="store.verificationConfig.mode"
+            :model-value="configState === 'read' ? store.verificationConfig.mode : undefined"
             :options="modes"
+            :disabled="configState === 'reading'"
             :aria-busy="configLoading"
             aria-labelledby="verification-mode-label"
             @update:model-value="setMode"
@@ -54,7 +55,7 @@
       </div>
       <div class="stat-item">
         <span class="stat-value">
-          {{ (store.verificationConfig?.quality_threshold ?? 0).toFixed(1) }}
+          {{ configState === 'read' ? store.verificationConfig.quality_threshold.toFixed(1) : '–' }}
         </span>
         <span class="stat-label">{{ $t('knowledge.verification.qualityThreshold') }}</span>
       </div>
@@ -261,6 +262,8 @@ const selection = useBatchSelection<{ fact_id: string }, string>(
 const actionLoadingId = ref<string | null>(null)
 const bulkProcessing = ref(false)
 const configLoading = ref(false)
+// Until the server has answered once, the store holds only the page's own defaults: they are neither shown nor saved
+const configState = ref<'reading' | 'failed' | 'read'>('reading')
 
 // Computed
 const totalPages = computed(() =>
@@ -292,7 +295,9 @@ async function loadVerificationConfig() {
     configLoading.value = true
     const config = await knowledgeRepository.getVerificationConfig()
     store.setVerificationConfig(config)
+    configState.value = 'read'
   } catch (error) {
+    if (configState.value === 'reading') configState.value = 'failed'
     logger.error('Failed to load verification config: %s', error)
   } finally {
     configLoading.value = false
@@ -341,6 +346,8 @@ const modes = computed<SegmentedOption<VerificationConfig['mode']>[]>(() => [
 
 async function setMode(mode: VerificationConfig['mode']) {
   if (configLoading.value) return // one save at a time; the switch stays enabled, or it would lose the focus
+  if (configState.value !== 'read') await loadVerificationConfig() // a save sends the threshold too
+  if (configState.value !== 'read' || store.verificationConfig.mode === mode) return
   try {
     configLoading.value = true
     const newConfig: VerificationConfig = {
