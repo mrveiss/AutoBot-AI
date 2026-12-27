@@ -16,29 +16,28 @@ export interface HeldChats {
   isTyping: boolean
 }
 
-/**
- * Hold only the chats that `stays` accepts, and close the open one unless it is among them. Those that stay never
- * leave the list, so a running answer and a pending approval stay with them: the store drops an approval as soon as
- * its chat is not in the list.
- */
-function holdOnly(store: HeldChats, stays: (chat: { id: string; unlisted?: boolean }) => boolean): void {
-  store.sessions = store.sessions.filter(stays)
-  if (store.sessions.some((s) => s.id === store.currentSessionId)) return
+function closeOpenChat(store: HeldChats): void {
   store.currentSessionId = null
   store.isTyping = false
 }
 
 /**
  * Clear the list for a reload. A chat that the server never lists stays, and stays open: its absence from the
- * list does not say that it is gone (#24031).
+ * list does not say that it is gone (#24031). It never leaves the list, so a running answer and a pending approval
+ * stay with it: the store drops an approval as soon as its chat is not in the list.
  */
 export function clearForReload(store: HeldChats): void {
-  holdOnly(store, (s) => s.unlisted === true)
+  store.sessions = store.sessions.filter((s) => s.unlisted)
+  if (!store.sessions.some((s) => s.id === store.currentSessionId)) closeOpenChat(store)
 }
 
-/** Let go of a chat that the server says is gone. No list could say it, so this does not wait for one (#24031). */
+/**
+ * Let go of a chat that the server says is gone. No list could say it, so this does not wait for one (#24031).
+ * Another chat that the person has opened meanwhile stays open.
+ */
 export function dropGoneChat(store: HeldChats, sessionId: string): void {
-  holdOnly(store, (s) => s.id !== sessionId)
+  store.sessions = store.sessions.filter((s) => s.id !== sessionId)
+  if (store.currentSessionId === sessionId) closeOpenChat(store)
 }
 
 /**

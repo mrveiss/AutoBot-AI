@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { ChatController } from '../ChatController'
 import { CompanyRefusalHandled } from '../companyRefusal'
+import { dropGoneChat } from '../loadedSessions'
 import { useChatStore } from '@/stores/useChatStore'
 import { useAppStore } from '@/stores/useAppStore'
 import { chatRepository } from '@/models/repositories'
@@ -83,6 +84,14 @@ describe('ChatController company refusal - #23167', () => {
 
     expect(store.currentSessionId).toBe(closed ? null : 'ceo')
     if (closed) expect(chatRepository.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the chat alone that was opened while the server was asked (#24031)', () => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'mine' // the saved chat of another page, not in this list
+    dropGoneChat(store, 'ceo')
+    expect([store.currentSessionId, store.sessions]).toEqual(['mine', []])
   })
 
   it('lets go of a chat that is gone before it asks for the list, so a list that fails cannot keep it (#24031)', async () => {
