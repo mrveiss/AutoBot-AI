@@ -176,6 +176,13 @@ status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the con
 `--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
 `--alert-text`, and the pill's text is the colour of the page. A theme with its own surfaces must set `--alert-text`.
 
+The status green, amber and blue are the same case (1.9:1 to 3.7:1 on a light card), and `ds-status-colour-text`
+(`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
+`text-autobot-warning` and `text-autobot-info`, or `var(--ok-fg)`, `var(--warn-fg)` and `var(--info-fg)`; in the kit
+`--aui-color-success-text` and its kind. They read on every surface and on a tint of their own colour of up to 20 %.
+On a ground that is dark in every theme they don't: use a colour made for it, such as `--slm-bar-ok` or
+`--terminal-log-ok`.
+
 Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
 #24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
 the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning

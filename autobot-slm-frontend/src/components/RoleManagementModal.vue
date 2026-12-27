@@ -353,12 +353,12 @@ function getStatusClass(status: string): string {
 
 .role-badge.auto {
   background: var(--info-bg);
-  color: var(--info-color);
+  color: var(--info-fg);
 }
 
 .role-badge.manual {
   background: var(--color-warning-bg);
-  color: var(--warning-color);
+  color: var(--warn-fg);
 }
 
 .role-table {
@@ -393,12 +393,12 @@ function getStatusClass(status: string): string {
 
 .status-active {
   background: var(--color-success-bg);
-  color: var(--success-color);
+  color: var(--ok-fg);
 }
 
 .status-inactive {
   background: var(--color-warning-bg);
-  color: var(--warning-color);
+  color: var(--warn-fg);
 }
 
 .status-not-installed {
@@ -449,13 +449,13 @@ function getStatusClass(status: string): string {
   padding: var(--spacing-3);
   background: var(--info-bg);
   border-radius: var(--radius-default);
-  color: var(--info-color);
+  color: var(--info-fg);
 }
 
 /* Removal confirmation dialog (Issue #1041): body text; the shell is the kit BaseModal (#14777) */
 .confirm-warning {
   margin: 0 0 var(--spacing-3) 0;
-  color: var(--warning-color);
+  color: var(--warn-fg);
   font-size: 13px;
 }
 

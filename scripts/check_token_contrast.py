@@ -32,7 +32,7 @@ theme fails the run, so a new theme cannot opt out of the gate by omission.
 
 Error words (``--alert-text``, the status pill, the SLM's dark bar) are held to
 4.5:1 on every surface of every theme, also over a tint of the status red (#23967);
-the good, warning and info words on their pill and on every surface (#24014).
+the good, warning and info words the same way, and on their pill (#24014, #24016).
 See ``TEXT_THEMES``.
 
 Usage:
@@ -467,10 +467,10 @@ ERROR_TEXT = "--alert-text"
 ERROR_SURFACES = tuple(
     f"--bg-{n}" for n in ("primary", "secondary", "tertiary", "surface", "elevated", "card", "input")
 )
-#: The strongest tint of the status red that error words are put on (`bg-red-500/20`, `--color-error-bg-hover`).
-ERROR_TINT = 0.2
-#: Statuses whose words also stand outside their pill, straight on a surface (#24014).
-STATUS_WORDS = ("ok", "warn", "info")
+#: The strongest tint of a status colour that its words are put on (`bg-autobot-warning/20`, `--color-error-bg-hover`).
+WORD_TINT = 0.2
+#: Statuses whose words also stand outside their pill, straight on a surface (#24014), and the fill each is tinted with.
+STATUS_WORDS = {"ok": "success", "warn": "warning", "info": "info"}
 
 
 def _over(top: str, bottom: str, alpha: float) -> str:
@@ -478,30 +478,25 @@ def _over(top: str, bottom: str, alpha: float) -> str:
     return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02x}" for a, b in zip(_to_rgb(top), _to_rgb(bottom)))
 
 
-def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
-    """``(text name, its colour, background name, its colour)`` for every place error words stand in one theme."""
-    text, red = resolve_colour(ERROR_TEXT, decls), resolve_colour("--color-error", decls)
-    pairs = [("--bad-fg", resolve_colour("--bad-fg", decls), "--bad-bg", resolve_colour("--bad-bg", decls))]
+def _ground_pairs(text: str, fill: str, decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
+    """*text* on each surface, and on a tint of the status colour *fill* there."""
+    ink, status = resolve_colour(text, decls), resolve_colour(f"--color-{fill}", decls)
+    pairs = []
     for name in ERROR_SURFACES:
         surface = resolve_colour(name, decls)
-        pairs.append((ERROR_TEXT, text, name, surface))
-        pairs.append(
-            (ERROR_TEXT, text, f"{name} + red tint", _over(red, surface, ERROR_TINT) if red and surface else None)
-        )
+        tint = _over(status, surface, WORD_TINT) if status and surface else None
+        pairs += [(text, ink, name, surface), (text, ink, f"{name} + {fill} tint", tint)]
+    return pairs
+
+
+def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
+    """``(text name, its colour, background name, its colour)`` for every place status words stand in one theme."""
+    own = [(f"--{status}-fg", f"--{status}-bg") for status in ("bad", *STATUS_WORDS)]
     if "--slm-bar" in decls:
-        bar, on_bar = resolve_colour("--slm-bar", decls), resolve_colour("--slm-bar-alert", decls)
-        pairs.append(("--slm-bar-alert", on_bar, "--slm-bar", bar))
-    return pairs + _status_word_pairs(decls)
-
-
-def _status_word_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
-    """The same for the words of the good, warning and info pills: on the pill, and straight on each surface."""
-    grounds = {name: resolve_colour(name, decls) for name in ERROR_SURFACES}
-    pairs = []
-    for status in STATUS_WORDS:
-        text, pill = f"--{status}-fg", f"--{status}-bg"
-        own = {pill: resolve_colour(pill, decls), **grounds}
-        pairs += [(text, resolve_colour(text, decls), name, ground) for name, ground in own.items()]
+        own += [(f"--slm-bar-{word}", "--slm-bar") for word in ("alert", "ok", "warn")]
+    pairs = [(text, resolve_colour(text, decls), ground, resolve_colour(ground, decls)) for text, ground in own]
+    for text, fill in [(ERROR_TEXT, "error"), *((f"--{status}-fg", name) for status, name in STATUS_WORDS.items())]:
+        pairs += _ground_pairs(text, fill, decls)
     return pairs
 
 

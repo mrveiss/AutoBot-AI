@@ -1622,12 +1622,12 @@ watch(() => currentView.value, () => {
 
 .status-badge.status-healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.status-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.status-error {

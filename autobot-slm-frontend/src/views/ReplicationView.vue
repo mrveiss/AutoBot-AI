@@ -416,7 +416,7 @@ function getNodeHostname(nodeId: string): string {
                   <button
                     v-if="replication.status === 'active'"
                     @click="handlePromote(replication.replication_id)"
-                    class="text-autobot-success hover:text-autobot-pill-ok-fg"
+                    class="rounded-sm text-autobot-success hover:bg-autobot-pill-ok-bg"
                     :title="$t('replicationView.promoteToPrimary2')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

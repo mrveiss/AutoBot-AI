@@ -211,12 +211,12 @@ const selectMode = (mode: EnforcementMode) => {
 
 .option-icon.log_only {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .option-icon.enforced {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .option-content {
@@ -270,11 +270,11 @@ const selectMode = (mode: EnforcementMode) => {
 }
 
 .detail-item.success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .detail-item.warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .detail-item.error {
@@ -320,12 +320,12 @@ const selectMode = (mode: EnforcementMode) => {
 
 .mode-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .mode-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .mode-warning .icon,

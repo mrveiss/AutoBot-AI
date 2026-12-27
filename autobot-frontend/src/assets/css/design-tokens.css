@@ -1030,14 +1030,10 @@
    * COMPANY PORTABILITY VIEW TOKENS (#12016, umbrella #11515)
    * Scoped to llc/CompanyPortabilityView.vue. Hex-only (deliberately NO OKLCH
    * override) so the view renders pixel-identical to its previous hardcoded
-   * values across all browsers. The success result-banner foreground
-   * is the literal fallback that rendered because --color-success-text is
-   * never defined in any theme; preserved behind that intended token name via
-   * nested var(). --coportability-on-accent is
+   * values across all browsers. --coportability-on-accent is
    * the pure-white button label and spinner highlight on accent surfaces
    * (--text-on-primary carries an OKLCH override that would drift).
    * ============================================ */
-  --coportability-success-text: #166534;  /* success-result foreground */
   --coportability-on-accent: #fff;        /* white button label + spinner highlight on accent */
 
   /* ============================================

@@ -802,12 +802,12 @@ onMounted(async () => {
 
 .status-enabled {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-loaded {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .status-disabled {
@@ -871,7 +871,7 @@ onMounted(async () => {
 
 .action-enable {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success-border, rgba(34, 197, 94, 0.3));
 }
 
@@ -891,7 +891,7 @@ onMounted(async () => {
 
 .action-reload {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info-border, rgba(59, 130, 246, 0.3));
   padding: var(--spacing-1) var(--spacing-2);
 }

@@ -202,11 +202,11 @@ onMounted(() => {
           <span>{{ fleetStore.fleetSummary.total_nodes }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-autobot-success">{{ $t('common.sidebar.healthy') }}</span>
+          <span class="text-(--slm-bar-ok)">{{ $t('common.sidebar.healthy') }}</span>
           <span>{{ fleetStore.fleetSummary.healthy_nodes }}</span>
         </div>
         <div class="flex justify-between">
-          <span class="text-autobot-warning">{{ $t('common.sidebar.degraded') }}</span>
+          <span class="text-(--slm-bar-warn)">{{ $t('common.sidebar.degraded') }}</span>
           <span>{{ fleetStore.fleetSummary.degraded_nodes }}</span>
         </div>
         <div class="flex justify-between">
