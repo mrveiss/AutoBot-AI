@@ -14,7 +14,7 @@ Issue #3278 - Plugin and extension system for third-party integrations.
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List, Set
 
 from autobot_shared.env_utils import env_float_clamped
 
@@ -23,8 +23,29 @@ from .enable_gate import EnableGate
 from .hooks import HookRegistry
 from .lifecycle import enable_attributed
 from .loader import PluginLoader, validate_plugin_config
+from .package_claims import claim_refusals
+from .package_order import hold_reason, parent_active, parents_first, plan_load_order
 
 logger = logging.getLogger(__name__)
+
+
+def _empty_report() -> Dict[str, object]:
+    """The load report before any start and after a shutdown."""
+    return {
+        "discovered": 0,
+        "loaded": 0,
+        "failed": [],
+        "conflicts": [],
+        "gated": [],
+        "refused": {},
+        "started": False,
+        # #13677 review: `started` alone made a CRASHED discovery
+        # indistinguishable from an empty tree — both reported
+        # discovered=0, loaded=0, started=True. That is this issue's own
+        # conflation one level up, so the outcome is its own key.
+        "completed": False,
+    }
+
 
 #: Seconds one plugin's persisted-config lookup may take at boot before the plugin loads with defaults (#22946).
 CONFIG_LOOKUP_TIMEOUT_S = env_float_clamped(
@@ -66,6 +87,9 @@ class PluginManager:
         self._enable_gate = enable_gate
         self._config_provider = config_provider
         self._gated: List[str] = []
+        #: ``{name: reason}`` of the packages held back, and those held only by an operator's choice (#23843).
+        self._refused: Dict[str, str] = {}
+        self._held_by_choice: set[str] = set()
         #: The host's background start-retry task (#17421); cancelled by ``shutdown()``.
         self.start_retry_task: asyncio.Task[Any] | None = None
         self._loader = PluginLoader(plugin_dirs or [], credential_resolvers, trusted_roots)
@@ -78,19 +102,7 @@ class PluginManager:
         # Held across the completed-check and the retry: `startup()` awaits, so
         # two concurrent retries would otherwise interleave and load twice.
         self._retry_lock = asyncio.Lock()
-        self._load_report: Dict[str, object] = {
-            "discovered": 0,
-            "loaded": 0,
-            "failed": [],
-            "conflicts": [],
-            "gated": [],
-            "started": False,
-            # #13677 review: `started` alone made a CRASHED discovery
-            # indistinguishable from an empty tree — both reported
-            # discovered=0, loaded=0, started=True. That is this issue's own
-            # conflation one level up, so the outcome is its own key.
-            "completed": False,
-        }
+        self._load_report: Dict[str, object] = _empty_report()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -155,59 +167,17 @@ class PluginManager:
         # precedence is what let one plugin's code run under another's manifest.
         discovered = self._loader.discover_plugins()
         logger.info("PluginManager: discovered %d plugin(s)", len(discovered))
+        ordered = self._plan(discovered)  # #18502: what each requires comes first
         manifests = await self._admit(discovered)
+        self._refuse_claims(discovered, {manifest.name for manifest in manifests})
 
         loaded: List[str] = []
-        failed: List[str] = []
+        admitted = {manifest.name for manifest in manifests}
+        failed = sorted(admitted & set(self._refused))
         configs = await self._configs_for(manifests)
 
-        for manifest in manifests:
-            # #14000 review: `PluginRegistry._plugins` is a process-wide class
-            # attribute, shared with the live `POST /plugins/{name}/load` route,
-            # and `load_plugin` runs `initialize()` BEFORE `register()` — so the
-            # duplicate check fires only after every side effect has happened.
-            # Re-initialising a live plugin appends its hook callbacks a second
-            # time (HookRegistry is also a singleton and does not dedupe), leaks
-            # the discarded instance, and then reports a working plugin as
-            # failed. Skipping here is what makes a retry safe, and it fixes the
-            # same latent hazard in a plain second startup().
-            if self._registry.get_plugin(manifest.name):
-                loaded.append(manifest.name)
-                logger.info("PluginManager: '%s' is already registered — not re-initialising", manifest.name)
-                continue
-            try:
-                if not await self._still_admitted(manifest.name):
-                    continue
-                plugin = await self._loader.load_plugin(manifest, configs[manifest.name])
-                if plugin and not await self._still_admitted(manifest.name):
-                    await self._loader.unload_plugin(manifest.name)  # disabled while it loaded (#17421)
-                elif plugin:
-                    await enable_attributed(plugin)
-                    loaded.append(manifest.name)
-                    logger.info(
-                        "PluginManager: loaded and enabled '%s' v%s",
-                        manifest.name,
-                        manifest.version,
-                    )
-                else:
-                    # #13677: load_plugin returns None far more often than it
-                    # raises, and this branch logged NOTHING — the loader's own
-                    # error was the only trace, and it names a module rather than
-                    # a plugin. Six of seven core plugins failed exactly here.
-                    failed.append(manifest.name)
-                    logger.error(
-                        "PluginManager: plugin '%s' did not load (entry point %s)",
-                        manifest.name,
-                        manifest.entry_point,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                failed.append(manifest.name)
-                logger.error(
-                    "PluginManager: failed to load plugin '%s': %s",
-                    manifest.name,
-                    exc,
-                    exc_info=True,
-                )
+        for manifest in [m for m in ordered if m.name in admitted and m.name not in self._refused]:
+            await self._start_one(manifest, configs[manifest.name], loaded, failed)
 
         self._record_load_report(discovered, loaded, failed)
 
@@ -216,6 +186,90 @@ class PluginManager:
             "PluginManager: startup complete — %d plugin(s) active",
             len(self._registry.get_enabled_plugins()),
         )
+
+    def _plan(self, discovered: List[PluginManifest]) -> List[PluginManifest]:
+        """The load order; what the manifests alone refuse is recorded and logged, one line each."""
+        ordered, refused = plan_load_order(discovered, self._loader.refused)
+        self._refused = {**self._loader.refused, **refused}
+        self._held_by_choice = set()
+        for name, reason in sorted(self._refused.items()):
+            logger.error("PluginManager: plugin '%s' refused: it %s", name, reason)
+        return ordered
+
+    def _refuse_claims(self, discovered: List[PluginManifest], enabled: Set[str]) -> None:
+        """Enabled packages claiming one ``owns`` entry are all refused, with what needs them (#23843)."""
+        for name, reason in sorted(claim_refusals(discovered, enabled, self._loader.refused).items()):
+            self._refused[name] = reason
+            logger.error("PluginManager: plugin '%s' refused: it %s", name, reason)
+
+    def _hold(self, manifest: PluginManifest, failed: List[str]) -> bool:
+        """Hold *manifest* back when something it requires is not running; True when held."""
+        off = set(self._gated) | self._held_by_choice
+        held = hold_reason(manifest, self._registry.get_all_plugins(), off)
+        if held is None:
+            return False
+        reason, by_choice = held
+        self._refused[manifest.name] = reason
+        if by_choice:
+            self._held_by_choice.add(manifest.name)
+        else:
+            failed.append(manifest.name)
+        logger.warning("PluginManager: plugin '%s' held back: %s", manifest.name, reason)
+        return True
+
+    async def _dropped_for_parent(self, manifest: PluginManifest, failed: List[str]) -> bool:
+        """Unload a child whose parent was switched off while it loaded and enabled (#23843); True when dropped."""
+        if parent_active(manifest, self._registry.get_all_plugins()):
+            return False
+        await self._loader.unload_plugin(manifest.name)
+        if not self._hold(manifest, failed):  # the parent is back on, but the child is no longer registered
+            self._refused[manifest.name] = f"parent '{manifest.extends}' was switched off while it was starting"
+            failed.append(manifest.name)
+        return True
+
+    async def _start_one(
+        self, manifest: PluginManifest, config: Dict[str, Any] | None, loaded: List[str], failed: List[str]
+    ) -> None:
+        """Load and enable one admitted package, adding its name to *loaded* or *failed*."""
+        # #14000 review: `PluginRegistry._plugins` is a process-wide class
+        # attribute, shared with the live `POST /plugins/{name}/load` route,
+        # and `load_plugin` runs `initialize()` BEFORE `register()` — so the
+        # duplicate check fires only after every side effect has happened.
+        # Re-initialising a live plugin appends its hook callbacks a second
+        # time (HookRegistry is also a singleton and does not dedupe), leaks
+        # the discarded instance, and then reports a working plugin as
+        # failed. Skipping here is what makes a retry safe, and it fixes the
+        # same latent hazard in a plain second startup().
+        if self._registry.get_plugin(manifest.name):
+            loaded.append(manifest.name)
+            logger.info("PluginManager: '%s' is already registered — not re-initialising", manifest.name)
+            return
+        if self._hold(manifest, failed):
+            return
+        try:
+            if not await self._still_admitted(manifest.name):
+                return
+            plugin = await self._loader.load_plugin(manifest, config)
+            if plugin and not await self._still_admitted(manifest.name):
+                await self._loader.unload_plugin(manifest.name)  # disabled while it loaded (#17421)
+            elif plugin:
+                await enable_attributed(plugin)
+                if await self._dropped_for_parent(manifest, failed):
+                    return
+                loaded.append(manifest.name)
+                logger.info("PluginManager: loaded and enabled '%s' v%s", manifest.name, manifest.version)
+            else:
+                # #13677: load_plugin returns None far more often than it
+                # raises, and this branch logged NOTHING — the loader's own
+                # error was the only trace, and it names a module rather than
+                # a plugin. Six of seven core plugins failed exactly here.
+                failed.append(manifest.name)
+                logger.error(
+                    "PluginManager: plugin '%s' did not load (entry point %s)", manifest.name, manifest.entry_point
+                )
+        except Exception as exc:  # noqa: BLE001
+            failed.append(manifest.name)
+            logger.error("PluginManager: failed to load plugin '%s': %s", manifest.name, exc, exc_info=True)
 
     async def _admit(self, discovered: List[PluginManifest]) -> List[PluginManifest]:
         """The discovered plugins an operator has enabled; the rest are never imported (#17421)."""
@@ -253,7 +307,8 @@ class PluginManager:
             self.start_retry_task = None
         await self._hook_registry.call_hook("on_shutdown")
 
-        for name in list(self._registry.get_all_plugins()):
+        running = self._registry.get_all_plugins()
+        for name in reversed(parents_first(plugin.manifest for plugin in running.values())):  # children first
             try:
                 await self._loader.unload_plugin(name)
             except Exception as exc:  # noqa: BLE001
@@ -268,15 +323,7 @@ class PluginManager:
         # #13677: reset the tally too — after shutdown the previous run's counts would
         # describe a subsystem that is no longer running, and "loaded 5 of 7"
         # from a dead manager is worse than no answer.
-        self._load_report = {
-            "discovered": 0,
-            "loaded": 0,
-            "failed": [],
-            "conflicts": [],
-            "gated": [],
-            "started": False,
-            "completed": False,
-        }
+        self._load_report = _empty_report()
         logger.info("PluginManager: shutdown complete")
 
     # ------------------------------------------------------------------
@@ -321,6 +368,7 @@ class PluginManager:
             "conflicts": sorted(set(self._loader.name_conflicts)),
             # #17421: discovered but not imported because no operator enabled them -- neither loaded nor failed.
             "gated": list(self._gated),
+            "refused": dict(sorted(self._refused.items())),  # #23843: why each held-back package is held
             "started": True,
             "completed": True,
         }
@@ -329,7 +377,7 @@ class PluginManager:
             logger.info("PluginManager: no plugins discovered — nothing to load")
             return
 
-        if not loaded and len(self._gated) < len(manifests):
+        if not loaded and len(set(self._gated) | self._held_by_choice) < len(manifests):
             logger.critical(
                 "PluginManager: loaded 0 of %d plugin(s) — the plugin subsystem is " "delivering nothing. Failed: %s",
                 len(manifests),
@@ -401,6 +449,8 @@ class PluginManager:
         report["started"] = self._started
         conflicts = self._load_report.get("conflicts", [])
         report["conflicts"] = list(conflicts) if isinstance(conflicts, list) else []
+        refused = self._load_report.get("refused", {})
+        report["refused"] = dict(refused) if isinstance(refused, dict) else {}
         return report
 
     def get_plugin_status(self) -> Dict[str, str]:

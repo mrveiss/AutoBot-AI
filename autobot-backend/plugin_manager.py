@@ -29,16 +29,17 @@ from autobot_shared.plugin_sdk import (
 )
 from autobot_shared.plugin_sdk.base import PluginLoadError
 from autobot_shared.plugin_sdk.file_load_guard import is_failed_file_load
-from autobot_shared.plugin_sdk.lifecycle import RestartRequired, enable_attributed
+from autobot_shared.plugin_sdk.lifecycle import RestartRequired
 from autobot_shared.plugin_sdk.loader import validate_plugin_config
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from plugin_capability_audit_models import CapabilityAuditEntry, CapabilityAuditLogResponse
 from plugin_config_store import load_plugin_config as _load_plugin_config
 from plugin_config_store import save_plugin_config as _save_plugin_config
-from plugin_enable_state import decide_plugin_enabled, plugin_decision_message, require_enabled
+from plugin_enable_state import PluginEnableStore, decide_plugin_enabled, plugin_decision_message, require_enabled
 from plugin_install import install_from_git, install_from_zip
 from plugin_paths import plugin_search_dirs, trusted_plugin_roots
+from plugin_refusals import PluginDiscoverResponse, discovery_listing, enable_loaded, raise_missing
 from services.backend_restart import BackendRestartUnavailable, schedule_backend_restart
 from services.provider_key_vault import plugin_credential_resolvers
 
@@ -204,20 +205,14 @@ async def list_plugins(
 @with_error_handling(error_code_prefix="PLUGIN_DISCOVER")
 async def discover_plugins(
     admin_check: bool = Depends(check_admin_permission),
-) -> Dict[str, List[Dict]]:
+) -> PluginDiscoverResponse:
     """
     Discover available plugins from filesystem.
 
     Returns:
-        List of discovered plugin manifests
+        The discovered plugin manifests, and every package refused or held back with its reason
     """
-    loader = get_plugin_loader()
-    manifests = loader.discover_plugins()
-
-    return {
-        "discovered": [manifest.model_dump() for manifest in manifests],
-        "count": len(manifests),
-    }
+    return await discovery_listing(get_plugin_loader(), PluginEnableStore())
 
 
 @router.post("/plugins/{plugin_name}/load")
@@ -244,12 +239,9 @@ async def load_plugin(
     manifest = next((m for m in manifests if m.name == plugin_name), None)
 
     if not manifest:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Plugin not found: {plugin_name}",
-        )
+        raise_missing(loader, plugin_name)  # #23843: a refused manifest answers 409 with its reason
 
-    await require_enabled(plugin_name)  # #17421: never import a plugin no admin has enabled
+    await require_enabled(plugin_name, loader=loader)  # #17421: no admin's enable, no import; #23843: parent too
 
     # Issue #9049: auto-grant capabilities for official plugins only.
     plugin_config = config.config if config else {}
@@ -262,7 +254,7 @@ async def load_plugin(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=detail)
 
     try:
-        await enable_attributed(plugin)  # only an ENABLED plugin's hooks and tools run (#19302)
+        await enable_loaded(plugin)  # only an ENABLED plugin's hooks and tools run (#19302)
     except Exception:
         await loader.unload_plugin(plugin_name)  # a plugin whose activation failed is not left registered
         raise
@@ -355,7 +347,7 @@ async def enable_plugin(
     Returns:
         Success message
     """
-    loaded = await decide_plugin_enabled(plugin_name, True, user, get_plugin_loader())
+    loaded, _ = await decide_plugin_enabled(plugin_name, True, user, get_plugin_loader())
     return {"status": "success", "message": plugin_decision_message(plugin_name, True, loaded)}
 
 
@@ -375,8 +367,8 @@ async def disable_plugin(
     Returns:
         Success message
     """
-    loaded = await decide_plugin_enabled(plugin_name, False, user, get_plugin_loader())
-    return {"status": "success", "message": plugin_decision_message(plugin_name, False, loaded)}
+    loaded, clean = await decide_plugin_enabled(plugin_name, False, user, get_plugin_loader())
+    return {"status": "success", "message": plugin_decision_message(plugin_name, False, loaded, clean)}
 
 
 @router.get("/plugins/audit", response_model=CapabilityAuditLogResponse)

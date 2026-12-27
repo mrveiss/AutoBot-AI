@@ -68513,6 +68513,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PluginDiscoverResponse */
+        PluginDiscoverResponse: {
+            /** Discovered */
+            discovered: {
+                [key: string]: unknown;
+            }[];
+            /** Count */
+            count: number;
+            /** Refused */
+            refused: components["schemas"]["RefusedPlugin"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** PluginEnvStatusEntry */
         PluginEnvStatusEntry: {
             /** Configured */
@@ -70549,6 +70562,15 @@ export interface components {
             message: string;
             /** Poll Url */
             poll_url: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RefusedPlugin */
+        RefusedPlugin: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
         } & {
             [key: string]: unknown;
         };
@@ -106616,11 +106638,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: {
-                            [key: string]: unknown;
-                        }[];
-                    };
+                    "application/json": components["schemas"]["PluginDiscoverResponse"];
                 };
             };
         };

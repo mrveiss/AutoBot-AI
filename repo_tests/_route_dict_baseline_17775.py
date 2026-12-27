@@ -113,7 +113,6 @@ BASELINE = (
     "autobot-backend/llc/api/work_items.py::list_work_products",
     "autobot-backend/plugin_manager.py::approve_plugin_capabilities",
     "autobot-backend/plugin_manager.py::disable_plugin",
-    "autobot-backend/plugin_manager.py::discover_plugins",
     "autobot-backend/plugin_manager.py::enable_plugin",
     "autobot-backend/plugin_manager.py::load_plugin",
     "autobot-backend/plugin_manager.py::reload_plugin",

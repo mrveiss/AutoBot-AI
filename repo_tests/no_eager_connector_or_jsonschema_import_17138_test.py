@@ -29,7 +29,9 @@ from repo_tests._paths import repo_root
 from tools.lint import _parse_cache as parse_cache
 
 _CONNECTORS_INIT = repo_root() / "autobot-backend" / "knowledge" / "connectors" / "__init__.py"
-_PLUGIN_LOADER = repo_root() / "autobot_shared" / "plugin_sdk" / "loader.py"
+_PLUGIN_SDK = repo_root() / "autobot_shared" / "plugin_sdk"
+# The loader, and the module its schema checks moved to, which the loader imports at module level (#23843).
+_PLUGIN_LOADER_MODULES = (_PLUGIN_SDK / "loader.py", _PLUGIN_SDK / "config_validation.py")
 
 # Every concrete connector module __init__.py must never import at module
 # level (base/models/registry are the lightweight, always-needed exception).
@@ -85,9 +87,9 @@ def test_connectors_init_imports_no_concrete_connector_at_module_level() -> None
 
 
 def test_plugin_loader_does_not_import_jsonschema_at_module_level() -> None:
-    targets = _module_level_import_targets(_PLUGIN_LOADER)
-    assert "jsonschema" not in targets, (
-        "autobot_shared/plugin_sdk/loader.py imports jsonschema at module level again -- "
+    offenders = [path.name for path in _PLUGIN_LOADER_MODULES if "jsonschema" in _module_level_import_targets(path)]
+    assert not offenders, (
+        f"autobot_shared/plugin_sdk imports jsonschema at module level again in {offenders} -- "
         "this is the #17138 regression (reached from middleware/__init__.py -> "
         "plugin_sdk/__init__.py -> loader.py, landing on every caller of ANYTHING in "
         "middleware). Move the import inside the function that uses it."
