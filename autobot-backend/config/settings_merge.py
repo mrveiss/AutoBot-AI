@@ -19,7 +19,8 @@ from typing import Any, Dict, Iterable, Set, Tuple
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
 from config.config_masks import restore_masks
-from config.loader import deep_merge, require_loadable
+from config.config_removal import refuse_credential_loss
+from config.loader import ConfigFileUnloadableError, deep_merge, require_loadable
 
 logger = logging.getLogger(__name__)
 
@@ -121,9 +122,36 @@ def file_with_changes(
     return saved
 
 
-def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]) -> None:
-    """Write this process's changes into the settings file. Call under the file lock."""
-    _write_settings(path, file_with_changes(path, loaded, ours, set_paths))
+def refuse_settings_credential_loss(base_file: Path, held: Dict[str, Any], after: Dict[str, Any]) -> None:
+    """Refuse a settings.json change that drops or empties a credential, in the file or in effect over *base_file*.
+
+    The second catches ``""`` written over a credential only config.yaml stores (#17038). A config.yaml that cannot
+    be loaded is not in effect, so it counts for nothing here.
+    """
+    refuse_credential_loss(held, after)
+    try:
+        base = require_loadable(base_file)
+    except ConfigFileUnloadableError:
+        base = {}
+    refuse_credential_loss(deep_merge(base, held), deep_merge(base, after))
+
+
+def save_changes(
+    path: Path,
+    loaded: Dict[str, Any],
+    ours: Dict[str, Any],
+    set_paths: Set[Tuple[str, ...]],
+    base_file: Path | None = None,
+) -> None:
+    """Write this process's changes into the settings file. Call under the file lock.
+
+    With *base_file* (config.yaml), a change that loses a credential is refused and nothing is written; only the
+    approved removal of stored copies leaves it out.
+    """
+    content = file_with_changes(path, loaded, ours, set_paths)
+    if base_file is not None:
+        refuse_settings_credential_loss(base_file, require_loadable(path), content)
+    _write_settings(path, content)
 
 
 def leaf_paths(changes: Dict[str, Any], prefix: Tuple[str, ...] = ()) -> Set[Tuple[str, ...]]:

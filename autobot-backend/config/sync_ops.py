@@ -231,7 +231,8 @@ class SyncOperationsMixin:
         with self.settings_write():
             try:
                 loaded = getattr(self, "_loaded", {})
-                save_changes(self.settings_file, loaded, self._config, getattr(self, "_set_paths", set()))
+                chosen = getattr(self, "_set_paths", set())
+                save_changes(self.settings_file, loaded, self._config, chosen, base_file=self.base_config_file)
                 self._remember_loaded_state()
 
                 # Clear cache to force fresh load on next access

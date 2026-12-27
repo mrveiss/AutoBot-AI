@@ -17,6 +17,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from config.config_masks import is_placeholder, keep_live_secrets, refuse_masked
+from config.config_removal import delete_path, has_path, refuse_credential_loss
 from config.settings_merge import edited_only
 from services import config_merge
 from services.config_merge import full_view, merge_into_persisted, read_fresh
@@ -83,17 +84,8 @@ def _leaf_delta(after: Dict[str, Any], before: Dict[str, Any] | None, path: tupl
     return changes, deleted
 
 
-def _delete_path(config: Dict[str, Any], path: tuple) -> None:
-    """Remove the key at *path* from *config* when it is there."""
-    node = config
-    for key in path[:-1]:
-        node = node.get(key) if isinstance(node, dict) else None
-    if isinstance(node, dict):
-        node.pop(path[-1], None)
-
-
 def _merged_live(live: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[str, Any] | None):
-    """The live config with only this revision's leaf changes applied and its deletions removed."""
+    """The live config with only this revision's leaf changes applied and its deletions removed, and those deletions."""
     from config.loader import deep_merge
 
     changes, deleted = _leaf_delta(snapshot, before)
@@ -101,8 +93,8 @@ def _merged_live(live: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     refuse_masked(changes, live)
     merged = deep_merge(copy.deepcopy(live), changes)
     for path in deleted:
-        _delete_path(merged, path)
-    return merged
+        delete_path(merged, path)
+    return merged, deleted
 
 
 def _rolled_back(view: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[str, Any] | None):
@@ -113,9 +105,11 @@ def _rolled_back(view: Dict[str, Any], snapshot: Dict[str, Any], before: Dict[st
     changes, deleted = _leaf_delta(snapshot, before)
     changes = keep_live_secrets(changes, view)
     refuse_masked(changes, view)
+    held = copy.deepcopy(merge_into_persisted({}))
     content = merge_into_persisted(edited_only(changes, view))
     for path in deleted:
-        _delete_path(content, path)
+        delete_path(content, path)
+    refuse_credential_loss(held, content)  # a rollback is not an approval to remove one (#23908)
     return content
 
 
@@ -124,7 +118,9 @@ def _apply_system(entity_id: str, snapshot: Dict[str, Any], before: Dict[str, An
     if entity_id == "backend":
         with exclusive_file_lock(config_merge.config_manager.base_config_file):  # read and written under one hold
             live = read_fresh(ConfigService, ConfigService.get_backend_settings)
-            ConfigService.update_backend_settings(_merged_live(live, snapshot, before))
+            merged, deleted = _merged_live(live, snapshot, before)
+            stored = merge_into_persisted({}).get("backend") or {}  # the view also has keys the file does not
+            ConfigService.update_backend_settings(merged, remove=[path for path in deleted if has_path(stored, path)])
     elif entity_id in _FULL_CONFIG_IDS:
         # merge=False: a deleted key must leave the file, which a merged save would restore from disk
         with exclusive_file_lock(config_merge.config_manager.base_config_file):

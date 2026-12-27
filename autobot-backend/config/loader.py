@@ -301,6 +301,11 @@ def set_nested_value(config: Dict[str, Any], path: List[str], value: Any) -> Non
     current[path[-1]] = value
 
 
+def merge_layers(base_config: Dict[str, Any], user_settings: Dict[str, Any]) -> Dict[str, Any]:
+    """The effective configuration: *user_settings* over *base_config* (defaults and config.yaml), environment last."""
+    return apply_env_overrides(deep_merge(base_config, user_settings))
+
+
 def load_configuration(config_dir: Path, base_config_file: Path, settings_file: Path) -> Dict[str, Any]:
     """Load and merge all configuration sources (synchronous)
 
@@ -320,11 +325,7 @@ def load_configuration(config_dir: Path, base_config_file: Path, settings_file: 
         # Load user settings from JSON (if exists)
         user_settings = load_json_settings(settings_file)
 
-        # Merge configurations (user settings override base config)
-        config = deep_merge(base_config, user_settings)
-
-        # Apply environment variable overrides
-        config = apply_env_overrides(config)
+        config = merge_layers(base_config, user_settings)
 
         logger.info("Unified configuration loaded successfully")
         return config

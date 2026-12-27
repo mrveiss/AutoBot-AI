@@ -28,7 +28,15 @@ from autobot_shared.ssot_constants import RetryConfig
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
-from services.config_merge import changed_values, edited_payload, merge_into_persisted, read_fresh, with_section_edits
+from services.config_merge import (
+    apply_task_transport,
+    changed_values,
+    edited_payload,
+    merge_into_persisted,
+    merged_keeping_credentials,
+    read_fresh,
+    with_section_edits,
+)
 from services.config_repair_check import RepairCheck
 from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
@@ -52,23 +60,6 @@ logger = get_logger(__name__)
 _LLM_PROVIDER_KEYS = frozenset({"ollama", "local", "cloud"})
 
 repair_check = RepairCheck()
-
-
-def _apply_task_transport(current_config: Metadata, config_data: Metadata) -> None:
-    """Put the Redis task transport fields of *config_data* into *current_config*."""
-    transport = current_config.setdefault("task_transport", {})
-    if "type" in config_data:
-        transport["type"] = config_data["type"]
-
-    redis_config = transport.setdefault("redis", {})
-    if "host" in config_data:
-        redis_config["host"] = config_data["host"]
-    if "port" in config_data:
-        redis_config["port"] = int(config_data["port"])
-    if "channels" in config_data:
-        redis_config["channels"] = config_data["channels"]
-    if "priority" in config_data:
-        redis_config["priority"] = int(config_data["priority"])
 
 
 class ConfigService:
@@ -481,7 +472,7 @@ class ConfigService:
             with exclusive_file_lock(config_manager.base_config_file):
                 view = read_fresh(ConfigService, ConfigService.get_redis_config)  # refuses a broken file first
                 current_config = merge_into_persisted({})  # the file alone: no environment or default values (#23716)
-                _apply_task_transport(current_config, changed_values(config_data, view))
+                apply_task_transport(current_config, changed_values(config_data, view))
                 # Save updated config (the save path strips the prompts section)
                 ConfigService._save_config_to_file(current_config)
 
@@ -540,7 +531,9 @@ class ConfigService:
                 filtered_config = edited_payload(filtered_config, ConfigService, merge, chosen)
                 if "logging" in filtered_config:  # Issue #594: frontend field names -> config format
                     filtered_config["logging"] = normalize_logging_for_save(filtered_config["logging"])
-                ConfigService._save_config_to_file(merge_into_persisted(filtered_config) if merge else filtered_config)
+                ConfigService._save_config_to_file(
+                    merged_keeping_credentials(filtered_config) if merge else filtered_config
+                )
             config_manager.reload()  # pick up the saved file
             ConfigService.clear_cache()
             logger.info("Full configuration saved and reloaded successfully (prompts excluded)")
@@ -561,14 +554,16 @@ class ConfigService:
 
     @staticmethod
     @locked_config_write
-    def update_backend_settings(backend_settings: Metadata, expected_version: Optional[str] = None) -> Dict[str, str]:
-        """Update backend-specific settings in config.yaml (stale ``expected_version`` writes nothing, #18493)"""
+    def update_backend_settings(
+        backend_settings: Metadata, expected_version: Optional[str] = None, *, remove: Iterable = ()
+    ) -> Dict[str, str]:
+        """Merge into the backend section; only ``remove`` paths go (#23908); a stale version writes nothing (#18493)"""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
                 ConfigService.prepare_yaml_write()  # before the version check and to_dict (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
                 view = read_fresh(ConfigService, ConfigService.get_backend_settings)
-                current_config = with_section_edits("backend", backend_settings, view)  # edits only (#23716)
+                current_config = with_section_edits("backend", backend_settings, view, remove)  # edits only (#23716)
                 ConfigService._save_config_to_file(current_config)  # the save path strips the prompts section
             config_manager.reload()
             ConfigService.clear_cache()  # force fresh load on next access

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Merge a settings save into the persisted config instead of overwriting it (#19802)."""
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Tuple
 
@@ -12,8 +13,14 @@ import yaml
 from autobot_shared.generated_file_output import exclusive_file_lock
 from config import config_manager
 from config.config_masks import restore_masks
-from config.loader import deep_merge
-from config.settings_merge import apply_changes, edited_only, merge_into_settings_file
+from config.config_removal import KeyPath, delete_path, refuse_credential_loss, refuse_unknown_paths
+from config.loader import deep_merge, require_loadable
+from config.settings_merge import (
+    apply_changes,
+    edited_only,
+    merge_into_settings_file,
+    refuse_settings_credential_loss,
+)
 
 
 def _load_persisted_raw() -> Dict[str, Any]:
@@ -67,20 +74,52 @@ def changed_values(submitted: Dict[str, Any], view: Dict[str, Any]) -> Dict[str,
     }
 
 
-def with_section_edits(section: str, submitted: Dict[str, Any], view: Dict[str, Any]) -> Dict[str, Any]:
-    """The persisted config with *section* changed as *submitted* changes *view*; a key it dropped is removed."""
+def with_section_edits(
+    section: str, submitted: Dict[str, Any], view: Dict[str, Any], remove: Iterable[KeyPath] = ()
+) -> Dict[str, Any]:
+    """The persisted config with *section* changed as *submitted*, merged over *view*, changes it (#23908).
+
+    A key *submitted* leaves out stays; only the paths in *remove* go. A change that loses a stored credential
+    is refused.
+    """
     content = _load_persisted_raw()
     held = content.get(section) if isinstance(content.get(section), dict) else {}
-    apply_changes(held, view, restore_masks(submitted, view), set())
+    before = deepcopy(held)
+    refuse_unknown_paths(before, remove)
+    apply_changes(held, view, deep_merge(view, restore_masks(submitted, view)), set())
+    for path in remove:
+        delete_path(held, path)
+    refuse_credential_loss(before, held, section)
     content[section] = held
     return content
+
+
+def apply_task_transport(current_config: Dict[str, Any], config_data: Dict[str, Any]) -> None:
+    """Put the Redis task transport fields of *config_data* into *current_config*."""
+    transport = current_config.setdefault("task_transport", {})
+    if "type" in config_data:
+        transport["type"] = config_data["type"]
+
+    redis_config = transport.setdefault("redis", {})
+    if "host" in config_data:
+        redis_config["host"] = config_data["host"]
+    if "port" in config_data:
+        redis_config["port"] = int(config_data["port"])
+    if "channels" in config_data:
+        redis_config["channels"] = config_data["channels"]
+    if "priority" in config_data:
+        redis_config["priority"] = int(config_data["priority"])
 
 
 def merge_sync_into_settings(path: Path, changes: Dict[str, Any], service: Any) -> None:
     """Merge what a settings sync edits into ``settings.json``; echoes and masked values are not stored. BLOCKING."""
     with exclusive_file_lock(config_manager.base_config_file):  # before the settings lock, as every writer takes it
         view = full_view(service)
-        merge_into_settings_file(path, edited_only(restore_masks(changes, view), view))
+        edits = edited_only(restore_masks(changes, view), view)
+        with exclusive_file_lock(path):  # re-entrant: the merge below takes it again
+            held = require_loadable(path)
+            refuse_settings_credential_loss(config_manager.base_config_file, held, deep_merge(held, edits))
+            merge_into_settings_file(path, edits)
 
 
 def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:
@@ -91,3 +130,11 @@ def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:
     The caller holds the write lock.
     """
     return deep_merge(_load_persisted_raw(), incoming)
+
+
+def merged_keeping_credentials(incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """:func:`merge_into_persisted`, refused when the save would lose a stored credential (#23908)."""
+    held = merge_into_persisted({})
+    merged = merge_into_persisted(incoming)
+    refuse_credential_loss(held, merged)
+    return merged

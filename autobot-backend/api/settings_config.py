@@ -24,12 +24,14 @@ credential is kept) and, when it carries ``If-Match``, is refused with 409 if th
 changed since that read (#18493).
 """
 
-from typing import Any, Callable, Dict
+from functools import partial
+from typing import Any, Callable, Dict, Iterable, List
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.schemas_system import ClearCacheResponse
+from api.settings_env_copies import router as env_copies_router
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
@@ -43,11 +45,13 @@ from autobot_shared.settings_version import (
     format_etag,
     stale_conflict,
 )
+from config.config_removal import KeyPath, parse_key_paths, state_after_save
 from services.config_revision_service import ConfigRevisionService
 from services.config_service import ConfigService
 from utils.catalog_http_exceptions import raise_server_error
 
 router = APIRouter()
+router.include_router(env_copies_router)  # #23716: its own module, admin-gated there
 
 logger = get_logger(__name__)
 
@@ -102,6 +106,7 @@ async def _save_with_revision(
     read: Callable[[], Any],
     save: Callable[..., Dict[str, str]],
     data: dict,
+    remove: Iterable[KeyPath] = (),
 ) -> Dict[str, str]:
     """Save ``data`` and record the audit revision (#1747).
 
@@ -114,7 +119,7 @@ async def _save_with_revision(
         entity_type="system",
         entity_id=entity_id,
         before_config=before_config,
-        after_config=data,
+        after_config=state_after_save(before_config, data, remove),
         source="api",
         created_by=actor,
     )
@@ -238,8 +243,16 @@ async def save_backend_settings(
     backend_settings: dict,
     session: AsyncSession = Depends(get_db_session),
     actor: str = Depends(require_settings_admin),
+    remove: List[str] = Query(default_factory=list, description="Dotted key paths to remove from the section"),
 ):
-    """Save backend-specific settings (#1747: audit trail)."""
+    """Merge into the backend settings (#1747: audit trail).
+
+    A key the body leaves out stays; ``remove`` names the keys to remove, and a stored credential is refused (#23908).
+    """
+    paths = parse_key_paths(remove)
+    save = (
+        partial(ConfigService.update_backend_settings, remove=paths) if paths else ConfigService.update_backend_settings
+    )
     return await _save_with_revision(
         request,
         response,
@@ -247,8 +260,9 @@ async def save_backend_settings(
         actor,
         entity_id="backend",
         read=ConfigService.get_backend_settings,
-        save=ConfigService.update_backend_settings,
+        save=save,
         data=backend_settings,
+        remove=paths,
     )
 
 
