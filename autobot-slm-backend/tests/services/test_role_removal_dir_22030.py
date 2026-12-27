@@ -20,6 +20,13 @@ from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 ROOT = "/opt/autobot"
 
+#: The only manifests whose destination may lie outside the install root, each with the reason. Both roles come from
+#: operating system packages: AutoBot puts no files of its own there, so removing the role removes no directory.
+_OUTSIDE_THE_ROOT = {
+    "autobot-vnc": "/usr/bin/Xtigervnc",  # the TigerVNC program, which the role detector looks for (#9965)
+    "autobot-docker": "/var/lib/docker",  # the engine's own data: images, containers and volumes
+}
+
 
 @pytest.fixture(scope="module")
 def manifests():
@@ -116,7 +123,20 @@ def test_the_manifest_model_rejects_a_dot_destination(destination):
 
 
 def test_the_manifest_model_accepts_the_real_destinations(manifests):
-    assert all(m.deploy.destination.startswith(ROOT + "/") for m in manifests.values())
+    """Inside the install root, but for the two roles named above, which are held to exactly the path given there."""
+    outside = {
+        role: m.deploy.destination for role, m in manifests.items() if not m.deploy.destination.startswith(ROOT + "/")
+    }
+    assert outside == _OUTSIDE_THE_ROOT
+
+
+def test_a_role_outside_the_root_is_never_removed_with_its_directory(manifests):
+    """Not from the manifest, and not from a stored target path that points inside the root either."""
+    for manifest_role in _OUTSIDE_THE_ROOT:
+        role = manifest_role.removeprefix("autobot-")
+        assert not manifests[manifest_role].deploy.sync, f"{role}: the code sync must not write outside the root"
+        assert removal_path(role, [], manifests, {}) is None, role
+        assert removal_path(role, ["backend"], manifests, {role: f"{ROOT}/x"}) is None, role
 
 
 @pytest.mark.parametrize(

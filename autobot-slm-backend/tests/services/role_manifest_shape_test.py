@@ -144,21 +144,13 @@ def test_ports_are_exposed_as_plain_dicts():
 # ---------------------------------------------------------------------------
 
 
-def test_no_manifest_wraps_the_existing_string_into_a_sequence():
-    role_data = {"name": "vnc", "systemd_service": "tigervncserver", "source_paths": [], "target_path": "/x"}
-    result = rms.apply_manifest_shape(role_data, {})
-    assert result["systemd_service"] == ["tigervncserver"]
-    assert "canonical_name" not in result
-
-
-def test_manifest_found_but_no_matching_unit_falls_back_to_the_wrapped_literal():
-    """slm-frontend: its manifest exists but declares only a oneshot build step."""
-    build_step = _svc("autobot-slm-frontend-build", type=ServiceType.ONESHOT)
-    manifest = _manifest("autobot-slm-frontend", services=[build_step], role_health={"slm-frontend": _UNCHECKED})
-    role_data = {"name": "slm-frontend", "systemd_service": "nginx"}
-    result = rms.apply_manifest_shape(role_data, {"autobot-slm-frontend": manifest})
-    assert result["systemd_service"] == ["nginx"]
-    assert result["canonical_name"] == "autobot-slm-frontend"
+def test_a_manifest_without_a_unit_for_the_role_gives_the_role_no_unit():
+    """Only a oneshot build step: the role keeps its identity and gets no unit, none is made up for it."""
+    build_step = _svc("autobot-x-build", type=ServiceType.ONESHOT)
+    manifest = _manifest("autobot-x", services=[build_step], role_health={"x": _UNCHECKED})
+    result = rms.apply_manifest_shape({"name": "x"}, {"autobot-x": manifest})
+    assert "systemd_service" not in result
+    assert result["canonical_name"] == "autobot-x"
 
 
 def test_a_role_takes_its_declared_health_not_the_manifests_proxied_endpoint():
@@ -364,7 +356,8 @@ def test_a_manifest_backed_role_with_no_loaded_manifest_raises_naming_role_and_m
     with pytest.raises(rms.RoleManifestMissingError) as caught:
         rms.apply_manifest_shape({"name": "backend", "systemd_service": "autobot-backend"}, {}, _PLACEHOLDERS)
     message = str(caught.value)
-    assert "'backend'" in message and "autobot-backend" in message and "source_paths" in message
+    assert "'backend'" in message and "'autobot-backend'" in message, "the role and the manifest it needs"
+    assert "loaded: []" in message and "failed to parse" in message, "what was loaded, and where to look"
 
 
 def test_one_unparsable_manifest_fails_its_role_not_the_others(tmp_path):
