@@ -91,12 +91,16 @@
     # baseline. pre-flight-code-sync.yml and provision-fleet-roles.yml clone
     # the same repo without `depth:` already; this playbook was the one
     # inconsistent with them.
+    # #14570: under the lock that every run holds. A run the SLM started finds the checkout synced
+    # (`code_source_sync`), so nothing changes it while the run uses it.
+    # `script`, because this can be another machine than the one that has the playbook.
     - name: "[PRE-FLIGHT] Sync code from GitHub"
-      git:
-        repo: "{{ github_repo }}"
-        dest: "{{ git_repo_root }}"
-        version: "{{ deploy_ref }}"
-        force: true
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/sync_code_tree.sh
+          {{ git_repo_root | quote }} {{ deploy_ref | quote }} {{ code_source_sync | default('') | quote }}
+        executable: bash
+      changed_when: false
 
     # #16310: no `depth:` above stops a FUTURE clone from starting shallow,
     # but the checkout that is actually on disk came from initial
