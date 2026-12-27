@@ -94,6 +94,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onOutside))
     <template v-if="variant === 'select'">
       <label :for="`${uid}-lang`" class="aui-lang__sr">{{ label }}</label>
       <select
+        data-slot="language-select"
         :id="`${uid}-lang`"
         class="aui-lang__select"
         :value="modelValue"
@@ -164,6 +165,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onOutside))
   background: var(--aui-color-surface);
   color: var(--aui-color-text);
   font-size: var(--aui-text-sm);
+  box-shadow: none;
+  /* An app's form reset may replace the browser's arrow with a background image, which the fill above removes. */
+  appearance: auto;
 }
 
 .aui-lang__trigger {

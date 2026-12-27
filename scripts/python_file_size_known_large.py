@@ -232,7 +232,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/llc/adapters/tests/test_claude_code_adapter.py": 601,
     "autobot-backend/llc/api/companies.py": 1591,
     "autobot-backend/llc/api/roles.py": 712,
-    "autobot-backend/llc/api/sprints.py": 1207,
+    "autobot-backend/llc/api/sprints.py": 1197,  # #12695: 1207 -> 1197
     "autobot-backend/llc/api/work_items.py": 1251,  # #21559: was 1284; #18978: 1302 -> 1287; #19582: wake moved
     "autobot-backend/llc/scheduler/heartbeat_scheduler.py": 770,  # #21433: adapter dispatch moved out
     "autobot-backend/llc/services/template.py": 636,
@@ -405,7 +405,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/code_source.py": 700,
     "autobot-slm-backend/api/code_sync.py": 5714,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
-    "autobot-slm-backend/api/infrastructure.py": 689,
+    "autobot-slm-backend/api/infrastructure.py": 688,
     "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2837,
     "autobot-slm-backend/api/nodes_execution.py": 656,
@@ -432,7 +432,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/services/drift_checker.py": 838,
     "autobot-slm-backend/services/drift_checker_test.py": 1351,
     "autobot-slm-backend/services/inventory_builder.py": 630,
-    "autobot-slm-backend/services/playbook_executor.py": 1302,  # #17150: ansible_dir self-heal, re-detect before sync
+    "autobot-slm-backend/services/playbook_executor.py": 1299,  # #14570: the checkout lock (was 1302)
     "autobot-slm-backend/services/reconciler.py": 2178,
     # Not legacy debt: created after this guard existed (#14465/#14548). Tracked
     # as a live violation, not #5060 backlog -- see #14630.

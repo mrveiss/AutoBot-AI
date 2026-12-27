@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio.decode import sniff_suffix
 from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, EXTENSION_TO_FORMAT, get_ffmpeg_service
+from media.audio.wav_reader import open_wav
 
 logger = get_logger(__name__)
 
@@ -105,7 +106,7 @@ def measure_wav_levels(wav_path: str) -> AudioEnergy:
     """Window RMS levels of a mono 16-bit WAV, read in bounded blocks. BLOCKING."""
     from voice_processing.hallucination_filter import PEAK_WINDOW_MS, window_rms
 
-    with wave.open(wav_path, "rb") as wav:
+    with open_wav(wav_path) as wav:
         rate = wav.getframerate()
         seconds = wav_duration_seconds(wav)
         window = max(1, int(rate * PEAK_WINDOW_MS / 1000))

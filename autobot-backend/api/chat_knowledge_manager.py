@@ -177,6 +177,13 @@ class ChatKnowledgeManager:
             raise RuntimeError("Knowledge base unavailable (init failed or cooling down)")
         return kb
 
+    async def _file_fact(self, content: str, metadata: dict) -> str:
+        """The id of the stored fact, or of the one it duplicates; raises when nothing was stored (#19160)."""
+        result = await (await self._resolve_kb()).store_fact(content=content, metadata=metadata)
+        if result.get("status") not in ("success", "duplicate") or not result.get("fact_id"):
+            raise RuntimeError("The knowledge base did not store the entry")
+        return result["fact_id"]
+
     async def create_or_update_context(
         self,
         chat_id: str,
@@ -322,12 +329,7 @@ class ChatKnowledgeManager:
         context = self.chat_contexts[chat_id]
 
         # Find the knowledge item
-        item = None
-        for k in context.temporary_knowledge:
-            if k["id"] == knowledge_id:
-                item = k
-                break
-
+        item = next((k for k in context.temporary_knowledge if k["id"] == knowledge_id), None)
         if not item:
             return False
 
@@ -351,10 +353,7 @@ class ChatKnowledgeManager:
                     metadata["owner_id"] = context.user_id
                     metadata["visibility"] = "private"  # Default visibility
 
-                kb_id = await (await self._resolve_kb()).add_content(
-                    content=item["content"],
-                    metadata=metadata,
-                )
+                kb_id = await self._file_fact(item["content"], metadata)
 
                 # Track in context
                 context.persistent_knowledge_ids.append(kb_id)
@@ -383,7 +382,7 @@ class ChatKnowledgeManager:
         """Helper for compile_chat_to_knowledge. Ref: #1088."""
         return {
             "chat_id": chat_id,
-            "title": title or context.topic if context else f"Chat Session {chat_id}",
+            "title": title or (context.topic if context else None) or f"Chat Session {chat_id}",
             "summary": summary,
             "message_count": len(messages),
             "keywords": context.keywords if context else [],
@@ -441,16 +440,16 @@ class ChatKnowledgeManager:
         compiled_knowledge = self._build_compiled_knowledge_dict(chat_id, title, context, messages, summary)
         kb_metadata = self._build_chat_kb_metadata(compiled_knowledge["metadata"], chat_id, context)
 
-        kb_id = await (await self._resolve_kb()).add_content(content=summary, metadata=kb_metadata)
+        kb_id = await self._file_fact(summary, kb_metadata)
         compiled_knowledge["kb_id"] = kb_id
 
         logger.info("Chat %s compiled to knowledge base as %s", chat_id, kb_id)
         return compiled_knowledge
 
     async def search_chat_knowledge(
-        self, query: str, chat_id: str | None = None, include_temporary: bool = True, user_id: str | None = None
+        self, query: str, chat_id=None, include_temporary: bool = True, user_id=None, readable_chat_ids=()
     ) -> List[Metadata]:
-        """Search knowledge across chats or within specific chat"""
+        """Search knowledge; with no *chat_id*, temporary items come from *readable_chat_ids* only (#19581)."""
         results = []
 
         # Search in permanent knowledge base
@@ -476,7 +475,8 @@ class ChatKnowledgeManager:
 
         # Search in temporary knowledge if requested
         if include_temporary:
-            contexts_to_search = [self.chat_contexts[chat_id]] if chat_id else self.chat_contexts.values()
+            wanted = [chat_id] if chat_id else readable_chat_ids
+            contexts_to_search = [self.chat_contexts[c] for c in wanted if c in self.chat_contexts]
 
             for context in contexts_to_search:
                 for item in context.temporary_knowledge:

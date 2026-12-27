@@ -87,6 +87,6 @@ function go(page: number): void {
 .aui-pagination__controls {
   display: flex;
   gap: var(--aui-space-1);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 </style>

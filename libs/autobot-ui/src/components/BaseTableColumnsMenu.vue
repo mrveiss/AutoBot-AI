@@ -44,7 +44,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
     <ul class="aui-columns__list" role="group" :aria-label="label">
       <li v-for="item in items" :key="item.key">
         <label class="aui-columns__item">
-          <input type="checkbox" class="aui-columns__checkbox" :checked="item.shown" @change="emit('toggle', item.key)" />
+          <input type="checkbox" data-slot="columns-checkbox" class="aui-columns__checkbox" :checked="item.shown" @change="emit('toggle', item.key)" />
           {{ item.label }}
         </label>
       </li>
@@ -53,12 +53,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside))
 </template>
 
 <style scoped>
-.aui-columns { margin-left: auto; position: relative; }
+.aui-columns { margin-inline-start: auto; position: relative; }
 .aui-columns__toggle { cursor: pointer; }
 
 .aui-columns__list {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   z-index: var(--aui-z-raised);
   margin: var(--aui-space-1) 0 0;
   padding: var(--aui-space-2) var(--aui-space-3);
