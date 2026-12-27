@@ -13,16 +13,18 @@
 
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { httpErrorText } from '@autobot/ui'
 import { useFleetStore } from '@/stores/fleet'
 import { slmApiClient } from '@/utils/ApiClient'
 import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
+import type { components } from '@/types/generated/api'
 
-/** What `POST /nodes/{id}/exec` returns. */
-interface ExecResult {
-  output?: string
-  stdout?: string
-  stderr?: string
-}
+/**
+ * Both command endpoints run over SSH, so they take the long remote-exec budget, not the client's 30s default
+ * (#13140). The client adds the base URL, the bearer and the 401 handler. A refusal is the kit's `HttpError`, whose
+ * `detail` `runTool` shows.
+ */
+const REMOTE = { timeout: REMOTE_EXEC_TIMEOUT_MS }
 
 export function useFleetTools() {
   const { t } = useI18n()
@@ -70,8 +72,9 @@ export function useFleetTools() {
 
   /**
    * Run one tool action: clear the last output, show progress, and put either
-   * the result or the failure on screen. `fallbackKey` is the message for a
-   * failure that carries none of its own.
+   * the result or the failure on screen. A refused request shows the backend's
+   * own `detail`, never `HTTP <status>` (#16542); `fallbackKey` is the message
+   * for a failure that carries none of its own.
    */
   async function runTool(task: () => Promise<string>, fallbackKey: string): Promise<void> {
     loading.value = true
@@ -79,33 +82,10 @@ export function useFleetTools() {
     try {
       result.value = await task()
     } catch (e) {
-      error.value = e instanceof Error ? e.message : t(fallbackKey)
+      error.value = httpErrorText(e, t(fallbackKey))
     } finally {
       loading.value = false
     }
-  }
-
-  /**
-   * Run a command on a node over SSH.
-   *
-   * `rawRequest` keeps the `err.detail` body these panels render; the client adds
-   * the base URL, the bearer, the 401 handler and the timeout. `getAuthHeaders()`
-   * returned `{}` whenever the store's `token` ref was null, and that ref was
-   * seeded from storage once at store construction -- so a token that landed
-   * later left the command dispatched with no credential. `/exec` runs over SSH,
-   * so it takes the long remote-exec budget, not the 30s default (#13140).
-   */
-  async function exec(nodeId: string, command: string, failureKey: string): Promise<ExecResult> {
-    const response = await slmApiClient.rawRequest(`/nodes/${nodeId}/exec`, {
-      method: 'POST',
-      timeout: REMOTE_EXEC_TIMEOUT_MS,
-      body: { command },
-    })
-    if (!response.ok) {
-      const err = await response.json()
-      throw new Error(err.detail || t(failureKey))
-    }
-    return response.json()
   }
 
   async function runRedisCommand(): Promise<void> {
@@ -115,17 +95,27 @@ export function useFleetTools() {
       const redisNode = nodes.value.find((n) => n.roles?.includes('redis'))
       const targetNode = redisNode || (selectedNode.value ? selectedNodeDetails.value : null)
       if (!targetNode) throw new Error(t('toolsView.runNoNodeSelected'))
-      const data = await exec(targetNode.node_id, `redis-cli ${redisCommand.value}`, 'toolsView.redisCommandFailed')
-      return t('toolsView.redisResponse', { output: data.output || data.stdout || t('toolsView.noOutput') })
+      // The backend knows the port and the password Redis is configured with; this page does not (#23853).
+      const data = await slmApiClient.call('post', '/api/nodes/{node_id}/redis-command', {
+        ...REMOTE,
+        path: { node_id: targetNode.node_id },
+        body: { command: redisCommand.value },
+      })
+      if (!data.success) throw new Error(data.stderr || t('toolsView.redisCommandFailed'))
+      return t('toolsView.redisResponse', { output: data.stdout || t('toolsView.noOutput') })
     }, 'toolsView.redisCommandFailed')
   }
 
   async function runShellCommand(): Promise<void> {
     if (!requireInput(!!selectedNode.value && !!shellCommand.value.trim(), 'toolsView.pleaseSelectANodeAnd')) return
     await runTool(async () => {
-      const data = await exec(selectedNode.value, shellCommand.value, 'toolsView.commandExecutionFailed')
+      const data = await slmApiClient.post<components['schemas']['NodeExecResponse']>(
+        `/nodes/${selectedNode.value}/exec`,
+        { command: shellCommand.value },
+        REMOTE,
+      )
       return t('toolsView.commandOutputResult', {
-        output: data.output || data.stdout || t('toolsView.noOutput'),
+        output: data.stdout || t('toolsView.noOutput'),
         stderr: data.stderr ? `Stderr:\n${data.stderr}` : '',
       })
     }, 'toolsView.commandExecutionFailed')

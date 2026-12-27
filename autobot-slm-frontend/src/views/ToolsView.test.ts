@@ -127,7 +127,7 @@ describe('ToolsView remote-exec transport', () => {
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
-    fetchMock.mockResolvedValue(jsonResponse({ output: 'PONG' }))
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'PONG', success: true }))
     const vm = wrapper.vm as unknown as {
       redisCommand: string
       runRedisCommand: () => Promise<void>
@@ -136,7 +136,7 @@ describe('ToolsView remote-exec transport', () => {
     await vm.runRedisCommand()
     await flushPromises()
 
-    const { init } = callTo(fetchMock, '/nodes/node-a/exec')
+    const { init } = callTo(fetchMock, '/nodes/node-a/redis-command')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tools-token')
   })
 
@@ -144,7 +144,7 @@ describe('ToolsView remote-exec transport', () => {
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
-    fetchMock.mockResolvedValue(jsonResponse({ output: 'PONG' }))
+    fetchMock.mockResolvedValue(jsonResponse({ stdout: 'PONG', success: true }))
     const vm = wrapper.vm as unknown as {
       redisCommand: string
       runRedisCommand: () => Promise<void>
@@ -153,10 +153,57 @@ describe('ToolsView remote-exec transport', () => {
     await vm.runRedisCommand()
     await flushPromises()
 
-    const { url, init } = callTo(fetchMock, '/nodes/node-a/exec')
-    expect(url).toBe('/api/nodes/node-a/exec')
+    const { url, init } = callTo(fetchMock, '/nodes/node-a/redis-command')
+    expect(url).toBe('/api/nodes/node-a/redis-command')
     expect(init.method).toBe('POST')
-    expect(JSON.parse(init.body as string)).toEqual({ command: 'redis-cli PING' })
+    // No port and no `redis-cli` from here: the backend adds the configured port and password (#23853).
+    expect(JSON.parse(init.body as string)).toEqual({ command: 'PING' })
+  })
+
+  it('shows why a Redis command failed instead of an empty answer (#23853)', async () => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ success: false, stdout: '', stderr: 'Connection refused' }))
+    const vm = wrapper.vm as unknown as { selectTool: (id: string) => void; runRedisCommand: () => Promise<void> }
+    vm.selectTool('redis-cli')
+    await vm.runRedisCommand()
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Connection refused')
+  })
+
+  it("shows the backend's detail when the service log cannot be read (#16542)", async () => {
+    const wrapper = await mountTools()
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'SSH connection refused' }, 502))
+    const vm = wrapper.vm as unknown as {
+      selectedNode: string
+      selectedService: string
+      selectTool: (id: string) => void
+      getServiceLogs: () => Promise<void>
+    }
+    vm.selectTool('log-viewer')
+    vm.selectedNode = 'node-a'
+    vm.selectedService = 'redis'
+    await vm.getServiceLogs()
+    await flushPromises()
+
+    const alert = wrapper.get('[role="alert"]').text()
+    expect(alert).toContain('SSH connection refused')
+    expect(alert).not.toContain('HTTP 502')
+  })
+
+  it('leaves the SSH user and port to the backend when the node has none (#23436)', async () => {
+    const wrapper = await mountTools()
+    const fleet = useFleetStore()
+    const bare = { ...NODE, node_id: 'node-b', ssh_user: undefined, ssh_port: undefined }
+    ;(fleet.nodes as unknown as Map<string, typeof bare>).set('node-b', bare)
+    fetchMock.mockResolvedValue(jsonResponse({ success: true }))
+    const vm = wrapper.vm as unknown as { selectedNode: string; runNetworkTest: () => Promise<void> }
+    vm.selectedNode = 'node-b'
+    await vm.runNetworkTest()
+    await flushPromises()
+
+    const { init } = callTo(fetchMock, '/nodes/test-connection')
+    expect(JSON.parse(init.body as string)).toEqual({ ip_address: '10.0.0.9', auth_method: 'key' })
   })
 
   it('gives an SSH-backed exec the long budget, not the client default', async () => {
@@ -240,9 +287,8 @@ describe('ToolsView remote-exec transport', () => {
   })
 
   it("still shows the backend's detail message when an exec is rejected", async () => {
-    // `rawRequest` rather than `post()` exists for this: `post()` would have
-    // flattened the body into `HTTP 502: ...` and the operator would never see
-    // what the backend actually said.
+    // The client's `HttpError` message is `HTTP 502: ...`; the panel has to show
+    // its `detail`, which is what the backend actually said.
     sessionStorage.setItem(TOKEN_KEY, 'tools-token')
     const wrapper = await mountTools()
 
