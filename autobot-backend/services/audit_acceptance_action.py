@@ -6,7 +6,8 @@
 
 ``api.audit`` proposes with the open findings of a verification. On approval this verifies again and records
 the acceptance only when every proposed finding is still there in the same state; otherwise it accepts nothing.
-It adds one ``audit_chain_anchors`` row and the audit record of the outcome; no stored audit row is changed.
+The audit record with the reason and the findings is written first; without it nothing is accepted. It adds one
+``audit_chain_anchors`` row and the audit record of the outcome; no stored audit row is changed.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from services.approval_execution import ActionRefused, register_post_approval_ac
 from services.approval_four_eyes import is_self_approval
 from services.audit import acceptance, integrity
 from services.audit.taxonomy import AuditAction
-from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
+from services.kb_cleanup_proposals import record_cleanup_outcome, recorded_before, require_context
 from user_management.database import db_session_context
 
 if TYPE_CHECKING:
@@ -34,16 +35,22 @@ PROPOSED_BY = "api.audit"
 RESOURCE = "audit_chain"
 #: ``context["scope"]``: one proposal for the chain is pending at a time.
 SCOPE = "audit_chain"
+_NOT_RECORDED = "the acceptance could not be audit-logged, so nothing was accepted. Propose again"
 
 
 def describe(records: list[dict[str, Any]], reason: str, not_acceptable: int) -> str:
-    """What the approver reads: the reason and every finding the approval would accept."""
+    """What the approver reads: every finding the approval would accept, then the reason, on one line of its own.
+
+    The reason is free text of the proposer: put first, or with line breaks, it could pass for part of the list.
+    """
     lines = [f"- {item['kind']} at {item['seq']}: {item['detail']}" for item in records]
     rest = f"\n{not_acceptable} other open finding(s) cannot be accepted and stay open." if not_acceptable else ""
     return (
-        f"Reason given: {reason}\n\nApproving accepts these audit chain findings. Later verifications list them "
-        "as accepted and no longer fail on them. No audit record is changed. Do not approve a change that "
-        "nobody can explain.\n" + "\n".join(lines) + rest
+        "Approving accepts these audit chain findings. Later verifications list them as accepted and no longer "
+        "fail on them. No audit record is changed. Do not approve a change that nobody can explain.\n"
+        + "\n".join(lines)
+        + rest
+        + f"\n\nReason given: {' '.join(reason.split())}"
     )
 
 
@@ -59,6 +66,17 @@ def _refusal(report: integrity.IntegrityReport, proposed: list[dict[str, Any]]) 
             "Verify the chain and propose again"
         )
     return None
+
+
+async def _recorded(approval: "Approval", proposed: list[dict[str, Any]], reason: str) -> bool:
+    """Whether the audit log now says what is about to be accepted, and why."""
+    found = [[item["kind"], item["seq"], item["state"]] for item in proposed]
+    return await recorded_before(
+        approval,
+        operation=AuditAction.AUDIT_FINDINGS_ACCEPTING.value,
+        resource=RESOURCE,
+        details={"reason": reason, "findings": found},
+    )
 
 
 async def _record(approval: "Approval", report: integrity.IntegrityReport, self_approval: bool) -> None:
@@ -90,6 +108,8 @@ async def execute_audit_findings_accept(approval: "Approval", session: "AsyncSes
     proposed, reason = require_context(approval, "findings", "reason")
     self_approval = await _review(approval, session)
     refusal = _refusal(report := await integrity.verify_chain(), proposed)
+    if refusal is None and not await _recorded(approval, proposed, reason):
+        refusal = _NOT_RECORDED
     if refusal is None:
         await _record(approval, report, self_approval)
     await record_cleanup_outcome(

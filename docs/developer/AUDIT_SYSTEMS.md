@@ -161,7 +161,9 @@ administrator can propose to accept what is known. `POST /api/audit/integrity/ac
 (a signed-in human admin, never the service key) verifies the whole chain and files the open findings in the approval
 queue. A second admin approves it; the proposer may only when there is no other admin. Nothing approves it by itself.
 On approval the chain is verified again. Every proposed finding must still be there in the same state, or nothing is
-accepted and the approval's comments say so. A finding that appeared meanwhile is not accepted and stays open.
+accepted and the approval's comments say so. A finding that appeared meanwhile is not accepted and stays open. An
+approval with no comment about the outcome was interrupted: look at `accepted_findings` in the next report, and propose
+again if the findings are not there.
 
 **Accept** a finding when you know what caused it and that nothing else is behind it, for example a cut tail after you
 restored the database from a backup yourself.
@@ -171,13 +173,17 @@ restored the database from a backup yourself.
 What an acceptance does:
 
 * It adds one `audit_chain_anchors` row of kind `acceptance`: the findings, the reason, both people and the head at
-  that moment, sealed with the chain key. Its `seq` counts the acceptances. The outcome is also written as the audit
-  event `audit.findings_accepted`, with the reason.
+  that moment, sealed with the chain key. Its `seq` counts the acceptances.
+* Before that, the audit event `audit.findings_accepting` is written with the reason and the findings. When the audit
+  log does not take it, nothing is accepted. The outcome follows as `audit.findings_accepted`; when that one cannot be
+  written, the approval's comments say so.
 * Later reports list the finding under `accepted_findings`, with who, when and why. `ok`, `finding_counts`, the failure
   alert and the database guard look at open findings only.
 * A finding matches only in the same state: for a row, its covered columns and stored chain fields; for a gap, the
-  missing numbers; for unchained rows, their count; for a break at the tail, what is on record; for the genesis, its
-  stored values. Another change, or a new fault elsewhere, fails again.
+  missing numbers; for unchained rows, the covered columns of every one of them; for a break at the tail, what is on
+  record; for the genesis, its stored values. Another change, or a new fault elsewhere, fails again. While the number of
+  unchained rows differs from the genesis, each verification therefore reads all of them, also those from before the
+  chain.
 
 What an acceptance does not do:
 

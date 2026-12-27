@@ -12,7 +12,7 @@ import uuid
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 import tests.migrations.test_audit_chain as chain
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
@@ -97,3 +97,28 @@ async def test_with_the_guard_on_an_acceptance_is_still_added_and_then_kept(publ
     for statement in ("UPDATE audit_chain_anchors SET mac = mac", "DELETE FROM audit_chain_anchors"):
         with pytest.raises(DBAPIError, match="is refused"):
             await chain._exec(sessions, f"{statement} WHERE kind = 'acceptance'")
+
+
+async def test_one_pending_proposal_is_enforced_by_the_database(migrated) -> None:
+    from migrations.baseline import INDEX_MARKERS
+    from models.approval import PENDING_AUDIT_ACCEPT_INDEX
+    from services.audit_acceptance_action import ACTION
+
+    sessions, _ = migrated
+    assert INDEX_MARKERS["20261227_143"] == (("approvals", PENDING_AUDIT_ACCEPT_INDEX),)
+
+    async def _propose(status: str) -> None:
+        await chain._exec(
+            sessions,
+            "INSERT INTO approvals (id, title, approval_type, status, context, created_at) VALUES "
+            "(gen_random_uuid(), 'accept', 'destructive_action', :status, "
+            "jsonb_build_object('action', CAST(:action AS TEXT), 'scope', 'audit_chain'), now())",
+            status=status,
+            action=ACTION,
+        )
+
+    await _propose("rejected")
+    await _propose("pending")
+    await _propose("rejected")  # a decided one does not count
+    with pytest.raises(IntegrityError, match=PENDING_AUDIT_ACCEPT_INDEX):
+        await _propose("pending")

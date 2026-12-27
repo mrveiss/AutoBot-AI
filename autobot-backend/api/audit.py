@@ -62,7 +62,12 @@ from services.audit_acceptance_action import ACTION as ACCEPT_ACTION
 from services.audit_acceptance_action import RESOURCE as ACCEPT_RESOURCE
 from services.audit_acceptance_action import SCOPE, describe, register_audit_findings_accept
 from services.audit_logger import AuditResult, get_audit_logger
-from services.kb_cleanup_proposals import cleanup_proposal, find_pending_proposal, record_cleanup_proposed
+from services.kb_cleanup_proposals import (
+    cleanup_proposal,
+    create_proposal_once,
+    find_pending_proposal,
+    record_cleanup_proposed,
+)
 from user_management.database import db_session_context
 from user_management.services.user_service import UserService
 from utils.catalog_http_exceptions import (
@@ -502,6 +507,9 @@ async def _verify_one_at_a_time(from_seq: int | None) -> IntegrityReport:
             raise HTTPException(status_code=503, detail="The audit chain key is unavailable") from exc
 
 
+_ACCEPTANCE_PENDING = "An acceptance of audit findings is already waiting for a decision"
+
+
 def _acceptable_findings(report: IntegrityReport) -> list[dict]:
     """The open findings of *report* a proposal can name; 409 when there are none, or too many to be seen."""
     if report.acceptable_total > integrity.MAX_ACCEPTABLE_FINDINGS:
@@ -512,10 +520,14 @@ def _acceptable_findings(report: IntegrityReport) -> list[dict]:
 
 
 async def _create_acceptance_proposal(
-    service: ApprovalGateService, current_user: dict, findings: list[dict], reason: str, others: int
+    service: ApprovalGateService,
+    current_user: dict,
+    findings: list[dict],
+    reason: str,
+    others: int,
+    approval_id: uuid.UUID,
 ):
     """Audit-log, then create, the pending proposal (the audit row names the approval it precedes)."""
-    approval_id = uuid.uuid4()
     await record_cleanup_proposed(
         approval_id, current_user, operation="audit.findings_accept_proposed", resource=ACCEPT_RESOURCE
     )
@@ -528,6 +540,24 @@ async def _create_acceptance_proposal(
             approval_id=approval_id,
         )
     )
+
+
+async def _propose_acceptance_once(
+    service: ApprovalGateService, current_user: dict, findings: list[dict], reason: str, others: int
+):
+    """Create the proposal; 409 when another one was created meanwhile, whose findings and reason are not these."""
+    created: list[uuid.UUID] = []
+
+    async def _create(approval_id: uuid.UUID):
+        created.append(approval_id)
+        return await _create_acceptance_proposal(service, current_user, findings, reason, others, approval_id)
+
+    approval = await create_proposal_once(
+        service, ACCEPT_ACTION, "scope", SCOPE, _create, current_user=current_user, resource=ACCEPT_RESOURCE
+    )
+    if approval.id not in created:
+        raise HTTPException(409, _ACCEPTANCE_PENDING)
+    return approval
 
 
 @router.post("/integrity/acceptance-requests", response_model=AuditAcceptanceResponse, status_code=201)
@@ -548,11 +578,11 @@ async def propose_audit_acceptance(
     require_interactive_human(current_user, "audit finding acceptance proposal")
     service = ApprovalGateService(session)
     if await find_pending_proposal(service, ACCEPT_ACTION, "scope", SCOPE):
-        raise HTTPException(409, "An acceptance of audit findings is already waiting for a decision")
+        raise HTTPException(409, _ACCEPTANCE_PENDING)
     report = await _verify_one_at_a_time(None)
     findings = _acceptable_findings(report)
     others = report.finding_counts.total() - report.acceptable_total
-    approval = await _create_acceptance_proposal(service, current_user, findings, body.reason, others)
+    approval = await _propose_acceptance_once(service, current_user, findings, body.reason, others)
     return AuditAcceptanceResponse(
         approval_id=str(approval.id),
         status=approval.status,

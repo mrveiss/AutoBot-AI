@@ -191,7 +191,7 @@ def identity(finding: Finding) -> tuple[str, int, str]:
     """What an acceptance matches a finding by (#23983).
 
     The sequence of an ``unchained_row`` finding is only a guess by time and moves as the chain grows, so it
-    is left out: the state holds the count.
+    is left out: the state covers every unchained row.
     """
     return finding.kind, 0 if finding.kind == UNCHAINED else finding.seq, finding.state
 

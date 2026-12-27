@@ -269,6 +269,18 @@ Index(
 ).ddl_if(dialect="postgresql")
 
 
+#: One PENDING request to accept audit chain findings (#23983): two administrators can both read "none pending", and
+#: only a unique index makes the second insert fail. PostgreSQL only, like the file-cleanup index above.
+PENDING_AUDIT_ACCEPT_INDEX = "uq_approvals_pending_audit_findings_accept"
+PENDING_AUDIT_ACCEPT_WHERE = "status = 'pending' AND context ->> 'action' = 'audit_findings_accept'"
+Index(
+    PENDING_AUDIT_ACCEPT_INDEX,
+    Approval.context["action"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_AUDIT_ACCEPT_WHERE),
+).ddl_if(dialect="postgresql")
+
+
 #: One PENDING knowledge-base cleanup proposal per target, enforced by the database (#20992): the connector
 #: credential strip (per connector) and the empty-collection delete (per collection). The proposers read for an
 #: open proposal and then create one; only a unique index makes the second concurrent insert fail.

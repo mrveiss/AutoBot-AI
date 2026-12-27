@@ -17,6 +17,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import delete, insert, select, update
+from sqlalchemy.exc import IntegrityError
 
 import api.audit as route
 import services.audit.integrity_test as base
@@ -130,10 +131,30 @@ async def test_the_acceptance_writes_the_reason_to_the_audit_record(world) -> No
     sessions, approvals = world
     await _edit(sessions, 3)
     session = await _accept()
+    ((_, before),) = [item for item in approvals.audited if item[0] == "audit.findings_accepting"]
+    assert before["details"]["reason"] == _REASON and before["durable"] is True
+    assert [found[:2] for found in before["details"]["findings"]] == [[chain.MODIFIED, 3]]
+    assert approvals.operations.index("audit.findings_accepting") < approvals.operations.index(
+        "audit.findings_accepted"
+    )
     ((_, accepted),) = [item for item in approvals.audited if item[0] == "audit.findings_accepted"]
     assert accepted["details"] == {"approval_id": str(session.approval.id), "reason": _REASON}
     assert accepted["result"] == "success" and accepted["durable"] is True
     assert "audit.findings_accept_proposed" in approvals.operations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [None, RuntimeError("no audit store")], ids=["refused", "raised"])
+async def test_nothing_is_accepted_when_the_audit_log_does_not_take_the_record(world, monkeypatch, fault) -> None:
+    sessions, _ = world
+    await _edit(sessions, 3)
+    session = ApprovalClaimSession()
+    await _propose(session)
+    monkeypatch.setattr("services.kb_cleanup_proposals.audit_log", AsyncMock(return_value=False, side_effect=fault))
+    await _approve(session)
+    assert "could not be audit-logged, so nothing was accepted" in _comments(session)
+    assert len(await _rows(sessions, _ANCHORS)) == 1
+    assert not (await integrity.verify_chain()).ok
 
 
 @pytest.mark.asyncio
@@ -183,6 +204,56 @@ async def test_an_accepted_gap_and_unchained_count_stay_accepted_while_the_chain
     assert not report.ok and {f.kind for f in report.findings} == {chain.UNCHAINED}, "another count"
     await base._mutate(sessions, delete(_AUDIT).where(_AUDIT.c.chain_seq == 4))
     assert chain.GAP in {f.kind for f in (await chain_watch.verify_scheduled(full=True)).findings}, "another gap"
+
+
+@pytest.mark.asyncio
+async def test_another_unchained_row_in_the_place_of_an_accepted_one_fails_again(world) -> None:
+    sessions, _ = world
+    first, second = uuid.uuid4(), uuid.uuid4()
+    row = {"resource_type": "x", "details": {}}
+    await base._mutate(sessions, insert(_AUDIT).values(id=first, action="x", **row))
+    await _accept()
+    accepted = await chain_watch.verify_scheduled(full=True)
+    assert accepted.ok and accepted.accepted_counts == {chain.UNCHAINED: 1}
+    await base._mutate(sessions, delete(_AUDIT).where(_AUDIT.c.id == first))
+    await base._mutate(sessions, insert(_AUDIT).values(id=second, action="y", **row))
+    report = await chain_watch.verify_scheduled(full=True)
+    assert report.unchained_count == accepted.unchained_count, "control: the count alone does not show it"
+    assert not report.ok and {f.kind for f in report.findings} == {chain.UNCHAINED}
+
+
+@pytest.mark.asyncio
+async def test_the_state_of_unchained_rows_does_not_depend_on_the_batch_size(world, monkeypatch) -> None:
+    sessions, _ = world
+    for action in ("x", "y", "z"):
+        row = {"id": uuid.uuid4(), "action": action, "resource_type": "x", "details": {}}
+        await base._mutate(sessions, insert(_AUDIT).values(**row))
+    states = set()
+    for size in (1, 2, 1000):
+        monkeypatch.setattr(integrity, "VERIFY_BATCH_SIZE", size)
+        states |= {finding.state for finding in (await integrity.verify_chain()).findings}
+    assert len(states) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_event_still_due_is_written_also_when_its_break_was_accepted(world) -> None:
+    async def _refused(_event) -> bool:
+        return False
+
+    sessions, _ = world
+    write, audit.record.side_effect = audit.record.side_effect, _refused
+    await base._mutate(sessions, delete(_AUDIT).where(_AUDIT.c.chain_seq == 5))
+    await chain_watch.verify_scheduled()
+    await _accept()
+    audit.record.side_effect = write
+    assert (await chain_watch.verify_scheduled(full=True)).ok
+    await chain_watch.publish_head()
+    async with sessions() as session:
+        stmt = select(_AUDIT.c.details).where(_AUDIT.c.action == "audit.integrity_failed")
+        (event,) = (await session.execute(stmt)).scalars().all()
+    assert [item["seq"] for item in event["breaks"]] == [5] and event["nothing_new"] is False
+    await chain_watch.publish_head()
+    assert (await chain_watch.verify_scheduled(full=True)).ok
 
 
 @pytest.mark.asyncio
@@ -294,6 +365,27 @@ async def test_a_proposal_is_pending_and_accepts_nothing_until_approved(world) -
     with pytest.raises(HTTPException) as again:
         await _propose(session)
     assert again.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_created_meanwhile_wins_and_the_later_one_is_refused(world, monkeypatch) -> None:
+    sessions, approvals = world
+    await _edit(sessions, 3)
+    winner = MagicMock(id=uuid.uuid4())
+    monkeypatch.setattr("services.kb_cleanup_proposals.find_pending_proposal", AsyncMock(side_effect=[None, winner]))
+    refused = IntegrityError("INSERT", {}, Exception("uq_approvals_pending_audit_findings_accept"))
+    monkeypatch.setattr(ApprovalGateService, "create_approval", AsyncMock(side_effect=refused))
+    with pytest.raises(HTTPException) as lost:
+        await _propose(ApprovalClaimSession())
+    assert lost.value.status_code == 409
+    assert approvals.operations[-1] == "cleanup.proposal_lost_race"
+
+
+def test_the_list_of_findings_comes_before_the_reason_which_stays_on_one_line() -> None:
+    record = {"kind": chain.MODIFIED, "seq": 3, "detail": "changed", "state": "s"}
+    text = audit_acceptance_action.describe([record], "restored\n- gap at 9: not listed", 0)
+    assert text.index("- modified_row at 3") < text.index("Reason given:")
+    assert text.endswith("Reason given: restored - gap at 9: not listed")
 
 
 @pytest.mark.asyncio

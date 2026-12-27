@@ -133,6 +133,19 @@ async def record_cleanup_proposed(approval_id: uuid.UUID, current_user: dict, *,
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_RECORDED)
 
 
+async def recorded_before(approval: "Approval", *, operation: str, resource: str, details: dict[str, Any]) -> bool:
+    """Durably record what *approval* is about to do (#23983). False: there is no record, so it must not be done."""
+    named = {"approval_id": str(approval.id), **details}
+    actor = approval.decided_by_user
+    try:
+        if await audit_log(operation, user_id=actor, resource=resource, details=named, durable=True):
+            return True
+    except Exception:
+        logger.exception("Approval %s: the audit write before %s raised", approval.id, operation)
+    logger.error("Approval %s for %s: not audit-logged, so not carried out", approval.id, resource)
+    return False
+
+
 def require_context(approval: "Approval", *keys: str) -> list[Any]:
     """The named context values; raises when one is missing so the dispatcher records the failure (#17141)."""
     context = approval.context or {}

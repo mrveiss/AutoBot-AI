@@ -22,6 +22,7 @@ fail a report.
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -325,8 +326,22 @@ async def _unchained_finding(session: Any, genesis: Any, head_seq: int) -> tuple
         return count, None
     where = await _position_of(session, genesis, head_seq)
     detail = f"{count} row(s) without a chain entry; the genesis recorded {genesis.pre_chain_count}"
-    state = audit_chain.state_digest("unchained", count, int(genesis.pre_chain_count))
-    return count, Finding(audit_chain.UNCHAINED, where, detail, state)
+    return count, Finding(audit_chain.UNCHAINED, where, detail, await _unchained_state(session, genesis))
+
+
+async def _unchained_state(session: Any, genesis: Any) -> str:
+    """One digest over every unchained row, so another row in the place of an accepted one is another state (#23983)."""
+    digest, last = hashlib.sha256(f"unchained:{int(genesis.pre_chain_count)}".encode("ascii")), None
+    unchained = select(AuditLog).where(AuditLog.chain_seq.is_(None)).order_by(AuditLog.id)
+    while True:
+        after = unchained if last is None else unchained.where(AuditLog.id > last)
+        rows = (await session.execute(after.limit(VERIFY_BATCH_SIZE))).scalars().all()
+        if not rows:
+            return digest.hexdigest()
+        for row in rows:
+            digest.update(audit_chain.row_state(row).encode("ascii"))
+        last = rows[-1].id
+        session.expunge_all()
 
 
 async def _position_of(session: Any, genesis: Any, head_seq: int) -> int:
