@@ -27,7 +27,7 @@ vi.mock('@/utils/debugUtils', () => ({
 // Distinct strings, so a hardcoded English literal cannot pass for a translated one.
 const asr = {
   heading: 'h-x', help: 'help-x', loading: 'loading-x', empty: 'empty-x',
-  activeProvider: 'active-x', selectPlaceholder: 'placeholder-x',
+  activeProvider: 'active-x', localOnly: 'local-x',
   optionNotConfigured: 'opt-{name}-x', saving: 'saving-x',
   notConfigured: 'badge-x', notConfiguredHelp: 'badgehelp-x',
 }
@@ -59,7 +59,7 @@ describe('AsrProviderSelector i18n and kit control', () => {
     for (const k of ['heading', 'help', 'activeProvider', 'notConfigured', 'notConfiguredHelp'] as const) {
       expect(t).toContain(asr[k])
     }
-    expect(w.find('option[disabled][value=""]').text()).toBe(asr.selectPlaceholder)
+    expect(w.find('option[value=""]').text()).toBe(asr.localOnly)
     expect(w.find('option[value="g"]').text()).toBe('opt-Gamma-x')
   })
 

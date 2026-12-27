@@ -3729,7 +3729,9 @@
       "exportBtn": "Export",
       "loadFailed": "Failed to load documents: {error}",
       "listStale": "The list below could not be refreshed and may be out of date.",
-      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server."
+      "listUnread": "The entries could not be read. This does not mean that the knowledge base is empty.",
+      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server.",
+      "categoriesDegraded": "The categories could not be read completely. Some may be missing, and their counts may be wrong."
     },
     "graphView": {
       "title": "Knowledge Graph",
@@ -4278,6 +4280,10 @@
       "uniqueTags": "Unique tags",
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
+      "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
+      "entriesUnread": "The entries could not be read, so tags and recent activity are not shown.",
+      "entriesStale": "The entries could not be refreshed. Tags and recent activity may be out of date.",
+      "entriesTruncated": "Only part of the entries was read. Tags and recent activity do not cover all of them.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",
@@ -8101,6 +8107,10 @@
       "abstained": "Abstained",
       "viewLogs": "View Logs",
       "loadError": "Unable to load agent activity right now.",
+      "sessionExpired": "Your session has expired. Sign in again to see agent activity.",
+      "signIn": "Sign in",
+      "serviceUnavailable": "The service is unavailable right now. Trying again…",
+      "offline": "You seem to be offline. Trying again…",
       "noAgents": "No active agents.",
       "statusNotReported": "Status not reported",
       "notReported": "Not reported",
@@ -9302,6 +9312,7 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
+      "openFailed": "This company's chat could not be opened. Try again in a moment.",
       "selectCompany": "Select a company to view threads.",
       "sessionTitle": "CEO · {company}"
     },
@@ -11447,6 +11458,8 @@
       "empty": "No speech-to-text providers are available. Configure a provider API key on the server to enable cloud transcription.",
       "activeProvider": "Active provider",
       "selectPlaceholder": "Select a provider…",
+      "localOnly": "Only on this computer (no cloud provider)",
+      "unlistedActive": "{id} is active: audio leaves this computer",
       "optionNotConfigured": "{name} — not configured",
       "saving": "Saving…",
       "notConfigured": "not configured",
@@ -11495,7 +11508,8 @@
       },
       "failedTurns": "Speaker turns that could not be transcribed: {count}.",
       "noiseTurns": "Turns dropped as noise only: {count}.",
-      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+      "smallerModel": "The smaller model {model} was used because the configured one could not be.",
+      "languageModelNotInstalled": "The speech model for this language is not installed, so {model} was used."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
     "overlap": "Overlapping speech",

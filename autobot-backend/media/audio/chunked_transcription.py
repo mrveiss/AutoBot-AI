@@ -168,20 +168,18 @@ async def _bounded_piece(
         raise
 
 
-async def _load_model() -> Any | None:
+async def _load_model(language: str = "") -> Any | None:
     """The pinned pipeline for a recorded file, or None when it cannot load or its load stopped moving (#23783).
 
-    The recorded-file model when one is set and fits (#23664), else the live-speech one.
+    The model of *language* (#20110), else the recorded-file one when set and it fits (#23664), else the live one.
     Loading (a first download included) holds the pipeline's load lock, never the inference lock.
     """
     try:
-        pipe, choice = await load_model_for_recording()
+        pipe, choice = await load_model_for_recording(language)
     except pipeline.SpeechModelStalledError:
         return None
     if choice.note:
-        logger.warning(
-            "Recording transcribed with %s instead of the configured model: %s", choice.model_id, choice.note
-        )
+        logger.warning("Recording transcribed with %s, not the wanted model: %s", choice.model_id, choice.note)
     return pipe
 
 
@@ -192,7 +190,7 @@ async def transcribe_in_pieces(
 
     Raises ``asyncio.TimeoutError`` when a piece overruns; no later piece is started then, or after a cancel.
     """
-    pipe = await _load_model()
+    pipe = await _load_model(language)
     if pipe is None:
         return None
     texts, gaps = [], []

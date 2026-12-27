@@ -27,7 +27,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
 from media.audio import model_load
 from media.audio.decode import NotPcmWavError, decode_audio_bytes
@@ -282,7 +282,20 @@ def get_whisper_pipeline() -> Any | None:
 
 def build_speech_pipeline(model_id: str, revision: str) -> Any:
     """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
-    return hf_pipeline("automatic-speech-recognition", model=model_id, revision=revision, **whisper_device_kwargs())
+    kwargs, model = whisper_device_kwargs(), model_id
+    if is_language_speech_model(model_id):
+        model = _local_copy(model_id)
+        kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+    return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
+
+
+def _local_copy(model_id: str) -> str:
+    """The cached directory of *model_id*: loading from it asks the hub nothing (#20110)."""
+    from autobot_shared.pinned_model_registry import cached_snapshot
+
+    if (folder := cached_snapshot(model_id)) is None:
+        raise FileNotFoundError(f"{model_id} is not completely in the model cache")
+    return folder
 
 
 def _attempt_load() -> None:
@@ -544,7 +557,9 @@ def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language:
 
 def _transcribe_file_blocking(path: str, language: str) -> str | None:
     """Load (first use) and run the pinned pipeline over *path*; None if it cannot load."""
-    pipe = get_whisper_pipeline()
+    from media.audio.recorded_model import recorded_pipeline  # it imports this module
+
+    pipe, _choice = recorded_pipeline(get_whisper_pipeline, language, recording=True)  # a file, not live speech
     if pipe is None:
         return None
     return transcribe_path(pipe, path, language=language, timestamps=True).text

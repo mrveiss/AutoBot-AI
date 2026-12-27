@@ -155,8 +155,7 @@ class WorkItemUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     acceptance_criteria: Optional[List[str]] = None
-    # GH#10852: per-criterion completion, booleans parallel-indexed to
-    # acceptance_criteria; persists the WorkItemDetail checkboxes.
+    # GH#10852: per-criterion completion, parallel to acceptance_criteria; persists the WorkItemDetail checkboxes.
     acceptance_criteria_done: Optional[List[bool]] = None
     priority: Optional[WorkItemPriority] = None
     story_points: Optional[int] = None
@@ -375,8 +374,7 @@ async def create_work_item(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> Dict[str, Any]:
-    # Tenant guard (#14168): reject cross-tenant creation before touching the DB —
-    # body.company_id is client-controlled and must match the caller's authenticated org.
+    # Tenant guard (#14168): the client names body.company_id, so it must match the caller's authenticated org.
     assert_company_access(ctx, body.company_id)
     await require_member_targets(session, body.company_id, body.assignee_user_id, body.assignee_agent_id)
     try:
@@ -423,7 +421,7 @@ async def list_work_items(
     co_worker_agent_id: Optional[str] = Query(None),
     co_worker_user_id: Optional[str] = Query(None),
     label_ids: Optional[List[str]] = Query(None),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=500),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
@@ -537,6 +535,7 @@ async def checkout_work_item(
             agent_id=body.agent_id,
             run_id=body.run_id,
             work_intent=body.work_intent,  # GH#9532
+            company_id=str(ctx.org_id),
         )
         await session.commit()
         return await _item_to_dict(item, session)
@@ -564,7 +563,9 @@ async def release_work_item(
         raise HTTPException(status_code=404, detail="Work item not found")
     await require_may_act_as(session, ctx, existing, body.agent_id)
     try:
-        item = await _service().release(session, work_item_id=work_item_id, agent_id=body.agent_id, run_id=body.run_id)
+        item = await _service().release(
+            session, work_item_id, agent_id=body.agent_id, run_id=body.run_id, company_id=str(ctx.org_id)
+        )
         await session.commit()
         return await _item_to_dict(item, session)
     except CheckoutConflict as exc:
@@ -715,8 +716,7 @@ async def set_coworker(
     actor_id = current_user.get("user_id") or current_user.get("agent_id") or current_user.get("id")
     if not actor_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    # IDOR guard (#14168): verify the item belongs to the caller's org before
-    # mutating or resolving a role for it.
+    # IDOR guard (#14168): verify the item belongs to the caller's org before mutating or resolving a role for it.
     existing = await _service().get(session, work_item_id)
     if existing is None or str(existing.company_id) != str(ctx.org_id):
         raise HTTPException(status_code=404, detail="Work item not found")
@@ -944,7 +944,7 @@ async def get_handoff_brief(
 @router.get("/{work_item_id}/products")
 async def list_work_products(
     work_item_id: str,
-    limit: int = Query(100, ge=1, le=200),
+    limit: int = Query(QueryDefaults.LARGE_BATCH_LIMIT, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),

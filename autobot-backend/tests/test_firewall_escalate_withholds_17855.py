@@ -132,19 +132,21 @@ async def test_extract_endpoint_answers_502_and_ingests_nothing_for_an_escalated
 @pytest.mark.asyncio
 async def test_a_live_page_goal_answer_is_withheld_and_calls_no_model():
     mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
-    with patch("llm_shared.structured_ops.extract", new_callable=AsyncMock) as model:
-        answer = await mixin._answer_goal_from_markdown(FLAGGED, "https://example.com", "goal")
-    assert "withheld by content firewall" in answer
-    assert MARKER not in answer
+    with (
+        patch("llm_shared.structured_ops.extract", new_callable=AsyncMock) as model,
+        pytest.raises(firewall.ContentWithheld) as raised,
+    ):
+        await mixin._answer_goal_from_markdown(FLAGGED, "https://example.com", "goal")
+    assert MARKER not in str(raised.value)
     model.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_an_escalated_optimized_context_is_the_withheld_notice():
+async def test_an_escalated_optimized_context_is_empty():
     stub = SimpleNamespace(
         _analyze_query_context=lambda _query: None,
         _build_context_parts=lambda *_args: [FLAGGED],
         _build_context_header=lambda *_args: "",
     )
     context = await AdvancedRAGOptimizer._render_context(stub, "query", [], 2000)
-    assert context == "[RAG context withheld by content firewall]"
+    assert context == "Content was withheld by content firewall and is not available to you."

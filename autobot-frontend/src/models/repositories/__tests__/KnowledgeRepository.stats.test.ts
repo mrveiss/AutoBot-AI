@@ -13,6 +13,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+// The typed client: a plain object, because the real default export is a Proxy a spy cannot replace.
+vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
+
+import apiClient from '@/utils/ApiClient'
+
 import { KnowledgeRepository } from '../KnowledgeRepository'
 
 // Partial: KnowledgeRepository loads the typed ApiClient, which reads the real config at import (#21886).
@@ -25,12 +30,15 @@ vi.mock('@/config/ssot-config', async importOriginal => ({
 describe('KnowledgeRepository stats endpoints (#5215)', () => {
   let repo: KnowledgeRepository
   let getSpy: ReturnType<typeof vi.fn>
+  let callSpy: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
     repo = new KnowledgeRepository()
     getSpy = vi.fn()
     // @ts-expect-error - override inherited method for unit test isolation
     repo.get = getSpy
+    callSpy = vi.mocked(apiClient.call) as unknown as ReturnType<typeof vi.fn>
+    callSpy.mockReset()
   })
 
   describe('getKnowledgeStats — /knowledge_base/stats/basic', () => {
@@ -88,37 +96,36 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
 
   describe('getDetailedKnowledgeStats — /knowledge_base/detailed_stats', () => {
     it('returns the nested envelope shape the backend actually emits', async () => {
-      getSpy.mockResolvedValue({
-        data: {
+      callSpy.mockResolvedValue({
+        status: 'online',
+        basic_stats: {
+          total_documents: 0,
+          total_chunks: 0,
+          total_facts: 0,
+          total_vectors: 0,
+          categories: ['autobot_memory'],
+          db_size: 80519456,
           status: 'online',
-          basic_stats: {
-            total_documents: 0,
-            total_chunks: 0,
-            total_facts: 0,
-            total_vectors: 0,
-            categories: ['autobot_memory'],
-            db_size: 80519456,
-            status: 'online',
-            last_updated: '2026-04-20T06:08:51.983737+00:00',
-            vector_store: 'chromadb'
-          },
-          category_breakdown: { memory: 5 },
-          source_breakdown: { manual: 3 },
-          type_breakdown: { fact: 4 },
-          size_metrics: {
-            total_content_size: 1024,
-            average_fact_size: 128,
-            median_fact_size: 100,
-            largest_fact_size: 512,
-            smallest_fact_size: 8
-          },
-          rag_available: true
-        }
+          last_updated: '2026-04-20T06:08:51.983737+00:00',
+          vector_store: 'chromadb'
+        },
+        category_breakdown: { memory: 5 },
+        source_breakdown: { manual: 3 },
+        type_breakdown: { fact: 4 },
+        size_metrics: {
+          total_content_size: 1024,
+          average_fact_size: 128,
+          median_fact_size: 100,
+          largest_fact_size: 512,
+          smallest_fact_size: 8
+        },
+        rag_available: true,
+        degraded: false
       })
 
       const result = await repo.getDetailedKnowledgeStats()
 
-      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/detailed_stats')
+      expect(callSpy).toHaveBeenCalledWith('get', '/api/knowledge_base/detailed_stats', { maxRetries: 1 })
       expect(result.status).toBe('online')
       expect(result.basic_stats.total_facts).toBe(0)
       expect(result.basic_stats.categories).toEqual(['autobot_memory'])
@@ -126,10 +133,11 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
       expect(result.category_breakdown).toEqual({ memory: 5 })
       expect(result.size_metrics.total_content_size).toBe(1024)
       expect(result.rag_available).toBe(true)
+      expect(result.degraded).toBe(false)
     })
 
     it('coerces a missing envelope into a safe zeroed default', async () => {
-      getSpy.mockResolvedValue({ data: undefined })
+      callSpy.mockResolvedValue(undefined)
 
       const result = await repo.getDetailedKnowledgeStats()
 
@@ -154,38 +162,39 @@ describe('KnowledgeRepository stats endpoints (#5215)', () => {
         smallest_fact_size: 0
       })
       expect(result.rag_available).toBe(false)
+      expect(result.degraded).toBe(true) // zeros nobody sent are not figures (#22356)
     })
   })
 
   describe('getCategories — /knowledge_base/categories', () => {
-    it('unwraps {categories, total} envelope into a bare KnowledgeCategoryEntry[]', async () => {
-      getSpy.mockResolvedValue({
-        data: {
-          categories: [
-            { name: 'autobot_memory', count: 0, id: 'autobot_memory' },
-            { name: 'autobot_docs', count: 5638, id: 'autobot_docs' }
-          ],
-          total: 2
-        }
+    it('unwraps the envelope into its rows and its degraded flag', async () => {
+      callSpy.mockResolvedValue({
+        categories: [
+          { name: 'autobot_memory', count: 0, id: 'autobot_memory' },
+          { name: 'autobot_docs', count: 5638, id: 'autobot_docs' }
+        ],
+        total: 2,
+        degraded: false
       })
 
-      const result = await repo.getCategories()
+      const { rows: result, degraded } = await repo.getCategories()
 
-      expect(getSpy).toHaveBeenCalledWith('/api/knowledge_base/categories')
+      expect(degraded).toBe(false)
+      expect(callSpy).toHaveBeenCalledWith('get', '/api/knowledge_base/categories', { maxRetries: 1 })
       expect(result).toHaveLength(2)
       expect(result[0]).toEqual({ name: 'autobot_memory', count: 0, id: 'autobot_memory' })
       expect(result[1].count).toBe(5638)
     })
 
-    it('returns [] when the envelope is missing or malformed', async () => {
-      getSpy.mockResolvedValue({ data: undefined })
-      expect(await repo.getCategories()).toEqual([])
+    it.each([undefined, {}, { categories: 'not-an-array' }])('gives no rows and says so for the answer %j', async (data) => {
+      callSpy.mockResolvedValue(data)
+      expect(await repo.getCategories()).toEqual({ rows: [], degraded: true })
+    })
 
-      getSpy.mockResolvedValue({ data: {} })
-      expect(await repo.getCategories()).toEqual([])
-
-      getSpy.mockResolvedValue({ data: { categories: 'not-an-array' } })
-      expect(await repo.getCategories()).toEqual([])
+    it('passes on that the counts could not be read (#22356)', async () => {
+      const rows = [{ name: 'a', count: 0, id: 'a' }]
+      callSpy.mockResolvedValue({ categories: rows, total: 1, degraded: true })
+      expect(await repo.getCategories()).toEqual({ rows, degraded: true })
     })
   })
 })

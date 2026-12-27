@@ -44,7 +44,7 @@ from knowledge.ownership_index import index_ownership, ownership_changed, reinde
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
 from knowledge.where_combine import and_where
-from knowledge.write_scope import guard_caller_metadata
+from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
 if TYPE_CHECKING:
     import redis
@@ -1014,7 +1014,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
     async def update_fact(
         self, fact_id: str, content: str = None, metadata: Dict[str, Any] = None, *, touch: bool = True
     ) -> Dict[str, Any]:
-        """Update an existing fact (Issue #398: refactored).
+        """Update a fact; *metadata* is merged key by key into the stored metadata, never a replacement (#22348).
 
         ``touch=False`` leaves ``updated_at`` alone: a machine-owned flag is not a user edit (#22384)."""
         self.ensure_initialized()
@@ -1026,6 +1026,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
+            if refused := reserved_category_error(metadata, current_metadata):  # #22348
+                return refused
             # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
             # _durable_update_or_adopt/fact_store fall back to hashing the (unchanged)
             # stored content instead.
@@ -1066,9 +1068,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if content is not None and self.vector_store:
                 await self._revectorize_fact(fact_id, decoded["content"], current_metadata)
             elif metadata is not None and self.vector_store:
-                # Issue #12623: content unchanged but metadata changed (e.g. the
-                # promotion gate) — still must propagate to ChromaDB or a
-                # metadata-filtered search never observes the change.
+                # #12623: a metadata-only change must reach ChromaDB too, or a filtered search never observes it.
                 await self._sync_fact_metadata_in_chromadb(fact_id, current_metadata)
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}

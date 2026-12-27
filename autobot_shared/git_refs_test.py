@@ -12,7 +12,7 @@ one of the nine patterns accepted.
 
 import pytest
 
-from autobot_shared.git_refs import is_safe_range, is_safe_ref, is_safe_rev_pathspec
+from autobot_shared.git_refs import is_branch_name, is_safe_range, is_safe_ref, is_safe_rev_pathspec
 
 # Flags the old patterns accepted. `--output` and `-O` are the load-bearing ones: with
 # the string-splitting call site in code_review_engine they composed into
@@ -154,6 +154,20 @@ def test_pathspecs_are_accepted_only_by_the_pathspec_predicate(value: str) -> No
 @pytest.mark.parametrize("value", ["main:../../etc/passwd", "main:-O", "-O:path", "a:b:c", "main:", ":path"])
 def test_rejected_pathspecs(value: str) -> None:
     assert not is_safe_rev_pathspec(value)
+
+
+@pytest.mark.parametrize("value", ["main", "feature/x", "fix/#12+a=b", "naïve", "v1.2", "@", "a-b"])
+def test_branch_names_git_allows_are_accepted(value: str) -> None:
+    assert is_branch_name(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "-p", "--output=/tmp/x", "main:file", "a..b", "HEAD~1", "HEAD^", "HEAD@{1}", "a b", "a//b", "a\0b", "main\n"]
+    + ["a?b", "a*b", "a[b", "a\\b", "a;b", "a&b", "a|b", "a`b", "a$b", "a%2e%2Eb", "x" * 241],
+)
+def test_rejected_branch_names(value: str) -> None:
+    assert not is_branch_name(value)
 
 
 def test_the_sha_only_validator_is_not_replaced_by_these() -> None:

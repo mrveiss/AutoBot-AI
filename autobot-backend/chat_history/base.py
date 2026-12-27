@@ -26,6 +26,15 @@ from encryption_service import get_encryption_service, is_encryption_enabled
 logger = get_logger(__name__)
 
 
+def configured_chats_directory() -> str:
+    """Where chat files are kept: ``data.chats_directory``, else the SSOT setting, else ``data/chats``."""
+    data_config = get_config_manager().get("data", {})
+    return data_config.get(
+        "chats_directory",
+        _ssot_config.misc.chats_directory or "data/chats",
+    )
+
+
 class ChatHistoryBase:
     """
     Base class for ChatHistoryManager providing core initialization.
@@ -200,11 +209,7 @@ class ChatHistoryBase:
 
     def _get_chats_directory(self) -> str:
         """Get the chats directory path from configuration."""
-        data_config = get_config_manager().get("data", {})
-        return data_config.get(
-            "chats_directory",
-            _ssot_config.misc.chats_directory or "data/chats",
-        )
+        return configured_chats_directory()
 
     def _load_history(self):
         """

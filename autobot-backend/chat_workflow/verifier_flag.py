@@ -31,6 +31,7 @@ from autobot_shared.secret_redaction import redact_content
 from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name
 from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT, VerifierDegradation, degraded_response_blocks
 from chat_workflow.approval_binding import VERIFIER_FLAG_KEY
+from llm_shared.failover_policy import is_local_provider
 from services.ai_line_enforcement import call_needs_approval, shown_call_fingerprint
 from services.verifier_audit import audit_verifier_degraded
 
@@ -79,7 +80,9 @@ async def _read(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") ->
     # `session_id` is only an opaque trajectory/log identifier here, so a ctx double without it must not crash.
     task_id = getattr(ctx, "session_id", None) if ctx is not None else None
     try:
-        verifier = verifier_guard.PreActionVerifier()
+        # #23915: the chat turn's model is local, so only local providers see the call. No actor is named: that
+        # would drop Ollama from the candidates and leave the call unread whenever the other local one is down.
+        verifier = verifier_guard.PreActionVerifier(may_use=is_local_provider)
         result = await verifier.verify(name, _args_of(tool_call), tool_call.get("reason", ""), task_id=task_id)
         await audit_verifier_degraded(
             result, task_id, user_id=(getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY)

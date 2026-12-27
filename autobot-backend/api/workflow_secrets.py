@@ -29,8 +29,10 @@ from api.schemas_workflows import (
     WorkflowSecretMetadata,
     WorkflowSecretUpdateRequest,
 )
+from api.secrets_failure_log import describe_failure
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
 from services.workflow_secret_service import (
@@ -102,12 +104,7 @@ async def create_workflow_secret(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="Request failed") from exc
     except Exception as exc:
-        logger.error(
-            "Failed to create workflow secret name=%s owner=%s: %s",
-            request.name,
-            owner_id,
-            exc,
-        )
+        logger.error("Failed to create a workflow secret owner=%s: %s", owner_id, describe_failure(exc))
         raise HTTPException(status_code=500, detail="Failed to store secret") from exc
 
     return WorkflowSecretMetadata(
@@ -142,7 +139,7 @@ async def list_workflow_secrets(
     try:
         rows = _svc().list_secrets(owner_id=owner_id, workflow_id=workflow_id)
     except Exception as exc:
-        logger.error("Failed to list workflow secrets owner=%s: %s", owner_id, exc)
+        logger.error("Failed to list workflow secrets owner=%s: %s", owner_id, describe_failure(exc))
         raise HTTPException(status_code=500, detail="Failed to list secrets") from exc
 
     return [_to_metadata(row) for row in rows]
@@ -179,16 +176,11 @@ async def update_workflow_secret(
             owner_id=owner_id,
         )
     except Exception as exc:
-        logger.error(
-            "Failed to update workflow secret name=%s owner=%s: %s",
-            name,
-            owner_id,
-            exc,
-        )
+        logger.error("Failed to update a workflow secret owner=%s: %s", owner_id, describe_failure(exc))
         raise HTTPException(status_code=500, detail="Failed to update secret") from exc
 
     if not updated:
-        raise HTTPException(status_code=404, detail=f"Secret '{name}' not found")
+        raise fixed_refusal(404)
 
     logger.info("Workflow secret updated via API: owner=%s", owner_id)
     return WorkflowSecretMetadata(
@@ -223,15 +215,10 @@ async def delete_workflow_secret(
     try:
         deleted = _svc().delete_secret(name=name, owner_id=owner_id)
     except Exception as exc:
-        logger.error(
-            "Failed to delete workflow secret name=%s owner=%s: %s",
-            name,
-            owner_id,
-            exc,
-        )
+        logger.error("Failed to delete a workflow secret owner=%s: %s", owner_id, describe_failure(exc))
         raise HTTPException(status_code=500, detail="Failed to delete secret") from exc
 
     if not deleted:
-        raise HTTPException(status_code=404, detail=f"Secret '{name}' not found")
+        raise fixed_refusal(404)
 
     logger.info("Workflow secret deleted via API: owner=%s", owner_id)

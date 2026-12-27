@@ -116,10 +116,13 @@ const { announce } = useAnnounce()
 
 ## Density
 
-Density is a token scope, never a prop. Comfortable is the `:root` default; the app's
-`[data-layout-density="compact"|"spacious"]` attribute scopes
-(`autobot-frontend/src/assets/css/themes/preferences.css`) redefine only spacing and density
-tokens. Primitives consume them (`--aui-card-padding`, `--aui-table-row-h`,
+Density is a token scope, never a prop. `src/tokens/density.css` is the one home of the numbers;
+the adapter imports it, so both apps load the same file and neither restates a size. Comfortable is
+the `:root` default, and `[data-layout-density="compact"|"spacious"]` on `<html>` or on a region
+changes the spacing unit and the table metrics. Everything else (`--spacing-xs` to `--spacing-2xl`,
+page edges, card padding) is a multiple of the unit. An app sets only how many units it wants:
+`--card-padding-steps`, `--content-padding-x-steps`, `--content-padding-y-steps`.
+Primitives consume the result (`--aui-density-unit`, `--aui-card-padding`, `--aui-table-row-h`,
 `--aui-table-cell-py`, mapped in `src/tokens/adapter.css`) and never learn density exists.
 Do not add `.density-*` classes: that would define density twice.
 

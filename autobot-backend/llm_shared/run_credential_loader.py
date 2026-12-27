@@ -79,7 +79,7 @@ async def load_user_provider_credentials(
                 "Failed to decrypt credential for provider %s (user %s): %s",
                 provider_name,
                 user_id,
-                exc,
+                type(exc).__name__,
             )
 
     return RunCredentialContext(provider_credentials=provider_credentials)

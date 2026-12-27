@@ -22,6 +22,7 @@
 - name: "Stat slm-secrets.env for the chroma-token read (#12513)"
   ansible.builtin.stat:
     path: /etc/autobot/slm-secrets.env
+  become: true
   register: _chromadb_slm_secrets_stat
 
 - name: "Read AUTOBOT_CHROMADB_AUTH_TOKEN from slm-secrets.env (#12513)"

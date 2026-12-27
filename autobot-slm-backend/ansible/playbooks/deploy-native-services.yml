@@ -369,7 +369,6 @@
       loop:
         - '80'
         - '443'
-        - '5173'
 
 
 # Deploy NPU Worker natively on VM2 with hardware acceleration
@@ -857,6 +856,18 @@
         owner: autobot-service
         group: autobot-service
         recurse: true
+
+    # #16562: the worker loads no page without its egress proxy, which needs the worker venv and the
+    # autobot_shared the copy above brought. Same tasks as the browser role, not a second copy of them.
+    - name: Build the browser worker venv
+      ansible.builtin.include_role:
+        name: browser
+        tasks_from: venv
+      vars:
+        browser_install_dir: "{{ deployed_src_root }}/autobot-browser-worker"
+        # This play has the whole tree on the node, so the constraints are read from it, not staged.
+        autobot_shared_manifests_staged: true
+        browser_constraints_file: "{{ deployed_src_root }}/constraints/shared.txt"
 
     - name: Create Playwright service
       copy:

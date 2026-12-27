@@ -106,7 +106,7 @@ async def describe_secret_access(session, secret_id) -> SecretAccessReport | Non
         try:
             ref = VaultRef.parse(grant.grantee)
         except ValueError:
-            logger.warning("Skipping unparseable grantee %r on secret %s", grant.grantee, secret_id)
+            logger.warning("Skipping an unparseable grantee (grant %s)", grant.id)
             continue
         members = await _members_of(session, ref)
         report.grants.append(VaultAccess(vault=grant.grantee, kind=ref.kind.value, id=ref.id, members=members))

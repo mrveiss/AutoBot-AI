@@ -53,7 +53,7 @@ def _unclaim_session(item) -> MagicMock:
 
 
 async def _unclaim(redis, item_id: str) -> None:
-    item = MagicMock(assignee_user_id=uuid.UUID(_USER), status=None, started_at=None, version=1)
+    item = MagicMock(company_id=_ORG, assignee_user_id=uuid.UUID(_USER), status=None, started_at=None, version=1)
     service = wis.WorkItemService(activity_log=MagicMock(record=AsyncMock()))
     with patch.object(wis, "get_async_redis_client", new=AsyncMock(return_value=redis)):
         await service.unclaim_human(_unclaim_session(item), item_id, _USER, str(_ORG))

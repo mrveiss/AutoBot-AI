@@ -27,6 +27,7 @@ vi.mock('@/components/chat/ChatInterface.vue', async () => {
   return { default: { setup() { h.seenAtRender.push(store().currentSessionId); return () => null } } }
 })
 
+import ChatInterface from '@/components/chat/ChatInterface.vue'
 import CeoChatView from '../CeoChatView.vue'
 
 const chat = (id: string) => ({ id, title: id, messages: [], isActive: false })
@@ -146,11 +147,20 @@ describe('CeoChatView surface sessions (#23167)', () => {
 
     it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
       withoutRow()
-      h.getMessages.mockRejectedValue(new Error('network down'))
-      mount(CeoChatView)
+      h.getMessages.mockRejectedValueOnce(new Error('network down'))
+      const wrapper = mount(CeoChatView, { global: { plugins: [i18n] } })
       await flushPromises()
       expect(h.controller.createNewSession).not.toHaveBeenCalled()
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+      // No chat to type into: the first message would have started a chat outside the company (#23996).
+      expect(wrapper.text()).toContain(en.llc.ceoChat.openFailed)
+      expect(wrapper.findComponent(ChatInterface).exists()).toBe(false)
+
+      await wrapper.get('[data-testid="ceo-chat-open-failed"] button').trigger('click')
+      await flushPromises()
+      expect(h.controller.switchToSession).toHaveBeenCalledWith('ceo-c1')
+      expect(wrapper.findComponent(ChatInterface).exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(en.llc.ceoChat.openFailed)
     })
   })
 

@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.agent_org import AgentOrgNode, OrgRole
 
+from ..company_scope import belongs_to_company
 from ..models.company_ceo import LLCCompanyCEO
 from ..models.enums import ActivityEventType, LLCAgentStatus, RoleHolderType
 from ..models.membership import LLCCompanyMembership
@@ -393,7 +394,7 @@ class CompanyCEOService(LLCServiceBase):
         agent = result.scalar_one_or_none()
         if agent is None:
             return None
-        if agent.company_id != company_id:
+        if not belongs_to_company(agent, company_id):
             raise ValueError(
                 f"default CEO slug {slug!r} is already held by another company; "
                 "refusing to adopt a foreign agent as CEO"

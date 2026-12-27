@@ -4,7 +4,7 @@
 
 from dataclasses import dataclass
 
-from llc.services.slm_policy import fetch_slm_policy_json
+from services.slm_policy import fetch_slm_policy_json
 
 POLICY_SETTING_KEY = "llc.project_disposal_policy"
 

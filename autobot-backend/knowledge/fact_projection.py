@@ -163,9 +163,11 @@ class FactProjectionMixin:
         """Whether the stored fact may answer the write of *new* as a duplicate (#18122).
 
         A write in a person's write scope: only a fact that person may read, with no admin bypass -- except
-        that an admin's writes carry no owner, so an unshared one is also answered by a fact nobody owns. Any
+        that an admin's write may carry no owner, and then an unshared one is also answered by a fact nobody owns
+        (an entry an admin adds by hand has one, so it gets its own copy, #24012). Any
         other write is a system write: a shared fact; one with the owner and visibility it would write itself
-        (a repeated sync or compile); or, when it would not be shared either, one nobody owns or scopes.
+        (a repeated sync or compile); or, when it would not be shared either and doesn't state both an owner and a
+        visibility, one nobody owns or scopes (the stated owner could not read that one, #24012).
         """
         # Lazy: search_filters pulls the web stack in.
         from knowledge.search_filters import filter_for_user_id, filter_non_private_results, is_non_private
@@ -174,10 +176,12 @@ class FactProjectionMixin:
         hit = [{"id": fact_id, "metadata": existing}]
         unshared_and_unowned = is_unowned(existing) and not is_non_private(new)
         if caller and caller.user_id:
-            if unshared_and_unowned and is_admin_role(caller.role):
+            if unshared_and_unowned and is_unowned(new) and is_admin_role(caller.role):
                 return True
             return bool(await filter_for_user_id(hit, self, caller.user_id, caller.org_id))
-        return _same_reach(existing, new) or bool(filter_non_private_results(hit)) or unshared_and_unowned
+        if _same_reach(existing, new) or filter_non_private_results(hit):
+            return True
+        return unshared_and_unowned and not (new.get("owner_id") and new.get("visibility"))
 
     async def _near_duplicate_answers(self, hit: Dict[str, Any], new: Dict[str, Any]) -> bool:
         """:meth:`_answers_write` for a vector hit: judged by the fact's record, else by the vector's metadata."""

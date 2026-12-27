@@ -99,3 +99,43 @@ async def test_the_startup_check_never_raises(monkeypatch):
 
     monkeypatch.setattr(database, "get_async_session_factory", MagicMock(side_effect=RuntimeError("down")))
     await unique.ensure_secret_unique_at_startup()
+
+
+def _startup_session(monkeypatch, bind):
+    """The session the startup check opens, whose connection runs the real ensure against ``bind``."""
+    import user_management.database as database
+
+    connection = MagicMock(run_sync=AsyncMock(side_effect=lambda ensure: ensure(bind)))
+    session = MagicMock(connection=AsyncMock(return_value=connection), commit=AsyncMock(), rollback=AsyncMock())
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(database, "get_async_session_factory", lambda: lambda: session)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dialect, present, groups, level, text",
+    [
+        ("sqlite", False, 0, "INFO", "not applicable here"),
+        ("postgresql", True, 0, "INFO", "already in place"),
+        ("postgresql", False, 0, "INFO", "applied at startup"),
+        ("postgresql", False, 2, "WARNING", "2 duplicated"),
+    ],
+    ids=["skipped", "exists", "created", "pending"],
+)
+async def test_startup_says_which_outcome_it_was(monkeypatch, caplog, dialect, present, groups, level, text):
+    """#21975: every outcome leaves one line that names it, so silence never stands for "already there"."""
+    import migrations.secret_unique as migration
+
+    bind = MagicMock()
+    bind.dialect.name = dialect
+    bind.execute.return_value.scalar_one.return_value = groups
+    monkeypatch.setattr(migration.sa, "inspect", lambda _bind: MagicMock(has_table=lambda _table: True))
+    monkeypatch.setattr(migration, "has_constraint", lambda _bind: present)
+    _startup_session(monkeypatch, bind)
+
+    with caplog.at_level("INFO", logger=unique.logger.name):
+        await unique.ensure_secret_unique_at_startup()
+
+    assert [r.levelname for r in caplog.records if text in r.getMessage()] == [level]
+    assert not [r for r in caplog.records if "failed" in r.getMessage() or "not ensured" in r.getMessage()]

@@ -1016,7 +1016,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Fix ownership"
       command: chown --no-dereference -R autobot:autobot {{ autobot.base_dir }}/autobot-backend
@@ -1064,17 +1064,20 @@
         recurse: true
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker]
       vars:
         sync_deletions_label: "Backend autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Ensure autobot_shared symlink inside backend dir (#2651)"
       ansible.builtin.import_tasks: ../roles/_shared/tasks/link_autobot_shared.yml
@@ -2018,37 +2021,6 @@
         - browser_playwright_install.rc | default(0) != 0
       tags: [browser, browser-worker, deps]
 
-    - name: "[PLAY 2] Browser | Restart service"
-      ansible.builtin.include_tasks:
-        file: ../_shared/tasks/restart_unit.yml
-        apply:
-          tags: [browser, browser-worker, restart]
-      vars:
-        restart_unit_name: autobot-playwright
-        restart_unit_tolerate_failure: true
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
-    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
-    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
-    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
-    # failed PLAY 2 every single run — the terminal blocker that also swallowed
-    # other components' handlers.
-    #
-    # `| default(9001)` because role defaults are NOT in scope in a playbook
-    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
-    - name: "[PLAY 2] Browser | Wait for service to be ready"
-      wait_for:
-        host: "{{ ansible_host }}"
-        port: "{{ playwright_port | default(browser_port | default(9001)) }}"
-        timeout: 60
-        delay: 5
-      delegate_to: localhost
-      when: >-
-        'browser' in group_names
-      tags: [browser, browser-worker, restart]
-
     # ----- AI Stack (LangChain/LlamaIndex agent router + ChromaDB) -----
     # Ported from the retired top-level update-all-nodes.yml (#11424) so the
     # aiml node keeps receiving code updates through the canonical entrypoint.
@@ -2114,7 +2086,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     - name: "[PLAY 2] Shared | Fix ownership"
       file:
@@ -2124,21 +2096,63 @@
         recurse: true
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     # #16310 review round 6 (reachability): the backend-colocated copy of
     # this same component is handled separately, right after "Backend |
     # Delete files removed from source: backend" above -- the two `when`
     # conditions are mutually exclusive, one marker file per host either way.
     - name: "[PLAY 2] Shared | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker]
       vars:
         sync_deletions_label: "Shared autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
+
+    # #16562: the browser worker runs autobot_shared code (its egress proxy), so it restarts only after the
+    # shared package above has landed; restarting earlier would keep the previous address rules loaded.
+    - name: "[PLAY 2] Browser | Restart service"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/restart_unit.yml
+        apply:
+          tags: [browser, browser-worker, restart]
+      vars:
+        restart_unit_name: autobot-playwright
+        restart_unit_tolerate_failure: true
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
+
+    # #12912: waited on 3000, which nothing serves — autobot-playwright binds
+    # PLAYWRIGHT_PORT (9001, roles/browser/defaults/main.yml). On a live host
+    # 3000 is Grafana, bound to loopback only, so this timed out for 61s and
+    # failed PLAY 2 every single run — the terminal blocker that also swallowed
+    # other components' handlers.
+    #
+    # `| default(9001)` because role defaults are NOT in scope in a playbook
+    # task (the #12871 trap); this mirrors setup-browser-worker.yml.
+    # #16562: an open port is not readiness -- /health answers 503 while the egress guard cannot start, and a
+    # worker without it loads no page.
+    - name: "[PLAY 2] Browser | Wait for service to be ready"
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ playwright_port | default(browser_port | default(9001)) }}/health"
+        status_code: 200
+        timeout: 10
+      register: browser_ready
+      until: browser_ready.status | default(0) == 200
+      retries: 12
+      delay: 5
+      become: false
+      delegate_to: localhost
+      when: >-
+        'browser' in group_names
+      tags: [browser, browser-worker, restart]
 
     # #11480: redeploy the slm-agent (code + agent-secrets.env + restart) on
     # remote nodes too. block/rescue keeps a single node's agent failure from

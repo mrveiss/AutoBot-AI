@@ -236,7 +236,7 @@ const getItemSeverityClass = (severity: string): string => {
 }
 </script>
 
-<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
 
 <style scoped>
 /* Issue #704: Migrated to CSS design tokens */

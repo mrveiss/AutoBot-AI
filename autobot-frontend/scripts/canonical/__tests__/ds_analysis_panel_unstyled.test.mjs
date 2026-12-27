@@ -9,7 +9,7 @@ import { collectTargetFiles, repoRoot, runRules } from "../registry.mjs";
 import * as rule from "../rules/ds_analysis_panel_unstyled.mjs";
 
 const root = repoRoot();
-const LOADED = '<style scoped src="@/design-system/styles/analysis-panel-shared.css"></style>';
+const LOADED = '<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>';
 
 async function messages(sfc) {
   const dir = mkdtempSync(join(tmpdir(), "ds-panel-"));

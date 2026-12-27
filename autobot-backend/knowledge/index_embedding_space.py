@@ -24,6 +24,7 @@ from autobot_shared.embedding_model import EmbeddingUnavailableError
 
 HYBRID_FAISS_INDEX = "hybrid_faiss"
 CODE_INDEX = "autobot_code_embeddings"
+CODE_GRAPH_COLLECTION = "autobot_code_graph"  # written by codebase analytics, listed by the knowledge graph
 TEXT_ACCESSOR = "npu_client"  # services.npu_client: the NPU worker, else Ollama, same model name
 
 _FAISS_UNRECORDED = (

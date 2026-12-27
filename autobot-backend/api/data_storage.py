@@ -18,12 +18,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from api.chat_memory_cleanup import kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
+from api.conversation_delete_audit import audited_conversation_delete
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
     category_dir,
     get_cleanable_categories,
     get_protected_categories,
+    is_protected_dir,
 )
 from api.schemas_system import (
     CleanupResult,
@@ -43,7 +44,6 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
-from autobot_shared.security.path_validator import validate_relative_path
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_history.file_io import is_session_lock_file
 from chat_history.legacy_transcripts import legacy_transcript_file
@@ -54,8 +54,6 @@ from utils.chat_utils import get_chat_history_manager
 router = APIRouter(prefix="/data-storage", tags=["Data Storage"])
 logger = get_logger(__name__)
 
-#: What delete_session removes besides the legacy ``chat_<id>.json``: the route reports each one it finds gone.
-_SESSION_FILE_SUFFIXES = ("_chat.json", "_terminal_transcript.txt", "_terminal.log")
 # Data directory path
 DATA_DIR = project_root() / "data"  # #18101: the canonical resolver, not a depth
 
@@ -143,9 +141,10 @@ def get_storage_categories() -> list[StorageCategory]:
     for cat_def in get_protected_categories():
         result.append(_build_storage_category(cat_def, can_cleanup=False))
 
-    # Add cleanable categories (can_cleanup=True)
+    # Add cleanable categories; one the clean-up refuses (it holds the configured chat folder) is not offered
     for cat_def in get_cleanable_categories():
-        result.append(_build_storage_category(cat_def, can_cleanup=True))
+        refused = is_protected_dir(DATA_DIR, category_dir(DATA_DIR, cat_def["path"]))
+        result.append(_build_storage_category(cat_def, can_cleanup=not refused))
 
     return result
 
@@ -325,10 +324,7 @@ async def cleanup_category(
         if not dir_path.exists():
             raise HTTPException(status_code=404, detail=f"Category not found: {request.category}")
 
-        categories = {c.path: c for c in get_storage_categories()}
-        cat_info = categories.get(request.category)
-
-        if cat_info and not cat_info.can_cleanup:
+        if is_protected_dir(DATA_DIR, dir_path):
             raise HTTPException(
                 status_code=403,
                 detail=f"Category '{request.category}' is protected and cannot be cleaned up",
@@ -380,7 +376,7 @@ async def cleanup_old_backups(
         bytes_freed = 0
 
         for item in DATA_DIR.iterdir():
-            if item.is_dir() and (item.name.endswith(".old") or item.name.endswith(".backup")):
+            if item.is_dir() and item.name.endswith((".old", ".backup")) and not is_protected_dir(DATA_DIR, item):
                 size, _ = get_dir_size(item)
                 directories_found.append(
                     {
@@ -424,13 +420,10 @@ async def delete_conversation(
     request: Request,
     _: None = Depends(check_admin_permission),
 ):
-    """Delete a specific conversation and its associated files."""
+    """Delete a conversation and its files; refused with 503 when the audit trail cannot record it (#21988)."""
     try:
         if "/" in conversation_id or "\\" in conversation_id or ".." in conversation_id:
             raise HTTPException(status_code=400, detail="Invalid conversation ID")
-
-        files_deleted: list[str] = []
-        errors: list[str] = []
 
         # #18293: a legacy transcript is protected exactly like its bulk category -- its
         # disposal goes through the #17038 review queue, never through this route.
@@ -441,30 +434,11 @@ async def delete_conversation(
                 "its removal goes through the approval queue",
             )
 
-        # #20862: the session files go through delete_session -- the one delete, which takes the session
-        # lease and is fenced like a save -- so a delete cannot race a write and be undone by it.
-        manager = get_chat_history_manager(request)
-        chats_dir = Path(manager.chats_directory())  # the directory delete_session itself works on
-        names = [f"{conversation_id}{suffix}" for suffix in _SESSION_FILE_SUFFIXES] + [f"chat_{conversation_id}.json"]
-        present = [n for n in names if validate_relative_path(n, chats_dir).exists()]
-        async with memory_purged_for_delete(manager, conversation_id) as memory_before:  # #23894
-            try:
-                deleted = await manager.delete_session(conversation_id)
-                if not deleted and any(validate_relative_path(n, chats_dir).exists() for n in present):
-                    errors.append("Error deleting chat file")  # the manager refused and a file is still there
-            except SessionLeaseError:
-                raise  # answered by the app-wide handler (initialization/session_lease_handlers.py)
-            except Exception:
-                logger.exception("Unexpected error deleting conversation files")
-                errors.append("Error deleting chat file")
-            files_deleted.extend(n for n in present if not validate_relative_path(n, chats_dir).exists())
-        errors.extend(await kept_chat_errors(manager, conversation_id, memory_before))
-
+        files_deleted, errors, memory_cleanup = await audited_conversation_delete(
+            request, get_chat_history_manager(request), conversation_id
+        )
         if not files_deleted and not errors:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
-
-        memory_cleanup = await purge_memory_after_delete(conversation_id, memory_before)
-        errors.extend(e for k, e in memory_cleanup.items() if k.endswith("_error") and e)
 
         return {
             "conversation_id": conversation_id,

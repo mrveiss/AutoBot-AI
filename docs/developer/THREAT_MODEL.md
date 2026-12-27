@@ -35,7 +35,7 @@ not an auth boundary — the caller is logged in — so a missing check reads as
 endpoint.
 
 **Canonical enforcement:** [`autobot-backend/security/session_ownership.py`](../../autobot-backend/security/session_ownership.py)
-— `build_owner_metadata` (:48) the one owner stamper · `validate_session_ownership` (:724) the one read-side gate · `validate_ownership` (:582).
+— `build_owner_metadata` (:49) the one owner stamper · `validate_session_ownership` (:724) the one read-side gate · `validate_ownership` (:582).
 Two postures, one validator (#14016): the contract is the docstring of [`security/session_posture.py`](../../autobot-backend/security/session_posture.py). A failed durable owner lookup denies under both and claims nothing: "unknown" is never "unowned" (#14033).
 
 **Invariants**
@@ -87,7 +87,7 @@ response, a log line, an issue, a PR comment — is already redacted.
 - Every `ConnectorCredentialStore` read takes `owner_id` and passes `_require_owner`; a new
   method that skips it grants cross-tenant credential read.
 - Nothing reaches a log, HTTP error body, or outward artifact without
-  [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:328) / `redact_mapping` (:338)) or
+  [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:330) / `redact_mapping` (:340)) or
   [`security/redaction.py`](../../autobot_shared/security/redaction.py) (`redact_cloud_identifiers` (:67) / `redact_provider_error` (:81)).
   Exception text counts; a boto3 `ClientError` carries the account number in an ARN (#15324).
 - Keys come from SSOT config, never a literal. A default value for an encryption key is a
@@ -141,10 +141,10 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 **Boundary:** MCP results, tool output, web pages and RAG documents vs. the model, gated by
 [`content_firewall.py`](../../autobot-backend/security/content_firewall.py).
-**Invariant (#23706):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked
-and escalated are withheld; quarantined is cleaned, rated again, and withheld if still flagged.
-Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
-**Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
+**Invariant (#23706, #17820):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked, escalated and
+uninspected are withheld with no content; quarantined is cleaned, rated again, and withheld if still flagged. Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
+**Modes (#23751):** strict unless the caller says a model only reads the text (`security/detection_modes.py`). Read mode is a filter: the consumer must frame the text as data.
+**Limits:** only as strong as the detector; what read mode does not see is listed in `security/shell_findings.py`. A phrase split across fields is not read as one (MCP text parts are), and
 base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
 
 ## Cross-cutting
@@ -154,6 +154,9 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
   `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
+- **Browser egress:** every browser launch goes through [`egress_proxy.py`](../../autobot_shared/browser/egress_proxy.py), which
+  judges each connection at the address it dials; no proxy, no page. A public context reaches public addresses only, an internal
+  one loopback and private addresses only; link-local and cloud metadata addresses are refused in both.
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`

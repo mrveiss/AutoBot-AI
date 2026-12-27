@@ -11,7 +11,7 @@ Issue #9035: Respects telemetry opt-out configuration
 
 import asyncio
 import time
-from typing import Callable
+from typing import Awaitable, Callable
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -29,10 +29,11 @@ UNRESOLVED_ROUTE = "unresolved"
 class AnalyticsMiddleware(BaseHTTPMiddleware):
     """Middleware to automatically track API calls for analytics"""
 
-    def __init__(self, app, analytics_controller=None):
-        """Initialize analytics middleware with optional analytics controller."""
+    def __init__(self, app, analytics_controller=None, count_call: Callable[..., Awaitable[None]] | None = None):
+        """``analytics_controller`` records each call; ``count_call(endpoint, method, status)`` counts it (#23835)."""
         super().__init__(app)
         self.analytics_controller = analytics_controller
+        self.count_call = count_call
         self.tracked_paths = {"/api/", "/docs", "/redoc"}
         self._background_tasks: set = set()
 
@@ -86,6 +87,8 @@ class AnalyticsMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             # Don't let analytics tracking errors affect the main request
             logger.debug("Analytics tracking failed for %s: %s", endpoint, e)
+        if self.count_call:  # after the record, and also when that failed: the call was made either way
+            await self.count_call(endpoint, method, status_code)
 
 
 def create_analytics_middleware(analytics_controller=None):

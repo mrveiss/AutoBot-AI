@@ -25,6 +25,7 @@ from api.schemas_agent import (
     SessionParticipantsResponse,
 )
 from api.schemas_workflows import SessionPresenceResponse, SessionShareSecretResponse
+from api.secrets_failure_log import describe_failure
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
@@ -435,7 +436,7 @@ async def share_secret_with_session(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Error sharing secret: %s", e)
+        logger.error("Error sharing secret: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to share secret",

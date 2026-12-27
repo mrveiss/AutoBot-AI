@@ -1,0 +1,154 @@
+# AutoBot - AI-Powered Automation Platform
+# Copyright (c) 2025 mrveiss
+# Author: mrveiss
+#
+# promtool rule tests for alerts-audit-chain.yml (#22005).
+# Not named alerts-*.yml: see cgroup-memory.promtool-test.yml for why.
+---
+
+rule_files:
+  - alerts-audit-chain.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The first failure ever: the counter goes from the exported 0 to 1. Only that kind fires.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_audit_chain_verification_failures_total{kind="modified_row"}'
+        values: "0+0x20 1+0x200"
+      - series: 'autobot_audit_chain_verification_failures_total{kind="truncated_tail"}'
+        values: "0+0x220"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AuditChainVerificationFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AuditChainVerificationFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: audit
+              kind: modified_row
+            exp_annotations:
+              summary: "The audit log failed its integrity check (modified_row)"
+              description: >
+                A verification of the audit_logs hash chain reported modified_row: audit
+                records, or the chain's published head, are not what the application wrote. No
+                operation is blocked. Read the finding and its sequence number in the audit
+                integrity result, and keep the database as it is until it has been looked at.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+      # Two hours without another failure: resolved.
+      - eval_time: 180m
+        alertname: AuditChainVerificationFailed
+        exp_alerts: []
+
+  # A head that goes down, then grows again past where it was: still reported.
+  - interval: 1m
+    input_series:
+      - series: "autobot_audit_chain_head_seq"
+        values: "100+1x20 90+5x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AuditChainHeadDecreased
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AuditChainHeadDecreased
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: audit
+            exp_annotations:
+              summary: "The audit log lost rows from its end"
+              description: >
+                The last sequence number of the audit_logs hash chain went down in the last hour.
+                Rows were removed, or the database was restored from an older copy.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+
+  # A head that grows, stands still, or is missing for a while (Redis away) is healthy.
+  - interval: 1m
+    input_series:
+      - series: "autobot_audit_chain_head_seq"
+        values: "100+1x10 110+0x10 _x10 111+1x20"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AuditChainHeadDecreased
+        exp_alerts: []
+
+  # The last clean run was at time 0 and none followed: stale for the new rows after three hours.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_audit_chain_last_success_timestamp_seconds{scope="new_rows"}'
+        values: "0+0x240"
+      - series: 'autobot_audit_chain_last_success_timestamp_seconds{scope="full"}'
+        values: "0+0x240"
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: AuditChainVerificationStale
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: AuditChainVerificationStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: new_rows
+            exp_annotations:
+              summary: "The audit log has had no clean integrity check for too long (new_rows)"
+              description: >
+                The scheduled verification of the audit_logs hash chain has not finished cleanly
+                in the expected time. Check the background worker and its log.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+      - eval_time: 200m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts: []
+
+  # No state at all: unknown after three hours, and never reported as a failure.
+  - interval: 1m
+    input_series:
+      - series: "up"
+        values: "1+0x240"
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: new_rows
+            exp_annotations:
+              summary: "It is not known whether the audit log is intact"
+              description: >
+                No clean verification of the audit_logs hash chain has been reported for three
+                hours. The published state in Redis cannot be read, or no run has finished yet.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+      - eval_time: 200m
+        alertname: AuditChainVerificationFailed
+        exp_alerts: []
+
+  # No full run has ever finished: reported after 50 hours.
+  - interval: 1h
+    input_series:
+      - series: "up"
+        values: "1+0x52"
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: AuditChainFullVerificationUnknown
+        exp_alerts: []
+      - eval_time: 51h
+        alertname: AuditChainFullVerificationUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: full
+            exp_annotations:
+              summary: "The whole audit log has not been verified yet"
+              description: >
+                No clean verification of the complete audit_logs hash chain has been reported for 50
+                hours. An edit to an older record is only seen by a complete one. Check the background
+                worker, its time limit and its log.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
