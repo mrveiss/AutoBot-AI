@@ -25,6 +25,7 @@ from knowledge.serving import not_superseded
 logger = get_logger(__name__)
 FACT_KEY_PATTERN = "fact:*"
 _EXEMPTION_LOG_KEY = "retention-exemption-rules-unloadable"
+#: A value outside 1..10,000 is limited to that range, and a warning says so: Redis refuses a scan with 0.
 FACT_SCAN_BATCH_SIZE: int = env_int_clamped("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200, 1, 10_000)
 
 FactProcessor = Callable[[Any, Any, "str | None"], "Dict[str, Any] | None"]

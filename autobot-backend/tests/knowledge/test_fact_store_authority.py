@@ -346,15 +346,19 @@ async def test_a_row_written_since_the_batch_was_checked_is_not_overwritten(coun
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damaged", [{"content": "text", "metadata": '{"owner_id": "al'}, {"metadata": "{}"}])
-async def test_a_damaged_hash_gets_no_row(counted_queries, damaged):
+async def test_a_damaged_hash_gets_no_row_and_is_named_without_its_text(counted_queries, damaged):
     """A row without the owner, or without the text, would pass for the fact at every later start."""
     kb = _kb_with_projected(["fact:broken"])
     kb.redis_client.hgetall = MagicMock(return_value=damaged)
 
-    result = await kb.adopt_legacy_facts()
+    with patch("knowledge.fact_projection.logger") as log:
+        result = await kb.adopt_legacy_facts()
 
     assert result == {"status": "incomplete", "adopted": 0, "already_durable": 0, "failed": 1}
     assert await fact_store.load_fact("broken") is None
+    said = str(log.mock_calls)
+    assert "broken" in said and "owner_id" not in said
+    assert [call[0] for call in kb.redis_client.method_calls] == ["hgetall", "hgetall"], "only read, never changed"
 
 
 @pytest.mark.asyncio

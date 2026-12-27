@@ -382,7 +382,8 @@ class FactProjectionMixin:
                     adopted += written is True
                     already += written is False
                 except Exception as exc:  # noqa: BLE001 - as above, for one fact
-                    logger.warning("Could not adopt fact %s: %r", fact_id, exc)
+                    # The id finds it; the kind of error is enough: a database error can quote the text it refused.
+                    logger.warning("Could not adopt fact %s (%s); it stays on Redis", fact_id, type(exc).__name__)
                     failed.append(fact_id)
         return adopted, already, failed
 
