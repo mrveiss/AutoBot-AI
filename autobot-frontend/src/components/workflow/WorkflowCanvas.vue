@@ -678,8 +678,7 @@ const nodeLabels = computed(() => ({
  * own label (the person's or unit's name) in `data.label` (GH#13939).
  */
 function nodeTitle(node: CanvasNode): string {
-  const byType = (nodeLabels.value as Record<string, string | undefined>)[node.type];
-  return byType ?? nodeText(node, 'label');
+  return ownValue(nodeLabels.value, node.type, null) ?? nodeText(node, 'label');
 }
 
 /** Read a string field off a node's untyped `data` bag. */
