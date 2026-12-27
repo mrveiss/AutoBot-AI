@@ -401,7 +401,7 @@ function getPhaseIcon(name: string): IconName {
   align-items: center;
   gap: var(--spacing-3);
   text-align: center;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-content h3 {

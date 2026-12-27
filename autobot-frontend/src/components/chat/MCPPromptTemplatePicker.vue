@@ -346,7 +346,7 @@ async function applyTemplate() {
 }
 
 .picker-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .template-list {
@@ -465,7 +465,7 @@ async function applyTemplate() {
 }
 
 .required-indicator {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-input {

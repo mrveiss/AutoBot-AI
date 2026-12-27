@@ -374,7 +374,7 @@ onUnmounted(() => {
 
 .badge-danger {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .badge-secondary {
@@ -494,7 +494,7 @@ onUnmounted(() => {
 }
 
 .stat-failed {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-skipped {

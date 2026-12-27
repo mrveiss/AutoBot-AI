@@ -464,7 +464,7 @@ onMounted(() => {
 
 .action-btn.delete {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .action-btn.delete:hover {

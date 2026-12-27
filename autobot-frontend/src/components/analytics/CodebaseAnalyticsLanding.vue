@@ -563,7 +563,7 @@ onMounted(() => {
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -628,7 +628,7 @@ onMounted(() => {
 /* Error */
 .card-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -748,7 +748,7 @@ onMounted(() => {
 }
 
 .btn-card-action--delete:hover:not(:disabled) {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 </style>

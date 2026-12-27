@@ -249,7 +249,7 @@ function formatResult(result: Record<string, unknown>): string {
 .wf-status.running { background: var(--color-success-bg); color: var(--color-success); }
 .wf-status.paused { background: var(--color-warning-bg); color: var(--color-warning); }
 .wf-status.completed { background: var(--color-info-bg); color: var(--color-info); }
-.wf-status.cancelled { background: var(--color-error-bg); color: var(--color-error); }
+.wf-status.cancelled { background: var(--color-error-bg); color: var(--alert-text); }
 .wf-info { flex: 1; min-width: 0; }
 .wf-name { display: block; font-size: var(--text-sm); font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-progress { font-size: var(--text-xs); color: var(--text-tertiary); }
@@ -271,7 +271,7 @@ function formatResult(result: Record<string, unknown>): string {
 .phase-badge.executing { background: var(--color-primary-bg); color: var(--color-primary); }
 .phase-badge.validating { background: var(--color-warning-bg); color: var(--color-warning); }
 .phase-badge.complete { background: var(--color-success-bg); color: var(--color-success); }
-.phase-badge.failed { background: var(--color-error-bg); color: var(--color-error); }
+.phase-badge.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .service-badge { padding: var(--spacing-0-5) var(--spacing-2); border-radius: var(--radius-xl); background: var(--bg-tertiary); color: var(--text-secondary); font-family: monospace; }
 .header-actions { display: flex; gap: var(--spacing-2-5); align-items: center; }
 
@@ -323,7 +323,7 @@ function formatResult(result: Record<string, unknown>): string {
 .step-desc { font-size: var(--text-sm); font-weight: 500; color: var(--text-primary); }
 .step-status { font-size: var(--text-xs); padding: var(--spacing-0-5) var(--spacing-2); border-radius: var(--radius-xl); background: var(--bg-tertiary); color: var(--text-tertiary); }
 .step-status.completed { background: var(--color-success-bg); color: var(--color-success); }
-.step-status.failed { background: var(--color-error-bg); color: var(--color-error); }
+.step-status.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .step-status.executing { background: var(--color-primary-bg); color: var(--color-primary); }
 .step-status.waiting_approval { background: var(--color-warning-bg); color: var(--color-warning); }
 

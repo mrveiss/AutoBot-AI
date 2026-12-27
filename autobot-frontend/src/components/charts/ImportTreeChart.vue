@@ -868,7 +868,7 @@ onUnmounted(() => {
 .error-icon {
   font-weight: bold;
   font-size: var(--text-xl);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-link {

@@ -223,7 +223,7 @@ const badgeVariant = computed(() => {
 .message-wrapper.error {
   background: color-mix(in srgb, var(--aui-color-error) 10%, var(--aui-color-surface-raised));
   border-color: color-mix(in srgb, var(--aui-color-error) 30%, transparent);
-  color: var(--aui-color-error);
+  color: var(--aui-color-error-text);
 }
 
 .message-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--aui-space-1); }

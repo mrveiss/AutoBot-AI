@@ -227,7 +227,7 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 
 .item-status { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--text-base); flex-shrink: 0; }
 .item-status.success { background: var(--color-success-bg); color: var(--color-success); }
-.item-status.failed { background: var(--color-error-bg); color: var(--color-error); }
+.item-status.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .item-status.cancelled { background: var(--color-warning-bg); color: var(--color-warning); }
 
 .item-info { flex: 1; min-width: 0; }
@@ -240,7 +240,7 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 .item-stats .stat { font-size: var(--text-xs); padding: var(--spacing-1) var(--spacing-2-5); border-radius: var(--radius-xl); }
 .item-stats .stat span { font-weight: 600; }
 .item-stats .success { background: var(--color-success-bg); color: var(--color-success); }
-.item-stats .failed { background: var(--color-error-bg); color: var(--color-error); }
+.item-stats .failed { background: var(--color-error-bg); color: var(--alert-text); }
 .item-stats .skipped { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .item-actions { display: flex; gap: var(--spacing-2); }

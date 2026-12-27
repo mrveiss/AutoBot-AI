@@ -447,12 +447,12 @@ onMounted(async () => {
 
 .health-status-badge.degraded {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .health-status-badge.error {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .loading-state,
@@ -648,7 +648,7 @@ onMounted(async () => {
 }
 
 .issue-count.critical {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .issue-count.warning {
@@ -773,7 +773,7 @@ onMounted(async () => {
 
 .rag-badge.unavailable {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 /* Index Health Details (expandable) */

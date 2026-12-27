@@ -308,7 +308,7 @@ const clearAllKnowledge = async () => {
 }
 
 .danger-heading {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -339,7 +339,7 @@ const clearAllKnowledge = async () => {
   justify-content: center;
   font-size: var(--text-xl);
   background: var(--color-error-bg-hover);
-  color: var(--color-error);
+  color: var(--alert-text);
   flex-shrink: 0;
 }
 
@@ -363,7 +363,7 @@ const clearAllKnowledge = async () => {
 }
 
 .danger-btn {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error-light);
   white-space: nowrap;
   flex-shrink: 0;

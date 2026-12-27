@@ -205,7 +205,7 @@ function navigateToProblems(): void {
 .count-ok .count-value   { color: var(--color-success); }
 .count-low .count-value  { color: var(--color-success); }
 .count-medium .count-value { color: var(--color-warning); }
-.count-high .count-value { color: var(--color-error); }
+.count-high .count-value { color: var(--alert-text); }
 
 /* Sparkline */
 .tile-sparkline {

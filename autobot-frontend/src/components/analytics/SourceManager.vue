@@ -517,7 +517,7 @@ defineExpose({ loadSources })
 }
 
 .panel-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .panel-empty p {
@@ -695,7 +695,7 @@ defineExpose({ loadSources })
 
 .status-badge--error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .access-badge--private {
@@ -716,7 +716,7 @@ defineExpose({ loadSources })
 /* Error message */
 .source-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
@@ -779,11 +779,11 @@ defineExpose({ loadSources })
 
 .btn-action--delete {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .btn-action--delete:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 
 /* Queue Footer */
@@ -810,7 +810,7 @@ defineExpose({ loadSources })
 .btn-dequeue {
   margin-left: auto;
   background: rgba(239, 68, 68, 0.15);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: none;
   border-radius: var(--radius-md);
   padding: var(--spacing-1) var(--spacing-2);
@@ -822,6 +822,6 @@ defineExpose({ loadSources })
 }
 
 .btn-dequeue:hover {
-  background: rgba(239, 68, 68, 0.3);
+  background: var(--color-error-bg-hover);
 }
 </style>

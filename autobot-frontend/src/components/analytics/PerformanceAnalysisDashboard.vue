@@ -942,7 +942,7 @@ onMounted(() => {
 
 .hotspot-stats .stat.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .hotspot-stats .stat.high {

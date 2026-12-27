@@ -410,7 +410,7 @@ onMounted(() => {
 }
 
 .status-failed {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
@@ -451,7 +451,7 @@ onMounted(() => {
 }
 
 .stat-num.deleted {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .history-errors {
@@ -463,7 +463,7 @@ onMounted(() => {
 
 .history-error {
   font-size: var(--text-xs);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-family: var(--font-mono);
   line-height: 1.4;
 }

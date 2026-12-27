@@ -449,7 +449,7 @@ onMounted(() => {
 
 .metric-icon.satisfaction.low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .metric-icon.resolution {
@@ -700,7 +700,7 @@ onMounted(() => {
 
 .impact-badge.impact-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .impact-badge.impact-medium {
@@ -849,7 +849,7 @@ onMounted(() => {
 }
 
 .detail-item .value.success-low {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .samples-section h4 {

@@ -313,7 +313,7 @@ function handleClickOutside(event: MouseEvent): void {
 }
 
 .action-btn.danger {
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error);
 }
 

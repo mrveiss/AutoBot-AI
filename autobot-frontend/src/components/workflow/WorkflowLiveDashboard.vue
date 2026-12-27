@@ -422,11 +422,11 @@ onUnmounted(() => {
 
 .connection-bar.disconnected {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .connected-dot { color: var(--color-success); font-size: 8px; }
-.disconnected-dot { color: var(--color-error); font-size: 8px; }
+.disconnected-dot { color: var(--alert-text); font-size: 8px; }
 
 .btn-reconnect {
   margin-left: auto;
@@ -478,7 +478,7 @@ onUnmounted(() => {
 .stat-chip:nth-child(1) .icon { color: var(--color-success); }
 .stat-chip:nth-child(2) .icon { color: var(--color-warning); }
 .stat-chip:nth-child(3) .icon { color: var(--color-info); }
-.stat-chip:nth-child(4) .icon { color: var(--color-error); }
+.stat-chip:nth-child(4) .icon { color: var(--alert-text); }
 
 .stat-value {
   font-size: var(--text-lg);
@@ -642,7 +642,7 @@ onUnmounted(() => {
 .badge-running { background: var(--color-success-bg); color: var(--color-success); }
 .badge-paused { background: var(--color-warning-bg); color: var(--color-warning); }
 .badge-completed { background: var(--color-info-bg); color: var(--color-info); }
-.badge-failed { background: var(--color-error-bg); color: var(--color-error); }
+.badge-failed { background: var(--color-error-bg); color: var(--alert-text); }
 .badge-cancelled { background: var(--bg-tertiary); color: var(--text-muted); }
 .badge-pending { background: var(--bg-tertiary); color: var(--text-tertiary); }
 

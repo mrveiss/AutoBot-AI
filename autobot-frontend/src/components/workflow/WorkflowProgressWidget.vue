@@ -311,7 +311,7 @@ onUnmounted(() => {
 .value.simple { color: var(--color-success); }
 .value.research { color: var(--color-info); }
 .value.install { color: var(--color-warning); }
-.value.complex { color: var(--color-error); }
+.value.complex { color: var(--alert-text); }
 
 .current-step {
   margin-bottom: var(--spacing-4);

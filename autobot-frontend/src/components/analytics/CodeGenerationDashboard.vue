@@ -805,7 +805,7 @@ onMounted(() => {
 }
 
 .result-status.error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .result-meta {
@@ -848,7 +848,7 @@ onMounted(() => {
 }
 
 .error-header {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .warning-header svg,
@@ -869,7 +869,7 @@ onMounted(() => {
 }
 
 .validation-errors li {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 /* Changes List */
@@ -999,7 +999,7 @@ onMounted(() => {
 }
 
 .diff-block :deep(.diff-remove) {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
@@ -1075,7 +1075,7 @@ onMounted(() => {
 }
 
 .validation-status.invalid {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .ast-info {

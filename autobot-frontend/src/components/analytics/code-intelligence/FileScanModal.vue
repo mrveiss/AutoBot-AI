@@ -130,7 +130,7 @@ async function handleScan() {
 .error-text {
   display: block;
   margin-top: var(--spacing-1);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

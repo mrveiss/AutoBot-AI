@@ -227,7 +227,7 @@ function getStrategyIcon(strategy: string): IconName {
 .status-badge.running { background: var(--color-success-bg); color: var(--color-success); }
 .status-badge.paused { background: var(--color-warning-bg); color: var(--color-warning); }
 .status-badge.completed { background: var(--color-info-bg); color: var(--color-info); }
-.status-badge.cancelled { background: var(--color-error-bg); color: var(--color-error); }
+.status-badge.cancelled { background: var(--color-error-bg); color: var(--alert-text); }
 
 .no-workflow { flex: 1; display: flex; align-items: center; justify-content: center; }
 .empty-viz { text-align: center; padding: var(--spacing-10); }

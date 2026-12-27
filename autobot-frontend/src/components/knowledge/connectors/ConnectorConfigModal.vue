@@ -1460,7 +1460,7 @@ function closeModal() {
 
 .gdrive-error,
 .onedrive-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-row {
@@ -1583,7 +1583,7 @@ function closeModal() {
 }
 
 .test-fail {
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
@@ -1592,7 +1592,7 @@ function closeModal() {
   margin-top: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border-radius: var(--radius-xs);
   font-size: var(--text-sm);
   font-family: var(--font-sans);

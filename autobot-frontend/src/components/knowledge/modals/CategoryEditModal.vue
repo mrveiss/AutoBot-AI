@@ -459,7 +459,7 @@ function selectIcon(icon: string): void {
 
 .alert-error {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
@@ -707,7 +707,7 @@ function selectIcon(icon: string): void {
   padding: var(--spacing-3);
   background: var(--color-error-bg);
   border-radius: var(--radius-md);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   margin-top: var(--spacing-4);
 }
 

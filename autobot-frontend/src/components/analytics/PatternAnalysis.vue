@@ -629,7 +629,7 @@ defineExpose({
 .summary-card.grade-a .summary-value { color: var(--color-success); }
 .summary-card.grade-b .summary-value { color: var(--color-success-light); }
 .summary-card.grade-c .summary-value { color: var(--color-warning); }
-.summary-card.grade-d .summary-value { color: var(--color-error); }
+.summary-card.grade-d .summary-value { color: var(--alert-text); }
 
 /* Severity Distribution */
 .severity-distribution {
@@ -646,7 +646,7 @@ defineExpose({
   font-weight: var(--font-medium);
 }
 
-.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--color-error); }
+.severity-badge.severity-critical { background: var(--color-error-bg); color: var(--alert-text); }
 .severity-badge.severity-high { background: var(--color-warning-bg); color: var(--chart-orange); }
 .severity-badge.severity-medium { background: var(--color-warning-bg); color: var(--color-warning); }
 .severity-badge.severity-low { background: var(--color-success-bg); color: var(--color-success); }
@@ -824,7 +824,7 @@ defineExpose({
 .metric-good { color: var(--color-success); }
 .metric-moderate { color: var(--color-warning); }
 .metric-warning { color: var(--chart-orange); }
-.metric-critical { color: var(--color-error); }
+.metric-critical { color: var(--alert-text); }
 
 /* Refactoring Items */
 .refactoring-item {
@@ -856,7 +856,7 @@ defineExpose({
 .effort-low { background: var(--color-success-bg); color: var(--color-success); }
 .effort-medium { background: var(--color-warning-bg); color: var(--color-warning); }
 .effort-high { background: var(--color-warning-bg); color: var(--chart-orange); }
-.effort-very-high { background: var(--color-error-bg); color: var(--color-error); }
+.effort-very-high { background: var(--color-error-bg); color: var(--alert-text); }
 
 .refactoring-description {
   font-size: var(--text-sm);
@@ -904,7 +904,7 @@ defineExpose({
   padding: var(--spacing-1) var(--spacing-2);
   background: transparent;
   border: 1px solid var(--color-error);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: var(--radius-default);
   cursor: pointer;
   font-size: var(--text-xs);

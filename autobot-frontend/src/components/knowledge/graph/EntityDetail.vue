@@ -242,7 +242,7 @@ function formatValue(value: unknown): string {
 
 .section-error {
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: var(--spacing-sm);
   background: var(--color-error-bg);
   border-radius: var(--radius-md);

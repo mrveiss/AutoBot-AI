@@ -258,7 +258,7 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
 }
 
 .failed-count {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* History list */
@@ -323,7 +323,7 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
 }
 
 .row-errors {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-family: var(--font-mono);
   cursor: pointer;
   text-decoration: underline dotted;
@@ -346,7 +346,7 @@ const DURATION_OPTIONS = { style: 'secondsCompact' } as const
 .error-item {
   font-size: var(--text-xs);
   font-family: var(--font-mono);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   word-break: break-all;
   line-height: 1.4;
 }

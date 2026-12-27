@@ -355,7 +355,7 @@ onMounted(() => {
 
 .health-indicator.unhealthy {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .query-section {
@@ -669,7 +669,7 @@ onMounted(() => {
 }
 
 .error-notification i.fa-exclamation-circle {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-notification span {

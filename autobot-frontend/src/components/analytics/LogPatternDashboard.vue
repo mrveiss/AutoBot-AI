@@ -649,7 +649,7 @@ onUnmounted(() => {
 
 .level-error, .level-critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .level-warning {
@@ -713,12 +713,12 @@ onUnmounted(() => {
 
 .severity-badge.severity-critical {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-medium {
@@ -785,7 +785,7 @@ onUnmounted(() => {
 }
 
 .direction-increasing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .direction-decreasing {

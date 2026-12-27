@@ -273,7 +273,7 @@ const openDocument = () => {
 .category-badge.category-developer { background: var(--color-info-bg); color: var(--color-info-dark); }
 .category-badge.category-api { background: var(--color-success-bg); color: var(--color-success-dark); }
 .category-badge.category-troubleshooting { background: var(--color-warning-bg); color: var(--color-warning-dark); }
-.category-badge.category-deployment { background: var(--color-error-bg); color: var(--color-error-dark); }
+.category-badge.category-deployment { background: var(--color-error-bg); color: var(--alert-text); }
 .category-badge.category-security { background: var(--color-primary-bg); color: var(--color-primary-dark); }
 .category-badge.category-features { background: var(--chart-orange-bg); color: var(--chart-orange); }
 .category-badge.category-testing { background: var(--chart-green-bg); color: var(--chart-teal); }

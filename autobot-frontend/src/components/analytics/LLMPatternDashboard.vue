@@ -549,7 +549,7 @@ onMounted(() => {
 }
 
 .stat-icon.requests { background: var(--color-info-bg); color: var(--color-info); }
-.stat-icon.cost { background: var(--color-error-bg); color: var(--color-error); }
+.stat-icon.cost { background: var(--color-error-bg); color: var(--alert-text); }
 .stat-icon.avg { background: rgba(168, 85, 247, 0.2); color: var(--color-purple-light); }
 .stat-icon.savings { background: var(--color-success-bg); color: var(--chart-green); }
 

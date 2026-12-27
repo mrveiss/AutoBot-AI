@@ -235,7 +235,7 @@ watch(() => props.entityId, fetchRelationships)
   background: var(--color-error-bg);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

@@ -324,7 +324,7 @@ defineExpose({ reset })
 
 .multi-model-chat__error-msg {
   font-size: 0.8125rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: var(--spacing-0);
 }
 

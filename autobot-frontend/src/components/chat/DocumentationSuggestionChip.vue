@@ -189,7 +189,7 @@ const handleClick = () => {
 .chip-icon.category-developer { color: var(--chart-blue); }
 .chip-icon.category-api { color: var(--color-success); }
 .chip-icon.category-troubleshooting { color: var(--color-warning); }
-.chip-icon.category-deployment { color: var(--color-error); }
+.chip-icon.category-deployment { color: var(--alert-text); }
 .chip-icon.category-security { color: var(--color-primary); }
 .chip-icon.category-features { color: var(--chart-orange); }
 .chip-icon.category-testing { color: var(--chart-teal); }
@@ -252,7 +252,7 @@ const handleClick = () => {
 
 .chip-dismiss:hover {
   background: var(--color-error-bg);
-  color: var(--color-error-hover);
+  color: var(--alert-text);
 }
 
 .chip-dismiss:focus-visible {

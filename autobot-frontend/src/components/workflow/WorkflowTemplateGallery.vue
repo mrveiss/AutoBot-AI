@@ -346,7 +346,7 @@ onMounted(async () => {
 
 .loading-state, .empty-state, .error-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--spacing-3); color: var(--text-tertiary); }
 .empty-state i, .error-state i { font-size: var(--text-5xl); }
-.error-state { color: var(--color-error); }
+.error-state { color: var(--alert-text); }
 .error-state p { color: var(--text-secondary); }
 
 .templates-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--spacing-4); overflow-y: auto; padding-bottom: var(--spacing-5); }
@@ -408,7 +408,7 @@ onMounted(async () => {
 .step-meta .risk { padding: var(--spacing-0-5) var(--spacing-1-5); border-radius: var(--radius-lg); }
 .step-meta .risk.low { background: var(--color-success-bg); color: var(--color-success); }
 .step-meta .risk.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.step-meta .risk.high, .step-meta .risk.critical { background: var(--color-error-bg); color: var(--color-error); }
+.step-meta .risk.high, .step-meta .risk.critical { background: var(--color-error-bg); color: var(--alert-text); }
 .step-meta span { color: var(--text-tertiary); display: flex; align-items: center; gap: var(--spacing-1); }
 .preview-actions { padding: var(--spacing-4) var(--spacing-5); border-top: 1px solid var(--border-default); display: flex; gap: var(--spacing-3); }
 .preview-actions .btn-secondary, .preview-actions .btn-primary { flex: 1; justify-content: center; }
