@@ -140,6 +140,21 @@ describe('useChatStore', () => {
     })
   })
 
+  describe('the chat that opens after the open one was deleted (#24031)', () => {
+    const held = (id: string, fields = {}) => ({ id, title: id, messages: [], isActive: false, ...fields })
+
+    it.each([
+      ['another personal chat', [held('ceo', { companyId: 'c1', unlisted: true }), held('b')], 'b'],
+      ['none, when only chats of a company are left', [held('ceo', { unlisted: true }), held('c', { companyId: 'c1' })], null],
+    ])('is %s', (_name, others, next) => {
+      const store = useChatStore()
+      ;[...others, held('open')].forEach((s) => store.importSession(s))
+      store.currentSessionId = 'open'
+      expect(store.deleteSession('open')).toBe(true)
+      expect(store.currentSessionId).toBe(next)
+    })
+  })
+
   describe('syncSessionsWithBackend - MVA-164', () => {
     it('should merge backend sessions when intentionalEmpty is false (default)', () => {
       const store = useChatStore()

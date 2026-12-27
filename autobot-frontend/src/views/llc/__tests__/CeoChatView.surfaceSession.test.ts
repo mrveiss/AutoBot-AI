@@ -150,6 +150,16 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.createNewSession.mock.calls[0][0]).toBe('CEO · c1') // i18n llc.ceoChat.sessionTitle
     })
 
+    it('never opens a chat that belongs to another company (#24031)', async () => {
+      const store = seed()
+      store.importSession({ ...chat('ceo-c1'), companyId: 'c2' }) // the server says so
+      mount(CeoChatView)
+      await flushPromises()
+      expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+      expect(store.sessions.find((c) => c.id === 'ceo-c1')?.companyId).toBe('c2')
+    })
+
     it('lets go of a chat this browser still holds when the server says it is gone (#24031)', async () => {
       const store = withoutRow()
       store.importSession({ ...chat('ceo-c1'), unlisted: true })
@@ -211,7 +221,10 @@ describe('CeoChatView surface sessions (#23167)', () => {
 
     it('has no message box while the first chat of the company is being created', async () => {
       let created: (id: string) => void = () => {}
-      h.controller.createNewSession.mockReturnValue(new Promise<string>((resolve) => { created = resolve }))
+      const store = useChatStore()
+      h.controller.createNewSession.mockReturnValue(new Promise<string>((resolve) => {
+        created = (id) => { store.importSession(chat(id)); store.currentSessionId = id; resolve(id) } // as the real one
+      }))
       const wrapper = mount(CeoChatView)
       await flushPromises()
       expect(shown(wrapper)).toEqual({ chat: false, opening: true })
@@ -219,6 +232,9 @@ describe('CeoChatView surface sessions (#23167)', () => {
       created('new-c1')
       await flushPromises()
       expect(shown(wrapper)).toEqual({ chat: true, opening: false })
+      await trySend(wrapper)
+      expect(store.currentSession?.id).toBe('new-c1')
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1) // the message starts no second chat
     })
 
     it('shows a listed chat at once, before its messages are loaded', async () => {
@@ -265,6 +281,22 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.switchToSession).not.toHaveBeenCalledWith('ceo-c1')
       expect(localStorage.getItem(companySessionKey('c2'))).toBe('ceo-c2')
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
+    })
+
+    it('a late refusal does not take the chat away from a newer visit that has it open', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      let refuse: (e: unknown) => void = () => {}
+      h.getMessages.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject }))
+      const first = mount(CeoChatView)
+      await flushPromises()
+      first.unmount()
+      mount(CeoChatView) // its own lookup succeeds
+      await flushPromises()
+      refuse(new HttpError(403, 'refused'))
+      await flushPromises()
+      expect(store.currentSession?.id).toBe('ceo-c1')
+      expect(h.controller.createNewSession).not.toHaveBeenCalled()
     })
 
     it('leaving to /chat mid-flight: the late lookup does not open the CEO chat on /chat or in the personal key', async () => {

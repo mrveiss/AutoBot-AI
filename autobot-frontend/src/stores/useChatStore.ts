@@ -604,13 +604,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // If deleted session was current, switch to another or clear
     if (currentSessionId.value === sessionId) {
-      if (sessions.value.length > 0) {
-        logger.debug(`🔄 Switching to first available session: ${sessions.value[0].id}`)
-        switchToSession(sessions.value[0].id)
-      } else {
-        logger.debug(`🔄 No sessions remaining, clearing current session`)
-        currentSessionId.value = null
-      }
+      // One of the same page: a company's chat is never opened, or saved, as the personal one (#24031)
+      const next = sessions.value.find(s => !s.unlisted && (s.companyId || '') === (session.companyId || ''))
+      logger.debug(next ? `🔄 Switching to ${next.id}` : `🔄 No session to switch to, clearing the current one`)
+      if (next) switchToSession(next.id)
+      else currentSessionId.value = null
     }
 
     // Force reactivity trigger to ensure Pinia persistence activates

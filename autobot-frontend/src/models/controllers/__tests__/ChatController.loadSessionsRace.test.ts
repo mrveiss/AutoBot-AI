@@ -64,6 +64,21 @@ describe('an open chat that the server never lists (#24031)', () => {
     expect(getChatMessages).not.toHaveBeenCalled() // a poll is still held back
   })
 
+  it('a chat started while the list was asked for stays open, though the list does not know it', async () => {
+    navigateTo('/chat')
+    const list = deferred<ReturnType<typeof entry>[]>()
+    getChatList.mockReturnValueOnce(list.promise)
+    const store = useChatStore()
+    store.importSession({ ...entry('gone'), createdAt: new Date(Date.now() - 60_000) } as never)
+    const loading = new ChatController().loadChatSessions()
+    store.importSession({ ...entry('new'), createdAt: new Date() } as never)
+    store.currentSessionId = 'new'
+    list.resolve([entry('other')])
+    await loading
+    expect(store.sessions.map((s) => s.id).sort()).toEqual(['new', 'other'])
+    expect(store.currentSessionId).toBe('new')
+  })
+
   it('an ordinary chat still closes when the list no longer has it', async () => {
     navigateTo('/chat')
     const store = openChat(false)
