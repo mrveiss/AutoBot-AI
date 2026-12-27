@@ -107,7 +107,8 @@ async def _run_redis_command(node: Node, words: list[str]) -> tuple[int, str, st
     """Exit code, stdout and stderr; 504 when Redis does not answer in time, 502 when nothing could be started."""
     timeout = config.timeout.subprocess
     try:
-        argv, env, stdin = _redis_cli_invocation(node, words)
+        # In a thread: telling this host from another looks up names and lists the interfaces.
+        argv, env, stdin = await asyncio.to_thread(_redis_cli_invocation, node, words)
         process = await asyncio.create_subprocess_exec(
             *argv,
             env=env,

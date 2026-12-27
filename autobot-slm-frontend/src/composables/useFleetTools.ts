@@ -49,19 +49,25 @@ export function useFleetTools() {
     return nodes.value.find((n) => n.node_id === selectedNode.value) || null
   })
 
-  function resetOutput(): void {
+  /** Counts runs and tool changes, so an answer that comes after either is dropped. */
+  let current = 0
+
+  /** Clear the panel for whatever comes next, and return its number. */
+  function startOver(): number {
     error.value = null
     result.value = null
+    loading.value = false
+    return ++current
   }
 
   function selectTool(toolId: string): void {
     activeTool.value = toolId
-    resetOutput()
+    startOver()
   }
 
   function closeTool(): void {
     activeTool.value = null
-    resetOutput()
+    startOver()
   }
 
   /** Show `messageKey` and refuse the run when `ok` is false. */
@@ -74,17 +80,19 @@ export function useFleetTools() {
    * Run one tool action: clear the last output, show progress, and put either
    * the result or the failure on screen. A refused request shows the backend's
    * own `detail`, never `HTTP <status>` (#16542); `fallbackKey` is the message
-   * for a failure that carries none of its own.
+   * for a failure that carries none of its own. An answer that arrives after the
+   * operator opened another tool is dropped: the panel is that tool's now.
    */
   async function runTool(task: () => Promise<string>, fallbackKey: string): Promise<void> {
+    const run = startOver()
     loading.value = true
-    resetOutput()
     try {
-      result.value = await task()
+      const answer = await task()
+      if (run === current) result.value = answer
     } catch (e) {
-      error.value = httpErrorText(e, t(fallbackKey))
+      if (run === current) error.value = httpErrorText(e, t(fallbackKey))
     } finally {
-      loading.value = false
+      if (run === current) loading.value = false
     }
   }
 
@@ -101,9 +109,11 @@ export function useFleetTools() {
         path: { node_id: targetNode.node_id },
         body: { command: redisCommand.value },
       })
-      if (!data.success) throw new Error(data.stderr || t('toolsView.redisCommandFailed'))
+      // The Redis node answers whichever node is selected, so the output says which one it was.
+      const asked = targetNode.hostname || targetNode.node_id
+      if (!data.success) throw new Error(`${asked}: ${data.stderr || t('toolsView.redisCommandFailed')}`)
       const output = [data.stdout, data.stderr].filter(Boolean).join('\n')
-      return t('toolsView.redisResponse', { output: output || t('toolsView.noOutput') })
+      return t('toolsView.redisResponse', { output: `${asked}:\n${output || t('toolsView.noOutput')}` })
     }, 'toolsView.redisCommandFailed')
   }
 

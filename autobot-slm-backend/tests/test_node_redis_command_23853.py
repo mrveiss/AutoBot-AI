@@ -14,6 +14,7 @@ import asyncio
 import importlib.util
 import shlex
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -102,6 +103,14 @@ async def test_a_command_on_this_host_runs_without_ssh_or_shell(world) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_host_lookup_does_not_run_on_the_event_loop(world, monkeypatch) -> None:
+    asked_on = []
+    monkeypatch.setattr(_mod, "is_local_ip", lambda _ip: asked_on.append(threading.get_ident()) or False)
+    await _run("PING")
+    assert asked_on and threading.get_ident() not in asked_on
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "command",
     [
@@ -140,9 +149,13 @@ async def test_a_failed_command_is_not_reported_as_an_answer(world) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("fault", "code"), [(asyncio.TimeoutError(), 504), (FileNotFoundError("redis-cli"), 502)])
-async def test_a_command_that_does_not_finish_is_an_error_and_is_audited(world, fault, code: int) -> None:
-    world.answer.side_effect = fault
+@pytest.mark.parametrize(
+    ("step", "fault", "code"),
+    [("answer", asyncio.TimeoutError(), 504), ("spawn", FileNotFoundError("redis-cli"), 502)],
+    ids=["no answer in time", "redis-cli is missing"],
+)
+async def test_a_command_that_does_not_finish_is_an_error_and_is_audited(world, step: str, fault, code: int) -> None:
+    getattr(world, step).side_effect = fault
     with pytest.raises(HTTPException) as failed:
         await _run("PING")
     assert failed.value.status_code == code
