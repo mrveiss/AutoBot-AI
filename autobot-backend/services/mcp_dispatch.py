@@ -511,21 +511,13 @@ class MCPDispatcher:
                     "result": f"Bridge {bridge} returned {response.status}: {text[:200]}",
                     "bridge": bridge,
                 }
-        except aiohttp.ClientError as exc:
-            logger.error(
-                "MCPDispatcher: HTTP error calling %s via %s: %s",
-                tool_name,
-                bridge,
-                exc,
-            )
-            return {
-                "success": False,
-                "result": f"Bridge call failed: {exc}",
-                "bridge": bridge,
-            }
+        except TimeoutError:  # the route may still be running it (#22474)
+            logger.error("MCPDispatcher: %s via %s timed out", tool_name, bridge)
+            lost = "Bridge call timed out; the call may have run"
+            return {"success": False, "result": lost, "bridge": bridge, "may_have_run": True}
         except Exception as exc:
             logger.error(
-                "MCPDispatcher: unexpected error calling %s via %s: %s",
+                "MCPDispatcher: error calling %s via %s: %s",
                 tool_name,
                 bridge,
                 exc,

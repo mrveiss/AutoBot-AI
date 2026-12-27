@@ -115,6 +115,7 @@ import aiofiles
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.filesystem_edit import apply_edits_off_loop
+from api.filesystem_mcp_io import read_batch, replace_file
 from api.schemas_code import (
     CreateDirectoryRequest,
     DirectoryTreeRequest,
@@ -907,75 +908,6 @@ async def read_media_file_mcp(
         raise_internal_error("Error reading media file")
 
 
-async def _read_single_file_for_batch(path: str) -> dict:
-    """
-    Read a single file for batch operation with graceful error handling.
-
-    Issue #620: Extracted from read_multiple_files_mcp to reduce function length.
-
-    Args:
-        path: File path to read
-
-    Returns:
-        Dict with either 'result' or 'error' key
-    """
-    try:
-        safe_path = _validated_path(path)
-    except HTTPException:
-        return {"error": {"path": path, "error": "Access denied"}}
-
-    try:
-        path_exists = await run_in_file_executor(os.path.exists, safe_path)
-        if not path_exists:
-            return {"error": {"path": path, "error": "File not found"}}
-
-        is_file = await run_in_file_executor(os.path.isfile, safe_path)
-        if not is_file:
-            return {"error": {"path": path, "error": "Not a file"}}
-
-        file_size = await run_in_file_executor(os.path.getsize, safe_path)
-        if file_size > MAX_FILE_SIZE:
-            return {
-                "error": {
-                    "path": path,
-                    "error": f"File too large ({file_size} bytes)",
-                }
-            }
-
-        async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
-            content = await f.read()
-
-        return {"result": {"path": path, "content": content, "size_bytes": file_size}}
-    except OSError:
-        return {"error": {"path": path, "error": "Failed to read file"}}
-    except Exception:
-        return {"error": {"path": path, "error": "Internal server error"}}
-
-
-def _separate_batch_read_results(all_results: list) -> tuple:
-    """
-    Separate batch read results into successes and errors.
-
-    Issue #620: Extracted from read_multiple_files_mcp to reduce function length.
-
-    Args:
-        all_results: List of results from asyncio.gather
-
-    Returns:
-        Tuple of (results_list, errors_list)
-    """
-    results = []
-    errors = []
-    for item in all_results:
-        if isinstance(item, Exception):
-            errors.append({"path": "unknown", "error": str(item)})
-        elif "result" in item:
-            results.append(item["result"])
-        elif "error" in item:
-            errors.append(item["error"])
-    return results, errors
-
-
 @router.post("/mcp/read_multiple_files", response_model=FilesystemReadMultipleResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -992,14 +924,8 @@ async def read_multiple_files_mcp(
     Issue #744: Requires admin authentication.
     Issue #620: Refactored to use helper functions.
     """
-    # Read all files in parallel - eliminates N+1 sequential I/O
-    all_results = await asyncio.gather(
-        *[_read_single_file_for_batch(path) for path in request.paths],
-        return_exceptions=True,
-    )
-
-    # Separate results and errors using helper
-    results, errors = _separate_batch_read_results(all_results)
+    # #22474: the batch is bounded as one file is, so its result always fits a worker's reply line
+    results, errors = await read_batch(request.paths, _validated_path, MAX_FILE_SIZE)
 
     return {
         "success": True,
@@ -1038,8 +964,7 @@ async def write_file_mcp(
         # Issue #514: Use per-file locking
         file_lock = await _get_file_lock(safe_path)
         async with file_lock:
-            async with aiofiles.open(safe_path, "w", encoding="utf-8") as f:
-                await f.write(request.content)
+            await replace_file(safe_path, request.content)
 
         file_size = await run_in_file_executor(os.path.getsize, safe_path)
 
@@ -1112,8 +1037,7 @@ async def edit_file_mcp(
             content, edits_applied = await apply_edits_off_loop(original_content, request.edits, safe_path)
 
             if not request.dry_run:
-                async with aiofiles.open(safe_path, "w", encoding="utf-8", newline="") as f:
-                    await f.write(content)
+                await replace_file(safe_path, content)
 
         return {
             "success": True,

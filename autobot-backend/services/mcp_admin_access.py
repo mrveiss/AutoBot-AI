@@ -102,14 +102,14 @@ async def recorded_call(
     """Run *call* on an admin-only tool between two records: ``admitted`` before it, its outcome after.
 
     A call that cannot be recorded first does not run. The outcome is recorded also when *call* raises or is
-    cancelled.
+    cancelled. A call that may have run but gave no result back is ``unknown``, not ``failure`` (#22474).
     """
     if not await record_admin_tool(user_id, tool, bridge, "admitted", session_id=session_id):
         return {"success": False, "result": _NOT_RECORDED, "bridge": bridge}
     outcome = "failure"
     try:
         result = await call()
-        outcome = "success" if _succeeded(result) else "failure"
+        outcome = "success" if _succeeded(result) else "unknown" if result.get("may_have_run") else "failure"
         return result
     except asyncio.CancelledError:
         outcome = "cancelled"

@@ -55,7 +55,14 @@ from autobot_shared.async_compat import run_or_schedule  # noqa: E402
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError  # noqa: E402
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
-from services.mcp_isolation_config import RPC_LINE_LIMIT_BYTES  # noqa: E402
+from services.mcp_isolation_config import (  # noqa: E402
+    RESULT_TOO_LARGE_CODE,
+    RPC_LINE_LIMIT_BYTES,
+    apply_rlimits,
+    policy_for,
+    renew_cpu_allowance,
+    worker_nproc_limit,
+)
 from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES  # noqa: E402
 
 logger = get_logger("mcp_worker")
@@ -76,15 +83,15 @@ class ToolArgumentsError(Exception):
     """The arguments do not fit the tool's body model; the message names fields only."""
 
 
-def _apply_rlimits() -> None:
-    """Apply RLIMIT_CPU, RLIMIT_AS, RLIMIT_NOFILE from env (#3229)."""
-    from services.mcp_isolation_config import apply_rlimits
-
+def _apply_rlimits(bridge_module: str) -> None:
+    """Apply the CPU, memory, file and process limits (#3229)."""
     apply_rlimits(
-        cpu_seconds=int(config.mcp_worker_cpu_seconds or 0),
+        cpu_seconds=0,  # renewed per request instead, so it never adds up over the worker's life (#22474)
         memory_mb=int(config.mcp_worker_mem_mb or 0),
         nofile=int(config.mcp_worker_nofile or 0),
+        nproc=worker_nproc_limit(policy_for(bridge_module).nproc_headroom),
     )
+    renew_cpu_allowance(int(config.mcp_worker_cpu_seconds or 0))
 
 
 def _load_bridge(bridge_module: str) -> Any:
@@ -243,7 +250,8 @@ def _encode(response: Dict[str, Any]) -> bytes:
     line = (json.dumps(response) + "\n").encode("utf-8")
     if len(line) <= RPC_LINE_LIMIT_BYTES:
         return line
-    return (json.dumps(_error(response.get("id"), -32000, "the result is too large to return")) + "\n").encode("utf-8")
+    too_large = "the result is too large to return; the call may have run"
+    return (json.dumps(_error(response.get("id"), RESULT_TOO_LARGE_CODE, too_large)) + "\n").encode("utf-8")
 
 
 async def _serve(bridge_module: str) -> None:
@@ -281,6 +289,7 @@ async def _serve(bridge_module: str) -> None:
             await writer.drain()
             continue
 
+        renew_cpu_allowance(int(config.mcp_worker_cpu_seconds or 0))
         resp = await _handle_request(bridge, req)
         writer.write(_encode(resp))
         await writer.drain()
@@ -301,7 +310,7 @@ def main() -> None:
     if len(sys.argv) != 2:
         logger.error("usage: worker_entrypoint.py <bridge_module>")
         sys.exit(2)
-    _apply_rlimits()
+    _apply_rlimits(sys.argv[1])
     run_or_schedule(_serve(sys.argv[1]))
 
 

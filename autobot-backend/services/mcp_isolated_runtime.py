@@ -20,13 +20,23 @@ from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_paths import ssot_project_root
 from autobot_shared.subprocess_reap import kill_and_reap
-from services.mcp_isolation_config import RPC_LINE_LIMIT_BYTES, BridgePolicy, IsolationMode, policy_for
+from services.mcp_isolation_config import (
+    RESULT_TOO_LARGE_CODE,
+    RPC_LINE_LIMIT_BYTES,
+    BridgePolicy,
+    IsolationMode,
+    policy_for,
+)
 
 logger = get_logger(__name__)
 
 _JSONRPC = "2.0"
 # Seconds a stopping worker gets after SIGTERM before SIGKILL, and a kill gets to be reaped (was a literal 3.0).
 _STOP_GRACE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_STOP_GRACE_S", 3.0, min_v=0.1, max_v=60.0)
+# Extra seconds the first request to a fresh worker gets: it is also waiting for the worker to import its bridge.
+_START_ALLOWANCE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_START_ALLOWANCE_S", 60.0, min_v=0.0, max_v=600.0)
+# Faults further apart than this do not add up, and a bridge turned off for too many of them is tried again.
+_FAULT_WINDOW_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S", 600.0, min_v=1.0, max_v=86400.0)
 _WORKER_SCRIPT = str(Path(__file__).parent / "mcp_bridge_workers" / "worker_entrypoint.py")
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -110,6 +120,8 @@ class IsolatedBridgeClient:
         self._last_restart_ts = 0.0
         self._permanently_failed = False
         self._crashed = False  # a discarded worker still counts against the restart budget
+        self._last_fault_ts = float("-inf")
+        self._fresh = False  # no reply yet from the current worker
 
     def _build_worker_env(self) -> Dict[str, str]:
         """Build the scrubbed child environment for a worker subprocess.
@@ -122,6 +134,7 @@ class IsolatedBridgeClient:
         env["MCP_WORKER_MEM_MB"] = str(self._policy.memory_mb)
         env["MCP_WORKER_NOFILE"] = str(self._policy.nofile)
         env["MCP_WORKER_LOG_LEVEL"] = config.log_level
+        env["MCP_BRIDGE_NPROC_HEADROOM"] = str(self._policy.nproc_headroom)
         env.update(_resolved_paths_env(env.get("PYTHONPATH", "")))
         # #13265: without the signing secret the worker cannot verify the run JWT
         # it receives, and MCP_RUN_JWT_ENFORCE=1 would reject every isolated call.
@@ -166,6 +179,7 @@ class IsolatedBridgeClient:
             start_new_session=True,
         )
         self._last_restart_ts = time.monotonic()
+        self._fresh = True
         metrics = get_metrics_manager()
         metrics.set_mcp_worker_uptime(self._bridge, 0.0)
         metrics.set_mcp_worker_permanently_failed(self._bridge, False)
@@ -184,12 +198,18 @@ class IsolatedBridgeClient:
 
     async def _ensure_alive(self) -> None:
         """Restart worker if it died or was discarded after a fault; honour circuit breaker."""
+        if time.monotonic() - self._last_fault_ts > _FAULT_WINDOW_S:
+            self._restart_count = 0
+            self._permanently_failed = False
+        elif self._permanently_failed:  # refused without counting, so that the window can run out
+            raise RuntimeError("bridge " + self._bridge + " crash loop")
         exited = self._proc is not None and self._proc.returncode is not None
         if self._proc is None or exited:
             if exited or self._crashed:
                 self._crashed = False
                 logger.warning("mcp_isolation: bridge %s worker was lost, restarting", self._bridge)
                 self._restart_count += 1
+                self._last_fault_ts = time.monotonic()
                 metrics = get_metrics_manager()
                 metrics.record_mcp_worker_restart(self._bridge, self._restart_count)
 
@@ -224,8 +244,12 @@ class IsolatedBridgeClient:
 
     async def _exchange(self, req, timeout):
         """:meth:`_raw_request`, discarding the worker whenever the pipe's state is no longer known."""
+        if self._fresh:
+            timeout += _START_ALLOWANCE_S
         try:
-            return await self._raw_request(req, timeout=timeout)
+            resp = await self._raw_request(req, timeout=timeout)
+            self._fresh = False
+            return resp
         except _RequestTooLarge:
             raise
         except asyncio.CancelledError:
@@ -256,8 +280,10 @@ class IsolatedBridgeClient:
             raise _OutOfStep("bridge " + self._bridge + " answered another request")
         return resp
 
-    def _failure(self, message: str) -> Dict[str, Any]:
-        return {"success": False, "result": message, "bridge": self._bridge}
+    def _failure(self, message: str, *, may_have_run: bool = False) -> Dict[str, Any]:
+        """A failed call; *may_have_run* when the tool may have run although no result came back."""
+        failed = {"success": False, "result": message, "bridge": self._bridge}
+        return {**failed, "may_have_run": True} if may_have_run else failed
 
     async def call_tool(
         self,
@@ -295,16 +321,14 @@ class IsolatedBridgeClient:
                 )
                 metrics = get_metrics_manager()
                 metrics.set_mcp_circuit_breaker_activated(self._bridge, True)
-                return self._failure(f"{tool_name}: the tool's worker did not answer; the call may have run")
+                lost = f"{tool_name}: the tool's worker did not answer; the call may have run"
+                return self._failure(lost, may_have_run=True)
 
             if "error" in resp:
                 metrics = get_metrics_manager()
                 metrics.set_mcp_circuit_breaker_activated(self._bridge, True)
-                return {
-                    "success": False,
-                    "result": resp["error"].get("message", "bridge error"),
-                    "bridge": self._bridge,
-                }
+                lost = resp["error"].get("code") == RESULT_TOO_LARGE_CODE
+                return self._failure(resp["error"].get("message", "bridge error"), may_have_run=lost)
             return {
                 "success": True,
                 "result": resp.get("result"),
