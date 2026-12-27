@@ -89,8 +89,8 @@ function onClick(): void {
 
 /* ---- sizes ---- */
 .aui-chip--sm {
-  --aui-chip-pad-y: 0.125rem;
-  --aui-chip-pad-x: var(--aui-space-2);
+  --aui-chip-pad-y: calc(var(--aui-density-unit) * 0.5);
+  --aui-chip-pad-x: calc(var(--aui-density-unit) * 2);
   font-size: var(--aui-text-xs);
 }
 

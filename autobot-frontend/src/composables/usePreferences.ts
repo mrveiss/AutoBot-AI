@@ -295,7 +295,7 @@ export function usePreferences() {
         if (prefs.theme) theme.setTheme(prefs.theme)
         if (prefs.accent_color) theme.setAccentColor(prefs.accent_color)
       }
-      if (prefs.layout_density) setLayoutDensity(prefs.layout_density)
+      if (prefs.layout_density) setLayoutDensity(normaliseLayoutDensity(prefs.layout_density))
       if (prefs.font_size) setFontSize(prefs.font_size)
       if (prefs.reasoning_effort) setReasoningEffort(prefs.reasoning_effort)
       uiMode.applyAccount(prefs.ui_mode, prefs.ui_start)

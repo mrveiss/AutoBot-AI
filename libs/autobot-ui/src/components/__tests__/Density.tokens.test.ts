@@ -109,14 +109,24 @@ describe.each(CASES)('$app, $density', ({ app, density: name }) => {
 })
 
 describe('the chip follows the density unit', () => {
-  const padding = (axis: string) => chipSource.match(new RegExp(`\\[data-slot="chip"\\] \\{[^}]*--aui-chip-pad-${axis}: ([^;]+);`))![1]
-  const size = (axis: string, name: Density) =>
-    px(padding(axis).replace('var(--aui-density-unit)', resolveToken('--aui-density-unit', name)))
+  const MEDIUM = '\\[data-slot="chip"\\]'
+  const SMALL = '\\.aui-chip--sm'
+  const padding = (rule: string, axis: string) =>
+    chipSource.match(new RegExp(`${rule} \\{[^}]*--aui-chip-pad-${axis}: ([^;]+);`))![1]
+  const size = (axis: string, name: Density, rule = MEDIUM) =>
+    px(padding(rule, axis).replace('var(--aui-density-unit)', resolveToken('--aui-density-unit', name)))
 
   it('padding is a multiple of it, and comfortable is the 4px by 12px it always had', () => {
     expect([size('y', 'comfortable'), size('x', 'comfortable')]).toEqual([4, 12])
     expect([size('y', 'compact'), size('x', 'compact')]).toEqual([3, 9])
     expect([size('y', 'spacious'), size('x', 'spacious')]).toEqual([6, 18])
+  })
+
+  it('so is the padding of a small chip, 2px by 8px in comfortable', () => {
+    const small = (name: Density) => [size('y', name, SMALL), size('x', name, SMALL)]
+    expect(small('comfortable')).toEqual([2, 8])
+    expect(small('compact')).toEqual([1.5, 6])
+    expect(small('spacious')).toEqual([3, 12])
   })
 
   it('has no rule of its own for a density', () => {
