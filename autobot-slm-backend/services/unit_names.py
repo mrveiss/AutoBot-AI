@@ -80,9 +80,9 @@ def discovered_unit_name_ok(node_id: str, name: object) -> bool:
 
 
 # Extra-var keys whose value is handed to a service module as a unit name: ``manage-service.yml``
-# (service_name), ``remove-role.yml`` (systemd_service, from the admin-set Role row) and
-# ``deploy-certificate.yml`` (reload_service). Found by reading every execute_playbook caller's keys.
-UNIT_NAME_EXTRA_VAR_KEYS = frozenset({"service_name", "systemd_service", "reload_service"})
+# (service_name) and ``remove-role.yml`` (systemd_service, from the admin-set Role row).
+# Found by reading every execute_playbook caller's keys.
+UNIT_NAME_EXTRA_VAR_KEYS = frozenset({"service_name", "systemd_service"})
 
 
 def validate_unit_extra_vars(extra_vars: Mapping[str, object] | None) -> None:

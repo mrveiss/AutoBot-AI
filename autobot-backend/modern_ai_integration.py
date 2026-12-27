@@ -2,11 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-Modern AI Model Integration for AutoBot.
-
-Integration with state-of-the-art AI models including GPT-4V, Claude-3, Gemini for enhanced capabilities.
-"""
+"""Modern AI model integration for AutoBot: GPT-4V, Claude-3 and Gemini."""
 
 import asyncio
 import base64
@@ -33,6 +29,7 @@ from llm_shared.providers.anthropic import _route_sampling_kwargs
 from memory import MemoryManager, TaskPriority
 from modern_ai_local_mapping import ai_response_fields, build_chat_messages
 from screen_analysis_prompt import build_screen_analysis_prompts
+from services.llm_default_route import OLLAMA_ONLY
 from task_execution_tracker import get_task_tracker as _get_task_tracker
 
 task_tracker = _get_task_tracker()
@@ -619,7 +616,6 @@ class LocalModelProvider(BaseAIProvider):
     async def generate_text(self, request: AIRequest) -> AIResponse:
         """Generate text through LLMService.chat(), which records the spend (#19649)."""
         start_time = time.time()
-
         if self._llm_service is None:
             return self._create_error_response(request, "LLMService not available")
 
@@ -628,6 +624,7 @@ class LocalModelProvider(BaseAIProvider):
                 build_chat_messages(request),
                 conversation_id=(request.metadata or {}).get("session_id"),
                 model_name=self.config.model_name,
+                provider_name=OLLAMA_ONLY,  # the local provider; a switch must not send it elsewhere (#23730)
                 temperature=request.temperature or self.config.temperature,
                 max_tokens=request.max_tokens,
                 request_id=request.request_id,

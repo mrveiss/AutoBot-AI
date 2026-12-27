@@ -91,9 +91,11 @@ async def _summarize_earlier(older: list[dict[str, Any]], model_name: str, sessi
     if not older:
         return ""
     from chat_history.context_overflow import ConversationSummarizer
+    from services.llm_default_route import PinnedProviderChat
 
     try:
-        return await ConversationSummarizer().summarize_messages(older, model_name)
+        summarizer = ConversationSummarizer(gateway=PinnedProviderChat("ollama"))  # the turn's Ollama model (#23730)
+        return await summarizer.summarize_messages(older, model_name)
     except Exception as exc:  # noqa: BLE001 -- the hook must never raise; the truncated tail still saves
         logger.warning("compact_hook: summarising earlier turns failed (session=%s): %s", session_id, exc)
         return ""

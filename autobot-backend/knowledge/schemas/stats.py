@@ -110,7 +110,7 @@ class DetailedKnowledgeStats(BaseModel):
     type_breakdown: Dict[str, int] = Field(default_factory=dict)
     size_metrics: DetailedKnowledgeSizeMetrics = Field(default_factory=DetailedKnowledgeSizeMetrics)
     rag_available: bool = False
-    # Offline branch adds this; populated branch omits it.
+    # Not set by the endpoint since #23994: a knowledge base that is not initialised answers 503.
     message: str | None = None
     degraded: bool = Field(
         False, description="True when the fact store could not be read; breakdowns are then empty, not zero"

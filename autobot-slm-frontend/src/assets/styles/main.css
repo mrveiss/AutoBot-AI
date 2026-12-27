@@ -176,8 +176,8 @@
 
 /* ─── High contrast (#754, folded into the Refined `contrast` theme, #18239) ───
  * The legacy yellow-on-black `high-contrast` palette is gone: `contrast` is the one
- * high-contrast theme and its palette lives in slm-scheme.css. What stays here maps the
- * raw palette classes that views still use onto the Refined tokens of that theme. */
+ * high-contrast theme and its palette lives in slm-scheme.css. What stays here maps shared
+ * classes and bare elements onto the Refined tokens of that theme. */
 
 :root[data-theme='contrast'] body {
   background-color: var(--bg);
@@ -188,10 +188,6 @@
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
-}
-
-:root[data-theme='contrast'] .bg-white {
-  background-color: var(--surface) !important;
 }
 
 :root[data-theme='contrast'] .input {
@@ -227,10 +223,6 @@
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
-}
-
-:root[data-theme='dark'] .bg-white {
-  background-color: var(--surface) !important;
 }
 
 :root[data-theme='dark'] .btn-secondary {

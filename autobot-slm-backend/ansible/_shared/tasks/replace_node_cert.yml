@@ -15,15 +15,17 @@
 # same, so both work until then.
 #
 # Inputs: node_cert_dir, and node_cert_names_rows: the inventory names that share this
-# machine. Included by playbooks/update-all-nodes.yml only (owner's decision on #23858).
+# machine. A certificate that is already on a node is replaced by the builtin update only (owner's decision on
+# #23858); provisioning includes this file for a certificate it has just made.
 
 - name: "Certificate | Move this node to a certificate from the fleet CA"
   vars:
-    node_cert_ca_dir: /etc/autobot/ca
+    node_cert_ca_dir: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
     # From the rows, not from the one that runs: a limited run must ask for the same name.
     node_cn: "autobot-{{ node_cert_names_rows | first | lower | replace(' ', '-') }}"
     # A node does not choose its own names: its facts count only on the machine that holds the CA key.
-    node_cert_names_trust_facts: "{{ slm_manager_inventory_host in node_cert_names_rows }}"
+    node_cert_names_trust_facts: >-
+      {{ inventory_hostname == slm_manager_inventory_host or slm_manager_inventory_host in node_cert_names_rows }}
     # The script's answer is a line of its own; the connection may add others.
     node_cert_verdict: >-
       {{ _node_cert_state.stdout_lines | default([]) | select('match', '^(replace|keep|skip)') | first | default('') }}

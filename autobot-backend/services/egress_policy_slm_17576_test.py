@@ -22,7 +22,7 @@ from websockets.exceptions import InvalidStatus
 
 from autobot_shared import egress_allowlist as al
 from autobot_shared.ws_no_redirect import connect_no_redirect
-from llc.services.slm_policy import fetch_slm_policy_json
+from services.slm_policy import fetch_slm_policy_json
 
 INTERNAL = "http://127.0.0.1:8001"
 
@@ -104,7 +104,7 @@ def _slm_client(url):
 @pytest.mark.asyncio
 async def test_policy_read_from_the_allowlisted_slm_origin_proceeds_without_following_redirects():
     client, session = _slm_client(INTERNAL + "/api/settings/k")
-    with patch("llc.services.slm_policy.get_slm_client", return_value=client):
+    with patch("services.slm_policy.get_slm_client", return_value=client):
         assert await fetch_slm_policy_json("k") == {"enabled": True}
     assert session.get.call_args.kwargs["allow_redirects"] is False
 
@@ -113,6 +113,6 @@ async def test_policy_read_from_the_allowlisted_slm_origin_proceeds_without_foll
 @pytest.mark.parametrize("url", ["http://10.1.2.3:8001/api/settings/k", "http://169.254.169.254/api/settings/k"])
 async def test_policy_read_from_a_private_non_allowlisted_origin_sends_no_request(url):
     client, session = _slm_client(url)
-    with patch("llc.services.slm_policy.get_slm_client", return_value=client):
+    with patch("services.slm_policy.get_slm_client", return_value=client):
         assert await fetch_slm_policy_json("k") is None
     session.get.assert_not_called()
