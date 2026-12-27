@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from ..models.goal import GoalLevel, GoalStatus, LLCGoal
 from .actor import resolve_actor
 from .base import LLCServiceBase
+from .delete_guard import lock_row, refuse_not_empty
 
 logger = get_logger(__name__)
 
@@ -244,20 +245,24 @@ class GoalService(LLCServiceBase):
         return goal
 
     async def delete(self, session: AsyncSession, goal_id: uuid.UUID) -> bool:
-        # Fix #4: Collect subtree IDs before deletion so ChromaDB can be cleaned up
+        """Delete one goal that has no goals below it; 409 with their number when it has (#12695).
+
+        ``parent_goal_id`` cascades in the database, so deleting a goal with goals below it would delete
+        those too. The row is locked before they are read, so one being added cannot be missed.
+        """
+        await lock_row(session, LLCGoal, goal_id)
         subtree = await self.get_subtree(session, goal_id)
         if not subtree:
             return False
-
+        refuse_not_empty("goals", len(subtree) - 1)
         company_id = subtree[0].company_id
-        subtree_ids = [str(g.id) for g in subtree]
 
         result = await session.execute(delete(LLCGoal).where(LLCGoal.id == goal_id))
         if result.rowcount == 0:
             return False
 
-        # Fix #4: Remove ChromaDB entries for goal and entire subtree after commit
-        self._schedule_post_commit_chromadb_delete(session, company_id, subtree_ids)
+        # Fix #4: Remove the goal's ChromaDB entry after commit
+        self._schedule_post_commit_chromadb_delete(session, company_id, [str(goal_id)])
         return True
 
     # ----------------------------------------------------------- Traversal

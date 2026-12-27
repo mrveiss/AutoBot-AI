@@ -346,10 +346,7 @@
         <div class="secrets-form">
           <div class="secret-entry"><!-- First-run exception (#22630) to the single secrets home; SLM vault only -->
             <h3>{{ $t('setupWizardView.huggingFaceToken') }}</h3>
-            <p class="secret-desc">
-              {{ $t('setupWizardView.requiredForTTSVoice') }}
-              <a href="https://huggingface.co/SWivid/F5-TTS" target="_blank" rel="noopener">{{ $t('setupWizardView.acceptLicense') }}</a>{{ $t('setupWizardView.then') }}<a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">{{ $t('setupWizardView.createAToken') }}</a>.
-            </p>
+            <ModelTokenHelp />
             <input
               v-model="secretValues.hf_token"
               type="password"
@@ -507,6 +504,7 @@ import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { useProvisionStore } from '@/stores/provision'
+import ModelTokenHelp from '@/components/ModelTokenHelp.vue'
 import type { NodeRole } from '@/types/slm'
 import { useToast } from '@/composables/useToast'
 import { useWizardSecretStatus } from '@/composables/useWizardSecretStatus'
@@ -1776,10 +1774,6 @@ input.full-width {
   color: var(--text-secondary);
   font-size: 0.85rem;
   margin-bottom: 0.75rem;
-}
-
-.secret-desc a {
-  color: var(--color-accent);
 }
 
 .success-box {
