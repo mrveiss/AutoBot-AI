@@ -35,7 +35,7 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
-from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
+from llm_shared.torch_loader import LazyAttr, build_or_none, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
@@ -313,11 +313,11 @@ class AIHardwareAccelerator:
 
     async def _check_gpu_availability(self):
         """Check GPU availability (Issue #315 - refactored to reduce nesting)."""
-        torch = await asyncio.to_thread(_get_torch)  # #15742: the first import takes seconds
+        torch = await asyncio.to_thread(build_or_none, _get_torch)  # #15742: the first import takes seconds
 
         self.device_status[HardwareDevice.GPU]["last_check"] = datetime.now(tz=timezone.utc)
 
-        if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+        if torch is None or not torch.cuda.is_available() or torch.cuda.device_count() == 0:
             self.device_status[HardwareDevice.GPU]["available"] = False
             return
 
@@ -608,8 +608,8 @@ class AIHardwareAccelerator:
             lambda revision: CLIPModel.from_pretrained(
                 "openai/clip-vit-base-patch32",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         clip_model.eval()
         self.clip_processor = clip_processor
@@ -625,8 +625,8 @@ class AIHardwareAccelerator:
             lambda revision: Wav2Vec2Model.from_pretrained(
                 "facebook/wav2vec2-base-960h",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         wav2vec_model.eval()
         self.wav2vec_processor = wav2vec_processor

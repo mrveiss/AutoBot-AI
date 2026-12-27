@@ -191,3 +191,33 @@ async def test_nobody_is_handed_the_accelerator_before_it_is_ready(aha_module, m
 
     assert published == [None]
     assert aha_module._ai_accelerator is accelerator
+
+
+async def test_a_torch_that_does_not_import_leaves_the_gpu_unavailable_and_raises_nothing(aha_module):
+    """The accelerator still serves through the NPU and the CPU; raising here would leave no accelerator at all."""
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    gpu = aha_module.HardwareDevice.GPU
+    accel.device_status = {gpu: {"available": True, "last_check": None}}
+
+    with patch.object(aha_module, "_get_torch", side_effect=ImportError("no torch")):
+        await accel._check_gpu_availability()
+
+    assert accel.device_status[gpu]["available"] is False
+
+
+@pytest.mark.parametrize("load, model", [("clip", "CLIPModel"), ("wav2vec", "Wav2Vec2Model")])
+def test_a_model_is_halved_after_loading_never_while_loading(aha_module, load, model):
+    """from_pretrained(dtype) sets torch's default for the whole process until it returns, other threads too."""
+    accel = aha_module.AIHardwareAccelerator.__new__(aha_module.AIHardwareAccelerator)
+    torch = MagicMock(cuda=MagicMock(is_available=lambda: True))
+
+    with (
+        patch.object(aha_module, "_get_torch", return_value=torch),
+        patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="deadbeef" * 5),
+        patch("autobot_shared.pinned_model_registry.verify_cached_model"),
+    ):
+        getattr(accel, f"_initialize_{load}_model")(device="cuda")
+
+    from_pretrained = getattr(aha_module, model).from_pretrained
+    assert from_pretrained.call_args.kwargs["torch_dtype"] is torch.float32
+    from_pretrained.return_value.to.assert_called_once_with("cuda", torch.float16)

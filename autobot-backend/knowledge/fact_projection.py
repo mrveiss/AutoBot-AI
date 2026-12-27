@@ -390,7 +390,7 @@ class FactProjectionMixin:
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        # Asked again here: a write since the batch was checked must not be overwritten with the older hash.
+        # Asked again here, so a batch leaves no more room for a write in between than one fact at a time did.
         if await fact_store.load_fact(fact_id) is not None:
             return False
         current = await self._read_fact_for_write(fact_id)
