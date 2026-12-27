@@ -135,9 +135,9 @@ function resultState(status: AuditChainStatus): ResultState {
   const last = report.value
   if (!last) return 'noResult'
   if (!last.ok) return 'failed'
-  if (!last.chain_started) return 'empty'
   if (status.head_seq < last.head_seq) return 'shorter'
   if (last.this_process_only) return 'notShared'
+  if (!last.chain_started) return 'empty'
   if (last.tail_check !== 'matched') return 'endUnchecked'
   return last.from_seq > 1 ? 'newVerified' : 'verified'
 }

@@ -40,7 +40,6 @@ describe('AuditChainCard', () => {
     ['checked before the first entry', { status: chainStatus(notStarted) }, L.states.noResult],
     ['verified', { status: chainStatus() }, L.states.verified],
     ['only the new entries verified', { status: chainStatus(chainReport({ from_seq: 900 })) }, L.states.newVerified],
-    ['only this process has a result', { status: chainStatus(chainReport({ this_process_only: true })) }, L.states.unknown],
     ['fewer entries than at the last check', { status: { ...chainStatus(), head_seq: 1100 } }, L.states.shorter],
     ['failed', { status: chainStatus(failedReport()) }, L.states.failed],
     ['running', { status: chainStatus(), verifying: true }, L.states.running],
@@ -64,6 +63,20 @@ describe('AuditChainCard', () => {
     const w = card({ status: chainStatus(chainReport({ tail_check })) })
     expect(stateOf(w)).toBe(L.states.endUnchecked)
     expect(w.text()).toContain(note)
+  })
+
+  it.each([
+    ['a good check', chainStatus(chainReport({ this_process_only: true }))],
+    ['a check from before the first entry', { last_result: { ...notStarted, this_process_only: true }, head_seq: 0 }],
+  ])('says so when only one server process has the result: %s', (_name, status) => {
+    const w = card({ status })
+    expect(stateOf(w)).toBe(L.states.unknown)
+    expect(w.text()).toContain(L.notSharedHint)
+  })
+
+  it('still shows a fault that only one server process has found', () => {
+    const w = card({ status: chainStatus({ ...failedReport(), this_process_only: true }) })
+    expect(stateOf(w)).toBe(L.states.failed)
   })
 
   it('tells entries added outside the chain from entries that were there before it and are gone', () => {
