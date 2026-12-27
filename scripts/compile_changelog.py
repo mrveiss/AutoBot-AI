@@ -23,6 +23,9 @@ A fragment without that frontmatter, or with another type, is refused by name (#
 it used to be left out of the release notes without a word. ``--check`` only looks for
 such fragments; the pre-commit gate runs it on every pull request.
 
+``issue`` and ``pr`` may be left out or zero. The pull request is then read from the merge
+that brought the fragment to ``main``, or left out when that merge bundled many (#16588).
+
 On release the compiled file is written to changelog/{version}.md and
 fragments are moved to changelog/{version}/fragments/ for reference.
 """
@@ -56,6 +59,14 @@ GITHUB_REPO = "mrveiss/AutoBot-AI"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from autobot_shared.frontmatter import split_frontmatter  # noqa: E402
+from autobot_shared.git_probe import run_git  # noqa: E402
+
+#: The branch pull requests land on. A release runs on ``release``, whose own first-parent
+#: history holds only promotions, so the landing merge is looked up here.
+LANDING_REF = "origin/main"
+_PULL_MERGE = re.compile(r"Merge pull request #([1-9]\d*) from [^/\s]+/(\S+)")
+#: Branches that carry many pull requests or other branches' commits: no single PR to link.
+_BUNDLE_BRANCH = re.compile(r"(?:train|vehicle|automation|release|changelog|issue-sync)(?:[-/]|$)")
 
 
 class FragmentError(ValueError):
@@ -93,15 +104,56 @@ def parse_fragment(path: Path) -> dict | None:
     }
 
 
+def link_number(value: str) -> str:
+    """*value* when it is a positive number; "" for an empty, all-zero or non-numeric placeholder (#16588)."""
+    return value if value.isdecimal() and int(value) > 0 else ""
+
+
+def _single_pull(subject: str) -> str:
+    """The PR a merge subject names, or "": a ``(#N)`` suffix is an issue number here, never a PR."""
+    merge = _PULL_MERGE.match(subject)
+    return "" if merge is None or _BUNDLE_BRANCH.match(merge.group(2)) else merge.group(1)
+
+
+def landing_pulls(repo: Path, ref: str = LANDING_REF) -> dict[str, str]:
+    """``{fragment file name: PR number or ""}`` from the latest first-parent commit that added each fragment."""
+    if run_git(["rev-parse", "--is-shallow-repository"], cwd=repo).stdout.strip() == "true":
+        # The oldest commit of a shallow checkout reads as having added every older fragment: a wrong link for each.
+        print("warning: no PR links derived, the checkout is shallow", file=sys.stderr)
+        return {}
+    log = run_git(
+        ["log", ref, "--first-parent", "-m", "--no-renames", "--diff-filter=A", "--name-only", "--format=%x00%s"]
+        + ["--", "changelog/unreleased"],
+        cwd=repo,
+    )
+    if log.returncode:
+        print(f"warning: no PR links derived, git could not read {ref}: {log.stderr.strip()}", file=sys.stderr)
+        return {}
+    pulls: dict[str, str] = {}
+    for entry in log.stdout.split("\0")[1:]:  # newest first
+        subject, *paths = entry.splitlines()
+        for path in filter(None, paths):
+            pulls.setdefault(Path(path).name, _single_pull(subject))
+    return pulls
+
+
+def fill_missing_pulls(fragments: list[dict], repo: Path) -> None:
+    """Give each fragment without a real ``pr`` the one it landed with, or none."""
+    unset = [f for f in fragments if not link_number(f["pr"])]
+    pulls = landing_pulls(repo) if unset else {}
+    for fragment in unset:
+        fragment["pr"] = pulls.get(fragment["file"], "")
+
+
 def fragment_line(f: dict) -> str:
     parts = []
     if f["scope"]:
         parts.append(f"*({f['scope']})* ")
     parts.append(f["body"])
     links = []
-    if f["issue"] and f["issue"] != "0000":
+    if link_number(f["issue"]):
         links.append(f"[#{f['issue']}](https://github.com/{GITHUB_REPO}/issues/{f['issue']})")
-    if f["pr"] and f["pr"] != "0000":
+    if link_number(f["pr"]):
         links.append(f"[#{f['pr']}](https://github.com/{GITHUB_REPO}/pull/{f['pr']})")
     if links:
         parts.append(f" ({', '.join(links)})")
@@ -142,6 +194,7 @@ def highlight_lines(fragments: list[dict]) -> list[str]:
 
 def compile_fragments(version: str, cliff_notes: Path | None) -> str:
     fragments = load_fragments(UNRELEASED_DIR)
+    fill_missing_pulls(fragments, REPO_ROOT)
     lines = [f"## [{version}] - {date.today().isoformat()}", ""]
     if fragments:
         lines += highlight_lines(fragments)
