@@ -34,6 +34,7 @@ from events.types import (
     create_observation_event,
 )
 from security.content_firewall import ContentWithheld
+from security.withheld_notices import WITHHELD_STATUS
 from tools.parallel.analyzer import DependencyAnalyzer
 from tools.parallel.output_screen import screen_output
 from tools.parallel.types import ExecutionMetrics, ParallelToolCall
@@ -349,7 +350,7 @@ class ParallelToolExecutor:
         except ContentWithheld as e:  # the tool ran: another attempt would repeat its side effects
             call.output_withheld = True
             logger.warning("Tool %s: %s", call.tool_name, e)
-            return None, False, "Tool output withheld by content firewall"
+            return None, False, WITHHELD_STATUS
         except Exception as e:
             logger.error("Tool %s failed: %s", call.tool_name, e)
             return None, False, "Tool execution failed"

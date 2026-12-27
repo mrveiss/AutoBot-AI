@@ -25,8 +25,7 @@ from typing import Any
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
-
-from .base import PollLoopScheduler
+from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 
 logger = get_logger(__name__)
 

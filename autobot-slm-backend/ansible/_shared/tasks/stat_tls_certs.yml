@@ -42,14 +42,17 @@
 - name: "TLS | Stat server cert at {{ tls_cert_dir }}/server-cert.pem"
   ansible.builtin.stat:
     path: "{{ tls_cert_dir }}/server-cert.pem"
+  become: true
   register: tls_server_cert
 
 - name: "TLS | Stat server key at {{ tls_cert_dir }}/server-key.pem"
   ansible.builtin.stat:
     path: "{{ tls_cert_dir }}/server-key.pem"
+  become: true
   register: tls_server_key
 
 - name: "TLS | Stat CA cert at {{ tls_cert_dir }}/ca-cert.pem"
   ansible.builtin.stat:
     path: "{{ tls_cert_dir }}/ca-cert.pem"
+  become: true
   register: tls_ca_cert

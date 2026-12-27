@@ -3,7 +3,7 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Base Extension class for the extension hooks system.
+Base class of hook middleware (``Extension``), not the "extension" package level of ``PLATFORM_MODEL.md``.
 
 Issue #658: Implements Agent Zero's extension pattern where extensions
 can hook into 22 lifecycle points to modify agent behavior.

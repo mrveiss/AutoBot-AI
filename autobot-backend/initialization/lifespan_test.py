@@ -333,7 +333,7 @@ async def test_cleanup_drain_uses_the_real_scheduler_contract():
     Guards against the mock-only version of the test above passing while the
     real schedulers grow a different method name.
     """
-    from llc.scheduler.base import PollLoopScheduler
+    from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 
     class _Sched(PollLoopScheduler):
         async def _tick(self) -> None:
@@ -378,7 +378,7 @@ async def test_cleanup_drain_of_stuck_community_scheduler_is_bounded_and_measure
     """
     import time
 
-    from llc.scheduler.base import PollLoopScheduler
+    from autobot_shared.poll_loop_scheduler import PollLoopScheduler
 
     tick_entered = asyncio.Event()
 

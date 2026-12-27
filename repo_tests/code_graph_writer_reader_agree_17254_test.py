@@ -30,6 +30,7 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.testfile_names import is_test_filename
@@ -39,6 +40,11 @@ from tools.lint._comment_syntax import code_text
 _ROOT = repo_root()
 _STORAGE = _ROOT / "autobot-backend" / "api" / "codebase_analytics" / "storage.py"
 _BACKEND = _ROOT / "autobot-backend"
+#: The one module that declares the name (#23842): the base lists the collection and may not import storage.py's package.
+_HOME = _BACKEND / "knowledge" / "index_embedding_space.py"
+#: Lists the name once, so that the collection is shown under "code" in the knowledge graph.
+_LISTING = _BACKEND / "knowledge" / "graph_buckets.py"
+_NAME_RE = re.compile(r"\bCODE_GRAPH_COLLECTION\b|autobot_code_graph")
 _ROUTE = _ROOT / "autobot-backend" / "api" / "knowledge_population.py"
 #: The worker moved out of knowledge_population.py, which sits at its size
 #: ceiling and may not grow (#5060) -- the route stays there, the indexing does not.
@@ -51,10 +57,9 @@ def _text(path):
 
 def test_the_graph_collection_is_its_own_store():
     """Not autobot_code, not autobot_docs — both are wiped by their own writer."""
-    storage = _text(_STORAGE)
-    match = re.search(r'^CODE_GRAPH_COLLECTION\s*=\s*"([^"]+)"', storage, re.M)
+    match = re.search(r'^CODE_GRAPH_COLLECTION\s*=\s*"([^"]+)"', _text(_HOME), re.M)
 
-    assert match, "CODE_GRAPH_COLLECTION is no longer declared in storage.py"
+    assert match, "CODE_GRAPH_COLLECTION is no longer declared in index_embedding_space.py"
     name = match.group(1)
     assert name not in {"autobot_code", "autobot_docs"}, (
         f"the code graph is back in {name}, which its other writer recreates with "
@@ -107,18 +112,44 @@ def test_reader_and_writer_use_the_same_accessor():
     ), "the indexer no longer resolves the graph collection through the shared accessor"
 
 
+def _naming(paths: list[Path]) -> list[str]:
+    """Those of *paths* that name the collection and are neither its home, its accessors nor its listing."""
+    allowed = (_HOME, _STORAGE, _LISTING)
+    return [str(path) for path in paths if path not in allowed and _NAME_RE.search(code_text(path))]
+
+
 def test_no_module_opens_the_graph_collection_by_another_route():
-    """Only storage.py may name the collection; everyone else goes through its accessors."""
-    offenders = [
-        str(path.relative_to(_ROOT))
-        for path in _backend_modules()
-        if path != _STORAGE and re.search(r"\bCODE_GRAPH_COLLECTION\b|autobot_code_graph", code_text(path))
-    ]
+    """Only storage.py may open the collection by name; everyone else goes through its accessors."""
+    offenders = _naming(_backend_modules())
 
     assert not offenders, (
         f"{offenders} name the code-graph collection directly; a reader or writer that opens it "
         "by name can drift to a different collection than the other side (#17254)"
     )
+
+
+def test_the_allowed_modules_share_the_one_declaration():
+    """storage.py and the listing import the name; a second literal could drift from the first."""
+    for path in (_STORAGE, _LISTING):
+        assert "autobot_code_graph" not in code_text(path), f"{path.name} spells the name instead of importing it"
+
+    named = re.findall(r"\bCODE_GRAPH_COLLECTION\b", code_text(_LISTING))
+    assert len(named) == 2, "graph_buckets.py may import the name and list it once; anything more is another route"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'store = client.get_collection("autobot_code_graph")\n',
+        "from knowledge.index_embedding_space import CODE_GRAPH_COLLECTION\n",
+    ],
+)
+def test_another_module_that_names_the_collection_is_found(tmp_path, source):
+    """Contrast: also when it carries the file name of an allowed module, because the exemption is an exact path."""
+    planted = tmp_path / _LISTING.name
+    planted.write_text(source, encoding="utf-8")
+
+    assert _naming([planted]) == [str(planted)]
 
 
 def test_the_reader_does_not_query_the_inventory_collection():

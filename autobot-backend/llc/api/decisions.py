@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared.ssot_constants import QueryDefaults
 from llc.deps import assert_company_access
 from user_management.services import TenantContext
 
@@ -53,7 +54,7 @@ async def list_decisions(
     approval_type: Optional[str] = Query(None, description="Filter by approval type"),
     since: Optional[datetime] = Query(None, description="Filter decisions after this timestamp (ISO 8601)"),
     until: Optional[datetime] = Query(None, description="Filter decisions before this timestamp (ISO 8601)"),
-    limit: int = Query(50, ge=1, le=200, description="Page size"),
+    limit: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200, description="Page size"),
     offset: int = Query(0, ge=0, description="Page offset"),
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),

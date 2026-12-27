@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Helpers of ``WorkItemService.create``: the goal a new item inherits, and its activity row (#20101)."""
+"""Helpers of ``WorkItemService.create``: the new row, and its activity row (#20101)."""
 
 from __future__ import annotations
 
@@ -16,13 +16,6 @@ from ..models.work_item import LLCWorkItem
 from .actor import audit, resolve_actor
 from .work_item_approval_categories import validated_approval_categories
 from .work_item_own_task import create_assignee_type
-
-
-def resolve_goal_id(goal_id: Optional[str], parent: Optional[LLCWorkItem]) -> Optional[uuid.UUID]:
-    """The given goal, else the parent's (GH#6469)."""
-    if goal_id:
-        return uuid.UUID(goal_id)
-    return parent.goal_id if parent is not None else None
 
 
 def _uuid(value: Optional[str]) -> Optional[uuid.UUID]:

@@ -39,7 +39,7 @@ from fastapi import Request
 
 from autobot_shared.logging_manager import get_logger
 from security.endpoint_enforcement import effective_enforcement_mode
-from services.feature_flags import EnforcementModeUnavailable
+from services.feature_flags import EnforcementMode, EnforcementModeUnavailable
 
 logger = get_logger(__name__)
 
@@ -50,7 +50,7 @@ logger = get_logger(__name__)
 # changing what requests succeed, so an outage is loud in the logs and metrics
 # instead of silently permissive. Choosing the *default* posture when the flag is
 # simply unset is a separate decision and is untouched here.
-DEGRADED_ENFORCEMENT_MODE = "log_only"
+DEGRADED_ENFORCEMENT_MODE = EnforcementMode.LOG_ONLY
 
 #: Appended to a decision ``reason`` when the mode was degraded to rather than
 #: chosen. A suffix, not a separate field name, so every existing consumer that
@@ -69,7 +69,7 @@ class ResolvedEnforcementMode:
     ``log_only``.
     """
 
-    mode: str
+    mode: EnforcementMode
     degraded: bool = False
 
     def reason(self, chosen_reason: str) -> str:
@@ -98,8 +98,7 @@ async def resolve_enforcement_mode(feature_flags) -> ResolvedEnforcementMode:
         return ResolvedEnforcementMode(DEGRADED_ENFORCEMENT_MODE, degraded=True)
 
     try:
-        mode_enum = await feature_flags.get_enforcement_mode()
-        return ResolvedEnforcementMode(mode_enum.value)
+        return ResolvedEnforcementMode(await feature_flags.get_enforcement_mode())
     except EnforcementModeUnavailable as exc:
         logger.warning(
             "Ownership enforcement mode is UNDETERMINED (%s); degrading to log_only. "

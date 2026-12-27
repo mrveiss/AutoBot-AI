@@ -33,11 +33,12 @@ from autobot_shared.paths import project_root
 from autobot_shared.regex_whitespace import WS
 from autobot_shared.scoping import ScopeLevel
 from knowledge.ownership import AccessLevel
-from knowledge.write_scope import internal_write_scope
+from knowledge.provenance import CLAUDE_MEMORY_CATEGORY
+from knowledge.write_scope import internal_write_scope, retention_exempt_writes
 
 logger = get_logger(__name__)
 
-CATEGORY = "claude_code_memory"
+CATEGORY = CLAUDE_MEMORY_CATEGORY
 
 # #16642: ssot_config.py and ssot_constants.py are both at their frozen
 # python-file-size-ratchet ceilings (#14236) — a grandfathered file may not
@@ -314,7 +315,8 @@ async def import_claude_memory(kb: Any, memory_dir: Path, owner_id: str) -> Impo
     outcome = ImportResult()
     for path in iter_memory_files(memory_dir):
         try:
-            action = await import_memory_file(kb, path, owner_id)
+            with retention_exempt_writes():  # #22348: these facts carry CATEGORY
+                action = await import_memory_file(kb, path, owner_id)
         except (MemoryParseError, MemoryWriteError) as exc:
             outcome.failed += 1
             outcome.errors[path.name] = str(exc)

@@ -46,7 +46,7 @@ _HARDCODED_SHAPES = (
 #: ``slm_policy`` holds a live client, so it uses the instance method (AC3);
 #: the rest hold a bare URL string and use the module-level helper.
 _MIGRATED_CALL_SITES = {
-    "autobot-backend/llc/services/slm_policy.py": 'client._rest_url(f"/api/settings/',
+    "autobot-backend/services/slm_policy.py": 'client._rest_url(f"/api/settings/',
     "autobot-backend/orchestration/dag_executor.py": 'rest_url(slm_url, f"/api/nodes/',
     # #16346: redis_service_manager reaches the SLM through SLMClient.node_service_action, whose URL is built here.
     "autobot-backend/services/slm_node_services.py": "url = self._rest_url(path)",
@@ -56,7 +56,7 @@ _MIGRATED_CALL_SITES = {
 
 #: A representative path per migrated file, proxy form and direct form.
 _PER_FILE_PATHS = {
-    "autobot-backend/llc/services/slm_policy.py": "/api/settings/disposal_policy",
+    "autobot-backend/services/slm_policy.py": "/api/settings/disposal_policy",
     "autobot-backend/orchestration/dag_executor.py": "/api/nodes/node-1/execute",
     "autobot-backend/services/slm_node_services.py": "/api/nodes/node-1/services/redis-stack-server/restart",
     "autobot-backend/services/skill_management/skill_proposer.py": "/api/skills/propose",

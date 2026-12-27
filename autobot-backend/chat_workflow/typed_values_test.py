@@ -266,3 +266,50 @@ def test_a_quoted_attribute_selector_is_judged_and_the_text_around_it_stays(desc
 
     assert "deploykey" not in masked and masked.count(REDACTED_PLACEHOLDER) == 2
     assert masked.startswith(f"I typed {REDACTED_PLACEHOLDER}. <TOOL_CALL") and masked.endswith(" See d['a'].")
+
+
+@pytest.mark.parametrize(
+    "flag, said",
+    [
+        ("The destination is unstable.", "its explanation is hidden"),
+        ("It types ab into the form.", f"It types {REDACTED_PLACEHOLDER} into"),
+    ],
+)
+def test_every_verifier_flag_gives_a_visible_line(flag, said):
+    params = {"selector": "#password", "value": "ab"}
+    call = _call(params, verifier_flag=flag)
+
+    card = approval_card(_STATE, [call])
+    decision = bind_decision({"approved": True}, [call])
+
+    assert "The adversarial verifier flagged fill." in card["content"]
+    assert said in card["content"]
+    assert decision["flag_seen"] == [shown_call_fingerprint("fill", params)]
+
+
+def test_a_reply_with_another_call_is_stored_as_written():
+    other = '<TOOL_CALL name="respond" params=\'{"text":"write <TOOL_ CALL like this"}\'>Say</TOOL_CALL>'
+    fill = '[TOOL_CALL name="fill" params=\'{"selector":"#password","value":"hunter22"}\']Fill[/TOOL_CALL]'
+
+    masked = mask_replies([f"Using hunter22 [and <TOOL_ CALL]. {fill} {other} hunter22"])[0]
+
+    assert "hunter22" not in masked
+    assert masked.startswith(f'Using {REDACTED_PLACEHOLDER} [and <TOOL_ CALL]. <TOOL_CALL name="fill"')
+    assert masked.endswith(f"{other} {REDACTED_PLACEHOLDER}")
+
+
+def test_a_call_with_a_mixed_bracket_tag_keeps_the_call_after_it():
+    fill = '<TOOL_CALL name="fill" params=\'{"selector":"#password","value":"hunter22"}\']Fill</TOOL_CALL>'
+    other = '<TOOL_CALL name="respond" params=\'{"text":"ok"}\'>Say</TOOL_CALL>'
+
+    masked = mask_replies([f"{fill} then {other}"])[0]
+
+    assert "hunter22" not in masked
+    assert '"selector": "#password"' in masked
+    assert masked.endswith(f" then {other}")
+
+
+def test_a_typing_call_neither_reading_can_parse_stores_no_params():
+    masked = mask_replies(['<TOOL_CALL name="fill" params=\'{"value":hunter22\'>Fill hunter22</TOOL_CALL>'])[0]
+
+    assert "hunter22" not in masked

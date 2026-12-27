@@ -10,11 +10,22 @@
 import { describe, it, expect } from 'vitest'
 // Issue #156 Fix: Import only exported members from iconMappings
 import {
+  asIconName,
   getStatusIcon,
   normalizeServiceStatus
 } from '../iconMappings'
 
 describe('iconMappings utility', () => {
+  describe('asIconName', () => {
+    it('keeps a registered name', () => {
+      expect(asIconName('check-circle', 'file')).toBe('check-circle')
+    })
+
+    it.each(['constructor', 'toString', 'no-such-icon', '', null, undefined])('answers the fallback for %s (#21933)', (name) => {
+      expect(asIconName(name, 'file')).toBe('file')
+    })
+  })
+
   // ========================================
   // getStatusIcon() Tests
   // ========================================

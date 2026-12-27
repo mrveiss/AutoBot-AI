@@ -110,6 +110,7 @@
         owner: "{{ slm_agent_user | default('autobot') }}"
         group: "{{ slm_agent_group | default('autobot') }}"
         mode: 'u=rwX,g=rX,o=rX'
+      become: true
 
     - name: Install autobot_shared for the agent (no backend/celery handlers)
       ansible.builtin.unarchive:
@@ -120,6 +121,7 @@
         group: "{{ slm_agent_group | default('autobot') }}"
         extra_opts:
           - --strip-components=1
+      become: true
 
     # #20942: the floor python_floor.py reads, from the same tree as the archive above.
     - name: Stage .python-version for the agent's Python floor (#20942)
@@ -129,6 +131,7 @@
         owner: "{{ slm_agent_user | default('autobot') }}"
         group: "{{ slm_agent_group | default('autobot') }}"
         mode: "0644"
+      become: true
   always:
     - name: Remove the controller temp archive
       ansible.builtin.file:

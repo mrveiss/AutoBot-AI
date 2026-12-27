@@ -32,7 +32,10 @@ const BROWSER_GUARD_ARGS = [
 ];
 const START_TIMEOUT_MS = 20000;
 const CONNECT_TIMEOUT_MS = 2000;
-const ASK_TIMEOUT_MS = 20000; // above the proxy's own lookup and connect limits
+const ASK_TIMEOUT_MS = 20000;
+// Sent with the question: the proxy ends its lookup and connect attempts within it, so it answers before the above.
+const ANSWER_WITHIN_HEADER = 'x-autobot-egress-answer-within';
+const ANSWER_MARGIN_MS = 2000;
 
 function port(value) {
   const parsed = parseInt(value || '', 10);
@@ -82,7 +85,8 @@ class EgressGuard {
     const { hostname, port: named, protocol } = new URL(url);
     const authority = `${hostname}:${named || (protocol === 'https:' ? 443 : 80)}`;
     return new Promise((resolve, reject) => {
-      const request = http.request({ host: '127.0.0.1', port: internal, method: 'CONNECT', path: authority });
+      const headers = { [ANSWER_WITHIN_HEADER]: String((ASK_TIMEOUT_MS - ANSWER_MARGIN_MS) / 1000) };
+      const request = http.request({ host: '127.0.0.1', port: internal, method: 'CONNECT', path: authority, headers });
       request.setTimeout(ASK_TIMEOUT_MS, () => request.destroy(new Error('Browser egress guard: no answer')));
       request.once('connect', (response, socket) => {
         socket.destroy();

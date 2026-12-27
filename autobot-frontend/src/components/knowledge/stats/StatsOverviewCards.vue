@@ -7,7 +7,7 @@
       <div class="stat-content">
         <h4 id="analytics-documents-title">{{ $t('knowledge.stats.totalDocuments') }}</h4>
         <p class="stat-value" aria-live="polite">{{ documentCount }}</p>
-        <p class="stat-change">
+        <p v-if="entries === 'read'" class="stat-change">
           {{ $t('knowledge.stats.overview.avgTagsPerDoc', { count: avgTagsPerDoc }) }}
         </p>
       </div>
@@ -32,8 +32,9 @@
       </div>
       <div class="stat-content">
         <h4>{{ $t('knowledge.stats.uniqueTags') }}</h4>
-        <p class="stat-value">{{ uniqueTagsCount }}</p>
-        <p class="stat-change">
+        <p v-if="entries === 'pending'" class="stat-change" role="status">{{ $t('common.loading') }}</p>
+        <p v-else class="stat-value">{{ entries === 'read' ? uniqueTagsCount : $t('knowledge.stats.unavailable') }}</p>
+        <p v-if="entries === 'read'" class="stat-change">
           {{ $t('knowledge.stats.overview.avgTagsPerDoc', { count: avgTagsPerDoc }) }}
         </p>
       </div>
@@ -70,9 +71,12 @@ import { BaseCard } from '@autobot/ui'
  */
 
 import Icon from '@/components/ui/Icon.vue'
+import type { ReadState } from '@/composables/knowledge/useKnowledgeFigures'
 import { formatFileSize } from '@/utils/formatHelpers'
 
 interface Props {
+  /** Whether the entries were read; the figures about tags are a fact only then (#23995). */
+  entries: ReadState
   documentCount: number
   categoryCount: number
   uniqueTagsCount: number

@@ -202,9 +202,10 @@ function viewPage(req, sessionId) {
   return ensureNavPage(sessionId, sessionViews.internalFor(sessionId, req.body && req.body.access));
 }
 
-/** The session page a navigation uses; records it for the operator's later requests. */
+/** The session page a navigation uses; once it exists, the operator's later requests work in its context. */
 function navigationPage(req, sessionId) {
-  return ensureNavPage(sessionId, sessionViews.navigate(sessionId, req.body && req.body.access));
+  const acquire = (internal) => ensureNavPage(sessionId, internal);
+  return sessionViews.navigateWith(sessionId, req.body && req.body.access, acquire);
 }
 
 /** A throwaway page outside the sessions; `internal` only for the worker's own configured frontend. */

@@ -55,7 +55,7 @@
       frontend:
         services: ['nginx', 'node']
         packages: ['nginx']  # Node.js comes from the nodejs role below (#19661)
-        ports: [5173, 80, 443]
+        ports: [80, 443]
       npu-worker:
         services: ['npu-service']
         packages: ['python3', 'python3-pip', 'python3-venv']
