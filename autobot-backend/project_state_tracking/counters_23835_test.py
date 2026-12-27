@@ -9,6 +9,7 @@ would in production. A ``MagicMock`` client accepted both.
 """
 
 from collections import Counter
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -32,6 +33,18 @@ def redis(monkeypatch):
 
     monkeypatch.setattr(counters, "get_async_redis_client", connect)
     return client
+
+
+@pytest.fixture(autouse=True)
+def fixed_hour(monkeypatch):
+    """One moment for the whole test, so a write and its read never fall into different hours."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 12, 30, tzinfo=tz)
+
+    monkeypatch.setattr(counters, "datetime", Clock)
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +145,7 @@ async def test_a_failing_redis_is_reported_by_kind_only(monkeypatch, caplog, ses
 
 
 @pytest.mark.parametrize("stored", [True, False])
-async def test_a_tracked_user_event_is_counted_for_the_signed_in_user(monkeypatch, stored):
+async def test_a_stored_user_event_is_counted_once_and_never_as_a_login(monkeypatch, stored):
     count = AsyncMock()
     monkeypatch.setattr(analytics_behavior, "track_user_action", count)
     monkeypatch.setattr(
@@ -145,6 +158,6 @@ async def test_a_tracked_user_event_is_counted_for_the_signed_in_user(monkeypatc
     await analytics_behavior.track_user_event(event, current_user={"username": "me"})
 
     if stored:
-        count.assert_awaited_once_with("chat:login", user_id="me")
+        count.assert_awaited_once_with("chat:login")
     else:
         count.assert_not_awaited()

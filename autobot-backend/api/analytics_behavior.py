@@ -85,8 +85,8 @@ async def track_user_event(
 
     success = await analytics.track_event(event)
     if success:
-        # Named by feature and kind, so a client cannot post an event that is recorded as a login (#23835).
-        await track_user_action(f"{request.feature}:{request.event_type}", user_id=current_user.get("username"))
+        # Counted by feature and kind, so a client cannot post an event that is logged as a login (#23835).
+        await track_user_action(f"{request.feature}:{request.event_type}")
 
     return {
         "status": "tracked" if success else "failed",

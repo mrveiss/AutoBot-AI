@@ -3,4 +3,4 @@ type: fix
 scope: backend
 issue: 23835
 ---
-The project state report counts API calls, server errors and user interactions again. The counters were never written to Redis, so the figures were zero.
+The project state report shows real API call and server error figures. Their counters were never written to Redis, so they stayed at zero.
