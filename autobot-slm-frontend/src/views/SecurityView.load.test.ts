@@ -148,4 +148,20 @@ describe('SecurityView loads the tab the route names (#14778)', () => {
     expect(wrapper.text()).not.toContain(S.failedToLoadAuditLogs)
     expect(wrapper.text()).toContain(S.noAuditLogsFound)
   })
+
+  it('words an event type it knows itself, and shows the text of the backend for any other (#17551)', async () => {
+    const event = {
+      event_id: 'e1', event_type: 'redis_without_password', severity: 'critical', title: 'from the backend',
+      description: 'also from the backend', target_node_id: 'db-1', target_resource: 'redis:7001',
+      source_user: null, source_ip: '192.0.2.8', timestamp: new Date().toISOString(),
+      is_acknowledged: false, is_resolved: false,
+    }
+    const other = { ...event, event_id: 'e2', event_type: 'port_exposure', title: 'a port is open' }
+    api.getSecurityEvents.mockResolvedValue({ events: [event, other], total: 2 })
+    const text = (await open('threats')).text()
+    expect(text).toContain('Redis on db-1 answers without a password')
+    expect(text).toContain('port 7001')
+    expect(text).toContain('a port is open')
+    expect(text).toContain('IP: 192.0.2.8')
+  })
 })

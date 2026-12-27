@@ -366,9 +366,11 @@ class EssentialStoryGenerator:
     async def _get_story(self, key: str) -> str | None:
         """The rendered story cached under *key* (model, principal, epoch), else None."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = await get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                return None
             value = await redis.get(key)
             if value is None:
                 return None
@@ -380,9 +382,11 @@ class EssentialStoryGenerator:
     async def _set_story(self, key: str, story: str) -> None:
         """Cache the rendered story under *key* for ``_STORY_CACHE_TTL`` seconds."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = await get_redis_client(database="knowledge")
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                return
             await redis.setex(key, _STORY_CACHE_TTL, story)
         except Exception:
             logger.debug("Essential story cache set failed", exc_info=True)

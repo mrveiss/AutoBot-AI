@@ -2156,7 +2156,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         from chat_workflow.delegation import (
             DELEGATION_ENABLED,
             MAX_DELEGATIONS_PER_TURN,
-            run_delegated_subtask,
+            run_delegation_call,
         )
 
         params = tool_call.get("params", {})
@@ -2204,43 +2204,8 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if ctx is not None and ctx.context is not None:
             ctx.context["delegations_this_turn"] = delegations_this_turn + 1
 
-        agent_type = params.get("agent_type", "research_agent")
-        engine = params.get("engine", "claude_code")
-        depth = int(ctx_dict.get("delegation_depth", 0))
-        from chat_workflow.session_role import DEFAULT_AUTH_ROLE  # noqa: PLC0415
-
-        try:
-            result = await run_delegated_subtask(
-                task,
-                agent_type=agent_type,
-                depth=depth,
-                engine=engine,
-                auth_role=ctx.auth_role if ctx is not None else DEFAULT_AUTH_ROLE,
-                parent=ctx,  # #16950: the child inherits the parent's authority
-            )
-            execution_results.append(
-                {
-                    "tool": "delegate",
-                    "task": task,
-                    "agent_type": agent_type,
-                    "engine": engine,
-                    "status": "completed",
-                    "result": result,
-                }
-            )
-            yield WorkflowMessage(
-                type="delegation",
-                content=f"Subagent ({agent_type}) completed: {result[:200]}",
-                metadata={"message_type": "delegate_tool", "agent_type": agent_type, "engine": engine},
-            )
-        except Exception as exc:
-            logger.warning("[GH#11207] Delegation failed: %s", exc)
-            execution_results.append({"tool": "delegate", "task": task, "status": "error", "error": str(exc)})
-            yield WorkflowMessage(
-                type="error",
-                content=f"Delegation failed: {exc}",
-                metadata={"message_type": "delegate_tool", "error": True},
-            )
+        async for msg in run_delegation_call(task, params, ctx, execution_results):
+            yield msg
 
     # #14469: the browser-tool handling below moved to browser_tool_handler.py
     # to bring this file under its file-size ceiling (see that module's

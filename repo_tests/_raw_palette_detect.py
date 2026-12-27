@@ -17,7 +17,10 @@ digits (50, 100..900, 950, and off-scale ones such as 750),
 optionally `/opacity`, anywhere in a `.vue` file outside its `<style>` blocks.
 A variant prefix (`hover:`, `dark:`, `md:`) does not hide it.
 
-What does not: `bg-white`/`text-black` (no step), the design-system utilities
+White has no step, so it is a separate sweep over the control plane only (#22340,
+``white_surfaces``): a white panel ignores the theme just as `bg-gray-50` does.
+
+What does not: `text-black` (no step), the design-system utilities
 (`bg-autobot-bg-card`), and `@apply` lines inside `<style>`, which `<style>`
 scanning owns.
 
@@ -34,6 +37,8 @@ from pathlib import Path
 
 from repo_tests._hardcoded_colour_detect import REACH_IMPORTANT_FILES, _important_scanned_files
 
+from autobot_shared.testfile_names import is_test_filename
+
 _FRONTEND = Path("autobot-frontend/src")
 _SLM_FRONTEND = Path("autobot-slm-frontend/src")
 SLM_KEY_PREFIX = "slm:"
@@ -49,6 +54,16 @@ _PREFIXES = (
     "outline|decoration|accent|caret|placeholder|shadow"
 )
 RAW_PALETTE_CLASS = re.compile(rf"(?<![\w-])(?:{_PREFIXES})-(?:{_PALETTES})-\d{{2,3}}(?:/\d{{1,3}})?(?![\w-])")
+#: White itself, however a declaration or an arbitrary-value utility spells it.
+_WHITE = r"(?:white|#fff(?:fff)?|var\(\s*--color-white\s*\))"
+#: White as a surface: `bg-white` in any spelling (`dark:bg-white`, `bg-white/10`, `.bg-white`), `bg-[#fff]`,
+#: `bg-(--color-white)`, or a `background` declaration that names white. White as a text colour is not a surface.
+WHITE_SURFACE = re.compile(
+    r"(?<![\w-])(?:bg-white(?:/(?:\d{1,3}|\[[^\]\s]+\]))?"
+    r"|bg-\(--color-white\)"
+    rf"|bg-\[{_WHITE}\]|background(?:-color)?:\s*{_WHITE})(?![\w-])",
+    re.IGNORECASE,
+)
 _STYLE_BLOCK = re.compile(r"<style\b[^>]*>.*?</style>", re.DOTALL | re.IGNORECASE)
 
 
@@ -98,6 +113,20 @@ def scan_tree(
             key = prefix + hit
             counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def white_surfaces(repo: Path) -> list[str]:
+    """``path:line`` of every white surface in the control plane's sources and HTML entry point (#22340)."""
+    app = repo / _SLM_FRONTEND.parent
+    found: list[str] = []
+    for path in [app / "index.html", *sorted((repo / _SLM_FRONTEND).rglob("*"))]:
+        if path.suffix not in (*SLM_SUFFIXES, ".html") or is_test_filename(path.name) or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for hit in WHITE_SURFACE.finditer(text):
+            line = text.count("\n", 0, hit.start()) + 1
+            found.append(f"{path.relative_to(repo).as_posix()}:{line}")
+    return found
 
 
 def scan(repo: Path) -> dict[str, int]:

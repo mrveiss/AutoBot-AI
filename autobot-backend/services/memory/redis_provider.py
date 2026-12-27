@@ -15,8 +15,7 @@ from autobot_memory_graph.owner_scope import (
     owner_from_source,
 )
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
-from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -32,24 +31,18 @@ class RedisMemoryProvider:
 
     def __init__(self) -> None:
         self.redis = None
-        self.db = DATABASE_MAPPING.get("main", 0)
         self.prefix = "autobot:memory"
 
     async def initialize(self) -> None:
-        try:
-            self.redis = await get_redis_client(db=self.db)
-            logger.info("Redis memory provider initialized")
-        except Exception as e:
-            logger.error(f"Failed to initialize Redis memory provider: {e}")
-            raise
+        """Take the shared "main" client; raise when there is none, so the router stays built-in only."""
+        self.redis = await get_async_redis_client(database="main")
+        if self.redis is None:
+            raise RuntimeError("Redis unavailable; the Redis memory provider cannot start")
+        logger.info("Redis memory provider initialized")
 
     async def close(self) -> None:
-        if self.redis:
-            try:
-                await self.redis.close()
-                logger.info("Redis memory provider closed")
-            except Exception as e:
-                logger.error(f"Error closing Redis memory provider: {e}")
+        """Drop the reference only: the client is shared and pooled, so it is not ours to close."""
+        self.redis = None
 
     async def prefetch(self, context: Dict[str, Any]) -> Dict[str, Any]:
         if not self.redis:

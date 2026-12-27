@@ -39,7 +39,7 @@ def test_the_separation_samples_are_filled_block_by_block(tmp_path, monkeypatch)
     monkeypatch.setattr(diarization_service, "_BLOCK_FRAMES", 300)
 
     with wave.open(path, "rb") as source:
-        samples = diarization_service._float_samples(source)
+        samples = diarization_service._float_samples(source, str(tmp_path / "waveform.f32"), source.getnframes())
 
     assert max(asked) == 300
     assert samples.dtype == np.float32

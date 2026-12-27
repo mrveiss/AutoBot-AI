@@ -5,11 +5,11 @@
 // per-board and move endpoints were already consumed inline by BoardsView /
 // KanbanBoardView / SprintBoardView, but the *create* endpoints
 // (POST /kanban, POST /sprint) had no frontend caller, so a fresh company's
-// empty board list was a dead end. This composable centralises four calls
-// (list / create-kanban / create-sprint / move) so the create path is
+// empty board list was a dead end. This composable centralises five calls
+// (list / create-kanban / create-sprint / rename / move) so the create path is
 // reachable and unit-testable.
 //
-// GH#13993: this comment previously advertised five calls including `items`,
+// GH#13993: this comment previously advertised a call for `items`,
 // which was never implemented here — the board views call that endpoint
 // directly. Corrected rather than left claiming a function that does not exist.
 import { ref } from 'vue'
@@ -89,6 +89,11 @@ export function useKanbanBoardsApi() {
     })
   }
 
+  /** Rename a board (#12695). The name is the only thing the server lets a board change. */
+  async function renameBoard(boardId: string, name: string): Promise<BoardSummary> {
+    return await useApiClient().put<BoardSummary>(`/api/llc/boards/${boardId}`, { name })
+  }
+
   /** Move a work item to a column, enforcing WIP limits server-side. */
   async function moveItem(
     boardId: string,
@@ -108,6 +113,7 @@ export function useKanbanBoardsApi() {
     listBoards,
     createKanbanBoard,
     createSprintBoard,
+    renameBoard,
     moveItem,
   }
 }

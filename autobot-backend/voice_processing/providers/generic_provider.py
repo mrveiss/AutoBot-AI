@@ -10,15 +10,14 @@ for languages without specialized providers.
 Part of Issue MVA-2185.
 """
 
-import io
 import os
 import time
-import wave
 from typing import List, Optional
 
-from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, describe_wav
+from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.logging_manager import get_logger
+from media.audio.wav_reader import open_wav
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers import (
     ProviderFailed,
@@ -87,7 +86,7 @@ class GenericProvider(SpeechProvider):
         """Load a WAV file into a complete AudioInput.
 
         Sample rate, channel count and sample width come from the WAV header
-        (``describe_wav``), not from assumptions. Issue #17778: both constructions
+        (RIFF or RF64), not from assumptions. Issue #17778: both constructions
         here omitted the required ``format``/``channels``/``timestamp`` fields, so
         every call raised ``TypeError`` and ``transcribe`` reported ``[]``.
 
@@ -114,26 +113,24 @@ class GenericProvider(SpeechProvider):
 
     @staticmethod
     def _wav_audio_input(audio_path: str) -> AudioInput:
-        """Read *audio_path* as WAV; raises on a corrupt or non-WAV file."""
-        with open(audio_path, "rb") as fh:
-            data = fh.read()
-        fmt = describe_wav(data)
-        if fmt.sample_rate <= 0:
-            # A corrupt header is a load error, not a zero-duration input nobody
-            # mentions (review on #17887): the shared duration helper never raises.
-            raise ValueError(f"WAV header declares frame rate {fmt.sample_rate}")
-        with wave.open(io.BytesIO(data), "rb") as wav:
+        """Read *audio_path* as WAV (RIFF or RF64); raises on a corrupt or non-WAV file."""
+        with open_wav(audio_path) as wav:
+            sample_rate, channels, width = wav.getframerate(), wav.getnchannels(), wav.getsampwidth()
+            if sample_rate <= 0:
+                # A corrupt header is a load error, not a zero-duration input nobody
+                # mentions (review on #17887): the shared duration helper never raises.
+                raise ValueError(f"WAV header declares frame rate {sample_rate}")
             frames = wav.readframes(wav.getnframes())
             duration = wav_duration_seconds(wav)
         return AudioInput(
             audio_id=os.path.basename(audio_path),
             audio_data=frames,
-            sample_rate=fmt.sample_rate,
+            sample_rate=sample_rate,
             duration=duration,
-            format=fmt.container,
-            channels=fmt.channels,
+            format="wav",
+            channels=channels,
             timestamp=time.time(),
-            metadata={"source_file": audio_path, "sample_width": fmt.sample_width},
+            metadata={"source_file": audio_path, "sample_width": width},
         )
 
     def _convert_to_segments(self, result: SpeechRecognitionResult) -> List[TranscriptSegment]:

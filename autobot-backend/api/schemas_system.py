@@ -3917,29 +3917,6 @@ class ModelsAvailableData(BaseModel):
     models: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-class LLMProviderSwitchData(BaseModel):
-    """Response data for POST /llm/switch."""
-
-    success: bool = True
-    provider: str = ""
-    model: str = ""
-
-
-class LLMProviderListData(BaseModel):
-    """Response data for GET /llm/providers."""
-
-    active_provider: str = ""
-    providers: List[Dict[str, Any]] = Field(default_factory=list)
-
-
-class LLMProviderTestData(BaseModel):
-    """Response data for POST /llm/providers/{provider_name}/test."""
-
-    provider: str = ""
-    available: bool = False
-    error: str | None = None
-
-
 class AssessmentMutationData(BaseModel):
     """Response data for assessment mutation endpoints (delete/add host/port/vulnerability/finding)."""
 

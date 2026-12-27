@@ -12,7 +12,7 @@
       <li v-for="upload in uploads" :key="upload.id" class="flex items-center gap-3 rounded-[var(--aui-radius-md)] border border-[var(--aui-color-border)] bg-[var(--aui-color-surface-raised)] px-3 py-2" data-testid="composer-upload">
         <div class="flex min-w-0 flex-1 flex-col">
           <span class="truncate text-sm font-medium text-[var(--aui-color-text)]">{{ upload.filename }}</span>
-          <span class="text-xs" :class="upload.error ? 'text-[var(--aui-color-error)]' : 'text-[var(--aui-color-text-muted)]'">
+          <span class="text-xs" :class="upload.error ? 'text-[var(--aui-color-error-text)]' : 'text-[var(--aui-color-text-muted)]'">
             {{ upload.error || statusLabel(upload) }}
           </span>
           <ProgressBar
