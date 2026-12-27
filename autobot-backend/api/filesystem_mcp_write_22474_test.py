@@ -287,6 +287,19 @@ def test_inside_the_temporary_folder_other_workspaces_are_not_read(client, neste
     assert _post(client, "read_text_file", path=nested.temp / "in.txt").status_code == 200
 
 
+def test_under_another_read_root_other_workspaces_are_not_read(client, tree, monkeypatch) -> None:
+    workspaces = tree.other / "workspaces"
+    own, theirs = _folder(workspaces, "chat-a"), _folder(workspaces, "chat-b")
+    for folder in (own, theirs):
+        folder.mkdir(parents=True)
+        (folder / "in.txt").write_text("old", encoding="utf-8")
+    _settings(monkeypatch, str(workspaces))
+
+    assert _post(client, "read_text_file", path=theirs / "in.txt").status_code == 403
+    assert _post(client, "read_text_file", path=own / "in.txt").status_code == 200
+    assert _post(client, "read_text_file", path=tree.other / "in.txt").status_code == 200
+
+
 def test_where_both_folders_are_one_other_workspaces_are_not_read(client, tree, monkeypatch) -> None:
     _settings(monkeypatch, str(tree.temp))
     _claim(monkeypatch, None)

@@ -126,7 +126,6 @@ def fake_project(tmp_path, monkeypatch):
     ordinary_file.write_text("hello world\n", encoding="utf-8")
 
     monkeypatch.setattr(fs_mcp, "ALLOWED_DIRECTORIES", [f"{project}/"])
-    project.chmod(0o700)  # the temporary folder must not be open to others
     monkeypatch.setattr(fs_io, "TEMP_WRITE_DIR", str(project))  # so that only the exclusions refuse a write
     monkeypatch.setattr(
         fs_mcp,

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -101,6 +102,7 @@ def _resolved_paths_env(inherited_pythonpath: str) -> Dict[str, str]:
         "AUTOBOT_BASE_DIR": str(config.base_dir),
         "AUTOBOT_DATA_DIR": str(config.path.data_path),
         "AUTOBOT_WORKSPACES_DIR": config.path.workspaces_dir,  # where the worker may write; empty stays empty
+        "TMPDIR": tempfile.gettempdir(),  # this process may have found it another way than by TMPDIR
         "PYTHONPATH": os.pathsep.join(
             filter(None, [str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent), inherited_pythonpath])
         ),

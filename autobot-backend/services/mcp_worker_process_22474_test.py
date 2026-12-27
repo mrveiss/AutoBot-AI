@@ -52,7 +52,7 @@ def _client(tmp_path) -> IsolatedBridgeClient:
     def _env() -> dict:
         env = build()
         env["AUTOBOT_BASE_DIR"] = str(tmp_path)
-        env["AUTOBOT_WORKSPACES_DIR"] = str(tmp_path)  # where the worker may write
+        env["AUTOBOT_WORKSPACES_DIR"] = str(tmp_path / "workspaces")  # where the worker may write
         env["PYTHONPATH"] = os.pathsep.join([str(noise), env["PYTHONPATH"]])
         return env
 
@@ -76,7 +76,7 @@ async def test_each_call_to_a_real_worker_gets_its_own_answer(tmp_path) -> None:
         worker = client._proc.pid
         assert await _read(client, tmp_path / "two.txt") == "second"
         assert len(await _read(client, tmp_path / "big.txt")) == _BIG
-        own = session_workspace_path(tmp_path.resolve(), UUID(COMPANY), workspace_owner("chat-a"))
+        own = session_workspace_path(tmp_path.resolve() / "workspaces", UUID(COMPANY), workspace_owner("chat-a"))
         claim = {"chat_session_id": "chat-a", "workspace_company": COMPANY}
         written = await client.call_tool(
             "write_file",

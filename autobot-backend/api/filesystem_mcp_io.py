@@ -79,8 +79,7 @@ def reaches_another_workspace(resolved: Path, own: Path | None, write: bool) -> 
     """Whether *resolved* reaches into the workspaces folder other than the chat's *own* folder.
 
     A write may neither go there nor take in the whole folder, so a temporary folder inside the workspaces folder is
-    not writable. A read is refused only where the workspaces folder is, or lies inside, the temporary folder;
-    elsewhere the read roots and exclusions decide, as before.
+    not writable. A read may take in the whole folder, as a listing does, but reaches no other chat's files.
     """
     if not config.path.workspaces_dir:
         return False
@@ -89,9 +88,6 @@ def reaches_another_workspace(resolved: Path, own: Path | None, write: bool) -> 
         return False
     if write and root.is_relative_to(resolved):
         return True
-    temporary = Path(os.path.realpath(TEMP_WRITE_DIR))
-    if not write and not root.is_relative_to(temporary):
-        return False
     return resolved.is_relative_to(root) and not (own and resolved.is_relative_to(own))
 
 

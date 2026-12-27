@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from services import mcp_isolated_runtime
 from services.mcp_isolated_runtime import (
     IsolatedBridgeClient,
     IsolatedBridgeRegistry,
@@ -324,3 +325,10 @@ class TestIsolatedBridgeRegistry:
     def test_singleton_instance(self) -> None:
         """get_isolated_registry returns the same object."""
         assert get_isolated_registry() is get_isolated_registry()
+
+
+def test_a_worker_gets_the_temporary_folder_this_process_uses(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(mcp_isolated_runtime.tempfile, "tempdir", str(tmp_path))
+
+    assert mcp_isolated_runtime._resolved_paths_env("")["TMPDIR"] == str(tmp_path)

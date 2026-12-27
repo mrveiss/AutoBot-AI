@@ -45,7 +45,8 @@ WRITE_REFUSAL = (
 )
 #: Said in each write tool's description.
 WRITE_SCOPE_NOTE = (
-    "Writes only inside this chat's workspace folder or the temporary folder; list_allowed_directories names them."
+    "Writes only inside this chat's workspace folder or the temporary folder. list_allowed_directories names them, "
+    "and also folders that can only be read."
 )
 
 #: Tools served by a GET route; they take no arguments.
