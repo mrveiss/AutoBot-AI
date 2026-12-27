@@ -15,7 +15,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from security.enforcement_mode import ResolvedEnforcementMode
 from security.session_ownership import SessionOwnershipValidator
+from services.feature_flags import EnforcementMode
 
 SESSION_ID = "0123456789abcdef0123456789abcdef"
 
@@ -34,7 +36,7 @@ async def _open(validator: SessionOwnershipValidator, role: str, org_id: str):
     middleware.security_layer.audit_log = audit
     request = MagicMock()
     request.client.host = "203.0.113.7"
-    enforcement = MagicMock(mode="enforced")
+    enforcement = ResolvedEnforcementMode(EnforcementMode.ENFORCED)
     user = {"username": "reviewer", "user_id": "u-1", "role": role, "org_id": org_id}
     with patch("security.session_ownership.get_auth_middleware", return_value=middleware):
         result = await validator._check_ownership_mismatch(

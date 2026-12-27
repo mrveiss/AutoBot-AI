@@ -9,8 +9,17 @@
       </button>
     </div>
 
+    <!-- In place of figures that would be 0 because nothing was read yet, or nothing could be (#22356) -->
+    <p v-if="figures === 'pending'" role="status">{{ $t('common.loading') }}</p>
+    <BaseAlert v-else-if="figures === 'unread'" variant="warning">
+      {{ $t('knowledge.stats.figuresUnread') }}
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" :loading="isReading" @click="refreshStats">{{ $t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
+
     <!-- Vector Categories Distribution Chart -->
-    <VectorStatsSection />
+    <VectorStatsSection v-if="figures === 'read'" />
 
     <!-- Document Change Feed Section (PROMINENT) -->
     <div class="change-feed-section-wrapper">
@@ -23,6 +32,7 @@
 
     <!-- Compact Overview Row -->
     <StatsOverviewCards
+      v-if="figures === 'read'"
       :document-count="store.documentCount"
       :category-count="store.categoryCount"
       :unique-tags-count="store.allTags.length"
@@ -34,6 +44,7 @@
 
     <!-- Charts Section -->
     <StatsChartsSection
+      v-if="figures === 'read'"
       :top-categories="topCategories"
       :max-category-count="maxCategoryCount"
       :documents-by-type="documentsByType"
@@ -48,6 +59,7 @@
 
     <!-- Actions -->
     <StatsActionsPanel
+      v-if="figures === 'read'"
       @export="exportStats"
       @generate-report="generateReport"
     />
@@ -60,10 +72,12 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import { useKnowledgeListStatus } from '@/stores/useKnowledgeListStatus'
+import type { DetailedKnowledgeStats } from '@/models/repositories/KnowledgeRepository'
 import { useKnowledgeController } from '@/models/controllers/index'
 import DocumentChangeFeed from '@/components/knowledge/DocumentChangeFeed.vue'
 import { formatFileSize, formatISOString, isoDateStamp } from '@/utils/formatHelpers'
-import { saveTextFile } from '@autobot/ui'
+import { BaseAlert, BaseButton, saveTextFile } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import {
@@ -92,7 +106,7 @@ interface Activity {
 
 interface KnowledgeController {
   refreshStats: () => Promise<void>
-  getDetailedStats: () => Promise<Record<string, number | string | boolean | object>>
+  getDetailedStats: () => Promise<Partial<DetailedKnowledgeStats>>
 }
 
 const store = useKnowledgeStore()
@@ -111,6 +125,11 @@ try {
 }
 
 // State
+const listStatus = useKnowledgeListStatus()
+type Figures = 'pending' | 'read' | 'unread'
+const detailedStats = ref<Figures>('pending')
+const isReading = ref(false)
+const figures = computed<Figures>(() => (listStatus.categoriesDegraded ? 'unread' : detailedStats.value))
 const recentActivities = ref<Activity[]>([])
 const { message: errorMessage, show: showErrorNotification, clear: clearError } = useTransientError()
 
@@ -190,7 +209,7 @@ const recentDocsCount = computed(() => {
 
 // Methods
 const generateRecentActivities = () => {
-  const activities: Activity[] = store.documents
+  const activities: Activity[] = [...store.documents]
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 10)
     .map(doc => {
@@ -208,24 +227,30 @@ const generateRecentActivities = () => {
 }
 
 const refreshStats = async () => {
+  isReading.value = true
   try {
     if (controller && typeof controller.refreshStats === 'function') {
-      await controller.refreshStats()
+      await controller.refreshStats() // the figures use the counts; a failed read arrives as categoriesDegraded
     } else {
       logger.warn('Controller refreshStats method not available')
     }
 
     if (controller && typeof controller.getDetailedStats === 'function') {
-      await controller.getDetailedStats()
+      const detail = await controller.getDetailedStats()
+      // Only an explicit "not degraded" makes a 0 a fact; an answer without it says nothing (#22356).
+      detailedStats.value = detail?.degraded !== false || detail.status === 'offline' ? 'unread' : 'read'
     } else {
       logger.warn('Controller getDetailedStats method not available')
     }
 
     generateRecentActivities()
   } catch (error) {
+    detailedStats.value = 'unread'
     logger.error('Failed to refresh stats:', error)
     const errorMsg = error instanceof Error ? error.message : String(error)
     showErrorNotification(`Failed to load statistics: ${errorMsg}`)
+  } finally {
+    isReading.value = false
   }
 }
 

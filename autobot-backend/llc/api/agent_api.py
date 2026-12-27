@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import QueryDefaults
 from security.upload_filename_policy import require_safe_upload
 
 from ..deps import logged_server_error
@@ -489,7 +490,7 @@ class PeerAgent(BaseModel):
 @router.get("/peers/search")
 async def search_peer_agents(
     q: str,
-    limit: int = 10,
+    limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
     request: Request = None,
 ) -> Dict[str, Any]:
     """Search peer agents by capabilities (for delegation decisions).

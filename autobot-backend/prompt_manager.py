@@ -839,13 +839,10 @@ class PromptManager:
                 - suspicious_chars: list of invisible Unicode found
         """
         try:
-            from security.prompt_injection_detector import (
-                InjectionRisk,
-                get_prompt_injection_detector,
-            )
+            from security.prompt_injection_detector import InjectionRisk, TextMode, get_prompt_injection_detector
 
             detector = get_prompt_injection_detector(strict_mode=True)
-            result = detector.detect_injection(content, context="context_file")
+            result = detector.detect_injection(content, context="context_file", mode=TextMode.READ)
 
             detection = {
                 "detected": result.blocked,

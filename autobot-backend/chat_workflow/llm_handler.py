@@ -31,6 +31,7 @@ from intent_classifier import apply_topic_guidance
 from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
+from module_connections import CHAT_TOOL_PROMPT, connections
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
@@ -487,12 +488,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     @staticmethod
     def _get_llc_tool_prompt() -> str:
         """Board/company tool teaching for the CEO-chat path (#11501 T2)."""
-        try:
-            from llc.agent_tools import LLC_TOOL_PROMPT
-
-            return LLC_TOOL_PROMPT
-        except Exception:  # noqa: BLE001 — LLC optional; never break general chat
-            return ""
+        return connections.provider(CHAT_TOOL_PROMPT) or ""
 
     @staticmethod
     def _get_compose_tool_prompt() -> str:
@@ -634,14 +630,14 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
-        (#11261) is an untrusted reference block of similar past turns, prepended
-        so the model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection, wasted window).
+        ``trajectory_context`` (#11261) is an untrusted reference block of similar past turns, prepended so the
+        model can reuse prior solutions without treating them as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.
         """
+        from security.withheld_notices import withheld_status_line
         from services.knowledge.grounding import keep_cited_sources
 
         retrieved = knowledge_context
@@ -649,7 +645,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
         knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
-        prefix = ""
+        prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
         if trajectory_context:

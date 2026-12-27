@@ -79,7 +79,7 @@ async def _insert_if_absent(spec: GeneratedSecret, value: str) -> bool:
             await db.commit()
         except IntegrityError:
             await db.rollback()
-            logger.info("%s already seeded concurrently — keeping existing (%s)", spec.key, spec.issue)
+            logger.info("A generated system secret was seeded concurrently — keeping existing (%s)", spec.issue)
             return False
     return True
 
@@ -93,7 +93,7 @@ async def ensure_generated_secret(spec: GeneratedSecret) -> None:
         from services.system_secrets_vault import mirror_secret_to_vault
 
         await mirror_secret_to_vault(spec.key, value)
-    logger.info("Generated system secret %s (%s)", spec.key, spec.issue)
+    logger.info("Generated a system secret (%s)", spec.issue)
 
 
 async def ensure_alertmanager_webhook_secret() -> None:
