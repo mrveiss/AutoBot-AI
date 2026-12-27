@@ -670,7 +670,7 @@ SLM_HOST=${local_ip}
 NETWORK_SUBNET=${network_subnet}
 NETWORK_GATEWAY=${network_gateway}
 EOF
-        [[ -z "${slm_service_key}" ]] || echo "SLM_SERVICE_KEY=${slm_service_key}" >> "${SECRETS_FILE}"
+        [[ -z "${slm_service_key}" ]] || (umask 077; echo "SLM_SERVICE_KEY=${slm_service_key}" >> "${SECRETS_FILE}")
         chown "root:${AUTOBOT_USER}" "${SECRETS_FILE}"; chmod 640 "${SECRETS_FILE}"
         success "  Secrets written to ${SECRETS_FILE}"
     else

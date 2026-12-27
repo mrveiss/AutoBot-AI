@@ -13,6 +13,8 @@ import jinja2
 import pytest
 import yaml
 
+from autobot_shared.testfile_names import is_test_filename
+
 _SLM = Path(__file__).resolve().parents[1]
 _ANSIBLE = _SLM / "ansible"
 _ENSURE = "service_signing_key.yml"
@@ -123,6 +125,6 @@ def test_no_slm_service_sends_an_unsigned_request_to_an_internal_route() -> None
     users = [
         path.name
         for path in sorted((_SLM / "services").glob("*.py"))
-        if not path.name.endswith("_test.py") and "node_proxy.internal_headers(" in path.read_text(encoding="utf-8")
+        if not is_test_filename(path.name) and "node_proxy.internal_headers(" in path.read_text(encoding="utf-8")
     ]
     assert users == ["main_backend_client.py"]
