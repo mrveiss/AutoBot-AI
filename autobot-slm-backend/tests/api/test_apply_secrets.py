@@ -519,7 +519,8 @@ def test_the_abort_route_is_a_409_that_names_the_moved_entries_in_the_log_only(v
     with pytest.raises(HTTPException) as refused:
         _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
 
-    assert (refused.value.status_code, refused.value.detail) == (409, "Conflict")
+    assert refused.value.status_code == 409
+    assert refused.value.detail == {"code": "rotation_not_abortable", "message": "Conflict"}
     assert _KEY in caplog.text
     db.rollback.assert_awaited()
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows

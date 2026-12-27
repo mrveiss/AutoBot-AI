@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A refused secret request answers a fixed text; the key and role names are in the log only (#21900, #21734)."""
+"""A refused secret request answers a fixed code and text; the names are in the log only (#21900, #21734)."""
 
 from __future__ import annotations
 
@@ -56,25 +56,26 @@ def _apply_without_a_node(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "request_it, status_code, logged",
+    "request_it, status_code, code, logged",
     [
-        (_create_existing, 409, [_KEY]),
-        (_create_the_bootstrap_key, 409, [_KEY]),
-        (_read_a_missing_one, 404, [_KEY]),
-        (_apply_without_a_mapping, 422, [_KEY]),
-        (_apply_without_a_node, 404, [_KEY, _ROLE]),
+        (_create_existing, 409, "secret_exists", [_KEY]),
+        (_create_the_bootstrap_key, 409, "secret_set_in_configuration", [_KEY]),
+        (_read_a_missing_one, 404, "secret_not_found", [_KEY]),
+        (_apply_without_a_mapping, 422, "secret_not_applicable", [_KEY]),
+        (_apply_without_a_node, 404, "no_node_uses_secret", [_KEY, _ROLE]),
     ],
 )
-def test_the_body_is_the_fixed_text_and_the_names_are_logged(monkeypatch, caplog, request_it, status_code, logged):
+def test_the_body_is_fixed_and_the_names_are_logged(monkeypatch, caplog, request_it, status_code, code, logged):
     with pytest.raises(HTTPException) as refused:
         asyncio.run(request_it(monkeypatch))
 
-    assert (refused.value.status_code, refused.value.detail) == (status_code, REFUSAL_TEXT[status_code])
-    assert _KEY not in refused.value.detail and _ROLE not in refused.value.detail
+    assert refused.value.status_code == status_code
+    assert refused.value.detail == {"code": code, "message": REFUSAL_TEXT[status_code]}
+    assert _KEY not in str(refused.value.detail) and _ROLE not in str(refused.value.detail)
     assert all(name in caplog.text for name in logged)
 
 
 def test_a_line_break_in_a_key_cannot_forge_a_log_line(caplog):
-    _routes._refused(404, "no such secret", ["a\nERROR forged"])
+    _routes._refused(404, "secret_not_found", ["a\nERROR forged"])
 
     assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
