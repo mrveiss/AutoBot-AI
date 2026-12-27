@@ -241,6 +241,21 @@ def test_the_archives_are_built_and_removed_on_every_run() -> None:
     assert "always" in named(_play("Play 3")["tasks"], "Clean up deploy archives")["tags"]
 
 
+def test_a_branch_that_is_not_allowed_is_refused_before_the_checkout_changes() -> None:
+    """This play runs on every tagged run, and its sync force-switches the SLM's checkout."""
+    names = [task["name"] for task in _play("Play 0")["tasks"]]
+    refused, synced = (next(i for i, name in enumerate(names) if part in name) for part in ("ABORT - Not", "Sync code"))
+    assert refused < synced
+
+
+@pytest.mark.parametrize("task", ["Create component archives", "Create AI Stack archive"])
+def test_an_archive_that_could_not_be_made_fails_the_run(task: str) -> None:
+    """In `git archive | gzip` only gzip's result counts without pipefail, and gzip packs an empty input too."""
+    build = named(_play("Play 0")["tasks"], task)
+    assert build["shell"].startswith("set -o pipefail;")
+    assert build["args"]["executable"] == "/bin/bash", "sh may not know pipefail"
+
+
 @pytest.mark.parametrize(
     ("play", "task", "session"),
     [
