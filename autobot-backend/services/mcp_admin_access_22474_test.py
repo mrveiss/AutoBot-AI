@@ -20,6 +20,7 @@ from async_chat_workflow import WorkflowMessage
 from autobot_shared.auth.mcp_tool_permissions import required_permission
 from chat_workflow.tool_permission_gate import note_refused
 from services.mcp_dispatch import MCPDispatcher
+from services.mcp_tool_routes import run_agent_id, run_task_id
 from services.run_jwt import mint_run_jwt, run_jwt_principal
 from tests.conftest import load_real_auth_middleware
 
@@ -81,8 +82,11 @@ def _account(role: str | None):
         yield recorded
 
 
-def _token(role: str = "admin") -> str:
-    return mint_run_jwt("r1", "t1", "a1", "default", ["task:read"], user_id=CHAT_USER, user_role=role)
+def _token(role: str = "admin", tool: str = "sequential_thinking", bridge: str = "sequential_thinking_mcp") -> str:
+    scope = ["task:read"]
+    return mint_run_jwt(
+        "r1", run_task_id(tool), run_agent_id(bridge), "default", scope, user_id=CHAT_USER, user_role=role
+    )
 
 
 async def _post(app: FastAPI, token: str) -> int:
@@ -92,7 +96,7 @@ async def _post(app: FastAPI, token: str) -> int:
     return reply.status_code
 
 
-async def _dispatch(app: FastAPI, turn_role: str) -> dict:
+async def _dispatch(app: FastAPI, turn_role: str, user_id: str | None = CHAT_USER) -> dict:
     dispatcher = MCPDispatcher()
     dispatcher._ensure_cache_fresh = AsyncMock()
     dispatcher._tool_cache = {
@@ -109,12 +113,14 @@ async def _dispatch(app: FastAPI, turn_role: str) -> dict:
             patch("services.mcp_dispatch.get_http_client", return_value=_Poster(client)),
             patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=isolated),
             patch("auth_middleware.get_auth_middleware", return_value=SimpleNamespace(enable_auth=True), create=True),
-            patch("services.mcp_dispatch.record_admin_tool", AsyncMock()) as outcome,
         ):
-            result = await dispatcher.dispatch(
-                "sequential_thinking", THOUGHT, role=turn_role, user_id=CHAT_USER, session_id="chat-1"
+            return await dispatcher.dispatch(
+                "sequential_thinking", THOUGHT, role=turn_role, user_id=user_id, session_id="chat-1"
             )
-    return result | {"recorded": [call.args[3] for call in outcome.await_args_list]}
+
+
+def _outcomes(recorded: AsyncMock) -> list[str]:
+    return [call.args[0].outcome for call in recorded.await_args_list]
 
 
 @pytest.mark.asyncio
@@ -123,25 +129,45 @@ async def test_an_administrators_chat_reaches_the_route_through_the_dispatcher(a
         result = await _dispatch(app, "admin")
 
     assert result["success"], result
-    assert result["recorded"] == ["success"]
-    event = gate_record.await_args.args[0]
-    assert (event.actor_id, event.resource_id, event.outcome, event.session_id) == (
-        CHAT_USER,
-        "sequential_thinking",
-        "success",
-        "chat-1",
-    )
-    assert "one" not in str(event.metadata)  # no argument values
+    assert _outcomes(gate_record) == ["admitted", "admitted", "success"]  # dispatcher, route gate, dispatcher
+    for call in gate_record.await_args_list:
+        event = call.args[0]
+        assert (event.actor_id, event.resource_id, event.session_id) == (CHAT_USER, "sequential_thinking", "chat-1")
+        assert "one" not in str(event.metadata)  # no argument values
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("held_now", ["user", None], ids=["demoted", "disabled"])
 async def test_the_role_held_now_decides_not_the_one_in_the_turn(app, held_now) -> None:
-    with _account(held_now):
+    with _account(held_now) as recorded:
         result = await _dispatch(app, "admin")
 
     assert not result["success"]
-    assert result["recorded"] == ["denied"]
+    assert _outcomes(recorded) == ["denied"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("turn_role", "held_now", "user_id"),
+    [("admin", "admin", None), ("user", "admin", CHAT_USER), ("admin", "user", CHAT_USER)],
+    ids=["no-verified-user", "resumed-as-the-approver-not-the-turn", "approver-is-admin-owner-is-not"],
+)
+async def test_both_the_turn_and_the_verified_user_must_be_an_administrator(app, turn_role, held_now, user_id) -> None:
+    with _account(held_now) as recorded:
+        result = await _dispatch(app, turn_role, user_id)
+
+    assert not result["success"]
+    assert _outcomes(recorded) == ["denied"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "bridge"),
+    [("generate_summary", "structured_thinking_mcp"), ("sequential_thinking", "git_mcp")],
+)
+async def test_a_token_minted_for_another_tool_is_refused(app, tool: str, bridge: str) -> None:
+    with _account("admin"):
+        assert await _post(app, _token(tool=tool, bridge=bridge)) == 401
 
 
 @pytest.mark.asyncio

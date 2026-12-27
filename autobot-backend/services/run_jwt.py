@@ -134,6 +134,7 @@ def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
         "role": "run_jwt",
         "run_id": run_id,
         "agent_id": str(claims.get("agent_id", "")),
+        "task_id": str(claims.get("task_id", "")),
         "scope": list(claims.get("scope", [])),
         "auth_method": "run_jwt",
     }

@@ -291,7 +291,8 @@ async def test_the_same_disagreement_is_reported_once(caplog):
 @pytest.mark.asyncio
 async def test_a_permitted_call_logs_nothing(caplog):
     """Shadow noise on every allowed call would drown the signal it exists to give."""
-    d = _dispatcher({"get_text": _tool("get_text", "mcp.browser.read")})
+    # Not an admin-only bridge: on one, a call with no verified user is refused whatever the role (#22474).
+    d = _dispatcher({"get_text": _tool("get_text", "mcp.browser.read", bridge="knowledge_mcp")})
     d._ensure_cache_fresh = AsyncMock()
     d._call_bridge = AsyncMock(return_value={"success": True, "result": "ran"})
 

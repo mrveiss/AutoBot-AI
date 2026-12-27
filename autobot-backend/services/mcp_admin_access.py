@@ -5,12 +5,14 @@
 """An administrator's chat on the admin-only MCP tools: the current role, and a record of every call (#22474).
 
 The dispatcher's run token names the user a chat turn acts for. Its role claim is never enough here: the role
-is read from the account at the time of the call, so a demoted or disabled user is refused.
+is read from the account at the time of the call, so a demoted or disabled user is refused. A token is good for
+the one bridge tool it was minted for.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import asyncio
+from typing import Any, Awaitable, Callable, Dict, Optional
 
 from fastapi import HTTPException, Request, status
 
@@ -20,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from middleware.audit_actor import record_principal
 from services.audit.audit import record_committed
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
+from services.mcp_tool_routes import closed_to_chat, run_agent_id, run_task_id, tool_endpoint
 from services.run_jwt import run_jwt_principal, validate_run_jwt
 from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
 
@@ -39,17 +42,21 @@ async def current_role_of(user_id: str) -> Optional[str]:
         return None
 
 
-async def role_for_dispatch(user_id: str, role: str) -> str:
-    """The role a chat tool call to an admin-only bridge is judged by: the account's current one.
+async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool: str) -> str:
+    """The role a chat tool call to an admin-only bridge is judged by; it never exceeds the turn's *role*.
 
-    ``""`` (no permission at all) when there is no usable account. With authentication off there are no
-    accounts to read, and *role* stands.
+    *role* stands only when it is an administrator's, a verified user is named and that account is an
+    administrator now. Otherwise, and for a tool closed to chat, ``""`` (no permission at all). With
+    authentication off there are no accounts to read, and *role* stands.
     """
     from auth_middleware import get_auth_middleware  # noqa: PLC0415  (imports this module)
 
     if not get_auth_middleware().enable_auth:
         return role
-    return await current_role_of(user_id) or ""
+    if closed_to_chat(bridge, tool) or not user_id or not is_admin_role(role):
+        return ""
+    current = await current_role_of(user_id)
+    return role if current is not None and is_admin_role(current) else ""
 
 
 async def record_admin_tool(
@@ -75,6 +82,44 @@ async def record_admin_tool(
     return await record_committed(event)
 
 
+async def recorded_call(
+    user_id: Optional[str],
+    tool: str,
+    bridge: str,
+    session_id: Optional[str],
+    call: Callable[[], Awaitable[dict]],
+) -> dict:
+    """Run *call* on an admin-only tool between two records: ``admitted`` before it, its outcome after.
+
+    A call that cannot be recorded first does not run. The outcome is recorded also when *call* raises or is
+    cancelled.
+    """
+    if not await record_admin_tool(user_id, tool, bridge, "admitted", session_id=session_id):
+        return {"success": False, "result": _NOT_RECORDED, "bridge": bridge}
+    outcome = "failure"
+    try:
+        result = await call()
+        outcome = "success" if result.get("success") else "failure"
+        return result
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    finally:
+        await asyncio.shield(record_admin_tool(user_id, tool, bridge, outcome, session_id=session_id))
+
+
+def _token_tool(principal: Dict[str, Any], path: str) -> Optional[str]:
+    """The tool *principal*'s token was minted for, when *path* (``/api/<bridge>/mcp/<route>``) is its route."""
+    name = path.split("/")[2]
+    tool = str(principal.get("task_id", "")).partition(":")[2]
+    matches = (
+        principal.get("task_id") == run_task_id(tool)
+        and principal.get("agent_id") == run_agent_id(f"{name}_mcp")
+        and tool_endpoint(f"/api/{name}/mcp/tools", tool) == path
+    )
+    return tool if matches else None
+
+
 async def _bound_principal(request: Request) -> Optional[Dict[str, Any]]:
     """The principal of a user-bound run token on *request*; None for none, an invalid or an expired one."""
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
@@ -90,9 +135,10 @@ async def _bound_principal(request: Request) -> Optional[Dict[str, Any]]:
 async def admit_admin_run(request: Request) -> Optional[Dict[str, Any]]:
     """The user a run token acts for, in the role the account holds now, on a listed bridge route.
 
-    None when there is no such token or no usable account: the caller then answers as for no sign-in. A user
-    who is no longer an administrator is returned with that role, so the gate that asked refuses them. Both
-    answers are recorded first; an administrator whose call cannot be recorded is refused with 503.
+    None when there is no such token or no usable account, or the token is for another tool, or the tool is
+    closed to chat: the caller then answers as for no sign-in. A user who is no longer an administrator is
+    returned with that role, so the gate that asked refuses them. Every answer about a token's user is recorded
+    first; an administrator whose call cannot be recorded is refused with 503.
     """
     path = request.url.path
     if path not in RUN_JWT_BRIDGE_ROUTES:
@@ -101,14 +147,16 @@ async def admit_admin_run(request: Request) -> Optional[Dict[str, Any]]:
         return admitted
     if (principal := await _bound_principal(request)) is None:
         return None
-    role = await current_role_of(principal["user_id"])
+    bridge = f"{path.split('/')[2]}_mcp"
+    tool = _token_tool(principal, path)
+    usable = tool is not None and not closed_to_chat(bridge, tool)
+    role = await current_role_of(principal["user_id"]) if usable else None
     allowed = role is not None and is_admin_role(role)
-    parts = path.split("/")  # "/api/<bridge>/mcp/<tool>", a listed route
     recorded = await record_admin_tool(
         principal["user_id"],
-        parts[-1],
-        f"{parts[2]}_mcp",
-        "success" if allowed else "denied",
+        tool or path.rsplit("/", 1)[1],
+        bridge,
+        "admitted" if allowed else "denied",
         session_id=principal.get("chat_session_id"),
         run_id=principal["run_id"],
     )

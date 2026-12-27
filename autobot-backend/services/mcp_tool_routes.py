@@ -54,6 +54,32 @@ ADMIN_GATED_BRIDGES = frozenset(
 )
 
 
+#: Admin-only bridges a chat may not use (authentication on): the database tools run SQL on stored data, and
+#: the browser follows redirects and page scripts past any check of the address it was first given.
+CHAT_CLOSED_BRIDGES = frozenset({"database_mcp", "browser_mcp"})
+
+#: Single tools closed the same way: input into a live desktop reaches whatever that desktop reaches.
+CHAT_CLOSED_TOOLS = frozenset({"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"})
+
+#: Bridges that run in this process only: what limits a chat call is applied by the route's own request.
+IN_PROCESS_ONLY_BRIDGES = frozenset({"http_client_mcp"})
+
+
+def closed_to_chat(bridge: str, tool_name: str) -> bool:
+    """Whether a chat may not use *tool_name* of *bridge*, whatever the user's role."""
+    return bridge in CHAT_CLOSED_BRIDGES or tool_name in CHAT_CLOSED_TOOLS
+
+
+def run_task_id(tool_name: str) -> str:
+    """The ``task_id`` claim of the dispatcher's run token for *tool_name*."""
+    return f"mcp:{tool_name}"
+
+
+def run_agent_id(bridge: str) -> str:
+    """The ``agent_id`` claim of the dispatcher's run token for *bridge*."""
+    return f"mcp_dispatch:{bridge}"
+
+
 def tool_endpoint(listing_endpoint: str, tool_name: str) -> str:
     """The route of *tool_name* on the bridge whose tool listing is *listing_endpoint*."""
     return f"{listing_endpoint.replace('/tools', '')}/{TOOL_ROUTE_NAMES.get(tool_name, tool_name)}"

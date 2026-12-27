@@ -25,6 +25,7 @@ Cache TTL and RBAC filtering added in #2598.
 
 import time
 import uuid
+from functools import partial
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -35,11 +36,11 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import key_headers
 from autobot_shared.ssot_config import config
-from services.mcp_admin_access import record_admin_tool, role_for_dispatch
+from services.mcp_admin_access import record_admin_tool, recorded_call, role_for_dispatch
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
-from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS
+from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS, IN_PROCESS_ONLY_BRIDGES, run_agent_id, run_task_id
 
 logger = get_logger(__name__)
 
@@ -287,8 +288,8 @@ class MCPDispatcher:
 
         tool = self.find_tool(tool_name)
         admin_bridge = tool.get("bridge") if tool and tool.get("bridge") in ADMIN_GATED_BRIDGES else None
-        if admin_bridge and user_id:  # #22474: the role held now, not the one the turn started with
-            role = await role_for_dispatch(user_id, role)
+        if admin_bridge:  # #22474: the turn's role AND the role the account holds now
+            role = await role_for_dispatch(user_id, role, admin_bridge, tool_name)
 
         # #14523: _would_deny decides.
         verdict = self._would_deny(tool_name, role)
@@ -310,7 +311,8 @@ class MCPDispatcher:
 
         # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
-        result = await self._call_bridge(
+        call = partial(
+            self._call_bridge,
             tool_name,
             bridge,
             endpoint,
@@ -320,9 +322,7 @@ class MCPDispatcher:
             session_id=session_id,
             person_approved=person_approved,
         )
-        if admin_bridge:
-            outcome = "success" if result.get("success") else "failure"
-            await record_admin_tool(user_id, tool_name, admin_bridge, outcome, session_id=session_id)
+        result = await (recorded_call(user_id, tool_name, admin_bridge, session_id, call) if admin_bridge else call())
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -354,8 +354,8 @@ class MCPDispatcher:
         try:
             return mint_run_jwt(
                 run_id=str(uuid.uuid4()),
-                task_id=f"mcp:{tool_name}",
-                agent_id=f"mcp_dispatch:{bridge}",
+                task_id=run_task_id(tool_name),
+                agent_id=run_agent_id(bridge),
                 tenant_id="default",
                 scope=scopes,
                 user_id=user_id,
@@ -474,7 +474,8 @@ class MCPDispatcher:
         # Issue #3229: isolated-worker routing.
         from services.mcp_isolated_runtime import get_isolated_registry
 
-        isolated = await get_isolated_registry().get_or_create(bridge)
+        in_process = bridge in IN_PROCESS_ONLY_BRIDGES  # #22474: its limits for a chat are the route's
+        isolated = None if in_process else await get_isolated_registry().get_or_create(bridge)
         if isolated is not None:
             # #13265: the worker validates a run JWT when MCP_RUN_JWT_ENFORCE=1.
             # It cannot read one from its environment (_WORKER_ENV_ALLOW scrubs

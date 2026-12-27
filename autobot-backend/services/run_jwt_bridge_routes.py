@@ -8,6 +8,7 @@ One literal per bridge tool route ``MCPDispatcher`` posts to; a route that is no
 Keep them literal: the unconnected-code gate (#20512) reads each line as a caller of that one route, and a
 path built from parts reads as a wildcard that hides unrelated unconnected routes.
 The database bridge is not listed: its tools run SQL on stored data, which stays closed to a chat (#22474).
+The browser and desktop-input routes listed here are refused at the admin gate (``CHAT_CLOSED_*``).
 ``services/run_jwt_23347_test.py`` holds the list to the routers' bridge tools.
 """
 
