@@ -112,6 +112,34 @@ class TestMCPResources:
         assert data["size_bytes"] > 0
         assert "mime_type" in data
 
+    def test_every_listed_directory_can_be_read(self, client: TestClient, admin_headers, tmp_path, monkeypatch):
+        """#23956: the list offered directories, and the read route refused each of them."""
+        from api import filesystem_mcp
+
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "a.txt").write_text("text", encoding="utf-8")
+        (tmp_path / "loop").symlink_to(tmp_path / "loop")  # one bad link must not fail the listing
+        monkeypatch.setattr(filesystem_mcp, "ALLOWED_DIRECTORIES", [f"{tmp_path}/", f"{tmp_path}/missing/"])
+
+        listed = client.get("/api/filesystem/mcp/resources", headers=admin_headers).json()["resources"]
+        assert [resource["uri"] for resource in listed] == [f"file://{tmp_path}/"]
+        for resource in listed:
+            answer = client.post(
+                "/api/filesystem/mcp/resources/read", headers=admin_headers, json={"uri": resource["uri"]}
+            )
+            assert answer.status_code == 200, answer.text
+            assert answer.json()["content"] == "[DIR] docs\n[FILE] a.txt\n[FILE] loop"
+            assert answer.json()["mime_type"] == resource["mime_type"] == "inode/directory"
+
+    def test_a_directory_the_bridge_refuses_is_not_listed(
+        self, client: TestClient, admin_headers, tmp_path, monkeypatch
+    ):
+        from api import filesystem_mcp
+
+        (tmp_path / ".git").mkdir()
+        monkeypatch.setattr(filesystem_mcp, "ALLOWED_DIRECTORIES", [f"{tmp_path}/.git/"])
+        assert client.get("/api/filesystem/mcp/resources", headers=admin_headers).json()["resources"] == []
+
     def test_read_resource_invalid_uri_scheme(self, client: TestClient, admin_headers):
         """Test that non-file:// URIs are rejected."""
         response = client.post(
