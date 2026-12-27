@@ -275,7 +275,9 @@ describe('company scope of the list', () => {
 
   it('a chat that the server never lists shows on its company page only (#24031)', () => {
     h.store.sessions = reactive([{ ...tagged('ceo', 'co-a'), unlisted: true }, tagged('mine', 'co-a')])
-    expect(setup().filteredSessions.value.map((s) => s.id)).toEqual(['mine'])
+    const api = setup()
+    expect(api.filteredSessions.value.map((s) => s.id)).toEqual(['mine'])
+    expect(api.listedCount.value).toBe(1)
     h.store.activeChatContext = { company_id: 'co-a' }
     expect(setup().filteredSessions.value.map((s) => s.id)).toEqual(['ceo', 'mine'])
   })

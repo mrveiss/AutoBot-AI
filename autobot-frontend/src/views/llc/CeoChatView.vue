@@ -67,12 +67,14 @@ const controller = useChatController()
  * over a saved chat. True also when the visit ended during the lookup (`isCurrent` false): nothing is applied.
  */
 async function openSavedSession(saved: string, company: string, isCurrent: () => boolean): Promise<boolean> {
-  if (!chatStore.sessions.some((s) => s.id === saved)) {
+  // An `unlisted` one is asked for each time: no list could have said that it is gone.
+  if (!chatStore.sessions.some((s) => s.id === saved && !s.unlisted)) {
     try {
       await chatRepository.getChatMessages(saved)
     } catch (err) {
-      if (saysChatIsGone(err)) return !isCurrent()
-      throw err
+      if (!saysChatIsGone(err)) throw err
+      chatStore.sessions = chatStore.sessions.filter((s) => s.id !== saved)
+      return !isCurrent()
     }
     if (!isCurrent()) return true
   }

@@ -201,6 +201,17 @@ describe('useChatStore', () => {
       expect(store.currentSessionId).toBe('ceo')
     })
 
+    it('keeps a chat that was started after the backend was asked (#24031)', () => {
+      const store = useChatStore()
+      store.importSession({ id: 'before', title: 'Before', messages: [], isActive: false, createdAt: new Date(1000) })
+      const started = store.createNewSession('Started meanwhile')
+
+      store.syncSessionsWithBackend([], true, 2000)
+
+      expect(store.sessions.map((s) => s.id)).toEqual([started])
+      expect(store.currentSessionId).toBe(started)
+    })
+
     it('takes the mark from a chat that the list does hold (#24031)', () => {
       const store = useChatStore()
       const row = (id: string) => ({ id, title: id, messages: [], isActive: false })

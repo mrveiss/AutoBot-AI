@@ -150,6 +150,16 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.createNewSession.mock.calls[0][0]).toBe('CEO · c1') // i18n llc.ceoChat.sessionTitle
     })
 
+    it('lets go of a chat this browser still holds when the server says it is gone (#24031)', async () => {
+      const store = withoutRow()
+      store.importSession({ ...chat('ceo-c1'), unlisted: true })
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone'))
+      mount(CeoChatView)
+      await flushPromises()
+      expect(store.sessions.some((c) => c.id === 'ceo-c1')).toBe(false)
+      expect(h.controller.createNewSession).toHaveBeenCalledTimes(1)
+    })
+
     it('never creates a replacement over a saved chat when the lookup merely failed', async () => {
       withoutRow()
       h.getMessages.mockRejectedValueOnce(new Error('network down'))

@@ -693,7 +693,8 @@ export const useChatStore = defineStore('chat', () => {
    *
    * **MVA-164 Phase 3**: Enforces strict merge-only semantics except for explicit logout.
    * - Default behavior (intentionalEmpty=false): Merge backend sessions with local, never overwrite
-   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout), except the `unlisted`
+   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout), except the `unlisted` ones and
+   *   those started since `askedAt` (epoch ms), when the backend was asked: its answer does not know them (#24031)
    * This prevents accidental data loss when backend returns incomplete results.
    *
    * @param backendSessions - Sessions returned by the backend
@@ -701,7 +702,7 @@ export const useChatStore = defineStore('chat', () => {
    *   When false/undefined, treat any backend response as incomplete — add missing sessions to local
    *   store instead of removing them.
    */
-  function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false) {
+  function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false, askedAt = Infinity) {
     // MVA-164: Enforce strict rule: only overwrite local when intentionalEmpty=true
     // All other cases merge (add backend sessions to local, never remove local)
     if (!intentionalEmpty) {
@@ -715,7 +716,7 @@ export const useChatStore = defineStore('chat', () => {
     } else {
       // Explicit empty mode: backend confirmed 0 sessions (user deleted all)
       logger.debug(`🔄 Explicit empty mode (intentionalEmpty=true): Clearing all sessions`)
-      sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted)]
+      sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted || new Date(s.createdAt ?? 0).getTime() >= askedAt)]
       if (!currentSession.value) currentSessionId.value = null
     }
 

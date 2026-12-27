@@ -57,7 +57,15 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   // New chat button (#18243); it also works while the composer has focus.
   const newChat = async (): Promise<void> => {
     logger.debug('new chat shortcut')
-    if (await openChatPage()) chatStore.createNewSession()
+    if (!(await openChatPage())) return
+    try {
+      // The controller's: the server has the chat too, so a file can go to it before the first message. Loaded on
+      // use, because this composable is part of the app's first load.
+      const { useChatController } = await import('@/models/controllers')
+      await useChatController().createNewSession()
+    } catch (error) {
+      logger.error('Could not start a new chat:', error) // the controller has told the person
+    }
   }
   useKeyboardShortcut('ctrl+n', newChat, { preventDefault: true })
   useKeyboardShortcut('meta+n', newChat, { preventDefault: true })

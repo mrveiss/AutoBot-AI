@@ -10,6 +10,9 @@ import { useChatStore } from '@/stores/useChatStore'
 import { companySessionKey, PERSONAL_SESSION_KEY } from '@/stores/chatSurfaceSession'
 import { navigateTo } from '@/test/utils/navigate'
 
+const h = vi.hoisted(() => ({ createNewSession: vi.fn() }))
+vi.mock('@/models/controllers', () => ({ useChatController: () => ({ createNewSession: h.createNewSession }) }))
+
 function makeKeyEvent(key: string, opts: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}): KeyboardEvent {
   return new KeyboardEvent('keydown', {
     key,
@@ -26,6 +29,7 @@ describe('useGlobalShortcuts', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia())
+    h.createNewSession.mockImplementation(async () => useChatStore().createNewSession())
     router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -103,7 +107,8 @@ describe('useGlobalShortcuts', () => {
     document.dispatchEvent(makeKeyEvent('n', { ctrlKey: true }))
     await flushPromises()
 
-    expect(createSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(h.createNewSession).toHaveBeenCalledTimes(1) // the controller's, which the server knows too (#24031)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
   })
 
@@ -130,7 +135,8 @@ describe('useGlobalShortcuts', () => {
     wrapper.element.dispatchEvent(makeKeyEvent('O', mods))
     await flushPromises()
 
-    expect(createSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(h.createNewSession).toHaveBeenCalledTimes(1) // the controller's, which the server knows too (#24031)
     expect(pushSpy).toHaveBeenCalledWith('/chat')
     wrapper.unmount()
   })
@@ -248,7 +254,7 @@ describe('useGlobalShortcuts', () => {
       const store = await onCeoPage()
       document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
       await flushPromises()
-      expect(store.sessions).toHaveLength(3)
+      await vi.waitFor(() => expect(store.sessions).toHaveLength(3))
       expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
       expect(localStorage.getItem(PERSONAL_SESSION_KEY)).toBe(store.currentSessionId)
       expect(['ceo-c1', 'p1']).not.toContain(store.currentSessionId)
@@ -268,6 +274,7 @@ describe('useGlobalShortcuts', () => {
       router.beforeEach(() => false)
       document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
       await flushPromises()
+      expect(h.createNewSession).not.toHaveBeenCalled()
       expect(store.sessions).toHaveLength(2)
       expect(store.currentSessionId).toBe('ceo-c1')
     })
@@ -286,6 +293,6 @@ describe('useGlobalShortcuts', () => {
     mount(Host, { global: { plugins: [router] } })
     document.dispatchEvent(makeKeyEvent('O', { ctrlKey: true, shiftKey: true }))
     await flushPromises()
-    expect(store.sessions).toHaveLength(1)
+    await vi.waitFor(() => expect(store.sessions).toHaveLength(1))
   })
 })
