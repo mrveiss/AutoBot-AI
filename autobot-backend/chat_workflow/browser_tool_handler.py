@@ -40,6 +40,7 @@ from chat_workflow.typed_values import (
     PLACEHOLDER_REFUSAL,
     mask_typed,
     scrub,
+    scrub_own,
     shown_error,
     types_placeholder,
 )
@@ -121,7 +122,7 @@ async def handle_browser_tool(
     tool_name = tool_call["name"]
     params = tool_call.get("params", {})
     typed = mask_typed(tool_name, params)  # #24000: logs, events and history never carry a typed password
-    description = scrub(tool_call.get("description", f"Browser: {tool_name}"), typed.secrets)
+    description = scrub_own(tool_call.get("description", f"Browser: {tool_name}"), typed.secrets)
 
     logger.info("[Issue #1368] Browser tool: %s params=%s", tool_name, typed.params)
 

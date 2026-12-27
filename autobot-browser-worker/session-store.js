@@ -159,6 +159,17 @@ class SessionViews {
   forget(sessionId) {
     this._internal.delete(sessionId);
   }
+
+  /**
+   * *closeFn* for the internal store's GC: the view goes as its context is evicted, before the close
+   * is awaited, so a replacement made meanwhile keeps its own.
+   */
+  forgetting(closeFn) {
+    return (value, sessionId) => {
+      this.forget(sessionId);
+      return closeFn(value, sessionId);
+    };
+  }
 }
 
 module.exports = { SessionStore, SessionViews, DEFAULT_SESSION_ID, DEFAULT_IDLE_TIMEOUT_MS };

@@ -18,12 +18,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Sequence
+from typing import Any, List, Optional, Sequence, Tuple
 
 from autobot_shared.secret_redaction import PASSWORD_FIELD_WORDS, REDACTED_PLACEHOLDER
 from autobot_shared.text_tokens import word_token_list
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply, normalize_tool_call_text
 
 _TYPING_VERBS = frozenset({"fill", "type"})
 _VALUE_KEYS = frozenset({"value", "values", "text", "content", "input"})
@@ -39,6 +39,8 @@ _CONDITION_RE = re.compile(r":(?:not|has)\([^)]*\)")
 #: A pick among the matches: the element is described by what stands before it.
 _PICK_RE = re.compile(r">>\s*(?:nth|visible)=\S+")
 _OUTSIDE_BRACKETS = r"(?![^\[]*\])"
+#: The references ``html.unescape`` replaces, to find where each decoded character stands in the stored text.
+_ENTITY_RE = re.compile(r"&(?:#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
 _LIST_RE = re.compile("," + _OUTSIDE_BRACKETS)
 _COMBINATOR_RE = re.compile(r"[\s>+~]+" + _OUTSIDE_BRACKETS)
 #: In FREE text (descriptions, errors, results, prose) a shorter value is left alone, because replacing it would garble
@@ -175,6 +177,20 @@ def scrub(value: Any, secrets: Sequence[str]) -> Any:
     return value
 
 
+def scrub_own(text: Any, secrets: Sequence[str]) -> Any:
+    """The typing call's OWN description: a short value goes too, as a whole word. Where one could still be read
+    inside another word, there is no description rather than a garbled or a telling one.
+    """
+    text = scrub(text, secrets)
+    short = sorted({s for s in secrets if len(s) < MIN_FREE_TEXT_VALUE_CHARS}, key=len, reverse=True)
+    if not isinstance(text, str) or not short:
+        return text
+    for secret in short:
+        text = re.sub(rf"(?<!\w){re.escape(secret)}(?!\w)", REDACTED_PLACEHOLDER, text)
+    rest = text.split(REDACTED_PLACEHOLDER)
+    return "" if any(secret in part for secret in short for part in rest) else text
+
+
 def scrub_result(name: str, params: Any, result: Any) -> Any:
     """The result of the call *name* without what that same call typed into a password field."""
     return scrub(result, mask_typed(name, params).secrets)
@@ -196,43 +212,87 @@ def types_placeholder(name: str, params: Any) -> bool:
     return params == REDACTED_PLACEHOLDER and _is_typing_tool(name)
 
 
+def _decoded(text: str) -> Tuple[str, List[int]]:
+    """*text* as execution reads it, and for each decoded position (and the end) where it starts in *text*."""
+    pieces: List[str] = []
+    starts: List[int] = []
+    end = 0
+    for match in _ENTITY_RE.finditer(text):
+        raw = match.group(0)
+        shown = decode_reply(raw)
+        if shown != raw:
+            kept = 0  # ``&ampkey`` decodes to ``&key``: only the reference is decoded, ``key`` stands as written
+            while kept < len(shown) - 1 and shown[-1 - kept] == raw[-1 - kept]:
+                kept += 1
+            decoded_end = match.end() - kept
+            pieces += [text[end : match.start()], shown]
+            starts += [*range(end, match.start()), *[match.start()] * (len(shown) - kept)]
+            starts += range(decoded_end, match.end())
+            end = match.end()
+    return "".join([*pieces, text[end:]]), [*starts, *range(end, len(text) + 1)]
+
+
+def _masked_block(match: re.Match, secrets: List[str]) -> Optional[str]:
+    """The block to store for one decoded call, or ``None`` to keep it as it is."""
+    name = match.group(1)
+    if not _is_typing_tool(name):
+        return None
+    try:
+        typed = mask_typed(name, parse_tool_args(match.group(3)))
+    except json.JSONDecodeError:
+        typed, description = TypedValues(params={}), ""  # it never ran, and what it would type cannot be read
+    else:
+        if not typed.hidden:
+            return None
+        description = scrub_own(match.group(4), typed.secrets)
+    secrets.extend(typed.secrets)
+    safe = json.dumps(typed.params).replace("'", "\\u0027")
+    return f"<TOOL_CALL name=\"{name}\" params='{safe}'>{description}</TOOL_CALL>"
+
+
 def _mask_tags(text: str, secrets: List[str]) -> str:
-    changed = []
+    """*text* with each call that typed a password rewritten; every other character stays as stored."""
+    decoded, starts = _decoded(text)
+    pieces: List[str] = []
+    end = 0
+    for match in TOOL_CALL_PATTERN.finditer(decoded):
+        block = _masked_block(match, secrets)
+        if block is not None:
+            pieces += [text[end : starts[match.start()]], block]
+            end = starts[match.end()]
+    return "".join([*pieces, text[end:]]) if pieces else text
 
-    def swap(match: re.Match) -> str:
-        name = match.group(1)
-        if not _is_typing_tool(name):
-            return match.group(0)
-        try:
-            typed = mask_typed(name, parse_tool_args(match.group(3)))
-        except json.JSONDecodeError:
-            typed = TypedValues(params={})  # it never ran, and what it would have typed cannot be read
-        else:
-            if not typed.hidden:
-                return match.group(0)
-        secrets.extend(typed.secrets)
-        changed.append(True)
-        safe = json.dumps(typed.params).replace("'", "\\u0027")
-        return f"<TOOL_CALL name=\"{name}\" params='{safe}'>{scrub(match.group(4), typed.secrets)}</TOOL_CALL>"
 
-    masked = TOOL_CALL_PATTERN.sub(swap, normalize_tool_call_brackets(text))
-    return masked if changed else text
+def _scrub_spelled(text: str, secrets: Sequence[str]) -> str:
+    """*text* without *secrets*, written plainly or with entity references."""
+    text = scrub(text, secrets)
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if len(secret) < MIN_FREE_TEXT_VALUE_CHARS:
+            continue
+        decoded, starts = _decoded(text)
+        for match in reversed(list(re.finditer(re.escape(secret), decoded))):
+            text = text[: starts[match.start()]] + REDACTED_PLACEHOLDER + text[starts[match.end()] :]
+    return text
 
 
 def _scrub_prose(text: str, secrets: Sequence[str]) -> str:
     """Replace *secrets* between the call blocks only: a block of another call keeps its parameters exactly."""
     if not secrets:
         return text
-    text = normalize_tool_call_brackets(text)
-    pieces, end = [], 0
-    for match in TOOL_CALL_PATTERN.finditer(text):
-        pieces += [scrub(text[end : match.start()], secrets), match.group(0)]
-        end = match.end()
-    return "".join([*pieces, scrub(text[end:], secrets)])
+    decoded, starts = _decoded(text)
+    pieces: List[str] = []
+    end = 0
+    for match in TOOL_CALL_PATTERN.finditer(decoded):
+        begin, stop = starts[match.start()], starts[match.end()]
+        pieces += [_scrub_spelled(text[end:begin], secrets), text[begin:stop]]
+        end = stop
+    return "".join([*pieces, _scrub_spelled(text[end:], secrets)])
 
 
 def mask_replies(replies: Sequence[str]) -> List[str]:
     """The model's replies as they may be stored: password values masked in their typing calls and in their prose."""
     secrets: List[str] = []
-    masked = [_mask_tags(reply or "", secrets) for reply in replies]
-    return [_scrub_prose(reply, secrets) for reply in masked]
+    spelled = [normalize_tool_call_text(reply or "") for reply in replies]
+    masked = [_mask_tags(reply, secrets) for reply in spelled]
+    safe = [_scrub_prose(reply, secrets) for reply in masked]
+    return [reply or "" if new == was else new for reply, was, new in zip(replies, spelled, safe)]

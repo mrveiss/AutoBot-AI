@@ -37,6 +37,27 @@ _PROBE_TIMEOUT_MS = 5000
 _proxies: dict[asyncio.AbstractEventLoop, EgressProxy] = {}
 
 
+class EgressRefused(RuntimeError):
+    """A navigation the proxy answered itself: there is no page from the site to read."""
+
+    def __init__(self, verdict: str) -> None:
+        super().__init__(f"browser egress guard: {verdict}")
+        self.refused = verdict == "refused"
+
+    def failure(self) -> dict:
+        """The navigation result to return; ``blocked_by_guard`` marks an address the rules refuse."""
+        error = "refused or unreachable through the browser egress guard"
+        return {"success": False, "error": error, "blocked_by_guard": self.refused}
+
+
+async def guarded_goto(page, url: str, **options):
+    """``page.goto`` that raises :class:`EgressRefused` when the final response is the proxy's own."""
+    response = await page.goto(url, **options)
+    if response is not None and GUARD_HEADER in response.headers:
+        raise EgressRefused(response.headers[GUARD_HEADER])
+    return response
+
+
 async def _shared_proxy() -> EgressProxy:
     """This event loop's public-only proxy, started on first use."""
     loop = asyncio.get_running_loop()

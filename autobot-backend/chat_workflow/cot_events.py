@@ -35,7 +35,7 @@ from typing import Any, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
-from chat_workflow.typed_values import mask_typed, scrub
+from chat_workflow.typed_values import mask_typed, scrub_own
 
 logger = get_logger(__name__)
 
@@ -412,7 +412,7 @@ def emit_plan(
     for step in steps:
         if isinstance(step, dict):
             label = step.get("description") or step.get("name") or str(step)
-            label = scrub(label, mask_typed(step.get("name", ""), step.get("params") or {}).secrets)  # #24000
+            label = scrub_own(label, mask_typed(step.get("name", ""), step.get("params") or {}).secrets)  # #24000
         else:
             label = str(step)
         step_labels.append(_truncate(label, 200))

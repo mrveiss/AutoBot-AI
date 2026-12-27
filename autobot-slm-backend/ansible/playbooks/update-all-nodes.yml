@@ -1016,7 +1016,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Fix ownership"
       command: chown --no-dereference -R autobot:autobot {{ autobot.base_dir }}/autobot-backend
@@ -1064,17 +1064,20 @@
         recurse: true
       become: true
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker]
       vars:
         sync_deletions_label: "Backend autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' in group_names"
-      tags: [backend, shared]
+      tags: [backend, shared, browser, browser-worker]
 
     - name: "[PLAY 2] Backend | Ensure autobot_shared symlink inside backend dir (#2651)"
       ansible.builtin.import_tasks: ../roles/_shared/tasks/link_autobot_shared.yml
@@ -2083,7 +2086,7 @@
         dest: "{{ autobot.base_dir }}/"
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     - name: "[PLAY 2] Shared | Fix ownership"
       file:
@@ -2093,21 +2096,24 @@
         recurse: true
       become: true
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     # #16310 review round 6 (reachability): the backend-colocated copy of
     # this same component is handled separately, right after "Backend |
     # Delete files removed from source: backend" above -- the two `when`
     # conditions are mutually exclusive, one marker file per host either way.
     - name: "[PLAY 2] Shared | Delete files removed from source: autobot_shared (#16310)"
-      ansible.builtin.include_tasks: ../roles/_shared/tasks/sync_deletions.yml
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/sync_deletions.yml
+        apply:
+          tags: [browser, browser-worker]
       vars:
         sync_deletions_label: "Shared autobot_shared (fleet update)"
         sync_deletions_source_dir: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/autobot_shared"
         sync_deletions_target_dir: "{{ autobot.base_dir }}/autobot_shared"
         sync_deletions_owner: autobot
       when: "'backend' not in group_names"
-      tags: [shared]
+      tags: [shared, browser, browser-worker]
 
     # #16562: the browser worker runs autobot_shared code (its egress proxy), so it restarts only after the
     # shared package above has landed; restarting earlier would keep the previous address rules loaded.

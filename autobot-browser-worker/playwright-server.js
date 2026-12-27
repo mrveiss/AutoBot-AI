@@ -81,10 +81,10 @@ async function closeSessionEntry(entry, sessionId) {
 async function gcIdleSessions() {
   const evicted = [];
   for (const internal of [false, true]) {
-    const gone = await storeFor(internal).gcIdle(closeSessionEntry, (sessionId, err) => {
+    const close = internal ? sessionViews.forgetting(closeSessionEntry) : closeSessionEntry;
+    const gone = await storeFor(internal).gcIdle(close, (sessionId, err) => {
       logger.error('Session GC: failed to close context for %s: %s', sessionId, err.message);
     });
-    if (internal) gone.forEach((sessionId) => sessionViews.forget(sessionId));
     evicted.push(...gone);
   }
   if (evicted.length) {
@@ -211,6 +211,12 @@ function navigationPage(req, sessionId) {
 async function scratchPage(internal = false) {
   const b = await initBrowser();
   return b.newPage(egressGuard.contextOptions(internal));
+}
+
+/** The configured frontend goes where the proxy accepts it; a caller-given address only as the backend says. */
+async function frontendPage(givenUrl, access) {
+  const internal = givenUrl ? access === 'internal' : await egressGuard.needsInternal(FRONTEND_URL);
+  return scratchPage(internal);
 }
 
 async function captureNavScreenshot(page) {
@@ -515,7 +521,7 @@ app.post('/send-test-message', async (req, res) => {
   try {
     const { frontend_url = FRONTEND_URL, message = 'what network scanning tools do we have available?' } = req.body;
 
-    const page = await scratchPage(!req.body.frontend_url || req.body.access === 'internal');
+    const page = await frontendPage(req.body.frontend_url, req.body.access);
 
     logger.info('Navigating to frontend:', frontend_url);
     await guardedGoto(page, frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
@@ -694,7 +700,7 @@ app.post('/test-frontend', async (req, res) => {
   try {
     const { frontend_url = FRONTEND_URL } = req.body;
 
-    const page = await scratchPage(!req.body.frontend_url || req.body.access === 'internal');
+    const page = await frontendPage(req.body.frontend_url, req.body.access);
 
     logger.info('Navigating to frontend:', frontend_url);
     await guardedGoto(page, frontend_url, { waitUntil: 'networkidle', timeout: 30000 });
@@ -1219,7 +1225,7 @@ app.get('/test-frontend-connectivity', async (req, res) => {
   const frontendUrl = req.query.url || FRONTEND_URL;
   let page = null;
   try {
-    page = await scratchPage(!req.query.url); // internal only for the configured frontend
+    page = await frontendPage(req.query.url);
     const startTime = Date.now();
     await navigateWithRetry(page, frontendUrl, {
       timeout: NAVIGATION_CONFIG.defaultTimeout,

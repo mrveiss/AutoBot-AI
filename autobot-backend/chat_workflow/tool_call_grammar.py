@@ -58,6 +58,7 @@ elsewhere in the same buffer are unaffected.
 
 from __future__ import annotations
 
+import html
 import re
 
 # Issue #380 / #11693: cosmetic normalizers — collapse an accidental space
@@ -132,6 +133,11 @@ TOOL_CALL_SQUARE_OPEN_TERM_RE = re.compile(
     r"(<\s*tool_?\s*call\b[^\]>]*?params=([\"'])(?:.+?)\2\s*)\]",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+def decode_reply(text: str) -> str:
+    """The entity decoding a reply gets before its calls are parsed: execution and masking share this one."""
+    return html.unescape(text)
 
 
 def normalize_tool_call_text(text: str) -> str:

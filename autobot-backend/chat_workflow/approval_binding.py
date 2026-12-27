@@ -18,7 +18,7 @@ import json
 from typing import Any, Dict, FrozenSet, List, Mapping, Sequence, Tuple
 
 from autobot_shared.secret_redaction import redact_nested
-from chat_workflow.typed_values import mask_typed, scrub
+from chat_workflow.typed_values import mask_typed, scrub, scrub_own
 from services.ai_line_enforcement import shown_call_fingerprint
 
 #: Set on a planned call by the verifier's plan-time check, never from the model: the reason the card shows (#21843).
@@ -51,7 +51,7 @@ def _shown_call(tc: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "tool": tc.get("name", ""),
         "params": redact_nested(typed.params),
-        **({VERIFIER_FLAG_KEY: scrub(flag, typed.secrets)} if flag else {}),
+        **({VERIFIER_FLAG_KEY: scrub_own(flag, typed.secrets)} if flag else {}),
         **({TARGET_NOTE_KEY: " ".join(notes)} if notes else {}),
     }
 
@@ -102,7 +102,7 @@ def approval_card(state: Mapping[str, Any], shown: Sequence[Mapping[str, Any]]) 
     """The interrupt payload the chat UI renders: every shown call, and a one-line command for a non-shell tool."""
     pending, calls = shown[0], ai_line_calls_shown(shown)
     own = mask_typed(pending.get("name", ""), _params(pending)).secrets  # empty unless it typed a password
-    texts = (scrub(pending.get("description", ""), own), _flag_lines(calls), _note_lines(calls))
+    texts = (scrub_own(pending.get("description", ""), own), _flag_lines(calls), _note_lines(calls))
     return {
         "id": card_id(state, shown),
         "type": "command_approval_request",

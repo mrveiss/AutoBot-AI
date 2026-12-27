@@ -31,7 +31,7 @@ from typing import Any, Dict
 
 import aiofiles
 
-from autobot_shared.browser.egress_launch import guarded_launch_options, is_guarded_browser
+from autobot_shared.browser.egress_launch import EgressRefused, guarded_goto, guarded_launch_options, is_guarded_browser
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.url_safety import is_public_url_async
@@ -265,7 +265,7 @@ class ResearchBrowserSession:
         try:
             self.current_url = url
             self.last_activity = datetime.now(tz=timezone.utc)
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+            await guarded_goto(self.page, url, wait_until="domcontentloaded", timeout=30000)
 
             if wait_for_load:
                 await asyncio.sleep(TimingConstants.STANDARD_DELAY)
@@ -287,6 +287,8 @@ class ResearchBrowserSession:
                 "session_id": self.session_id,
             }
 
+        except EgressRefused as e:
+            return e.failure()
         except Exception as e:
             logger.error("Navigation failed for session %s: %s", self.session_id, e)
             return {"success": False, "error": "Navigation failed"}
@@ -571,7 +573,7 @@ class ResearchBrowserManager:
 
             # Try to navigate and immediately save MHTML
             try:
-                await session.page.goto(url, timeout=10000)
+                await guarded_goto(session.page, url, timeout=10000)
                 mhtml_path = await session.save_mhtml()
 
                 if mhtml_path:

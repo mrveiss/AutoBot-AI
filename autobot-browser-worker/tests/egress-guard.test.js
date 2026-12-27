@@ -193,3 +193,36 @@ test('no log line carries text that is typed into a page (#24000)', () => {
   assert.ok(!printsTypedText("logger.info('Type, characters:', text.length)"));
   assert.ok(!printsTypedText("logger.error('the text failed:', e.message)"));
 });
+
+for (const [status, internal] of [[200, true], [502, true], [403, false]]) {
+  test(`internal listener answers ${status}: configured address is internal = ${internal}`, async () => {
+    const asked = [];
+    const proxy = require('node:http').createServer();
+    proxy.on('connect', (request, socket) => {
+      asked.push(request.url);
+      socket.end(`HTTP/1.1 ${status} x\r\n\r\n`);
+    });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const { port } = proxy.address();
+    const guard = guardWith([], {
+      AUTOBOT_BROWSER_GUARD_PUBLIC_PORT: String(port),
+      AUTOBOT_BROWSER_GUARD_INTERNAL_PORT: String(port),
+    });
+
+    assert.strictEqual(await guard.needsInternal('https://ui.example/app'), internal);
+    assert.deepStrictEqual(asked, ['ui.example:443']);
+    proxy.close();
+  });
+}
+
+test('a view goes with its evicted context, not with a replacement made while it closes', async () => {
+  const views = new SessionViews();
+  views.navigate('s', 'internal');
+  const close = views.forgetting(async () => {
+    views.navigate('s', 'internal');
+  });
+
+  await close({}, 's');
+
+  assert.strictEqual(views.internalFor('s', 'operator'), true);
+});

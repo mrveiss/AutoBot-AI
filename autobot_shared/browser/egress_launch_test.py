@@ -13,6 +13,8 @@ import pytest
 from autobot_shared.browser.egress_launch import (
     BROWSER_GUARD_ARGS,
     PROXY_BYPASS,
+    EgressRefused,
+    guarded_goto,
     guarded_launch_options,
     is_guarded_browser,
 )
@@ -97,3 +99,25 @@ def _attached_browser(response):
 )
 async def test_an_attached_browser_is_used_only_if_it_answers_as_guarded(response, guarded):
     assert await is_guarded_browser(_attached_browser(response)) is guarded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict, blocked", [("refused", True), ("error", False)])
+async def test_the_proxys_own_answer_is_a_failed_navigation(verdict, blocked):
+    page = AsyncMock()
+    page.goto.return_value = MagicMock(headers={GUARD_HEADER: verdict})
+
+    with pytest.raises(EgressRefused) as raised:
+        await guarded_goto(page, "http://site.example/", timeout=1)
+
+    assert raised.value.failure()["success"] is False
+    assert raised.value.failure()["blocked_by_guard"] is blocked
+    page.goto.assert_awaited_once_with("http://site.example/", timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_a_sites_own_response_passes():
+    page = AsyncMock()
+    page.goto.return_value = MagicMock(headers={"content-type": "text/html"})
+
+    assert await guarded_goto(page, "http://site.example/") is page.goto.return_value

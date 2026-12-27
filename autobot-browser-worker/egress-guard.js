@@ -14,6 +14,7 @@
  */
 
 const childProcess = require('child_process');
+const http = require('http');
 const net = require('net');
 const path = require('path');
 
@@ -31,6 +32,7 @@ const BROWSER_GUARD_ARGS = [
 ];
 const START_TIMEOUT_MS = 20000;
 const CONNECT_TIMEOUT_MS = 2000;
+const ASK_TIMEOUT_MS = 20000; // above the proxy's own lookup and connect limits
 
 function port(value) {
   const parsed = parseInt(value || '', 10);
@@ -68,6 +70,26 @@ class EgressGuard {
       socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(new Error('no answer in time')));
       socket.once('connect', () => done());
       socket.once('error', done);
+    });
+  }
+
+  /**
+   * Whether *url* belongs on the internal listener: that listener is asked, so the address rules and
+   * the name lookup stay in the proxy. For the operator's configured address only.
+   */
+  async needsInternal(url) {
+    const { internal } = await this.ensure();
+    const { hostname, port: named, protocol } = new URL(url);
+    const authority = `${hostname}:${named || (protocol === 'https:' ? 443 : 80)}`;
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port: internal, method: 'CONNECT', path: authority });
+      request.setTimeout(ASK_TIMEOUT_MS, () => request.destroy(new Error('Browser egress guard: no answer')));
+      request.once('connect', (response, socket) => {
+        socket.destroy();
+        resolve(response.statusCode !== 403);
+      });
+      request.once('error', reject);
+      request.end();
     });
   }
 

@@ -218,3 +218,40 @@ def test_the_stored_step_messages_of_an_approved_call_hold_no_password():
     )
 
     assert _TYPED not in json.dumps([message.content, message.metadata, results])
+
+
+@pytest.mark.parametrize(
+    "description, shown",
+    [
+        ("Type aB7", f"Type {REDACTED_PLACEHOLDER}"),
+        ("Type aB7, then aB7x", ""),
+        ("Sign in to the portal", "Sign in to the portal"),
+    ],
+)
+def test_a_short_value_is_not_in_the_typing_calls_own_description(description, shown):
+    card = approval_card(_STATE, [_call({"selector": "#password", "value": "aB7"}, description=description)])
+
+    assert card["content"].split("\n")[0] == shown if shown else "aB7" not in card["content"]
+
+
+@pytest.mark.parametrize("value", ["deploy-key", "deploy&#45;key"])
+def test_a_call_written_with_entities_is_judged_as_it_is_run(value):
+    shell = '<TOOL_CALL name="execute_command" params=\'{"command":"a &amp; b"}\'>Run</TOOL_CALL>'
+    params = f'{{"selector":"#pa&#115;sword","value":"{value}"}}'
+    fill = f"<TOOL_CALL name=\"f&#105;ll\" params='{params}'>Fill</TOOL_CALL>"
+
+    masked = mask_replies([f"Using deploy&#x2d;key and deploy-key. {fill} {shell}"])[0]
+
+    assert "deploy" not in masked
+    assert masked.endswith(shell)
+    assert masked.count(REDACTED_PLACEHOLDER) == 3
+
+
+def test_a_value_beside_an_unfinished_entity_is_masked_and_the_rest_stays():
+    params = '{"selector":"#password","value":"&deploykey"}'
+    fill = f"<TOOL_CALL name=\"fill\" params='{params}'>Fill</TOOL_CALL>"
+
+    masked = mask_replies([f"see &ampdeploykeys, a &lt; b. {fill}"])[0]
+
+    assert masked.startswith(f"see {REDACTED_PLACEHOLDER}s, a &lt; b. <TOOL_CALL")
+    assert "deploykey" not in masked

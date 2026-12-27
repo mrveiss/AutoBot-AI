@@ -1706,15 +1706,15 @@ _COMPONENT_SERVICES: Dict[str, List[str]] = {
     # must restart them all (else they keep running the old shared code and may
     # ImportError on a newly-referenced symbol). Restarts tolerate absent units
     # (distributed nodes won't have every service) — failures are logged, not fatal.
-    # #11496: our own unit (_SELF_SERVICE_NAME) is deliberately LAST — its restart
-    # kills this process (#11460), so any service listed after it would never be
-    # restarted and no post-restart health verification could run.
+    # #11496: our own unit (_SELF_SERVICE_NAME) is LAST — its restart kills this
+    # process (#11460), so nothing listed after it would be restarted or verified.
     "autobot_shared": [
         "autobot-backend",
         "autobot-ai-stack",
         "autobot-celery",
         "autobot-celery-beat",
         "autobot-npu-worker",
+        "autobot-playwright",  # its egress proxy runs this code (#16562)
         "autobot-slm-backend",
     ],
     # #12450: worker components. The unit name is NOT derivable from the

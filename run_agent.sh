@@ -251,16 +251,17 @@ if [ -n "$PLAYWRIGHT_CONTAINER" ]; then
         PLAYWRIGHT_ENV_ARGS=(--env-file "$PROJECT_ROOT/docker/.env.secrets")
     fi
     docker compose "${PLAYWRIGHT_ENV_ARGS[@]}" -f "$PLAYWRIGHT_COMPOSE" up -d || {
-        # A container that is still up and healthy must not keep the backend from starting.
-        PLAYWRIGHT_STATE="$(docker inspect -f '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-            "$PLAYWRIGHT_CONTAINER" 2>/dev/null)"
-        if [ "$PLAYWRIGHT_STATE" = "running/healthy" ] || [ "$PLAYWRIGHT_STATE" = "running/" ]; then
+        # A running container may keep the backend starting only if it says its egress guard runs.
+        if curl -sf "http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health" 2>/dev/null \
+            | grep -q '"egress_guard":"running"'; then
             echo "⚠️  Could not update '$PLAYWRIGHT_CONTAINER'; continuing with the running container."
         else
-            echo "❌ Failed to bring up '$PLAYWRIGHT_CONTAINER'."
-            echo "   A container created outside this compose file has to be removed once:"
+            echo "❌ Failed to bring up '$PLAYWRIGHT_CONTAINER' with its egress guard."
+            echo "   A container created outside this compose file has to be removed once. Recreate it with:"
             echo "   docker rm -f $PLAYWRIGHT_CONTAINER"
-            echo "   then run this script again."
+            echo "   docker compose ${PLAYWRIGHT_ENV_ARGS[*]} -f $PLAYWRIGHT_COMPOSE up -d"
+            echo "   then run this script again. The VNC worker needs docker/.env.secrets first:"
+            echo "   bash docker/generate-secrets.sh"
             exit 1
         fi
     }
