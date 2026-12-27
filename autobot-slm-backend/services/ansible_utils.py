@@ -16,6 +16,7 @@ from autobot_shared.regex_whitespace import HSPACE, NOT_WS, WS
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from services.ansible_extra_vars import port_vars
+from services.code_tree_lock import TREE_BUSY_EXIT, TREE_BUSY_TEXT, reader_argv
 from services.process_group import KILL_GRACE_S
 
 # Common install locations checked when ansible-playbook isn't on PATH
@@ -144,6 +145,8 @@ def ansible_run_failure(output: str, host: str | None, returncode: int | None) -
     no-hosts markers are matched across the WHOLE output; a per-play skip is not one (#19762).
     Returns the text to report: the raw output on a non-zero exit, else the reason.
     """
+    if returncode == TREE_BUSY_EXIT:
+        return TREE_BUSY_TEXT  # #14570: the run never started, so its output says nothing
     if returncode != 0:
         return output
     for marker in _NO_HOSTS_MARKERS:
@@ -197,7 +200,7 @@ async def run_single_host_playbook(
     for var in (*extra_vars, f"ansible_user={ssh_user}", f"ansible_port={ssh_port}", _HOST_KEY_ARGS):
         cmd += ["-e", var]
     process = await asyncio.create_subprocess_exec(
-        *cmd,
+        *reader_argv(Path(ansible_dir), cmd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         cwd=str(ansible_dir),

@@ -2130,7 +2130,7 @@ onUnmounted(() => {
                   <ServiceStatusBadge :status="node.status" />
                 </td>
                 <td class="px-4 py-2 text-sm text-autobot-text-secondary">
-                  {{ t('orchestrationView.serviceCount', fleetServiceCount(node.node_id)) }}
+                  {{ t('orchestrationView.serviceCount', { count: fleetServiceCount(node.node_id) }, fleetServiceCount(node.node_id)) }}
                 </td>
                 <td class="px-4 py-2">
                   <div class="flex flex-wrap gap-1">
