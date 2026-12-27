@@ -329,6 +329,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   /**
    * The one way documents enter the store: a server read (#17530). The list is a projection of
    * the knowledge base, never accumulated locally, so ids and content are always the server's.
+   * A removal goes through it too.
    * The category counts are the server's as well (`readCategories`); the list can be cut, so it never recounts them.
    */
   function setDocuments(serverDocuments: KnowledgeDocument[]) {
@@ -654,7 +655,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   // Batch operations
   /** Takes the rows away and leaves the counts: after an approved delete the server's may already be without them. */
   function bulkDeleteDocuments(documentIds: string[]) {
-    documents.value = documents.value.filter(doc => !documentIds.includes(doc.id))
+    setDocuments(documents.value.filter(doc => !documentIds.includes(doc.id)))
 
     // Clear selection if any deleted document was selected
     if (selectedDocument.value && documentIds.includes(selectedDocument.value.id)) {
