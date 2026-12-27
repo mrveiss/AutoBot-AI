@@ -19,6 +19,7 @@ import tableSource from '../../../../libs/autobot-ui/src/components/BaseTable.vu
 import { px } from '../../../../libs/autobot-ui/src/components/__tests__/densityResolve'
 import { tokenResolver } from '../../../../libs/autobot-ui/src/components/__tests__/tokenResolve'
 import en from '@/locales/en.json'
+import appEntry from '@/main.ts?raw'
 import { useSlmDensity } from '@/composables/useSlmDensity'
 import GeneralSettings from './GeneralSettings.vue'
 
@@ -106,5 +107,11 @@ describe('the layout density setting', () => {
     await wrapper!.get('#slm-density').setValue('spacious')
     expect(sizes()).toEqual([52, 30])
     expect([table.html(), card.html()]).toEqual(markup)
+  })
+
+  it('reaches the kit in the app: the entry file loads its adapter after the app\'s own tokens', () => {
+    const at = (line: string) => appEntry.indexOf(`\nimport '${line}'\n`)
+    expect(at('./assets/styles/main.css')).toBeGreaterThan(-1)
+    expect(at('@autobot/ui/adapter')).toBeGreaterThan(at('./assets/styles/main.css'))
   })
 })

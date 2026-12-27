@@ -37,6 +37,8 @@ describe("ds-error-red-text (#23967)", () => {
     ["an arbitrary value with its type, once", "text-[color:var(--color-error)]"],
     ["an arbitrary property", "[color:var(--color-error)]"],
     ["the readable utility on the status pill, where both are one colour", "text-autobot-error bg-autobot-pill-bad-bg"],
+    ["it on hover only", "bg-autobot-pill-bad-bg hover:text-autobot-error"],
+    ["a card with the pill's background", `<div v-if="a > b" class="card p-4">\n<div\n  class="card p-4"\n  :class="ok ? '' : 'bg-autobot-pill-bad-bg'"\n>`],
   ])("TRIPS on %s", (_name, text) => {
     expect(count(text)).toBe(1);
   });
@@ -45,6 +47,8 @@ describe("ds-error-red-text (#23967)", () => {
     ["the readable utility", "text-autobot-error"],
     ["it with the pill on hover only", "text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg"],
     ["the pill's own pair", "bg-autobot-pill-bad-bg text-autobot-pill-bad-fg"],
+    ["a pill inside a card", '<div class="card">\n<span class="bg-autobot-pill-bad-bg text-autobot-pill-bad-fg">'],
+    ["a card that turns into the pill on hover", '<div class="card hover:bg-autobot-pill-bad-bg">'],
     ["the readable colour", "color: var(--alert-text);"],
     ["the kit's readable colour", "color: var(--aui-color-error-text);"],
     ["the text on a red fill", "color: var(--aui-color-error-contrast);"],
@@ -71,7 +75,7 @@ describe("ds-error-red-text (#23967)", () => {
       "autobot-frontend/src/assets/tailwind.css",
       "autobot-slm-frontend/src/assets/styles/slm-scheme.css",
     ]) {
-      expect(readFileSync(join(root, theme), "utf-8")).toContain("--text-color-autobot-error: var(--alert-text);");
+      expect(readFileSync(join(root, theme), "utf-8")).toMatch(/^\s*--text-color-autobot-error: var\(--alert-text\);/m);
     }
   });
 });
