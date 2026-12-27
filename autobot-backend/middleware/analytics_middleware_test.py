@@ -104,12 +104,41 @@ async def test_a_failing_controller_never_breaks_the_request(controller, monkeyp
 
 def test_configure_analytics_mounts_the_middleware_with_the_live_controller():
     from api.analytics_controller import analytics_controller
+    from project_state_tracker import track_api_request
 
     app = FastAPI()
     configure_analytics(app)
     mounted = [m for m in app.user_middleware if m.cls is AnalyticsMiddleware]
     assert len(mounted) == 1
     assert mounted[0].kwargs["analytics_controller"] is analytics_controller
+    assert mounted[0].kwargs["count_call"] is track_api_request
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["recorded", "the record failed"])
+async def test_a_call_is_counted_once_with_its_route_and_status(controller, monkeypatch, recorded):
+    monkeypatch.setattr(config.telemetry, "enabled", True)
+    if not recorded:
+        controller.track_api_call.side_effect = RuntimeError("redis down")
+    count_call = AsyncMock()
+    app = FastAPI()
+    app.add_middleware(AnalyticsMiddleware, analytics_controller=controller, count_call=count_call)
+
+    @app.get("/api/items/{item_id}")
+    async def item(item_id: str):
+        return {"id": item_id}
+
+    await _get(app, "/api/items/42")
+    await eventually(lambda: count_call.await_count == 1)
+    count_call.assert_awaited_once_with("/api/items/{item_id}", "GET", 200)
+
+
+async def test_an_opted_out_call_is_not_counted(controller, monkeypatch):
+    monkeypatch.setattr(config.telemetry, "enabled", False)
+    count_call = AsyncMock()
+    middleware = AnalyticsMiddleware(FastAPI(), analytics_controller=controller, count_call=count_call)
+    middleware._track(MagicMock(), "/api/ping", 0.01, 200)
+    assert not middleware._background_tasks
+    count_call.assert_not_awaited()
 
 
 async def test_a_handler_error_is_still_tracked_as_a_500(controller, monkeypatch):
