@@ -157,7 +157,7 @@ async def _record(db: Any, finding: Finding) -> bool:
     return False
 
 
-class Target(NamedTuple):
+class NodeRedisPorts(NamedTuple):
     """What to ask one node: the ports reported for *host*, those with a listener elsewhere, those of events."""
 
     node_id: str
@@ -209,7 +209,7 @@ def _reachable_redis(node_id: str, reported: list | None, is_public_address: Cal
     return [entry for entry in named if is_public_address(entry["address"])]
 
 
-def _target(node: Node, in_events: set[int], is_public_address: Callable[[str], bool]) -> Target:
+def _target(node: Node, in_events: set[int], is_public_address: Callable[[str], bool]) -> NodeRedisPorts:
     reported: set[int] = set()
     elsewhere: set[int] = set()
     for entry in _reachable_redis(node.node_id, node.listening_ports, is_public_address):
@@ -220,10 +220,10 @@ def _target(node: Node, in_events: set[int], is_public_address: Callable[[str], 
             node.node_id,
             sorted(elsewhere),
         )
-    return Target(node.node_id, node.ip_address, reported, elsewhere, in_events)
+    return NodeRedisPorts(node.node_id, node.ip_address, reported, elsewhere, in_events)
 
 
-async def _look(target: Target, findings: list[Finding]) -> None:
+async def _look(target: NodeRedisPorts, findings: list[Finding]) -> None:
     """Ask the ports of one node, one after the other; *findings* has what is known when the time ends."""
     for port in target.in_order():
         try:
@@ -238,7 +238,7 @@ async def _look(target: Target, findings: list[Finding]) -> None:
         findings.append(Finding(target.node_id, port, is_open))
 
 
-async def _findings_of(target: Target) -> list[Finding]:
+async def _findings_of(target: NodeRedisPorts) -> list[Finding]:
     """What the ports of one node answered within the node's time; a port not reached by then is not in it."""
     findings: list[Finding] = []
     try:
@@ -252,7 +252,7 @@ async def _findings_of(target: Target) -> list[Finding]:
     return findings
 
 
-async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> list[Target]:
+async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> list[NodeRedisPorts]:
     """Every node with something to ask."""
     nodes = (await db.execute(select(Node))).scalars().all()
     in_events: dict[str, set[int]] = {}
@@ -295,7 +295,7 @@ async def record_open_redis(
         wanted = await _what_to_ask(db, is_public_address)
     asking, recording = asyncio.Semaphore(_AT_ONCE), asyncio.Lock()
 
-    async def check(target: Target) -> int:
+    async def check(target: NodeRedisPorts) -> int:
         async with asking:
             findings = await _findings_of(target)
         async with recording:

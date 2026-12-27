@@ -64,15 +64,15 @@ _NAMING_OPTIONS = set(
 _QUOTING = re.compile(r"""'(?P<raw>[^']*)'|"(?P<text>(?:[^"\\]|\\.)*)"|\\(?P<one>.)""", re.S)
 
 
-class Settings(NamedTuple):
+class RedisSettings(NamedTuple):
     """What one Redis is given: its addresses, whether protected mode is off, whether a password is always set."""
 
     binds: tuple[str, ...] = ()
     unprotected: bool = False
     password: bool = False
 
-    def also(self, other: Settings) -> Settings:
-        return Settings(
+    def also(self, other: RedisSettings) -> RedisSettings:
+        return RedisSettings(
             self.binds + other.binds, self.unprotected or other.unprotected, self.password or other.password
         )
 
@@ -90,7 +90,7 @@ def _is_loopback(address: str) -> bool:
         return False
 
 
-def _settings(pairs: Iterable[tuple[str, list[str]]], unprotected: bool) -> Settings:
+def _settings(pairs: Iterable[tuple[str, list[str]]], unprotected: bool) -> RedisSettings:
     """The settings in *pairs* of a name and its values. A later password replaces an earlier one, as in Redis."""
     binds, passwords = [], {}
     for name, values in pairs:
@@ -98,10 +98,10 @@ def _settings(pairs: Iterable[tuple[str, list[str]]], unprotected: bool) -> Sett
             binds += [address for value in values for address in value.split()]
         elif name in _PASSWORDS:
             passwords[name] = any(values)
-    return Settings(tuple(binds), unprotected, any(passwords.values()))
+    return RedisSettings(tuple(binds), unprotected, any(passwords.values()))
 
 
-def _from_flags(arguments: list[str], launcher: bool) -> Settings:
+def _from_flags(arguments: list[str], launcher: bool) -> RedisSettings:
     """``--name value value``: a value ends at the next flag, and what stands inside an argument is no flag."""
     pairs: list[tuple[str, list[str]]] = []
     for argument in arguments:
@@ -114,7 +114,7 @@ def _from_flags(arguments: list[str], launcher: bool) -> Settings:
     return _settings(pairs, protection[-1] != ["yes"] if protection else launcher)
 
 
-def _from_configuration(text: str, launcher_reads_it: bool) -> Settings:
+def _from_configuration(text: str, launcher_reads_it: bool) -> RedisSettings:
     """A Redis configuration. The launcher reads it with protected mode off; one without a ``bind`` is no such file."""
     lines = [line.split(None, 1) for line in code_text(text, name="redis.conf").splitlines() if line.strip()]
     pairs = [(line[0].lower(), [_unquoted(line[1].strip())] if len(line) > 1 else []) for line in lines]
@@ -161,7 +161,7 @@ def _is_redis_image(image: Any) -> bool:
     return re.split("[:@]", name)[0] in _IMAGES
 
 
-def _from_command(words: list[str], in_image: bool = False) -> Iterator[Settings]:
+def _from_command(words: list[str], in_image: bool = False) -> Iterator[RedisSettings]:
     """Every Redis that one command starts, also one inside a quoted command (``sh -c "…"``)."""
     run = _from_container_run(words)
     if run is not None:
@@ -179,7 +179,7 @@ def _from_command(words: list[str], in_image: bool = False) -> Iterator[Settings
         yield _from_flags(words, launcher=False)  # whatever this starts, these are flags of Redis
 
 
-def _from_word(word: str, in_image: bool) -> Iterator[Settings]:
+def _from_word(word: str, in_image: bool) -> Iterator[RedisSettings]:
     """What one word holds: flags assigned to a variable, or commands of its own."""
     for found in _SUBSTITUTED.finditer(word):
         yield from _from_shell(found["new"] or found["old"] or "")
@@ -191,7 +191,7 @@ def _from_word(word: str, in_image: bool) -> Iterator[Settings]:
         yield from _from_shell(word, in_image=in_image)
 
 
-def _from_container_run(words: list[str]) -> Iterator[Settings] | None:
+def _from_container_run(words: list[str]) -> Iterator[RedisSettings] | None:
     """``docker run`` with a Redis image, else None."""
     if not ({"docker", "podman"} & {word.rpartition("/")[2] for word in words} and {"run", "create"} & set(words)):
         return None
@@ -202,21 +202,21 @@ def _from_container_run(words: list[str]) -> Iterator[Settings] | None:
     return None
 
 
-def _from_container(command: list[str], redis_args: str) -> Iterator[Settings]:
+def _from_container(command: list[str], redis_args: str) -> Iterator[RedisSettings]:
     """A container of a Redis image: protected mode is off unless a flag of the command turns it on."""
     given = _from_flags(_flag_words(redis_args), launcher=False)
     started = list(_from_command(command, in_image=True)) or [_from_flags(command, launcher=True)]
     yield from (settings.also(given) for settings in started)
 
 
-def _from_shell(text: str, launcher_reads_it: bool = False, in_image: bool = False) -> Iterator[Settings]:
+def _from_shell(text: str, launcher_reads_it: bool = False, in_image: bool = False) -> Iterator[RedisSettings]:
     for document in _HEREDOC.finditer(text):
         yield from _from_text(document["body"] + "\n", launcher_reads_it)
     for command in _commands(_HEREDOC.sub(lambda found: found["rest"], text)):
         yield from _from_command(command, in_image)
 
 
-def _from_text(text: str, launcher_reads_it: bool) -> Iterator[Settings]:
+def _from_text(text: str, launcher_reads_it: bool) -> Iterator[RedisSettings]:
     """A text inside another file: a command, or with several lines also a configuration or a YAML file."""
     if text.startswith(f"{_ARGS_VARIABLE}=") and "\n" not in text.strip():
         yield _from_flags(_flag_words(text.partition("=")[2]), launcher=True)
@@ -236,7 +236,7 @@ def _documents(text: str) -> list:
     return list(yaml.load_all(text, Loader=yaml.BaseLoader))  # nosec B506  # builds only str, list and dict
 
 
-def _from_yaml(node: Any, launcher_reads_it: bool) -> Iterator[Settings]:
+def _from_yaml(node: Any, launcher_reads_it: bool) -> Iterator[RedisSettings]:
     if isinstance(node, dict):
         yield from _from_mapping(node, launcher_reads_it)
     elif isinstance(node, list) and any(isinstance(item, str) and item.startswith("--") for item in node):
@@ -252,7 +252,7 @@ _COMMAND_KEYS = ("entrypoint", "command", "args")
 _ENVIRONMENT_KEYS = ("environment", "env")
 
 
-def _from_mapping(node: dict, launcher_reads_it: bool) -> Iterator[Settings]:
+def _from_mapping(node: dict, launcher_reads_it: bool) -> Iterator[RedisSettings]:
     """One service, task or other mapping; what a container is made of is read together."""
     for merged in node["<<"] if isinstance(node.get("<<"), list) else [node.get("<<")]:
         node = {**merged, **node} if isinstance(merged, dict) else node

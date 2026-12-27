@@ -351,5 +351,5 @@ def test_a_finding_is_recorded_while_another_node_is_still_being_asked(monkeypat
 
 
 def test_ports_of_events_and_known_redis_ports_are_asked_first() -> None:
-    target = check.Target("db", "192.0.2.8", {1, config.port.redis, 9000}, set(), {9001})
+    target = check.NodeRedisPorts("db", "192.0.2.8", {1, config.port.redis, 9000}, set(), {9001})
     assert target.in_order() == [9001, config.port.redis, 1, 9000]
