@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import subprocess  # nosec B404  # only the exception type
 import sys
 from pathlib import Path
 
@@ -63,6 +64,37 @@ def test_a_fragment_without_frontmatter_is_refused_too(tree):
         compile_changelog.load_fragments(tree)
     assert "3-bare.md: no frontmatter" in str(refused.value)
     assert "4-slip.md: unknown type 'feature'" in str(refused.value), "every bad file is named in one run"
+
+
+def test_a_quoted_type_is_read_as_yaml(tree):
+    for name, line in (
+        ("1-value.md", 'type: "fix"'),
+        ("2-key.md", '"type": security'),
+        ("3-note.md", "type: docs # why"),
+    ):
+        (tree / name).write_text(f"---\n{line}\nissue: 0012\n---\nText.\n", encoding="utf-8")
+    fragments = compile_changelog.load_fragments(tree)
+    assert [f["type"] for f in fragments] == ["fix", "security", "docs"]
+    assert {f["issue"] for f in fragments} == {"0012"}, "a number stays as written"
+
+
+@pytest.mark.parametrize(
+    ("frontmatter", "reason"),
+    [
+        ('"type": fixed', "unknown type 'fixed'"),
+        ("scope: backend", "no type"),
+        ("type:", "no type"),
+        ("type: [fix, docs]", "'type' must be a single value"),
+        ("type: fix\nissue: [1, 2]", "'issue' must be a single value"),
+        ("type: fix: docs", "frontmatter is not valid YAML"),
+        ("- fix", "frontmatter has no 'key: value' lines"),
+    ],
+)
+def test_a_field_that_cannot_be_read_is_refused_with_its_reason(tree, monkeypatch, frontmatter, reason):
+    (tree / "6-odd.md").write_text(f"---\n{frontmatter}\n---\nText.\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        _run(monkeypatch, "--check")
+    assert f"6-odd.md: {reason}" in str(stopped.value.code)
 
 
 def test_check_fails_on_a_bad_fragment_and_writes_nothing_on_a_good_one(tree, monkeypatch, capsys):
@@ -156,6 +188,23 @@ def test_a_shallow_checkout_links_no_pull_request_instead_of_its_oldest_merge(la
     notes = compile_changelog.compile_fragments("v9.9.9", None)
     assert "/pull/" not in _note(notes, "1-single.md"), "#503 did not land this fragment"
     assert "the checkout is shallow" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("slow", ["rev-parse", "log"])
+def test_a_git_query_that_takes_too_long_costs_the_links_not_the_notes(landed, monkeypatch, capsys, slow):
+    real = compile_changelog.run_git
+
+    def _git(argv, **options):
+        if argv[0] == slow:
+            raise subprocess.TimeoutExpired(cmd=["git", *argv], timeout=30)
+        return real(argv, **options)
+
+    monkeypatch.setattr(compile_changelog, "run_git", _git)
+    _run(monkeypatch, "--version", "v9.9.9")
+    notes = (landed / "changelog" / "v9.9.9.md").read_text(encoding="utf-8")
+    assert "Entry 1-single.md." in notes and "/pull/501)" not in notes
+    assert "/pull/77)" in _note(notes, "3-typed.md"), "a number written in the fragment needs no git"
+    assert "git took longer than 30 seconds" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("value", ["", "0", "00", "0000", "TBD"])

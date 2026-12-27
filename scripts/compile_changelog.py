@@ -19,7 +19,7 @@ Each fragment has YAML frontmatter:
     ---
     Description of the change.
 
-A fragment without that frontmatter, or with another type, is refused by name (#23992):
+A fragment without that frontmatter, without a type or with another one, is refused by name (#23992):
 it used to be left out of the release notes without a word. ``--check`` only looks for
 such fragments; the pre-commit gate runs it on every pull request.
 
@@ -33,9 +33,12 @@ fragments are moved to changelog/{version}/fragments/ for reference.
 import argparse
 import re
 import shutil
+import subprocess  # nosec B404  # only the exception type; the calls go through run_git
 import sys
 from datetime import date
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).parent.parent
 UNRELEASED_DIR = REPO_ROOT / "changelog" / "unreleased"
@@ -73,35 +76,39 @@ class FragmentError(ValueError):
     """One or more changelog fragments that cannot be compiled (#23992)."""
 
 
-def parse_fragment(path: Path) -> dict | None:
-    """#18093: a NINTH front-matter variant, and `find("---", 3)` was not line-anchored.
+def _fields(raw: str) -> dict[str, str]:
+    """The frontmatter's fields, read as YAML; each value stays the text that was written, so ``0012`` is not octal."""
+    try:
+        root = yaml.compose(raw, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as exc:
+        raise FragmentError(f"frontmatter is not valid YAML: {' '.join(str(exc).split())}") from exc
+    if not isinstance(root, yaml.MappingNode):
+        raise FragmentError("frontmatter has no 'key: value' lines")
+    fields = dict.fromkeys(("type", "scope", "issue", "pr"), "")
+    for key, value in root.value:
+        if not isinstance(key, yaml.ScalarNode) or key.value not in fields:
+            continue
+        if not isinstance(value, yaml.ScalarNode):
+            raise FragmentError(f"'{key.value}' must be a single value")
+        fields[key.value] = value.value.strip()
+    return fields
 
-    A `---` inside a value truncated the block: for `title: a --- b` it captured
-    `'title: a'` and dropped every key after it. `split_frontmatter` requires the fence
-    to be a line of its own.
+
+def parse_fragment(path: Path) -> dict[str, str]:
+    """The fields and text of one fragment; raises :class:`FragmentError` with the reason it cannot be compiled.
+
+    `split_frontmatter` requires each `---` fence to be a line of its own, so one inside a value cuts nothing (#18093).
     """
-    text = path.read_text(encoding="utf-8").strip()
-    raw, remainder = split_frontmatter(text)
+    raw, remainder = split_frontmatter(path.read_text(encoding="utf-8").strip())
     if raw is None:
-        return None
-
-    frontmatter = raw.strip()
-    body = remainder.strip()
-
-    meta: dict = {}
-    for line in frontmatter.splitlines():
-        if ":" in line:
-            key, _, val = line.partition(":")
-            meta[key.strip()] = val.strip()
-
-    return {
-        "type": meta.get("type", "chore").lower(),
-        "scope": meta.get("scope", ""),
-        "issue": meta.get("issue", ""),
-        "pr": meta.get("pr", ""),
-        "body": body,
-        "file": path.name,
-    }
+        raise FragmentError("no frontmatter between two '---' lines")
+    fields = _fields(raw)
+    fields["type"] = fields["type"].lower()
+    if not fields["type"]:
+        raise FragmentError("no type")
+    if fields["type"] not in TYPE_ORDER:
+        raise FragmentError(f"unknown type '{fields['type']}'")
+    return {**fields, "body": remainder.strip(), "file": path.name}
 
 
 def link_number(value: str) -> str:
@@ -116,7 +123,16 @@ def _single_pull(subject: str) -> str:
 
 
 def landing_pulls(repo: Path, ref: str = LANDING_REF) -> dict[str, str]:
-    """``{fragment file name: PR number or ""}`` from the latest first-parent commit that added each fragment."""
+    """``{fragment file name: PR number or ""}``; empty when git cannot tell in time, the links are optional."""
+    try:
+        return _pulls_from_history(repo, ref)
+    except subprocess.TimeoutExpired as exc:
+        print(f"warning: no PR links derived, git took longer than {exc.timeout} seconds", file=sys.stderr)
+        return {}
+
+
+def _pulls_from_history(repo: Path, ref: str) -> dict[str, str]:
+    """The number for each fragment, from the latest first-parent commit that added it."""
     if run_git(["rev-parse", "--is-shallow-repository"], cwd=repo).stdout.strip() == "true":
         # The oldest commit of a shallow checkout reads as having added every older fragment: a wrong link for each.
         print("warning: no PR links derived, the checkout is shallow", file=sys.stderr)
@@ -169,13 +185,10 @@ def load_fragments(directory: Path) -> list[dict]:
     """The parsed fragments of *directory*; raises :class:`FragmentError` naming every file that would be dropped."""
     fragments, problems = [], []
     for path in fragment_paths(directory):
-        fragment = parse_fragment(path)
-        if fragment is None:
-            problems.append(f"{path.name}: no frontmatter between two '---' lines")
-        elif fragment["type"] not in TYPE_ORDER:
-            problems.append(f"{path.name}: unknown type '{fragment['type']}'")
-        else:
-            fragments.append(fragment)
+        try:
+            fragments.append(parse_fragment(path))
+        except FragmentError as exc:
+            problems.append(f"{path.name}: {exc}")
     if problems:
         listed = "\n".join(f"  {problem}" for problem in problems)
         raise FragmentError(f"changelog fragments that cannot be compiled:\n{listed}\nallowed: {', '.join(TYPE_ORDER)}")
