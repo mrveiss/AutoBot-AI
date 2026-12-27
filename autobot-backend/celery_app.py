@@ -338,6 +338,7 @@ celery_app.conf.beat_schedule = {
     "audit-chain-verify": {
         "task": "tasks.verify_audit_chain",
         "schedule": timedelta(seconds=AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_VERIFY_INTERVAL_SECONDS},  # no backlog after a worker outage
     },
     "audit-chain-verify-full-daily": {
         "task": "tasks.verify_audit_chain",
@@ -347,6 +348,7 @@ celery_app.conf.beat_schedule = {
     "audit-chain-publish-head": {
         "task": "tasks.publish_audit_chain_head",
         "schedule": timedelta(seconds=AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS),
+        "options": {"expires": AUDIT_CHAIN_PUBLISH_INTERVAL_SECONDS},
     },
     # GH#8995: data-hygiene retention tasks (nightly, staggered to avoid Redis contention)
     # All tasks are no-ops when their respective retention_days == 0 (safe default).

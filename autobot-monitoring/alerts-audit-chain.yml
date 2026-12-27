@@ -15,7 +15,7 @@ groups:
     interval: 1m
     rules:
       # The window is twice the default verification interval (one hour), so a fault that
-      # stays in place keeps the alert firing between runs.
+      # stays in place keeps the alert firing between runs. Widen it with that interval.
       - alert: AuditChainVerificationFailed
         expr: sum by (kind) (increase(autobot_audit_chain_verification_failures_total[2h])) > 0
         labels:
@@ -25,13 +25,13 @@ groups:
           summary: "The audit log failed its integrity check ({{ $labels.kind }})"
           description: >
             A verification of the audit_logs hash chain reported {{ $labels.kind }}: audit
-            records were changed, removed or added outside the application. No operation is
-            blocked. Read the finding and its sequence number in the audit integrity result,
-            and keep the database as it is until it has been looked at.
+            records, or the chain's published head, are not what the application wrote. No
+            operation is blocked. Read the finding and its sequence number in the audit
+            integrity result, and keep the database as it is until it has been looked at.
           runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
 
-      # audit_logs only grows, so its last sequence number never goes down. This fires within
-      # a minute or two of a cut tail, without waiting for the next verification.
+      # audit_logs only grows, so its last sequence number never goes down. New rows can refill
+      # a cut before the next sample; the publication then starts a verification, which reports it above.
       - alert: AuditChainHeadDecreased
         expr: resets(autobot_audit_chain_head_seq[1h]) > 0
         labels:
@@ -42,4 +42,36 @@ groups:
           description: >
             The last sequence number of the audit_logs hash chain went down in the last hour.
             Rows were removed, or the database was restored from an older copy.
+          runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+
+      # Nothing above can fire when the checks themselves stop: a missing key, a full run over its
+      # time limit, or a stopped worker. The limits are three hourly runs and two daily ones.
+      - alert: AuditChainVerificationStale
+        expr: >
+          time() - autobot_audit_chain_last_success_timestamp_seconds{scope="new_rows"} > 10800
+          or
+          time() - autobot_audit_chain_last_success_timestamp_seconds{scope="full"} > 180000
+        for: 5m
+        labels:
+          severity: warning
+          component: audit
+        annotations:
+          summary: "The audit log has had no clean integrity check for too long ({{ $labels.scope }})"
+          description: >
+            The scheduled verification of the audit_logs hash chain has not finished cleanly
+            in the expected time. Check the background worker and its log.
+          runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+
+      # Not known is not the same as fine: Redis away, or no clean run since the install.
+      - alert: AuditChainVerificationUnknown
+        expr: absent(autobot_audit_chain_last_success_timestamp_seconds{scope="new_rows"})
+        for: 3h
+        labels:
+          severity: warning
+          component: audit
+        annotations:
+          summary: "It is not known whether the audit log is intact"
+          description: >
+            No clean verification of the audit_logs hash chain has been reported for three
+            hours. The published state in Redis cannot be read, or no run has finished yet.
           runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"

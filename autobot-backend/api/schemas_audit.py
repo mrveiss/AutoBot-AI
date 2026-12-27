@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Response models of the audit-log query API (``api/audit.py``)."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -72,6 +72,7 @@ class AuditIntegrityReport(BaseModel):
     findings: List[AuditIntegrityFinding]
     tail_check: str
     mark_rebuilt_at: Optional[str] = None
+    finding_counts: Dict[str, int]
 
 
 class AuditIntegrityStatus(BaseModel):

@@ -8,14 +8,16 @@ A hash chain cannot show that its last rows were deleted: the rows left still ve
 published here, outside the table the audit writer controls, and ``integrity.verify_chain`` compares
 the table with it. Four keys under ``KEY_PREFIX``:
 
-* ``head``: the high-water mark, the highest head ever published. Sealed with the chain key.
-* ``checkpoint``: the last row a clean verification reached. Sealed with the chain key.
+* ``head``: the high-water mark, the last head published. Sealed with the chain key.
+* ``checkpoint``: the last row a clean verification reached. Sealed with the chain key, and compared
+  like the mark, so losing one of the two does not lose the evidence of a cut tail.
 * ``result``: the last verification report, so every process answers with the same one.
-* ``state``: the counters and times the metrics are built from.
+* ``state``: the counters and times behind the metrics, and ``generation``, which each failure raises.
 
-The mark and the checkpoint are written by compare-and-set against the value the caller read, so a
-slower writer can never put an older one back. Redis trouble never raises from here: the caller is
-told the state is unavailable and says so in its report.
+A run reads all of it once, before it reads the table (:func:`read_published`), and every write names
+what that read saw: a run that was overtaken cannot put an older head back or store a clean result
+over a failure. An unreachable Redis never raises from here; the caller is told the state is
+``unavailable`` and says so in its report.
 """
 
 from __future__ import annotations
@@ -23,10 +25,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable, TypeVar
 
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, ResponseError
 
 from autobot_shared import audit_chain
 from autobot_shared.audit_chain_writer import chain_key
@@ -46,55 +49,83 @@ CHECKPOINT_KEY = f"{KEY_PREFIX}:checkpoint"
 RESULT_KEY = f"{KEY_PREFIX}:result"
 STATE_KEY = f"{KEY_PREFIX}:state"
 
-# ``SealedRead.status``.
+# ``Published.status``: what was found in place of the high-water mark.
 FOUND = "found"
 MISSING = "missing"
 INVALID = "invalid"
 UNAVAILABLE = "unavailable"
 
+# What a clean run covered, as the label of the last-success time.
+SCOPE_NEW_ROWS = "new_rows"
+SCOPE_FULL = "full"
+
 _HEAD_FIELD = "head_seq"
-_LAST_OK_FIELD = "last_ok"
+_GENERATION_FIELD = "generation"
+_LAST_OK_FIELD = "last_ok:"
 _FAILED_FIELD = "failed:"
 
-#: Set KEYS[1] to ARGV[2] only while it still holds ARGV[1] ('' = absent).
-_COMPARE_AND_SET = """
-if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+#: Set KEYS[1] to ARGV[2] only while it still holds ARGV[1] ('' = absent, or not a string at all).
+_REPLACE_MARK = """
+local current = redis.pcall('GET', KEYS[1])
+if type(current) ~= 'string' then current = '' end
+if current ~= ARGV[1] then return 0 end
 redis.call('SET', KEYS[1], ARGV[2])
+return 1
+"""
+#: Set hash field ARGV[1] to ARGV[3] only while it still holds ARGV[2] ('' = absent).
+_REPLACE_FIELD = """
+if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+return 1
+"""
+#: Store a clean run (checkpoint ARGV[3], result ARGV[4], time ARGV[5] under the fields after it) only while
+#: the generation field ARGV[1] still holds ARGV[2], so never over a failure recorded since the run began.
+_STORE_SUCCESS = """
+if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
+if ARGV[3] ~= '' then redis.call('SET', KEYS[2], ARGV[3]) end
+redis.call('SET', KEYS[3], ARGV[4])
+for i = 6, #ARGV do redis.call('HSET', KEYS[1], ARGV[i], ARGV[5]) end
 return 1
 """
 
 
 @dataclass(frozen=True)
 class HeadMark:
-    """A chained row, named by position and hash; ``rebuilt_at`` when a lost mark was made again from the table."""
+    """A chained row, named by position and hash."""
 
     seq: int
     hash: str
+    #: When a lost or unreadable mark was made again from the table.
     rebuilt_at: str | None = None
+    #: The first break found at the tail (``kind``, ``seq``, ``detail``, ``at``); it stays until a person clears it.
+    broken: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
-class SealedRead:
-    """What a sealed key held: its status, the mark when it verified, and the raw value for compare-and-set."""
+class Published:
+    """Everything a run needs from Redis, read at one moment, with the raw values its writes are checked against."""
 
     status: str
     mark: HeadMark | None = None
-    raw: str = ""
+    checkpoint: HeadMark | None = None
+    mark_raw: bytes = b""
+    live_head: bytes = b""
+    generation: bytes = b""
 
 
 @dataclass
 class ChainState:
-    """What the metrics export: the live head as last seen, the last clean run, and failures by finding kind."""
+    """What the metrics export: the live head as last seen, the last clean run per scope, failures by kind."""
 
     head_seq: int | None = None
-    last_ok: float | None = None
+    last_ok: dict[str, float] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
 
 
 async def _with_redis(operation: Callable[[Any], Awaitable[T]], default: T) -> T:
-    """*operation* on the client, or *default* (logged) when Redis cannot be used."""
+    """*operation* on a bytes client, or *default* (logged) when Redis cannot be used."""
     try:
-        client = await get_async_redis_client(database="main")
+        client = await get_async_redis_client(database="main", decode_responses=False)
         if client is not None:
             return await operation(client)
         logger.warning("audit chain: Redis unavailable, the published state was not used")
@@ -114,7 +145,7 @@ def _sealed(key: str, mark: HeadMark) -> str:
     return json.dumps({"body": body, "mac": _seal_mac(key, body)})
 
 
-def _opened(key: str, raw: str) -> HeadMark | None:
+def _opened(key: str, raw: bytes) -> HeadMark | None:
     """The mark in *raw*, or None when it is malformed or was not sealed with the chain key."""
     try:
         envelope = json.loads(raw)
@@ -126,81 +157,98 @@ def _opened(key: str, raw: str) -> HeadMark | None:
         return None
 
 
-async def _read_sealed(key: str) -> SealedRead:
-    async def _get(client: Any) -> SealedRead:
-        raw = decode_redis_value(await client.get(key))
-        if not raw:
-            return SealedRead(MISSING)
-        mark = _opened(key, raw)
-        return SealedRead(FOUND if mark else INVALID, mark, raw)
-
-    return await _with_redis(_get, SealedRead(UNAVAILABLE))
+def _bytes_or_empty(value: Any) -> bytes:
+    """A pipeline reply as bytes; a key of the wrong type answers with an error, which reads as empty."""
+    return value if isinstance(value, bytes) else b""
 
 
-async def _replace_sealed(key: str, expected: SealedRead, mark: HeadMark) -> bool:
-    async def _set(client: Any) -> bool:
-        return bool(await client.eval(_COMPARE_AND_SET, 1, key, expected.raw, _sealed(key, mark)))
+async def read_published() -> Published:
+    """All of the published state. Read it BEFORE the table: a row committed in between must not look removed."""
 
-    return await _with_redis(_set, False)
+    async def _read(client: Any) -> Published:
+        pipe = client.pipeline(transaction=True)
+        pipe.get(MARK_KEY)
+        pipe.get(CHECKPOINT_KEY)
+        pipe.hget(STATE_KEY, _HEAD_FIELD)
+        pipe.hget(STATE_KEY, _GENERATION_FIELD)
+        head, checkpoint, live, generation = await pipe.execute(raise_on_error=False)
+        raw = _bytes_or_empty(head)
+        mark = _opened(MARK_KEY, raw) if raw else None
+        absent = not raw and not isinstance(head, ResponseError)
+        return Published(
+            status=FOUND if mark else MISSING if absent else INVALID,
+            mark=mark,
+            checkpoint=_opened(CHECKPOINT_KEY, _bytes_or_empty(checkpoint)),
+            mark_raw=raw,
+            live_head=_bytes_or_empty(live),
+            generation=_bytes_or_empty(generation),
+        )
 
-
-async def read_mark() -> SealedRead:
-    """The high-water mark. Read it BEFORE the table: a row committed in between must not look removed."""
-    return await _read_sealed(MARK_KEY)
-
-
-async def replace_mark(expected: SealedRead, mark: HeadMark) -> bool:
-    """Publish *mark* if the stored one is still *expected*; whether it was published."""
-    return await _replace_sealed(MARK_KEY, expected, mark)
-
-
-async def read_checkpoint() -> SealedRead:
-    """The last row a clean verification reached."""
-    return await _read_sealed(CHECKPOINT_KEY)
-
-
-async def replace_checkpoint(expected: SealedRead, mark: HeadMark) -> bool:
-    """Move the checkpoint to *mark* if it is still *expected*; False after a failure dropped it meanwhile."""
-    return await _replace_sealed(CHECKPOINT_KEY, expected, mark)
+    return await _with_redis(_read, Published(UNAVAILABLE))
 
 
-async def record_success(summary: dict[str, Any], when: float) -> None:
-    """Store a clean result and its time."""
+async def replace_mark(published: Published, mark: HeadMark) -> bool:
+    """Publish *mark* if the stored one is still the one *published* saw; whether it was published."""
 
-    async def _write(client: Any) -> None:
-        await client.set(RESULT_KEY, json.dumps(summary))
-        await client.hset(STATE_KEY, _LAST_OK_FIELD, when)
+    async def _replace(client: Any) -> bool:
+        return bool(await client.eval(_REPLACE_MARK, 1, MARK_KEY, published.mark_raw, _sealed(MARK_KEY, mark)))
 
-    await _with_redis(_write, None)
+    return await _with_redis(_replace, False)
 
 
-async def record_failure(summary: dict[str, Any], kinds: set[str]) -> None:
+async def record_live_head(published: Published, seq: int) -> None:
+    """Store the head the table has now. It can go down, so a reader that was overtaken must not write its older one."""
+
+    async def _replace(client: Any) -> None:
+        await client.eval(_REPLACE_FIELD, 1, STATE_KEY, _HEAD_FIELD, published.live_head, seq)
+
+    await _with_redis(_replace, None)
+
+
+async def record_success(
+    published: Published,
+    summary: dict[str, Any],
+    checkpoint: HeadMark | None,
+    when: float,
+    scopes: Iterable[str],
+) -> bool:
+    """Store a clean result, its checkpoint and its time for each of *scopes*; False if a failure came first."""
+    sealed = _sealed(CHECKPOINT_KEY, checkpoint) if checkpoint else ""
+    fields = [_LAST_OK_FIELD + scope for scope in scopes]
+
+    async def _store(client: Any) -> bool:
+        keys = (STATE_KEY, CHECKPOINT_KEY, RESULT_KEY)
+        args = (_GENERATION_FIELD, published.generation, sealed, json.dumps(summary), when, *fields)
+        return bool(await client.eval(_STORE_SUCCESS, len(keys), *keys, *args))
+
+    return await _with_redis(_store, False)
+
+
+async def record_failure(summary: dict[str, Any], kinds: Iterable[str]) -> None:
     """Store a failed result, count each finding kind once, and drop the checkpoint: the next run is a full one."""
 
-    async def _write(client: Any) -> None:
-        await client.set(RESULT_KEY, json.dumps(summary))
-        await client.delete(CHECKPOINT_KEY)
+    async def _store(client: Any) -> None:
+        pipe = client.pipeline(transaction=True)
+        pipe.hincrby(STATE_KEY, _GENERATION_FIELD, 1)
+        pipe.set(RESULT_KEY, json.dumps(summary))
+        pipe.delete(CHECKPOINT_KEY)
         for kind in sorted(kinds):
-            await client.hincrby(STATE_KEY, _FAILED_FIELD + kind, 1)
+            pipe.hincrby(STATE_KEY, _FAILED_FIELD + kind, 1)
+        await pipe.execute()
 
-    await _with_redis(_write, None)
-
-
-async def record_live_head(seq: int) -> None:
-    """Store the head the table has now, which unlike the mark can go down."""
-
-    async def _write(client: Any) -> None:
-        await client.hset(STATE_KEY, _HEAD_FIELD, seq)
-
-    await _with_redis(_write, None)
+    await _with_redis(_store, None)
 
 
 async def stored_result() -> dict[str, Any] | None:
     """The last recorded report of any process, or None."""
 
     async def _get(client: Any) -> dict[str, Any] | None:
-        raw = decode_redis_value(await client.get(RESULT_KEY))
-        return json.loads(raw) if raw else None
+        raw = await client.get(RESULT_KEY)
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError:
+            logger.warning("audit chain: the stored result is not readable")
+            return None
 
     return await _with_redis(_get, None)
 
@@ -210,10 +258,11 @@ async def read_state() -> ChainState | None:
 
     async def _get(client: Any) -> ChainState:
         stored = {decode_redis_value(k): decode_redis_value(v) for k, v in (await client.hgetall(STATE_KEY)).items()}
-        head, last_ok = stored.get(_HEAD_FIELD), stored.get(_LAST_OK_FIELD)
+        head = stored.get(_HEAD_FIELD)
+        times = {scope: stored.get(_LAST_OK_FIELD + scope) for scope in (SCOPE_NEW_ROWS, SCOPE_FULL)}
         return ChainState(
             head_seq=int(head) if head else None,
-            last_ok=float(last_ok) if last_ok else None,
+            last_ok={scope: float(when) for scope, when in times.items() if when},
             failures={kind: int(stored.get(_FAILED_FIELD + kind) or 0) for kind in audit_chain.FINDING_KINDS},
         )
 

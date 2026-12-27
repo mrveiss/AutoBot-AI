@@ -86,7 +86,7 @@ register_env_var(
         default="audit_chain",
         description=(
             "Redis key prefix of the published audit chain head, checkpoint, last result and counters (#22005). "
-            "Changing it leaves the old head behind: the next verification reports the mark as rebuilt; read by "
+            "Changing it leaves the old head behind: the next verification reports it as rebuilt; read by "
             "autobot-backend/services/audit/chain_head.py."
         ),
         component="security",
@@ -101,6 +101,19 @@ register_env_var(
         description=(
             "Longest a metrics scrape waits for the audit chain state in Redis before leaving those series out "
             "(#22005). Values below 0.1 are raised to 0.1; read by autobot-backend/services/audit/chain_watch.py."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_AUDIT_VERIFY_MAX_FINDINGS",
+        type=int,
+        default=200,
+        description=(
+            "Findings one audit chain verification lists (#22005); past it they are counted by kind only. "
+            "Values below 1 are raised to 1; read by autobot-backend/services/audit/integrity.py."
         ),
         component="security",
     )

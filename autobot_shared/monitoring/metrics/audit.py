@@ -41,7 +41,7 @@ class _AuditChainCollector:
 
     def __init__(self) -> None:
         self.head_seq: int | None = None
-        self.last_ok: float | None = None
+        self.last_ok: Mapping[str, float] = {}
         self.failures: Mapping[str, int] = {}
 
     def collect(self) -> Iterator[Metric]:
@@ -51,10 +51,11 @@ class _AuditChainCollector:
             head.add_metric([], self.head_seq)
         last_ok = GaugeMetricFamily(
             "autobot_audit_chain_last_success_timestamp_seconds",
-            "Unix time of the last audit chain verification without a finding",
+            "Unix time of the last clean audit chain verification, of the new rows or of the full chain",
+            labels=["scope"],
         )
-        if self.last_ok is not None:
-            last_ok.add_metric([], self.last_ok)
+        for scope, when in self.last_ok.items():
+            last_ok.add_metric([scope], when)
         failures = CounterMetricFamily(
             "autobot_audit_chain_verification_failures",
             "Audit chain verifications that failed, by kind of finding",
@@ -65,12 +66,13 @@ class _AuditChainCollector:
         yield from (head, last_ok, failures)
 
 
-_audit_chain = _AuditChainCollector()
+_audit_chain = _AuditChainCollector()  # noqa: SRB001 -- one state for every registry of the process
 
 
-def set_audit_chain_state(head_seq: int | None, last_ok: float | None, failures: Mapping[str, int]) -> None:
-    """Set what the next scrape exports about the audit chain; None and an empty mapping leave the series out."""
-    _audit_chain.head_seq, _audit_chain.last_ok, _audit_chain.failures = head_seq, last_ok, dict(failures)
+def set_audit_chain_state(head_seq: int | None, last_ok: Mapping[str, float], failures: Mapping[str, int]) -> None:
+    """Set what the next scrape exports about the audit chain; None and empty mappings leave the series out."""
+    _audit_chain.head_seq = head_seq
+    _audit_chain.last_ok, _audit_chain.failures = dict(last_ok), dict(failures)
 
 
 class AuditMetricsRecorder(BaseMetricsRecorder):

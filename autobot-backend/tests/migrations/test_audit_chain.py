@@ -442,18 +442,24 @@ async def test_a_row_moved_below_one_is_reported_on_postgres(migrated) -> None:
 
 @pytest.fixture
 async def published(migrated, monkeypatch):
-    """The chain on PostgreSQL with its head published in a Redis stand-in; failure events are collected."""
+    """The chain on PostgreSQL with its state in a Redis stand-in; a failure event is written as a real row."""
     from unittest.mock import AsyncMock
 
     import fakeredis
 
     from services.audit import audit, chain_head
 
+    sessions, _ = migrated
+
+    async def _write_row(event) -> bool:
+        await _insert(sessions, action=event.action, actor=event.actor_id, details=event.metadata)
+        return True
+
     client = fakeredis.FakeAsyncRedis()
-    events = AsyncMock(return_value=True)
+    events = AsyncMock(side_effect=_write_row)
     monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=client))
     monkeypatch.setattr(audit, "record", events)
-    yield migrated[0], events
+    yield sessions, events
     await client.aclose()
 
 
@@ -464,25 +470,27 @@ async def test_deleting_the_last_row_is_reported_as_a_truncated_tail(published) 
     await _insert(sessions, 5)
     assert (await chain_watch.verify_scheduled()).ok
     await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
-    report = await chain_watch.verify_scheduled()
-    assert _found(report) == {("truncated_tail", 5)}
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
     events.assert_awaited_once()
+    assert await _scalar(sessions, "SELECT max(chain_seq) FROM audit_logs") == 5, "the event reuses the number"
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
 
 
-async def test_a_tail_replaced_by_later_writes_is_reported(published) -> None:
+async def test_a_tail_replaced_by_later_writes_is_reported_when_the_head_is_published(published) -> None:
     """The writer numbers from the tail, so new rows reuse the removed numbers and the chain itself verifies."""
     from services.audit import chain_watch
 
-    sessions, _ = published
+    sessions, events = published
     await _insert(sessions, 5)
     assert (await chain_watch.verify_scheduled()).ok
     await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
     await _insert(sessions, 2)
     await chain_watch.publish_head()
-    assert _found(await chain_watch.verify_scheduled()) == {("replaced_head", 5)}
+    events.assert_awaited_once()
+    assert (await chain_watch.last_result())["finding_counts"] == {"replaced_head": 1}
 
 
-async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_mark_was_read_is_not_a_fault(
+async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_state_was_read_is_not_a_fault(
     published, monkeypatch
 ) -> None:
     from services.audit import chain_head, chain_watch
@@ -490,13 +498,13 @@ async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_mark_was_
     sessions, _ = published
     await _insert(sessions, 3)
     assert (await chain_watch.verify_scheduled()).rows_checked == 3
-    real = chain_head.read_mark
+    real = chain_head.read_published
 
     async def _read_then_commit():
         read = await real()
         await _insert(sessions)
         return read
 
-    monkeypatch.setattr(chain_head, "read_mark", _read_then_commit)
+    monkeypatch.setattr(chain_head, "read_published", _read_then_commit)
     report = await chain_watch.verify_scheduled()
-    assert report.ok and report.from_seq == 4 and report.tail_check == "matched"
+    assert report.ok and report.from_seq == 4 and report.rows_checked == 1 and report.tail_check == "matched"

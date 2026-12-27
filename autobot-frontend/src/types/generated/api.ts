@@ -42228,6 +42228,10 @@ export interface components {
             tail_check: string;
             /** Mark Rebuilt At */
             mark_rebuilt_at?: string | null;
+            /** Finding Counts */
+            finding_counts: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };

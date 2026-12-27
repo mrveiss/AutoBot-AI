@@ -34,9 +34,9 @@ tests:
               summary: "The audit log failed its integrity check (modified_row)"
               description: >
                 A verification of the audit_logs hash chain reported modified_row: audit
-                records were changed, removed or added outside the application. No operation is
-                blocked. Read the finding and its sequence number in the audit integrity result,
-                and keep the database as it is until it has been looked at.
+                records, or the chain's published head, are not what the application wrote. No
+                operation is blocked. Read the finding and its sequence number in the audit
+                integrity result, and keep the database as it is until it has been looked at.
               runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
       # Two hours without another failure: resolved.
       - eval_time: 180m
@@ -73,4 +73,58 @@ tests:
     alert_rule_test:
       - eval_time: 45m
         alertname: AuditChainHeadDecreased
+        exp_alerts: []
+
+  # The last clean run was at time 0 and none followed: stale for the new rows after three hours.
+  - interval: 1m
+    input_series:
+      - series: 'autobot_audit_chain_last_success_timestamp_seconds{scope="new_rows"}'
+        values: "0+0x240"
+      - series: 'autobot_audit_chain_last_success_timestamp_seconds{scope="full"}'
+        values: "0+0x240"
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: AuditChainVerificationStale
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: AuditChainVerificationStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: new_rows
+            exp_annotations:
+              summary: "The audit log has had no clean integrity check for too long (new_rows)"
+              description: >
+                The scheduled verification of the audit_logs hash chain has not finished cleanly
+                in the expected time. Check the background worker and its log.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+      - eval_time: 200m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts: []
+
+  # No state at all: unknown after three hours, and never reported as a failure.
+  - interval: 1m
+    input_series:
+      - series: "up"
+        values: "1+0x240"
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: AuditChainVerificationUnknown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: audit
+              scope: new_rows
+            exp_annotations:
+              summary: "It is not known whether the audit log is intact"
+              description: >
+                No clean verification of the audit_logs hash chain has been reported for three
+                hours. The published state in Redis cannot be read, or no run has finished yet.
+              runbook_url: "https://github.com/mrveiss/AutoBot-AI/issues/22005"
+      - eval_time: 200m
+        alertname: AuditChainVerificationFailed
         exp_alerts: []

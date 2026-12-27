@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from api.audit import check_admin_permission, refuse_service_principal, router
 from autobot_shared.audit_chain import Finding
 from autobot_shared.audit_chain_writer import ChainKeyUnavailable
+from services.audit.chain_watch import StartBeyondHead
 from services.audit.integrity import IntegrityReport, report_summary
 
 
@@ -115,6 +116,12 @@ def test_the_run_route_answers_503_when_the_chain_key_is_unavailable() -> None:
         response = _client().post("/api/audit/integrity/verify")
     assert response.status_code == 503
     assert response.json()["detail"] == "The audit chain key is unavailable"
+
+
+def test_a_start_past_the_end_of_the_chain_is_the_callers_mistake() -> None:
+    with patch("api.audit.verify_now", AsyncMock(side_effect=StartBeyondHead("ends at 3"))):
+        response = _client().post("/api/audit/integrity/verify", json={"from_seq": 99})
+    assert response.status_code == 422 and response.json()["detail"] == "from_seq is past the end of the audit chain"
 
 
 def test_the_run_route_defaults_to_the_genesis() -> None:

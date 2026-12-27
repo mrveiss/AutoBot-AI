@@ -46,7 +46,7 @@ from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.time_utils import parse_utc_iso
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 from security.human_admin import refuse_service_principal
-from services.audit.chain_watch import last_result, verify_now
+from services.audit.chain_watch import StartBeyondHead, last_result, verify_now
 from services.audit.integrity import current_head, report_summary
 from services.audit_logger import AuditResult, get_audit_logger
 from user_management.database import db_session_context
@@ -473,6 +473,8 @@ async def verify_audit_integrity(
     async with _verify_in_flight:
         try:
             report = await verify_now(body.from_seq if body else None)
+        except StartBeyondHead as exc:
+            raise HTTPException(status_code=422, detail="from_seq is past the end of the audit chain") from exc
         except ChainKeyUnavailable as exc:
             logger.error("Audit chain verification cannot run: the chain key is unavailable")
             raise HTTPException(status_code=503, detail="The audit chain key is unavailable") from exc

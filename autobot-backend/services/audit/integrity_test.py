@@ -234,6 +234,7 @@ async def test_the_summary_shape_and_the_remembered_result(chained) -> None:
         "from_seq",
         "tail_check",
         "mark_rebuilt_at",
+        "finding_counts",
         "findings",
     }
     assert integrity.last_report() is report and summary["findings"] == []
