@@ -13,6 +13,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -133,6 +134,16 @@ def _calls(tree: Path) -> str:
     return (tree / "calls").read_text(encoding="utf-8")
 
 
+def _records(tree: Path, call: str, seconds: float = 10) -> bool:
+    """Whether *call* is recorded; waits, since a background process may write after the script has ended."""
+    deadline = time.monotonic() + seconds
+    while call not in _calls(tree):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 @pytest.mark.parametrize("script", _SCRIPTS)
 def test_each_script_shows_and_checks_the_dialled_address(tree, script):
     (tree / "project" / ".env").write_text("AUTOBOT_OLLAMA_ENDPOINT=https://gateway/ollama\n", encoding="utf-8")
@@ -170,7 +181,10 @@ def test_a_local_server_is_started_only_where_nothing_listens_here(tree, url, rc
 
     done = _run(tree, script, OLLAMA_RC=rc, AUTOBOT_OLLAMA_PORT="11434")
 
-    assert ("ollama serve" in _calls(tree)) is starts, done.stdout
+    if starts:
+        assert _records(tree, "ollama serve"), done.stdout
+    else:
+        assert "ollama serve" not in _calls(tree), done.stdout
     assert ("did not answer" in done.stdout) is not starts
 
 
