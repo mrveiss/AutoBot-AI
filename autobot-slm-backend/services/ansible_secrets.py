@@ -477,5 +477,9 @@ async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> dict[
 
 
 def refusal_result(exc: DeploySecretUnavailable) -> dict:
-    """The failed playbook-run result for a refused read: names the key and the exception type, never a value."""
+    """The failed playbook-run result for a refused read: names the key and the exception type, never a value.
+
+    The key is one of the fixed names in ``_SECRET_TO_ANSIBLE_VAR``, not a name an administrator chose, and the
+    administrator who started the run has to know which secret to set (#22630, #21900).
+    """
     return {"success": False, "output": f"Error: {exc}", "returncode": -1, "timed_out": False}

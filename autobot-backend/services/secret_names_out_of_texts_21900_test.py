@@ -17,8 +17,11 @@ from fastapi import HTTPException
 
 from api import workflow_secrets
 from api.schemas_workflows import WorkflowSecretCreateRequest, WorkflowSecretUpdateRequest
+from autobot_shared.status_enums import SecretType
+from services.secret_names import ReservedSecretNameError
 from services.terminal_secrets_service import SessionKeyState, TerminalSecretsService
 from services.workflow_secret_service import WorkflowSecretService
+from slash_command_handler import SecretsAddSubcommand, SecretsCommand, SecretsTransferSubcommand
 
 _NAME = "BILLING_GATEWAY_LOGIN"
 _VALUE = "value-that-must-not-appear"  # nosec B105  # test fixture
@@ -87,3 +90,50 @@ def test_a_key_that_cannot_be_prepared_is_reported_by_its_position(caplog):
 
     assert result["errors"] == ["Failed to prepare key 2 of 2"] and result["keys_loaded"] == 1
     assert "OSError" in caplog.text and _NAME not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "raised, reason",
+    [
+        (ValueError(f"invalid input {_VALUE}"), "Check its name"),
+        (RuntimeError(f"cannot store {_NAME}={_VALUE}"), "The reason is in the server log."),
+        (ReservedSecretNameError(f"{_NAME} {_VALUE}"), "prefix is reserved"),
+    ],
+)
+def test_a_failed_slash_add_answers_a_fixed_text(caplog, raised, reason):
+    manager = MagicMock()
+    manager.create_secret.side_effect = raised
+
+    result = asyncio.run(SecretsAddSubcommand(manager, f"{_NAME} {SecretType.API_KEY.value} {_VALUE}", None).execute())
+
+    manager.create_secret.assert_called_once()
+    assert result.success is False and reason in result.content
+    assert type(raised).__name__ in caplog.text
+    for text in (result.content, caplog.text):
+        assert _VALUE not in text and _NAME not in text
+
+
+def test_a_failed_slash_transfer_answers_a_fixed_text(caplog):
+    manager = MagicMock()
+    manager.list_secrets.return_value = [{"name": _NAME, "id": "secret-1"}]
+    manager.transfer_secrets.side_effect = RuntimeError(f"cannot move {_NAME}={_VALUE}")
+
+    result = asyncio.run(SecretsTransferSubcommand(manager, f"{_NAME} to-general", None).execute())
+
+    assert result.success is False and "RuntimeError" in caplog.text
+    for text in (result.content, caplog.text):
+        assert _VALUE not in text and _NAME not in text
+
+
+def test_a_slash_secrets_command_that_breaks_answers_a_fixed_text(caplog):
+    command = SecretsCommand.__new__(SecretsCommand)
+    command.args, command.chat_id = f"add {_NAME} {SecretType.API_KEY.value} {_VALUE}", None
+    broken = AsyncMock(side_effect=RuntimeError(f"cannot run {_NAME}={_VALUE}"))
+
+    with patch.object(SecretsAddSubcommand, "execute", broken):
+        result = asyncio.run(command.execute())
+
+    broken.assert_awaited_once()
+    assert result.success is False and "RuntimeError" in caplog.text
+    for text in (result.content, caplog.text):
+        assert _VALUE not in text and _NAME not in text

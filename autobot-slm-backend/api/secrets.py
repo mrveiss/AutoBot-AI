@@ -67,10 +67,11 @@ def _refused(status_code: int, code: str, names: list[str], roles: list[str] | N
     The Secrets page words each *code* itself. The key and role names go to the log only.
     """
     logger.warning(
-        "Secret request refused with %s: %s (keys: %s; roles: %s)",
+        "Secret request refused with %s: %s (%d keys: %s; roles: %s)",
         status_code,
         code,
-        safe_log_text(", ".join(names)),
+        len(names),
+        ", ".join(safe_log_text(name) for name in names),  # each on its own: the helper cuts a long text
         safe_log_text(", ".join(roles or [])),
     )
     return HTTPException(status_code, detail={"code": code, "message": refusal_text(status_code)})

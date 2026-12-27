@@ -79,3 +79,13 @@ def test_a_line_break_in_a_key_cannot_forge_a_log_line(caplog):
     _routes._refused(404, "secret_not_found", ["a\nERROR forged"])
 
     assert len(caplog.records) == 1 and "\n" not in caplog.records[0].getMessage()
+
+
+def test_a_long_list_of_keys_is_logged_whole(caplog):
+    """The log helper cuts a long text, so each key is made safe on its own."""
+    keys = [f"{_KEY}_{number:03d}" for number in range(60)]
+
+    _routes._refused(409, "rotation_not_abortable", keys)
+
+    logged = caplog.records[0].getMessage()
+    assert "60 keys" in logged and all(key in logged for key in keys)
