@@ -56,23 +56,23 @@ def _apply_without_a_node(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "request_it, status_code, code, logged",
+    "request_it, status_code, code",
     [
-        (_create_existing, 409, "secret_exists", [_KEY]),
-        (_create_the_bootstrap_key, 409, "secret_set_in_configuration", [_KEY]),
-        (_read_a_missing_one, 404, "secret_not_found", [_KEY]),
-        (_apply_without_a_mapping, 422, "secret_not_applicable", [_KEY]),
-        (_apply_without_a_node, 404, "no_node_uses_secret", [_KEY, _ROLE]),
+        (_create_existing, 409, "secret_exists"),
+        (_create_the_bootstrap_key, 409, "secret_set_in_configuration"),
+        (_read_a_missing_one, 404, "secret_not_found"),
+        (_apply_without_a_mapping, 422, "secret_not_applicable"),
+        (_apply_without_a_node, 404, "no_node_uses_secret"),
     ],
 )
-def test_the_body_is_fixed_and_the_names_are_logged(monkeypatch, caplog, request_it, status_code, code, logged):
+def test_the_body_is_fixed_and_the_key_is_logged(monkeypatch, caplog, request_it, status_code, code):
     with pytest.raises(HTTPException) as refused:
         asyncio.run(request_it(monkeypatch))
 
     assert refused.value.status_code == status_code
     assert refused.value.detail == {"code": code, "message": REFUSAL_TEXT[status_code]}
     assert _KEY not in str(refused.value.detail) and _ROLE not in str(refused.value.detail)
-    assert all(name in caplog.text for name in logged)
+    assert _KEY in caplog.text and _ROLE not in caplog.text
 
 
 def test_a_line_break_in_a_key_cannot_forge_a_log_line(caplog):

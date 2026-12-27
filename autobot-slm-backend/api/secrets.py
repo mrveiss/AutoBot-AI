@@ -61,18 +61,17 @@ HF_REJECTED_DETAIL = (
 )
 
 
-def _refused(status_code: int, code: str, names: list[str], roles: list[str] | None = None) -> HTTPException:
+def _refused(status_code: int, code: str, names: list[str]) -> HTTPException:
     """The refusal of a secret request: *code* and the fixed text for *status_code* (#21900, #21734).
 
-    The Secrets page words each *code* itself. The key and role names go to the log only.
+    The Secrets page words each *code* itself. The key names go to the log only.
     """
     logger.warning(
-        "Secret request refused with %s: %s (%d keys: %s; roles: %s)",
+        "Secret request refused with %s: %s (%d keys: %s)",
         status_code,
         code,
         len(names),
         ", ".join(safe_log_text(name) for name in names),  # each on its own: the helper cuts a long text
-        safe_log_text(", ".join(roles or [])),
     )
     return HTTPException(status_code, detail={"code": code, "message": refusal_text(status_code)})
 
@@ -509,7 +508,7 @@ async def apply_secret(
 
     target_node_ids = await _find_node_ids_for_roles(db, dependent_roles)
     if not target_node_ids:
-        raise _refused(status.HTTP_404_NOT_FOUND, "no_node_uses_secret", [payload.key], dependent_roles)
+        raise _refused(status.HTTP_404_NOT_FOUND, "no_node_uses_secret", [payload.key])
 
     return await _run_apply_secrets(payload.key, dependent_roles, target_node_ids)
 
