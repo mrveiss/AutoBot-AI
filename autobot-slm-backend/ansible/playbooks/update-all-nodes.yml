@@ -791,6 +791,16 @@
               agent may run stale code / miss agent-secrets.env (#11480).
               Continuing to backend restart.
 
+    # #20750: the key the SLM signs its requests to the backend with, from the role's own task file.
+    # After the dependency install (it needs the redis client) and before the restart, which loads it.
+    - name: "[PLAY 1] SLM | Ensure the SLM's signing key (#20750)"
+      ansible.builtin.include_role:
+        name: slm_manager
+        tasks_from: service_signing_key.yml
+        apply:
+          tags: [slm, secrets]
+      tags: [slm, secrets]
+
     - name: "[PLAY 1] SLM | Restart backend service"
       ansible.builtin.include_tasks:
         file: ../_shared/tasks/restart_unit.yml
@@ -2849,6 +2859,9 @@
         internal_key_realign_lines: >-
           {{ groups['infrastructure'] | default([]) | map('extract', hostvars, 'internal_api_key_realign_report')
              | select('defined') | list }}
+        slm_service_key_lines: >-
+          {{ groups['slm_server'] | default([]) | map('extract', hostvars, 'slm_service_key_report')
+             | select('defined') | list }}
 
     - name: "Collect what happened to each node's certificate (#23858)"
       ansible.builtin.set_fact:
@@ -2879,6 +2892,7 @@
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
+          - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
 
