@@ -16,6 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import workflow_secrets
+from api.infrastructure_host_rules import HOST_REQUIRED_FIELDS, host_fields_detail
 from api.schemas_workflows import WorkflowSecretCreateRequest, WorkflowSecretUpdateRequest
 from autobot_shared.status_enums import SecretType
 from services.secret_names import ReservedSecretNameError
@@ -98,6 +99,8 @@ def test_a_key_that_cannot_be_prepared_is_reported_by_its_position(caplog):
         (ValueError(f"invalid input {_VALUE}"), "Check its name"),
         (RuntimeError(f"cannot store {_NAME}={_VALUE}"), "The reason is in the server log."),
         (ReservedSecretNameError(f"{_NAME} {_VALUE}"), "prefix is reserved"),
+        (HTTPException(422, host_fields_detail(list(HOST_REQUIRED_FIELDS))), "missing required field(s): username"),
+        (HTTPException(503, f"no store for {_NAME}={_VALUE}"), "The reason is in the server log."),
     ],
 )
 def test_a_failed_slash_add_answers_a_fixed_text(caplog, raised, reason):

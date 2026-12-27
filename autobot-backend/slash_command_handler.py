@@ -1203,12 +1203,12 @@ Your secret has been securely encrypted and stored.
             return self._build_success_response(self._parsed_name, self._parsed_type, scope)
 
         except Exception as e:  # its text can carry the value: a validation error quotes its input (#21900)
-            from api.secrets_delete_outcome import error_for
+            from api.secrets_delete_outcome import public_reason
 
             logger.error("Failed to create secret: %s", describe_failure(e))
             invalid = "Check its name (letters, digits, `_`, `-` and `.` only) and the length of its value."
             other = invalid if isinstance(e, ValueError) else "The reason is in the server log."
-            reason = getattr(error_for(e), "detail", other)  # a fixed text for a known refusal (a reserved name)
+            reason = public_reason(e) or other
             return SlashCommandResult(
                 success=False,
                 command_type=CommandType.SECRETS,

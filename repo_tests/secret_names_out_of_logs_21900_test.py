@@ -16,10 +16,10 @@ and ``safe_log_text(exc)`` are the accepted forms of an exception. ``exc_info``,
 ``format_exc()`` print the exception text, so they are refused too. A slice or a string method does not change that:
 ``name[:8]`` and ``str(exc).strip()`` are refused.
 
-**The boundary, declared.** Not seen: another file whose name says none of the three words (``trigger_service.py``;
-``slash_command_handler.py``, which ``services/secret_names_out_of_texts_21900_test.py`` runs instead); a name held
-under another identifier; an attribute of an exception (``refusal.reason``) or a value a helper computed from one; the
-text of a raised exception; a response built without ``HTTPException``; the ``names`` a helper is handed.
+**The boundary, declared.** Not seen: a file whose name says none of the three words, except the parts in
+``_ALSO_READ`` (#23989 lists more); a name held under another identifier; an attribute of an exception
+(``refusal.reason``) or a value a helper computed from one; the text of a raised exception; a response built without
+``HTTPException``; the ``names`` a helper is handed.
 There is no baseline: a site is fixed, or listed in ``ALLOWED`` with its exact count and the reason its text is not a
 stored secret's name. A second site of an allowed expression fails, and so does an entry whose site is gone.
 """
@@ -41,15 +41,31 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 _FILE = re.compile(r"secret|credential|vault", re.IGNORECASE)
 #: Files that hold a secret's value or name although their file name does not say so (#21900 review).
-_ALSO_READ = frozenset(
-    {"autobot-backend/api/nl_database.py", "autobot-slm-backend/user_management/services/sso_rotation.py"}
-)
+#: A file maps to the functions and classes that are read; an empty tuple reads all of it.
+_ALSO_READ: dict[str, tuple[str, ...]] = {
+    "autobot-backend/api/nl_database.py": (),
+    "autobot-slm-backend/user_management/services/sso_rotation.py": (),
+    "autobot-backend/api/codebase_analytics/endpoints/sources.py": ("_resolve_token",),
+    "autobot-backend/api/collaboration.py": ("share_secret_with_session",),
+    "autobot-backend/api/knowledge_connectors.py": (
+        "_cfg_with_credentials",
+        "_oauth_full_config",
+        "delete_connector",
+    ),
+    "autobot-backend/services/trigger_service.py": ("_get_webhook_secret",),
+    "autobot-backend/slash_command_handler.py": (
+        "SecretsCommand",
+        "SecretsAddSubcommand",
+        "SecretsTransferSubcommand",
+    ),
+}
 _LOG_METHODS = frozenset({"debug", "info", "warning", "error", "exception", "critical", "log"})
 _NAME_HOLDERS = frozenset({"name", "names", "key", "secret_name", "key_name", "key_path", "secret_key_name"})
 #: Calls a value passes through unchanged as far as a NAME is concerned; an exception stops at the redactors.
 _TEXT_CALLS = frozenset({"str", "repr", "join", "format", "list", "sorted"})
 _STRING_METHODS = frozenset(
-    {"lower", "upper", "strip", "replace", "split", "removeprefix", "removesuffix", "title"}
+    "lower upper title casefold strip lstrip rstrip replace split rsplit splitlines encode __str__ "
+    "removeprefix removesuffix".split()
 )  # the receiver's text is kept
 _TRACEBACK_TEXT = frozenset({"format_exc", "format_exception"})
 _REDACTORS = frozenset({"safe_log_text", "sanitize_log_value", "redact_text", "redact_content"})
@@ -94,7 +110,7 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "secret-names-out-of-logs-scan",
     discover=_population,
-    floor=120,  # 134 files on this branch; new in this PR, so no base declaration to compute it from yet (#23582)
+    floor=120,  # 139 files on this branch; new in this PR, so no base declaration to compute it from yet (#23582)
     growth=40,
     what="non-test secrets, credential and vault python files",
     roots=_ROOTS,
@@ -164,10 +180,17 @@ def _calls(node: ast.AST, caught: frozenset[str]) -> Iterator[tuple[ast.Call, fr
         yield from _calls(child, caught)
 
 
-def find(source: str) -> list[tuple[int, str]]:
-    """``(line, expression)`` of each leak in *source*."""
+def _parts(source: str, only: tuple[str, ...]) -> list[ast.AST]:
+    """The whole tree of *source*, or the functions and classes named in *only*."""
+    tree = ast.parse(source)
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    return [n for n in ast.walk(tree) if isinstance(n, kinds) and n.name in only] if only else [tree]
+
+
+def find(source: str, only: tuple[str, ...] = ()) -> list[tuple[int, str]]:
+    """``(line, expression)`` of each leak in *source*, or in the parts of it named in *only*."""
     found = []
-    for call, caught in _calls(ast.parse(source), frozenset()):
+    for call, caught in (pair for part in _parts(source, only) for pair in _calls(part, frozenset())):
         found += [(call.lineno, ast.unparse(leak)) for text in _sink_texts(call) for leak in _leaks(text, caught)]
         if _prints_the_exception(call):
             found.append((call.lineno, "exc_info"))
@@ -178,7 +201,7 @@ def _measure(root: Path) -> list[tuple[str, int, str]]:
     return [
         (rel, line, leak)
         for rel in _population(root)
-        for line, leak in find((root / rel).read_text(encoding="utf-8", errors="replace"))
+        for line, leak in find((root / rel).read_text(encoding="utf-8", errors="replace"), _ALSO_READ.get(rel, ()))
     ]
 
 
@@ -203,6 +226,17 @@ def test_every_allowed_site_still_exists() -> None:
     assert not gone, f"lower or delete these entries, (allowed, found): {gone}"
 
 
+def test_every_part_read_by_name_still_exists() -> None:
+    for rel, only in _ALSO_READ.items():
+        parts = _parts((repo_root() / rel).read_text(encoding="utf-8"), only)
+        assert not only or {part.name for part in parts} == set(only), f"{rel}: a part was renamed: {only}"
+
+
+def test_the_detector_reads_only_the_parts_it_is_given() -> None:
+    source = "def a(name):\n    logger.info(name)\ndef b(name):\n    logger.info(name)\n"
+    assert find(source, ("b",)) == [(4, "name")]
+
+
 def test_the_detector_sees_each_shape_it_refuses() -> None:
     raised = "def h(name, data, row):\n    try:\n        run()\n    except ValueError as exc:\n        {}\n"
     for line, leak in (
@@ -220,6 +254,7 @@ def test_the_detector_sees_each_shape_it_refuses() -> None:
         ('logger.error("failed: %s", str(exc)[:200])', "exc"),
         ('logger.error("failed: %s", str(exc).strip())', "exc"),
         ('logger.info("stored %s", data.key.lower())', "data.key"),
+        ('logger.error("failed: %s", exc.__str__())', "exc"),
         ('logger.error("failed: %s", traceback.format_exc())', "traceback.format_exc"),
         ('logger.log(logging.ERROR, "failed: %s", exc)', "exc"),
         ('log_once(logger, logging.ERROR, "one", "failed: %s", exc)', "exc"),
