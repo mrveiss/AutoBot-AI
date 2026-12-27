@@ -12,6 +12,10 @@ An event closes by itself on one rule: the port it names was asked again now, an
 refuses the connection. What the agent reported earlier only says which ports to ask, so an old report closes
 nothing. A port that is still reported as reachable but refuses, or does not answer, leaves the event as it is.
 
+Only the address the manager itself has for a node is asked. The report comes from the node, so another address in
+it could point the manager at a foreign machine. A Redis on such an address is logged as not looked at, and it
+keeps the event of its port as it is: what the main address answers says nothing about it.
+
 Acknowledging the event keeps one entry. Resolving it while Redis is still open brings a new one with
 the next check, because the state it reports is still there.
 
@@ -19,6 +23,7 @@ The check only asks PING, without credentials, from the SLM manager. It changes 
 """
 
 import asyncio
+import ipaddress
 import ssl
 import uuid
 from contextlib import AbstractAsyncContextManager
@@ -36,6 +41,8 @@ logger = get_logger(__name__)
 
 EVENT_TYPE = "redis_without_password"
 _TIMEOUT_S = env_float_clamped("SLM_REDIS_PASSWORD_CHECK_TIMEOUT_S", 3.0, positive_finite=True)
+#: For all ports of one node together, so that a long report cannot hold up the check of the fleet.
+_NODE_LIMIT_S = env_float_clamped("SLM_REDIS_PASSWORD_CHECK_NODE_LIMIT_S", 60.0, positive_finite=True)
 _AT_ONCE = 10
 #: Redis's own default, looked at whatever port is configured: a report may not name the process (netstat).
 _DEFAULT_PORT = type(config.port).model_fields["redis"].default
@@ -150,38 +157,103 @@ async def _record(db: Any, finding: Finding) -> bool:
     return False
 
 
-def _reachable_redis_ports(node_id: str, reported: list | None, is_public_address: Callable[[str], bool]) -> set[int]:
-    """The reported ports that are Redis, by number or by process, and that other machines reach."""
+class Target(NamedTuple):
+    """What to ask one node: the ports reported for *host*, those with a listener elsewhere, those of events."""
+
+    node_id: str
+    host: str
+    reported: set[int]
+    elsewhere: set[int]
+    in_events: set[int]
+
+    def in_order(self) -> list[int]:
+        """Every port to ask; the ones known to be Redis first, because the time may end before the last."""
+        return sorted(
+            self.reported | self.in_events,
+            key=lambda port: (port not in self.in_events, port not in _known_ports(), port),
+        )
+
+
+def _known_ports() -> set[int]:
+    return {_DEFAULT_PORT, config.port.redis, config.tls.redis_tls_port}
+
+
+def _plain_address(address: str) -> str:
+    """*address* in one spelling: without a ``%zone``, and an IPv4 address in IPv6 clothes as itself."""
+    try:
+        parsed = ipaddress.ip_address(address.strip("[] ").partition("%")[0])
+    except ValueError:
+        return address
+    return str(getattr(parsed, "ipv4_mapped", None) or parsed)
+
+
+def _is_answered_at(address: str, host: str) -> bool:
+    """Whether asking *host* reaches a listener on *address*: the same address, or every address of the node."""
+    plain = _plain_address(address)
+    return plain in ("*", "0.0.0.0", "::", _plain_address(host))  # nosec B104  # compared, not bound
+
+
+def _reachable_redis(node_id: str, reported: list | None, is_public_address: Callable[[str], bool]) -> list[dict]:
+    """The reported listeners that are Redis, by number or by process, and that other machines reach."""
     entries = [entry for entry in reported or [] if isinstance(entry, dict) and _is_port(entry.get("port"))]
-    known = {_DEFAULT_PORT, config.port.redis, config.tls.redis_tls_port}
-    found = [e for e in entries if e.get("port") in known or (e.get("process") or "").startswith("redis")]
+    known = _known_ports()
+    found = [e for e in entries if e["port"] in known or str(e.get("process") or "").startswith("redis")]
     if not entries:
         logger.info("Redis check: node %s has reported no ports", node_id)
     elif not all(entry.get("process") for entry in entries):
         # an agent without root rights, or one that uses netstat: a Redis on another port cannot be recognised
         logger.info("Redis check: node %s reports ports without a process name", node_id)
-    if not all(entry.get("address") for entry in found):
+    named = [entry for entry in found if isinstance(entry.get("address"), str) and entry["address"]]
+    if len(named) < len(found):
         logger.info("Redis check: node %s reports a Redis port without its address", node_id)
-    return {entry["port"] for entry in found if is_public_address(entry.get("address"))}
+    return [entry for entry in named if is_public_address(entry["address"])]
 
 
-async def _look(node_id: str, host: str, reported: set[int], in_events: set[int]) -> list[Finding]:
-    """Ask every Redis port of one node that was reported as reachable, or that an unresolved event names."""
-    findings = []
-    for port in sorted(reported | in_events):
+def _target(node: Node, in_events: set[int], is_public_address: Callable[[str], bool]) -> Target:
+    reported: set[int] = set()
+    elsewhere: set[int] = set()
+    for entry in _reachable_redis(node.node_id, node.listening_ports, is_public_address):
+        (reported if _is_answered_at(entry["address"], node.ip_address) else elsewhere).add(entry["port"])
+    if elsewhere:
+        logger.warning(
+            "Redis check: node %s reports Redis on an address that is not the node's own here; not asked, ports %s",
+            node.node_id,
+            sorted(elsewhere),
+        )
+    return Target(node.node_id, node.ip_address, reported, elsewhere, in_events)
+
+
+async def _look(target: Target, findings: list[Finding]) -> None:
+    """Ask the ports of one node, one after the other; *findings* has what is known when the time ends."""
+    for port in target.in_order():
         try:
-            is_open = await answers_without_password(host, port)
+            is_open = await answers_without_password(target.host, port)
         except ConnectionRefusedError:
             # reported as reachable and yet refused: a firewall that lets others through, or an old report
-            is_open = None if port in reported else False
+            is_open = None if port in target.reported else False
         if is_open is None:
-            logger.warning("Redis on node %s port %s did not answer the check", node_id, port)
-        findings.append(Finding(node_id, port, is_open))
+            logger.warning("Redis on node %s port %s did not answer the check", target.node_id, port)
+        elif not is_open and port in target.elsewhere:
+            is_open = None  # this listener is closed, the one on the other address was not asked
+        findings.append(Finding(target.node_id, port, is_open))
+
+
+async def _findings_of(target: Target) -> list[Finding]:
+    """What the ports of one node answered within the node's time; a port not reached by then is not in it."""
+    findings: list[Finding] = []
+    try:
+        async with asyncio.timeout(_NODE_LIMIT_S):
+            await _look(target, findings)
+    except TimeoutError:
+        left = len(target.in_order()) - len(findings)
+        logger.warning("Redis check of node %s ran out of time, %s port(s) not looked at", target.node_id, left)
+    except Exception as exc:  # one node must not end the check of the others
+        logger.error("Redis check of node %s failed: %s", target.node_id, exc)
     return findings
 
 
-async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> list[tuple[str, str, set[int], set[int]]]:
-    """``(node_id, host, reported ports, ports of unresolved events)`` for every node with something to ask."""
+async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> list[Target]:
+    """Every node with something to ask."""
     nodes = (await db.execute(select(Node))).scalars().all()
     in_events: dict[str, set[int]] = {}
     for event in await _unresolved_events(db):
@@ -189,15 +261,14 @@ async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> lis
             in_events.setdefault(event.target_node_id, set()).add(_port_of(event))
     wanted = []
     for node in nodes:
-        reported = _reachable_redis_ports(node.node_id, node.listening_ports, is_public_address)
-        named = in_events.get(node.node_id, set())
-        if not reported | named:
+        target = _target(node, in_events.get(node.node_id, set()), is_public_address)
+        if not target.reported | target.in_events:
             continue
         if not is_public_address(node.ip_address):
             # asked from the machine itself, where protected mode allows everything
             logger.info("Redis check: node %s has no address that other machines use", node.node_id)
             continue
-        wanted.append((node.node_id, node.ip_address, reported, named))
+        wanted.append(target)
     return wanted
 
 
@@ -217,19 +288,17 @@ async def record_open_redis(
 ) -> int:
     """Check every node, from the ports its agent reported; returns how many new events were written.
 
-    No session is open while the nodes are asked, so a slow node holds no row that a person wants to change.
+    What a node answered is recorded as soon as that node is done, so a slow one holds up nobody else's result. No
+    session is open while a node is asked for it: a slow node holds no row that a person wants to change.
     """
     async with session() as db:
         wanted = await _what_to_ask(db, is_public_address)
-    limit = asyncio.Semaphore(_AT_ONCE)
+    asking, recording = asyncio.Semaphore(_AT_ONCE), asyncio.Lock()
 
-    async def look(node: tuple) -> list[Finding]:
-        async with limit:
-            try:
-                return await _look(*node)
-            except Exception as exc:  # one node must not end the check of the others
-                logger.error("Redis check of node %s failed: %s", node[0], exc)
-                return []
+    async def check(target: Target) -> int:
+        async with asking:
+            findings = await _findings_of(target)
+        async with recording:
+            return sum([await _record_alone(session, found) for found in findings if found.is_open is not None])
 
-    findings = [found for of_node in await asyncio.gather(*map(look, wanted)) for found in of_node]
-    return sum([await _record_alone(session, found) for found in findings if found.is_open is not None])
+    return sum(await asyncio.gather(*map(check, wanted)))

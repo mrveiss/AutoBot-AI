@@ -276,3 +276,80 @@ def test_a_finding_that_cannot_be_recorded_does_not_undo_the_others(monkeypatch,
 
 async def _database_is_gone(*_args, **_kwargs):
     raise RuntimeError("connection lost")
+
+
+@pytest.mark.parametrize("answer", [False, _REFUSED, None])
+def test_a_redis_on_an_address_the_manager_does_not_know_keeps_its_event(monkeypatch, caplog, answer) -> None:
+    event = _event()
+    assert _audit(monkeypatch, _redis("192.0.2.9"), answer, [event]) == (0, [])
+    assert event.is_resolved is False, "the listener on the other address was not asked"
+    assert "not the node's own" in caplog.text
+
+
+def test_a_reported_address_is_not_asked_when_it_is_not_the_nodes_own(monkeypatch, caplog) -> None:
+    assert _audit(monkeypatch, _redis("198.51.100.7"), {}) == (0, [])
+    assert "failed" not in caplog.text, "no port of the node was asked instead either"
+    assert "not the node's own" in caplog.text
+
+
+def test_a_protected_listener_does_not_hide_another_one_on_the_same_port(monkeypatch) -> None:
+    both, event = _redis("192.0.2.8") + _redis("192.0.2.9"), _event()
+    assert _audit(monkeypatch, both, False, [event]) == (0, [])
+    assert event.is_resolved is False
+    assert _audit(monkeypatch, both, True)[0] == 1, "one open listener is enough"
+
+
+@pytest.mark.parametrize("address", ["*", "::", "0.0.0.0%eth0", "::ffff:192.0.2.8", "192.0.2.8"])  # nosec B104
+def test_every_spelling_of_the_nodes_own_address_is_asked(monkeypatch, address) -> None:
+    assert _audit(monkeypatch, _redis(address), True)[0] == 1
+
+
+def _fleet(monkeypatch, ports_of, ask):
+    """Run the check on several nodes, each at an address that is its name; returns the recorded node and port."""
+    nodes = [SimpleNamespace(node_id=n, ip_address=n, listening_ports=ports) for n, ports in ports_of.items()]
+    recorded, opened = [], []
+
+    @asynccontextmanager
+    async def session():
+        db = FakeAsyncSession(results=[] if opened else [FakeResult(nodes)], default_result=[])
+        opened.append(db)
+        yield db
+        recorded.extend((event.target_node_id, event.raw_data["port"]) for event in db.added)
+
+    async def ask_with_record(host, port):
+        return await ask(host, port, recorded)
+
+    monkeypatch.setattr(check, "answers_without_password", ask_with_record)
+    asyncio.run(check.record_open_redis(session, lambda _address: True))
+    return recorded
+
+
+def test_a_node_with_a_long_list_of_silent_ports_ends_in_time_and_keeps_what_it_found(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(check, "_NODE_LIMIT_S", 0.2)
+    silent = [entry for port in range(7001, 8001) for entry in _redis(_ANY, port)]
+
+    async def ask(_host, port, _recorded):
+        if port != config.port.redis:
+            await asyncio.Event().wait()  # never answers
+        return True
+
+    assert _fleet(monkeypatch, {"slow": silent + _redis(_ANY)}, ask) == [("slow", config.port.redis)]
+    assert "ran out of time, 1000 port(s) not looked at" in caplog.text
+
+
+def test_a_finding_is_recorded_while_another_node_is_still_being_asked(monkeypatch) -> None:
+    async def ask(host, _port, recorded):
+        if host == "slow":
+            async with asyncio.timeout(10):
+                while not recorded:
+                    await asyncio.sleep(0)
+        return True
+
+    port = config.port.redis
+    found = _fleet(monkeypatch, {"slow": _redis(_ANY), "quick": _redis(_ANY)}, ask)
+    assert found == [("quick", port), ("slow", port)]
+
+
+def test_ports_of_events_and_known_redis_ports_are_asked_first() -> None:
+    target = check.Target("db", "192.0.2.8", {1, config.port.redis, 9000}, set(), {9001})
+    assert target.in_order() == [9001, config.port.redis, 1, 9000]
