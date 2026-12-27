@@ -64,8 +64,11 @@ async def _is_internal(url: str) -> bool:
     return url.startswith("http://127.0.0.1:8001")
 
 
-async def _call(method: str, url: str, *, chat: bool, replies: list) -> tuple[int, list]:
-    """POST the tool's route as a chat (run token) or as a signed-in administrator; return status and requests."""
+async def _call(method: str, url: str, *, chat: bool, replies: list, auth_off: bool = False) -> tuple[int, list]:
+    """POST the tool's route as a chat (run token) or as a signed-in administrator; return status and requests.
+
+    *auth_off*: the real gate over a middleware that names an administrator for every request.
+    """
     sent: list = []
     real = load_real_auth_middleware()
     app = FastAPI()
@@ -81,6 +84,7 @@ async def _call(method: str, url: str, *, chat: bool, replies: list) -> tuple[in
         user_role="admin",
     )
     real_client = httpx.AsyncClient  # the fake session replaces aiohttp's only
+    person = {"role": "admin", "username": "dev"} if auth_off else None
     with ExitStack() as stack:
         for target, value in {
             "aiohttp.ClientSession": _session_class(replies, sent),
@@ -98,10 +102,10 @@ async def _call(method: str, url: str, *, chat: bool, replies: list) -> tuple[in
             stack.enter_context(patch(target, value))
         stack.enter_context(patch.object(bridge._rate_limiter, "acquire_window", AsyncMock(return_value=True)))
         stack.enter_context(
-            patch.object(real, "get_auth_middleware", lambda: SimpleNamespace(get_user_from_request=lambda _r: None))
+            patch.object(real, "get_auth_middleware", lambda: SimpleNamespace(get_user_from_request=lambda _r: person))
         )
         async with real_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {"Authorization": f"Bearer {token}"} if chat else {}
             reply = await client.post(f"/api/http_client/mcp/{method}", json={"url": url}, headers=headers)
     return reply.status_code, sent
 
@@ -129,6 +133,12 @@ async def test_a_chat_is_not_redirected_to_an_internal_destination(target: str) 
 @pytest.mark.asyncio
 async def test_a_chat_still_reaches_a_public_destination() -> None:
     assert await _call("get", PUBLIC, chat=True, replies=[_response(200, None)]) == (200, [PUBLIC])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [LOOPBACK, LISTED_INTERNAL], ids=["loopback", "internal-origin-list"])
+async def test_with_authentication_off_a_chat_still_reaches_no_internal_destination(url: str) -> None:
+    assert await _call("get", url, chat=True, replies=[_response(200, None)], auth_off=True) == (403, [])
 
 
 @pytest.mark.asyncio

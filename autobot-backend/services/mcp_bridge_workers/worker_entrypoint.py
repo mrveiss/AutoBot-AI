@@ -33,12 +33,17 @@ import inspect
 import json
 import logging
 import sys
-from typing import Any, Dict
+from typing import Any, Callable, Dict
+
+from fastapi.encoders import jsonable_encoder
+from fastapi.params import Depends
+from pydantic import BaseModel, ValidationError
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.ssot_config import config
+from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES
 
 logger = get_logger("mcp_worker")
 
@@ -52,6 +57,10 @@ logger = get_logger("mcp_worker")
 _JWT_ENFORCE = config.mcp_run_jwt_enforce == "1"
 
 _JSONRPC = "2.0"
+
+
+class ToolArgumentsError(Exception):
+    """The arguments do not fit the tool's body model; the message names fields only."""
 
 
 def _apply_rlimits() -> None:
@@ -72,29 +81,67 @@ def _load_bridge(bridge_module: str) -> Any:
     return importlib.import_module(mod_path)
 
 
-async def _invoke_tool(bridge: Any, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-    """Dispatch *tool_name* on *bridge* module.
-
-    Prefers a module-level ``mcp_call_tool(name, arguments)`` coroutine.
-    Falls back to scanning ``bridge.router.routes`` for a POST route whose
-    path ends in ``/mcp/<tool_name>`` and calling its endpoint directly.
-    """
-    if hasattr(bridge, "mcp_call_tool"):
-        return await bridge.mcp_call_tool(tool_name, arguments)
-
+def _tool_endpoint(bridge: Any, tool_name: str) -> Callable:
+    """The handler of the route that serves *tool_name* on *bridge*."""
     router = getattr(bridge, "router", None)
     if router is None:
         raise RuntimeError(f"bridge {bridge.__name__} exposes no router or mcp_call_tool")
 
-    target_suffix = f"/mcp/{tool_name}"
+    suffix = f"/mcp/{TOOL_ROUTE_NAMES.get(tool_name, tool_name)}"
+    method = "GET" if tool_name in GET_TOOLS else "POST"
     for route in router.routes:
-        path = getattr(route, "path", "")
-        methods = getattr(route, "methods", set()) or set()
-        if "POST" in methods and path.endswith(target_suffix):
-            endpoint = route.endpoint
-            result = endpoint(arguments) if not inspect.iscoroutinefunction(endpoint) else await endpoint(arguments)
-            return result
+        if method in (getattr(route, "methods", None) or set()) and getattr(route, "path", "").endswith(suffix):
+            return route.endpoint
     raise RuntimeError(f"tool {tool_name} not found on bridge {bridge.__name__}")
+
+
+def _body_argument(annotation: Any, tool_name: str, arguments: Dict[str, Any]) -> Any:
+    """*arguments* as the handler declares its body: validated into a model, else unchanged."""
+    if not (isinstance(annotation, type) and issubclass(annotation, BaseModel)):
+        return arguments
+    try:
+        return annotation.model_validate(arguments)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(part) for part in error["loc"]) or "body" for error in exc.errors()})
+        raise ToolArgumentsError(f"invalid arguments for {tool_name}: {', '.join(fields)}") from None
+
+
+def _endpoint_kwargs(bridge: Any, endpoint: Callable, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """The keyword arguments for *endpoint*, as FastAPI would build them from a JSON body.
+
+    No route or router dependency runs here, so none of them checks this call. It is authorised before it
+    reaches the worker: the dispatcher judges the role (for an admin-only bridge the turn's and the account's)
+    and commits the ``admitted`` record, and when run tokens are enforced ``_validate_run_jwt_param`` has
+    verified this request's token. An admin-gate parameter therefore gets None. Any other dependency supplies a
+    value the handler needs and that does not exist here, so the call is refused.
+    """
+    admin_gate = getattr(bridge, "check_admin_permission", None)
+    kwargs: Dict[str, Any] = {}
+    for name, parameter in inspect.signature(endpoint, eval_str=True).parameters.items():
+        if not isinstance(parameter.default, Depends):
+            kwargs[name] = _body_argument(parameter.annotation, tool_name, arguments)
+        elif admin_gate is not None and parameter.default.dependency is admin_gate:
+            kwargs[name] = None
+        else:
+            raise RuntimeError(f"tool {tool_name} needs a request dependency a worker cannot supply")
+    return kwargs
+
+
+async def _invoke_tool(bridge: Any, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Dispatch *tool_name* on *bridge* module.
+
+    Prefers a module-level ``mcp_call_tool(name, arguments)`` coroutine.
+    Otherwise calls the handler of the tool's route (GET for the tools in ``GET_TOOLS``) with its arguments
+    built by :func:`_endpoint_kwargs`.
+    """
+    if hasattr(bridge, "mcp_call_tool"):
+        return await bridge.mcp_call_tool(tool_name, arguments)
+
+    endpoint = _tool_endpoint(bridge, tool_name)
+    result = endpoint(**_endpoint_kwargs(bridge, endpoint, tool_name, arguments))
+    if inspect.isawaitable(result):
+        result = await result
+    return jsonable_encoder(result)
 
 
 async def _validate_run_jwt_param(params: Dict[str, Any]) -> Dict[str, Any] | None:
@@ -162,6 +209,8 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
     try:
         result = await _invoke_tool(bridge, tool, args)
         return {"jsonrpc": _JSONRPC, "id": req_id, "result": result}
+    except ToolArgumentsError as exc:
+        return {"jsonrpc": _JSONRPC, "id": req_id, "error": {"code": -32602, "message": str(exc)}}
     except Exception as exc:  # surface to parent via RPC error
         logger.exception("worker: tool %s raised", tool)
         return {

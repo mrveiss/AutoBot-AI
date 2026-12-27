@@ -46,15 +46,17 @@ async def current_role_of(user_id: str) -> Optional[str]:
 async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool: str) -> str:
     """The role a chat tool call to an admin-only bridge is judged by; it never exceeds the turn's *role*.
 
-    *role* stands only when it is an administrator's, a verified user is named and that account is an
-    administrator now. Otherwise, and for a tool closed to chat, ``""`` (no permission at all). With
+    A tool closed to chat gets ``""`` (no permission at all) in every mode. Otherwise *role* stands only when
+    it is an administrator's, a verified user is named and that account is an administrator now. With
     authentication off there are no accounts to read, and *role* stands.
     """
     from auth_middleware import get_auth_middleware  # noqa: PLC0415  (imports this module)
 
+    if closed_to_chat(bridge, tool):
+        return ""
     if not get_auth_middleware().enable_auth:
         return role
-    if closed_to_chat(bridge, tool) or not user_id or not is_admin_role(role):
+    if not user_id or not is_admin_role(role):
         return ""
     current = await current_role_of(user_id)
     return role if current is not None and is_admin_role(current) else ""
@@ -83,6 +85,13 @@ async def record_admin_tool(
     return await record_committed(event)
 
 
+def _succeeded(result: dict) -> bool:
+    """Whether a dispatch result is a success; a tool that answers with its own failure body is not one."""
+    body = result.get("result")
+    refused = isinstance(body, dict) and (body.get("success") is False or body.get("status") == "error")
+    return bool(result.get("success")) and not refused
+
+
 async def recorded_call(
     user_id: Optional[str],
     tool: str,
@@ -100,7 +109,7 @@ async def recorded_call(
     outcome = "failure"
     try:
         result = await call()
-        outcome = "success" if result.get("success") else "failure"
+        outcome = "success" if _succeeded(result) else "failure"
         return result
     except asyncio.CancelledError:
         outcome = "cancelled"
@@ -121,16 +130,36 @@ def _token_tool(principal: Dict[str, Any], path: str) -> Optional[str]:
     return tool if matches else None
 
 
-async def _bound_principal(request: Request) -> Optional[Dict[str, Any]]:
-    """The principal of a user-bound run token on *request*; None for none, an invalid or an expired one."""
+async def run_token_principal(request: Request) -> Optional[Dict[str, Any]]:
+    """The principal of a run token on *request*; None for none, an invalid or an expired one."""
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme != "Bearer" or not token:
         return None
     try:
-        principal = run_jwt_principal(await validate_run_jwt(token))
+        return run_jwt_principal(await validate_run_jwt(token))
     except (JWTDecodeError, JWTExpiredError, RuntimeError):  # RuntimeError: no run-token secret configured
         return None
-    return principal if principal.get("user_bound") else None
+
+
+async def _closed_to_run_token(request: Request) -> bool:
+    """Whether a run token asks for the route of a tool closed to chat, whoever the gate would take it for.
+
+    With authentication off the gate admits the request without reading the token, so this is asked first.
+    """
+    parts = request.url.path.split("/")  # "/api/<bridge>/mcp/<route>"
+    if len(parts) != 5 or parts[3] != "mcp" or not closed_to_chat(f"{parts[2]}_mcp", parts[4]):
+        return False
+    if (principal := await run_token_principal(request)) is None:
+        return False
+    await record_admin_tool(
+        principal.get("user_id"),
+        parts[4],
+        f"{parts[2]}_mcp",
+        "denied",
+        session_id=principal.get("chat_session_id"),
+        run_id=principal["run_id"],
+    )
+    return True
 
 
 async def admit_admin_run(request: Request) -> Optional[Dict[str, Any]]:
@@ -146,7 +175,8 @@ async def admit_admin_run(request: Request) -> Optional[Dict[str, Any]]:
         return None
     if admitted := getattr(request.state, "admin_run_user", None):
         return admitted
-    if (principal := await _bound_principal(request)) is None:
+    principal = await run_token_principal(request)
+    if principal is None or not principal.get("user_bound"):
         return None
     bridge = f"{path.split('/')[2]}_mcp"
     tool = _token_tool(principal, path)
@@ -176,9 +206,11 @@ async def admin_gate_caller(
 ) -> Optional[Dict[str, Any]]:
     """Whom ``check_admin_permission`` judges: the signed-in human, else the administrator a chat run acts for.
 
-    *signed_in* is the gate's own lookup (a pre-password-change JWT is 401 there). A service key sent with
-    neither is logged.
+    Nobody for a run token on the route of a tool closed to chat. *signed_in* is the gate's own lookup (a
+    pre-password-change JWT is 401 there). A service key sent with neither is logged.
     """
+    if await _closed_to_run_token(request):
+        return None
     user = await signed_in(request) or await admit_admin_run(request)
     if not user:
         warn_if_key_without_session(request)

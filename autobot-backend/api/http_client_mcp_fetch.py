@@ -24,6 +24,7 @@ from autobot_shared.egress_allowlist import internal_origins, strict_origin
 from autobot_shared.http_client import get_http_client
 from autobot_shared.security.ssrf_guard import HopCheck, SSRFError, pinned_request_with_redirects
 from constants.network_constants import NetworkConstants
+from services.mcp_admin_access import run_token_principal
 from type_defs.common import JSONObject
 
 _CHAT_RUN: ContextVar[bool] = ContextVar("http_client_chat_run", default=False)
@@ -44,8 +45,12 @@ _FLEET_HOSTS = frozenset(
 
 
 async def mark_run_caller(request: Request) -> None:
-    """Router dependency, after the admin gate: whether this request is made with a chat's run token."""
-    _CHAT_RUN.set(getattr(request.state, "admin_run_user", None) is not None)
+    """Router dependency, after the admin gate: whether this request carries a chat's run token.
+
+    Read from the token itself, not from how the gate admitted the request: with authentication off the gate
+    admits without looking at it.
+    """
+    _CHAT_RUN.set(await run_token_principal(request) is not None)
 
 
 async def _outside_only(url: str, *, allowlist: HopCheck) -> None:
