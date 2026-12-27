@@ -43,9 +43,9 @@ _PORTS = range(1, 65536)
 _RESOLVED_NOTE = "Closed by the check: this port asks for a password or refuses other machines."
 
 #: Redis looks at the password before it looks at any of these, so they too answer a caller without one.
-_OPEN_ANSWERS = (b"+PONG", b"-LOADING", b"-MISCONF", b"-BUSY", b"-MASTERDOWN")
+_OPEN_ANSWERS = (b"+PONG\r\n", b"-LOADING ", b"-MISCONF ", b"-BUSY ", b"-MASTERDOWN ")
 #: "DENIED" is protected mode: it refuses other machines while no password is set.
-_CLOSED_ANSWERS = (b"-NOAUTH", b"-DENIED")
+_CLOSED_ANSWERS = (b"-NOAUTH ", b"-DENIED ")
 
 
 class Finding(NamedTuple):
@@ -88,6 +88,8 @@ async def answers_without_password(host: str, port: int) -> bool | None:
     """
     for tls in (None, _any_certificate()):
         answer = await _ping(host, port, tls)
+        if not answer.endswith(b"\r\n"):
+            continue  # cut off, or not Redis: it says nothing either way
         if answer.startswith(_OPEN_ANSWERS):
             return True
         if answer.startswith(_CLOSED_ANSWERS):
@@ -123,8 +125,14 @@ async def _unresolved_events(db: Any, *where: Any) -> list[SlmSecurityEvent]:
     return list(result.scalars().all())
 
 
+def _is_port(value: Any) -> bool:
+    return type(value) is int and value in _PORTS
+
+
 def _port_of(event: SlmSecurityEvent) -> int | None:
-    return (event.raw_data or {}).get("port")
+    """The port an event names; None when it names none that can exist. An event can also be made through the API."""
+    port = event.raw_data.get("port") if isinstance(event.raw_data, dict) else None
+    return port if _is_port(port) else None
 
 
 async def _record(db: Any, finding: Finding) -> bool:
@@ -144,7 +152,7 @@ async def _record(db: Any, finding: Finding) -> bool:
 
 def _reachable_redis_ports(node_id: str, reported: list | None, is_public_address: Callable[[str], bool]) -> set[int]:
     """The reported ports that are Redis, by number or by process, and that other machines reach."""
-    entries = [entry for entry in reported or [] if isinstance(entry, dict) and entry.get("port") in _PORTS]
+    entries = [entry for entry in reported or [] if isinstance(entry, dict) and _is_port(entry.get("port"))]
     known = {_DEFAULT_PORT, config.port.redis, config.tls.redis_tls_port}
     found = [e for e in entries if e.get("port") in known or (e.get("process") or "").startswith("redis")]
     if not entries:
@@ -193,6 +201,17 @@ async def _what_to_ask(db: Any, is_public_address: Callable[[str], bool]) -> lis
     return wanted
 
 
+async def _record_alone(session: Callable[[], AbstractAsyncContextManager], finding: Finding) -> bool:
+    """:func:`_record` in a transaction of its own: one that fails leaves what was recorded for other ports."""
+    try:
+        async with session() as db:
+            is_new = await _record(db, finding)
+    except Exception as exc:
+        logger.error("Redis check: port %s of node %s was not recorded: %s", finding.port, finding.node_id, exc)
+        return False
+    return is_new
+
+
 async def record_open_redis(
     session: Callable[[], AbstractAsyncContextManager], is_public_address: Callable[[str], bool]
 ) -> int:
@@ -213,5 +232,4 @@ async def record_open_redis(
                 return []
 
     findings = [found for of_node in await asyncio.gather(*map(look, wanted)) for found in of_node]
-    async with session() as db:
-        return sum([await _record(db, found) for found in findings if found.is_open is not None])
+    return sum([await _record_alone(session, found) for found in findings if found.is_open is not None])

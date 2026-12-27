@@ -58,9 +58,13 @@ _LAUNCHER = re.compile(r"redis-stack-server[ \t]+--|redis/redis-stack:|REDIS_ARG
 _CONDITION = re.compile(r"\{%[-+]?\s*(if|endif)\b.*?%\}", re.S)
 #: A command that goes on in the next line is one command.
 _CONTINUED = re.compile(r"[ \t]*\\\n[ \t]*")
+#: A command given as a list of its arguments, in brackets or one per line; only one with a flag in it counts.
+_ARGUMENT = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s,\"'][^,\n]*)")
+_FLOW_LIST = re.compile(r"\[([^\[\]]*)\]")
+_BLOCK_LIST = re.compile(r"^(?P<indent>[ \t]*)-[ \t]+\S.*(?:\n(?P=indent)-[ \t]+\S.*)+", re.M)
 #: The services of a compose file, whatever the file is called, and the indentation of the first one.
 _SERVICES = re.compile(r"^services:[ \t]*\n\s*?(?P<block>(?P<indent>[ \t]+)\S.*\n?(?:[ \t]+\S.*\n?|[ \t]*\n)*)", re.M)
-_PASSWORD = re.compile(_SETTING.format(name="(?:requirepass|aclfile)") + r"(?!\"\"|'')\S", re.M)
+_PASSWORD = re.compile(_SETTING.format(name="(?:requirepass|aclfile)") + r"(?!\"\"|''|--)\S", re.M)
 
 
 def _is_loopback(address: str) -> bool:
@@ -84,8 +88,23 @@ def _without_conditions(text: str) -> str:
 
 def can_be_open(text: str, name: str) -> bool:
     """Whether *text*, read as the file *name*, sets all three at once for any Redis in it."""
-    text = code_text(text, name=name, strip_trailing=name.endswith(".sh"))
-    return any(map(_one_can_be_open, _parts(_CONTINUED.sub(" ", text))))
+    has_trailing_comments = name.removesuffix(".j2").endswith((".sh", ".yml", ".yaml"))
+    text = _CONTINUED.sub(" ", code_text(text, name=name, strip_trailing=has_trailing_comments))
+    return any(map(_one_can_be_open, _parts(_with_commands_in_one_line(text))))
+
+
+def _with_commands_in_one_line(text: str) -> str:
+    """*text* with every list of arguments written as the command it stands for; an empty argument stays ``""``."""
+
+    def joined(whole: str, listed: list[str]) -> str:
+        arguments = ["".join(found) or '""' for item in listed for found in _ARGUMENT.findall(item)]
+        return " ".join(arguments) if any(argument.startswith("--") for argument in arguments) else whole
+
+    text = _FLOW_LIST.sub(lambda found: joined(found[0], [found[1]]), text)
+    return _BLOCK_LIST.sub(
+        lambda found: found["indent"] + joined(found[0], re.findall(r"^[ \t]*-[ \t]+(.*)", found[0], re.M)).lstrip(),
+        text,
+    )
 
 
 def _parts(text: str) -> list[str]:
@@ -210,3 +229,32 @@ def test_each_service_of_a_compose_file_is_looked_at_by_itself(name: str, indent
     volumes = "volumes:\n  data:\n"
     assert not can_be_open((closed + volumes).replace("  ", indent), name)
     assert can_be_open((closed + another + volumes).replace("  ", indent), name)
+
+
+_FLOW = "image: {}\ncommand: [{}]\n"
+_BLOCK = "image: {}\ncommand:\n  - {}\n"
+
+
+@pytest.mark.parametrize(
+    ("image", "arguments", "is_open"),
+    [
+        ("myorg/cache:1", ("redis-server", "--bind", "0.0.0.0", "--protected-mode", "no"), True),  # nosec B104
+        ("myorg/cache:1", ("redis-server", "--bind", "127.0.0.1", "--protected-mode", "no"), False),
+        ("redis:7", ("redis-server", "--bind", "0.0.0.0", "--requirepass", "secret"), False),  # nosec B104
+        ("redis:7", ("redis-server", "--requirepass", "", "--appendonly", "yes"), True),
+        ("redis:7", ("redis-server", "--appendonly", "yes"), True),
+    ],
+)
+def test_a_command_given_as_a_list_is_read_like_a_plain_one(image: str, arguments: tuple, is_open: bool) -> None:
+    quoted = [f'"{argument}"' for argument in arguments]
+    assert can_be_open(_FLOW.format(image, ", ".join(quoted)), "stack.yml") is is_open
+    assert can_be_open(_BLOCK.format(image, "\n  - ".join(quoted)), "stack.yml") is is_open
+    if all(arguments):
+        assert can_be_open(_BLOCK.format(image, "\n  - ".join(arguments)), "stack.yml") is is_open
+
+
+@pytest.mark.parametrize("name", ["open-redis.yml", "open-redis.yaml", "open-redis.yml.j2"])
+def test_a_password_in_a_yaml_comment_does_not_count(name: str) -> None:
+    service = "services:\n  cache:\n    image: redis:7\n    command: redis-server --bind 0.0.0.0 --protected-mode no"
+    assert can_be_open(f"{service} # --requirepass unused\n", name)
+    assert not can_be_open(f"{service} --requirepass used # why\n", name)
