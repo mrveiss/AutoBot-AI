@@ -69,6 +69,10 @@ class LlmCallTimeout(TimeoutError):
         self.cap_seconds = seconds
 
 
+#: What ends a whole turn: a model call passes these on instead of answering with its own error message.
+TURN_ENDS = (LlmCallTimeout, ProviderTurnRefused)
+
+
 def _fired_limit(exc: TimeoutError) -> LlmCallTimeout:
     """Name the limit behind *exc*: aiohttp's connect timeout is its own limit; any other is the total cap."""
     if isinstance(exc, aiohttp.ConnectionTimeoutError):
@@ -361,9 +365,11 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
     return stream_turn(session_id, body, unfinished)
 
 
-async def stored_refusal(manager, session_id: str, refusal: ProviderTurnRefused, collected: list) -> WorkflowMessage:
-    """The older path's refusal as the turn's error message, stored after what the turn had *collected* (#23730)."""
-    message = WorkflowMessage(type="error", content=str(refusal), metadata={"error": True})
+async def failed_turn(manager, session_id: str, error: Exception, collected: list) -> WorkflowMessage:
+    """The older path's error message for the turn. A provider refusal is stored after what it *collected* (#23730)."""
+    if not isinstance(error, ProviderTurnRefused):
+        return manager._create_processing_error_message(session_id, error, collected)
+    message = WorkflowMessage(type="error", content=str(error), metadata={"error": True})
     kept = [item for item in collected if item.content]  # not the empty stream markers
     try:
         await manager._persist_workflow_messages(session_id, [*kept, message], [], selected_model="")

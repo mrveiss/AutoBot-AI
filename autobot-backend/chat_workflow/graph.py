@@ -46,6 +46,7 @@ from chat_workflow.graph_tool_dispatch import (
     dispatch_approved_calls,
     emit_tool_call_hook,
     emit_tool_complete_hook,
+    nothing_approved,
     send_denied_message,
     split_refused,
 )
@@ -714,22 +715,6 @@ async def request_approval(state: ChatState, config: RunnableConfig) -> dict:
     }
 
 
-async def _nothing_approved(manager, state: ChatState, refusals: list, messages: list, started: float) -> dict:
-    """``execute_tools`` when the person refused every call: the refusals are the results, and the turn goes on."""
-    from chat_workflow.cot_events import emit_step_complete
-
-    session_id = state.get("session_id")
-    emit_step_complete("execute_tools", started, output_summary="approval denied", session_id=session_id)
-    return {
-        "should_continue": True,
-        "execution_history": [*state.get("execution_history", []), *refusals],
-        "workflow_messages": messages,
-        "tool_calls": [],
-        "approval_decision": None,
-        **await advance_after_tools(manager, state, refusals),  # the refused step must not stay current
-    }
-
-
 async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     """Execute approved tool calls.
 
@@ -765,7 +750,7 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         send_denied_message(decision, iteration, messages, stream_cb)
         tool_calls, refusals = split_refused(tool_calls, decision)
         if not tool_calls:
-            return await _nothing_approved(manager, state, refusals, messages, _cot_exec_start)
+            return await nothing_approved(manager, state, refusals, messages, _cot_exec_start)
 
     loop_state = planned_loop_update(state, tool_calls)  # #3254: before execution
     tool_loop_count = loop_state["tool_loop_count"]
