@@ -116,6 +116,8 @@
   --aui-space-4: 1rem;
   --aui-space-5: 1.25rem;
   --aui-space-6: 1.5rem;
+  /* One step of the layout density: padding that follows it is a multiple of this (#22007). */
+  --aui-density-unit: 0.25rem;
 
   /* ---- Form controls (BaseInput) ------------------------------------- */
   --aui-input-bg: #ffffff;

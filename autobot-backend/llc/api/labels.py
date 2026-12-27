@@ -27,6 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from llc.company_scope import belongs_to_company
 from llc.deps import SESSION_DEP, assert_company_access, service_dep
 from user_management.services import TenantContext
 
@@ -55,7 +56,7 @@ _service = service_dep(LLCLabelService)
 async def _assert_label_in_company(session: AsyncSession, label_id: str, company_id: str) -> None:
     """404 unless *label_id* exists and belongs to *company_id* (IDOR guard)."""
     label = await _service().get(session, label_id)
-    if label is None or str(label.company_id) != company_id:
+    if not belongs_to_company(label, company_id):
         raise HTTPException(status_code=404, detail="Label not found")
 
 
@@ -63,7 +64,7 @@ async def _assert_work_item_in_company(session: AsyncSession, work_item_id: str,
     """404 unless *work_item_id* exists and belongs to *company_id* (IDOR guard)."""
     result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)))
     work_item = result.scalar_one_or_none()
-    if work_item is None or str(work_item.company_id) != company_id:
+    if not belongs_to_company(work_item, company_id):
         raise HTTPException(status_code=404, detail="Work item not found")
 
 

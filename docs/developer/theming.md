@@ -180,6 +180,12 @@ Theme switching is CSS-only — set `data-theme="light"` or `data-theme="dark"` 
 
 ---
 
+## Layout Density
+
+`libs/autobot-ui/src/tokens/density.css` is the one home of the density numbers, and both frontends load it through the kit's adapter. `[data-layout-density="compact"|"comfortable"|"spacious"]` on `<html>` (the user's preference) or on a region sets `--spacing-unit` and the table metrics. `--spacing-xs` to `--spacing-2xl`, `--content-padding-x/y` and `--card-padding` are multiples of the unit, computed again inside each region. Do not declare any of these in an app's stylesheet: an app sets only `--card-padding-steps`, `--content-padding-x-steps` and `--content-padding-y-steps`, the number of units it wants. The numbered steps (`--spacing-1` to `--spacing-16`) are fixed sizes and do not follow the density.
+
+---
+
 ## Adding New Tokens
 
 1. Define in `design-tokens.css` at `:root`

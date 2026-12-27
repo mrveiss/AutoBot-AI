@@ -155,7 +155,7 @@ def test_the_local_provider_takes_a_long_recording_piece_by_piece(tmp_path, monk
     def pipe(_inputs, **_kwargs):
         return {"text": "words", "chunks": [{"text": "words", "timestamp": (1.0, 2.0)}]}
 
-    monkeypatch.setattr(whisper_provider, "recorded_pipeline", lambda _loader: (pipe, None))
+    monkeypatch.setattr(whisper_provider, "recorded_pipeline", lambda _loader, _language: (pipe, None))
     segments = whisper_provider.WhisperProvider()._transcribe_blocking(str(path), "en")
 
     assert len(segments) >= 4

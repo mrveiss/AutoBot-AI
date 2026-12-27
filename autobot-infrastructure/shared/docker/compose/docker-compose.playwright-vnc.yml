@@ -1,3 +1,6 @@
+# Start the whole file, never the `playwright-vnc` service alone: the egress proxy sidecar shares that
+# service's network, so it cannot be its `depends_on`, and without it no page loads.
+#   docker compose --env-file docker/.env.secrets -f <this file> up -d
 version: '3.8'
 
 services:
@@ -9,6 +12,8 @@ services:
       - DISPLAY=:99
       - HEADLESS=false
       - PLAYWRIGHT_PORT=${AUTOBOT_BROWSER_SERVICE_PORT:-9001}  # the fleet's port.browser (#19418)
+      - AUTOBOT_BROWSER_GUARD_PUBLIC_PORT=${AUTOBOT_BROWSER_GUARD_PUBLIC_PORT:-9011}
+      - AUTOBOT_BROWSER_GUARD_INTERNAL_PORT=${AUTOBOT_BROWSER_GUARD_INTERNAL_PORT:-9012}
       - VNC_SERVER_PASSWORD=${VNC_PASSWORD:?run docker/generate-secrets.sh and pass --env-file docker/.env.secrets}
       - SCREEN_WIDTH=1920
       - SCREEN_HEIGHT=1080
@@ -23,6 +28,7 @@ services:
       - ../../../../autobot-browser-worker/element-index.js:/app/element-index.js
       - ../../../../autobot-browser-worker/search-snippet.js:/app/search-snippet.js
       - ../../../../autobot-browser-worker/session-page.js:/app/session-page.js
+      - ../../../../autobot-browser-worker/egress-guard.js:/app/egress-guard.js
     ports:
       # #17500: loopback unless AUTOBOT_PLAYWRIGHT_BIND_ADDRESS opens it on purpose (or SSH-tunnel in).
       - "${AUTOBOT_PLAYWRIGHT_BIND_ADDRESS:-127.0.0.1}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"    # Playwright API
@@ -118,6 +124,24 @@ services:
       timeout: 10s
       retries: 3
       start_period: 90s
+
+  # #16562: the browser connects only through this proxy. The browser image has no matching Python, so it runs
+  # beside it, sharing its loopback; with it down, pages do not load.
+  playwright-vnc-egress-guard:
+    image: python:3.14-slim-bookworm
+    network_mode: "service:playwright-vnc"
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ../../../../autobot_shared:/app/autobot_shared:ro
+    command: >
+      python -m autobot_shared.browser.egress_proxy
+      --public-port ${AUTOBOT_BROWSER_GUARD_PUBLIC_PORT:-9011}
+      --internal-port ${AUTOBOT_BROWSER_GUARD_INTERNAL_PORT:-9012}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 networks:
   default:

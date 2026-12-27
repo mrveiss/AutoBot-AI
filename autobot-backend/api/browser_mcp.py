@@ -584,9 +584,8 @@ async def send_to_browser_vm(
     This is the core communication layer with the Playwright server
     running on the Browser VM (ServiceURLs.BROWSER_SERVICE)
 
-    Issue #11539: ``session_id`` is threaded on every call so the worker
-    routes to the BrowserContext dedicated to that conversation instead of a
-    single context shared (and its cookies leaked) across every caller.
+    Issue #11539: ``session_id`` is threaded on every call so each conversation
+    gets its own BrowserContext instead of one shared (cookie-leaking) context.
 
     #13204: any URL in *params* is validated here, at the transport itself.
     This helper previously performed **no** validation, and it is reachable
@@ -624,6 +623,7 @@ async def send_to_browser_vm(
     try:
         http_client = get_http_client()
         payload = {"action": action, "params": params, "session_id": session_id or DEFAULT_BROWSER_SESSION_ID}
+        payload.update(await _guard.browser_access(params, internal_ok))  # #16562: never taken from params
         async with await http_client.post(
             f"{BROWSER_VM_URL}/automation",
             json=payload,

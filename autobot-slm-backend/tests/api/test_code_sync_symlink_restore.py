@@ -49,6 +49,7 @@ from api.code_sync import (  # noqa: E402
     _get_deploy_base,
     _run_post_sync_steps,
 )
+from autobot_shared.testkit.module_loader import reimporting  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -90,15 +91,9 @@ def test_backend_components_are_pip_backends() -> None:
 def test_get_deploy_base_honours_env_var(monkeypatch, tmp_path) -> None:
     """AUTOBOT_BASE_DIR env var (via PathConfig) is respected — not the /opt/autobot default."""
     monkeypatch.setenv("AUTOBOT_BASE_DIR", str(tmp_path))
-    # Force ssot_config to be unavailable so we test the os.environ fallback path.
-    import sys as _sys
-
-    saved = _sys.modules.pop("autobot_shared.ssot_config", None)
-    try:
+    # The call imports ssot_config again, which reads the variable.
+    with reimporting("autobot_shared.ssot_config"):
         result = _get_deploy_base()
-    finally:
-        if saved is not None:
-            _sys.modules["autobot_shared.ssot_config"] = saved
     assert result == tmp_path
     assert str(result) != "/opt/autobot"
 
@@ -139,6 +134,11 @@ def _shared_first_rsyncs(monkeypatch, component: str) -> list:
 def test_shared_first_runs_ahead_of_the_slm_agent(monkeypatch) -> None:
     """#18094 review: the agent imports autobot_shared, so a code-only agent resolve must sync it first."""
     assert _shared_first_rsyncs(monkeypatch, "autobot-slm-agent") == ["autobot_shared"]
+
+
+def test_shared_first_runs_ahead_of_the_browser_worker(monkeypatch) -> None:
+    """#16562: the worker runs its egress proxy from autobot_shared, so a resolve must sync it first."""
+    assert _shared_first_rsyncs(monkeypatch, "autobot-browser-worker") == ["autobot_shared"]
 
 
 def test_shared_first_skips_a_component_that_does_not_import_it(monkeypatch) -> None:

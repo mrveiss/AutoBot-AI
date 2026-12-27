@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterator
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.single_flight import SingleFlight
+from autobot_shared.ssot_hf_models import language_speech_model
 
 logger = get_logger(__name__)
 
@@ -41,6 +42,7 @@ class _Load:
     cached: tuple | None = None
     moved_at: float = 0.0
     left_behind: bool = False
+    local_since: float | None = None  # set for a load from the cache: no bytes arrive, so only time can judge it
 
 
 _loads: dict[str, _Load] = {}
@@ -78,10 +80,15 @@ def needs(repo_id: str) -> None:
 
 
 @contextlib.contextmanager
-def loading(repo_id: str) -> Iterator[None]:
-    """Mark the load of *repo_id* as running; entered by the loading thread, one per model at a time."""
+def loading(repo_id: str, *, local: bool = False) -> Iterator[None]:
+    """Mark the load of *repo_id* as running; entered by the loading thread, one per model at a time.
+
+    *local*: it reads the cache and downloads nothing (#20110).
+    """
     needs(repo_id)
     load = _Load()
+    if local:
+        load.local_since = time.monotonic()
     with _loads_lock:
         _loads[repo_id] = load
     try:
@@ -124,6 +131,9 @@ async def check_load_progress() -> None:
     The time runs from the last movement any caller saw, so a later caller does not wait the whole limit again.
     """
     for repo_id, load in list(_loads.items()):
+        if load.local_since is not None:
+            _judge_local(repo_id, load)
+            continue
         cached = await asyncio.get_running_loop().run_in_executor(_PROGRESS_CHECKS, _cached_bytes, repo_id)
         now = time.monotonic()
         if load.cached != cached:
@@ -131,6 +141,14 @@ async def check_load_progress() -> None:
         elif not load.left_behind and now - load.moved_at >= float(env("AUTOBOT_WHISPER_LOAD_STALL_SECONDS")):
             load.left_behind = True
             logger.error("The load of %s made no progress; its thread is left behind", repo_id)
+
+
+def _judge_local(repo_id: str, load: _Load) -> None:
+    """Give up on a load from the cache only after its own, longer time."""
+    limit = float(env("AUTOBOT_STT_LOCAL_MODEL_LOAD_SECONDS"))
+    if not load.left_behind and time.monotonic() - load.local_since >= limit:
+        load.left_behind = True
+        logger.error("The load of %s from the cache did not finish; its thread is left behind", repo_id)
 
 
 async def load_speech_model() -> Any | None:
@@ -143,8 +161,8 @@ async def load_speech_model() -> Any | None:
     return await _shared_load("whisper", pipeline.get_whisper_pipeline)
 
 
-async def load_model_for_recording() -> tuple[Any | None, Any]:
-    """``(pipeline, choice)`` with the recorded-file model when one is set and fits (#23664).
+async def load_model_for_recording(language: str = "") -> tuple[Any | None, Any]:
+    """``(pipeline, choice)`` with the model of *language* (#20110), else the recorded-file one (#23664).
 
     Under the same stall limit and the same errors as :func:`load_speech_model`.
     """
@@ -152,12 +170,13 @@ async def load_model_for_recording() -> tuple[Any | None, Any]:
 
     def load() -> tuple[Any | None, Any]:
         with recorded_model.tracking_models():  # only inside it does the recorded-file setting apply
-            return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline)
+            return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline, language)
 
+    own = language_speech_model(language)
     try:
-        return await _shared_load("recorded", load)
+        return await _shared_load("recorded" if own is None else f"recorded:{own.model_id}", load)
     except pipeline.SpeechModelStalledError:
-        if fallback := recorded_model.stalled_fallback():
+        if fallback := recorded_model.stalled_fallback(language):
             return fallback  # noted on the recording as a failed load is
         raise
 
