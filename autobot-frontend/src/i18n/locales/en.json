@@ -3729,7 +3729,8 @@
       "exportBtn": "Export",
       "loadFailed": "Failed to load documents: {error}",
       "listStale": "The list below could not be refreshed and may be out of date.",
-      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server."
+      "listTruncated": "Only the first part of the knowledge base is listed; more entries exist on the server.",
+      "categoriesDegraded": "The categories could not be read completely. Some may be missing, and their counts may be wrong."
     },
     "graphView": {
       "title": "Knowledge Graph",
@@ -4278,6 +4279,7 @@
       "uniqueTags": "Unique tags",
       "vectorDbTitle": "Vector db title",
       "vectorDistribution": "Vector distribution",
+      "figuresUnread": "Some figures of the knowledge base could not be read, so the totals and charts are not shown. This does not mean that it is empty.",
       "vectorFramework": "Vector framework",
       "vectorIndexHealth": "Vector index health",
       "vectorNotGenerated": "Vector not generated",

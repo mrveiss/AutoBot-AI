@@ -61,7 +61,6 @@ _EAGER_TASK_MODULES = {
 
 # Scheduler classes that must NOT be imported by package import (PEP 562).
 _LAZY_SUBMODULES = {
-    "llc.scheduler.base",
     "llc.scheduler.budget_watchdog",
     "llc.scheduler.liveness_monitor",
     "llc.scheduler.session_checkpointer",

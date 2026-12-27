@@ -17,6 +17,7 @@
         <div class="flex flex-col gap-4">
           <BaseAlert v-if="listStatus.stale" variant="warning">{{ $t('knowledge.entries.listStale') }}</BaseAlert>
           <BaseAlert v-if="listStatus.truncated" variant="warning">{{ $t('knowledge.entries.listTruncated') }}</BaseAlert>
+          <BaseAlert v-if="listStatus.categoriesDegraded" variant="warning">{{ $t('knowledge.entries.categoriesDegraded') }}</BaseAlert>
 
           <KnowledgeEntriesFilters
             v-model:search="list.searchQuery.value"

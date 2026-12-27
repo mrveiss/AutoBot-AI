@@ -15,12 +15,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
-from migrations.secret_unique import CREATED, ensure_secret_unique_constraint
+from migrations.secret_unique import CREATED, EXISTS, SKIPPED, ensure_secret_unique_constraint
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
+
+#: What each outcome means to an operator reading the startup log, so that silence never stands for one (#21975).
+#: Pending duplicates are not listed: the ensure itself warns about them, with the count and what to do.
+_STARTUP_OUTCOMES = {
+    CREATED: "applied at startup",
+    EXISTS: "already in place",
+    SKIPPED: "not applicable here (not PostgreSQL, or no secrets table yet)",
+}
 
 
 async def ensure_constraint_in(session: "AsyncSession") -> str | None:
@@ -45,8 +53,8 @@ async def ensure_secret_unique_at_startup() -> None:
 
         async with get_async_session_factory()() as session:
             outcome = await ensure_constraint_in(session)
-        if outcome == CREATED:
-            logger.info("secrets uniqueness constraint applied at startup")
+        if outcome in _STARTUP_OUTCOMES:
+            logger.info("secrets uniqueness constraint: %s", _STARTUP_OUTCOMES[outcome])
     except Exception as exc:
         logger.warning("secrets uniqueness constraint startup check failed: %s", type(exc).__name__)
 
