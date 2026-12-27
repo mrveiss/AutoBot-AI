@@ -30,7 +30,9 @@ async function assign(error: unknown): Promise<string> {
 }
 
 describe('CodeSourceModal refusals', () => {
-  beforeEach(() => post.mockReset())
+  beforeEach(() => {
+    post.mockReset()
+  })
 
   it('shows the reason the server gave, without the status line', async () => {
     const text = await assign(new HttpError(404, 'Not Found', { detail: 'This node is not in the fleet' }))
