@@ -369,7 +369,6 @@
       loop:
         - '80'
         - '443'
-        - '5173'
 
 
 # Deploy NPU Worker natively on VM2 with hardware acceleration
