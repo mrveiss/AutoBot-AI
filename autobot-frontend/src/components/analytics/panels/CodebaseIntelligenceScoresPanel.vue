@@ -580,7 +580,6 @@ function getHealthGrade(score: number): string {
 }
 
 .score-card:hover {
-  border-color: var(--border-default);
   background: var(--bg-tertiary);
 }
 
@@ -608,7 +607,6 @@ function getHealthGrade(score: number): string {
 
 .score-card .score-header .card-refresh-btn:hover:not(:disabled) {
   background: var(--bg-tertiary);
-  border-color: var(--border-default);
   color: var(--text-primary);
 }
 
