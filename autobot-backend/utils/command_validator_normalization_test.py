@@ -25,6 +25,7 @@ import re
 import pytest
 
 from agents.overseer import step_executor_agent
+from autobot_shared.status_enums import CommandRisk
 from secure_command_executor import SecureCommandExecutor
 from security import command_patterns
 from utils import command_validator
@@ -107,16 +108,24 @@ class TestCanonicalPatternsAlsoApply:
     def test_a_pattern_added_to_the_canonical_set_reaches_every_consumer(
         self, validator: CommandValidator, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """One list to extend: the validator, the command executor and the agent's step executor all read it."""
+        """One list to extend: the validator, the command executor and the agent's step executor all read it.
+
+        Each is asked for its own verdict. The local probe and the DNS lookup are rated by their arguments
+        before the executor reaches the shared patterns, so they are the commands a new pattern could miss.
+        """
+        probe, lookup = "curl http://localhost/sentinel-14042/health", "dig sentinel-14042.example"
         command = "echo sentinel-14042"
-        executor = SecureCommandExecutor.__new__(SecureCommandExecutor)
-        assert not _blocked(validator, command) and executor._check_dangerous_patterns(command) == []
-        assert step_executor_agent.check_dangerous_patterns(command) == []
+        executor = SecureCommandExecutor()
+        agent = step_executor_agent.StepExecutorAgent.__new__(step_executor_agent.StepExecutorAgent)
+        ratings = [executor.assess_command_risk(line)[0] for line in (command, probe, lookup)]
+        assert not _blocked(validator, command) and agent._validate_command(command)[0]
+        assert ratings[1] is CommandRisk.SAFE and CommandRisk.FORBIDDEN not in ratings
 
         added = command_patterns.DangerousPattern(re.compile("sentinel-14042"), "Added by a test", "high")
         monkeypatch.setattr(
             command_patterns, "DANGEROUS_REGEX_PATTERNS", (*command_patterns.DANGEROUS_REGEX_PATTERNS, added)
         )
         assert _blocked(validator, command)
-        assert executor._check_dangerous_patterns(command) == ["Added by a test"]
-        assert [found[0] for found in step_executor_agent.check_dangerous_patterns(command)] == ["Added by a test"]
+        assert agent._validate_command(command) == (False, "Blocked for security: Added by a test")
+        for line in (command, probe, lookup):
+            assert executor.assess_command_risk(line) == (CommandRisk.FORBIDDEN, ["Dangerous pattern: Added by a test"])

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
+from redis.exceptions import ResponseError
 
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from utils.long_running_operations.checkpoint_manager import OperationCheckpointManager
@@ -47,7 +48,10 @@ class _FakeAsyncRedis:
         return len(payload)
 
     async def hget(self, name: str, field: str) -> Optional[bytes]:
-        return self._hashes.get(name, {}).get(field)
+        bucket = self._hashes.get(name, {})
+        if not isinstance(bucket, dict):  # a pipeline hands a command's error back as that command's result
+            return ResponseError("WRONGTYPE Operation against a key holding the wrong kind of value")
+        return bucket.get(field)
 
     async def keys(self, pattern: str) -> List[str]:
         return [key for key in self._hashes if fnmatch.fnmatchcase(key, pattern)]
@@ -240,12 +244,24 @@ async def test_list_checkpoints_recovers_legacy_entry_via_file_store(tmp_path, m
 
 
 @pytest.mark.asyncio
-async def test_an_entry_of_an_unexpected_type_costs_only_itself(tmp_path):
-    """#14438: the comment promised it, but a value that is no text ended the whole listing."""
+async def test_a_key_that_is_no_hash_costs_only_itself(tmp_path):
+    """#14438: the comment promised it, but one such key emptied the whole listing."""
     redis_client = _FakeAsyncRedis()
     manager = _manager(tmp_path, redis_client)
-    redis_client._hashes["checkpoint:op-1:cp-odd"] = {"data": 7}
+    redis_client._hashes["checkpoint:op-1:cp-odd"] = b"a plain string"
     await manager.save_checkpoint("op-1", "cp-fresh", 10.0, {"k": "fresh"})
 
     assert {c.checkpoint_id for c in await manager._list_checkpoints_from_redis("op-1")} == {"cp-fresh"}
     assert "checkpoint:op-1:cp-odd" in redis_client._hashes, "it is no legacy entry, so it is not deleted"
+
+
+@pytest.mark.asyncio
+async def test_an_entry_whose_id_is_no_text_costs_only_itself(tmp_path):
+    """The listing puts the ids in a set, so an id that is a list ended it."""
+    redis_client = _FakeAsyncRedis()
+    manager = _manager(tmp_path, redis_client)
+    odd = {**_checkpoint_data("op-1", "cp-odd"), "checkpoint_id": []}
+    redis_client._hashes["checkpoint:op-1:cp-odd"] = {"data": json.dumps(odd).encode("utf-8")}
+    await manager.save_checkpoint("op-1", "cp-fresh", 10.0, {"k": "fresh"})
+
+    assert [c.checkpoint_id for c in await manager.list_checkpoints("op-1")] == ["cp-fresh"]

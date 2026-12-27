@@ -414,17 +414,16 @@ async def _write_upload_file(target_file: Path, content: bytes, overwrite: bool)
     Raises:
         HTTPException: If file exists without overwrite or write fails
     """
-    # Issue #358: Check if file exists in thread to avoid blocking
-    file_exists = await run_in_file_executor(target_file.exists)
-    if file_exists and not overwrite:
+    # "x" refuses in the open itself, so two uploads at once cannot both find the name free.
+    opening = aiofiles.open(target_file, "wb") if overwrite else aiofiles.open(target_file, "xb")
+    try:
+        async with opening as f:
+            await f.write(content)
+    except FileExistsError:
         raise HTTPException(
             status_code=409,
             detail="File already exists. Use overwrite=true to replace it.",
         )
-
-    try:
-        async with aiofiles.open(target_file, "wb") as f:
-            await f.write(content)
     except OSError as e:
         logger.error("Failed to write uploaded file %s: %s", target_file, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -589,7 +588,7 @@ async def upload_file(
 
     # Get file info for response
     relative_path = str(target_file.relative_to(root))
-    file_info = get_file_info(target_file, relative_path)
+    file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)
     _log_upload_audit(request, security_layer, user_data, file, relative_path, len(content), overwrite)
