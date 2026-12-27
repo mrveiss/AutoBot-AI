@@ -417,8 +417,7 @@ def _build_stats_summary(stats: dict) -> dict:
 
 
 def _build_quality_summary(quality: dict) -> dict:
-    """
-    Build quality summary dict from raw quality metrics. Issue #620.
+    """Build quality summary dict from raw quality metrics. Issue #620.
 
     Args:
         quality: Raw data quality metrics
