@@ -44,4 +44,5 @@ export function adoptCreatedSession(
   const company = metadata?.company_id
   const created = store.sessions.find((s) => s.id === localSessionId)
   if (created && typeof company === 'string' && company) created.companyId = company
+  if (created && metadata?.session_kind === 'agent') created.unlisted = true // the list route leaves these out
 }

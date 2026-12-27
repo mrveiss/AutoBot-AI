@@ -1,7 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { type Ref } from 'vue'
-import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useChatStore } from '@/stores/useChatStore'
 import { useCommandPaletteHotkey, useKeyboardShortcut } from '@/composables/useKeyboard'
 import { createLogger } from '@/utils/debugUtils'
@@ -30,14 +30,18 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   const chatStore = useChatStore()
 
   // The page first, then the chat: the open chat is saved as that of the page on screen, so on a company's CEO
-  // page a personal chat would replace the company's (#24031). False when the page did not change to /chat.
+  // page a personal chat would replace the company's (#24031). False when the way did not end on /chat.
   async function openChatPage(): Promise<boolean> {
-    const failure = await router.push('/chat')
-    return !failure || isNavigationFailure(failure, NavigationFailureType.duplicated)
+    try {
+      await router.push('/chat')
+    } catch (error) {
+      logger.error('Could not open the chat page:', error)
+    }
+    return router.currentRoute.value.path === '/chat'
   }
 
   async function switchToNumbered(index: number): Promise<void> {
-    const chosen = chatStore.sessions[index]?.id
+    const chosen = chatStore.sessions.filter((s) => !s.unlisted)[index]?.id // an unlisted one has its own page
     if (!chosen) return
     logger.debug(`switching to session ${index}`)
     if (await openChatPage()) chatStore.switchToSession(chosen)

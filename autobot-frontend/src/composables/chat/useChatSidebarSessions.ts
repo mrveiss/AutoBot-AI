@@ -46,8 +46,9 @@ export function useChatSidebarSessions() {
     String(store.activeChatContext?.company_id ?? '').toLowerCase(),
   )
   const inSurface = (s: ChatSession): boolean =>
-    !companyOsId.value ||
-    (!s.unassigned && String(s.companyId ?? '').toLowerCase() === companyOsId.value)
+    companyOsId.value
+      ? !s.unassigned && String(s.companyId ?? '').toLowerCase() === companyOsId.value
+      : !s.unlisted // #24031: it opens on its own page only
   const filteredSessions = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
     const matches = (s: ChatSession) =>

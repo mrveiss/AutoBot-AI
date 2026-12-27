@@ -35,7 +35,7 @@
           @delete-selected="deleteSelectedSessions()"
           @reset-chat="controller.resetCurrentChat()"
           @delete-chat="deleteCurrentSession()"
-          @refresh="controller.loadChatSessions()"
+          @refresh="controller.loadChatSessions(true)"
         />
       </div>
 

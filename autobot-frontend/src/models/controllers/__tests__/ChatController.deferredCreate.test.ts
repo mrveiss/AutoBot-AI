@@ -55,12 +55,22 @@ describe('a chat started without naming a company (#24031)', () => {
   })
 })
 
+it('a CEO chat is marked as one that the list leaves out; an ordinary chat of the company is not (#24031)', async () => {
+  const controller = new ChatController()
+  const creates = [controller.createNewSession('CEO', meta), controller.createNewSession('Other', { company_id: 'c1' })]
+  release.forEach((done) => done())
+  const [ceo, other] = await Promise.all(creates)
+  const unlisted = (id: string) => useChatStore().sessions.find((s) => s.id === id)?.unlisted
+  expect([unlisted(ceo), unlisted(other)]).toEqual([true, undefined])
+})
+
 describe('chats that only this browser has (#24031)', () => {
-  it('a chat with a company is not one of them, though the list lacks it', async () => {
+  it('a chat that came from the server is not one of them, though the list lacks it: no second copy', async () => {
     const store = useChatStore()
     vi.mocked(chatRepository.createNewChat).mockReset().mockResolvedValue(undefined as never)
     const message = { id: 'm1', content: 'hello', sender: 'user' as const, timestamp: new Date() }
-    store.importSession({ id: 'ceo-c1', title: 'CEO', messages: [message], isActive: false, companyId: 'c1' } as ChatSession)
+    store.importSession({ id: 'ceo-c1', title: 'CEO', messages: [message], isActive: false, unlisted: true } as ChatSession)
+    store.importSession({ id: 'of-c1', title: 'Company', messages: [message], isActive: false, companyId: 'c1' } as ChatSession)
     store.importSession({ id: 'local', title: 'Local', messages: [message], isActive: false } as ChatSession)
     await new ChatController().pushLocalOnlySessions(new Set())
     expect(vi.mocked(chatRepository.createNewChat).mock.calls.map((c) => c[0])).toEqual(['Local'])

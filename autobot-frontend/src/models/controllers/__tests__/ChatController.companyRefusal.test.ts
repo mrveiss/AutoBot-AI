@@ -65,4 +65,23 @@ describe('ChatController company refusal - #23167', () => {
 
     expect(notify).not.toHaveBeenCalledWith(en.chat.errors.otherCompany)
   })
+
+  it.each([
+    ['refuses it: closed, not retried', forbidden(), true],
+    ['has it: the 403 was about something else, and the chat stays open', null, false],
+    ['cannot say: the chat stays open', new Error('network down'), false],
+  ])('asks for a chat that no list holds, and the server %s (#24031)', async (_name, answer, closed) => {
+    const store = useChatStore()
+    store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+    store.currentSessionId = 'ceo'
+    vi.mocked(chatRepository.getChatList).mockResolvedValue([])
+    if (answer) vi.mocked(chatRepository.getChatMessages).mockRejectedValue(answer)
+    const controller = new ChatController()
+    ;(controller as unknown as { retryDelay: number }).retryDelay = 0
+
+    await expect(controller.sendMessage('hello')).rejects.toBeDefined()
+
+    expect(store.currentSessionId).toBe(closed ? null : 'ceo')
+    if (closed) expect(chatRepository.sendMessage).toHaveBeenCalledTimes(1)
+  })
 })

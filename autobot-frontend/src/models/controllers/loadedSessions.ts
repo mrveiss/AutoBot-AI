@@ -11,21 +11,20 @@ interface SessionImporter {
 
 /** The store as a reload clears it. */
 interface SessionReloader extends SessionImporter {
-  activeChatContext?: Record<string, unknown>
-  currentSession?: ChatSession
+  sessions: ChatSession[]
   clearAllSessions(): void
 }
 
 /**
- * Clear the list for a reload. On a company's CEO page the open chat stays open and saved: the list route never
- * returns CEO chats, so its answer does not say that the chat is gone (#24031).
+ * Clear the list for a reload. A chat that the server never lists stays, and stays open: its absence from the
+ * list does not say that it is gone (#24031). `gone` names the one the server did refuse.
  */
-export function clearForReload(store: SessionReloader): void {
-  const open = store.activeChatContext?.company_id ? store.currentSession : undefined
+export function clearForReload(store: SessionReloader, gone?: string): void {
+  const open = store.currentSessionId
+  const kept = store.sessions.filter((s) => s.unlisted && s.id !== gone)
   store.clearAllSessions()
-  if (!open) return
-  store.importSession(open)
-  store.currentSessionId = open.id
+  kept.forEach((s) => store.importSession(s))
+  if (kept.some((s) => s.id === open)) store.currentSessionId = open
 }
 
 /**
@@ -38,7 +37,7 @@ export function importLoadedSessions(
   sessions: Array<Partial<ChatSession>>,
 ): void {
   sessions.forEach((session) => {
-    store.importSession({ ...session, title: session.title ?? '', isActive: false } as ChatSession)
+    store.importSession({ ...session, title: session.title ?? '', isActive: false, unlisted: false } as ChatSession)
   })
   closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
 }

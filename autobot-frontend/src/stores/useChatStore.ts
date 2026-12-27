@@ -10,7 +10,7 @@ import type { ChatMessage } from '@/types/api'
 import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
 import type { SecretType } from '@/types/secretKind'
-import { refreshExistingCompany } from './chatSessionCompany'
+import { markListed, refreshExistingCompany } from './chatSessionCompany'
 import { chatStoreSerializer, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
@@ -70,6 +70,7 @@ export interface ChatSession {
   folderId?: string | null
   companyId?: string // #16905 its company (Company OS lists only its own)
   unassigned?: boolean // #21997: no company yet; listed in the Unassigned group until a person assigns one
+  unlisted?: boolean // #24031: the server holds it but its chat list leaves it out, so "not listed" says nothing about it
   // Desktop automation context. DORMANT: vncUrl preserved for future VNC re-integration (#1130 → #5136)
   desktopSession?: {
     id?: string
@@ -692,8 +693,7 @@ export const useChatStore = defineStore('chat', () => {
    *
    * **MVA-164 Phase 3**: Enforces strict merge-only semantics except for explicit logout.
    * - Default behavior (intentionalEmpty=false): Merge backend sessions with local, never overwrite
-   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout); not on a company's CEO page (#24031):
-   *   the backend's list never holds the chat that is open there.
+   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout), except the `unlisted`
    * This prevents accidental data loss when backend returns incomplete results.
    *
    * @param backendSessions - Sessions returned by the backend
@@ -704,20 +704,19 @@ export const useChatStore = defineStore('chat', () => {
   function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false) {
     // MVA-164: Enforce strict rule: only overwrite local when intentionalEmpty=true
     // All other cases merge (add backend sessions to local, never remove local)
-    if (!intentionalEmpty || activeChatContext.value.company_id) {
+    if (!intentionalEmpty) {
       // Merge mode: add backend sessions that don't exist locally
+      markListed(sessions.value, backendSessions)
       logger.debug(`🔄 Merge mode: Syncing sessions. Store has ${sessions.value.length}, Backend has ${backendSessions.length}`)
       const storeIds = new Set(sessions.value.map(s => s.id))
       const sessionsToAdd = backendSessions.filter(s => !storeIds.has(s.id))
-      if (sessionsToAdd.length > 0) {
-        logger.debug(`➕ Adding ${sessionsToAdd.length} backend sessions to store (merge mode)`)
-        sessions.value.push(...sessionsToAdd)
-      }
+      logger.debug(`➕ Adding ${sessionsToAdd.length} backend sessions to store (merge mode)`)
+      sessions.value.push(...sessionsToAdd)
     } else {
       // Explicit empty mode: backend confirmed 0 sessions (user deleted all)
       logger.debug(`🔄 Explicit empty mode (intentionalEmpty=true): Clearing all sessions`)
-      sessions.value = backendSessions // Replace with empty backend result
-      currentSessionId.value = null
+      sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted)]
+      if (!currentSession.value) currentSessionId.value = null
     }
 
     // Issue #709: Reset typing state after sync to clear any stale state

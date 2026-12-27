@@ -6,12 +6,13 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const getChatList = vi.fn()
+const getChatMessages = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({ default: { invalidateCache: vi.fn() } }))
 vi.mock('@/composables/useRequestQueue', () => ({
   requestQueue: { enqueue: vi.fn(({ fn }: { fn: () => unknown }) => fn()) },
 }))
 vi.mock('@/models/repositories', () => ({
-  chatRepository: { getChatList: (...a: unknown[]) => getChatList(...a), getChatMessages: vi.fn() },
+  chatRepository: { getChatList: (...a: unknown[]) => getChatList(...a), getChatMessages: (...a: unknown[]) => getChatMessages(...a) },
 }))
 
 import { ChatController } from '../ChatController'
@@ -28,7 +29,7 @@ const deferred = <T>() => {
   return { promise, resolve }
 }
 
-describe('the open chat of a company page (#24031)', () => {
+describe('an open chat that the server never lists (#24031)', () => {
   beforeEach(() => {
     localStorage.clear()
     setActivePinia(createPinia())
@@ -37,28 +38,42 @@ describe('the open chat of a company page (#24031)', () => {
   })
   afterEach(() => navigateTo('/'))
 
-  const openChat = (context: Record<string, unknown>) => {
+  const openChat = (unlisted: boolean) => {
     const store = useChatStore()
-    store.setActiveChatContext(context)
-    store.importSession(entry('ceo-c1'))
+    store.importSession({ ...entry('ceo-c1'), unlisted })
     store.currentSessionId = 'ceo-c1'
     return store
   }
 
-  it('stays open and saved when the list is loaded again, which never holds a CEO chat', async () => {
-    const store = openChat({ company_id: 'c1' })
+  it('stays open and saved when the list is loaded again', async () => {
+    const store = openChat(true)
     await new ChatController().loadChatSessions()
     expect(store.currentSession?.id).toBe('ceo-c1')
     expect(store.sessions.map((s) => s.id).sort()).toEqual(['ceo-c1', 'other'])
     expect(localStorage.getItem(companySessionKey('c1'))).toBe('ceo-c1')
   })
 
-  it('closes on the personal chat page when the list no longer has it, as before', async () => {
+  it('an ordinary chat still closes when the list no longer has it', async () => {
     navigateTo('/chat')
-    const store = openChat({})
+    const store = openChat(false)
     await new ChatController().loadChatSessions()
     expect(store.currentSessionId).toBeNull()
     expect(store.sessions.map((s) => s.id)).toEqual(['other'])
+  })
+})
+
+describe('a chat opened while another one is still loading (#24031)', () => {
+  it('stays open when the slow load returns', async () => {
+    setActivePinia(createPinia())
+    const slow = deferred<unknown[]>()
+    getChatMessages.mockReset().mockReturnValueOnce(slow.promise).mockResolvedValue([])
+    const store = useChatStore()
+    ;['old', 'chosen'].forEach((id) => store.importSession(entry(id)))
+    const loading = new ChatController().switchToSession('old')
+    store.switchToSession('chosen')
+    slow.resolve([])
+    await loading
+    expect(store.currentSessionId).toBe('chosen')
   })
 })
 

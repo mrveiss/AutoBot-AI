@@ -184,7 +184,7 @@ export class ChatController {
           lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, i18n.global.t('common.unknownError'))), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
           // #23167: another company's chat is closed, never retried, and the send FAILS (the composer restores the draft)
-          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
+          if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, (gone) => this.loadChatSessions(true, gone),
             (m) => this.getAppStore()?.setGlobalError(m))) {
             this.chatStore.updateMessage(userMessageId, { status: 'error' }, originSessionId)
             throw new CompanyRefusalHandled()
@@ -605,8 +605,8 @@ export class ChatController {
     return sessionId
   }
 
-  /** Reload the list; `keepOpen` reopens the open chat when the new list still has it (#21997). */
-  async loadChatSessions(keepOpen = false): Promise<void> {
+  /** Reload the list; `keepOpen` reopens the open chat if still listed (#21997); `gone`: see clearForReload. */
+  async loadChatSessions(keepOpen = false, gone?: string): Promise<void> {
     const seq = ++this._listSeq
     try {
       const named = this.chatStore.activeChatContext?.company_id
@@ -614,10 +614,10 @@ export class ChatController {
       if (seq !== this._listSeq) return // a newer load started: this response is stale, never clear for it
       // #16905: the scope (Company OS names one; /chat none) changed mid-request, so this is another list
       if (this.chatStore.activeChatContext?.company_id !== named)
-        return this.loadChatSessions(keepOpen)
+        return this.loadChatSessions(keepOpen, gone)
       const open = keepOpen ? this.chatStore.currentSessionId : null
 
-      clearForReload(this.chatStore) // clear first: no duplicates
+      clearForReload(this.chatStore, gone) // clear first: no duplicates
       if (Array.isArray(sessions)) {
         importLoadedSessions(this.chatStore, sessions)
         logger.debug(`Loaded ${sessions.length} chat sessions`)
@@ -647,7 +647,7 @@ export class ChatController {
       }
 
       logger.debug(`Loading messages for session: ${sessionId}`)
-
+      const openBefore = this.chatStore.currentSessionId
       // Update session with loaded messages
       const session = this.chatStore.sessions.find(s => s.id === sessionId)
       const loaded = await chatRepository.getChatMessages(sessionId)
@@ -675,8 +675,8 @@ export class ChatController {
           }
         }
 
-        // Only switch session if not already current
-        if (this.chatStore.currentSessionId !== sessionId) {
+        // Not if another chat was opened during the load: the person's newer choice stays (#24031)
+        if (openBefore !== sessionId && this.chatStore.currentSessionId === openBefore) {
           this.chatStore.switchToSession(sessionId)
         }
       } else {
@@ -991,13 +991,13 @@ export class ChatController {
    *
    * After receiving the backend session list, any local session that has real messages
    * and is absent from the backend is POSTed (created + messages saved) so it survives
-   * the subsequent syncSessionsWithBackend() call. A chat with a company came from the backend, whose list
-   * leaves CEO chats out: pushing it would copy the conversation into a chat without the company (#24031).
+   * the subsequent syncSessionsWithBackend() call. A chat that has a company or is `unlisted` came from
+   * the backend: pushing it would copy the conversation into a chat without the company (#24031).
    * @param backendSessionIds - Set of session IDs already present on the backend
    */
   async pushLocalOnlySessions(backendSessionIds: Set<string>): Promise<void> {
     const localOnly = this.chatStore.sessions.filter(
-      (s: ChatSession) => !backendSessionIds.has(s.id) && !s.companyId && s.messages.length > 0
+      (s: ChatSession) => !backendSessionIds.has(s.id) && !s.companyId && !s.unlisted && s.messages.length > 0
     )
     if (localOnly.length === 0) return
 

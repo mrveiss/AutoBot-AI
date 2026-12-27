@@ -40,8 +40,8 @@ import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { beginCompanyVisit } from '@/models/controllers/createdSession'
+import { saysChatIsGone } from '@/models/controllers/companyRefusal'
 import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession, readSurfaceSessionOrUnknown } from '@/stores/chatSurfaceSession'
-import type { ChatSession } from '@/stores/useChatStore'
 import { chatRepository } from '@/models/repositories'
 import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
@@ -59,7 +59,6 @@ const controller = useChatController()
 
 // Each company's CEO session id is persisted under its own key (chatSurfaceSession.ts, #23167), so it survives a
 // reload and is never mixed with the personal /chat session or another company's.
-const SESSION_GONE_STATUSES = [403, 404]
 
 /**
  * Open the saved CEO chat. The list on screen is not the authority (the general list excludes CEO chats and is
@@ -72,13 +71,14 @@ async function openSavedSession(saved: string, company: string, isCurrent: () =>
     try {
       await chatRepository.getChatMessages(saved)
     } catch (err) {
-      if (SESSION_GONE_STATUSES.includes((err as { status?: number })?.status ?? 0)) return !isCurrent()
+      if (saysChatIsGone(err)) return !isCurrent()
       throw err
     }
     if (!isCurrent()) return true
   }
-  // Adds it, or gives a listed one its company back, which the list kept in the browser does not hold (#24031).
-  chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false, companyId: company } as ChatSession)
+  // Adds it, or completes the one held. `unlisted`: the list route leaves CEO chats out, so a list without this
+  // chat must not close or copy it (#24031); a list that does hold it takes the mark away.
+  chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false, companyId: company, unlisted: true })
   opened.value = true
   await controller.switchToSession(saved)
   return true

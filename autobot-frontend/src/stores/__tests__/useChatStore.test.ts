@@ -189,15 +189,27 @@ describe('useChatStore', () => {
       expect(store.currentSessionId).toBeNull()
     })
 
-    it("keeps the chat of a company's CEO page, which the backend's list never holds (#24031)", () => {
+    it('keeps a chat that the list never holds when the list is empty, and keeps it open (#24031)', () => {
       const store = useChatStore()
-      store.setActiveChatContext({ company_id: 'c1' })
-      const id = store.createNewSession('CEO')
+      store.createNewSession('Local Session')
+      store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+      store.currentSessionId = 'ceo'
 
       store.syncSessionsWithBackend([], true)
 
-      expect(store.sessions.map((s) => s.id)).toEqual([id])
-      expect(store.currentSessionId).toBe(id)
+      expect(store.sessions.map((s) => s.id)).toEqual(['ceo'])
+      expect(store.currentSessionId).toBe('ceo')
+    })
+
+    it('takes the mark from a chat that the list does hold (#24031)', () => {
+      const store = useChatStore()
+      const row = (id: string) => ({ id, title: id, messages: [], isActive: false })
+      store.importSession({ ...row('ordinary'), unlisted: true })
+      store.importSession({ ...row('ceo'), unlisted: true })
+
+      store.syncSessionsWithBackend([row('ordinary')])
+
+      expect(store.sessions.map((s) => [s.id, s.unlisted])).toEqual([['ordinary', false], ['ceo', true]])
     })
 
     it('should not delete local sessions when backend returns different sessions (intentionalEmpty=false)', () => {

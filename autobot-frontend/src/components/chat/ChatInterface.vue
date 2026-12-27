@@ -989,14 +989,10 @@ const startMessagePolling = () => {
 }
 
 
-// Keyboard shortcuts
+// Keyboard shortcuts of this page. New chat is app-wide (useGlobalShortcuts): two owners made two chats (#24031).
 const handleKeyboardShortcuts = (event: KeyboardEvent) => {
   if (event.ctrlKey || event.metaKey) {
     switch (event.key) {
-      case 'n':
-        event.preventDefault()
-        controller.createNewSession()
-        break
       case 'k':
         event.preventDefault()
         showKnowledgeDialog.value = true

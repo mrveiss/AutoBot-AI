@@ -273,6 +273,13 @@ describe('company scope of the list', () => {
     expect(api.unassignedSessions.value).toEqual([])
   })
 
+  it('a chat that the server never lists shows on its company page only (#24031)', () => {
+    h.store.sessions = reactive([{ ...tagged('ceo', 'co-a'), unlisted: true }, tagged('mine', 'co-a')])
+    expect(setup().filteredSessions.value.map((s) => s.id)).toEqual(['mine'])
+    h.store.activeChatContext = { company_id: 'co-a' }
+    expect(setup().filteredSessions.value.map((s) => s.id)).toEqual(['ceo', 'mine'])
+  })
+
   it('the general sidebar keeps every company chat and its Unassigned group', () => {
     h.store.sessions = mixed()
     const api = setup()
