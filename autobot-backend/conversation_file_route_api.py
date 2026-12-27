@@ -173,6 +173,22 @@ class ConversationFileRouteApi:
         if not still_linked:
             await self._soft_delete_file(connection, file_id)
 
+    async def _files_of_no_other_session(self, connection, session_id: str) -> List:
+        """The records of the files only this session uses; its link to any other file is dropped (#24033)."""
+        files = await self._get_session_file_ids(connection, session_id)
+        async with connection.execute(
+            """
+            SELECT DISTINCT mine.file_id FROM session_file_associations mine
+            JOIN session_file_associations others ON others.file_id = mine.file_id
+            WHERE mine.session_id = ? AND others.session_id != ?
+            """,
+            (session_id, session_id),
+        ) as cursor:
+            shared = {row["file_id"] for row in await cursor.fetchall()} & {row["file_id"] for row in files}
+        for file_id in shared:
+            await self._release_session_file(connection, session_id, file_id)
+        return [row for row in files if row["file_id"] not in shared]
+
     async def delete_file(self, session_id: str, file_id: str, user_id: str | None = None) -> bool:
         """Remove one file from a session; soft-delete it only when no other session still links it."""
         async with self._lock:

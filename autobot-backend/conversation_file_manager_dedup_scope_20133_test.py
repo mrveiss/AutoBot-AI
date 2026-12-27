@@ -61,6 +61,25 @@ async def test_the_same_session_still_dedups(manager):
 
 
 @pytest.mark.asyncio
+async def test_a_file_that_two_sessions_use_goes_with_the_last_of_them(manager):
+    """#24033: deleting one chat marked the file as deleted for the other one too."""
+    shared = (await manager.add_file("session-a", _CONTENT, "a.txt", uploaded_by="alice"))["file_id"]
+    own = (await manager.add_file("session-a", b"only here", "own.txt", uploaded_by="alice"))["file_id"]
+    connection = await manager._get_async_db_connection()
+    try:
+        await manager._create_file_association(connection, "session-b", shared, None, "reference")
+        await connection.commit()
+    finally:
+        await connection.close()
+    deleted = "SELECT is_deleted FROM conversation_files WHERE file_id = ?"
+
+    assert await manager.delete_session_files("session-a") == 1
+    assert (await _count(manager, deleted, (own,)), await _count(manager, deleted, (shared,))) == (1, 0)
+    assert await manager.delete_session_files("session-b") == 1
+    assert await _count(manager, deleted, (shared,)) == 1
+
+
+@pytest.mark.asyncio
 async def test_deleting_one_session_leaves_the_other_sessions_file(manager):
     await manager.add_file("session-a", _CONTENT, "a.txt", uploaded_by="alice")
     other = await manager.add_file("session-b", _CONTENT, "b.txt", uploaded_by="bob")

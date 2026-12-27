@@ -27,6 +27,7 @@ from api.data_storage_categories import (
     get_cleanable_categories,
     get_protected_categories,
     holds_attachments,
+    is_cleanable_dir,
     is_protected_dir,
 )
 from api.data_storage_cleanup_audit import Removal, audited_cleanup
@@ -317,6 +318,8 @@ def _cleanable_dir(category: str) -> Path:
             detail += ": it holds files attached to chats. The content of a deleted attachment is removed only after "
             detail += "an approval in the review queue, requested when its retention time has passed"
         raise HTTPException(status_code=403, detail=detail)
+    if not is_cleanable_dir(DATA_DIR, dir_path):
+        raise HTTPException(status_code=403, detail=f"Category '{category}' is not one that can be cleaned up")
     return dir_path
 
 
@@ -456,10 +459,10 @@ async def delete_conversation(
                 "its removal goes through the approval queue",
             )
 
-        files_deleted, errors, memory_cleanup = await audited_conversation_delete(
+        files_deleted, errors, memory_cleanup, attachments = await audited_conversation_delete(
             request, get_chat_history_manager(request), conversation_id
         )
-        if not files_deleted and not errors:
+        if not files_deleted and not errors and not attachments:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
 
         return {

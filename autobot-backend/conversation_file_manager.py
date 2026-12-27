@@ -1012,11 +1012,11 @@ class ConversationFileManager(ConversationFileRouteApi):
         return len(file_ids)
 
     async def delete_session_files(self, session_id: str, hard_delete: bool = False) -> int:
-        """Delete all files associated with a session."""
+        """Delete all files associated with a session; one that another session uses stays there (#24033)."""
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                files = await self._get_session_file_ids(connection, session_id)
+                files = await self._files_of_no_other_session(connection, session_id)
                 deleted_count = await self._delete_files_batch(connection, files, hard_delete)
                 await connection.commit()
                 await self._invalidate_session_cache(session_id)

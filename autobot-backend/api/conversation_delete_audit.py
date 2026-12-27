@@ -6,8 +6,9 @@
 
 The system-admin override stays, so every use of it is on the tamper-evident trail: an ``attempted`` row is
 committed before anything is removed (no row, no delete), and an outcome row linked to it follows. The chat's saved
-memory goes inside the same two rows (#23894). They name the actor, the chat, its owner, the files removed and how
-many memory rows went, never what the chat said.
+memory goes inside the same two rows (#23894), and so do its attachments (#24033): they are marked as deleted, as by
+a user's own delete, and their content waits for an approval (#17038, #20234). The rows name the actor, the chat, its
+owner, the files removed and how many attachments and memory rows went, never what the chat said.
 """
 
 import asyncio
@@ -47,6 +48,8 @@ logger = get_logger(__name__)
 _SESSION_FILE_SUFFIXES = ("_chat.json", "_terminal_transcript.txt", "_terminal.log")
 #: Recorded as the owner of a chat whose file cannot be read; an admin may still remove it.
 OWNER_UNREADABLE = "unreadable"
+#: The error of a delete whose chat is gone while its attachments are not marked; deleting it again marks them.
+ATTACHMENTS_REMAIN = "The files attached to the chat could not be deleted; delete the chat again to retry"
 
 
 async def _owner_of(manager: Any, conversation_id: str) -> str | None:
@@ -80,8 +83,21 @@ async def _delete_files(manager: Any, conversation_id: str, done: dict[str, Any]
     return errors
 
 
-async def _delete_chat(manager: Any, conversation_id: str, done: dict[str, Any]) -> list[str]:
-    """Memory first, then the files, under the session lease; returns the errors.
+async def _mark_attachments(request: Request, conversation_id: str, done: dict[str, Any]) -> list[str]:
+    """Mark the chat's attachments as deleted; the error when that failed."""
+    try:
+        attachments = getattr(request.app.state, "conversation_file_manager", None)
+        if attachments is None:
+            raise RuntimeError("no conversation file manager")
+        done["attachments_deleted"] = await attachments.delete_session_files(conversation_id)
+    except Exception:
+        logger.exception("The attachments of a deleted chat could not be marked as deleted")
+        return [ATTACHMENTS_REMAIN]
+    return []
+
+
+async def _delete_chat(request: Request, manager: Any, conversation_id: str, done: dict[str, Any]) -> list[str]:
+    """Memory first, then the files, under the session lease, then the attachments; returns the errors.
 
     *done* is filled step by step, so the outcome row of a delete that stops halfway holds what was removed.
     """
@@ -90,7 +106,7 @@ async def _delete_chat(manager: Any, conversation_id: str, done: dict[str, Any])
         errors = await _delete_files(manager, conversation_id, done)
     errors += await kept_chat_errors(manager, conversation_id, memory_before)
     done["memory_cleanup"] = await purge_memory_after_delete(conversation_id, memory_before)
-    return errors
+    return errors or await _mark_attachments(request, conversation_id, done)  # a chat that stays keeps them
 
 
 async def _record_outcome(attempt: AuditEvent, outcome: str, failure: str | None, done: dict[str, Any]) -> None:
@@ -111,10 +127,11 @@ async def _record_stopped(attempt: AuditEvent, exc: BaseException, done: dict[st
 
 async def audited_conversation_delete(
     request: Request, manager: Any, conversation_id: str
-) -> tuple[list[str], list[str], dict]:
-    """Delete the chat and its saved memory between the two audit rows; 503 when no row can be written.
+) -> tuple[list[str], list[str], dict, int]:
+    """Delete the chat, its memory and its attachments between the two audit rows; 503 when no row can be written.
 
-    Returns ``(files removed, errors, memory cleanup)``; *errors* includes what the memory cleanup could not do.
+    Returns ``(files removed, errors, memory cleanup, attachments marked)``; *errors* includes what the memory
+    cleanup could not do. An attachment is marked also when the chat itself is gone already.
     """
     client = getattr(request, "client", None)
     attempt = await record_control_attempt(
@@ -128,15 +145,17 @@ async def audited_conversation_delete(
     )
     if attempt is None:
         raise attempt_unrecorded()
-    done: dict[str, Any] = {"files_deleted": []}
+    done: dict[str, Any] = {"files_deleted": [], "attachments_deleted": 0}
     try:
-        errors = await _delete_chat(manager, conversation_id, done)
+        errors = await _delete_chat(request, manager, conversation_id, done)
     except (Exception, asyncio.CancelledError) as exc:
         await _record_stopped(attempt, exc, done)
         raise
     files, memory = done["files_deleted"], done["memory_cleanup"]
     memory_errors = [error for key, error in memory.items() if key.endswith("_error") and error]
     remains = "memory_outcome_unknown" if outcome_unknown(memory) else "memory_remains"
-    failure = "files_remain" if errors else remains if memory_errors else None if files else "not_found"
+    kept = "attachments_remain" if ATTACHMENTS_REMAIN in errors else "files_remain"
+    found = files or done["attachments_deleted"]
+    failure = kept if errors else remains if memory_errors else None if found else "not_found"
     await _record_outcome(attempt, FAILED if failure else SUCCESS, failure, done)
-    return files, errors + memory_errors, memory
+    return files, errors + memory_errors, memory, done["attachments_deleted"]

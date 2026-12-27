@@ -56,6 +56,12 @@ def is_protected_dir(data_dir: Path, directory: Path) -> bool:
     return _overlaps(directory, protected) or holds_attachments(data_dir, directory)
 
 
+def is_cleanable_dir(data_dir: Path, directory: Path) -> bool:
+    """Whether *directory* is, or is in, a category offered for cleanup; any other folder is not (#23984)."""
+    offered = [(data_dir / category["path"]).resolve() for category in get_cleanable_categories()]
+    return any(directory.resolve().is_relative_to(path) for path in offered)
+
+
 def get_protected_categories() -> list[dict]:
     """
     Get protected storage categories (cannot be cleaned up).

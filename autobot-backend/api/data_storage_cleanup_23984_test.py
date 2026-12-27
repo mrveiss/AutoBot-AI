@@ -114,6 +114,15 @@ async def test_files_attached_to_chats_are_not_removed_in_bulk(data, trail, cate
     assert listed["conversation_files"].can_cleanup is False and listed["reports"].can_cleanup is True
 
 
+async def test_a_folder_that_is_not_offered_is_not_cleaned(data, trail):
+    _plant(data / "uploads" / "a.bin")
+    _plant(data / "reports" / "weekly" / "a.md")
+    with pytest.raises(HTTPException) as refused:
+        await _clean("uploads")
+    assert refused.value.status_code == 403 and _left(data / "uploads") == ["a.bin"] and trail.events == []
+    assert (await _clean("reports/weekly")).files_removed == 1  # control: a folder of an offered one is
+
+
 async def test_nor_are_attachments_that_are_configured_to_be_elsewhere(data, trail, monkeypatch):
     kept = data / "reports" / "attached"
     _plant(kept / "photo.png")

@@ -8,7 +8,7 @@ import asyncio
 import os
 import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import fakeredis.aioredis
 import pytest
@@ -27,7 +27,18 @@ from tests.helpers._audit_double import AuditDouble, unwritable_attempt
 
 _HELD_FOR_MS = 60_000  # outlives the test wait
 _THREAD_WAIT_S = 5
-_REQUEST = SimpleNamespace(client=SimpleNamespace(host="198.51.100.7"))
+_CLIENT = SimpleNamespace(host="198.51.100.7")
+
+
+def _request(marked=0) -> SimpleNamespace:
+    """A request whose app marks *marked* attachments of any chat, or raises it."""
+    outcome = {"side_effect": marked} if isinstance(marked, Exception) else {"return_value": marked}
+    attachments = SimpleNamespace(delete_session_files=AsyncMock(**outcome))
+    state = SimpleNamespace(conversation_file_manager=attachments)
+    return SimpleNamespace(client=_CLIENT, app=SimpleNamespace(state=state))
+
+
+_REQUEST = _request()
 
 
 def _plant(path) -> None:
@@ -86,7 +97,7 @@ async def test_the_route_deletes_the_chat_and_transcript_through_the_manager(rou
     chats, manager = route
     await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
     _plant(chats / "c1_terminal_transcript.txt")
-    result = await data_storage.delete_conversation("c1", MagicMock(), None)
+    result = await data_storage.delete_conversation("c1", _REQUEST, None)
     assert sorted(result["files_deleted"]) == ["c1_chat.json", "c1_terminal_transcript.txt"]
     assert not (chats / "c1_chat.json").exists()
 
@@ -95,7 +106,7 @@ async def test_the_route_looks_for_files_where_the_manager_keeps_them(route, tmp
     chats, manager = route
     monkeypatch.setattr(data_storage, "DATA_DIR", tmp_path / "elsewhere")  # not the manager's directory
     await manager.save_session("c9", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
-    result = await data_storage.delete_conversation("c9", MagicMock(), None)
+    result = await data_storage.delete_conversation("c9", _REQUEST, None)
     assert result["files_deleted"] == ["c9_chat.json"] and not (chats / "c9_chat.json").exists()
 
 
@@ -103,7 +114,7 @@ async def test_the_route_looks_for_files_where_the_manager_keeps_them(route, tmp
 async def test_a_conversation_with_only_a_legacy_chat_or_a_terminal_log_is_reported_deleted(route, name):
     chats, manager = route
     _plant(chats / name)
-    result = await data_storage.delete_conversation("c8", MagicMock(), None)  # not a 404 for data just removed
+    result = await data_storage.delete_conversation("c8", _REQUEST, None)  # not a 404 for data just removed
     assert result["files_deleted"] == [name] and result["success"] is True and not (chats / name).exists()
 
 
@@ -116,7 +127,7 @@ async def test_the_route_waits_for_the_session_lease_and_does_not_delete_around_
     holder = fakeredis.aioredis.FakeRedis(server=fake_session_lease, decode_responses=True)
     await holder.set(lease_mod.CHAT_LEASE_KEY_PREFIX + "c2", "backend-2-1:save_session:aa", px=_HELD_FOR_MS)
     with pytest.raises(SessionLeaseTimeout) as err:  # re-raised for the app-wide 409 handler, holder named
-        await data_storage.delete_conversation("c2", MagicMock(), None)
+        await data_storage.delete_conversation("c2", _REQUEST, None)
     assert err.value.holder == "backend-2-1:save_session:aa"
     assert (chats / "c2_chat.json").exists()
 
@@ -129,7 +140,7 @@ async def test_the_route_lets_a_stale_generation_reach_the_app_wide_handler(rout
 
     monkeypatch.setattr(manager, "delete_session", _stale)
     with pytest.raises(StaleGenerationError):
-        await data_storage.delete_conversation("c3", MagicMock(), None)
+        await data_storage.delete_conversation("c3", _REQUEST, None)
 
 
 # -- the audit rows of the admin override (#21988) -----------------------------------------------------------------
@@ -187,6 +198,46 @@ async def test_a_delete_that_raises_is_an_error_row(route, trail, monkeypatch):
     with pytest.raises(StaleGenerationError):
         await data_storage.delete_conversation("c3", _REQUEST, None)
     assert trail.results == ["attempted", "error"] and trail.events[1].metadata["failure"] == "StaleGenerationError"
+
+
+async def test_the_attachments_go_with_the_chat_and_are_on_the_outcome_row(route, trail):
+    """#24033: they stayed, and nobody could delete them once the chat was gone."""
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    request = _request(marked=2)
+    result = await data_storage.delete_conversation("c1", request, None)
+    request.app.state.conversation_file_manager.delete_session_files.assert_awaited_once_with("c1")
+    assert result["success"] is True and trail.results == ["attempted", "success"]
+    assert trail.details[1]["attachments_deleted"] == 2
+
+
+@pytest.mark.parametrize("no_manager", [False, True])
+async def test_attachments_that_stay_are_an_error_and_a_failed_row(route, trail, no_manager):
+    chats, manager = route
+    await manager.save_session("c1", messages=[{"sender": "user", "text": "hi", "timestamp": "t"}])
+    request = _request(marked=RuntimeError("the name of a file"))
+    if no_manager:
+        request.app.state.conversation_file_manager = None
+    result = await data_storage.delete_conversation("c1", request, None)
+    assert result["errors"] == [conversation_delete_audit.ATTACHMENTS_REMAIN] and result["success"] is False
+    assert result["files_deleted"] == ["c1_chat.json"]
+    assert trail.results == ["attempted", "failed"] and trail.events[1].metadata["failure"] == "attachments_remain"
+    assert "the name of a file" not in str(trail.events[1].to_dict())
+
+
+async def test_the_attachments_of_a_chat_that_is_gone_can_still_be_deleted(route, trail):
+    result = await data_storage.delete_conversation("gone", _request(marked=1), None)  # not a 404
+    assert result["success"] is True and result["files_deleted"] == []
+    assert trail.results == ["attempted", "success"] and trail.details[1]["attachments_deleted"] == 1
+
+
+async def test_a_chat_that_stays_keeps_its_attachments(route, trail, monkeypatch):
+    chats, manager = route
+    _plant(chats / "c1_chat.json")
+    monkeypatch.setattr(manager, "delete_session", AsyncMock(return_value=False))
+    request = _request(marked=2)
+    await data_storage.delete_conversation("c1", request, None)
+    request.app.state.conversation_file_manager.delete_session_files.assert_not_awaited()
 
 
 def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):
