@@ -264,7 +264,8 @@ default_rules:
       description: "Overwrite disk device"
     - tool: Bash
       pattern: "mv /* *"
-      description: "Move root contents"
+      # Read against the operands, not as text: security/rule_patterns.py
+      description: "Move the root or a system directory - DANGEROUS"
     - tool: Bash
       pattern: "chmod -R 777 /*"
       description: "Dangerous permission change"

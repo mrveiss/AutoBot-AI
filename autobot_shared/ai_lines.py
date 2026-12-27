@@ -93,6 +93,7 @@ SOURCE_UNAVAILABLE = "store_unavailable"
 SOURCE_UNMANAGED = "unmanaged"
 SOURCE_LEARNED_RULE = "learned_rule"
 SOURCE_NO_COMPANY = "no_verified_company"
+SOURCE_COMMAND_RULE = "command_rule"
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,7 @@ _REASONS = {
     SOURCE_DEFAULT: "no line is set for this action; an unset line counts as line 2",
     SOURCE_UNMANAGED: "no line is set and the action does not change anything",
     SOURCE_LEARNED_RULE: "a rule you saved ('approve similar commands') allows this command",
+    SOURCE_COMMAND_RULE: "{0.refused_by}",
 }
 
 
@@ -193,6 +195,7 @@ class LineResolution:
     source: str
     stored: Optional[AiLine] = None
     floor_category: Optional[str] = None
+    refused_by: Optional[str] = None  # why a permission rule refused the command (#17852)
 
     @property
     def reason(self) -> str:

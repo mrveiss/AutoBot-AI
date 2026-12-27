@@ -31,6 +31,7 @@ from security.command_patterns import check_dangerous_patterns, is_safe_command
 from services import pty_command
 from services.agent_terminal.session_workspace import WorkspaceUnavailable, conversation_workspace, shell_in_workspace
 from services.agent_terminal.workspace_fence import tracked_run
+from services.command_line_risk import rule_refusal, rule_refusal_message
 from utils.command_utils import execute_shell_command_streaming
 
 from .command_explanation_service import (
@@ -181,12 +182,10 @@ class StepExecutorAgent:
         if not command or not command.strip():
             return False, "Empty command"
 
-        # Extract base command
-        parts = command.strip().split()
-        if not parts:
-            return False, "Empty command"
+        if refusal := rule_refusal(command):  # the permission rules, shared with the terminal (#17852)
+            return False, rule_refusal_message(refusal)
 
-        base_cmd = parts[0].split("/")[-1]  # Handle full paths like /usr/bin/ls
+        base_cmd = command.split()[0].split("/")[-1]  # Handle full paths like /usr/bin/ls
 
         # Check against dangerous patterns using centralized function (Issue #765)
         dangerous_matches = check_dangerous_patterns(command)

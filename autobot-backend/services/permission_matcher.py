@@ -17,7 +17,9 @@ be read is ASK in every mode. An ALLOW rule only covers a line that runs a singl
 writes no file.
 With no readable base ruleset every line is ASK (#17852, #23920).
 
-The command executor consults these rules; other execution paths do not yet (#13589).
+The command executor consults these rules. The AI-line enforcement point, and so the chat terminal,
+and the overseer's step check refuse what a deny rule matches (``services.command_line_risk``); they
+do not read the ask or allow rules. Other execution paths do not consult them yet (#13589).
 No execution path runs as an administrator today, so bypass and "don't ask" change
 nothing at execution.
 
@@ -59,7 +61,7 @@ from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
 from security.command_forms import ParsedLine, parse_shell_line
 from security.command_segments import command_segments
 from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
-from security.rule_patterns import pattern_names_a_command, removes_paths, unreadable_target
+from security.rule_patterns import pattern_names_a_command, reads_targets, unreadable_target
 
 logger = get_logger(__name__)
 
@@ -127,9 +129,9 @@ class _Line:
     def named_by(self, rule: PermissionRule, tool: str) -> bool:
         if rule.tool.lower() != tool.lower():
             return False
-        # An ``rm`` rule is about targets, which only the parsed command shows: its text alone
-        # would refuse ``rm -rf /tmp/build`` under the root rule.
-        as_text = not (removes_paths(rule.pattern) and (self.parsed.readable or self.parsed.nul))
+        # The ``rm`` and move rules are about targets, which only the parsed command shows: their text
+        # alone would refuse ``rm -rf /tmp/build`` under the root rule.
+        as_text = not (reads_targets(rule.pattern) and (self.parsed.readable or self.parsed.nul))
         if as_text and any(rule.matches(tool, form) for form in self.forms):
             return True
         return pattern_names_a_command(rule.pattern, self.parsed)
@@ -252,7 +254,7 @@ class PermissionMatcher:
 
         # A refusal comes before any mode: bypass skips the questions, not the refusals (#17852)
         if rule := _first_match(self.deny_rules, tool, line):
-            logger.debug(f"DENY rule matched: {rule.pattern}")
+            logger.debug("DENY rule matched: %s", rule.description)
             return MatchResult.DENY, rule
 
         # Unknown base rules or an unreadable line: no mode or allow rule may approve it (#17852)
@@ -269,17 +271,17 @@ class PermissionMatcher:
             return mode_result, None
 
         if rule := _first_match(self.ask_rules, tool, line):
-            logger.debug(f"ASK rule matched: {rule.pattern}")
+            logger.debug("ASK rule matched: %s", rule.description)
             return MatchResult.ASK, rule
 
         # An allow rule names one command; it must not carry a second one or a written file through.
         single = len(command_segments(command)) <= 1 and line.is_one_plain_command()
         if single and (rule := next((r for r in self.allow_rules if r.matches(tool, command)), None)):
-            logger.debug(f"ALLOW rule matched: {rule.pattern}")
+            logger.debug("ALLOW rule matched: %s", rule.description)
             return MatchResult.ALLOW, rule
 
         # No rule matched - use DEFAULT (risk-based)
-        logger.debug(f"No rule matched for {tool}: {command[:50]}...")
+        logger.debug("No rule matched for %s", tool)
         return MatchResult.DEFAULT, None
 
     def _check_mode_override(self) -> MatchResult | None:

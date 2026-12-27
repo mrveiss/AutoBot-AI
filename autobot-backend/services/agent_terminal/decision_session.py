@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
+from services.command_line_risk import rule_refusal, rule_refusal_message
 from type_defs.common import Metadata
 
 from .models import AgentTerminalSession
@@ -93,17 +94,24 @@ def decision_response(result: Metadata) -> Metadata:
     return result
 
 
-async def claim_for_decision(manager, session_id: str) -> tuple[AgentTerminalSession | None, Metadata | None]:
+async def claim_for_decision(
+    manager, session_id: str, approved: bool
+) -> tuple[AgentTerminalSession | None, Metadata | None]:
     """The session and the one decision claim on its pending approval, or the refusal to return (#20674).
 
     Reads Redis, not the cache, and fails closed: if the approval's state cannot be confirmed nothing is
-    decided and nothing runs.
+    decided and nothing runs. An approval of a command the permission rules refuse is turned down before the
+    claim, so the approval stays pending and can still be denied (#17852).
     """
     try:
         session = await session_for_decision(manager, session_id)
         if not session:
             return None, {"status": "error", "error": "Session not found"}
-        if not session.has_pending_approval() or not await manager.claim_decision(session):
+        if not session.has_pending_approval():
+            return None, {"status": "error", "error": NO_PENDING_APPROVAL}
+        if approved and (reason := rule_refusal(session.get_pending_command())):
+            return None, {"status": "error", "error": rule_refusal_message(reason)}
+        if not await manager.claim_decision(session):
             return None, {"status": "error", "error": NO_PENDING_APPROVAL}
     except ApprovalStateUnavailableError as exc:
         logger.error("Approval on session %s refused, its state is unconfirmed: %s", session_id, exc)
