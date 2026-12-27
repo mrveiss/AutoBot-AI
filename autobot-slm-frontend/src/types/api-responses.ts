@@ -163,6 +163,7 @@ export interface TLSBulkRenewResult {
   node_id: string
   success: boolean
   deployed?: boolean
+  deployment_message?: string | null
   error?: string
 }
 
