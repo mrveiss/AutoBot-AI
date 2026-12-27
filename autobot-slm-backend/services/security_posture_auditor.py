@@ -49,6 +49,7 @@ _AUDIT_INTERVAL_SECONDS: int = env_int("SLM_SECURITY_AUDIT_INTERVAL_SECONDS", 36
 # (80/443/22) are intentionally absent.
 SENSITIVE_PORTS: "dict[int, tuple[str, str]]" = {
     5432: ("postgresql", SecurityEventSeverity.HIGH.value),
+    6379: ("redis", SecurityEventSeverity.HIGH.value),  # Redis's own default: watched whatever port is configured
     config.port.redis: ("redis", SecurityEventSeverity.HIGH.value),
     3306: ("mysql", SecurityEventSeverity.HIGH.value),
     27017: ("mongodb", SecurityEventSeverity.HIGH.value),

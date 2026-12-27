@@ -17,6 +17,7 @@ Covers:
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -113,6 +114,15 @@ class TestSensitivePortsSanity:
         from autobot_shared.ssot_config import config
 
         assert spa.SENSITIVE_PORTS[config.port.chromadb] == ("chromadb", "high")
+
+    def test_redis_is_watched_on_its_default_and_on_the_configured_port(self, monkeypatch):
+        """#17551: the table is built on import, so the module is loaded again with another port."""
+        ports = SimpleNamespace(redis=7001, chromadb=7002)
+        monkeypatch.setattr("autobot_shared.ssot_config.config", SimpleNamespace(port=ports))
+        monkeypatch.setitem(sys.modules, "models.database", _real_md)
+        auditor = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(auditor)
+        assert auditor.SENSITIVE_PORTS[7001] == auditor.SENSITIVE_PORTS[6379] == ("redis", "high")
 
 
 class _RecordingEvent:
