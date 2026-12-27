@@ -193,7 +193,7 @@ def test_size_and_cleanup_walks_leave_the_session_lock_sidecars_alone(tmp_path):
 
 @pytest.mark.parametrize("category", ["chats", "./chats", "reports/../chats", "."])
 async def test_a_bulk_cleanup_cannot_reach_the_chats(route, trail, category):
-    """#21988: it would remove every user's chats with no audit record and no session lease."""
+    """#21988: where the category folder is the chat store, it would remove every chat with no record and no lease."""
     chats, _ = route
     (chats.parent / "reports").mkdir()
     _plant(chats / "c1_chat.json")
