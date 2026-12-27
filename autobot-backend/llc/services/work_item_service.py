@@ -61,7 +61,7 @@ from .work_item_actor_role import (  # noqa: F401 -- resolve_actor_role is re-ex
 )
 from .work_item_approval_categories import validated_approval_categories as _validated_approval_categories
 from .work_item_completion_effects import index_artifacts_after_commit, release_workspace_for_task
-from .work_item_create import audit_created, build_item, resolve_goal_id
+from .work_item_create import audit_created, build_item
 from .work_item_gated_done import DoneGate, default_gate, review_outcome
 from .work_item_hierarchy import reparent, validate_create
 from .work_item_own_task import (
@@ -80,6 +80,7 @@ from .work_item_own_task import (
     stamp_agent_checkout,
     stamp_and_release,
 )
+from .work_item_references import check_changed_references, goal_for_new_item, require_company_sprint
 from .work_item_relations import WorkItemRelationService
 from .work_item_reopen import record_reopen
 
@@ -227,7 +228,9 @@ class WorkItemService(LLCServiceBase):
         actor_user_id: Optional[str] = None,
     ) -> LLCWorkItem:
         project_id, parent = await validate_create(session, self.get, company_id, type, parent_id, project_id)
-        resolved_goal_id = resolve_goal_id(goal_id, parent)
+        if sprint_id:  # #23960: a sprint or goal of another company is refused before anything is written
+            await require_company_sprint(session, company_id, sprint_id)
+        resolved_goal_id = await goal_for_new_item(session, company_id, goal_id, parent)
         identifier = await self._next_identifier(session, company_id)
         item = build_item(
             company_id,
@@ -309,6 +312,7 @@ class WorkItemService(LLCServiceBase):
             "scheduled_start",
             "scheduled_end",
         }
+        await check_changed_references(session, item, fields)  # #23960: before any mutation, like the next two
         if "parent_id" in fields:  # #18978: validate before any mutation of `item`
             fields["parent_id"] = await reparent(session, self.get, item, fields["parent_id"])
         # GH#13937: validate before any mutation of `item` below — keeps update()
