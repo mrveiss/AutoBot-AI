@@ -23,20 +23,16 @@ import pytest
 import yaml
 
 from autobot_shared.eventually import eventually
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from autobot_shared.subprocess_reap import kill_and_reap
 from services import code_tree_lock as tree
 
 _SLM = Path(__file__).resolve().parents[2]
 _SCRIPT = _SLM / "scripts" / "sync_code_tree.sh"
-_GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 
 
 def _git(repo: Path, *args: str) -> str:
-    cmd = ["git", *_GIT_ID, "-C", str(repo), *args]
-    done = subprocess.run(cmd, capture_output=True, text=True, env=scrubbed_git_env())
-    assert done.returncode == 0, done.stderr
-    return done.stdout.strip()
+    return git(repo, *args).stdout.strip()
 
 
 def _commit(repo: Path, text: str) -> str:
@@ -49,9 +45,7 @@ def _commit(repo: Path, text: str) -> str:
 @pytest.fixture()
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """``code_source``, cloned from an origin that is one commit ahead of it."""
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    _git(origin, "init", "-q", "-b", "main")
+    origin = make_repo(tmp_path / "origin")
     _commit(origin, "one")
     root = tmp_path / "install" / "code_source"
     root.parent.mkdir()
@@ -351,7 +345,7 @@ def test_a_deployed_copy_without_git_needs_no_lock(tmp_path):
 
 
 def _sync_script(root: Path, *state: str, wait: str = "20", ref: str = "main") -> subprocess.CompletedProcess:
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": wait}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": wait}
     return subprocess.run(["bash", str(_SCRIPT), str(root), ref, *state], capture_output=True, text=True, env=env)
 
 
@@ -403,7 +397,7 @@ def _hand_started(root: Path, folder: Path, calls: int = 1):
     playbook = folder / "ansible-playbook"
     sync = f"bash {_SCRIPT} {root} main >&2; echo rc=$?\n"
     playbook.write_text(sync * calls + "read -r _\n", encoding="utf-8")
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "5"}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "5"}
     pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE}
     run = subprocess.Popen(["bash", str(playbook)], **pipes, text=True, env=env)
     try:
@@ -453,7 +447,7 @@ def test_a_sync_step_inside_a_run_that_holds_the_checkout_does_not_wait_for_itse
     playbook.write_text(f"#!/bin/bash\nbash {_SCRIPT} {checkout} main\necho rc=$?\n", encoding="utf-8")
     playbook.chmod(0o755)
     tree.record_sync(checkout, None)  # as after any sync by the SLM
-    env = {**scrubbed_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
+    env = {**isolated_git_env(), "SLM_CODE_TREE_UPDATE_WAIT_S": "1"}
     argv = tree.reader_argv(_ansible(checkout), [str(playbook)])
     done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=30)
     assert "rc=0" in done.stdout.splitlines(), done.stderr
