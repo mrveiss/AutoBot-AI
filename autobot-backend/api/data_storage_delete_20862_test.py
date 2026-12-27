@@ -256,7 +256,8 @@ async def test_a_file_removed_while_the_delete_is_cancelled_is_on_the_outcome_ro
     delete = asyncio.create_task(data_storage.delete_conversation("c1", _REQUEST, None))
     assert await asyncio.to_thread(started.wait, _THREAD_WAIT_S)
     delete.cancel()
-    await asyncio.sleep(0.05)
+    for _turn in range(20):  # turns of the loop, not time: the thread is held until `release`
+        await asyncio.sleep(0)
     assert not delete.done(), "it waits for the thread, which cannot be stopped"
     release.set()
     with pytest.raises(asyncio.CancelledError):
