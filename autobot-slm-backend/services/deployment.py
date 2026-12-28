@@ -34,7 +34,6 @@ from models.schemas import DeploymentCreate, DeploymentResponse
 from services.ansible_utils import _find_ansible_playbook as _resolve_ansible_playbook
 from services.ansible_utils import (
     ansible_config_env,
-    bare_inventory_args,
     failure_log_text,
     linked_inventory_args,
     require_run_success,
@@ -42,7 +41,9 @@ from services.ansible_utils import (
 from services.code_tree_lock import reader_argv
 from services.deploy_inventory import DEPLOY_PLAYBOOK, role_deploy_inventory
 from services.encryption import decrypt_data
+from services.node_run import BROUGHT_ROLES, change_declared_roles, node_turn, read_anew, undo_declared_roles
 from services.node_ssh_password import propose_password_deletion
+from services.temp_inventory import single_host_inventory
 from services.yaml_scalar import yaml_double_quoted
 
 logger = logging.getLogger(__name__)
@@ -165,10 +166,7 @@ class DeploymentService:
         if not node:
             raise ValueError("Node not found")
 
-        # Remove deployed roles from node
-        current_roles = set(node.roles or [])
-        deployed_roles = set(deployment.roles or [])
-        node.roles = list(current_roles - deployed_roles)
+        await undo_declared_roles(db, deployment)
 
         # Mark deployment as rolled back
         deployment.status = DeploymentStatus.ROLLED_BACK.value
@@ -286,24 +284,25 @@ class DeploymentService:
             await db.commit()
 
             try:
-                ssh_user, ssh_port, ssh_password = self._get_ssh_credentials(node)
-
                 extra = deployment.extra_data or {}
-                output = await self._execute_ansible_playbook(
-                    node,
-                    deployment.roles,
-                    ssh_user=ssh_user,
-                    ssh_port=ssh_port,
-                    ssh_password=ssh_password,
-                    playbook=extra.get("playbook"),
-                )
+                async with node_turn(db, node):
+                    ssh_user, ssh_port, ssh_password = self._get_ssh_credentials(node)
+                    output = await self._execute_ansible_playbook(
+                        node,
+                        deployment.roles,
+                        ssh_user=ssh_user,
+                        ssh_port=ssh_port,
+                        ssh_password=ssh_password,
+                        playbook=extra.get("playbook"),
+                    )
 
-                deployment.status = DeploymentStatus.COMPLETED.value
-                deployment.playbook_output = output
-                deployment.completed_at = datetime.now(timezone.utc)
+                    deployment.status = DeploymentStatus.COMPLETED.value
+                    deployment.playbook_output = output
+                    deployment.completed_at = datetime.now(timezone.utc)
 
-                node.roles = list(set(node.roles or []) | set(deployment.roles))
-                await db.commit()
+                    brought = await change_declared_roles(db, node.node_id, add=deployment.roles)
+                    deployment.extra_data = {**extra, BROUGHT_ROLES: brought}
+                    await db.commit()
 
                 logger.info("Deployment completed: %s", deployment_id)
 
@@ -314,6 +313,7 @@ class DeploymentService:
                 logger.info("Deployment cancelled: %s", deployment_id)
 
             except Exception as e:
+                await read_anew(db, deployment)
                 deployment.status = DeploymentStatus.FAILED.value
                 deployment.error = redact_text(redact_content(str(e)))
                 deployment.completed_at = datetime.now(timezone.utc)
@@ -475,7 +475,7 @@ class DeploymentService:
 
         Returns: (success, message)
         """
-        result = await db.execute(select(Node).where(Node.node_id == node_id))
+        result = await db.execute(select(Node).where(Node.node_id == node_id).with_for_update())
         node = result.scalar_one_or_none()
 
         if not node:
@@ -499,20 +499,18 @@ class DeploymentService:
         logger.info("Starting enrollment for node %s (%s)", node_id, node.ip_address)
 
         try:
-            # Get effective password (provided or from stored encrypted)
-            effective_password = self._get_effective_password(node, ssh_password)
-
-            # Deploy the slm-agent role
-            output = await self._execute_enrollment_playbook(
-                node.ip_address,
-                node_id,
-                effective_ssh_user(node.ssh_user),
-                effective_ssh_port(node.ssh_port),
-                ssh_password=effective_password,
-            )
-
-            # Handle success: update status, commit; the stored password stays (#19483)
-            await self._handle_enrollment_success(db, node, output)
+            async with node_turn(db, node):
+                if node.status not in (*allowed_statuses, NodeStatus.ENROLLING.value):  # it changed while this waited
+                    return False, f"Cannot enroll node in status: {node.status}"
+                output = await self._execute_enrollment_playbook(
+                    node.ip_address,
+                    node_id,
+                    effective_ssh_user(node.ssh_user),
+                    effective_ssh_port(node.ssh_port),
+                    ssh_password=self._get_effective_password(node, ssh_password),
+                )
+                # Update status, commit; the stored password stays (#19483)
+                await self._handle_enrollment_success(db, node, output)
 
             return True, f"Agent deployed successfully. Output:\n{output}"
 
@@ -552,6 +550,7 @@ class DeploymentService:
     def _build_enrollment_command(
         self,
         playbook_path: Path,
+        inventory: Path,
         host: str,
         node_id: str,
         ssh_user: str,
@@ -563,7 +562,7 @@ class DeploymentService:
         return [
             self._find_ansible_playbook(),
             str(playbook_path),
-            *bare_inventory_args(host),
+            *linked_inventory_args(inventory),
             *self._enrollment_var_args(host, node_id, ssh_user, ssh_port, admin_url, slm_pubkey),
         ]
 
@@ -611,18 +610,19 @@ class DeploymentService:
             raise FileNotFoundError(f"Enrollment playbook not found: {playbook_path}")
         slm_pubkey = await self._get_slm_public_key()
         # external_url is the admin URL that nodes use
-        cmd = self._build_enrollment_command(
-            playbook_path, host, node_id, ssh_user, ssh_port, settings.external_url, slm_pubkey
-        )
-        secrets_path = self._write_enrollment_secrets(ssh_password) if ssh_password else None
-        try:
-            if secrets_path:
-                cmd.extend(["-e", "@" + secrets_path])
-            logger.debug("Running enrollment: %s", " ".join(cmd[:10]) + " ...")
-            return await self._run_ansible_command(cmd, "Enrollment playbook failed", host)
-        finally:
-            if secrets_path:
-                Path(secrets_path).unlink(missing_ok=True)
+        async with single_host_inventory(host, {}, (), self.ansible_dir) as inventory:
+            cmd = self._build_enrollment_command(
+                playbook_path, inventory, host, node_id, ssh_user, ssh_port, settings.external_url, slm_pubkey
+            )
+            secrets_path = self._write_enrollment_secrets(ssh_password) if ssh_password else None
+            try:
+                if secrets_path:
+                    cmd.extend(["-e", "@" + secrets_path])
+                logger.debug("Running enrollment: %s", " ".join(cmd[:10]) + " ...")
+                return await self._run_ansible_command(cmd, "Enrollment playbook failed", host)
+            finally:
+                if secrets_path:
+                    Path(secrets_path).unlink(missing_ok=True)
 
     async def _get_slm_public_key(self) -> str:
         """Get the SLM server's SSH public key for deploying to nodes.

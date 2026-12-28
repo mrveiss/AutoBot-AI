@@ -91,8 +91,9 @@ def test_frontend_role_deploy_command_carries_both_ports_from_the_ssot(deploymen
 
 def test_enrollment_command_carries_both_ports_from_the_ssot(deployment) -> None:
     cmd = _service(deployment)._build_enrollment_command(
-        Path("enroll-node.yml"), "node-a", "n1", "autobot", 22, "http://x"
+        Path("enroll-node.yml"), Path("inventory.yml"), "node-a", "n1", "autobot", 22, "http://x"
     )
+    assert cmd[2:4] == ["-i", "inventory.yml"]
     assert _ports_in(cmd) == _expected()
 
 
