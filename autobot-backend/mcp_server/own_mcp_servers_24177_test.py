@@ -15,6 +15,7 @@ import pytest
 from mcp import Client
 from mcp.types import TextContent
 
+from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.paths import project_root
 
 _MCP = project_root() / "autobot-infrastructure" / "shared" / "mcp"
@@ -37,6 +38,15 @@ def knowledge():
 @pytest.fixture
 def prometheus():
     return _load(_PROMETHEUS, "own_prometheus_mcp_24177")
+
+
+@pytest.mark.parametrize("setting", [None, ""], ids=["unset", "empty"])
+def test_the_prometheus_server_starts_without_its_address_setting(monkeypatch, setting):
+    """Without AUTOBOT_PROMETHEUS_URL it asks the monitoring node; the name of that address was wrong once."""
+    monkeypatch.delenv("AUTOBOT_PROMETHEUS_URL", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("AUTOBOT_PROMETHEUS_URL", setting)
+    assert _load(_PROMETHEUS, "own_prometheus_mcp_no_setting_24177").PROMETHEUS_URL == ServiceURLs.PROMETHEUS_API
 
 
 #: ``legacy`` goes over streams with the handshake a client on standard input and output uses.

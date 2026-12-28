@@ -37,10 +37,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.monitoring.prometheus_query import query_instant, query_range_series  # noqa: E402
-from autobot_shared.network_constants import NetworkConstants  # noqa: E402
+from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 
 # Prometheus configuration: the registry env var, else the SSOT monitoring node (#639, #17440).
-PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or NetworkConstants.PROMETHEUS_API
+PROMETHEUS_URL = os.getenv("AUTOBOT_PROMETHEUS_URL", "") or ServiceURLs.PROMETHEUS_API
 
 
 def _answered(data: Any, query: str) -> Any:
