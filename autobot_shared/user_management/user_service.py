@@ -27,6 +27,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
@@ -157,9 +158,8 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
     def _build_user_list_base_query(self, include_inactive: bool, search: str | None) -> Any:
         """Filtered, tenant-scoped base query for ``list_users`` (Issue #576)."""
         user = self.user_model
-        base_query = select(user).where(user.deleted_at.is_(None))
-        if not include_inactive:
-            base_query = base_query.where(user.is_active.is_(True))
+        standing = (user.deleted_at.is_(None),) if include_inactive else usable_account_criteria(user)
+        base_query = select(user).where(*standing)
         base_query = self.apply_tenant_filter(base_query, user)
         if search:
             pattern = f"%{search}%"

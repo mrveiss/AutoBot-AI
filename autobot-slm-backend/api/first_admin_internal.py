@@ -23,6 +23,7 @@ from autobot_shared.user_management.last_platform_admin import (
     LastPlatformAdminError,
     refuse_last_platform_admin,
 )
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.password_epoch import DEACTIVATION_EPOCH_LEAD_SECONDS, record_password_epoch
 from user_management.database import get_slm_session
 from user_management.models.user import User
@@ -59,7 +60,7 @@ async def get_first_admin(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "internal service key required")
     query = (
         select(User)
-        .where(User.is_platform_admin.is_(True), User.is_active.is_(True), User.deleted_at.is_(None))
+        .where(User.is_platform_admin.is_(True), *usable_account_criteria(User))
         .order_by(User.created_at)
         .limit(1)
     )

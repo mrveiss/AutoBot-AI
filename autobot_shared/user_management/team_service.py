@@ -30,7 +30,7 @@ untouched — the fork is removed, not the callers.
 import uuid
 from typing import Any, List
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from autobot_shared.after_commit import defer_until_commit
@@ -39,10 +39,8 @@ from autobot_shared.membership_epoch import MembershipEpochBump
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService
-from autobot_shared.user_management.models.audit import (
-    AuditResourceType,
-    IdentityAuditAction,
-)
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
+from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.team import Team, TeamMembership
 from autobot_shared.user_management.team_membership_requests import (  # noqa: F401 -- the errors are re-exported
     DuplicateTeamError,
@@ -414,14 +412,10 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             True if removed
 
         Raises:
+            TeamNotFoundError: If the team is not found
             MembershipError: If user is not a member or is the last owner
         """
-        membership = await self._get_membership(team_id, user_id, to_change=True)
-        if not membership:
-            raise MembershipError(f"User {user_id} is not a member of team {team_id}")
-        team = await self.get_team(team_id)
-        if not team:
-            raise TeamNotFoundError(f"Team {team_id} not found")
+        team, membership = await self._membership_in_live_team(team_id, user_id)
 
         # Prevent removing the last owner
         if membership.role == self.ROLE_OWNER:
@@ -504,7 +498,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         if new_role not in self.VALID_ROLES:
             raise MembershipError(f"Invalid role '{new_role}'. Must be one of: {self.VALID_ROLES}")
 
-        membership = await self._membership_in_live_team(team_id, user_id)
+        _, membership = await self._membership_in_live_team(team_id, user_id)
         old_role = membership.role
         await self._validate_role_change(team_id, old_role, new_role)
 
@@ -558,7 +552,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             .join(TeamMembership)
             .where(TeamMembership.user_id == user_id)
             .where(Team.deleted_at.is_(None))
-            .where(TeamMembership.user.has(is_active=True, deleted_at=None))
+            .where(TeamMembership.user.has(and_(*usable_account_criteria(TeamMembership.user.property.mapper.class_))))
             .where(Team.organization.has(is_active=True, deleted_at=None))
         )
         query = self.apply_tenant_filter(query, Team)
