@@ -139,7 +139,8 @@ def check_host_details(host_id):
     data = response.json()
     print("✅ Test 6: Get Host Details - PASSED")  # noqa: print
     print(  # noqa: print
-        f"   Host: {data['hostname']}, Role: {data.get('role_name', 'N/A')}, Deployments: {data.get('deployment_count', 0)}"
+        f"   Host: {data['hostname']}, Role: {data.get('role_name', 'N/A')}, "
+        f"Deployments: {data.get('deployment_count', 0)}"
     )
     return True
 
@@ -161,7 +162,7 @@ def check_delete_host(host_id):
     print(f"   HTTP Status: {response.status_code}")  # noqa: print
 
     # Verify deletion
-    response = requests.get(f"{BASE_URL}/hosts")  # nosec B113
+    response = requests.get(f"{BASE_URL}/hosts")  # nosec B113  # started by hand, a hanging call is seen
     data = response.json()
     print(f"   Remaining hosts after deletion: {data['pagination']['total']}")  # noqa: print  # noqa: print
     return True

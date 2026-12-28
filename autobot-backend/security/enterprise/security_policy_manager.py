@@ -14,6 +14,7 @@ import threading
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Dict, List
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 from constants.path_constants import PATH
+from security.enterprise.policy_enforcement_mode import PolicyEnforcementMode
 
 logger = get_logger(__name__)
 
@@ -51,15 +53,6 @@ class PolicyState(Enum):
     INACTIVE = "inactive"
     DRAFT = "draft"
     DEPRECATED = "deprecated"
-
-
-class PolicyEnforcementMode(Enum):
-    """Policy enforcement modes"""
-
-    ENFORCE = "enforce"  # Block non-compliant actions
-    WARN = "warn"  # Log warnings but allow
-    MONITOR = "monitor"  # Log for monitoring only
-    DISABLED = "disabled"  # Policy disabled
 
 
 @dataclass
@@ -122,15 +115,7 @@ class SecurityPolicyManager:
         self.policies_path = PATH.get_data_path("security", "policies")
         self.policies_path.mkdir(parents=True, exist_ok=True)
 
-        # Load policies
-        self.policies: Dict[str, SecurityPolicy] = {}
-        self.policy_violations: List[PolicyViolation] = []
-        self._load_policies()
-
-        # Compliance frameworks mapping
-        self.compliance_mappings = self._load_compliance_mappings()
-
-        # Statistics
+        # Statistics, which loading the policies fills
         self.stats = {
             "total_policies": 0,
             "active_policies": 0,
@@ -139,6 +124,14 @@ class SecurityPolicyManager:
             "compliance_score": 0.0,
             "last_policy_update": None,
         }
+
+        # Load policies
+        self.policies: Dict[str, SecurityPolicy] = {}
+        self.policy_violations: List[PolicyViolation] = []
+        self._load_policies()
+
+        # Compliance frameworks mapping
+        self.compliance_mappings = self._load_compliance_mappings()
 
         # Initialize default policies
         self._initialize_default_policies()
@@ -188,38 +181,33 @@ class SecurityPolicyManager:
         }
 
     def _load_policies(self):
-        """Load all security policies from storage"""
-        try:
-            policy_files = list(self.policies_path.glob("*.json"))
+        """Load all security policies from storage; one that cannot be read does not keep the others out (#14882)."""
+        for policy_file in self.policies_path.glob("*.json"):
+            try:
+                policy = self._read_policy(policy_file)
+            except Exception as e:
+                logger.error("Security policy %s is not in force, it could not be read: %s", policy_file.name, e)
+                continue
+            self.policies[policy.policy_id] = policy
 
-            for policy_file in policy_files:
-                with open(policy_file, "r", encoding="utf-8") as f:
-                    policy_data = json.load(f)
+        self._update_policy_statistics()
+        logger.info("Loaded %s security policies", len(self.policies))
 
-                # Convert datetime strings back to objects
-                policy_data["created_at"] = parse_utc_iso(policy_data["created_at"])
-                policy_data["updated_at"] = parse_utc_iso(policy_data["updated_at"])
-
-                if policy_data.get("approved_at"):
-                    policy_data["approved_at"] = parse_utc_iso(policy_data["approved_at"])
-                if policy_data.get("effective_date"):
-                    policy_data["effective_date"] = parse_utc_iso(policy_data["effective_date"])
-                if policy_data.get("expiry_date"):
-                    policy_data["expiry_date"] = parse_utc_iso(policy_data["expiry_date"])
-
-                # Convert enums
-                policy_data["policy_type"] = PolicyType(policy_data["policy_type"])
-                policy_data["status"] = PolicyState(policy_data["status"])
-                policy_data["enforcement_mode"] = PolicyEnforcementMode(policy_data["enforcement_mode"])
-
-                policy = SecurityPolicy(**policy_data)
-                self.policies[policy.policy_id] = policy
-
-            self._update_policy_statistics()
-            logger.info("Loaded %s security policies", len(self.policies))
-
-        except Exception as e:
-            logger.error("Failed to load policies: %s", e)
+    @staticmethod
+    def _read_policy(policy_file: Path) -> SecurityPolicy:
+        """The policy stored in *policy_file*, with its dates and enums converted back."""
+        policy_data = json.loads(policy_file.read_text(encoding="utf-8"))
+        if not isinstance(policy_data["policy_id"], str):  # the key it is stored under
+            raise ValueError("its policy_id is not a string")
+        for key in ("created_at", "updated_at"):
+            policy_data[key] = parse_utc_iso(policy_data[key])
+        for key in ("approved_at", "effective_date", "expiry_date"):
+            if policy_data.get(key):
+                policy_data[key] = parse_utc_iso(policy_data[key])
+        policy_data["policy_type"] = PolicyType(policy_data["policy_type"])
+        policy_data["status"] = PolicyState(policy_data["status"])
+        policy_data["enforcement_mode"] = PolicyEnforcementMode.of(policy_data["enforcement_mode"])
+        return SecurityPolicy(**policy_data)
 
     def _save_policy(self, policy: SecurityPolicy):
         """Save a single policy to storage (thread-safe, Issue #378)"""
@@ -493,7 +481,7 @@ class SecurityPolicyManager:
             description=description,
             policy_type=policy_type,
             status=PolicyState.DRAFT,
-            enforcement_mode=enforcement_mode,
+            enforcement_mode=PolicyEnforcementMode.of(enforcement_mode),
             rules=rules,
             metadata=metadata or {},
             created_at=datetime.now(tz=timezone.utc),
@@ -520,6 +508,8 @@ class SecurityPolicyManager:
             return False
 
         policy = self.policies[policy_id]
+        if "enforcement_mode" in updates:  # an unknown mode raises here, before anything is changed
+            updates = {**updates, "enforcement_mode": PolicyEnforcementMode.of(updates["enforcement_mode"])}
 
         # Create new version
         version_parts = policy.version.split(".")
@@ -614,7 +604,7 @@ class SecurityPolicyManager:
         policy: "SecurityPolicy",
         violation: "PolicyViolation",
     ):
-        """Apply enforcement mode to result (Issue #315 - extracted helper)."""
+        """Apply enforcement mode to result; an unknown mode raises, it never reads as "allowed" (#14882)."""
         mode_actions = {
             PolicyEnforcementMode.ENFORCE: lambda: (
                 enforcement_result.update({"allowed": False}),
@@ -623,7 +613,7 @@ class SecurityPolicyManager:
             PolicyEnforcementMode.WARN: lambda: enforcement_result["warnings"].append(violation),
             PolicyEnforcementMode.MONITOR: lambda: None,  # Log only, no action
         }
-        action = mode_actions.get(policy.enforcement_mode)
+        action = mode_actions.get(PolicyEnforcementMode.of(policy.enforcement_mode))
         if action:
             action()
 
