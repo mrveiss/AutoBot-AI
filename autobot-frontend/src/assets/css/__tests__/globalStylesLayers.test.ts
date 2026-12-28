@@ -9,28 +9,23 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import postcss, { type Rule } from 'postcss'
+import { describe, expect, it } from 'vitest'
 
 const assets = resolve(__dirname, '../..')
 const read = (rel: string): string => readFileSync(resolve(assets, rel), 'utf-8')
 
-/** Selectors of the rules that stand outside every layer and every media query. */
+/** Selectors of the rules that stand outside every layer and every media query, read with the build's own parser. */
 function unlayered(css: string): string[] {
-  const style = document.createElement('style')
-  style.textContent = css
-  document.head.appendChild(style)
-  return Array.from(style.sheet!.cssRules)
-    .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule)
-    .map((rule) => rule.selectorText.replace(/\s+/g, ' ').replace(/"/g, "'"))
+  return postcss
+    .parse(css)
+    .nodes.filter((node): node is Rule => node.type === 'rule')
+    .map((rule) => rule.selectors.join(', '))
 }
 
 const SCROLLBAR = ['', '-track', '-thumb', '-thumb:hover'].map((part) => `::-webkit-scrollbar${part}`)
 
 describe('global rules that may beat a Tailwind class', () => {
-  afterEach(() => {
-    document.head.innerHTML = ''
-  })
-
   it('sees an unlayered rule and not a layered one', () => {
     expect(unlayered('* { margin: 0 } @layer base { p { color: red } } .flex { display: flex }')).toEqual(['*', '.flex'])
   })
