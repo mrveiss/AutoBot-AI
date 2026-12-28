@@ -143,7 +143,8 @@ class ArtifactIngestor:
             True if indexed successfully; False if skipped (binary/no project/not this company's).
 
         Raises:
-            HTTPException: If requester's company is a child of the project's company (GH#8598).
+            HTTPException: If requester's company is a child of the project's company (GH#8598), or
+                the companies cannot be verified (#24059).
         """
         from sqlalchemy import select
 

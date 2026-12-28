@@ -36,3 +36,5 @@ SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
 KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"
+#: ``async (the caller's organization id, the named one)``: whether the caller may add knowledge for the named one.
+KNOWLEDGE_ORGANIZATION_WRITE = "knowledge.organization_write"

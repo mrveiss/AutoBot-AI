@@ -16,36 +16,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from user_management.database import get_async_session_factory
 from user_management.models.organization import Organization
 
 logger = get_logger(__name__)
 
-# "May write KB content across an organisation boundary" (#12786).
-#
-# This is a DIFFERENT question from ``is_admin_role`` and the member sets differ
-# on purpose — compare them rather than the names:
-#
-#     ADMIN_ROLES         : admin, superadmin
-#     CROSS_ORG_KB_ROLES  : platform_admin, superadmin
-#
-# ``admin`` is administrative *within its own organisation* and is deliberately
-# absent here: the whole point of the guard below is that an org admin must not
-# reach a parent org's KB namespace. Folding this into ``ADMIN_ROLES`` would add
-# ``admin`` and delete the property the guard exists to enforce, so it stays a
-# separate, named set.
-#
-# ``platform_admin``: no code path anywhere mints this role string — the
-# platform-level flag the rest of the codebase uses is the boolean
-# ``users.is_platform_admin`` / ``TenantContext.is_platform_admin``, not a role
-# named ``platform_admin``. It is preserved rather than dropped (removing it
-# would silently change this guard's behaviour if any deployment does set it),
-# and reconciling the two spellings is tracked separately — see the PR for
-# #12786.
-CROSS_ORG_KB_ROLES: frozenset[str] = frozenset({"platform_admin", "superadmin"})
-
 
 def _refusal(detail: str) -> HTTPException:
     return HTTPException(status_code=403, detail=detail)
+
+
+def _company_uuid(named: Optional[str]) -> Optional[uuid.UUID]:
+    """The company id *named* as a UUID, ``None`` when no company is named; HTTP 403 for one that cannot be read."""
+    if not named:
+        return None
+    try:
+        return uuid.UUID(named)
+    except (ValueError, AttributeError):
+        logger.warning("KB write guard blocked: a company id is not a UUID")
+        raise _refusal("The company id of this write is not valid") from None
 
 
 async def _parent_company(session: AsyncSession, company_id: uuid.UUID) -> Optional[uuid.UUID]:
@@ -74,22 +63,12 @@ async def assert_not_writing_to_ancestor_kb(
     Sub-company agents may write to their own org's KB or to child orgs, but
     must not be able to write into a parent (ancestor) org's KB namespace.
 
-    Skips the check when either ID is absent or they are the same org. An id that is no UUID, a requester that does not
+    Skips the check when either ID is absent or they are the same org. An ID that is no UUID, a requester that does not
     exist, a deleted company in the chain and a target that is no living company are refused (#24059): a lookup that
     fails never means "allowed".
     """
-    if not requester_org_id or not target_org_id:
-        return
-    if requester_org_id == target_org_id:
-        return
-
-    try:
-        requester_uuid = uuid.UUID(requester_org_id)
-        target_uuid = uuid.UUID(target_org_id)
-    except (ValueError, AttributeError):
-        logger.warning("KB write guard blocked: a company id is not a UUID")
-        raise _refusal("The company id of this write is not valid") from None
-    if requester_uuid == target_uuid:
+    requester_uuid, target_uuid = _company_uuid(requester_org_id), _company_uuid(target_org_id)
+    if requester_uuid is None or target_uuid is None or requester_uuid == target_uuid:
         return
 
     await _parent_company(session, target_uuid)  # the target must be a living company as well
@@ -107,3 +86,23 @@ async def assert_not_writing_to_ancestor_kb(
             return  # a cycle: every company above the requester has been compared
         visited.add(parent_id)
         current_id = parent_id
+
+
+async def is_company_below(company_id: str, other_id: str) -> bool:
+    """Whether *other_id* is a living company below *company_id*: the module's rule for the Knowledge base (#24050).
+
+    Walks up from *other_id*. An id or a company that cannot be read is a no.
+    """
+    try:
+        company, current = _company_uuid(company_id), _company_uuid(other_id)
+        async with get_async_session_factory()() as session:
+            seen: set[uuid.UUID] = set()
+            while current is not None and current not in seen:
+                seen.add(current)
+                current = await _parent_company(session, current)
+                if current is not None and current == company:
+                    await _parent_company(session, company)  # the caller's own company must be a living one too
+                    return True
+    except HTTPException:
+        return False
+    return False

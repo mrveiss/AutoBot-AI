@@ -34,6 +34,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
+from knowledge.organization_write import require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -514,7 +515,7 @@ async def update_knowledge_permissions(
         # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
         old_visibility = metadata.get("visibility")
         metadata = _apply_visibility_to_metadata(metadata, permissions_request, user_org_id, current_user.get("role"))
-
+        await require_writable_organization(current_user, metadata["organization_id"])  # #24050
         await _write_fact_metadata(kb, fact_id, metadata)
         logger.info("Updated fact %s permissions: %s -> %s", fact_id, old_visibility, permissions_request.visibility)
 

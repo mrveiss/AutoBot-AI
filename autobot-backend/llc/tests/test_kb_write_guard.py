@@ -9,6 +9,7 @@ be read, the write is refused.
 """
 
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -16,8 +17,10 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from llc.kb.write_guard import assert_not_writing_to_ancestor_kb
+from llc.kb import write_guard
+from llc.kb.write_guard import assert_not_writing_to_ancestor_kb, is_company_below
 from llc.tests import _e2e_harness  # noqa: F401  # JSONB on SQLite, and the models Organization relates to
+from module_connections import KNOWLEDGE_ORGANIZATION_WRITE, connections
 from user_management.models.organization import Organization
 
 GRANDPARENT, PARENT, CHILD, SIBLING, DELETED, ORPHAN, LOOP_A, LOOP_B = (uuid.UUID(int=n) for n in range(1, 9))
@@ -69,7 +72,8 @@ async def test_a_write_that_is_not_to_a_parent_passes(session, requester, target
 
 @pytest.mark.asyncio
 async def test_two_spellings_of_one_company_are_the_same_company(session):
-    await assert_not_writing_to_ancestor_kb(str(CHILD), CHILD.hex, session)
+    """A deleted parent makes any walk up from this company a refusal, so passing shows that there was none."""
+    await assert_not_writing_to_ancestor_kb(str(ORPHAN), ORPHAN.hex, session)
 
 
 @pytest.mark.asyncio
@@ -81,6 +85,8 @@ async def test_two_spellings_of_one_company_are_the_same_company(session):
         (LOOP_A, LOOP_B, "parent company"),
         ("not-a-uuid", PARENT, "not valid"),
         (CHILD, "not-a-uuid", "not valid"),
+        ("not-a-uuid", "not-a-uuid", "not valid"),
+        ("not-a-uuid", None, "not valid"),
         (uuid.UUID(int=99), PARENT, "could not be verified"),
         (DELETED, SIBLING, "could not be verified"),
         (ORPHAN, GRANDPARENT, "could not be verified"),
@@ -93,6 +99,8 @@ async def test_two_spellings_of_one_company_are_the_same_company(session):
         "parent in a cycle",
         "unreadable requester",
         "unreadable target",
+        "the same unreadable id twice",
+        "unreadable requester, no target",
         "requester does not exist",
         "requester is deleted",
         "a deleted company hides the target",
@@ -102,6 +110,35 @@ async def test_two_spellings_of_one_company_are_the_same_company(session):
 )
 async def test_a_write_to_a_parent_or_one_that_cannot_be_checked_is_refused(session, requester, target, reason):
     with pytest.raises(HTTPException) as refused:
-        await assert_not_writing_to_ancestor_kb(str(requester), str(target), session)
+        await assert_not_writing_to_ancestor_kb(str(requester), target and str(target), session)
     assert refused.value.status_code == 403
     assert reason in refused.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("company", "named", "below"),
+    [
+        (PARENT, CHILD, True),
+        (GRANDPARENT, CHILD, True),
+        (CHILD, PARENT, False),
+        (CHILD, SIBLING, False),
+        (CHILD, LOOP_A, False),
+        (GRANDPARENT, DELETED, False),
+        (GRANDPARENT, ORPHAN, False),
+        (DELETED, ORPHAN, False),
+        (PARENT, uuid.UUID(int=99), False),
+        ("not-a-uuid", CHILD, False),
+        (PARENT, "not-a-uuid", False),
+    ],
+)
+async def test_the_knowledge_base_is_told_which_company_is_below(session, monkeypatch, company, named, below):
+    """What Company OS answers at the connection point: a living company below the caller's, nothing else (#24050)."""
+
+    @asynccontextmanager
+    async def opened():
+        yield session
+
+    monkeypatch.setattr(write_guard, "get_async_session_factory", lambda: opened)
+    assert await is_company_below(str(company), str(named)) is below
+    assert connections.provider(KNOWLEDGE_ORGANIZATION_WRITE) is is_company_below
