@@ -1150,7 +1150,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 e,
             )
 
-    async def get_facts_by_session(self, session_id: str) -> List[str]:
+    async def get_facts_by_session(self, session_id: str, raise_on_error: bool = False) -> List[str]:
         """
         Get all fact IDs created during a specific session.
 
@@ -1158,6 +1158,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         Args:
             session_id: Chat session ID
+            raise_on_error: Raise when the list cannot be read, for a caller that must tell that from an empty one
 
         Returns:
             List of fact IDs created in this session
@@ -1170,6 +1171,8 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
+            if raise_on_error:  # #24142
+                raise
             return []
 
     async def get_session_for_fact(self, fact_id: str) -> str | None:

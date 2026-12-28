@@ -32,6 +32,7 @@ def redis(monkeypatch):
     fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
     for module in (daily_run, leader_lease):
         monkeypatch.setattr(module, "get_async_redis_client", AsyncMock(return_value=fake))
+    monkeypatch.setattr(daily_run, "RETRY_S", 900)  # whatever the host is set to
     return fake
 
 
