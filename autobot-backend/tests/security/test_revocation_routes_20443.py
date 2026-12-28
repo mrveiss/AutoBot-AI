@@ -75,6 +75,8 @@ def _answer(user, org, team=None, membership=None):
 
     def answer(stmt):
         text = " ".join(str(stmt).split())
+        if text.startswith("SELECT organizations.max_users FROM organizations"):
+            return FakeResult([org.max_users])  # the user limit an activation keeps to (#24104)
         if "FROM organizations" in text:
             return FakeResult([] if "deleted_at IS NULL" in text and org.deleted_at else [org])
         if text.startswith("SELECT users.username FROM users"):
