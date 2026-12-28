@@ -10957,7 +10957,44 @@
       "createServer": "Create Server",
       "deleteTitle": "Delete MCP Server",
       "deleteConfirm": "Are you sure you want to delete",
-      "deleteUndone": "This cannot be undone."
+      "deleteUndone": "This cannot be undone.",
+      "tabsLabel": "MCP administration",
+      "tabServers": "Servers",
+      "tabTokens": "Client tokens",
+      "tokens": {
+        "title": "Client tokens",
+        "subtitle": "Outside MCP clients use a token to reach AutoBot's own tools.",
+        "new": "New token",
+        "empty": "No client tokens yet",
+        "loadFailed": "The client tokens could not be loaded. Refresh to try again.",
+        "label": "Name",
+        "labelHint": "Name the client that will use the token.",
+        "noLabel": "No name",
+        "scopes": "Access",
+        "createdAt": "Created",
+        "lastUsed": "Last used",
+        "never": "Never",
+        "scope": {
+          "kb": "Knowledge",
+          "memory": "Memory",
+          "agents": "Agents",
+          "code": "Code"
+        },
+        "scopeHint": {
+          "kb": "Search and read the knowledge base",
+          "memory": "Look up what AutoBot remembers and how it connects",
+          "agents": "List the agents and read summaries of their work",
+          "code": "Read indexed code, only from public sources and sources without an owner"
+        },
+        "noExpiry": "The token does not expire. It works until it is revoked.",
+        "create": "Create token",
+        "createFailed": "The token could not be created. Look in the list before you try again.",
+        "createdTitle": "Token created",
+        "shownOnce": "Copy the token now and keep it in a safe place. It is not shown again.",
+        "token": "Token",
+        "copyFailed": "The token could not be copied. Select it in the field and copy it.",
+        "done": "Done"
+      }
     },
     "permissionScopes": {
       "title": "Permission Scopes",
