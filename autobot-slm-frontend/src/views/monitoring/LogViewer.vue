@@ -90,12 +90,12 @@ const filteredLogs = computed(() => {
 // Log level styling
 function getLevelClass(level: string): string {
   switch (level) {
-    case 'debug': return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'debug': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'info': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'warning': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'critical': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg font-semibold'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 

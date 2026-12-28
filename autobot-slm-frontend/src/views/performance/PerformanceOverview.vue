@@ -81,7 +81,7 @@ function statusBadgeClass(status: string): string {
     case 'ok': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'timeout': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
