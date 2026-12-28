@@ -7,7 +7,8 @@
 `HybridSearchEngine` (`utils/hybrid_search.py`: naive term frequency, weighted-average
 fusion) had one caller, the system validator, while the production path used
 `HybridSearcher` (BM25 + semantic, reciprocal rank fusion). It was removed and the
-validator now exercises `KnowledgeBase.search(mode="hybrid")`, which runs the canonical class.
+validator now exercises `KnowledgeBase.search(mode="hybrid")`, which runs the canonical class
+(`autobot-backend/utils/system_validator_hybrid_search_test.py` calls it).
 
 The marker is a class that is named for hybrid search and that defines a search method. The
 detector reads the syntax tree, so a docstring or comment naming the class is not a definition.
@@ -33,9 +34,6 @@ _CANONICAL = ("autobot-backend/knowledge/search_components/hybrid_search.py", "H
 _NOT_A_KB_HYBRID = {
     ("autobot-backend/utils/gpu_vector_search.py", "HybridVectorSearch"): "FAISS + ChromaDB vectors only",
 }
-
-#: The validator must reach the canonical implementation through the knowledge base.
-_VALIDATOR = "autobot-backend/utils/system_validator.py"
 
 
 def _is_hybrid_search_class(node: ast.ClassDef) -> bool:
@@ -114,8 +112,7 @@ def test_one_knowledge_base_hybrid_search_exists() -> None:
     )
 
 
-def test_the_validator_exercises_the_canonical_search() -> None:
-    source = (repo_root() / _VALIDATOR).read_text(encoding="utf-8")
-    assert (
-        "SEARCH_MODE_HYBRID" in source
-    ), f"#17599: {_VALIDATOR} no longer validates KnowledgeBase.search in hybrid mode"
+def test_every_exemption_still_names_a_class() -> None:
+    """#18369: an exemption for a renamed or removed class would excuse the next one of that name."""
+    stale = sorted(set(_NOT_A_KB_HYBRID) - set(_found()))
+    assert not stale, f"drop these from _NOT_A_KB_HYBRID: {stale}"

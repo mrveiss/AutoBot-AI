@@ -85,6 +85,11 @@ class AsyncSQLiteConnectionPool:
         except Exception:
             logger.debug("Suppressed exception in try block", exc_info=True)
 
+    async def _discard_connection(self, conn: aiosqlite.Connection) -> None:
+        """Close a connection that leaves the pool and free its place, or the pool runs dry (#18456)."""
+        self._created_connections = max(0, self._created_connections - 1)
+        await self._close_connection_safely(conn)
+
     async def _create_connection(self) -> aiosqlite.Connection:
         """Create a new async SQLite connection with optimized settings."""
         conn = None
@@ -92,9 +97,9 @@ class AsyncSQLiteConnectionPool:
             conn = await aiosqlite.connect(self.db_path, timeout=self.timeout)
             await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
 
-            async with self._lock:
-                self._created_connections += 1
-                self._stats.connections_created += 1
+            # No lock here: both callers already hold ``_lock``, which is not re-entrant (#18456).
+            self._created_connections += 1
+            self._stats.connections_created += 1
 
             logger.debug("Created new async SQLite connection #%s", self._created_connections)
             return conn
@@ -166,10 +171,10 @@ class AsyncSQLiteConnectionPool:
             await conn.rollback()  # Reset any uncommitted transactions
             await self._pool.put(conn)
         except asyncio.QueueFull:
-            await self._close_connection_safely(conn)
+            await self._discard_connection(conn)
         except Exception as e:
             logger.error("Error returning connection to pool: %s", e)
-            await self._close_connection_safely(conn)
+            await self._discard_connection(conn)
 
     @asynccontextmanager
     async def get_connection(self):
@@ -184,16 +189,12 @@ class AsyncSQLiteConnectionPool:
             await self._initialize_pool()
 
         start_time = datetime.now(tz=timezone.utc)
-        conn = None
+        # Outside the try: a caller that got no connection is not counted as one that gave it back.
+        conn = await self._acquire_connection()
+        self._stats.total_wait_time += (datetime.now(tz=timezone.utc) - start_time).total_seconds()
+        self._stats.active_connections += 1
 
         try:
-            conn = await self._acquire_connection()
-
-            # Record wait time
-            wait_time = (datetime.now(tz=timezone.utc) - start_time).total_seconds()
-            self._stats.total_wait_time += wait_time
-            self._stats.active_connections += 1
-
             # Test connection is alive
             await conn.execute("SELECT 1")
 
@@ -202,9 +203,8 @@ class AsyncSQLiteConnectionPool:
         except Exception as e:
             logger.error("Error with async database connection: %s", e)
             # Connection is bad, don't return it to pool
-            if conn:
-                await self._close_connection_safely(conn)
-                conn = None
+            await self._discard_connection(conn)
+            conn = None
             raise
         finally:
             self._stats.active_connections -= 1
