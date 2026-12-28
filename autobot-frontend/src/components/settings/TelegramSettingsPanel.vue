@@ -117,7 +117,7 @@ TelegramSettingsPanel.vue - Telegram Bot Configuration (MVA-2074)
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
@@ -154,6 +154,11 @@ const statusText = computed(() =>
   t(configured.value ? 'settings.telegramPanel.statusConfigured' : 'settings.telegramPanel.statusNotConfigured')
 )
 
+// The answer to a missing address is another choice or an address, so the message goes with either (#24134).
+watch([ingestMode, webhookUrl], () => {
+  errorMessage.value = null
+})
+
 async function loadConfig(): Promise<void> {
   try {
     const data = await api.get<TelegramConfig>('/api/telegram/config')
@@ -173,7 +178,7 @@ async function save(): Promise<void> {
   if (!botToken.value) return
   const address = webhookUrl.value.trim()
   if (ingestMode.value === 'webhook' && !address) {
-    errorMessage.value = t('settings.telegramPanel.webhookMissing') // the server refuses it as well (#24134)
+    errorMessage.value = t('settings.telegramPanel.webhookMissing')
     return
   }
   saving.value = true

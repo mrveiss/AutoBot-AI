@@ -285,7 +285,7 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
     expect(b.progress.value).toBe(50);
   });
 
-  it('leaves the entry as a refetch would have read it, with the status of each step (#17477)', async () => {
+  it('leaves position, total and step statuses as a refetch reads them (#17477)', async () => {
     const steps = (first: string, second: string) => [{ step_id: 's1', status: first }, { step_id: 's2', status: second }];
     const b = await setup({ ...started, current_step: 0, steps: steps('pending', 'pending') });
     b.applyWorkflowProgress({ ...legacy(0), step_id: 's1' });
