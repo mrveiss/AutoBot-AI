@@ -214,13 +214,13 @@
       {{ inventory_hostname }}:
       {% if gpu_torch_error %}FAILED at {{ gpu_torch_error }}
       {{- '; the venv imports torch' if backend_venv_imports | bool
-      else '; the venv does not import torch, so the backend was not restarted' }}
+      else '; the venv does not import torch, so the backend was not restarted and its database not migrated' }}
       {%- elif not _gpu_torch_venv.stat.exists %}no backend venv; a full run of the backend role creates it
       {%- elif gpu_torch_needed | bool %}installed, now {{ _gpu_torch_after.stdout | default('unreadable', true) }}
       {%- elif _gpu_torch_before.stdout.startswith('fits') %}unchanged, {{ _gpu_torch_before.stdout }}
       {%- elif 'refused here' in _gpu_torch_before.stdout %}not tried again, {{ _gpu_torch_before.stdout }}
       {%- else %}left as vLLM pins them, {{ _gpu_torch_before.stdout }}{% endif %}
-      {{- '; the backend was not restarted' if not gpu_torch_error and not backend_venv_imports | bool else '' }}
+      {{- '; the backend was not restarted and its database not migrated' if not gpu_torch_error and not backend_venv_imports | bool else '' }}
   when:
     - gpu_torch_update | bool
     - backend_gpu_available | default(false) | bool or gpu_torch_error | length > 0

@@ -944,6 +944,7 @@
     deploy_tmp: "/tmp/autobot-deploy"
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
     backend_venv_blocked: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_unrecovered_paths | default([]) }}"
+    backend_may_restart: "{{ not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool }}"  # #23757: also its migrations
     backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
 
   pre_tasks:
@@ -1480,7 +1481,7 @@
 
     - name: "[PLAY 2] Backend | Database migration sequence (#10001)"
       when:
-        - "'backend' in group_names and not backend_venv_blocked | bool"
+        - "'backend' in group_names and backend_may_restart | bool"
         - backend_user_mode_probe.stdout | default('') | trim != ''
       tags: [backend, migrate]
       block:
@@ -1551,7 +1552,7 @@
         tasks_from: enforcement_mode
         apply:
           tags: [backend, access-control, enforcement]
-      when: "'backend' in group_names and not backend_venv_blocked | bool"  # #23757: it runs the venv's interpreter
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757: it runs the venv's interpreter
       tags: [backend, access-control, enforcement]
 
     # #22146: the fleet update never ran the vnc role, so a node installed before the
@@ -1582,7 +1583,7 @@
       vars:
         restart_unit_name: autobot-backend
         restart_unit_daemon_reload: true
-      when: "'backend' in group_names and backend_venv_imports | default(true) | bool and not backend_venv_blocked | bool"  # #23757
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757
       tags: [backend, restart]
 
     # #13539: celery and celery-beat import the tree this play synced. The role's handlers are unreachable from
@@ -1613,7 +1614,7 @@
         - "'backend' in group_names"
         - item.stat is defined
         - item.stat.exists
-        - backend_venv_imports | default(true) | bool and not backend_venv_blocked | bool  # #23757
+        - backend_may_restart | bool  # #23757
       tags: [backend, restart, celery]
 
     # A host that carries the backend but no celery unit is a real deployment
@@ -1652,7 +1653,7 @@
       until: backend_health_check.status == 200
       retries: 42
       delay: 10
-      when: "'backend' in group_names and not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool"  # #23757
+      when: "'backend' in group_names and backend_may_restart | bool"  # #23757
       tags: [backend, restart]
 
     - name: "[PLAY 2] Backend | Check the re-aligned internal key works, and report it (#20750)"
@@ -1663,7 +1664,7 @@
       vars:
         internal_api_key_backend_url: "http://127.0.0.1:{{ backend_port }}"  # pragma: allowlist secret -- a URL; vars/backend-env.yml (#21343)
       when:
-        - "'backend' in group_names and not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool"
+        - "'backend' in group_names and backend_may_restart | bool"
         - internal_api_key_realign_applying | default(false) | bool
       tags: [backend, restart]
 
