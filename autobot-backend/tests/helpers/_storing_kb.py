@@ -92,7 +92,11 @@ class StoringFakeKB(FactsFakeKB):
             place = {"folder_id": folder_id, "file_path": file_path}
             return [(i, row["metadata"]) for i, row in self.rows.items() if place.items() <= row["metadata"].items()]
 
+        async def of_document(doc_id, chunk_prefix):
+            return [row["metadata"] for i, row in self.rows.items() if i == doc_id or i.startswith(chunk_prefix)]
+
         with (
+            patch.object(fact_store, "metadata_of_document", of_document),
             patch.object(fact_store, "digests_and_metadata", hashes),
             patch.object(fact_store, "facts_of_watched_file", of_file),
             patch.object(fact_store, "persist_fact", persist),

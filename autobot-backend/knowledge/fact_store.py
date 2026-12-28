@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Dict, List, Sequence
 
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
@@ -210,6 +210,16 @@ async def facts_of_watched_file(folder_id: str, file_path: str) -> list[tuple[st
     factory = get_async_session_factory()
     async with factory() as session:
         return [(fact_id, dict(metadata or {})) for fact_id, metadata in (await session.execute(columns)).all()]
+
+
+async def metadata_of_document(doc_id: str, chunk_prefix: str) -> list[Dict[str, Any]]:
+    """The metadata of every fact stored as *doc_id* or as a chunk of it, whatever count it says it has (#24057)."""
+    columns = select(KnowledgeFact.metadata_json).where(
+        or_(KnowledgeFact.id == doc_id, KnowledgeFact.id.startswith(chunk_prefix, autoescape=True))
+    )
+    factory = get_async_session_factory()
+    async with factory() as session:
+        return [dict(metadata or {}) for metadata in (await session.execute(columns)).scalars()]
 
 
 async def fact_ids_for_unique_key(unique_key: str) -> list[str]:

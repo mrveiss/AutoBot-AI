@@ -238,6 +238,24 @@ async def test_a_persons_entry_under_the_files_new_id_is_not_overwritten(kb) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("shrank_to", [C, None], ids=["one-chunk", "first-chunk-deleted"])
+async def test_a_persons_chunk_past_the_present_end_of_a_file_is_not_overwritten_when_it_grows(kb, shrank_to) -> None:
+    place = {"folder_id": "f1", "file_path": "/watched/report.txt", "source": WATCH_SOURCE}
+    if shrank_to:
+        await _push(kb, shrank_to, doc_id="new", **place)
+    await kb.store_fact(B, {"owner_id": "alice"}, chunk_fact_id("new", 1))
+    assert await kb.document_of_watched_file("f1", "/watched/report.txt", "new") != "new"
+
+
+@pytest.mark.asyncio
+async def test_the_answer_names_the_document_itself_although_an_old_record_names_another(kb) -> None:
+    await _push(kb, SHARED, B, doc_id="one")
+    ids = {"first_fact_id": "other", "fact_ids": '["other", "one:chunk:1"]'}
+    kb.redis_client.hset(ingest_module._record_key("one"), ids)
+    assert (await _push(kb, SHARED, B, doc_id="one"))["fact_id"] == "one"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("before", [(SHARED,), (SHARED, B)], ids=["one-chunk", "several"])
 async def test_a_document_that_grew_leaves_nothing_behind_when_it_shrinks_after_the_record_expired(kb, before) -> None:
     await _push(kb, *before, doc_id="one")

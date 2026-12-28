@@ -47,9 +47,14 @@ KB_CHUNK_MAX_TOKENS = env_int_clamped("AUTOBOT_KB_CHUNK_MAX_TOKENS", 800, 50, 10
 KB_INGEST_RECORD_TTL_SECONDS = env_int("AUTOBOT_KB_INGEST_RECORD_TTL_SECONDS", 30 * 24 * 3600)
 
 
+def chunk_id_prefix(doc_id: str) -> str:
+    """What the fact ids of the chunks of *doc_id* after the first begin with."""
+    return "%s:chunk:" % doc_id
+
+
 def chunk_fact_id(doc_id: str, index: int) -> str:
     """Deterministic fact id of chunk *index*; chunk 0 is the document id itself."""
-    return doc_id if index == 0 else "%s:chunk:%d" % (doc_id, index)
+    return doc_id if index == 0 else "%s%d" % (chunk_id_prefix(doc_id), index)
 
 
 def _chunk_metadata(metadata: Dict[str, Any], doc_id: str, index: int, total: int, offsets) -> Dict[str, Any]:
@@ -200,7 +205,8 @@ async def _plan(kb, doc_id: str, digest: str, *, skip: bool = True) -> _Start:
         return _Start(doc_id, chunks_before=before)
     stored = int(record.get("chunks_stored", 0))
     fact_ids = await _chunks_to_skip(kb, doc_id, record, stored) if skip else []
-    return _Start(doc_id, fact_ids, stored, record.get("first_fact_id"), before)
+    # Not the record's first id: one from before #24057 can name the fact of another document.
+    return _Start(doc_id, fact_ids, stored, fact_ids[0] if fact_ids else None, before)
 
 
 async def _start(kb, chunks: List[str], metadata: Dict[str, Any], doc_id: str | None, digest: str) -> _Start:

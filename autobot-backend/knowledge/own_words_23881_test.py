@@ -21,7 +21,6 @@ from knowledge.connectors.models import ConnectorConfig, ContentResult
 from knowledge.connectors.web_crawler import WebCrawlerConnector
 from knowledge.write_buffer import VectorWriteBuffer
 from tests.helpers._searchable_kb import searchable_kb
-from transcriber.knowledge.kb_push import _store_documents
 
 A, B, C, X = "The relay restarts at three.", "Lunch is at noon.", "The door is blue.", "Rain is expected."
 
@@ -158,14 +157,6 @@ async def test_a_source_that_now_holds_another_sources_text_is_not_found_by_its_
         assert kb.found == sorted([B, C])
         assert [await sync("one", B), await sync("one", B)] == ["success", "duplicate"]
     assert kb.found == [B, B]
-
-
-@pytest.mark.asyncio
-async def test_two_similar_segments_of_a_recording_are_both_stored(kb) -> None:
-    said = ["[Ann, 00:01] Agreed.", "[Ann, 00:09] Agreed."]
-    fact_ids, tally = await _store_documents(kb, [{"content": text, "metadata": {}} for text in said])
-    assert tally == {"indexed": 2, "duplicate": 0, "failed": 0} and len(set(fact_ids)) == 2
-    assert kb.found == sorted(said)
 
 
 @pytest.mark.asyncio

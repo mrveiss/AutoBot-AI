@@ -138,27 +138,23 @@ class DocumentsMixin:
             document: max(str(about.get("timestamp") or "") for about in parts) for document, parts in documents.items()
         }
         for document in sorted(last_stored, key=last_stored.__getitem__, reverse=True):
-            if await self._is_the_files(document, documents[document]):
+            if await self._is_the_files(document):
                 return document
-        while new_id in documents or not await self._is_the_files(new_id, []):
+        while new_id in documents or not await self._is_the_files(new_id):
             # the same next id for two events at once
             new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, new_id))
         return new_id
 
-    async def _is_the_files(self, document: str, parts: List[Dict[str, Any]]) -> bool:
+    async def _is_the_files(self, document: str) -> bool:
         """Whether a file's text may replace *document*: nothing stored under its ids is a person's.
 
-        *parts* are those found by the file's path. A part whose path was changed or removed is not among them, so
-        the ids are looked up as well.
+        Looked up by id: a part whose path was changed or removed is not found by the file's path, and one past the
+        present number of chunks would be written over once the file grows.
         """
         from knowledge import fact_store  # lazy: pulls SQLAlchemy in
-        from knowledge.document_ingest import chunk_fact_id
+        from knowledge.document_ingest import chunk_id_prefix
 
-        parts = parts + [about for _digest, about in (await fact_store.digests_and_metadata([document])).values()]
-        count = max((int(about.get("chunk_count") or 1) for about in parts), default=1)
-        if count > 1:
-            others = [chunk_fact_id(document, index) for index in range(1, count)]
-            parts += [about for _digest, about in (await fact_store.digests_and_metadata(others)).values()]
+        parts = await fact_store.metadata_of_document(document, chunk_id_prefix(document))
         return all(about.get("source") == WATCH_SOURCE and _is_nobodys(about) for about in parts)
 
     async def stored_chunk_count(self, doc_id: str) -> int:

@@ -264,6 +264,19 @@ async def test_existing_fact_ids_with_no_ids_asks_nothing(monkeypatch):
     assert await fact_store.existing_fact_ids([]) == set()
 
 
+@pytest.mark.asyncio
+async def test_metadata_of_document_reads_the_document_and_its_chunks_and_no_other(fact_db):
+    """The real SQL; an underscore in an id stands for itself, not for any character (#24057)."""
+    session = fact_store.get_async_session_factory()()
+    for fact_id in ("doc_1", "doc_1:chunk:7", "docX1:chunk:1", "doc_10", "doc_10:chunk:1"):
+        session.add(KnowledgeFact(id=fact_id, content="c", metadata_json={"of": fact_id}))
+    await session.commit()
+
+    found = await fact_store.metadata_of_document("doc_1", "doc_1:chunk:")
+
+    assert sorted(about["of"] for about in found) == ["doc_1", "doc_1:chunk:7"]
+
+
 @pytest.fixture
 async def counted_queries(fact_db, monkeypatch):
     """The SQL statements the store really sends, with batches of two facts."""
