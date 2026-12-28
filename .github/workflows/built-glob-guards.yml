@@ -1,0 +1,143 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The guards whose globs the python filter does not cover (#19353). Each builds a pattern with an
+# f-string, or declares it in repo_tests/_glob_declared_uncovered.py, over files whose change does not
+# start the python suite. This job runs those guards only, when such a file changes (its path set is
+# the `built-glob-guards` key of .github/filters/satellite-paths.yml), so the suite's filter and cost
+# stay as they are (owner decision, #19353). ci.yml's `changes` job drops this workflow from the fan-out
+# whenever the python suite runs, since the suite then runs these guards itself.
+# Advisory: a red run here does not block a merge, and a new workflow is first dispatched after it has landed.
+# repo_tests/glob_declared_dedicated_workflow_19353_test.py
+# fails when a recorded guard is missing from the `run:` step or its tree from the path set.
+#
+# Security: no untrusted event data is interpolated into run: commands.
+
+name: built-glob-guards
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request this run is for (set by ci.yml's fan-out; empty on a manual run)
+        required: false
+        default: ''
+        type: string
+      head_sha:
+        description: Head commit the coordinator read; the run cancels itself when the branch tip differs
+        required: false
+        default: ''
+        type: string
+      base_sha:
+        description: Merge base of the head with the pull request's base branch
+        required: false
+        default: ''
+        type: string
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || github.workflow }}"
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || github.run_id }}
+  cancel-in-progress: ${{ inputs.pr_number != '' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # #20825: a dispatched run validates its pins and ends CANCELLED when its head is stale. Parallel to the work on
+  # purpose: this workflow is advisory, and ci.yml's fan-out only passes values its own `changes` job validated.
+  pr-context:
+    name: pr-context
+    if: ${{ inputs.pr_number != '' }}
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"   # + scripts/lib: pr-context sources retry_gh (#22828); scripts/ci: setup-gh (#22910)
+          persist-credentials: false
+      - uses: ./.github/actions/pr-context
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+
+  built-glob-guards:
+    # Held, draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
+    name: Guards behind built globs
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # fetch-depth: 2, not the default of 1. The guards declare their reach
+          # through repo_tests/_reach, which reads the ratchet base at HEAD^1
+          # and refuse to run without it (#19283).
+          fetch-depth: 2
+
+      # #21713: a PR into `release` is ratcheted against the head's merge base with main (#19466,
+      # owner ruling 2026-10-24), from the rule's one home. Without it base_commit() reads HEAD^1 --
+      # the release tip -- and every guard declared after that tip raises BaseUnavailable. The same
+      # two steps as ci.yml's; repo_tests/release_promotion_base_wiring_21713_test.py holds it.
+      - uses: ./.github/actions/pr-context
+        id: pr
+        with:
+          pr-number: ${{ inputs.pr_number }}
+          head-sha: ${{ inputs.head_sha }}
+          base-sha: ${{ inputs.base_sha }}
+      - uses: ./.github/actions/release-promotion-base  # #21713
+        id: release-base
+        with:
+          is-pr: ${{ steps.pr.outputs.is-pr }}
+          base-ref: ${{ steps.pr.outputs.base-ref }}
+          head-sha: ${{ steps.pr.outputs.head-sha }}
+      - name: Ratchet base (#19283)  # #21713
+        env:
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || inputs.base_sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          if [ -n "${EVENT_BASE//0/}" ]; then
+            git fetch --no-tags --depth=1 origin "$EVENT_BASE"
+            echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: 'false'
+          slm: 'false'
+
+      - name: Run the guards
+        run: >
+          python -m pytest
+          repo_tests/autobot_shared_one_route_23161_test.py
+          repo_tests/dpkg_tests_installed_state_not_knowledge_17387_test.py
+          repo_tests/frontend_file_size_ratchet_test.py
+          repo_tests/frontend_url_served_by_19326_test.py
+          repo_tests/one_static_data_copy_18556_test.py
+          repo_tests/service_port_homes_test.py
+          repo_tests/service_units_set_logs_dir_20894_test.py
+          repo_tests/slm_agent_single_definition_19040_test.py
+          repo_tests/venv_builders_use_floor_interpreter_20932_test.py
+          -q
