@@ -83,7 +83,7 @@ onMounted(() => {
 }
 
 .vbi-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .vbi-content {

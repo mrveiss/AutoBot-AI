@@ -1,10 +1,11 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ROLE_PERMISSIONS } from '@/types/_generated/workflow'
 import type { Role } from '@/types/_generated/workflow'
 import { defineStore } from 'pinia'
 import { createLogger } from '@/utils/debugUtils'
+import { browserSpeechFor } from '@/composables/browserSpeech'
 import { clearMediaTickets } from '@/utils/clearMediaTickets'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -71,6 +72,8 @@ export const useUserStore = defineStore('user', () => {
   })
 
   const currentUser = ref<UserProfile | null>(null)
+  // #20094: whether speech may leave AutoBot is each person's own choice, on a shared computer too
+  watch(() => currentUser.value?.username ?? null, browserSpeechFor, { immediate: true, flush: 'sync' })
 
   // Counts fresh sign-ins (login() only). A session restore from storage or the
   // backend never bumps it, so consumers can tell a sign-in from a reload (#18240).
