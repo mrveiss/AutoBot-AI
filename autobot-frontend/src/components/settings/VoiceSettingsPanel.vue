@@ -171,6 +171,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           </template>
           <p :id="consentHintId" class="mb-0 mt-[var(--spacing-xs)] text-xs text-autobot-text-tertiary">{{ $t('voice.consent.hint') }}</p>
         </fieldset>
+        <VoiceCloneTryOut :audio="audioFile" :filename="audioFileName" :consent="consent" />
         <div class="dialog-actions">
           <button class="cancel-btn" @click="closeDialog">{{ $t('common.cancel') }}</button>
           <button
@@ -189,6 +190,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
+import VoiceCloneTryOut from '@/components/settings/VoiceCloneTryOut.vue'
 import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'

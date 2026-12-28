@@ -1333,6 +1333,12 @@
       "label": "Use the browser's speech recognition",
       "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
+    "tryOut": {
+      "label": "Text to try",
+      "button": "Try this voice",
+      "running": "Generating…",
+      "failed": "The voice could not be tried. Try again."
+    },
     "consent": {
       "title": "Speaker consent",
       "self": "This is my own voice",

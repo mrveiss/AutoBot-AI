@@ -1393,4 +1393,3 @@ route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection
 route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
 route:autobot-backend/api/envelope_secrets.py:GET 	#23185
 route:autobot-backend/api/envelope_secrets.py:POST 	#23185
-route:autobot-backend/api/voice.py:POST /clone-voice	#23397
