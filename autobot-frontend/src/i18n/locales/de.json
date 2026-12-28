@@ -6219,7 +6219,9 @@
     },
     "asr": {
       "heading": "Anbieter für Spracherkennung",
-      "help": "Wählen Sie, welcher Cloud-Anbieter Aufnahmen transkribiert. Wählbar sind nur Anbieter mit einem auf dem Server hinterlegten API-Schlüssel. Bei Auswahl eines Cloud-Anbieters wird der Ton zur Verarbeitung an diesen gesendet.",
+      "help": "Wählen Sie, welcher externe Anbieter Sprache erkennt, falls überhaupt einer. Die Wahl gilt für jede Spracherkennung, auch für Aufnahmen und das Servermikrofon. Ton verlässt diesen Server nur, solange ein Anbieter ausgewählt ist. Wählbar sind nur Anbieter mit einem auf dem Server hinterlegten API-Schlüssel.",
+      "localOnly": "Kein externer Anbieter",
+      "unlistedActive": "{id} ist aktiv: Ton verlässt diesen Server",
       "loading": "Anbieter werden geladen…",
       "empty": "Keine Anbieter für Spracherkennung verfügbar. Hinterlegen Sie einen API-Schlüssel auf dem Server, um die Cloud-Transkription zu aktivieren.",
       "activeProvider": "Aktiver Anbieter",
