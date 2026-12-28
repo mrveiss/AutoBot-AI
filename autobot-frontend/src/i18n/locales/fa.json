@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "خطایی رخ داد",
+    "contextFailed": "{context} ناموفق بود",
     "submit": "ارسال",
     "cancel": "لغو",
     "save": "ذخیره",
@@ -1131,6 +1133,7 @@
   "knowledge.webResearch.banner.dismiss": "بستن",
   "knowledge.webResearch.banner.unavailable": "پژوهش وب در دسترس نیست: مرورگر (Playwright) هنگام راه‌اندازی مقداردهی نشد. گزارش‌های بک‌اند را بررسی و AutoBot را دوباره راه‌اندازی کنید.",
   "commands": {
+    "title": "پالت فرمان‌ها",
     "openPage": "باز کردن {page}",
     "types": {
       "task": "وظیفه",

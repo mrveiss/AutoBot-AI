@@ -47,7 +47,7 @@ describe('CommandPalette.vue', () => {
       }
     })
 
-    expect(wrapper.find('.fixed.inset-0').exists()).toBe(false)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('opens palette when open() is called', async () => {

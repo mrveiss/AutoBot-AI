@@ -8,7 +8,7 @@
 // left out then because `readonly` hides it and Company OS cannot reach it —
 // true, and still a live gap for the workflow builder, where it is reachable.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
@@ -28,13 +28,15 @@ function mountCanvas() {
   return mount(WorkflowCanvas, {
     props: { nodes: NODES, selectedNodeId: null, readonly: false },
     attachTo: document.body,
-    global: { plugins: [i18n] },
+    // The dialog is the kit's: keep it inside the wrapper, and let its real transition run, whose
+    // `after-enter` is what moves focus in.
+    global: { plugins: [i18n], stubs: { teleport: true, transition: false } },
   })
 }
 
 type Wrapper = ReturnType<typeof mountCanvas>
 const openBtn = (w: Wrapper) => w.get('.tool-btn.primary')
-const dialog = (w: Wrapper) => w.find('.dialog')
+const dialog = (w: Wrapper) => w.find('.save-dialog')
 
 beforeEach(() => {
   document.body.innerHTML = ''
@@ -57,10 +59,9 @@ describe('the save dialog manages focus (#14689)', () => {
   it('moves focus into the dialog when it opens', async () => {
     const w = mountCanvas()
     await openBtn(w).trigger('click')
-    await new Promise((r) => setTimeout(r, 0))
 
     // Focus is inside the dialog, not left on the toolbar behind it.
-    expect(dialog(w).element.contains(document.activeElement)).toBe(true)
+    await vi.waitFor(() => expect(dialog(w).element.contains(document.activeElement)).toBe(true))
   })
 
   it('returns focus to whatever opened it, on close', async () => {
@@ -70,8 +71,8 @@ describe('the save dialog manages focus (#14689)', () => {
     expect(document.activeElement).toBe(trigger)
 
     await openBtn(w).trigger('click')
-    await new Promise((r) => setTimeout(r, 0))
-    await w.get('.dialog .btn-secondary').trigger('click')
+    await vi.waitFor(() => expect(dialog(w).element.contains(document.activeElement)).toBe(true))
+    await w.get('.save-dialog .btn-secondary').trigger('click')
     await new Promise((r) => setTimeout(r, 0))
 
     expect(document.activeElement).toBe(trigger)
@@ -84,7 +85,7 @@ describe('the save dialog manages focus (#14689)', () => {
 
     await dialog(w).trigger('keydown.escape')
 
-    expect(dialog(w).exists()).toBe(false)
+    await vi.waitFor(() => expect(dialog(w).exists()).toBe(false))
   })
 
   // NOTE: there is deliberately no test for the Tab WRAP itself.

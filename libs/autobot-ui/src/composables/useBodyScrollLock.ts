@@ -48,6 +48,11 @@ function release(): void {
   }
 }
 
+/** Whether a modal of the kit is open: every one of them holds this lock while it is. */
+export function isBodyScrollLocked(): boolean {
+  return lockCount > 0
+}
+
 /**
  * @param activeWhen  Ref that is true while the consumer wants body
  *                    scroll locked. Fires on every false→true /

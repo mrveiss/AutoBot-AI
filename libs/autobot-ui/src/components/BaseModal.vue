@@ -86,6 +86,13 @@ interface Props {
    * bottom edge with only its top corners rounded; from `sm` up it is the centred dialog.
    */
   sheet?: boolean
+  /**
+   * No header and no body padding, for content that is its own chrome (a command palette, #18225).
+   * `title` still names the dialog for assistive technology; Escape and the backdrop still close it.
+   */
+  headless?: boolean
+  /** Where the dialog sits: centred, or near the top of the screen. */
+  align?: 'center' | 'top'
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -98,6 +105,8 @@ const props = withDefaults(defineProps<Props>(), {
   locked: false,
   role: 'dialog',
   sheet: false,
+  headless: false,
+  align: 'center',
 })
 
 const canOverlayClose = computed(() => props.closeOnOverlay && !props.locked)
@@ -169,7 +178,7 @@ const onAfterEnter = () => focusFirst()
       <div
         v-if="modelValue"
         class="aui-dialog-overlay"
-        :class="{ 'aui-dialog-overlay-sheet': sheet }"
+        :class="{ 'aui-dialog-overlay-sheet': sheet, 'aui-dialog-overlay-top': align === 'top' }"
         @click="handleOverlayClick"
         @keydown.esc="canEscClose && handleClose()"
       >
@@ -178,8 +187,9 @@ const onAfterEnter = () => focusFirst()
           v-bind="$attrs"
           :role="role"
           aria-modal="true"
-          :aria-labelledby="titleId"
-          :aria-describedby="descriptionId"
+          :aria-labelledby="headless ? undefined : titleId"
+          :aria-label="headless ? title : undefined"
+          :aria-describedby="headless ? undefined : descriptionId"
           class="aui-dialog"
           :class="[sizeClass, { 'aui-dialog-scrollable': scrollable }]"
           :style="dialogStyle"
@@ -188,7 +198,7 @@ const onAfterEnter = () => focusFirst()
           @keydown="onFocusTrapKeydown"
         >
           <!-- Header -->
-          <div class="aui-dialog-header">
+          <div v-if="!headless" class="aui-dialog-header">
             <div class="aui-dialog-heading">
               <h3 :id="titleId"><slot name="title">{{ title }}</slot></h3>
               <!-- Block content under the title (a subtitle, a status badge): an <h3> may hold
@@ -221,7 +231,7 @@ const onAfterEnter = () => focusFirst()
           </div>
 
           <!-- Content -->
-          <div :id="descriptionId" class="aui-dialog-content">
+          <div :id="descriptionId" :class="headless ? 'aui-dialog-bare' : 'aui-dialog-content'">
             <slot></slot>
           </div>
 
@@ -246,6 +256,21 @@ const onAfterEnter = () => focusFirst()
   justify-content: center;
   z-index: var(--aui-z-modal);
   padding: var(--aui-space-4);
+}
+
+.aui-dialog-overlay-top {
+  align-items: flex-start;
+  padding-top: 4rem;
+}
+
+/* The top offset comes out of the height, so a low viewport still reaches the dialog's end. */
+.aui-dialog-overlay-top .aui-dialog {
+  max-height: calc(100vh - 5rem);
+}
+
+.aui-dialog-bare {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* Modal dialog */

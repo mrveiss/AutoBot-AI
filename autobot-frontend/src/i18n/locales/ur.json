@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "ایک خرابی پیش آئی",
+    "contextFailed": "{context} ناکام ہو گیا",
     "submit": "جمع کروائیں",
     "cancel": "منسوخ کریں",
     "save": "محفوظ کریں",
@@ -1130,6 +1132,7 @@
   "knowledge.webResearch.banner.dismiss": "بند کریں",
   "knowledge.webResearch.banner.unavailable": "ویب ریسرچ دستیاب نہیں: براؤزر (Playwright) اسٹارٹ اپ پر شروع نہیں ہو سکا۔ بیک اینڈ لاگز دیکھیں اور AutoBot دوبارہ شروع کریں۔",
   "commands": {
+    "title": "کمانڈ پیلٹ",
     "openPage": "{page} کھولیں",
     "types": {
       "task": "کام",

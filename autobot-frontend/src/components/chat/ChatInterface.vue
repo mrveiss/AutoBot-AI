@@ -163,71 +163,14 @@
 
       <!-- Agent-Loop Tool Approval Dialog (#4952) -->
       <!-- Shown when the agent loop publishes APPROVAL_REQUIRED for a sensitive tool -->
-      <div
-        v-if="pendingToolApproval"
-        ref="toolApprovalDialogRef"
-        class="tool-approval-overlay"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="$t('chat.interface.toolApprovalTitle')"
-        tabindex="-1"
-        @keydown="onToolApprovalKeydown"
-        @keydown.escape="onToolDenied()"
-      >
-        <div class="tool-approval-dialog">
-          <div class="tool-approval-header">
-            <Icon name="shield-alt" />
-            <h3>{{ $t('chat.interface.toolApprovalTitle') }}</h3>
-          </div>
-          <div class="tool-approval-body">
-            <div class="tool-approval-row">
-              <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalTool') }}</span>
-              <code class="tool-approval-value">{{ pendingToolApproval.tool_name }}</code>
-            </div>
-            <div class="tool-approval-row">
-              <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalRisk') }}</span>
-              <span class="tool-approval-value" :class="`risk-${pendingToolApproval.risk_level.toLowerCase()}`">{{ pendingToolApproval.risk_level }}</span>
-            </div>
-            <div class="tool-approval-row">
-              <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalReason') }}</span>
-              <span class="tool-approval-value">{{ pendingToolApproval.reason }}</span>
-            </div>
-            <div v-if="Object.keys(pendingToolApproval.arguments).length" class="tool-approval-row">
-              <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalArgs') }}</span>
-              <pre class="tool-approval-args">{{ JSON.stringify(pendingToolApproval.arguments, null, 2) }}</pre>
-            </div>
-            <!-- Issue #4960: countdown timer -->
-            <div class="tool-approval-countdown" role="timer" :aria-label="$t('chat.interface.toolApprovalCountdown', { seconds: toolApprovalSecondsLeft })">
-              <div class="tool-approval-countdown-bar-track">
-                <div
-                  class="tool-approval-countdown-bar-fill"
-                  :style="{ width: `${(toolApprovalSecondsLeft / Math.max(1, pendingToolApproval?.timeout_seconds ?? 1)) * 100}%` }"
-                  :class="toolApprovalSecondsLeft <= 10 ? 'tool-approval-countdown-bar-fill--urgent' : ''"
-                ></div>
-              </div>
-              <span class="tool-approval-countdown-label">{{ $t('chat.interface.toolApprovalCountdown', { seconds: toolApprovalSecondsLeft }) }}</span>
-            </div>
-          </div>
-          <div class="tool-approval-footer">
-            <button
-              class="tool-approval-btn tool-approval-btn--deny"
-              :disabled="submittingApproval"
-              @click="onToolDenied()"
-            >
-              <Icon name="times" />
-              {{ $t('chat.interface.toolApprovalDeny') }}
-            </button>
-            <button
-              class="tool-approval-btn tool-approval-btn--approve"
-              :disabled="submittingApproval"
-              @click="onToolApproved()"
-            >
-              <Icon name="check" />
-              {{ submittingApproval ? $t('chat.interface.toolApprovalSubmitting') : $t('chat.interface.toolApprovalApprove') }}
-            </button>
-          </div>
-        </div>
-      </div>
+      <ToolApprovalDialog
+        v-if="pendingToolApproval !== null"
+        :approval="pendingToolApproval"
+        :seconds-left="toolApprovalSecondsLeft"
+        :submitting="submittingApproval"
+        @approve="onToolApproved()"
+        @deny="onToolDenied()"
+      />
 
       <!-- Workflow Progress Widget -->
       <div v-if="showWorkflowProgress" class="workflow-progress-widget">
@@ -254,13 +197,13 @@
 
 <script setup lang="ts">
 import { formatLocalTime, isoDateStamp } from '@/utils/formatHelpers'
-import Icon from '@/components/ui/Icon.vue'
+import ToolApprovalDialog from '@/components/chat/ToolApprovalDialog.vue'
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile } from '@autobot/ui'
+import { saveTextFile } from '@autobot/ui'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceConversation } from '@/composables/useVoiceConversation'
 import { useChatStore } from '@/stores/useChatStore'
@@ -422,16 +365,6 @@ watch(pendingToolApproval, (approval: PendingToolApproval | null) => {
     _stopCountdown()
   }
 }, { immediate: false })
-
-// Tool-approval dialog a11y kit (#5410). Escape denies (safer default
-// for a security prompt — avoids accidental approval via keyboard).
-const toolApprovalDialogRef = ref<HTMLElement | null>(null)
-const isToolApprovalOpen = computed(() => pendingToolApproval.value !== null)
-const { onKeydown: onToolApprovalKeydown } = useFocusTrap(toolApprovalDialogRef)
-useFocusRestore(isToolApprovalOpen)
-useBodyScrollLock(isToolApprovalOpen)
-const { focusFirst: focusToolApprovalFirst } = useInitialFocus(toolApprovalDialogRef)
-watch(isToolApprovalOpen, (open) => { if (open) focusToolApprovalFirst() }, { immediate: true })
 
 const onToolApproved = async (comment?: string): Promise<void> => {
   _stopCountdown()
@@ -1366,11 +1299,6 @@ watch(
   @apply fixed bottom-4 right-4 z-50;
 }
 
-/* Focus trap for dialogs */
-.dialog-overlay {
-  @apply fixed inset-0 z-50;
-}
-
 /* File Panel Transitions */
 .slide-left-enter-active,
 .slide-left-leave-active {
@@ -1404,41 +1332,4 @@ watch(
 }
 
 /* Agent-loop tool approval dialog (#4952) */
-.tool-approval-overlay {
-  @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50;
-}
-.tool-approval-dialog {
-  @apply bg-autobot-bg-elevated rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
-  border: 1px solid var(--border-light);
-}
-.tool-approval-header {
-  @apply flex items-center gap-3 px-5 py-4;
-  background: var(--color-warning-bg);
-  border-bottom: 1px solid var(--color-warning-border);
-}
-.tool-approval-header .icon { color: var(--color-warning); width: 1.25rem; height: 1.25rem; }
-.tool-approval-header h3 { @apply text-sm font-semibold; color: var(--text-primary); margin: var(--spacing-0); }
-.tool-approval-body { @apply flex flex-col gap-3 px-5 py-4; }
-.tool-approval-row { @apply flex flex-col gap-1; }
-.tool-approval-label { @apply text-xs font-medium; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.05em; }
-.tool-approval-value { @apply text-sm; color: var(--text-primary); }
-.tool-approval-value code { @apply font-mono text-xs px-2 py-0.5 rounded; background: var(--bg-tertiary); }
-.tool-approval-args { @apply text-xs font-mono p-2 rounded overflow-auto max-h-32; background: var(--bg-tertiary); color: var(--text-primary); margin: var(--spacing-0); }
-.risk-low    { color: var(--color-success); font-weight: 600; }
-.risk-medium { color: var(--color-warning); font-weight: 600; }
-.risk-high   { color: var(--color-error); font-weight: 600; }
-.risk-critical { color: var(--color-error-hover); font-weight: 700; }
-.tool-approval-footer { @apply flex items-center justify-end gap-3 px-5 py-4; border-top: 1px solid var(--border-subtle); }
-.tool-approval-btn { @apply flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors; }
-.tool-approval-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--color-error); border: 1px solid var(--color-error-border); }
-.tool-approval-btn--deny:hover:not(:disabled) { background: var(--color-error-solid); color: var(--text-on-error); }
-.tool-approval-btn--approve { background: var(--color-success-bg); color: var(--color-success); border: 1px solid var(--color-success-border); }
-.tool-approval-btn--approve:hover:not(:disabled) { background: var(--color-success); color: var(--text-on-success); }
-/* Issue #4960: countdown timer */
-.tool-approval-countdown { @apply flex flex-col gap-1 pt-1; }
-.tool-approval-countdown-bar-track { @apply w-full rounded-full overflow-hidden; height: 4px; background: var(--bg-tertiary); }
-.tool-approval-countdown-bar-fill { height: 4px; border-radius: 9999px; background: var(--color-warning); transition: width 1s linear, background 0.3s ease; }
-.tool-approval-countdown-bar-fill--urgent { background: var(--color-error); }
-.tool-approval-countdown-label { @apply text-xs; color: var(--text-tertiary); }
 </style>

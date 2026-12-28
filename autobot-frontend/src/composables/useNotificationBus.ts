@@ -41,7 +41,7 @@
  * const bus = useNotificationBus()
  *
  * // Route an API error (auto-selects toast vs sticky based on type)
- * await bus.notifyApiError(err, { context: 'Loading users' })
+ * await bus.notifyApiError(err, { context: translatedWhatFailed })
  *
  * // Explicit convenience helpers
  * bus.notifySuccess('Settings saved')
@@ -77,6 +77,7 @@ import { ref, type Ref } from 'vue'
 import { useToast, type ToastType } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
+import i18n from '@/i18n'
 
 export type { ToastType } from '@autobot/ui'
 
@@ -87,7 +88,7 @@ const logger = createLogger('useNotificationBus')
 // ============================================================
 
 export interface ApiErrorContext {
-  /** Human-readable context label, e.g. "Loading users" */
+  /** What failed, already translated: it is shown to the person inside the fallback sentence. */
   context?: string
   /** When true, treat as transient — use toast warning instead of sticky error */
   retryable?: boolean
@@ -145,18 +146,21 @@ export function useNotificationBus(): UseNotificationBusReturn {
   }
 
   function notifyApiError(err: unknown, ctx: ApiErrorContext = {}): void {
-    const fallback = ctx.context ? `${ctx.context} failed` : 'An error occurred'
+    const label = ctx.context ? `${ctx.context} failed` : 'API call failed'
+    const fallback = ctx.context
+      ? i18n.global.t('common.contextFailed', { context: ctx.context })
+      : i18n.global.t('common.errorOccurred')
     const message = extractApiErrorMessage(err, fallback)
     const error = err instanceof Error ? err : new Error(message)
 
     lastError.value = error
 
     if (ctx.silent) {
-      logger.error(`[silent] ${fallback}:`, err)
+      logger.error(`[silent] ${label}:`, err)
       return
     }
 
-    logger.error(`${fallback}:`, err)
+    logger.error(`${label}:`, err)
 
     if (ctx.retryable) {
       _toast(message, 'warning')

@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "Se ha producido un error",
+    "contextFailed": "Error en: {context}",
     "submit": "Entregar",
     "cancel": "Cancelar",
     "save": "Guardar",
@@ -4614,6 +4616,7 @@
     "success": "Exitoso"
   },
   "commands": {
+    "title": "Paleta de comandos",
     "openPage": "Abrir {page}",
     "types": {
       "task": "Tarea",

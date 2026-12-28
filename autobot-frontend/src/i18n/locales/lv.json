@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "Radās kļūda",
+    "contextFailed": "Neizdevās: {context}",
     "submit": "Iesniegt",
     "cancel": "Atcelt",
     "save": "Saglabāt",
@@ -3808,6 +3810,7 @@
     "error": "Kluda"
   },
   "commands": {
+    "title": "Komandu palete",
     "openPage": "Atvērt: {page}",
     "types": {
       "task": "Uzdevums",

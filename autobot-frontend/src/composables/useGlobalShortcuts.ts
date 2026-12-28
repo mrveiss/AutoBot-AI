@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type Ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { isBodyScrollLocked } from '@autobot/ui'
 import { useChatStore } from '@/stores/useChatStore'
 import { useCommandPaletteHotkey, useKeyboardShortcut } from '@/composables/useKeyboard'
 import { createLogger } from '@/utils/debugUtils'
@@ -21,6 +22,7 @@ export interface GlobalShortcutsOptions {
  *   Ctrl/Cmd+N  — new chat (navigates to /chat)
  *   Ctrl/Cmd+Shift+O — new chat, also from inside the composer
  *   Ctrl/Cmd+1–9 — switch to nth conversation in the chat store
+ *   None of these act while a modal dialog is open.
  *   Escape      — handled per-component; this composable does not capture it globally
  *
  * Call once from App.vue inside a component setup context.
@@ -28,9 +30,13 @@ export interface GlobalShortcutsOptions {
 export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions): void {
   const router = useRouter()
   const chatStore = useChatStore()
+  // Under a modal the chat behind it must not change: the dialog would seem to belong to the new one (#18225)
+  const outsideDialogs = { preventDefault: true, condition: () => !isBodyScrollLocked() }
 
   // Ctrl/Cmd+K — command palette
   useCommandPaletteHotkey(() => {
+    // The palette would open under that dialog, unseen, and take its focus
+    if (isBodyScrollLocked()) return
     logger.debug('Ctrl/Cmd+K: opening command palette')
     commandPaletteRef.value?.open()
   })
@@ -42,10 +48,10 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
     chatStore.createNewSession()
     router.push('/chat')
   }
-  useKeyboardShortcut('ctrl+n', newChat, { preventDefault: true })
-  useKeyboardShortcut('meta+n', newChat, { preventDefault: true })
-  useKeyboardShortcut('ctrl+shift+o', newChat, { preventDefault: true, allowInInput: true })
-  useKeyboardShortcut('meta+shift+o', newChat, { preventDefault: true, allowInInput: true })
+  useKeyboardShortcut('ctrl+n', newChat, outsideDialogs)
+  useKeyboardShortcut('meta+n', newChat, outsideDialogs)
+  useKeyboardShortcut('ctrl+shift+o', newChat, { ...outsideDialogs, allowInInput: true })
+  useKeyboardShortcut('meta+shift+o', newChat, { ...outsideDialogs, allowInInput: true })
 
   // Ctrl/Cmd+1–9 — switch to numbered conversation
   for (let i = 1; i <= 9; i++) {
@@ -59,7 +65,7 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
         chatStore.switchToSession(sessions[index].id)
         router.push('/chat')
       }
-    }, { preventDefault: true })
+    }, outsideDialogs)
 
     useKeyboardShortcut(`meta+${digit}`, () => {
       const sessions = chatStore.sessions
@@ -68,6 +74,6 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
         chatStore.switchToSession(sessions[index].id)
         router.push('/chat')
       }
-    }, { preventDefault: true })
+    }, outsideDialogs)
   }
 }

@@ -35,8 +35,14 @@ interface Rule {
   body: string
 }
 
-/** The top-level rules; what sits in an at-rule (`@media`, `@supports`, `@theme`) is not read. */
-function topLevelRules(css: string): Rule[] {
+/** How to read the stylesheets. */
+export interface ResolveOptions {
+  /** Read `@supports (color: oklch(…))` blocks as a browser does that knows oklch. */
+  oklch?: boolean
+}
+
+/** The top-level rules; what sits in an at-rule is not read, unless `oklch` opens its `@supports` block in place. */
+function topLevelRules(css: string, options: ResolveOptions = {}): Rule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const rules: Rule[] = []
   let depth = 0
@@ -52,6 +58,7 @@ function topLevelRules(css: string): Rule[] {
       const prelude = text.slice(start, open).split(';').pop()!.trim()
       // a comma inside :not(...) does not separate selectors
       if (!prelude.startsWith('@')) rules.push({ selectors: prelude.split(/,(?![^()]*\))/), body: text.slice(open + 1, i) })
+      else if (options.oklch && /^@supports\s*\(color:\s*oklch\(/.test(prelude)) rules.push(...topLevelRules(text.slice(open + 1, i)))
       start = i + 1
     }
   }
@@ -89,10 +96,10 @@ function specificity(selector: string, attributes: RootAttributes, element: Elem
 }
 
 /** Every custom property declared on the element: the most specific rule wins, and the later one of two equals. */
-function declarations(app: App, attributes: RootAttributes, element: Element): Map<string, string> {
+function declarations(app: App, attributes: RootAttributes, element: Element, options?: ResolveOptions): Map<string, string> {
   const won = new Map<string, { value: string; rank: number }>()
   for (const file of STYLESHEETS[app]) {
-    for (const { selectors, body } of topLevelRules(readFileSync(file, 'utf-8'))) {
+    for (const { selectors, body } of topLevelRules(readFileSync(file, 'utf-8'), options)) {
       const ranks = selectors.map((s) => specificity(s, attributes, element)).filter((rank): rank is number => rank !== null)
       if (!ranks.length) continue
       const rank = Math.max(...ranks)
@@ -135,8 +142,8 @@ function resolverOver(declared: Map<string, string>, inherited?: Resolve): Resol
 }
 
 /** Resolves token names for one app under one set of root attributes; an undeclared one throws. */
-export function tokenResolver(app: App, attributes: RootAttributes): Resolve {
-  return resolverOver(declarations(app, app === 'slm' ? { 'data-app': 'slm', ...attributes } : attributes, 'html'))
+export function tokenResolver(app: App, attributes: RootAttributes, options?: ResolveOptions): Resolve {
+  return resolverOver(declarations(app, app === 'slm' ? { 'data-app': 'slm', ...attributes } : attributes, 'html', options))
 }
 
 /** The same for an element inside a region of the page that carries *region* itself. */

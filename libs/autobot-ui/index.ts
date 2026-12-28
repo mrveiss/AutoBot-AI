@@ -138,7 +138,7 @@ export { useFocusRestore } from './src/composables/useFocusRestore'
 export { useInitialFocus } from './src/composables/useInitialFocus'
 export type { UseInitialFocusReturn } from './src/composables/useInitialFocus'
 
-export { useBodyScrollLock, __resetLockStateForTests } from './src/composables/useBodyScrollLock'
+export { useBodyScrollLock, isBodyScrollLocked, __resetLockStateForTests } from './src/composables/useBodyScrollLock'
 
 // Data composables — pagination + form-validation primitives promoted from
 // the main app (#10885) so both frontends import them from one canonical

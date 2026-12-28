@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "Wystąpił błąd",
+    "contextFailed": "Niepowodzenie: {context}",
     "submit": "Złóż",
     "cancel": "Anulować",
     "save": "Zapisz",
@@ -3816,6 +3818,7 @@
     "error": "Blad"
   },
   "commands": {
+    "title": "Paleta poleceń",
     "openPage": "Otwórz: {page}",
     "types": {
       "task": "Zadanie",

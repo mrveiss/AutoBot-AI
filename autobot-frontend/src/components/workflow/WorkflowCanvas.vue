@@ -523,29 +523,22 @@
       </li>
     </ul>
 
-    <!-- Save Dialog -->
-    <div v-if="showSaveDialog" class="dialog-overlay" @click.self="showSaveDialog = false">
-      <!-- #14689: a modal without a focus trap lets Tab walk out of it into
-           the canvas behind. The helpers are the same ones CanvasNodeSidebar
-           uses (#14609) — this is wiring, not a second implementation. -->
-      <div
-        ref="saveDialogRef"
-        class="dialog"
-        role="dialog"
-        aria-modal="true"
-        :aria-labelledby="saveDialogTitleId"
-        @keydown="onSaveDialogKeydown"
-        @keydown.escape="showSaveDialog = false"
-      >
-        <h3 :id="saveDialogTitleId"><Icon name="save" /> {{ $t('workflow.canvas.saveWorkflow') }}</h3>
-        <input v-model="saveName" :placeholder="$t('workflow.canvas.workflowName')" />
-        <textarea v-model="saveDesc" :placeholder="$t('workflow.canvas.description')" rows="3"></textarea>
-        <div class="dialog-actions">
-          <button class="btn-secondary" @click="showSaveDialog = false">{{ $t('workflow.canvas.cancelBtn') }}</button>
-          <button class="btn-primary" @click="confirmSave" :disabled="!saveName.trim()">{{ $t('workflow.canvas.save') }}</button>
-        </div>
-      </div>
-    </div>
+    <!-- Save Dialog: the kit modal brings the focus trap, restore and Escape (#14689, #18225). -->
+    <BaseModal
+      v-model="showSaveDialog"
+      class="save-dialog"
+      :title="$t('workflow.canvas.saveWorkflow')"
+      width="400px"
+      :show-close="false"
+    >
+      <template #title><Icon name="save" class="save-dialog-icon" /> {{ $t('workflow.canvas.saveWorkflow') }}</template>
+      <input v-model="saveName" :placeholder="$t('workflow.canvas.workflowName')" />
+      <textarea v-model="saveDesc" :placeholder="$t('workflow.canvas.description')" rows="3"></textarea>
+      <template #actions>
+        <button class="btn-secondary" @click="showSaveDialog = false">{{ $t('workflow.canvas.cancelBtn') }}</button>
+        <button class="btn-primary" @click="confirmSave" :disabled="!saveName.trim()">{{ $t('workflow.canvas.save') }}</button>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -565,7 +558,7 @@ import {
   snapToGrid,
   nextGridline,
 } from './canvasNode';
-import { useFocusTrap, useFocusRestore, useInitialFocus } from '@autobot/ui';
+import { BaseModal } from '@autobot/ui';
 import type { CanvasNode, CanvasNodeType, CanvasTab } from './canvasNode';
 import { safeAreaInsets } from '@/utils/safeAreaInsets';
 import {
@@ -2342,26 +2335,6 @@ function endInteraction(e: PointerEvent) {
   isPanning.value = false; dragNode.value = null; drawingLine.value = false;
 }
 
-/**
- * Focus management for the save dialog (#14689).
- *
- * `useFocusRestore` is given `showSaveDialog` rather than being called bare:
- * the bare form saves focus on *mount*, and this dialog lives inside an
- * always-mounted component, so it would have captured whatever was focused
- * when the canvas appeared instead of what the user was on when they opened
- * the dialog. The reactive form saves on false→true and restores on
- * true→false, which is what a `v-if` dialog needs.
- */
-const saveDialogRef = ref<HTMLElement | null>(null);
-const saveDialogTitleId = useId();
-const { onKeydown: onSaveDialogKeydown } = useFocusTrap(saveDialogRef);
-useFocusRestore(showSaveDialog);
-const { focusFirst: focusSaveDialog } = useInitialFocus(saveDialogRef);
-
-watch(showSaveDialog, (open) => {
-  if (open) void focusSaveDialog();
-});
-
 function saveWorkflow() { showSaveDialog.value = true; }
 function confirmSave() { emit('save-workflow', saveName.value, saveDesc.value); showSaveDialog.value = false; saveName.value = ''; saveDesc.value = ''; }
 
@@ -2758,14 +2731,10 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
 .empty-state h3 { margin: var(--spacing-0) var(--spacing-0) var(--spacing-2); color: var(--text-primary); }
 .empty-state p { margin: var(--spacing-0) var(--spacing-0) var(--spacing-5); color: var(--text-tertiary); }
 
-.dialog-overlay { position: fixed; inset: 0; background: var(--bg-overlay); display: flex; align-items: center; justify-content: center; z-index: var(--z-modal-backdrop); }
-.dialog { width: 400px; background: var(--bg-secondary); border-radius: var(--radius-xl); padding: var(--spacing-6); }
-.dialog h3 { margin: var(--spacing-0) var(--spacing-0) var(--spacing-5); display: flex; align-items: center; gap: var(--spacing-2-5); color: var(--text-primary); }
-.dialog h3 .icon { color: var(--color-primary); }
-.dialog input, .dialog textarea { width: 100%; padding: var(--spacing-2-5) var(--spacing-3); margin-bottom: var(--spacing-3); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); font-size: var(--text-sm); font-family: inherit; }
-.dialog input:focus, .dialog textarea:focus { outline: none; border-color: var(--color-primary); }
-.dialog input:focus-visible, .dialog textarea:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: var(--spacing-3); margin-top: var(--spacing-3); }
+.save-dialog-icon { color: var(--color-primary); }
+.save-dialog input, .save-dialog textarea { width: 100%; padding: var(--spacing-2-5) var(--spacing-3); margin-bottom: var(--spacing-3); background: var(--bg-primary); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); font-size: var(--text-sm); font-family: inherit; }
+.save-dialog input:focus, .save-dialog textarea:focus { outline: none; border-color: var(--color-primary); }
+.save-dialog input:focus-visible, .save-dialog textarea:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
 .btn-primary { padding: var(--spacing-2-5) var(--spacing-5); background: var(--color-primary); color: var(--text-on-primary); border: none; border-radius: var(--radius-md); font-size: var(--text-sm); font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: var(--spacing-2); }
 .btn-primary:hover:not(:disabled) { filter: brightness(1.1); }

@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "حدث خطأ",
+    "contextFailed": "فشلت العملية: {context}",
     "submit": "إرسال",
     "cancel": "إلغاء",
     "save": "حفظ",
@@ -1896,6 +1898,7 @@
     }
   },
   "commands": {
+    "title": "لوحة الأوامر",
     "openPage": "فتح {page}",
     "types": {
       "task": "مهمة",

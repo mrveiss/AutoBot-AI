@@ -3,8 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { useNotificationBus } from '../useNotificationBus'
+import { loadLocaleMessages } from '@/i18n'
 
 const mockShowToast = vi.fn()
 const mockExtractApiErrorMessage = vi.fn()
@@ -105,6 +106,18 @@ describe('useNotificationBus', () => {
       bus.notifyApiError(new Error('quiet'), { silent: true })
       // lastError holds the original Error object (not the extracted string)
       expect(bus.lastError.value?.message).toBe('quiet')
+    })
+  })
+
+  describe('the fallback a person reads (#23023)', () => {
+    beforeAll(() => loadLocaleMessages('en'))
+
+    it.each([
+      [undefined, 'An error occurred'],
+      ['Loading users', 'Loading users failed'],
+    ])('is translated text for context %s', (context, text) => {
+      useNotificationBus().notifyApiError(new Error('x'), { context })
+      expect(mockShowToast).toHaveBeenCalledWith(text, 'error', 0)
     })
   })
 

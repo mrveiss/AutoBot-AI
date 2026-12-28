@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "Ein Fehler ist aufgetreten",
+    "contextFailed": "{context} fehlgeschlagen",
     "submit": "Einreichen",
     "cancel": "Stornieren",
     "save": "Speichern",
@@ -4661,6 +4663,7 @@
     "error": "Fehler"
   },
   "commands": {
+    "title": "Befehlspalette",
     "openPage": "{page} öffnen",
     "types": {
       "task": "Aufgabe",

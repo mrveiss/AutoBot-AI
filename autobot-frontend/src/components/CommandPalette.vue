@@ -1,111 +1,98 @@
 <template>
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition ease-out duration-100"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition ease-in duration-100"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
-      <div
-        v-if="isOpen"
-        @click="closeModal"
-        class="fixed inset-0 z-50 bg-black/50 overflow-y-auto"
-      >
-        <!-- Prevent close when clicking inside the palette -->
-        <div class="flex items-start justify-center min-h-screen pt-16" @click.stop>
+  <BaseModal
+    :model-value="isOpen"
+    :title="$t('commands.title')"
+    width="42rem"
+    align="top"
+    headless
+    :scrollable="false"
+    @close="closeModal"
+  >
+    <div class="bg-autobot-bg-elevated rounded-lg overflow-hidden">
+      <!-- Search Input -->
+      <div class="p-4 border-b border-autobot-border">
+        <input
+          ref="searchInput"
+          v-model="searchQuery"
+          type="text"
+          :placeholder="$t('commands.search')"
+          class="w-full px-4 py-3 bg-autobot-bg-secondary text-autobot-text-primary rounded-lg border border-autobot-border focus:outline-none focus:ring-2 focus:ring-autobot-primary placeholder-autobot-text-muted"
+          @keydown.arrow-down="moveDown"
+          @keydown.arrow-up="moveUp"
+          @keydown.enter="executeCommand"
+        />
+      </div>
+
+      <!-- Commands List -->
+      <div class="max-h-96 overflow-y-auto">
+        <div v-if="filteredCommands.length === 0" class="p-8 text-center">
+          <p class="text-autobot-text-muted">{{ $t('commands.noResults') }}</p>
+        </div>
+
+        <div v-else class="py-2">
           <div
-            @click.stop
-            @keydown.escape="closeModal"
-            class="w-full max-w-2xl bg-autobot-bg-elevated rounded-lg shadow-2xl border border-autobot-border overflow-hidden"
+            v-for="(command, index) in filteredCommands"
+            :key="command.id"
+            @click="selectCommand(index)"
+            @mouseenter="selectedIndex = index"
+            :class="{
+              'bg-autobot-primary/10': selectedIndex === index
+            }"
+            class="px-4 py-3 border-l-4 transition-colors cursor-pointer hover:bg-autobot-primary/5"
+            :style="{ borderLeftColor: getAgentColor(command.type) }"
           >
-            <!-- Search Input -->
-            <div class="p-4 border-b border-autobot-border">
-              <input
-                ref="searchInput"
-                v-model="searchQuery"
-                type="text"
-                :placeholder="$t('commands.search')"
-                class="w-full px-4 py-3 bg-autobot-bg-secondary text-autobot-text-primary rounded-lg border border-autobot-border focus:outline-none focus:ring-2 focus:ring-autobot-primary placeholder-autobot-text-muted"
-                @keydown.arrow-down="moveDown"
-                @keydown.arrow-up="moveUp"
-                @keydown.enter="executeCommand"
-              />
-            </div>
-
-            <!-- Commands List -->
-            <div class="max-h-96 overflow-y-auto">
-              <div v-if="filteredCommands.length === 0" class="p-8 text-center">
-                <p class="text-autobot-text-muted">{{ $t('commands.noResults') }}</p>
+            <div class="flex items-center gap-3">
+              <!-- Agent Avatar -->
+              <div
+                class="w-10 h-10 rounded-lg flex items-center justify-center text-lg shrink-0"
+                :style="{ backgroundColor: getAgentColor(command.type) + '20' }"
+              >
+                {{ getAgentEmoji(command.type) }}
               </div>
 
-              <div v-else class="py-2">
-                <div
-                  v-for="(command, index) in filteredCommands"
-                  :key="command.id"
-                  @click="selectCommand(index)"
-                  @mouseenter="selectedIndex = index"
-                  :class="{
-                    'bg-autobot-primary/10': selectedIndex === index
-                  }"
-                  class="px-4 py-3 border-l-4 transition-colors cursor-pointer hover:bg-autobot-primary/5"
-                  :style="{ borderLeftColor: getAgentColor(command.type) }"
-                >
-                  <div class="flex items-center gap-3">
-                    <!-- Agent Avatar -->
-                    <div
-                      class="w-10 h-10 rounded-lg flex items-center justify-center text-lg shrink-0"
-                      :style="{ backgroundColor: getAgentColor(command.type) + '20' }"
-                    >
-                      {{ getAgentEmoji(command.type) }}
-                    </div>
-
-                    <!-- Command Info -->
-                    <div class="flex-1 min-w-0">
-                      <div class="flex items-center gap-2 mb-1">
-                        <p class="font-medium text-autobot-text-primary">{{ command.label }}</p>
-                        <span
-                          class="px-2 py-0.5 text-xs font-medium rounded-full"
-                          :style="{ backgroundColor: getAgentColor(command.type) + '30', color: getAgentColor(command.type) }"
-                        >
-                          {{ typeLabel(command.type) }}
-                        </span>
-                      </div>
-                      <p class="text-sm text-autobot-text-secondary line-clamp-1">{{ command.description }}</p>
-                    </div>
-
-                    <!-- Keyboard Shortcut -->
-                    <div class="ml-4 shrink-0">
-                      <kbd class="px-2 py-1 text-xs rounded border border-autobot-border bg-autobot-bg-secondary text-autobot-text-muted">
-                        {{ getShortcutText(command) }}
-                      </kbd>
-                    </div>
-                  </div>
+              <!-- Command Info -->
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-2 mb-1">
+                  <p class="font-medium text-autobot-text-primary">{{ command.label }}</p>
+                  <span
+                    class="px-2 py-0.5 text-xs font-medium rounded-full"
+                    :style="{ backgroundColor: getAgentColor(command.type) + '30', color: getAgentColor(command.type) }"
+                  >
+                    {{ typeLabel(command.type) }}
+                  </span>
                 </div>
+                <p class="text-sm text-autobot-text-secondary line-clamp-1">{{ command.description }}</p>
               </div>
-            </div>
 
-            <!-- Footer with hints -->
-            <div class="p-3 border-t border-autobot-border bg-autobot-bg-secondary text-xs text-autobot-text-muted flex items-center justify-between">
-              <div class="flex gap-4">
-                <span><kbd class="px-1 border border-autobot-border rounded">↑↓</kbd> {{ $t('commands.hints.navigate') }}</span>
-                <span><kbd class="px-1 border border-autobot-border rounded">↵</kbd> {{ $t('commands.hints.select') }}</span>
-                <span><kbd class="px-1 border border-autobot-border rounded">esc</kbd> {{ $t('commands.hints.close') }}</span>
+              <!-- Keyboard Shortcut -->
+              <div class="ml-4 shrink-0">
+                <kbd class="px-2 py-1 text-xs rounded border border-autobot-border bg-autobot-bg-secondary text-autobot-text-muted">
+                  {{ getShortcutText(command) }}
+                </kbd>
               </div>
-              <span>{{ selectedIndex + 1 }} / {{ filteredCommands.length }}</span>
             </div>
           </div>
         </div>
       </div>
-    </Transition>
-  </Teleport>
+
+      <!-- Footer with hints -->
+      <div class="p-3 border-t border-autobot-border bg-autobot-bg-secondary text-xs text-autobot-text-muted flex items-center justify-between">
+        <div class="flex gap-4">
+          <span><kbd class="px-1 border border-autobot-border rounded">↑↓</kbd> {{ $t('commands.hints.navigate') }}</span>
+          <span><kbd class="px-1 border border-autobot-border rounded">↵</kbd> {{ $t('commands.hints.select') }}</span>
+          <span><kbd class="px-1 border border-autobot-border rounded">esc</kbd> {{ $t('commands.hints.close') }}</span>
+        </div>
+        <span>{{ selectedIndex + 1 }} / {{ filteredCommands.length }}</span>
+      </div>
+    </div>
+  </BaseModal>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { BaseModal } from '@autobot/ui'
 import { useChatStore } from '@/stores/useChatStore'
 import { useUserStore } from '@/stores/useUserStore'
 import { paletteNavItems } from '@/config/navItems'

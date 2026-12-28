@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "אירעה שגיאה",
+    "contextFailed": "הפעולה נכשלה: {context}",
     "submit": "שלח",
     "cancel": "ביטול",
     "save": "שמור",
@@ -1130,6 +1132,7 @@
   "knowledge.webResearch.banner.dismiss": "סגירה",
   "knowledge.webResearch.banner.unavailable": "מחקר אינטרנט אינו זמין: הדפדפן (Playwright) נכשל באתחול בעת ההפעלה. בדקו את יומני הצד-שרת והפעילו מחדש את AutoBot.",
   "commands": {
+    "title": "לוח פקודות",
     "openPage": "פתח את {page}",
     "types": {
       "task": "משימה",

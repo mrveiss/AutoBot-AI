@@ -164,3 +164,14 @@ describe('BaseModal with the real Teleport (#21179)', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(opener))
   })
 })
+
+describe('a headless, top-aligned dialog (#18225)', () => {
+  it('has no header, is named by its title and sits at the top', async () => {
+    mountClosed({ headless: true, align: 'top' })
+    await openAndWaitForFocus(() => document.body.querySelector('.body-btn'))
+    expect(document.body.querySelector('.aui-dialog-header')).toBeNull()
+    expect(dialogEl()?.getAttribute('aria-label')).toBe('Dialog title')
+    expect(dialogEl()?.hasAttribute('aria-labelledby')).toBe(false)
+    expect(document.body.querySelector('.aui-dialog-overlay-top')).not.toBeNull()
+  })
+})

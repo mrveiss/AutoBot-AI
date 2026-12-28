@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "An error occurred",
+    "contextFailed": "{context} failed",
     "appName": "AutoBot",
     "submit": "Submit",
     "cancel": "Cancel",
@@ -9210,6 +9212,7 @@
     "error": "Error"
   },
   "commands": {
+    "title": "Command palette",
     "search": "Search commands...",
     "noResults": "No commands found",
     "newTask": "New Task",

@@ -1,5 +1,7 @@
 {
   "common": {
+    "errorOccurred": "Une erreur s’est produite",
+    "contextFailed": "Échec : {context}",
     "submit": "Soumettre",
     "cancel": "Annuler",
     "save": "Sauvegarder",
@@ -4148,6 +4150,7 @@
     "error": "Erreur"
   },
   "commands": {
+    "title": "Palette de commandes",
     "openPage": "Ouvrir {page}",
     "types": {
       "task": "Tâche",
