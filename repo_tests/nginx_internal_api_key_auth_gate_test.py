@@ -50,6 +50,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint._scan_helpers import tracked_paths
@@ -57,6 +58,7 @@ from tools.lint._scan_helpers import tracked_paths
 REPO_ROOT = repo_root()
 
 _KEY_HEADER = "X-Internal-API-Key"
+_SLM_TEMPLATE = "autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-slm.conf.j2"
 
 
 class _Location:
@@ -273,9 +275,53 @@ def test_every_nginx_template_gates_its_internal_key_injections() -> None:
 def test_autobot_slm_conf_is_among_the_scanned_templates() -> None:
     """Guard the discovery glob itself: the template #16374 was filed against."""
     rels = {p.relative_to(REPO_ROOT).as_posix() for p in _nginx_template_paths()}
-    assert (
-        "autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-slm.conf.j2" in rels
-    ), f"expected autobot-slm.conf.j2 among {len(rels)} discovered templates"
+    assert _SLM_TEMPLATE in rels, f"expected autobot-slm.conf.j2 among {len(rels)} discovered templates"
+
+
+def test_the_log_stream_hands_the_checked_session_on() -> None:
+    """The backend asks who calls (#14965), so the session nginx checked has to reach it, in a header."""
+    text = _strip_jinja((REPO_ROOT / _SLM_TEMPLATE).read_text(encoding="utf-8"))
+    streams = [loc for server in _server_blocks(text) for loc in server if loc.pattern.endswith("/stream$")]
+    assert len(streams) == 1, f"expected one log-stream location, found {streams}"
+    assert ("Authorization", "$slm_stream_authorization") in streams[0].proxy_set_headers
+
+
+def _outside_every_condition(block: str) -> list[str]:
+    """The stripped lines of *block* that no ``{% if %}`` encloses, however the markers are indented."""
+    always, depth = [], 0
+    for line in map(str.strip, block.splitlines()):
+        depth -= bool(re.match(r"\{%-?\s*endif", line))
+        if depth == 0:
+            always.append(line)
+        depth += bool(re.match(r"\{%-?\s*if\b", line))
+    assert depth == 0, "an {% if %} and its {% endif %} do not pair up"
+    return always
+
+
+_SESSION_HEADER = "proxy_set_header Authorization $slm_stream_authorization;"
+
+
+@pytest.mark.parametrize(
+    ("block", "always"),
+    [
+        (f"{{% if a %}}\n  proxy_pass x;\n{{% endif %}}\n  {_SESSION_HEADER}\n", True),
+        (f"{{% if a %}}\n  {_SESSION_HEADER}\n{{% endif %}}\n", False),
+        (f"  {{% if a %}}\n  {_SESSION_HEADER}\n  {{% endif %}}\n", False),
+        (f"  {{%- if a %}}\n  {{% if b %}}\n  {{% endif %}}\n  {_SESSION_HEADER}\n  {{%- endif %}}\n", False),
+    ],
+    ids=["unconditional", "conditional", "indented condition", "nested condition"],
+)
+def test_a_header_inside_a_condition_is_seen(block: str, always: bool) -> None:
+    assert (_SESSION_HEADER in _outside_every_condition(block)) is always
+
+
+def test_the_log_stream_hands_the_session_on_in_every_deployment() -> None:
+    """The line is outside every ``{% if %}``: inside one, only some of the deployments would have it."""
+    raw = (REPO_ROOT / _SLM_TEMPLATE).read_text(encoding="utf-8")
+    location = raw[raw.index("location ~ ^/autobot-api/processes/([^/]+)/stream$ {") :]
+    always = _outside_every_condition(location[: location.index("\n    }\n")])
+    assert _SESSION_HEADER in always
+    assert not any(line.startswith("proxy_pass ") for line in always)  # that one does differ, so the branches are seen
 
 
 def test_every_nginx_template_has_no_query_string_derived_credentials() -> None:

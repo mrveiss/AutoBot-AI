@@ -23,7 +23,7 @@ from api.schemas_system import (
     SpawnRequest,
     SpawnResponse,
 )
-from api.ws_security import enforce_ws_origin
+from api.ws_security import enforce_ws_authentication, enforce_ws_origin
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
@@ -185,12 +185,10 @@ async def stream_process_logs(
     Tails the log file and pushes new lines to the client every 500ms.
     Closes when the process completes or the client disconnects.
 
-    #16374: nginx's dedicated stream location has already gated this
-    handshake on a live SLM session (auth_request, keyed off the client's
-    ``bearer`` Sec-WebSocket-Protocol subprotocol) before it ever reaches
-    here, and strips the token before proxying — this endpoint sees only the
-    literal ``bearer`` offer, never the credential. It still must echo that
-    subprotocol back on ``accept()``: RFC 6455 4.2.2 requires the server to
+    #14965: the caller is asked for here, as on the other routes of this file. The
+    SLM's nginx checks the admin session first (#16374) and hands it on in
+    ``Authorization``; the subprotocol it sends is the literal ``bearer``, which
+    must be echoed on ``accept()``: RFC 6455 4.2.2 requires the server to
     choose one of the client's offered subprotocols, and a browser fails the
     handshake if none is echoed (matches the convention in
     ``autobot-slm-backend/api/websocket.py``'s ``ConnectionManager.connect``).
@@ -200,9 +198,10 @@ async def stream_process_logs(
     actually made -- the browser would then refuse the handshake it caused.
     ``accept_websocket`` does the exact-match negotiation instead.
     """
-    # #23205: no backend auth follows (the SLM nginx auth_request gates it), so a same-origin match alone must not
-    # admit it: a rebound page reaching this port directly would pass. The SLM origin is on the allowlist.
+    # The SLM origin is on the allowlist; a same-origin match alone still admits nobody here (#23205).
     if not await enforce_ws_origin(websocket, same_origin=False):
+        return
+    if await enforce_ws_authentication(websocket) is None:
         return
     import asyncio
 
