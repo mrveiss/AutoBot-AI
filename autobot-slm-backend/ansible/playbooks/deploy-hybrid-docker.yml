@@ -443,10 +443,6 @@
       {{ browser_compose.services['playwright-vnc-egress-guard']
          | combine({'network_mode': 'service:browser',
                     'volumes': [autobot.base_dir ~ '/autobot_shared:/app/autobot_shared:ro']}) }}
-  # vnc_rfb_port: the port of the VNC display, derived there (#22211); no second copy here.
-  vars_files:
-    - ../roles/vnc/defaults/main.yml
-    - ../roles/vnc/vars/main.yml
 
   tasks:
     - name: Check that the browser host's address is an IP address
@@ -499,9 +495,6 @@
               ports:
                 - target: {{ playwright_port }}
                   published: {{ playwright_port }}
-                  host_ip: "{{ ansible_host }}"
-                - target: {{ vnc_rfb_base_port }}
-                  published: {{ vnc_rfb_port }}
                   host_ip: "{{ ansible_host }}"
               working_dir: /app
               volumes:
@@ -562,11 +555,11 @@
         delay: 10
         timeout: 120
 
-    - name: Wait for the Browser service to report healthy
+    - name: Wait for the Browser service to report healthy with its browser connected
       ansible.builtin.uri:
         url: "http://{{ browser_url_host }}:{{ playwright_port }}/health"
       register: browser_health
-      until: browser_health.status == 200
+      until: browser_health.status == 200 and browser_health.json.browser_connected | default(false)
       retries: 30
       delay: 10
 

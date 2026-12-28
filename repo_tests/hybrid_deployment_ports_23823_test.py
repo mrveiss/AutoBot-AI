@@ -96,7 +96,7 @@ def test_the_playbook_has_every_port_without_the_script() -> None:
     assert names - given == {"vnc_rfb_port"}
     assert "vnc_rfb_port" in yaml.safe_load(_text(_VNC_HOME))
     using = [play for play in yaml.safe_load(_text(_PLAYBOOK)) if "vnc_rfb_port" in str(play["tasks"])]
-    assert len(using) == 2
+    assert len(using) == 1
     assert all("../roles/vnc/vars/main.yml" in play["vars_files"] for play in using)
 
 
@@ -155,11 +155,24 @@ def _open_ports(compose: dict) -> list[object]:
     return [port for port in ports if not (isinstance(port, dict) and port.get("host_ip") == "ansible_host")]
 
 
-def test_no_browser_port_is_published_without_a_host_address() -> None:
+def _browser_play() -> dict:
     (play,) = [p for p in yaml.safe_load(_text(_PLAYBOOK)) if p["hosts"] == "browser"]
+    return play
+
+
+def test_no_browser_port_is_published_without_a_host_address() -> None:
+    play = _browser_play()
     (content,) = [t["copy"]["content"] for t in play["tasks"] if "copy" in t]
     compose = _rendered(content)
-    assert len(compose["services"]["browser"]["ports"]) == 2
+    # the API only: nothing in the container serves a VNC port
+    assert [port["target"] for port in compose["services"]["browser"]["ports"]] == ["playwright_port"]
     assert _open_ports(compose) == []
     short = {"services": {"browser": {"ports": ["9:9", {"target": 1, "published": 1}]}}}
     assert len(_open_ports(short)) == 2
+
+
+def test_the_play_waits_for_a_connected_browser() -> None:
+    (wait,) = [t for t in _browser_play()["tasks"] if "ansible.builtin.uri" in t]
+    assert "browser_health.status == 200" in wait["until"]
+    assert "browser_health.json.browser_connected" in wait["until"]
+    assert wait["retries"] > 0, "the wait must end when the browser never connects"
