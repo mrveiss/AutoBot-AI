@@ -285,7 +285,8 @@ fi
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
 # Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
 # Spaces around the list are dropped, and only spaces count as unset, as they do there.
-IFS=$' \t\n' read -r AUTOBOT_VNC_SECURITY_TYPES <<<"${AUTOBOT_VNC_SECURITY_TYPES:-}"
+# Read to the end, not to the first line: a list over two lines is refused below, not cut. `read` then ends with 1.
+IFS=$' \t\n' read -r -d '' AUTOBOT_VNC_SECURITY_TYPES <<<"${AUTOBOT_VNC_SECURITY_TYPES:-}" || true
 : "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
 
 # ssot_vnc_security_types -- print the list for the script that is about to start a VNC server, or fail. The same rule

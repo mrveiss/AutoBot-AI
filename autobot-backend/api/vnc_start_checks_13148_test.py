@@ -15,10 +15,15 @@ from api import vnc_manager, vnc_start_checks
 from autobot_shared.ssot_vnc import VncSettings
 
 
-def _home(tmp_path, monkeypatch, *, password: bool, methods: str) -> None:
-    if password:
+def _home(tmp_path, monkeypatch, *, password: str | None, methods: str, installed: bool = True) -> None:
+    """A home whose password file holds *password* (``None``: no file), and a server program that is there or not."""
+    program = tmp_path / "vncserver"
+    if installed:
+        program.touch(mode=0o755)
+    if password is not None:
         (tmp_path / ".vnc").mkdir()
-        (tmp_path / ".vnc" / "passwd").touch()
+        (tmp_path / ".vnc" / "passwd").write_text(password, encoding="utf-8")
+    monkeypatch.setattr(vnc_start_checks, "VNC_SERVER_PROGRAM", str(program))
     monkeypatch.setattr(vnc_start_checks.Path, "home", lambda: tmp_path)
     monkeypatch.setenv("AUTOBOT_VNC_SECURITY_TYPES", methods)
     monkeypatch.setattr(vnc_start_checks, "config", SimpleNamespace(misc=VncSettings()))
@@ -26,12 +31,19 @@ def _home(tmp_path, monkeypatch, *, password: bool, methods: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("password", "methods", "named"),
-    [(True, "None", "AUTOBOT_VNC_SECURITY_TYPES"), (False, "VncAuth", "vncpasswd")],
-    ids=["a list without a password", "no password file"],
+    ("password", "methods", "installed", "named"),
+    [
+        ("x", "None", True, "AUTOBOT_VNC_SECURITY_TYPES"),
+        (None, "VncAuth", True, "vncpasswd"),
+        ("", "VncAuth", True, "vncpasswd"),
+        ("x", "VncAuth", False, "not installed"),
+    ],
+    ids=["a list without a password", "no password file", "an empty password file", "no server program"],
 )
-async def test_a_restart_that_cannot_start_again_stops_nothing(tmp_path, monkeypatch, password, methods, named) -> None:
-    _home(tmp_path, monkeypatch, password=password, methods=methods)
+async def test_a_restart_that_cannot_start_again_stops_nothing(
+    tmp_path, monkeypatch, password, methods, installed, named
+) -> None:
+    _home(tmp_path, monkeypatch, password=password, methods=methods, installed=installed)
     stop, start = AsyncMock(), MagicMock()
     monkeypatch.setattr(vnc_manager.asyncio, "create_subprocess_exec", stop)
     monkeypatch.setattr(vnc_manager.subprocess, "run", start)
@@ -43,5 +55,11 @@ async def test_a_restart_that_cannot_start_again_stops_nothing(tmp_path, monkeyp
 
 
 def test_a_server_that_can_start_is_not_refused(tmp_path, monkeypatch) -> None:
-    _home(tmp_path, monkeypatch, password=True, methods="VncAuth,TLSVnc")
+    _home(tmp_path, monkeypatch, password="x", methods="VncAuth,TLSVnc")
     assert vnc_start_checks.vnc_start_refusal() is None
+
+
+def test_a_directory_in_place_of_the_password_file_is_refused(tmp_path, monkeypatch) -> None:
+    (tmp_path / ".vnc" / "passwd").mkdir(parents=True)
+    _home(tmp_path, monkeypatch, password=None, methods="VncAuth")
+    assert "vncpasswd" in vnc_start_checks.vnc_start_refusal()["message"]

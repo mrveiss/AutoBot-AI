@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
@@ -13,13 +14,33 @@ from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
 
+VNC_SERVER_PROGRAM = "/usr/bin/vncserver"
+
+
+def _has_content(path: Path) -> bool:
+    """Whether *path* is a file this process can read with something in it."""
+    try:
+        return path.is_file() and path.stat().st_size > 0 and os.access(path, os.R_OK)
+    except OSError:
+        return False
+
 
 def vnc_start_refusal() -> dict[str, str] | None:
-    """The error answer when the password file is missing or the login methods are refused, else ``None``."""
+    """The error answer when the program, the password file or the list of login methods cannot be used, else ``None``.
+
+    A method name the server does not know is not seen here: only the server knows its own list.
+    """
+    if not os.access(VNC_SERVER_PROGRAM, os.X_OK):
+        logger.error("VNC server program %s is missing or not executable", VNC_SERVER_PROGRAM)
+        return {"status": "error", "message": "The VNC server program is not installed."}
     vnc_passwd = Path.home() / ".vnc" / "passwd"
-    if not vnc_passwd.exists():
-        logger.error("VNC passwd file not found at %s; run vncpasswd before starting VNC server", vnc_passwd)
-        message = "VNC passwd file not found. Run `vncpasswd` to create it before starting the VNC server."
+    if not _has_content(vnc_passwd):
+        logger.error(
+            "VNC passwd file %s is missing, empty or unreadable; run vncpasswd before starting VNC server", vnc_passwd
+        )
+        message = (
+            "VNC passwd file not found or not usable. Run `vncpasswd` to create it before starting the VNC server."
+        )
         return {"status": "error", "message": message}
     try:
         _ = config.misc.vnc_login_methods

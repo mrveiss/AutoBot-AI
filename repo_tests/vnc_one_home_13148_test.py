@@ -48,7 +48,7 @@ def _text(rel: str) -> str:
 
 def _novnc_pins(compose: str) -> tuple[set[str], set[str]]:
     """Every noVNC version and archive checksum the Compose file names."""
-    versions = re.findall(r"tags/v([\d.]+)\.tar\.gz|/opt/noVNC-([\d.]+)", compose)
+    versions = re.findall(r"/v([\d.]+)\.tar\.gz|/opt/noVNC-([\d.]+)", compose)
     return {a or b for a, b in versions}, set(re.findall(r"\b([0-9a-f]{64})\s+/tmp/novnc", compose))
 
 

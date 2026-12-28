@@ -54,7 +54,7 @@ from api.schemas_system import (
 from api.vnc_blocking_probes import is_vnc_running, probe_connection_quality
 from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
-from api.vnc_start_checks import vnc_start_refusal
+from api.vnc_start_checks import VNC_SERVER_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -111,7 +111,7 @@ def start_vnc_server() -> Dict[str, str]:
     try:
         result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
             [
-                "/usr/bin/vncserver",
+                VNC_SERVER_PROGRAM,
                 NetworkConstants.DESKTOP_DISPLAY,
                 "-localhost",
                 "no",
@@ -200,7 +200,7 @@ async def restart_vnc_server(
         async def kill_vnc():
             """Kill VNC server with timeout handling."""
             proc = await asyncio.create_subprocess_exec(
-                "vncserver",
+                VNC_SERVER_PROGRAM,
                 "-kill",
                 NetworkConstants.DESKTOP_DISPLAY,
                 stdout=asyncio.subprocess.PIPE,
