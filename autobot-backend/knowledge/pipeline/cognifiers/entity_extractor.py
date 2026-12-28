@@ -20,6 +20,7 @@ from knowledge.pipeline.base import BaseCognifier, CognifyError, PipelineContext
 from knowledge.pipeline.cognifiers.llm_utils import (
     batched_chunk_extract,
     parse_llm_json_response,
+    reply_items,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity, EntityType
@@ -298,6 +299,7 @@ class EntityExtractor(BaseCognifier):
         return await batched_chunk_extract(
             chunks,
             llm=self.llm,
+            item_field="name",
             batch_prompt_template=ENTITY_EXTRACTION_BATCH_PROMPT,
             llm_type=LLMType.EXTRACTION,
             max_chunk_chars=config.cognifier_batch_max_chunk_chars,
@@ -326,8 +328,7 @@ class EntityExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Entity extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_entities = parsed if isinstance(parsed, list) else []
+        raw_entities = reply_items(parse_llm_json_response(response.content, strict=True), "name")
         return self._convert_to_entities(raw_entities, chunk, context.document_id)
 
     def _convert_to_entities(
@@ -366,10 +367,9 @@ class EntityExtractor(BaseCognifier):
             content: Raw LLM response text
 
         Returns:
-            Parsed list of entity dicts, or empty list on failure
+            Parsed list of entity dicts, empty when the text does not parse
         """
-        parsed = parse_llm_json_response(content)
-        return parsed if isinstance(parsed, list) else []
+        return reply_items(parse_llm_json_response(content), "name")
 
     def _normalize_name(self, name: str) -> str:
         """Normalize entity name for deduplication."""

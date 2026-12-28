@@ -22,6 +22,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     literal_prompt_list,
     parse_llm_json_response,
     render_prompt_sentinels,
+    reply_items,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.fact import FactType, PipelineAtomicFact
@@ -274,6 +275,7 @@ class FactExtractor(BaseCognifier):
         return await batched_chunk_extract(
             chunks,
             llm=self.llm,
+            item_field="subject",
             batch_prompt_template=FACT_EXTRACTION_BATCH_PROMPT,
             llm_type=LLMType.EXTRACTION,
             max_chunk_chars=config.cognifier_batch_max_chunk_chars,
@@ -300,8 +302,7 @@ class FactExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Fact extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_facts = parsed if isinstance(parsed, list) else []
+        raw_facts = reply_items(parse_llm_json_response(response.content, strict=True), "subject")
         return self._convert_to_facts(raw_facts, chunk, context.document_id)
 
     def _convert_to_facts(

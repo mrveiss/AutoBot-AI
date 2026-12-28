@@ -65,10 +65,11 @@ def _build_synthesis_messages(question: str, facts: List[StoredFact]) -> List[Di
 def _parse_synthesis_payload(raw_content: str) -> Dict[str, Any]:
     """Parse the LLM's JSON response, tolerating malformed output."""
     try:
-        return extract_json_object(raw_content)
+        payload = extract_json_object(raw_content)
     except json.JSONDecodeError:
         logger.warning("synthesize_answer: LLM response was not valid JSON")
         return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _sanitize_answer_and_collect_citations(

@@ -8,6 +8,25 @@ Shared LLM utilities for ECL pipeline cognifiers.
 Issue #1074: Extract duplicated parse/build helpers from cognifiers (ARCH-3/4).
 Issue #10598: Shared multi-chunk batching helper — pack K chunks into one LLM
 call keyed by chunk index, with per-chunk fallback (generalizes #10647).
+
+Issue #17274: replies are parsed by ``llm_shared.json_utils``; there is no
+second repair cascade here.
+
+Retry decision (#17274): a cognifier does not ask the model again when a reply
+cannot be parsed. The shared parser repairs the mechanical faults without a
+call. The shared retry loop (``llm_shared.validated_llm``) is not used because
+it validates against a schema and asks for a JSON *object* on retry, while these
+prompts ask for a top-level array, so adopting it would change the prompts and
+the parsed shape. A batched reply, or one chunk's value in it, that cannot be
+used is asked for again with one call per chunk. One unreadable single-chunk
+entity, relationship, event or fact reply fails that document's run: it raises,
+the pipeline runner records the error and nothing is loaded. The causal
+extractor logs it and skips that chunk.
+
+Reply shape (#17274): the extractors read every item list through
+``reply_items``. A list, one bare item, ``{}`` or an object with exactly one
+list value is readable; any other shape follows the same rule as a reply that
+does not parse, so it is never read as "nothing found".
 """
 
 import json
@@ -18,6 +37,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.pipeline.models.entity import Entity
 from llm_shared.admission import AdmissionPriority, is_admission_timeout
+from llm_shared.json_utils import extract_json_object
 from llm_shared.response_failure import response_failed
 
 logger = get_logger(__name__)
@@ -46,35 +66,74 @@ def parse_llm_json_response(
     fallback_dict: bool = False,
     strict: bool = False,
 ) -> List[Dict[str, Any]] | Dict[str, Any]:
-    """Parse LLM response as JSON, handling markdown code fences.
+    """Parse a reply with the shared parser and apply the cognifier failure rule.
 
     Args:
         content: Raw LLM response text.
-        fallback_dict: If True, return a dict fallback on parse failure
-                       (used by summarizer). Otherwise return empty list.
-        strict: If True, re-raise ``json.JSONDecodeError`` instead of
-                returning an empty fallback — callers that must not swallow
-                parse failures (e.g. cognifier extractors) use this so
-                malformed LLM responses surface as errors (#10645).
+        fallback_dict: If True, a reply that is plain text becomes a summary
+                       dict (used by the summarizers). Otherwise an empty list.
+        strict: If True, re-raise ``json.JSONDecodeError`` so a parse failure is
+                never read as "nothing found" (#10645).
 
     Returns:
         Parsed JSON (list or dict depending on LLM output).
+
+    Raises:
+        json.JSONDecodeError: When ``strict``, or when the reply holds a code
+            fence (the model meant to send JSON) that cannot be parsed.
     """
     try:
-        return json.loads(content)
+        return extract_json_object(content)
     except json.JSONDecodeError:
-        if "```json" in content:
-            json_str = content.split("```json")[1].split("```")[0].strip()
-            return json.loads(json_str)
-        if "```" in content:
-            json_str = content.split("```")[1].split("```")[0].strip()
-            return json.loads(json_str)
-        if strict:
+        if strict or "```" in content:
             raise
         logger.warning("Could not parse LLM response as JSON")
         if fallback_dict:
             return {"summary": content, "key_topics": [], "key_entities": []}
         return []
+
+
+def _item_list(parsed: Any, item_field: str | None) -> List[Any]:
+    """Return the list a parsed reply stands for, or raise (see ``reply_items``)."""
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, dict):
+        value = parsed.get(item_field) if item_field is not None else None
+        if isinstance(value, str) and value:
+            return [parsed]
+        if not parsed:
+            return []
+        lists = [v for v in parsed.values() if isinstance(v, list)]
+        if len(lists) == 1:
+            return lists[0]
+    raise json.JSONDecodeError("reply holds no list of items", "", 0)
+
+
+def reply_items(parsed: Any, item_field: str | None) -> List[Dict[str, Any]]:
+    """Return the items of a parsed reply, in this order of reading.
+
+    A list is itself. An object whose ``item_field`` is a non-empty string is one
+    bare item. An empty object is "nothing found" (a provider that only emits
+    objects answers so). An object with exactly one list value is that list,
+    whatever scalar keys sit beside it. Entries that are not objects are dropped
+    with a warning, and a non-empty list with no object in it is unreadable.
+
+    Args:
+        parsed: The parsed reply.
+        item_field: The required text field of an item in the caller's path, or
+            None when a bare object is never an item.
+
+    Raises:
+        json.JSONDecodeError: For any other shape, so callers treat it like a
+            reply that did not parse. The message holds no model text.
+    """
+    entries = _item_list(parsed, item_field)
+    items = [entry for entry in entries if isinstance(entry, dict)]
+    if entries and not items:
+        raise json.JSONDecodeError("reply list holds no items", "", 0)
+    if len(items) < len(entries):
+        logger.warning("Dropped %d reply items that are not objects", len(entries) - len(items))
+    return items
 
 
 def literal_prompt_list(literal_type: Any, *, quote: bool = False) -> str:
@@ -165,18 +224,19 @@ def build_indexed_chunk_blocks(contents: List[str], max_chars: int, aux: List[st
     return "\n\n".join(parts)
 
 
-def parse_indexed_batch_response(content: str, n_chunks: int) -> Dict[int, List[Any]]:
+def parse_indexed_batch_response(content: str, n_chunks: int, item_field: str | None = None) -> Dict[int, List[Any]]:
     """Parse an index-keyed batch response into ``{chunk_index: [raw items]}``.
 
     Raises ``ValueError`` on a non-object response or one whose keys are disjoint
     from the chunk indices, so the caller can fall back to per-chunk extraction
-    (mirrors ``FactExtractor._extract_batched`` #10647). A single-object value is
-    coerced to a one-element list.
+    (mirrors ``FactExtractor._extract_batched`` #10647). Each value is read by
+    ``reply_items``.
 
-    Indices whose key is **absent** from the response are OMITTED from the result
-    (distinct from a present-but-empty ``[]``), so the caller can recover only the
-    dropped chunks via per-chunk fallback — a partial/truncated batch response no
-    longer silently yields zero items for the missing chunks (#11012).
+    Indices whose key is **absent** from the response, or whose value
+    ``reply_items`` cannot read, are OMITTED from the result (distinct from a
+    present-but-empty ``[]``), so the caller can recover only those chunks via
+    per-chunk fallback -- a partial or truncated batch response no longer
+    silently yields zero items for the missing chunks (#11012).
     """
     parsed = parse_llm_json_response(content)
     if not isinstance(parsed, dict):
@@ -188,13 +248,10 @@ def parse_indexed_batch_response(content: str, n_chunks: int) -> Dict[int, List[
         key = str(i)
         if key not in parsed:
             continue  # missing — omit so the caller falls back for this chunk only
-        raw = parsed[key]
-        if isinstance(raw, dict):
-            result[i] = [raw]
-        elif isinstance(raw, list):
-            result[i] = raw
-        else:
-            result[i] = []  # present but null/scalar → explicitly empty, no fallback
+        try:
+            result[i] = reply_items(parsed[key], item_field)
+        except json.JSONDecodeError:
+            logger.warning("Batched reply for chunk index %d holds no list; extracting that chunk alone", i)
     return result
 
 
@@ -214,6 +271,7 @@ async def _try_batch(
     max_chunk_chars: int,
     content_of: Callable[[Any], str],
     aux_of: Callable[[Any], str] | None,
+    item_field: str | None,
 ) -> tuple[dict | None, bool]:
     """One batched LLM call; returns ``(by_index, admission_timed_out)``.
 
@@ -231,7 +289,7 @@ async def _try_batch(
         )
         if response_failed(response, what="Batched extraction"):
             return None, is_admission_timeout(response)
-        return parse_indexed_batch_response(response.content, len(chunks)), False
+        return parse_indexed_batch_response(response.content, len(chunks), item_field), False
     except Exception as exc:
         logger.warning("Batched extraction failed (%s); falling back to per-chunk", exc)
         return None, False
@@ -249,6 +307,7 @@ async def batched_chunk_extract(
     content_of: Callable[[Any], str] = lambda c: c.content,
     aux_of: Callable[[Any], str] | None = None,
     batching_enabled: bool | None = None,
+    item_field: str | None = None,
 ) -> List[_R]:
     """Extract items from many chunks in ONE structured LLM call (#10598).
 
@@ -276,6 +335,7 @@ async def batched_chunk_extract(
             e.g. a chunk-relevant entity list for entity-conditioned extraction (#11044).
         batching_enabled: Override the ``cognifier_multichunk_batching`` config flag;
             ``None`` (default) reads the flag at call time.
+        item_field: Passed to ``reply_items`` so a bare item is accepted for a chunk.
 
     Returns:
         Flattened list of extracted items across all chunks, in chunk order.
@@ -299,6 +359,7 @@ async def batched_chunk_extract(
         max_chunk_chars=max_chunk_chars,
         content_of=content_of,
         aux_of=aux_of,
+        item_field=item_field,
     )
     if admission_timeout:
         return []

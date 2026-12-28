@@ -212,8 +212,8 @@ def test_indexed_blocks_truncate_and_label():
 
 
 def test_parse_indexed_batch_response_coerces_single_object():
-    parsed = llm_utils.parse_indexed_batch_response(json.dumps({"0": {"v": 1}, "1": [{"v": 2}]}), 2)
-    assert parsed == {0: [{"v": 1}], 1: [{"v": 2}]}
+    parsed = llm_utils.parse_indexed_batch_response(json.dumps({"0": {"v": "a"}, "1": [{"v": "b"}]}), 2, "v")
+    assert parsed == {0: [{"v": "a"}], 1: [{"v": "b"}]}
 
 
 # ---------------------------------------------------------------------------

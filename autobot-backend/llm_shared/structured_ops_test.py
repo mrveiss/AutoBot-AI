@@ -230,6 +230,55 @@ def test_extract_json_syntax_tier_still_raises_on_garbage() -> None:
         extract_json_object("still {not json")
 
 
+def test_extract_json_takes_the_json_fence_over_an_earlier_one() -> None:
+    from .json_utils import extract_json_object
+
+    raw = 'Run:\n```bash\n[1]\n```\nResult:\n```json\n{"a": 1}\n```'
+    assert extract_json_object(raw) == {"a": 1}
+
+
+def test_extract_json_never_takes_another_block_for_a_broken_json_block() -> None:
+    from .json_utils import extract_json_object
+
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object('```json\n{"a": \n```\nor\n```\n[]\n```')
+
+
+def test_extract_json_keeps_a_fence_inside_a_string_value() -> None:
+    from .json_utils import extract_json_object
+
+    raw = '{"code": "```[1]```", "note": "line1\nline2"}'
+    assert extract_json_object(raw) == {"code": "```[1]```", "note": "line1\nline2"}
+
+
+def test_extract_json_never_returns_the_block_inside_a_cut_off_string() -> None:
+    from .json_utils import extract_json_object
+
+    with pytest.raises(json.JSONDecodeError):
+        extract_json_object('{"code": "```[1]``` and then')
+
+
+def test_extract_json_reads_an_escaped_single_quote() -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object('{"a": "it\\\'s"}') == {"a": "it's"}
+
+
+@pytest.mark.parametrize(
+    "raw, value",
+    [
+        ("{\"a\": 'b'}", "b"),
+        ("{'a': \"it's\"}", "it's"),
+        (r"{'a': 'it\'s'}", "it's"),
+        ("{'a': 'say \"hi\"'}", 'say "hi"'),
+    ],
+)
+def test_extract_json_rewrites_single_quoted_strings_without_changing_their_text(raw: str, value: str) -> None:
+    from .json_utils import extract_json_object
+
+    assert extract_json_object(raw) == {"a": value}
+
+
 def test_repair_json_syntax_is_textual_only() -> None:
     from .json_utils import repair_json_syntax
 

@@ -94,10 +94,10 @@ def _parse_subquestions(raw_content: str, fallback_text: str) -> List[SubQuestio
     except json.JSONDecodeError:
         logger.warning("planner.decompose_question: LLM response was not valid JSON; using fallback question")
         return [SubQuestion(text=fallback_text, expected_value=1.0)]
-    raw_list = payload.get("sub_questions", [])
+    raw_list = payload.get("sub_questions", []) if isinstance(payload, dict) else None
     if not isinstance(raw_list, list):
         return [SubQuestion(text=fallback_text, expected_value=1.0)]
-    subs = [s for s in (_to_subquestion(raw) for raw in raw_list) if s is not None]
+    subs = [s for s in (_to_subquestion(raw) for raw in raw_list if isinstance(raw, dict)) if s is not None]
     return subs or [SubQuestion(text=fallback_text, expected_value=1.0)]
 
 

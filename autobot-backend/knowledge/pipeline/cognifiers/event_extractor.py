@@ -21,6 +21,7 @@ from knowledge.pipeline.cognifiers.llm_utils import (
     literal_prompt_list,
     parse_llm_json_response,
     render_prompt_sentinels,
+    reply_items,
 )
 from knowledge.pipeline.models.chunk import ProcessedChunk
 from knowledge.pipeline.models.entity import Entity
@@ -142,6 +143,7 @@ class EventExtractor(BaseCognifier):
         return await batched_chunk_extract(
             chunks,
             llm=self.llm,
+            item_field="name",
             batch_prompt_template=EVENT_EXTRACTION_BATCH_PROMPT,
             llm_type=LLMType.EXTRACTION,
             max_chunk_chars=config.cognifier_batch_max_chunk_chars,
@@ -173,8 +175,7 @@ class EventExtractor(BaseCognifier):
             return []
         if response_failed(response, what="Event extraction"):
             return []
-        parsed = parse_llm_json_response(response.content, strict=True)
-        raw_events = parsed if isinstance(parsed, list) else []
+        raw_events = reply_items(parse_llm_json_response(response.content, strict=True), "name")
         return self._convert_to_events(raw_events, chunk, entity_map, context)
 
     def _parse_llm_response(self, content: str) -> list:
@@ -185,10 +186,9 @@ class EventExtractor(BaseCognifier):
             content: Raw LLM response text
 
         Returns:
-            Parsed list of event dicts, or empty list on failure
+            Parsed list of event dicts, empty when the text does not parse
         """
-        parsed = parse_llm_json_response(content)
-        return parsed if isinstance(parsed, list) else []
+        return reply_items(parse_llm_json_response(content), "name")
 
     def _convert_to_events(
         self,

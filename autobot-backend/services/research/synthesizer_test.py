@@ -71,6 +71,12 @@ class TestSynthesizeAnswer:
         assert result.confidence == 0.0
         assert "verification" in result.answer.lower()
 
+    async def test_a_reply_that_is_no_object_returns_caveat(self):
+        """#17274: readable JSON of another shape is treated like malformed JSON."""
+        result = await synthesize_answer(_mock_llm('["blue [F1]"]'), "q", [_fact("abc", "The sky is blue.")])
+
+        assert result.citations == []
+
     async def test_no_facts_returns_caveat_without_llm_call(self):
         """Zero facts short-circuits to a caveat and never calls the LLM."""
         llm = _mock_llm("")
