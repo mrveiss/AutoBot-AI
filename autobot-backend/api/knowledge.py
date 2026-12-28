@@ -1119,13 +1119,16 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         # see page_provenance_metadata, which derives its offsets from the same
         # pure render of the same pages, so they always index this exact string.
         from media.document.extraction import render_plain
+        from media.document.ingest_text import with_tables_on_pages
 
-        plain_text, _spans = render_plain(extracted.pages)
-        return plain_text, extracted
+        plain_text, _spans = render_plain(with_tables_on_pages(extracted).pages)
+        return plain_text, extracted  # as read: the table text must not count as a page's own (#13884)
 
     if ext == ".docx":
+        from media.document.ingest_text import render_text_and_tables
+
         extracted = _extract_docx_document(filename, file_content)
-        return extracted.text, extracted
+        return render_text_and_tables(extracted), extracted
 
     # Default: treat as text
     return file_content.decode("utf-8", errors="replace"), None
@@ -1137,15 +1140,10 @@ def _has_usable_content(content: str, extracted: "ExtractedDocument | None") -> 
     A page-number/Bates stamp on every page of a scan passes ``content.strip()``
     — every page technically "has text". For pdf/docx, consult the structured
     extraction's ratio + per-page character floor instead of the flattened
-    string; other formats (no structure available) keep the plain check. Kept
-    to ``has_usable_text_layer`` rather than ``has_usable_content``: this
-    endpoint only ever stores the flattened text, so a table-only DOCX is
-    correctly rejected here even though its data is real — there is nowhere
-    for that data to go through this path.
+    string; other formats (no structure available) keep the plain check. Tables
+    count too: the stored text carries them (#15370).
     """
-    if extracted is not None:
-        return extracted.has_usable_text_layer
-    return bool(content.strip())
+    return bool(content.strip()) and (extracted is None or extracted.has_usable_content)
 
 
 def _parse_upload_tags(tags_str) -> list:
@@ -1210,7 +1208,7 @@ async def ingest_uploaded_document(
 ) -> UploadFileResponse:
     """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
-    if not _has_usable_content(content, extracted_doc):
+    if not await asyncio.to_thread(_has_usable_content, content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
         # and a generic message left the user no way to tell that OCR, not another file, is what's needed.
         raise _no_text_rejection(extracted_doc)
@@ -1218,7 +1216,8 @@ async def ingest_uploaded_document(
     # Issue #5064: sanitize against prompt injection; #13708: also the redact_content chokepoint,
     # since this endpoint's own extraction path skips content_extraction.py's redacted wrappers.
     # Cleaned page by page for a paginated document, so page_spans index the text that is finally stored (#18407).
-    content, page_metadata = clean_upload_text(
+    content, page_metadata = await asyncio.to_thread(
+        clean_upload_text,
         content,
         extracted_doc,
         lambda text: redact_content(_sanitize_document(text, source="file_upload").sanitized_text),
