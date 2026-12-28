@@ -37,7 +37,7 @@ Claude: [Searches MCP - no results] No previous work found.
 
 ## Context
 PROJECT: AutoBot | STACK: Python/FastAPI, Vue.js, Redis, Docker
-ARCH: 5-VM distributed (main:8001, frontend:5173, redis:6379, ai:8080, browser:3000)
+ARCH: role-based, any number of machines (main:8001, frontend:5173, redis:6379, ai:8080, browser:3000)
 
 ## Status
 DONE: Fixed Redis timeout backend/redis_manager.py:145 (5s→30s + retry + pooling)
@@ -74,7 +74,7 @@ Tokens: 312 | Original: 2,847 | Compression: 89%
 |---------------------------|------------------------|
 | "I'll help debug..." | File paths + line numbers |
 | Tool call narratives | Config changes (5s→30s) |
-| Permission requests | Architecture (5-VM, ports) |
+| Permission requests | Architecture (roles, ports) |
 | 50-line code blocks | Active todos |
 | Step-by-step process | Root cause analysis |
 | Redundant confirmations | Next actions |
