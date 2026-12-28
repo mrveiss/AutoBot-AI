@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from autobot_shared.audit_chain_writer import require_chain_key
 from autobot_shared.env_utils import env_registered
 from autobot_shared.ssot_config import config as config_ssot
+from autobot_shared.user_management.database import verify_engine
 from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
 from models.backend_copy_tombstone import BackendCopyTombstone
@@ -101,6 +102,7 @@ class DatabaseService:
 
         install_epoch_store()
 
+        await verify_engine(self.engine)  # #23429: a database still coming up is retried, a refused password is not
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 

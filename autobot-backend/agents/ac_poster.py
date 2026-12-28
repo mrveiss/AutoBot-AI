@@ -29,7 +29,7 @@ logged in as would be the #13570 failure again, one layer up.
 from __future__ import annotations
 
 import json
-import subprocess  # nosec B404 -- fixed argv, no shell; see _run_gh
+import subprocess  # nosec B404  # fixed argv, no shell; see _run_gh
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -70,7 +70,7 @@ class PostOutcome:
 def _run_gh_capture(args: list[str], *, env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
     """Run a READ-only `gh` call and return (code, stdout, stderr). Never raises."""
     try:
-        result = subprocess.run(  # nosec B603 B607 -- fixed argv, no shell
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
             ["gh", *args],
             capture_output=True,
             text=True,
@@ -88,7 +88,7 @@ def _run_gh_capture(args: list[str], *, env: dict[str, str], cwd: Path) -> tuple
 def _run_gh(args: list[str], *, body: str, env: dict[str, str], cwd: Path) -> tuple[int, str]:
     """Run `gh` with *body* on stdin. Never raises; returns (code, stderr)."""
     try:
-        result = subprocess.run(  # nosec B603 B607 -- fixed argv, no shell
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
             ["gh", *args],
             input=body,
             capture_output=True,

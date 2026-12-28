@@ -126,7 +126,7 @@ async def create_shared_link(
 
     password_hash: str | None = None
     if body.password:
-        password_hash = UserService.hash_password(body.password)  # nosec B106
+        password_hash = UserService.hash_password(body.password)  # nosec B106  # hashed here, never stored as typed
 
     ttl = body.expires_in_seconds or _DEFAULT_TTL_SECONDS
     expires_at = now_utc() + timedelta(seconds=ttl) if ttl > 0 else None
