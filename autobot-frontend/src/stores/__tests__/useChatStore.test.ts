@@ -241,6 +241,18 @@ describe('useChatStore', () => {
       expect(store.sessions.map((s) => [s.id, s.unlisted])).toEqual([['ordinary', false], ['ceo', true]])
     })
 
+    it('closes the open chat when the list says that it belongs to a company, and leaves a personal one open (#23167)', () => {
+      const store = useChatStore()
+      const row = (id: string, companyId?: string) => ({ id, title: id, messages: [], isActive: false, companyId })
+      const openAfterSync = (id: string) => {
+        store.currentSessionId = id
+        store.syncSessionsWithBackend([row('mine'), row('ceo', 'c1')])
+        return store.currentSessionId
+      }
+
+      expect([openAfterSync('mine'), openAfterSync('ceo')]).toEqual(['mine', null])
+    })
+
     it('should not delete local sessions when backend returns different sessions (intentionalEmpty=false)', () => {
       const store = useChatStore()
 

@@ -29,6 +29,8 @@ from autobot_shared.auth.permissions import Permission
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.vnc_relay import WebsocketsUpstream, relay_authenticated, websockify_url
 from autobot_shared.vnc_rfb_auth import VncAuthError
 from autobot_shared.websocket_subprotocol import accept_websocket, bearer_subprotocol_token
@@ -128,13 +130,13 @@ async def vnc_websocket_proxy(websocket: WebSocket, credential_id: str) -> None:
     try:
         await _relay_to_node(websocket, target, credential_id)
     except VncAuthError as exc:
-        logger.error("VNC authentication failed for credential %s: %s", credential_id, exc)
+        logger.error("VNC authentication failed for credential %s: %s", credential_id, safe_log_text(exc))
         await websocket.close(code=_CLOSE_UPSTREAM_FAILED, reason="VNC authentication failed")
     except (EgressBlockedError, WebSocketException, OSError, TimeoutError) as exc:
-        logger.error("VNC node unreachable for credential %s: %s", credential_id, exc)
+        logger.error("VNC node unreachable for credential %s: %s", credential_id, safe_log_text(exc))
         await websocket.close(code=_CLOSE_UPSTREAM_FAILED, reason="VNC server unavailable")
     except Exception as exc:
-        logger.error("VNC proxy error for credential %s: %s", credential_id, exc)
+        logger.error("VNC proxy error for credential %s: %s", credential_id, describe_failure(exc))
         await websocket.close(code=_CLOSE_UPSTREAM_FAILED, reason="Internal server error")
     finally:
         logger.info("VNC proxy closed: credential=%s", credential_id)

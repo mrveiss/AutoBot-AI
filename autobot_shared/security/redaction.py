@@ -137,11 +137,12 @@ def sanitize_log_value(value: object, *, max_chars: int | None = None) -> str:
     return escaped
 
 
-def safe_log_text(value: object) -> str:
+def safe_log_text(value: object, *, max_chars: int | None = None) -> str:
     """Free text (a command, an exception) made safe to log: shaped tokens and key=value /
     Authorization secrets masked, then CR/LF and length neutralised (#19082). Composes the
-    canonical redactors; declares no detector of its own."""
-    return sanitize_log_value(redact_text(redact_content(str(value))))
+    canonical redactors; declares no detector of its own. *max_chars* is for a text whose cause
+    stands past the default length."""
+    return sanitize_log_value(redact_text(redact_content(str(value))), max_chars=max_chars)
 
 
 def command_log_label(command: object) -> str:

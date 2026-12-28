@@ -34,6 +34,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from llc.tests._own_item_get import own_item_get
 from user_management.services import TenantContext
 
 _FIXED_USER_ID = uuid.UUID("33333333-3333-3333-3333-333333333333")
@@ -132,8 +133,7 @@ def _make_idor_app(
         mock_item.co_working_enabled = False
     else:
         mock_item = None
-
-    patch("llc.services.work_item_service.WorkItemService.get", new=AsyncMock(return_value=mock_item)).start()
+    patch("llc.services.work_item_service.WorkItemService.get", new=own_item_get(mock_item)).start()
     patch("llc.services.work_item_service.WorkItemService.update", new=AsyncMock(return_value=mock_item)).start()
     patch("llc.api.work_items.require_may_act_as", new=AsyncMock()).start()  # tenant scope only; own tests (#20521)
     # #11684: _item_to_dict now awaits _relations_to_list (awaitable_attrs); these

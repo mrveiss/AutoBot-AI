@@ -25,6 +25,7 @@ import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_constants import STARTUP_ERROR_FILE
 from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdown_tracing
 from chat_history import ChatHistoryManager
@@ -350,10 +351,9 @@ async def _init_secrets_store(app: FastAPI) -> None:
         await asyncio.to_thread(secrets_manager.ensure_initialized)
     except _recoverable as store_err:
         logger.critical(
-            "Secrets manager storage could not be initialized and was left "
-            "untouched: %s. Continuing startup; secrets-backed operations "
-            "will fail until the underlying environment issue is resolved.",
-            store_err,
+            "Secrets manager storage could not be initialized and was left untouched: %s. Continuing startup; "
+            "secrets-backed operations will fail until the underlying environment issue is resolved.",
+            safe_log_text(store_err),
         )
 
     # SecretsService shares the same encryption key file SecretsManager just
@@ -365,7 +365,7 @@ async def _init_secrets_store(app: FastAPI) -> None:
             "Secrets service storage could not be initialized and was left "
             "untouched: %s. Continuing startup; secrets-backed operations "
             "will fail until the underlying environment issue is resolved.",
-            store_err,
+            safe_log_text(store_err),
         )
     logger.info("✅ [ 12%] Secrets store: migration check complete")
 

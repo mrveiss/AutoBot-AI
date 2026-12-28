@@ -12,7 +12,7 @@ backend's own env file, so once the two differed nothing realigned them and noth
 import json
 import os
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 import types
 from pathlib import Path

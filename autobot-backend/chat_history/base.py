@@ -17,6 +17,7 @@ import threading
 
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_history.conversation_tombstone import get_chat_redis
 from config import get_config_manager
@@ -186,7 +187,7 @@ class ChatHistoryBase:
                 key_info = encryption_service.get_key_info()
                 logger.info("Encryption service initialized: %s", key_info["algorithm"])
             except Exception as e:
-                logger.error("Failed to initialize encryption service: %s", e)
+                logger.error("Failed to initialize encryption service: %s", describe_failure(e))
                 self.encryption_enabled = False
         else:
             logger.info("Chat history encryption is DISABLED")
