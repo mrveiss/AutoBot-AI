@@ -68,6 +68,9 @@ const overrideForm = ref({
   output_per_1m: 0,
   cache_read_per_1m: null as number | null,
   cache_write_per_1m: null as number | null,
+  audio_input_per_1m: null as number | null,
+  audio_output_per_1m: null as number | null,
+  audio_cache_read_per_1m: null as number | null,
 })
 
 function resetOverrideForm(): void {
@@ -78,6 +81,9 @@ function resetOverrideForm(): void {
     output_per_1m: 0,
     cache_read_per_1m: null,
     cache_write_per_1m: null,
+    audio_input_per_1m: null,
+    audio_output_per_1m: null,
+    audio_cache_read_per_1m: null,
   }
   overrideError.value = null
 }
@@ -91,7 +97,9 @@ async function submitOverride(): Promise<void> {
   overrideSaving.value = true
   overrideError.value = null
   try {
-    await setOverride(provider.trim(), model.trim(), prices)
+    // an emptied number field holds '', which means "not given", as null does
+    const given = Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, String(v) === '' ? null : v]))
+    await setOverride(provider.trim(), model.trim(), given as typeof prices)
     showOverrideForm.value = false
     resetOverrideForm()
   } catch (err) {
@@ -232,6 +240,41 @@ onMounted(load)
                 <input v-model.number="overrideForm.cache_write_per_1m" type="number" min="0" step="0.01" class="field-input" />
               </div>
             </div>
+            <div class="field-row two-col">
+              <div class="field-group">
+                <label class="field-label">{{ t('admin.pricing.fieldAudioInputPrice') }}</label>
+                <input
+                  v-model.number="overrideForm.audio_input_per_1m"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  class="field-input"
+                />
+              </div>
+              <div class="field-group">
+                <label class="field-label">{{ t('admin.pricing.fieldAudioOutputPrice') }}</label>
+                <input
+                  v-model.number="overrideForm.audio_output_per_1m"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  class="field-input"
+                />
+              </div>
+            </div>
+            <div class="field-row two-col">
+              <div class="field-group">
+                <label class="field-label">{{ t('admin.pricing.fieldAudioCachePrice') }}</label>
+                <input
+                  v-model.number="overrideForm.audio_cache_read_per_1m"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  class="field-input"
+                />
+              </div>
+            </div>
+            <p class="section-subtitle">{{ t('admin.pricing.realtimeRates') }}</p>
             <button type="submit" class="btn-action-primary" :disabled="overrideSaving">
               <Icon v-if="overrideSaving" name="sync-alt" :spin="true" />
               {{ t('admin.pricing.overrideSave') }}

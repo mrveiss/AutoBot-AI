@@ -68799,16 +68799,16 @@ export interface components {
             input_per_1m: number;
             /** Output Per 1M */
             output_per_1m: number;
-            /**
-             * Cache Read Per 1M
-             * @default 0
-             */
-            cache_read_per_1m: number;
-            /**
-             * Cache Write Per 1M
-             * @default 0
-             */
-            cache_write_per_1m: number;
+            /** Cache Read Per 1M */
+            cache_read_per_1m?: number | null;
+            /** Cache Write Per 1M */
+            cache_write_per_1m?: number | null;
+            /** Audio Input Per 1M */
+            audio_input_per_1m?: number | null;
+            /** Audio Output Per 1M */
+            audio_output_per_1m?: number | null;
+            /** Audio Cache Read Per 1M */
+            audio_cache_read_per_1m?: number | null;
         } & {
             [key: string]: unknown;
         };

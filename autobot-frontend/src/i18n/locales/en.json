@@ -10948,6 +10948,10 @@
       "fieldInputPrice": "Input price (per 1M tokens)",
       "fieldOutputPrice": "Output price (per 1M tokens)",
       "fieldCacheReadPrice": "Cache read price (per 1M tokens)",
+      "fieldAudioInputPrice": "Audio input price per 1M tokens",
+      "fieldAudioOutputPrice": "Audio output price per 1M tokens",
+      "fieldAudioCachePrice": "Cached audio input price per 1M tokens",
+      "realtimeRates": "Realtime voice needs the input, output, cache read, audio input and audio output prices. A cache or audio price left empty is taken from the price list.",
       "fieldCacheWritePrice": "Cache write price (per 1M tokens)"
     },
     "mcpServers": {

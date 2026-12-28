@@ -44,6 +44,10 @@ class ModelPricing:
     source: str = ""
     #: Cross-check verdict: "agree", "disagree", "single" (one catalogue only), "unchecked", or "".
     crosscheck: str = ""
+    #: Audio tokens of a realtime model, priced apart from text (#16326); None is unknown, never the text rate.
+    audio_input_per_1m: float | None = None
+    audio_output_per_1m: float | None = None
+    audio_cache_read_per_1m: float | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -56,6 +60,9 @@ class ModelPricing:
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "source": self.source,
             "crosscheck": self.crosscheck,
+            "audio_input_per_1m": self.audio_input_per_1m,
+            "audio_output_per_1m": self.audio_output_per_1m,
+            "audio_cache_read_per_1m": self.audio_cache_read_per_1m,
         }
 
     @classmethod
@@ -76,6 +83,9 @@ class ModelPricing:
             updated_at=updated_at,
             source=str(data.get("source") or ""),
             crosscheck=str(data.get("crosscheck") or ""),
+            audio_input_per_1m=_optional_float(data.get("audio_input_per_1m")),
+            audio_output_per_1m=_optional_float(data.get("audio_output_per_1m")),
+            audio_cache_read_per_1m=_optional_float(data.get("audio_cache_read_per_1m")),
         )
 
     def as_legacy_dict(self) -> dict[str, float]:

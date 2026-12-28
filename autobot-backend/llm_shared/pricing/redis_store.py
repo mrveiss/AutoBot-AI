@@ -19,6 +19,7 @@ source ages into "stale" instead of being re-stamped fresh (#16229).
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from autobot_shared.env_utils import env_int
@@ -70,6 +71,23 @@ def _is_renewable_price_key(key: str) -> bool:
 
 def _override_key(model_id: str) -> str:
     return f"{_OVERRIDE_PREFIX}:{model_id.lower()}"
+
+
+_OPTIONAL_RATES = (
+    "cache_read_per_1m",
+    "cache_write_per_1m",
+    "audio_input_per_1m",
+    "audio_output_per_1m",
+    "audio_cache_read_per_1m",
+)
+
+
+def _with_listed_rates(override: ModelPricing, listed: ModelPricing | None) -> ModelPricing:
+    """An override with each optional rate it does not state taken from the refreshed price (#16326)."""
+    if listed is None:
+        return override
+    unstated = {name: getattr(listed, name) for name in _OPTIONAL_RATES if getattr(override, name) is None}
+    return replace(override, **unstated)
 
 
 def _previous_success(previous: object) -> str | None:
@@ -127,7 +145,8 @@ class PricingRedisStore:
         # in this codebase tells an operator to reach for -- and it wrote to a
         # prefix this read did not scan, so the synchronous budget and cost
         # paths went on using the catalogue price and the lever did nothing.
-        result.update(await self._read_pattern(redis, f"{_OVERRIDE_PREFIX}:*"))
+        overrides = await self._read_pattern(redis, f"{_OVERRIDE_PREFIX}:*")
+        result.update({name: _with_listed_rates(price, result.get(name)) for name, price in overrides.items()})
         return result
 
     async def _read_pattern(self, redis, pattern: str) -> dict[str, ModelPricing]:
@@ -206,7 +225,8 @@ class PricingRedisStore:
     async def resolve(self, model_id: str) -> ModelPricing | None:
         """The price to charge for a model: an operator's override, else the refreshed price."""
         override = await self.get_override(model_id)
-        return override if override is not None else await self.get_by_model(model_id)
+        listed = await self.get_by_model(model_id)
+        return listed if override is None else _with_listed_rates(override, listed)
 
     async def set_many(self, pricings: dict[str, ModelPricing]) -> int:
         """Write multiple ModelPricing entries; return count of successful writes."""

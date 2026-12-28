@@ -131,3 +131,17 @@ async def test_every_failed_fetch_yields_nothing(client):
     with patch.object(live_sources, "get_http_client", return_value=client):
         assert await LiteLLMPricingSource().fetch() == {}
         assert await OpenRouterPricingSource().fetch() == {}
+
+
+def test_litellm_audio_rates_are_read_and_an_absent_one_stays_unknown():
+    entry = _litellm_entry(4e-06, 1.6e-05, "openai") | {
+        "input_cost_per_audio_token": 3.2e-05,
+        "output_cost_per_audio_token": 6.4e-05,
+    }
+
+    price = parse_litellm({"a-realtime-model": entry}, _NOW)["a-realtime-model"]
+
+    assert price.audio_input_per_1m == pytest.approx(32.0)
+    assert price.audio_output_per_1m == pytest.approx(64.0)
+    assert price.audio_cache_read_per_1m is None
+    assert type(price).from_dict(price.to_dict()).audio_input_per_1m == pytest.approx(32.0)

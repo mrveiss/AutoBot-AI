@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from fnmatch import fnmatch
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -472,6 +473,36 @@ async def test_an_admin_override_changes_what_the_cost_tracker_charges(dict_redi
     removed = await delete_model_pricing_override("anthropic", "claude-haiku-4-5", _admin=True)
     assert removed["deleted"] is True
     assert (await tracker._redis_pricing_lookup("claude-haiku-4-5"))["input"] == 1.0
+
+
+@pytest.mark.asyncio
+async def test_an_override_stores_what_was_typed_and_is_read_with_the_listed_rates(dict_redis):
+    """#16326: saving a new text price neither erases nor freezes the audio and cache rates."""
+    from api.admin_pricing import override_model_pricing
+    from api.schemas_pricing import PricingOverrideRequest
+    from llm_shared.pricing.redis_store import PricingRedisStore
+
+    async def scan(pattern):
+        for key in list(dict_redis.data):
+            if fnmatch(key, pattern):
+                yield key
+
+    dict_redis.scan_iter = scan
+    dict_redis.mget = AsyncMock(side_effect=lambda *keys: [dict_redis.data.get(key) for key in keys])
+    store = PricingRedisStore()
+    listed = _mp("openai", "gpt-realtime-2", 4.0, 16.0, "litellm")
+    listed.cache_read_per_1m, listed.audio_input_per_1m, listed.audio_output_per_1m = 0.4, 32.0, 64.0
+    await store.set_model_index({"k": listed})
+    body = PricingOverrideRequest(input_per_1m=5.0, output_per_1m=20.0, audio_output_per_1m=70.0)
+    await override_model_pricing("openai", "gpt-realtime-2", body, _admin=True)
+
+    typed = await store.get_override("gpt-realtime-2")
+    assert (typed.cache_read_per_1m, typed.audio_input_per_1m) == (None, None)
+    listed.audio_input_per_1m = 33.0
+    await store.set_model_index({"k": listed})  # the next refresh
+    for read in (await store.resolve("gpt-realtime-2"), (await store.get_all_by_model())["gpt-realtime-2"]):
+        assert (read.input_per_1m, read.cache_read_per_1m) == (5.0, 0.4)
+        assert (read.audio_input_per_1m, read.audio_output_per_1m) == (33.0, 70.0)
 
 
 @pytest.mark.asyncio
