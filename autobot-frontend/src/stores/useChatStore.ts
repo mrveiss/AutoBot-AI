@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ref, computed, watch } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { generateChatId, generateMessageId } from '@/utils/ChatIdGenerator.js'
 import { createLogger } from '@/utils/debugUtils'
@@ -11,7 +11,7 @@ import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
 import type { SecretType } from '@/types/secretKind'
 import { markListed, refreshExistingCompany } from './chatSessionCompany'
-import { chatStoreSerializer, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
+import { chatStoreSerializer, closeOpenChatIfCompanyTagged, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
 
@@ -718,6 +718,7 @@ export const useChatStore = defineStore('chat', () => {
       sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted || (heldWhenAsked && !heldWhenAsked.has(s.id)))]
       if (!currentSession.value) currentSessionId.value = null
     }
+    closeOpenChatIfCompanyTagged(reactive({ currentSessionId }), backendSessions) // #23167: a company chat is not a personal one
 
     logger.debug(`✅ Session sync complete: ${sessions.value.length} sessions in store`)
   }
