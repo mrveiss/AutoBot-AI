@@ -34,6 +34,7 @@ class _Backend:
 
     def __init__(self, status: str, accepts: set) -> None:
         self.status, self.accepts, self.calls, self.unsigned = status, accepts, [], []
+        self.claim_code = 200
         backend = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ class _Backend:
                 if self.path.endswith("/credential-proposals"):
                     return self._answer(201, {"approval_id": _ID, "status": backend.status, "created": False})
                 if self.path.endswith("/claim"):
-                    return self._answer(200, {"approval_id": _ID, "node_id": body["node_id"]})
+                    return self._answer(backend.claim_code, {"approval_id": _ID, "node_id": body["node_id"]})
                 return self._answer(204, None)
 
             def _signed(self) -> bool:
@@ -98,6 +99,8 @@ def _run(
         f"    - ansible.builtin.include_tasks: {_TASKS / 'realign_internal_api_key_claim.yml'}",
         "    - ansible.builtin.debug:",
         '        msg: "RENDER {{ internal_api_key_by_file[internal_api_key_loaded_file] }}"',
+        "    - ansible.builtin.debug:",
+        "        msg: \"SUMMARY {{ internal_api_key_realign_report | default('none') }}\"",
     ]
     if drop_signing_before_verify:
         play += [
@@ -176,6 +179,17 @@ def test_an_approval_is_not_spent_when_this_run_cannot_apply_it(tmp_path: Path, 
     assert ok and render == _BACKEND
     assert "claim" not in [step for step, _key in backend.steps()]
     assert "applying it in this run" not in out
+
+
+def test_a_refused_claim_is_what_the_summary_says(tmp_path: Path) -> None:
+    backend = _Backend("approved", accepts={_BACKEND, _SLM})
+    backend.claim_code = 409
+    render, ok, out = _run(tmp_path, backend, verify=False)
+    summary = next(line for line in out.splitlines() if "SUMMARY" in line)
+
+    assert ok and render == _BACKEND
+    assert "refused at claim (HTTP 409)" in summary and "nothing changed" in summary
+    assert "applying it in this run" not in summary
 
 
 def test_no_key_reaches_the_output(tmp_path: Path) -> None:

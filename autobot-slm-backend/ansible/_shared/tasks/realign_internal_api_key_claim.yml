@@ -123,14 +123,22 @@
         # Never an empty credential: with no SLM key to render, the approval is not spent.
         - internal_api_key_canonical | length > 0
 
+    # The report so far says "applying it in this run": the summary prints the last one, so say what happened.
+    - name: "Internal key | Keep for the summary that the claim was refused (#20750)"
+      ansible.builtin.set_fact:
+        internal_api_key_realign_report: >-
+          FINDING #20750: the approved realign of this node's backend key was refused at claim
+          (HTTP {{ _internal_key_realign_claim.status | default('?') }}), so nothing changed: each file keeps its key.
+      when:
+        - _internal_key_realign_claim is not skipped
+        - _internal_key_realign_claim.status | default(0) != 200
+
     - name: "Internal key | WARNING: the approved realign could not be claimed, so nothing changes (#20750)"
       ansible.builtin.debug:
-        msg: >-
-          FINDING #20750: the approved realign of this node's backend key was refused at claim
-          (HTTP {{ _internal_key_realign_claim.status | default('?') }}), so this run keeps each file's key.
+        msg: "{{ internal_api_key_realign_report }}"
       when:
-        - _internal_key_realign_claim.status is defined
-        - _internal_key_realign_claim.status != 200
+        - _internal_key_realign_claim is not skipped
+        - _internal_key_realign_claim.status | default(0) != 200
 
   rescue:
     - name: "Internal key | WARNING: the realign could not be proposed or claimed; the update continues (#21343)"
