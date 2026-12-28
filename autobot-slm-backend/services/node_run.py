@@ -15,11 +15,11 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from weakref import WeakValueDictionary
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from models.database import Base, Deployment, Node
+from models.database import Base, BlueGreenDeployment, BlueGreenStatus, Deployment, DeploymentStatus, Node
 
 logger = get_logger(__name__)
 
@@ -83,12 +83,36 @@ async def change_declared_roles(
     return [role for role in node.roles if role not in before]
 
 
-def roles_brought_by(deployment: Deployment) -> list[str]:
-    """The roles to take away when *deployment* is undone: not one that the node had before it.
+async def _roles_another_run_needs(db: AsyncSession, node_id: str, run: Deployment | BlueGreenDeployment) -> set[str]:
+    """The roles that another run put on this node after *run* was asked for, or is about to put there."""
+    plain, moved = Deployment, BlueGreenDeployment
+    waiting = plain.status.in_([DeploymentStatus.PENDING.value, DeploymentStatus.IN_PROGRESS.value])
+    done_later = (plain.status == DeploymentStatus.COMPLETED.value) & (plain.completed_at > run.created_at)
+    others = select(plain).where(plain.node_id == node_id, or_(waiting, done_later))
+    needed = {role for other in (await db.execute(others)).scalars() if other is not run for role in other.roles or ()}
+    not_older = or_(moved.completed_at.is_(None), moved.completed_at > run.created_at)
+    others = select(moved).where(
+        moved.green_node_id == node_id, moved.status != BlueGreenStatus.ROLLED_BACK.value, not_older
+    )
+    for other in (await db.execute(others)).scalars():
+        if other is not run:
+            failed = other.status == BlueGreenStatus.FAILED.value
+            needed |= {*(other.borrowed_roles or ()), *(() if failed else other.blue_roles or ())}
+    return needed
 
-    A deployment from before this was recorded names only what it was asked for.
+
+async def roles_to_undo(db: AsyncSession, run: Deployment | BlueGreenDeployment) -> list[str]:
+    """The roles to take away when *run* is undone: only what it certainly brought.
+
+    Not one that the node had before it, and not one that a later run needs. A deployment from before this was
+    recorded names only what it was asked for.
     """
-    return (deployment.extra_data or {}).get(BROUGHT_ROLES, deployment.roles or [])
+    if isinstance(run, BlueGreenDeployment):
+        node_id, brought = run.green_node_id, run.borrowed_roles
+    else:
+        node_id, brought = run.node_id, (run.extra_data or {}).get(BROUGHT_ROLES, run.roles)
+    needed = await _roles_another_run_needs(db, node_id, run)
+    return [role for role in brought or () if role not in needed]
 
 
 async def start_afresh(db: AsyncSession, record: Base) -> None:
