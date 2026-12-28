@@ -101,3 +101,7 @@ async def _race(maker, held: str, racing: str, *, blocks: bool = True) -> tuple[
 @pytest.mark.parametrize(("held", "racing"), [("bob", "cid"), ("bob", "away"), ("away", "bob")])
 async def test_the_second_one_waits_and_is_refused(maker, held, racing):  # noqa: ANN001
     assert await _race(maker, held, racing) == ("refused", 2)
+
+
+async def test_two_activations_of_one_account_take_one_place(maker):  # noqa: ANN001
+    assert await _race(maker, "away", "away") == ("added", 2)

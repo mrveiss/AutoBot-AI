@@ -175,7 +175,7 @@ class UserLifecycleMixin(UserServiceBase):
         if not active:
             await self.guard_deactivation(user_id)
         elif login_refusal(user):  # an active user has a place already
-            await refuse_beyond_user_limit(self.session, self.user_model, user.org_id)
+            await refuse_beyond_user_limit(self.session, self.user_model, user.org_id, activating=user_id)
         handover = {} if active else await self.reassign_sessions(user_id)  # before the flip: a refusal changes nothing
         user.is_active = active
         user.updated_at = now_utc()

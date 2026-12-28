@@ -25,9 +25,17 @@ NO_USER_LIMIT = -1
 _ORGANIZATIONS = table("organizations", column("id", Uuid), column("max_users", Integer))
 
 
-async def count_active_users(session: AsyncSession, user_model: Any, org_id: uuid.UUID) -> int:
-    """How many users take a place in the organization."""
-    query = select(func.count()).select_from(user_model).filter_by(org_id=org_id, is_active=True, deleted_at=None)
+async def count_active_users(
+    session: AsyncSession, user_model: Any, org_id: uuid.UUID, *, besides: uuid.UUID | None = None
+) -> int:
+    """How many users, *besides* that one, take a place in the organization."""
+    query = (
+        select(func.count())
+        .select_from(user_model)
+        .where(user_model.org_id == org_id, user_model.is_active.is_(True), user_model.deleted_at.is_(None))
+    )
+    if besides is not None:
+        query = query.where(user_model.id != besides)
     return (await session.execute(query)).scalar() or 0
 
 
@@ -46,10 +54,16 @@ async def _lock_and_read_limit(session: AsyncSession, org_id: uuid.UUID) -> int 
     return limit
 
 
-async def refuse_beyond_user_limit(session: AsyncSession, user_model: Any, org_id: uuid.UUID | None) -> None:
-    """Raise ``UserLimitError`` unless the organization has a free place; call it before the user is written."""
+async def refuse_beyond_user_limit(
+    session: AsyncSession, user_model: Any, org_id: uuid.UUID | None, *, activating: uuid.UUID | None = None
+) -> None:
+    """Raise ``UserLimitError`` unless the organization has a free place; call it before the user is written.
+
+    *activating* is the account that asks for one. It is not counted: another request can have activated it
+    while this one waited, and it takes one place, not two.
+    """
     if org_id is None:
         return
     limit = await _lock_and_read_limit(session, org_id)
-    if limit is not None and await count_active_users(session, user_model, org_id) >= limit:
+    if limit is not None and await count_active_users(session, user_model, org_id, besides=activating) >= limit:
         raise UserLimitError(limit)

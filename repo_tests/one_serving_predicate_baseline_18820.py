@@ -113,7 +113,8 @@ ALLOWLIST: dict[str, str] = {
     "autobot_shared/user_management/models/api_key.py::APIKey.is_valid::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/organization_service.py::OrganizationService.get_organization_stats::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/organization_service.py::OrganizationService.list_organizations::is_active::READ": _ACCOUNT,
+    "autobot_shared/user_management/user_limit.py::count_active_users::is_active::READ": _ACCOUNT,
     "autobot_shared/user_management/user_service.py::UserService._build_user_list_base_query::is_active::READ": _ACCOUNT,
 }
 
-FROZEN_TOTAL = 72
+FROZEN_TOTAL = 73

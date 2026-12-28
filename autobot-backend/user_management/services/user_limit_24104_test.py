@@ -20,7 +20,7 @@ from fastapi import HTTPException
 
 from api.user_management.users import activate_user, create_user
 from autobot_shared.user_management.sso_account_policy import new_account_refusal
-from autobot_shared.user_management.user_limit import count_active_users
+from autobot_shared.user_management.user_limit import count_active_users, refuse_beyond_user_limit
 from autobot_shared.user_management.user_service_errors import UserLimitError
 from tests.helpers._sqlite_test_engine import real_savepoint_session_factory
 from user_management.models import Organization, Role, User, UserRole
@@ -84,6 +84,31 @@ async def test_a_deactivated_user_leaves_a_place_and_needs_one_to_come_back(sess
     await _service(session).activate_user(ada.id)
     await _service(session).activate_user(ada.id)  # a repeat for an active user takes no second place
     assert ada.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_an_account_that_was_activated_meanwhile_does_not_take_a_second_place(session) -> None:  # noqa: ANN001
+    """The second of two activations of one account finds it active once it has the lock."""
+    await _organization(session, 1)
+    ada = await _add(session, "ada")
+
+    await refuse_beyond_user_limit(session, User, _ORG, activating=ada.id)
+    with pytest.raises(UserLimitError):
+        await refuse_beyond_user_limit(session, User, _ORG)
+
+
+@pytest.mark.asyncio
+async def test_a_password_is_hashed_before_the_place_is_locked(session, monkeypatch) -> None:  # noqa: ANN001
+    order: list[str] = []
+    service = _service(session)
+    monkeypatch.setattr(service, "hash_password", lambda _password: order.append("hashed") or "hash")
+
+    async def _asked(*_args) -> None:
+        order.append("asked")
+
+    monkeypatch.setitem(UserService.create_user.__globals__, "refuse_beyond_user_limit", _asked)
+    await service.create_user(email="ada@example.com", username="ada", password="x" * 12)
+    assert order == ["hashed", "asked"]
 
 
 @pytest.mark.asyncio

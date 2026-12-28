@@ -200,6 +200,11 @@ def _base_url(request: Request) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _is_true(value: object) -> bool:
+    """A flag as it was meant: some directories send the text "False"."""
+    return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
+
+
 def _extract_scim_user_fields(body: dict) -> dict:
     """Parse a SCIM User body into UserService-compatible kwargs."""
     username = body.get("userName", "")
@@ -216,7 +221,7 @@ def _extract_scim_user_fields(body: dict) -> dict:
         "email": primary_email or f"{username}@scim.local",
         "display_name": display,
         "external_id": body.get("externalId", ""),
-        "active": body.get("active", True),
+        "active": _is_true(body.get("active", True)),
     }
 
 
@@ -334,13 +339,23 @@ async def scim_patch_user(user_id: str, request: Request, db: AsyncSession = Dep
     return JSONResponse(content=_user_to_scim(updated, _base_url(request)))
 
 
+def _op_attributes(op: dict) -> dict:
+    """What a PATCH operation sets, by lower-case path; one without a path names its attributes in its value."""
+    value, path = op.get("value"), op.get("path")
+    if path:
+        return {path.lower(): value}
+    return {name.lower(): part for name, part in value.items()} if isinstance(value, dict) else {}
+
+
 def _op_active(op: dict) -> bool | None:
     """The ``active`` value a PATCH operation sets, or None when it does not touch ``active``."""
-    path = (op.get("path") or "").lower()
-    value = op.get("value")
-    if path == "active" or (not path and isinstance(value, dict) and "active" in value):
-        return bool(value if isinstance(value, bool) else (value or {}).get("active", True))
-    return None
+    attributes = _op_attributes(op)
+    if "active" not in attributes:
+        return None
+    value = attributes["active"]
+    if isinstance(value, dict) or (value is None and op.get("path")):  # no value means active
+        value = (value or {}).get("active", True)
+    return _is_true(value)
 
 
 def _requested_active(ops: list[dict]) -> bool | None:
@@ -357,20 +372,14 @@ async def _apply_patch_ops(ops: list[dict], user: User, user_svc: UserService) -
     active = _requested_active(ops)
     if active is not None:
         await _apply_active_flag(user, active, user_svc)
-    for op in ops:
-        path = (op.get("path") or "").lower()
-        value = op.get("value")
-        if _op_active(op) is not None:
-            continue
+    for path, value in (attribute for op in ops for attribute in _op_attributes(op).items()):
         if path in ("displayname", "name.formatted"):
             await user_svc.update_user(user.id, display_name=str(value))
-        elif path == "emails" and isinstance(value, list) and value:
-            email = value[0].get("value", "")
-            if email:
-                try:
-                    await user_svc.update_user(user.id, email=email)
-                except DuplicateUserError:
-                    pass
+        elif path == "emails" and isinstance(value, list) and value and (email := value[0].get("value")):
+            try:
+                await user_svc.update_user(user.id, email=email)
+            except DuplicateUserError:
+                pass
 
 
 async def _apply_active_flag(user: User, active: bool, user_svc: UserService) -> None:

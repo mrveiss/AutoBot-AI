@@ -257,6 +257,36 @@ async def test_the_last_active_value_of_a_patch_counts_and_is_applied_once(store
 
 
 @pytest.mark.asyncio
+async def test_an_operation_without_a_path_applies_everything_it_names(store, monkeypatch):
+    """#24104: the name beside ``active`` was dropped, and the answer said that all was well."""
+    user = _user()
+    session, transport = _client(user, monkeypatch)
+    named = {"active": False, "displayName": "Ada", "emails": [{"value": "ada@example.com"}]}
+
+    response = await _call(
+        transport, "PATCH", f"/scim/v2/Users/{user.id}", json={"Operations": [{"op": "replace", "value": named}]}
+    )
+
+    assert response.status_code == 200 and user.is_active is False
+    assert session.profile_writes == [{"display_name": "Ada"}, {"email": "ada@example.com"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+async def test_a_flag_sent_as_text_counts_by_what_it_says(store, monkeypatch, method):
+    """#24104: "False" is not empty, so it read as true, or the request failed."""
+    user = _user()
+    _session, transport = _client(user, monkeypatch)
+    body = {**_put_inactive(), "active": "False"} if method == "PUT" else _patch_inactive()
+    if method == "PATCH":
+        body["Operations"][0]["value"] = "False"
+
+    response = await _call(transport, method, f"/scim/v2/Users/{user.id}", json=body)
+
+    assert response.status_code == 200 and user.is_active is False
+
+
+@pytest.mark.asyncio
 async def test_a_failed_commit_writes_no_marker(store, monkeypatch):
     user = _user()
     session, transport = _client(user, monkeypatch)

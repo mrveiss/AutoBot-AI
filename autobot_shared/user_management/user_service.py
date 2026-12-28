@@ -141,10 +141,10 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         email_lower, username_lower = normalize_email(email), username.lower()
         await self._check_duplicate_user(email, username, email_lower, username_lower)
         effective_org_id = org_id or self.context.org_id
-        await refuse_beyond_user_limit(self.session, self.user_model, effective_org_id)
         user = self._build_user_object(
             email_lower, username_lower, password, display_name, username, effective_org_id, is_platform_admin
         )
+        await refuse_beyond_user_limit(self.session, self.user_model, effective_org_id)  # locks: after the hashing
         await self._persist_user(user, role_ids, email, username)
         await self._log_user_creation(user, email, username, effective_org_id, is_platform_admin)
         logger.info("Created user: %s (id=%s)", username, user.id)
