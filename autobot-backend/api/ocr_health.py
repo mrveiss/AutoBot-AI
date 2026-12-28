@@ -1,0 +1,33 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Health probe: can scanned pages be read here? (#14511)
+
+Text recognition needs two Python packages and a system program, and each is allowed to be missing (#13885): the
+document then keeps its scanned pages unread. "degraded", not "down": everything else works. Text recognition that is
+switched off is ``not_applicable``. The probe names no path and no text of an exception.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import Request
+
+from api.system_health import ComponentHealth, KnownProbes, register_health_probe
+from media.document.ocr import ocr_enabled, ocr_environment_report
+
+
+@register_health_probe(KnownProbes.OCR)
+async def probe_ocr(request: Request | None = None) -> ComponentHealth:
+    """What ``ocr_environment_report`` found, read in a thread: it starts the program to ask for its version."""
+    if not ocr_enabled():
+        detail = "text recognition is switched off by configuration"
+        return ComponentHealth(name=KnownProbes.OCR, status="not_applicable", detail=detail)
+    report = await asyncio.to_thread(ocr_environment_report)
+    data = {"dpi": report["dpi"], "max_pages": report["max_pages"], "custom_program": bool(report["tesseract_cmd"])}
+    if not report["available"]:
+        detail = f"scanned pages cannot be read: {report['reason']}"
+        return ComponentHealth(name=KnownProbes.OCR, status="degraded", detail=detail, data=data)
+    return ComponentHealth(name=KnownProbes.OCR, status="ok", data=data)

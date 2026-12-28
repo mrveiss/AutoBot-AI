@@ -148,8 +148,8 @@ boxes add nothing until pages reach the chunk.
 
 - `autobot-backend/media/document/extraction.py` — `extract_docx` emits heading-marked text with
   tables interleaved (A1).
-- `autobot-backend/media/document/provenance.py` — `render_text_and_tables` gains an in-order
-  mode; `chunk_page_map` gets its caller (#15374).
+- `autobot-backend/media/document/ingest_text.py` (`provenance.py` until #15374) — `render_text_and_tables` gains an in-order
+  mode. Chunks carry their pages through `knowledge/chunk_provenance.py` (#18407).
 - `autobot-backend/knowledge/documents.py` — `add_document` chunks (#17830), records partial
   status (A4).
 - `autobot_shared/doc_chunking.py` — heading-path contextualized text and peer merging (A2, A3).

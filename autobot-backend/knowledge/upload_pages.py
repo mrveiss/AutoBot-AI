@@ -16,8 +16,8 @@ def page_provenance_metadata(extracted: "ExtractedDocument | None") -> dict:
 
     Offsets are derived from the same pure ``render_plain`` call over the same
     pages that produced the stored content, so they index that exact string. A
-    retrieved span resolves to a page via ``page_for_offset`` / ``pages_for_span``
-    without the page number ever having entered the embedding.
+    chunk keeps the spans it covers (``knowledge/chunk_provenance.py``), without
+    the page number ever having entered the embedding.
 
     Returns an empty dict for unpaginated formats -- a DOCX has no pages, and
     inventing ``page: 1`` would be a fabricated citation.

@@ -1125,13 +1125,17 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         # see page_provenance_metadata, which derives its offsets from the same
         # pure render of the same pages, so they always index this exact string.
         from media.document.extraction import render_plain
+        from media.document.ingest_text import with_tables_on_pages
 
+        extracted = with_tables_on_pages(extracted)
         plain_text, _spans = render_plain(extracted.pages)
         return plain_text, extracted
 
     if ext == ".docx":
+        from media.document.ingest_text import render_text_and_tables
+
         extracted = _extract_docx_document(filename, file_content)
-        return extracted.text, extracted
+        return render_text_and_tables(extracted), extracted
 
     # Default: treat as text
     return file_content.decode("utf-8", errors="replace"), None
@@ -1143,15 +1147,10 @@ def _has_usable_content(content: str, extracted: "ExtractedDocument | None") -> 
     A page-number/Bates stamp on every page of a scan passes ``content.strip()``
     — every page technically "has text". For pdf/docx, consult the structured
     extraction's ratio + per-page character floor instead of the flattened
-    string; other formats (no structure available) keep the plain check. Kept
-    to ``has_usable_text_layer`` rather than ``has_usable_content``: this
-    endpoint only ever stores the flattened text, so a table-only DOCX is
-    correctly rejected here even though its data is real — there is nowhere
-    for that data to go through this path.
+    string; other formats (no structure available) keep the plain check. Tables
+    count too: the stored text carries them (#15370).
     """
-    if extracted is not None:
-        return extracted.has_usable_text_layer
-    return bool(content.strip())
+    return bool(content.strip()) and (extracted is None or extracted.has_usable_content)
 
 
 def _parse_upload_tags(tags_str) -> list:

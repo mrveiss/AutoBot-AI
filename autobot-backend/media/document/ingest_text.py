@@ -2,33 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Page-offset lookups and table rendering built on the canonical extractor.
+"""The text that an ingest path stores: a document's tables rendered once, the same way everywhere (#14970).
 
-Split out of ``media/document/extraction.py`` (#14970) once folding tables into
-ingest text pushed that module over ``MAX_LINES``. ``PageSpan`` and
-``render_plain`` stayed in ``extraction.py`` — ``knowledge/api.py`` imports
-``render_plain`` directly, and moving it would have meant touching that file's
-functions, several of which are already over the function-length ceiling from
-unrelated debt. Everything here is a pure consumer of ``extraction.py``'s
-``PageSpan``/``ExtractedDocument``, never the reverse, so the split carries no
-circular import.
+``render_tables`` is the one table renderer. ``render_text_and_tables`` puts the tables after a document's text;
+``with_tables_on_pages`` puts each PDF table on its own page, so that the page spans of the stored text cover it
+(#15370). Everything here is a pure consumer of ``extraction.py``, never the reverse, so there is no circular import.
 
-``render_tables``/``render_text_and_tables`` (#14970) are the one table
-renderer every table-bearing ingest consumer shares, instead of each inventing
-its own join the way PDF (dropped tables outright) and DOCX (forked its own
-pipe-join) used to. ``page_for_offset``/``pages_for_span``/``chunk_page_map``
-resolve a ``render_plain`` offset or a chunk back to the page(s) it came from.
+Which page a chunk came from is not answered here but where chunks are made, in ``knowledge/chunk_provenance.py``
+(#18407). It replaced the page lookups that this module held and nothing called (#15374).
 """
 
 from __future__ import annotations
 
 import re
-from typing import List, Sequence, Tuple
+from dataclasses import replace
+from typing import Any, Dict, List, Sequence
 
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from media.document.extraction import PAGE_MARKER_TEMPLATE, ExtractedDocument, PageSpan
+from media.document.extraction import PAGE_MARKER_TEMPLATE, ExtractedDocument
 
 logger = get_logger(__name__)
 
@@ -46,58 +39,6 @@ def strip_page_markers(text: str, marker: str = PAGE_MARKER_TEMPLATE) -> str:
     """
     pattern = re.escape(marker).replace(r"\{number\}", r"\d+")
     return re.sub(rf"^{pattern}\n?", "", text, flags=re.MULTILINE)
-
-
-def page_for_offset(spans: Sequence[PageSpan], offset: int) -> int | None:
-    """Return the page number containing *offset*, or ``None`` if outside them all.
-
-    An offset landing in the separator between two pages belongs to neither; the
-    caller decides what that means rather than being handed a silent guess.
-    """
-    for span in spans:
-        if span.start <= offset < span.end:
-            return span.number
-    return None
-
-
-def pages_for_span(spans: Sequence[PageSpan], start: int, end: int) -> Tuple[int, ...]:
-    """Return every page number a ``[start, end)`` range touches.
-
-    A chunk that straddles a page break genuinely comes from two pages. Reporting
-    only the first would silently mis-cite half its content, so this returns the
-    range and lets the caller record it.
-    """
-    if end <= start:
-        return ()
-    return tuple(span.number for span in spans if span.start < end and start < span.end)
-
-
-def chunk_page_map(spans: Sequence[PageSpan], chunks: Sequence[str], text: str) -> Tuple[Tuple[int, ...], ...]:
-    """Map each chunk of *text* to the page numbers it came from.
-
-    Chunkers return strings, not offsets, so the offsets are recovered by
-    scanning forward through *text*. Searching forward from the previous chunk's
-    end — rather than with :meth:`str.find` from zero — keeps repeated boilerplate
-    (headers, footers, recurring table scaffolding) from collapsing every
-    occurrence onto the first page it appeared on.
-    """
-    result: List[Tuple[int, ...]] = []
-    cursor = 0
-    for chunk in chunks:
-        if not chunk:
-            result.append(())
-            continue
-        start = text.find(chunk, cursor)
-        if start < 0:
-            # The chunker transformed the text (trimmed, normalized whitespace),
-            # so offsets cannot be recovered for this chunk. Report nothing
-            # rather than a wrong page.
-            result.append(())
-            continue
-        end = start + len(chunk)
-        result.append(pages_for_span(spans, start, end))
-        cursor = end
-    return tuple(result)
 
 
 DEFAULT_MAX_TABLE_CHARS = 20_000
@@ -159,6 +100,13 @@ def render_tables(tables: Sequence[Sequence[Sequence[str]]]) -> str:
     return rendered
 
 
+def _append_tables(text: str, table_text: str) -> str:
+    if not table_text:
+        return text
+    section = f"{TABLE_SECTION_MARKER}\n{table_text}"
+    return f"{text}\n\n{section}" if text.strip() else section
+
+
 def render_text_and_tables(document: ExtractedDocument) -> str:
     """Fold a document's tables into its flattened text, once.
 
@@ -167,9 +115,25 @@ def render_text_and_tables(document: ExtractedDocument) -> str:
     every ingest path (#14970). The page-marker text stays untouched: this
     only appends a table section, never wraps ``ExtractedDocument.text``.
     """
-    table_text = render_tables(document.tables)
-    if not table_text:
-        return document.text
-    if document.text.strip():
-        return f"{document.text}\n\n{TABLE_SECTION_MARKER}\n{table_text}"
-    return f"{TABLE_SECTION_MARKER}\n{table_text}"
+    return _append_tables(document.text, render_tables(document.tables))
+
+
+def with_tables_on_pages(document: ExtractedDocument) -> ExtractedDocument:
+    """*document* with each table at the end of the page it stands on (#15370).
+
+    For a caller that stores page spans: a table that follows the last page belongs to no page, and a passage from
+    it could not be cited. The size bound of :func:`max_table_chars` holds for all pages together.
+    """
+    tables_of: Dict[int, List[Any]] = {}
+    for number, table in zip(document.table_pages, document.tables):
+        tables_of.setdefault(number, []).append(table)
+    left = max_table_chars()
+    pages = []
+    for page in document.pages:
+        whole = render_tables(tables_of.get(page.number, ()))
+        table_text = whole[:left]
+        if len(table_text) < len(whole):
+            logger.warning("Tables of page %d cut from %d to %d characters", page.number, len(whole), len(table_text))
+        left -= len(table_text)
+        pages.append(replace(page, text=_append_tables(page.text, table_text)))
+    return replace(document, pages=tuple(pages))

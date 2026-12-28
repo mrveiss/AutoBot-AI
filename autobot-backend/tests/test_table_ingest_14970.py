@@ -8,7 +8,7 @@ PDF table extraction ran on every PDF (`extraction.py::_pdf_tables`, #14232) and
 reached no ingest path: `content_extraction.py` and `document_parser.py` both
 returned `extracted.text` and dropped `extracted.tables` on the floor for PDF,
 while DOCX forked its own local join. `render_tables`/`render_text_and_tables`
-(`media/document/provenance.py`) are the one renderer every table-bearing
+(`media/document/ingest_text.py`) are the one renderer every table-bearing
 consumer now shares.
 
 DOCX fixtures run locally (`python-docx` is present). PDF fixtures need `pypdf`
@@ -17,19 +17,21 @@ against the same real-fixture pattern the merged #13893/#14232 suites use and
 are marked `importorskip`, so they run in CI, not here.
 """
 
+import asyncio
 import io
 
 import pytest
 
 from autobot_shared.ssot_config import config
 from knowledge.connectors.content_extraction import extract_text_from_docx, extract_text_from_pdf
-from media.document.extraction import ExtractedDocument, extract_docx
-from media.document.provenance import (
+from media.document.extraction import ExtractedDocument, PageText, extract_docx, render_plain
+from media.document.ingest_text import (
     DEFAULT_MAX_TABLE_CHARS,
     TABLE_SECTION_MARKER,
     max_table_chars,
     render_tables,
     render_text_and_tables,
+    with_tables_on_pages,
 )
 from utils.document_extractors import DocumentExtractor
 from utils.document_parser import DocumentParser
@@ -174,7 +176,7 @@ def test_docx_table_text_is_identical_via_connector_and_parser_paths(tmp_path):
 @pytest.mark.asyncio
 async def test_docx_table_reaches_the_batch_ingest_path(tmp_path):
     path = tmp_path / "report.docx"
-    path.write_bytes(_docx_bytes_with_table())
+    await asyncio.to_thread(path.write_bytes, _docx_bytes_with_table())
 
     text = await DocumentExtractor.extract_from_docx(path)
     assert TABLE_SECTION_MARKER in text
@@ -215,3 +217,74 @@ def test_pdf_table_text_is_identical_via_connector_and_parser_paths(tmp_path):
     path.write_bytes(raw)
 
     assert extract_text_from_pdf(raw) == DocumentParser()._parse_pdf(path, {})
+
+
+# ---------------------------------------------------------------------------
+# The knowledge upload (#15370)
+# ---------------------------------------------------------------------------
+
+
+def _paged(*tables: tuple[int, list]) -> ExtractedDocument:
+    pages = (PageText(1, "first page"), PageText(2, ""), PageText(3, "third page"))
+    numbers = tuple(number for number, _table in tables)
+    cells = tuple(table for _number, table in tables)
+    return ExtractedDocument(format="pdf", text="", pages=pages, page_count=3, tables=cells, table_pages=numbers)
+
+
+def test_a_table_is_stored_on_the_page_it_stands_on():
+    """Page 2 has no text of its own, so its table is what makes it a page with text."""
+    document = with_tables_on_pages(_paged((1, [["a", "b"]]), (2, [["c", "d"]]), (2, [["e"]])))
+    text, spans = render_plain(document.pages)
+    assert {span.number: text[span.start : span.end] for span in spans} == {
+        1: f"first page\n\n{TABLE_SECTION_MARKER}\na | b",
+        2: f"{TABLE_SECTION_MARKER}\nc | d\n\ne",
+        3: "third page",
+    }
+
+
+def test_the_size_bound_holds_for_the_tables_of_all_pages_together(monkeypatch):
+    monkeypatch.setattr(config.misc, "document_max_table_chars", "7", raising=False)
+    document = with_tables_on_pages(_paged((1, [["abcde"]]), (2, [["fghij"]]), (3, [["klmno"]])))
+    rendered = [page.text for page in document.pages]
+    assert rendered[0].endswith("\nabcde") and rendered[1] == f"{TABLE_SECTION_MARKER}\nfg"
+    assert rendered[2] == "third page", "nothing is left for the last table, not even its heading"
+
+
+def test_a_document_without_tables_keeps_its_pages():
+    assert with_tables_on_pages(_paged()) == _paged()
+
+
+def _docx_with_only_a_table(cell: str) -> bytes:
+    pytest.importorskip("docx", reason="python-docx needed to synthesize a DOCX fixture")
+    from docx import Document
+
+    doc = Document()
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = cell
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+def test_the_upload_takes_a_docx_that_is_only_a_table():
+    from api.knowledge import _extract_file_content, _has_usable_content
+
+    content, extracted = _extract_file_content("prices.docx", _docx_with_only_a_table("Solo cell"))
+    assert content == f"{TABLE_SECTION_MARKER}\nSolo cell"
+    assert _has_usable_content(content, extracted)
+
+
+def test_the_upload_still_refuses_a_docx_whose_table_is_blank():
+    from api.knowledge import _extract_file_content, _has_usable_content
+
+    assert not _has_usable_content(*_extract_file_content("blank.docx", _docx_with_only_a_table(" ")))
+
+
+def test_the_upload_stores_a_pdf_table_with_its_page():
+    from api.knowledge import _extract_file_content, _has_usable_content
+    from knowledge.upload_pages import clean_upload_text
+
+    content, extracted = _extract_file_content("report.pdf", _pdf_bytes_with_table())
+    assert _has_usable_content(content, extracted)
+    stored, metadata = clean_upload_text(content, extracted, lambda text: text)
+    (span,) = metadata["page_spans"]
+    assert span["page"] == 1 and "Widget | 5" in stored[span["start"] : span["end"]]

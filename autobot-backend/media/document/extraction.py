@@ -20,14 +20,9 @@ string call :func:`render_pages`; callers that need per-page provenance read
 ``pages`` directly. That split is what lets page numbers reach retrieval as
 metadata instead of as marker text baked into the embedding (#13894).
 
-Page-offset lookups (``page_for_offset``/``pages_for_span``/``chunk_page_map``)
-and table rendering (``render_tables``/``render_text_and_tables``) live in
-:mod:`media.document.provenance` (#14970) — split out once folding tables into
-ingest text pushed this module over ``MAX_LINES``. ``PageSpan`` and
-``render_plain`` stayed here rather than moving with them, since
-``api/knowledge.py`` imports ``render_plain`` directly and this way that file
-needs no import-path change. Nothing in this module calls into
-``provenance.py``, so the split carries no circular import.
+Table rendering lives in :mod:`media.document.ingest_text` (#14970), which reads
+this module and is never called from it. ``PageSpan`` is here because
+``render_plain``, the one function that makes spans, is here.
 """
 
 from __future__ import annotations
@@ -180,6 +175,7 @@ class ExtractedDocument:
     pages: Tuple[PageText, ...] = ()
     page_count: int | None = None
     tables: Tuple[Any, ...] = ()
+    table_pages: Tuple[int, ...] = ()  # the page of each entry of ``tables``; empty for a format without pages
     info: Mapping[str, str] = field(default_factory=dict)
     # #13895: whether table extraction was actually run for this format. Without
     # it an empty ``tables`` means both "this document has no tables" and "we
@@ -342,14 +338,15 @@ def extract_pdf(raw: bytes) -> ExtractedDocument:
     reader = _pdf_reader(raw)
     pages = tuple(PageText(number=n, text=_pdf_page_text(page, n)) for n, page in enumerate(reader.pages, start=1))
     info = reader.metadata or {}
-    tables, tables_attempted = _pdf_tables(raw)
+    numbered_tables, tables_attempted = _pdf_tables(raw)
     return ExtractedDocument(
         format="pdf",
         text=render_pages(pages),
         pages=pages,
         page_count=len(pages),
         info=_pdf_info(info),
-        tables=tables,
+        tables=tuple(table for _number, table in numbered_tables),
+        table_pages=tuple(number for number, _table in numbered_tables),
         tables_attempted=tables_attempted,
     )
 
@@ -391,10 +388,10 @@ def max_table_pages() -> int:
     return value
 
 
-def _pdf_tables(raw: bytes) -> Tuple[Tuple[Any, ...], bool]:
+def _pdf_tables(raw: bytes) -> Tuple[Tuple[Tuple[int, Any], ...], bool]:
     """Extract tables with pdfplumber, reporting whether it ran (#14232).
 
-    Returns ``(tables, attempted)``. ``attempted`` is the field that keeps an
+    Returns ``(tables, attempted)``, each table with its page number. ``attempted`` is the field that keeps an
     empty result honest: ``([], True)`` means the document has no tables, and
     ``([], False)`` means nothing looked. #13895 introduced that distinction
     because PDF returned a bare ``[]`` unconditionally while DOCX did real work.
@@ -414,8 +411,8 @@ def _pdf_tables(raw: bytes) -> Tuple[Tuple[Any, ...], bool]:
     try:
         with pdfplumber.open(io.BytesIO(raw)) as document:
             tables = [
-                _normalize_table(table)
-                for page in document.pages[:max_pages]
+                (number, _normalize_table(table))
+                for number, page in enumerate(document.pages[:max_pages], start=1)
                 for table in (page.extract_tables() or [])
                 if table
             ]

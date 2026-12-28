@@ -58,6 +58,8 @@ rollup for every probe registered via `api.system_health.register_health_probe`.
 - `users_database` (#23431) says whether the database with the user accounts answers. `data.pool` holds the
   connection pool's `size`, `in_use` and `overflow`; a failure is named by its class only. A deployment mode without
   that database reports `not_applicable`.
+- `ocr` (#14511) says whether scanned pages can be read. `degraded` names what is missing: a Python package or the
+  `tesseract` program. Documents with a text layer are not affected.
 - The top-level `status` is degraded if any probe is degraded, down if any
   probe is down, otherwise healthy.
 

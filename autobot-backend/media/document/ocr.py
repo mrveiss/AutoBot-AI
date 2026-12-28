@@ -255,7 +255,8 @@ def ocr_availability() -> Tuple[bool, str]:
     try:
         pytesseract.get_tesseract_version()
     except Exception as exc:
-        return False, f"the tesseract binary is not usable: {exc}"
+        logger.info("tesseract did not answer: %s", exc)
+        return False, f"the tesseract binary is not usable ({type(exc).__name__})"
 
     return True, ""
 
@@ -396,7 +397,7 @@ def _ocr_one_page(document, number: int, dpi: int, pytesseract) -> str:
 
 
 def ocr_environment_report() -> Dict[str, object]:
-    """Diagnostic snapshot for a health endpoint or a support bundle.
+    """Diagnostic snapshot, reported by the health probe ``api/ocr_health.py`` (#14511).
 
     #13885 was invisible for months because nothing ever asked whether the OCR
     stack was reachable. This makes that question answerable without running a
