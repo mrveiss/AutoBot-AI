@@ -714,7 +714,7 @@ watch(() => props.show, (newValue) => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 
