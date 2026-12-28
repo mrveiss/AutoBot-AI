@@ -14,7 +14,7 @@ import { createLogger } from '@/utils/debugUtils'
 import {
   browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition, type SpeechResultEvent,
 } from '@/composables/browserSpeech'
-import { canRecord, isMicRefusal, recordUtterance, transcribeSpeech } from '@/composables/localSpeech'
+import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech } from '@/composables/localSpeech'
 import { canOpenMic } from '@/composables/micCapture'
 import { usePreferences } from '@/composables/usePreferences'
 
@@ -23,12 +23,13 @@ const logger = createLogger('useComposerVoice')
 /** What a running dictation reports, whichever engine it uses. */
 interface DictationEvents {
   started: () => void
+  limitReached: () => void
   /** Recorded; the words are being worked out. */
   transcribing: () => void
   heard: (text: string) => void
   ended: () => void
-  /** It ended without a transcript; the message says why, when there is something to say. */
-  failed: (messageKey: string | null, tone?: 'info' | 'error') => void
+  /** It ended without a transcript; the messages say why, when there is something to say. */
+  failed: (messageKeys: string[], tone?: 'info' | 'error') => void
   /** The browser's recogniser has no network. */
   offline: () => void
 }
@@ -55,7 +56,7 @@ function browserDictation(rec: Recognition, language: string, on: DictationEvent
   rec.onerror = (event) => {
     logger.error('Voice recognition error:', event.error)
     if (event.error === 'network') return on.offline()
-    on.failed(event.error === 'not-allowed' ? 'chat.input.micDenied' : null)
+    on.failed(event.error === 'not-allowed' ? ['chat.input.micDenied'] : [])
   }
   return { engine: 'browser', start: () => rec.start(), stop: () => rec.stop(), abort: () => rec.abort() }
 }
@@ -68,12 +69,14 @@ function localDictation(language: string, on: DictationEvents): Dictation {
     on.transcribing()
     try {
       const { text, notice } = await transcribeSpeech(audio, language, request.signal)
-      if (notice) return on.failed(notice.messageKey, notice.tone)
+      // A toast carries no link, so it says where a recording the server kept is found.
+      const kept = notice?.recordingId ? ['chat.input.recordingKept'] : []
+      if (notice) return on.failed([notice.messageKey, ...kept], notice.tone)
       if (text) on.heard(text)
       on.ended()
     } catch (err) {
       logger.error('Dictation could not be transcribed:', err)
-      on.failed('chat.voice.session.transcriptionFailed')
+      on.failed(['chat.voice.session.transcriptionFailed'])
     }
   }
 
@@ -83,10 +86,11 @@ function localDictation(language: string, on: DictationEvents): Dictation {
     start: () => {
       recording = recordUtterance({
         started: on.started,
+        limitReached: on.limitReached,
         finished: (audio) => void transcribe(audio),
         failed: (error) => {
           logger.error('Microphone could not be opened:', error)
-          on.failed(isMicRefusal(error) ? 'chat.input.micDenied' : 'chat.voice.session.micInitFailed')
+          on.failed([isMicRefusal(error) ? 'chat.input.micDenied' : 'chat.voice.session.micInitFailed'])
         },
       })
     },
@@ -117,13 +121,18 @@ export function useComposerVoice(messageText: Ref<string>) {
   function eventsFor(current: () => boolean): DictationEvents {
     return {
       started: () => { if (current()) isVoiceRecording.value = true },
+      limitReached: () => {
+        if (!current()) return
+        stopping = true // it ends by itself, as after a press
+        showToast(t('chat.voice.recordingLimit', { minutes: maxUtteranceMinutes() }), 'info')
+      },
       transcribing: () => { if (current()) isTranscribing.value = true },
       heard: (text) => { if (current()) messageText.value = text },
       ended: () => { if (current()) clear() },
-      failed: (messageKey, tone = 'error') => {
+      failed: (messageKeys, tone = 'error') => {
         if (!current()) return
         clear()
-        if (messageKey) showToast(t(messageKey), tone)
+        if (messageKeys.length > 0) showToast(messageKeys.map((key) => t(key)).join(' '), tone)
       },
       offline: () => {
         if (!current()) return

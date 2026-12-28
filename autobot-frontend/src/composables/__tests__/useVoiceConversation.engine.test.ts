@@ -52,12 +52,14 @@ vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
 
 import apiClient from '@/utils/ApiClient'
-import { browserRecogniser, browserSpeechChosen, setBrowserSpeechChosen } from '../browserSpeech'
+import { browserRecogniser, browserSpeechChosen, browserSpeechFor, setBrowserSpeechChosen } from '../browserSpeech'
 import { _resetForTests, useVoiceConversation, type ConversationMode } from '../useVoiceConversation'
+import { MAX_UTTERANCE_MS } from '../localSpeech'
 import { FakeRecorder, installMicrophone, removeMicrophone } from './microphoneFake'
 
 class FakeRecognition {
   static made: FakeRecognition[] = []
+  static late = false // a real one reports its start and end only later
   continuous = false
   interimResults = false
   lang = ''
@@ -65,8 +67,8 @@ class FakeRecognition {
   onresult: ((event: unknown) => void) | null = null
   onend: (() => void) | null = null
   onerror: ((event: { error: string }) => void) | null = null
-  start = () => this.onstart?.()
-  stop = () => this.onend?.()
+  start = () => { if (!FakeRecognition.late) this.onstart?.() }
+  stop = () => { if (!FakeRecognition.late) this.onend?.() }
   abort = vi.fn()
   constructor() { FakeRecognition.made.push(this) }
 }
@@ -87,7 +89,9 @@ beforeEach(() => {
   useVoiceConversation().cleanup()
   _resetForTests()
   setBrowserSpeechChosen(false) // also forgets an earlier 'no network'
+  browserSpeechFor('ada')
   FakeRecognition.made = []
+  FakeRecognition.late = false
   win.SpeechRecognition = FakeRecognition
   win.webkitSpeechRecognition = FakeRecognition
   m.speechEnd = null
@@ -156,6 +160,38 @@ describe('without the user\'s choice', () => {
     expect(voice.state.value).toBe('listening')
   })
 
+  it.each([
+    [202, { status: 'queued', recording_id: 41 }, [41]],
+    [507, { detail: 'full' }, []],
+  ])('a given-up turn answered with %i leaves only the link to a kept recording', async (status, body, ids) => {
+    let answer: (response: Response) => void = () => undefined
+    vi.mocked(apiClient.callRaw).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
+    const voice = converse('walkie-talkie')
+    voice.startListening()
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    voice.stopListening()
+    voice.deactivate()
+    answer(new Response(JSON.stringify(body), { status }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(voice.transcriptionNotices.value.map((notice) => notice.recordingId)).toEqual(ids)
+  })
+
+  it('ends a forgotten recording at the limit, sends it and says so', async () => {
+    vi.useFakeTimers()
+    try {
+      const voice = converse('walkie-talkie')
+      voice.startListening()
+      await vi.advanceTimersByTimeAsync(MAX_UTTERANCE_MS - 1)
+      expect(FakeRecorder.last?.state).toBe('recording')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(FakeRecorder.last?.state).toBe('inactive')
+      expect(voice.errorMessage.value).not.toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything()))
+  })
+
   it('closes a full-duplex microphone that opened after the conversation was closed', async () => {
     const track = installMicrophone()
     const voice = useVoiceConversation()
@@ -204,6 +240,41 @@ describe('with the user\'s choice', () => {
     expect(FakeRecognition.made).toHaveLength(2)
   })
 
+  it('two presses before the recogniser has started make one, which a withdrawal stops', async () => {
+    FakeRecognition.late = true
+    setBrowserSpeechChosen(true)
+    const voice = converse('walkie-talkie')
+    voice.startListening()
+    voice.startListening()
+    expect(FakeRecognition.made).toHaveLength(1)
+    setBrowserSpeechChosen(false)
+    await vi.waitFor(() => expect(FakeRecognition.made[0].abort).toHaveBeenCalled())
+  })
+
+  it('a start reported after the conversation was closed changes nothing', () => {
+    FakeRecognition.late = true
+    setBrowserSpeechChosen(true)
+    const voice = converse('walkie-talkie')
+    voice.startListening()
+    voice.deactivate()
+    FakeRecognition.made[0].onstart?.()
+    expect(voice.state.value).toBe('idle')
+  })
+
+  it('does not open the microphone again when the network is missed only after Stop', () => {
+    FakeRecognition.late = true
+    setBrowserSpeechChosen(true)
+    const voice = converse('walkie-talkie')
+    voice.startListening()
+    FakeRecognition.made[0].onstart!()
+    voice.stopListening()
+    FakeRecognition.made[0].onerror!({ error: 'network' })
+    FakeRecognition.made[0].onend!()
+    expect(FakeRecorder.last).toBeNull()
+    expect(voice.state.value).toBe('idle')
+    expect(voice.errorMessage.value).not.toBe('')
+  })
+
   it('realtime starts no recogniser and no recording of its own', () => {
     setBrowserSpeechChosen(true)
     const voice = converse('realtime-webrtc')
@@ -246,7 +317,9 @@ describe('browserRecogniser', () => {
   it('keeps the choice across a reload, and takes only a recorded choice for one', async () => {
     const stored = async () => {
       vi.resetModules()
-      return (await import('../browserSpeech')).browserSpeechChosen.value
+      const reloaded = await import('../browserSpeech')
+      reloaded.browserSpeechFor('ada')
+      return reloaded.browserSpeechChosen.value
     }
     localStorage.clear()
     expect(await stored()).toBe(false)
@@ -254,6 +327,36 @@ describe('browserRecogniser', () => {
     expect(await stored()).toBe(true)
     setBrowserSpeechChosen(false)
     expect(await stored()).toBe(false)
+  })
+})
+
+describe('on a shared computer', () => {
+  it('the next person has not chosen anything, and the first finds their own choice again', () => {
+    setBrowserSpeechChosen(true)
+    browserSpeechFor(null) // signed out
+    expect(browserRecogniser()).toBeNull()
+    browserSpeechFor('grace')
+    expect(browserRecogniser()).toBeNull()
+    browserSpeechFor('ada')
+    expect(browserRecogniser()).not.toBeNull()
+  })
+
+  it('a sign-out stops a recogniser that is listening', async () => {
+    setBrowserSpeechChosen(true)
+    converse('walkie-talkie').startListening()
+    browserSpeechFor(null)
+    await vi.waitFor(() => expect(FakeRecognition.made[0].abort).toHaveBeenCalled())
+  })
+})
+
+describe('a choice that cannot be stored', () => {
+  it('is still withdrawn for the next page load', () => {
+    setBrowserSpeechChosen(true)
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+    setBrowserSpeechChosen(false)
+    full.mockRestore()
+    browserSpeechFor('ada') // the next page load
+    expect(browserSpeechChosen.value).toBe(false)
   })
 })
 

@@ -89,10 +89,12 @@ describe('VoiceConversationNotices (#22349)', () => {
     const props = { error: null, showInsecureContext: true, origin: 'o' }
     const wrapper = mount(VoiceConversationNotices, { props, global })
     expect(wrapper.text()).not.toContain('chat.voice.walkieTalkieFallback')
+    vi.stubGlobal('SpeechRecognition', class {})
     browserSpeechChosen.value = true
     await nextTick()
     expect(wrapper.text()).toContain('chat.voice.walkieTalkieFallback')
     browserSpeechChosen.value = false
+    vi.unstubAllGlobals()
   })
 })
 

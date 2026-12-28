@@ -23,7 +23,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
-import { canRecord, isMicRefusal, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
+import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
@@ -77,7 +77,8 @@ const MAX_SILENCE_THRESHOLD_MS = 3000
 const silenceThreshold = ref(DEFAULT_SILENCE_THRESHOLD_MS)
 const audioLevel = ref(0)
 
-let _recognition: Recognition | null = null
+let _recognition: Recognition | null = null // from start() to its end, so there is never a second one
+let _stopAsked = false // the user ended the turn; the recogniser has not reported its end yet
 let _voiceUnsubscribe: (() => void) | null = null
 let _vadAudioCtx: AudioContext | null = null
 let _vadRun = 0 // counts teardowns, so a microphone that opens after one is closed again
@@ -240,18 +241,20 @@ async function _initVad(): Promise<void> {
     const stream = await openMicStream()
     if (run !== _vadRun) return stream.getTracks().forEach((t) => t.stop())
     _micStream = stream
-    _vadAudioCtx = new AudioContext()
-    await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
+    const context = new AudioContext()
+    _vadAudioCtx = context
+    await context.audioWorklet.addModule('/audio-vad-processor.js')
+    if (run !== _vadRun) return // the teardown closed both; a later start has its own
 
-    const source = _vadAudioCtx.createMediaStreamSource(_micStream)
-    _vadNode = new AudioWorkletNode(_vadAudioCtx, 'vad-processor', {
+    const source = context.createMediaStreamSource(stream)
+    _vadNode = new AudioWorkletNode(context, 'vad-processor', {
       // #12505: derive the worklet silence window from the single
       // tolerance knob so full-duplex barge-in endpointing matches
       // hands-free (was a hardcoded ~21ms cutoff).
       processorOptions: {
         offsetFrames: _silenceMsToOffsetFrames(
           silenceThreshold.value,
-          _vadAudioCtx.sampleRate,
+          context.sampleRate,
         ),
       },
     })
@@ -328,6 +331,9 @@ function _startRecording(): void {
       state.value = 'listening'
       currentTranscript.value = ''
     },
+    limitReached: () => {
+      errorMessage.value = i18n.global.t('chat.voice.recordingLimit', { minutes: maxUtteranceMinutes() })
+    },
     finished: (audio) => {
       _recording = null
       if (audio) _recogniseTurn(audio)
@@ -346,7 +352,7 @@ function _startRecording(): void {
 
 function _startListeningInternal(): void {
   if (state.value === 'listening') return
-  if (!isActive.value) return
+  if (!isActive.value || _recognition) return // one that is still starting counts as well
 
   const recogniser = browserRecogniser()
   if (recogniser) _startBrowserRecognition(recogniser)
@@ -357,6 +363,7 @@ function _startListeningInternal(): void {
 /** Listen with the browser's own recogniser, which the user has chosen. */
 function _startBrowserRecognition(recogniser: Recognition): void {
   _recognition = recogniser
+  _stopAsked = false
   _recognition.continuous = mode.value === 'full-duplex'
   _recognition.interimResults = true
   _recognition.lang = browserLanguageTag(_getShortLanguage())
@@ -410,7 +417,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
         if (state.value === 'idle' && mode.value === 'full-duplex') _startListeningInternal()
       }, 100)
     }
-    _recognition = null
+    if (_recognition === recogniser) _recognition = null
   }
 
   _recognition.onerror = (event) => {
@@ -421,6 +428,12 @@ function _startBrowserRecognition(recogniser: Recognition): void {
     } else if (event.error === 'network') {
       // #1329: the browser's engine needs internet, AutoBot's own does not
       browserSpeechOffline()
+      if (_stopAsked) {
+        // The turn is over: its end sends the words heard so far, and the microphone stays closed.
+        if (!currentTranscript.value.trim()) errorMessage.value = _say('transcriptionFailed')
+        state.value = 'idle'
+        return
+      }
       recogniser.onend = null // its end would reset the turn that starts here
       _sendWs({ type: 'stop_listening' })
       state.value = 'idle'
@@ -438,13 +451,19 @@ function _startBrowserRecognition(recogniser: Recognition): void {
     state.value = 'idle'
   }
 
-  _recognition.start()
+  try {
+    _recognition.start()
+  } catch (e) {
+    logger.error('Voice recognition failed to start:', e)
+    _stopRecognition()
+    errorMessage.value = _say('speechError')
+  }
 }
 
 function _stopRecognition(): void {
   if (_recognition) {
     // Silenced first: the end and the 'aborted' error it still reports belong to no turn any more.
-    _recognition.onresult = _recognition.onend = _recognition.onerror = null
+    _recognition.onstart = _recognition.onresult = _recognition.onend = _recognition.onerror = null
     try { _recognition.abort() } catch { /* ignore */ }
     _recognition = null
     _sendWs({ type: 'stop_listening' })
@@ -552,10 +571,12 @@ function _dispatchTranscript(text: string): void {
 // ─── Own recognition: speech detector and transcription (#1030) ───
 
 /** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
-async function _transcribe(audio: Blob): Promise<string> {
+async function _transcribe(audio: Blob, turn: number): Promise<string> {
   _transcribeController?.abort()
   _transcribeController = new AbortController()
   const { text, notice } = await transcribeSpeech(audio, _getShortLanguage(), _transcribeController.signal)
+  // A turn that was given up leaves only the link to a recording the server kept.
+  if (turn !== _turn && !notice?.recordingId) return ''
   // A transcript that came back clears an earlier refusal, not the link to a queued recording.
   transcriptionNotices.value = notice
     ? withNotice(transcriptionNotices.value, notice)
@@ -567,7 +588,7 @@ async function _transcribe(audio: Blob): Promise<string> {
 function _recogniseTurn(audio: Blob): void {
   const turn = ++_turn
   state.value = 'processing'
-  _transcribe(audio)
+  _transcribe(audio, turn)
     .then((text) => {
       if (turn !== _turn) return
       if (text && isActive.value) _dispatchTranscript(text)
@@ -820,6 +841,7 @@ export function useVoiceConversation() {
     if (_recording) {
       _recording.finish()
     } else if (_recognition && mode.value !== 'full-duplex') {
+      _stopAsked = true
       _recognition.stop()
     } else {
       _stopRecognition() // silenced, because the end of a full-duplex recogniser starts the next one

@@ -41,14 +41,14 @@
         </li>
       </ol>
       <!-- Only the browser's own recogniser listens without a trusted certificate (#20094). -->
-      <p v-if="browserSpeechChosen" class="mt-1 text-[var(--aui-color-text-muted)]">{{ $t('chat.voice.walkieTalkieFallback') }}</p>
+      <p v-if="browserSpeechInUse()" class="mt-1 text-[var(--aui-color-text-muted)]">{{ $t('chat.voice.walkieTalkieFallback') }}</p>
     </BaseAlert>
   </div>
 </template>
 
 <script setup lang="ts">
 import { BaseAlert } from '@autobot/ui'
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechInUse } from '@/composables/browserSpeech'
 import { recordingRoute, type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 
 defineProps<{

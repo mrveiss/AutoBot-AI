@@ -57,6 +57,7 @@ describe('useVoiceConversationView (#22349)', () => {
     const { voice, view } = viewFor('idle', 'walkie-talkie')
     voice.micAccessAvailable.value = false
     expect(view.showInsecureContextWarning.value).toBe(true) // #20094: AutoBot's own recognition records
+    vi.stubGlobal('SpeechRecognition', class {})
     browserSpeechChosen.value = true
     expect(view.showInsecureContextWarning.value).toBe(false)
     voice.mode.value = 'hands-free'
@@ -64,6 +65,7 @@ describe('useVoiceConversationView (#22349)', () => {
     voice.micAccessAvailable.value = true
     expect(view.showInsecureContextWarning.value).toBe(false)
     browserSpeechChosen.value = false
+    vi.unstubAllGlobals()
   })
 
   it('reports the connection only for full-duplex and realtime, from each one\'s own state', () => {

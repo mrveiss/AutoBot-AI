@@ -87,6 +87,7 @@
       :max-characters="MAX_CHARACTERS"
       :near-limit="isNearLimit"
       :voice-recording="isVoiceRecording"
+      :transcribing="isTranscribing"
       :hidden-active="hiddenActive"
     />
 

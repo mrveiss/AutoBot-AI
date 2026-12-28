@@ -225,6 +225,16 @@ describe('useComposerVoice with AutoBot\'s own recognition (#20094)', () => {
     expect(isVoiceRecording.value).toBe(false)
   })
 
+  it('says where a recording is that the server finishes in the background', async () => {
+    vi.mocked(apiClient.callRaw).mockResolvedValue(answer(202, { status: 'queued', recording_id: 41 }))
+    const { toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    await recording()
+    toggleVoiceInput()
+    await vi.waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('transcriber.queued.background chat.input.recordingKept', 'info'))
+  })
+
   it('goes over to AutoBot\'s own when the browser\'s recogniser has no network', async () => {
     browserSpeechChosen.value = true
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))

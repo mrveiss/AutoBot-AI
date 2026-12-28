@@ -90,10 +90,11 @@ hands-free, walkie-talkie, full-duplex and dictation in the chat box.
 
 A browser may have speech recognition of its own, which can send the recording to the browser maker's servers. AutoBot
 does not use it unless the user turns on **Use the browser's speech recognition** in the voice settings (off by
-default, kept per browser). It then serves walkie-talkie, full-duplex and dictation; hands-free always uses AutoBot's.
+default, kept per person and browser). It then serves walkie-talkie, full-duplex and dictation; hands-free always uses AutoBot's.
 If the browser's recognition has no network, AutoBot's own takes over; the other way round never happens.
 
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
+One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
 ## API routes
 

@@ -9,7 +9,7 @@
  */
 import { computed, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { browserSpeechChosen } from '@/composables/browserSpeech'
+import { browserSpeechInUse } from '@/composables/browserSpeech'
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { ConversationState, useVoiceConversation } from '@/composables/useVoiceConversation'
 
@@ -83,7 +83,7 @@ export function useVoiceConversationView(voice: VoiceConversation, hintKeys: Voi
   // The mode records through getUserMedia but the browser cannot provide it (#1059). Only walkie-talkie with the
   // browser's own recogniser does without (#20094).
   const showInsecureContextWarning = computed(
-    () => (isAutoMode.value || !browserSpeechChosen.value) && !voice.micAccessAvailable.value
+    () => (isAutoMode.value || !browserSpeechInUse()) && !voice.micAccessAvailable.value
   )
 
   const stateIcon = computed(() => stateIconFor(voice.state.value))

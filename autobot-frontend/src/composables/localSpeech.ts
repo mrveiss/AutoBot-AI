@@ -6,6 +6,7 @@
  * Speech recognised by AutoBot itself: record one utterance, send it to `/api/voice/transcribe` (#1329, #20094).
  * Shared by the voice conversation and the composer's dictation.
  */
+import { getEnvPositiveInt } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import appConfig from '@/config/AppConfig.js'
 import { openMicStream } from '@/composables/micCapture'
@@ -22,9 +23,15 @@ const logger = createLogger('localSpeech')
 // In order of preference: Safari records none of the WebM kinds.
 const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
 
+// A press that is forgotten must not record until the tab is closed. Well under the length the server leaves to a
+// background run (AUTOBOT_AUDIO_DECODE_MAX_SECONDS, 10 minutes by default).
+export const MAX_UTTERANCE_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_MAX_UTTERANCE_MS', 300000)
+
 export interface UtteranceEvents {
   /** The microphone is open and recording. */
   started: () => void
+  /** The utterance reached MAX_UTTERANCE_MS and ends here; `finished` follows. */
+  limitReached: () => void
   /** The recording after `finish()`, or null when nothing was recorded. */
   finished: (audio: Blob | null) => void
   failed: (error: Error) => void
@@ -37,6 +44,9 @@ export interface UtteranceRecording {
   cancel: () => void
 }
 
+/** The limit in whole minutes, for the message that names it. */
+export const maxUtteranceMinutes = (): number => Math.max(1, Math.round(MAX_UTTERANCE_MS / 60000))
+
 export function canRecord(): boolean {
   return typeof MediaRecorder !== 'undefined'
 }
@@ -46,12 +56,22 @@ export function isMicRefusal(error: Error): boolean {
   return error.name === 'NotAllowedError' || error.name === 'NotFoundError'
 }
 
-/** Record until `finish()` or `cancel()`. Both also work while the browser still asks for the microphone. */
+/** Record until `finish()`, `cancel()` or the length limit. Both calls work while the browser still asks, too. */
 export function recordUtterance(events: UtteranceEvents): UtteranceRecording {
   let recorder: MediaRecorder | null = null
   let stream: MediaStream | null = null
   let ended = false
-  const release = () => stream?.getTracks().forEach((track) => track.stop())
+  let limit: ReturnType<typeof setTimeout> | undefined
+  const release = () => {
+    clearTimeout(limit)
+    stream?.getTracks().forEach((track) => track.stop())
+  }
+  const finish = () => {
+    if (ended) return
+    ended = true
+    if (recorder) recorder.stop() // its onstop hands the recording over
+    else events.finished(null)
+  }
 
   const open = async (): Promise<void> => {
     try {
@@ -62,6 +82,10 @@ export function recordUtterance(events: UtteranceEvents): UtteranceRecording {
         ended = true
         events.finished(audio.size > 0 ? audio : null)
       })
+      limit = setTimeout(() => {
+        events.limitReached()
+        finish()
+      }, MAX_UTTERANCE_MS)
       events.started()
     } catch (e) {
       release()
@@ -73,12 +97,7 @@ export function recordUtterance(events: UtteranceEvents): UtteranceRecording {
   void open()
 
   return {
-    finish: () => {
-      if (ended) return
-      ended = true
-      if (recorder) recorder.stop() // its onstop hands the recording over
-      else events.finished(null)
-    },
+    finish,
     cancel: () => {
       ended = true
       if (recorder) recorder.onstop = null
