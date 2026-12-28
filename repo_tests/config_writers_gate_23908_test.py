@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import keys_added_over_base
+from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint._parse_cache import parse
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _NAMES_A_CONFIG_FILE = re.compile(r"base_config_file|settings_file|[\"'/]settings\.json|[\"'/]config\.yaml")
 _WRITE_CALLS = {"write_atomically", "write_private_file", "write_text", "write_bytes", "_write_settings"}
@@ -36,14 +40,32 @@ _UNCHECKED = {
 }
 
 
+def _is_production(relative: str) -> bool:
+    folders = relative.split("/")[:-1]
+    return not is_test_filename(relative.rsplit("/", 1)[-1]) and not {"tests", "testkit"} & set(folders)
+
+
+def _backend_modules(root: Path) -> list[str]:
+    try:
+        tracked = tracked_paths(root, "autobot-backend/*.py")
+    except EmptyEnumeration:
+        return []
+    return [relative for relative in tracked if _is_production(relative)]
+
+
+REACH = declare(
+    "config-writers-gate-23908",
+    discover=_backend_modules,
+    what="non-test python source",
+    roots=("autobot-backend",),
+    growth=300,
+)
+
+
 def _production_modules():
-    backend = repo_root() / "autobot-backend"
-    for path in backend.rglob("*.py"):
-        relative = path.relative_to(backend).as_posix()
-        if path.name.endswith("_test.py") or path.name.startswith("test_"):
-            continue
-        if "tests" not in relative.split("/") and not relative.startswith("testkit/"):
-            yield relative, path.read_text(encoding="utf-8")
+    for relative in REACH.examined(repo_root()):
+        source = (repo_root() / relative).read_text(encoding="utf-8")
+        yield relative.removeprefix("autobot-backend/"), source
 
 
 def _name(call: ast.Call) -> str:
