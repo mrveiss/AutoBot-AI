@@ -142,6 +142,7 @@ _FALLBACK_MAPPING: Dict[str, int] = {
     "temp": 9,
     "audit": 10,
     "analytics": 11,
+    "mcp_tracker": 12,
     "testing": 13,
     "celery_broker": 14,
     "celery_results": 15,
@@ -207,6 +208,7 @@ class RedisDatabase(Enum):
     TEMP = _FALLBACK_MAPPING["temp"]
     AUDIT = _FALLBACK_MAPPING["audit"]
     ANALYTICS = _FALLBACK_MAPPING["analytics"]
+    MCP_TRACKER = _FALLBACK_MAPPING["mcp_tracker"]
     TESTING = _FALLBACK_MAPPING["testing"]
     CELERY_BROKER = _FALLBACK_MAPPING["celery_broker"]
     CELERY_RESULTS = _FALLBACK_MAPPING["celery_results"]

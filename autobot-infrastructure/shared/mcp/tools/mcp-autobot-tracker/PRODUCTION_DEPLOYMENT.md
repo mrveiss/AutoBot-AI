@@ -21,7 +21,7 @@ The MCP AutoBot Tracker is a comprehensive Model Context Protocol (MCP) server t
 - **11 actionable insights generated** with 95% confidence patterns
 - **VM health monitoring** for all 6 distributed services
 - **Background monitoring** with automatic error detection
-- **Knowledge base integration** (Redis DB 1) for persistent learning
+- **Knowledge base integration** (the `knowledge` database) for persistent learning
 
 ### 🏗️ Architecture Components
 
@@ -31,7 +31,7 @@ MCP AutoBot Tracker Architecture:
 │   ├── 9 MCP Tools (ingest_chat, get_unfinished_tasks, etc.)
 │   ├── 5 MCP Resources (conversations, tasks, errors, etc.)
 │   └── Real-time background monitoring
-├── Redis Integration (DB 10)
+├── Redis Integration (`mcp_tracker` database)
 │   ├── Task storage and correlation
 │   ├── Error pattern tracking
 │   └── Conversation session management
@@ -42,7 +42,7 @@ MCP AutoBot Tracker Architecture:
 │   ├── AI Stack (<aiml-ip>:8080)
 │   ├── Browser (<browser-ip>:3000)
 │   └── Backend (<backend-ip>:8001)
-└── Knowledge Base Integration (Redis DB 1)
+└── Knowledge Base Integration (`knowledge` database)
     ├── Pattern analysis and insights
     ├── System context correlation
     └── Proactive error prediction
@@ -80,10 +80,9 @@ cd mcp-autobot-tracker
    ```
 
 3. **Configure Settings**
-   ```bash
-   cp config.example.json config.json
-   # Edit config.json with your settings
-   ```
+
+   Redis settings come from the platform's `.env`. The installer writes them to `redis.env`
+   (mode 600), which the service reads; run it again after changing them.
 
 4. **Verify Installation**
    ```bash
@@ -94,15 +93,15 @@ cd mcp-autobot-tracker
 
 ### Required Configuration Files
 
-- **`config.json`**: Main configuration (Redis settings, monitoring paths)
+- **`redis.env`**: written by the installer from the platform's `.env` (Redis settings and the log directory)
 - **`claude_desktop_config.json`**: Claude Desktop MCP integration
 - **Production environment variables**: Set NODE_ENV=production
 
 ### Redis Database Layout
 
-- **DB 0**: Main AutoBot application data
-- **DB 1**: Knowledge base and insights (shared with AutoBot)
-- **DB 10**: MCP tracker data (conversations, tasks, errors)
+- **`main`**: Main AutoBot application data
+- **`knowledge`**: Knowledge base and insights (shared with AutoBot)
+- **`mcp_tracker`**: MCP tracker data (conversations, tasks, errors)
 
 ### Network Configuration
 
@@ -256,7 +255,7 @@ Finally, use get_insights to identify patterns in the issues we're tracking.
 ### Access Control
 
 - Service runs with minimal required permissions
-- Redis access limited to dedicated database (DB 10)
+- Redis access limited to dedicated database (`mcp_tracker`)
 - File system access restricted to AutoBot data directories
 - Network connections only to verified AutoBot services
 

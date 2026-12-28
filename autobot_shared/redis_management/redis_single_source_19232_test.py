@@ -26,8 +26,8 @@ from autobot_shared.redis_management.connection_manager import RedisConnectionMa
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.database_overrides import apply_overrides, override_problems
 
-#: main moves to an undeclared number, knowledge onto main's vacated one.
-_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "12", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"}
+#: main and knowledge swap: every number 0-15 is declared (#19389), so a move needs the other to move too.
+_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"}
 _ENV = ("REDIS_HOST", "AUTOBOT_REDIS_HOST", "REDIS_PORT", "AUTOBOT_REDIS_PORT", "REDIS_PASSWORD")
 _ENV += ("AUTOBOT_REDIS_PASSWORD", "REDIS_USERNAME", "AUTOBOT_REDIS_USERNAME", "AUTOBOT_REDIS_TLS_ENABLED")
 
@@ -72,12 +72,12 @@ def _clean_env(monkeypatch):
 
 
 def test_the_override_moves_main_and_knowledge_and_their_aliases(overridden):
-    assert (database_number("main"), database_number("knowledge")) == (12, 0)
-    assert (database_number("memory"), database_number("facts")) == (12, 0), "aliases follow their target"
+    assert (database_number("main"), database_number("knowledge")) == (1, 0)
+    assert (database_number("memory"), database_number("facts")) == (1, 0), "aliases follow their target"
 
 
 def test_the_canonical_client_follows_the_override(overridden, manager):
-    assert manager.resolve_db_config("main").db == 12
+    assert manager.resolve_db_config("main").db == 1
     assert manager.resolve_db_config("knowledge").db == 0
 
 
@@ -87,8 +87,8 @@ def test_a_yaml_entry_takes_its_number_from_the_one_table(overridden):
 
 
 def test_the_legacy_tasks_variable_still_moves_workflows():
-    moved = apply_overrides(_types.DECLARED_DATABASES, {"AUTOBOT_REDIS_DB_TASKS": "12"})
-    assert moved["workflows"] == 12
+    source = {"AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"}
+    assert apply_overrides(_types.DECLARED_DATABASES, source)["workflows"] == 9
 
 
 def test_an_override_that_merges_two_databases_is_refused_and_named():
@@ -187,7 +187,7 @@ def test_url_follows_a_moved_database(overridden, manager):
 def test_network_constants_database_numbers_follow_the_override(overridden):
     from autobot_shared.network_constants import DatabaseConstants
 
-    assert (DatabaseConstants.MAIN_DB, DatabaseConstants.KNOWLEDGE_DB) == (12, 0)
+    assert (DatabaseConstants.MAIN_DB, DatabaseConstants.KNOWLEDGE_DB) == (1, 0)
     assert DatabaseConstants.TASKS_DB == database_number("workflows")
 
 
@@ -230,15 +230,15 @@ def _shell_answers(overrides: dict) -> dict:
     "overrides",
     [
         {},
-        {"AUTOBOT_REDIS_DB_KNOWLEDGE": "12"},
-        {"AUTOBOT_REDIS_DB_MAIN": "12", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},
-        {"AUTOBOT_REDIS_DB_TASKS": "12"},
+        {"AUTOBOT_REDIS_DB_KNOWLEDGE": "12"},  # mcp_tracker's number: refused
+        {"AUTOBOT_REDIS_DB_MAIN": "1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},
+        {"AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
         {"AUTOBOT_REDIS_DB_TESTING": "15"},  # collides with celery_results: refused
         {"AUTOBOT_REDIS_DB_MAIN": "zero"},  # not a number: refused
         {"AUTOBOT_REDIS_DB_MAIN": "9", "AUTOBOT_REDIS_DB_TEMP": "9"},  # both refused
-        {"AUTOBOT_REDIS_DB_MAIN": " 12 "},  # trimmed: accepted
-        {"AUTOBOT_REDIS_DB_MAIN": "012"},  # leading zero: 12
-        {"AUTOBOT_REDIS_DB_MAIN": "+12"},  # sign: refused
+        {"AUTOBOT_REDIS_DB_MAIN": " 1 ", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # trimmed: accepted
+        {"AUTOBOT_REDIS_DB_MAIN": "01", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # leading zero: 1
+        {"AUTOBOT_REDIS_DB_MAIN": "+1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # sign: refused
         {"AUTOBOT_REDIS_DB_MAIN": "16"},  # above 0..15: refused
         {"AUTOBOT_REDIS_DB_MAIN": "-1"},  # negative: refused
         {"AUTOBOT_REDIS_DB_MAIN": "18446744073709551616"},  # wraps to 0 in bash arithmetic: refused
@@ -248,8 +248,9 @@ def _shell_answers(overrides: dict) -> dict:
         {"AUTOBOT_REDIS_DB_MAIN": "\u0661\u0662"},  # non-ASCII digits: refused
         {"AUTOBOT_REDIS_DB_MAIN": ""},  # blank: no request, so no refusal either
         {"AUTOBOT_REDIS_DB_MAIN": "  "},  # whitespace only: no request
-        {"AUTOBOT_REDIS_DB_WORKFLOWS": "", "AUTOBOT_REDIS_DB_TASKS": "12"},  # blank main name: legacy moves it
-        {"AUTOBOT_REDIS_DB_WORKFLOWS": " ", "AUTOBOT_REDIS_DB_TASKS": "12"},
+        # blank main name: the legacy one moves it
+        {"AUTOBOT_REDIS_DB_WORKFLOWS": "", "AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
+        {"AUTOBOT_REDIS_DB_WORKFLOWS": " ", "AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
         {"AUTOBOT_REDIS_DB_TASKS": ""},  # blank legacy: no request
     ],
 )

@@ -144,7 +144,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/llc/WorkItemDetail.vue": 947,  # #20068: 994 -> 949
     "autobot-infrastructure/shared/ide-extensions/vscode-autobot/src/extension.ts": 741,
     "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/background-monitor.ts": 713,
-    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/index.ts": 957,
+    "autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/src/index.ts": 952,
     "autobot-slm-frontend/src/components/AddNodeModal.vue": 1066,  # #14777 batch 2: 1111 -> 1067
     "autobot-slm-frontend/src/components/fleet/NodeLifecyclePanel.vue": 932,
     "autobot-slm-frontend/src/composables/useAutobotApi.ts": 1821,  # #19217 factory in; #12363 formatter out

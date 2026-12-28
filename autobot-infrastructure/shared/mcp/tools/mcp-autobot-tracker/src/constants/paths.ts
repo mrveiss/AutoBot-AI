@@ -5,7 +5,7 @@
  * ======================================
  *
  * Centralized path configuration to eliminate hardcoded paths.
- * Paths are resolved relative to PROJECT_ROOT for portability.
+ * The project root and the log directory come from redis-env.sh, which the installer also uses.
  *
  * Usage:
  *   import { PathConstants } from './constants/paths';
@@ -15,11 +15,15 @@
 import * as path from 'path';
 import * as os from 'os';
 
-/**
- * Detect project root directory dynamically
- * Assumes MCP tracker is in mcp-tools/mcp-autobot-tracker/
- */
-const PROJECT_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
+const required = (name: string): string => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set: run the installer again, or ". ./redis-env.sh"`);
+  return value;
+};
+
+// Resolved once, by redis-env.sh: a second guess from this file's location pointed somewhere else.
+const PROJECT_ROOT = required('MCP_TRACKER_PROJECT_ROOT');
+const LOGS_DIR = required('MCP_TRACKER_LOG_DIR');
 
 /**
  * Centralized path constants - NO HARDCODED PATHS
@@ -31,7 +35,7 @@ export const PathConstants = {
   // Core directories
   CONFIG_DIR: path.join(PROJECT_ROOT, 'config'),
   DATA_DIR: path.join(PROJECT_ROOT, 'data'),
-  LOGS_DIR: path.join(PROJECT_ROOT, 'logs'),
+  LOGS_DIR,
   DOCS_DIR: path.join(PROJECT_ROOT, 'docs'),
   SRC_DIR: path.join(PROJECT_ROOT, 'src'),
   TESTS_DIR: path.join(PROJECT_ROOT, 'tests'),
@@ -45,10 +49,10 @@ export const PathConstants = {
   CHECKPOINTS_DIR: path.join(PROJECT_ROOT, 'data', 'checkpoints'),
 
   // Log file paths
-  BACKEND_LOG: path.join(PROJECT_ROOT, 'logs', 'backend.log'),
-  FRONTEND_LOG: path.join(PROJECT_ROOT, 'logs', 'frontend.log'),
-  REDIS_LOG: path.join(PROJECT_ROOT, 'logs', 'redis.log'),
-  CHAT_LOG: path.join(PROJECT_ROOT, 'data', 'logs', 'chat.log'),
+  BACKEND_LOG: path.join(LOGS_DIR, 'backend.log'),
+  FRONTEND_LOG: path.join(LOGS_DIR, 'frontend.log'),
+  REDIS_LOG: path.join(LOGS_DIR, 'redis.log'),
+  CHAT_LOG: path.join(LOGS_DIR, 'chat.log'),
 
   // User home directory
   USER_HOME: os.homedir(),
