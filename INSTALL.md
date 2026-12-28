@@ -265,6 +265,23 @@ Run the same `up` command. A one-time step, `autobot-slm-postgres-copy`, copies 
 
 Keep `SLM_DB_NAME` at its current value for this first start: it names the database that gets copied. Compose backups you take yourself need to include the new `slm_postgres_data` volume.
 
+### Upgrading a stack whose NPU worker list is inside the backend container
+
+Older images saved the NPU worker list inside the backend container, where recreating the container loses it. If you registered NPU workers, copy the list out **before** the `up --build` that upgrades:
+
+```bash
+docker compose --env-file docker/.env.docker --env-file docker/.env.secrets exec -T autobot-backend \
+  cat /app/autobot-backend/config/npu_workers.yaml > npu_workers.yaml
+```
+
+After the upgrade, put it on the config volume and restart the backend:
+
+```bash
+docker compose --env-file docker/.env.docker --env-file docker/.env.secrets exec -T autobot-backend \
+  sh -c 'cat > /app/config/npu_workers.yaml' < npu_workers.yaml
+docker compose --env-file docker/.env.docker --env-file docker/.env.secrets restart autobot-backend
+```
+
 ### Full stack
 
 ```bash

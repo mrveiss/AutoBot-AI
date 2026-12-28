@@ -207,6 +207,22 @@ def is_host_generated(component: str, rel_path: str) -> bool:
     return any(fnmatch.fnmatchcase(top, pattern) for pattern in host_generated_paths(component))
 
 
+#: Tracked files a host keeps its own copy of (#23815): no sync delivers them. Paths from the repo root.
+HOST_KEPT_FILES: tuple[str, ...] = ("autobot-backend/config/config.yaml",)
+
+
+def host_kept_entries(component: str) -> frozenset[str]:
+    """``HOST_KEPT_FILES`` of *component*, relative to its tree."""
+    prefix = f"{component}/"
+    return frozenset(path[len(prefix) :] for path in HOST_KEPT_FILES if path.startswith(prefix))
+
+
+def rsync_host_kept_excludes(source_path: str) -> list[str]:
+    """``HOST_KEPT_FILES`` under *source_path*, anchored at the root of an rsync of it."""
+    root = source_path[: source_path.rfind("/") + 1]  # "dir/" sends its contents, "dir" the directory
+    return [f"/{path[len(root):]}" for path in HOST_KEPT_FILES if path.startswith(source_path)]
+
+
 HOST_STATE_EXCLUDES: tuple[str, ...] = (
     ".env",  # systemd EnvironmentFile (#2824, #9970) -- service will not start without it
     ".env.*",  # .env.production and siblings; the exact `.env` pattern never matched them
@@ -245,14 +261,17 @@ RSYNC_NEVER_WORLD_WRITABLE = "--chmod=o-w"
 RSYNC_ARCHIVE_ARGS = ("-avz", RSYNC_NEVER_WORLD_WRITABLE)
 
 
-def rsync_artifact_excludes() -> list[str]:
+def rsync_artifact_excludes(source_path: str | None = None) -> list[str]:
     """rsync ``--exclude`` patterns covering every build/deploy artifact.
 
     Directories by name, variable-prefixed dirs by ``*<suffix>`` glob, and file
     globs — the full artifact vocabulary as rsync patterns. Sorted for stable,
-    reviewable ``--exclude`` ordering.
+    reviewable ``--exclude`` ordering. With the *source_path* of a role sync, the
+    ``HOST_KEPT_FILES`` under it are added: that sync has no other protection for them.
     """
+    kept = [] if source_path is None else rsync_host_kept_excludes(source_path)
     return [
+        *kept,
         *sorted(ARTIFACT_DIRS),
         *(f"*{suffix}" for suffix in ARTIFACT_DIR_SUFFIXES),
         *ARTIFACT_FILE_GLOBS,

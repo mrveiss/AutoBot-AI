@@ -38,6 +38,11 @@ run_migrations || {
 }
 echo "Migrations complete."
 
+# #23815: a worker list from the build context, copied only while the config volume has none.
+if [ -f /app/npu_workers.seed.yaml ] && [ ! -e /app/config/npu_workers.yaml ]; then
+    cp /app/npu_workers.seed.yaml /app/config/npu_workers.yaml
+fi
+
 # #19869, #19738: the pinned speech-to-text and code-embedding models, into the cache volume (HF_HOME).
 # In the background, and never fatal: both are optional at runtime, so a slow link or a host with no
 # internet must not hold up or stop the backend. AUTOBOT_PREFETCH_MODELS=false skips it.
