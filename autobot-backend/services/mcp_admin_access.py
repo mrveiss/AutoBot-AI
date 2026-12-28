@@ -12,16 +12,15 @@ the one bridge tool it was minted for.
 from __future__ import annotations
 
 import asyncio
-from json import JSONDecodeError
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-import aiohttp
 from fastapi import HTTPException, Request, status
 
 from auth_service_opt_in import warn_if_key_without_session
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.request_loss import lost_after_sending
 from middleware.audit_actor import record_principal
 from services.audit.audit import record_committed
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
@@ -120,19 +119,11 @@ async def recorded_call(
         await asyncio.shield(record_admin_tool(user_id, tool, bridge, outcome, session_id=session_id))
 
 
-def _lost_after_sending(exc: BaseException) -> bool:
-    """Whether *exc* from a bridge request leaves open that the tool ran: the request may have been sent."""
-    if isinstance(exc, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError)):
-        return False  # no connection was made
-    lost = (TimeoutError, ConnectionError, aiohttp.ClientConnectionError, aiohttp.ClientPayloadError)
-    return isinstance(exc, (*lost, aiohttp.ContentTypeError, JSONDecodeError))  # or a reply that cannot be read
-
-
 def bridge_call_failure(bridge: str, exc: BaseException) -> dict:
     """The dispatch result of a bridge request that raised *exc*."""
     message = f"Bridge call failed: {str(exc) or type(exc).__name__}"
     failed = {"success": False, "result": message, "bridge": bridge}
-    if not _lost_after_sending(exc):
+    if not lost_after_sending(exc):
         return failed
     return {**failed, "result": f"{message}; the call may have run", "may_have_run": True}
 

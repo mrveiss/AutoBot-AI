@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, Iterator, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.request_loss import lost_after_sending
 from autobot_shared.security.redaction import redact_provider_error
 from autobot_shared.ssot_config import config
 from security import mcp_binary_fields as binary
@@ -38,7 +39,7 @@ from security.content_firewall import (
 from security.mcp_binary_fields import SCREEN_MAX_CHARS
 from security.structured_content import plain_text
 from services.mcp_isolation_config import BridgePolicy
-from skills.sync.mcp_transport import MCPLineTooLong, MCPTransport, create_transport, is_reply
+from skills.sync.mcp_transport import MCPTransport, create_transport, is_reply
 from type_defs.mcp import (
     MCPPromptDefinition,
     MCPResourceDefinition,
@@ -298,8 +299,8 @@ class MCPClient:
             try:
                 await self._transport.send(payload)
                 response = await self._reply(req_id)
-            except (asyncio.TimeoutError, TimeoutError, MCPLineTooLong) as exc:
-                if method != "tools/call":
+            except Exception as exc:
+                if method != "tools/call" or not lost_after_sending(exc):
                     raise
                 raise MCPCallLost(f"no reply to the tool call ({type(exc).__name__}). {MAY_HAVE_RUN_NOTE}") from None
 
@@ -557,7 +558,7 @@ async def _screened(result: Any, *, label: str, what: str, note: str = "", bridg
     raise withheld
 
 
-class MCPCallLost(TimeoutError):
+class MCPCallLost(ConnectionError):
     """A tool call was sent and its reply was lost, so the tool may have run (#23752)."""
 
     may_have_run = True

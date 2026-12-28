@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from skills.sync import mcp_client, mcp_transport
@@ -105,3 +106,60 @@ async def test_a_stream_gives_the_reply_and_not_what_comes_before_it() -> None:
 
     with patch.object(mcp_transport, "_iter_sse_lines", lines):
         assert await mcp_transport.StreamableHTTPTransport._first_sse_reply(None, 7) == {"id": 7, "result": 2}
+
+
+def _failing(step: str, error: BaseException) -> mcp_client.MCPClient:
+    client = mcp_client.MCPClient("http://127.0.0.1:1/mcp")
+    steps = {"send": AsyncMock(), "receive": AsyncMock(), step: AsyncMock(side_effect=error)}
+    client._transport = MagicMock(**steps)
+    return client
+
+
+def _status(code: int) -> aiohttp.ClientResponseError:
+    return aiohttp.ClientResponseError(MagicMock(), (), status=code)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("step", "error"),
+    [
+        ("send", aiohttp.ServerDisconnectedError()),
+        ("send", ConnectionResetError()),
+        ("receive", EOFError()),
+        ("receive", json.JSONDecodeError("bad", "", 0)),
+        ("send", _status(504)),
+        ("send", TimeoutError()),
+        ("receive", mcp_transport.MCPNoReply()),
+    ],
+    ids=["dropped", "reset", "stdio-eof", "unreadable", "gateway-timeout", "reply-timeout", "no-reply"],
+)
+async def test_a_tool_call_lost_after_sending_may_have_run(step, error) -> None:
+    with pytest.raises(mcp_client.MCPCallLost, match="may have run; do not repeat it"):
+        await _failing(step, error).call_tool("t")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [aiohttp.ConnectionTimeoutError(), ConnectionError(), _status(500), RuntimeError("not connected")],
+    ids=["connect-timeout", "a-listing", "server-error", "not-connected"],
+)
+async def test_a_call_that_did_not_run_says_nothing_of_it(error) -> None:
+    listing = isinstance(error, ConnectionError) and not isinstance(error, aiohttp.ClientError)
+    client = _failing("send", error)
+
+    with pytest.raises(type(error)) as raised:
+        await (client.list_prompts() if listing else client.call_tool("t"))
+    assert not isinstance(raised.value, mcp_client.MCPCallLost)
+
+
+@pytest.mark.asyncio
+async def test_a_connect_has_its_own_time_limit_so_that_it_is_told_apart() -> None:
+    response = MagicMock(status=202)
+    opened = MagicMock(__aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False))
+    pooled = MagicMock(tracked_request=MagicMock(return_value=opened))
+
+    with patch.object(mcp_transport, "get_http_client", return_value=pooled):
+        await mcp_transport.StreamableHTTPTransport("http://127.0.0.1:1/mcp").send({"id": 1, "method": "m"})
+
+    assert pooled.tracked_request.call_args.kwargs["timeout"].sock_connect

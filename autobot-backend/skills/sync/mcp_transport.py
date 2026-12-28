@@ -34,7 +34,11 @@ logger = get_logger(__name__)
 _JSONRPC = "2.0"
 
 
-class MCPLineTooLong(RuntimeError):
+class MCPNoReply(ConnectionError, RuntimeError):
+    """A request's answer held no reply to read (#23752)."""
+
+
+class MCPLineTooLong(ConnectionError):
     """A stdio server sent a line over the pipe's limit; the server has been stopped (#23752)."""
 
 
@@ -300,7 +304,7 @@ class SSETransport(MCPTransport):
             url,
             json=request,
             headers=self._extra_headers or None,
-            timeout=aiohttp.ClientTimeout(total=self._timeout),
+            timeout=aiohttp.ClientTimeout(total=self._timeout, sock_connect=_ssot_config.timeout.connect),
         ) as resp:
             if resp.status not in (200, 202):
                 raise aiohttp.ClientResponseError(resp.request_info, resp.history, status=resp.status)
@@ -370,7 +374,7 @@ class HTTPTransport(MCPTransport):
             f"{self._base_url}/rpc",
             json=request,
             headers=self._extra_headers,
-            timeout=aiohttp.ClientTimeout(total=self._timeout),
+            timeout=aiohttp.ClientTimeout(total=self._timeout, sock_connect=_ssot_config.timeout.connect),
             guard_egress=self._guard_egress,
         ) as resp:
             if resp.status != 200:
@@ -381,7 +385,7 @@ class HTTPTransport(MCPTransport):
     async def receive(self) -> Dict[str, Any]:
         """Return the buffered response from the last send() call."""
         if self._pending is None:
-            raise RuntimeError("HTTPTransport: receive() called before send(), or after its one reply")
+            raise MCPNoReply("HTTPTransport: receive() called before send(), or after its one reply")
         result, self._pending = self._pending, None
         return result
 
@@ -436,7 +440,7 @@ class StreamableHTTPTransport(MCPTransport):
             self._base_url,
             json=request,
             headers=headers,
-            timeout=aiohttp.ClientTimeout(total=self._timeout),
+            timeout=aiohttp.ClientTimeout(total=self._timeout, sock_connect=_ssot_config.timeout.connect),
             guard_egress=self._guard_egress,
         ) as resp:
             if resp.status == 202:
@@ -476,7 +480,7 @@ class StreamableHTTPTransport(MCPTransport):
     async def receive(self) -> Dict[str, Any]:
         """Return the buffered response from the last send() call."""
         if self._pending is None:
-            raise RuntimeError("StreamableHTTPTransport: receive() called before send(), or after its one reply")
+            raise MCPNoReply("StreamableHTTPTransport: receive() called before send(), or after its one reply")
         result, self._pending = self._pending, None
         return result
 
