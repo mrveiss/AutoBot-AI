@@ -62,12 +62,23 @@
    * ============================================ */
 
   --text-primary: #e2e8f0;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-muted: #475569;
+  --text-secondary: #acb8c9;
+  --text-tertiary: #a7b4c6;
+  --text-muted: #a3b0c2;
   --text-inverse: #0f172a;
   /* Error words (#23967): 4.5:1 on every surface above, also over a tint of --color-error. */
   --alert-text: #f5a48c;
+  /* Status pairs (#24014): each word 4.5:1 on its own fill, and on every surface above. */
+  --ok-bg: #163a28;
+  --ok-fg: #8ee0b2;
+  --warn-bg: #3d3016;
+  --warn-fg: #f2cf7a;
+  --bad-bg: #45231b;
+  --bad-fg: #f7a893;
+  --idle-bg: #26324a;
+  --idle-fg: #c3cbdb;
+  --info-bg: #173748;
+  --info-fg: #8fd0ea;
 
   /* ============================================
    * BORDER COLORS

@@ -222,13 +222,25 @@
     --bg-overlay: rgba(0, 0, 0, 0.7);
 
     --text-primary: #e2e8f0;
-    --text-secondary: #94a3b8;
-    --text-tertiary: #8a98ad;
-    --text-muted: #8593a8;
+    /* The three quiet ones read at 4.5:1 on every surface above, also on --bg-tertiary (#24014). */
+    --text-secondary: #acb8c9;
+    --text-tertiary: #a7b4c6;
+    --text-muted: #a3b0c2;
     --text-inverse: #0f172a;
     --text-link: #60a5fa;
     --text-link-hover: #93c5fd;
     --alert-text: #f5a48c;
+    /* Status pairs of the dark theme (#24014): without them the light ones stand on these surfaces. */
+    --ok-bg: #163a28;
+    --ok-fg: #8ee0b2;
+    --warn-bg: #3d3016;
+    --warn-fg: #f2cf7a;
+    --bad-bg: #45231b;
+    --bad-fg: #f7a893;
+    --idle-bg: #26324a;
+    --idle-fg: #c3cbdb;
+    --info-bg: #173748;
+    --info-fg: #8fd0ea;
 
     --border-default: #475569;
     --border-subtle: rgba(71, 85, 105, 0.5);

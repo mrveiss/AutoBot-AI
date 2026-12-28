@@ -1368,7 +1368,13 @@
       "refresh30s": "Refresh: 30s",
       "refresh5s": "Refresh: 5s",
       "refreshOff": "Refresh: Off",
-      "retry": "Retry"
+      "retry": "Retry",
+      "enterFullscreen": "Fullscreen",
+      "exitFullscreen": "Exit fullscreen",
+      "refreshRate": "Refresh rate",
+      "timeRange": "Time range",
+      "tooSlow": "Grafana is taking too long to show this dashboard. It may be unavailable.",
+      "unreachable": "Could not load the dashboard. Check whether Grafana is running."
     },
     "grafanaDashboards": {
       "allCategories": "All Categories",
@@ -1376,7 +1382,12 @@
       "exit": "Exit",
       "fullscreen": "Fullscreen",
       "grafanaDashboards": "Grafana Dashboards",
-      "openInGrafana": "Open in Grafana"
+      "openInGrafana": "Open in Grafana",
+      "emptyBody": "Grafana has no dashboard with the tag \"{tag}\".",
+      "emptyTitle": "No dashboards",
+      "loadingList": "Loading dashboards...",
+      "unreadableBody": "Check whether Grafana is running and lets the console read it, then try again.",
+      "unreadableTitle": "Could not load the dashboards"
     },
     "logViewer": {
       "allLevels": "All Levels",
