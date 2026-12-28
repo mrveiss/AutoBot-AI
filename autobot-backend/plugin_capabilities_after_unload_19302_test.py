@@ -46,7 +46,9 @@ def loader_and_manifest(tmp_path, monkeypatch):
         capabilities=[PluginCapability.NETWORK_OUTBOUND],
     )
     before = dict(sys.modules)
-    yield PluginLoader([]), manifest
+    loader = PluginLoader([])
+    loader._manifest_dirs[name] = tmp_path
+    yield loader, manifest
     CapabilityChecker().revoke_capabilities(name)
     PluginRegistry().unregister(name)
     for key in set(sys.modules) - set(before):

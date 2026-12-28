@@ -387,6 +387,15 @@ class HookRegistry:
         logger.debug("Called hook '%s' with %d callbacks", hook_name, len(results))
         return results
 
+    def subscriptions(self, plugin_name: str) -> List[tuple[str, Callable]]:
+        """``(hook name, callback)`` for everything *plugin_name* registered (#24017)."""
+        return [
+            (hook, entry["callback"])
+            for hook, entries in self._hooks.items()
+            for entry in entries
+            if entry["plugin_name"] == plugin_name
+        ]
+
     def get_hook_count(self, hook_name: str) -> int:
         """Get number of callbacks registered for a hook."""
         return len(self._hooks.get(hook_name, []))

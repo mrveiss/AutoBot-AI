@@ -280,6 +280,12 @@ class BasePlugin(ABC):
     Plugins must inherit from this class and implement lifecycle methods.
     """
 
+    #: What a plugin may read on itself; declared here so the public surface records it (#24017).
+    manifest: PluginManifest
+    config: Dict
+    status: PluginStatus
+    credential_resolver: Callable[[str], str] | None
+
     def __init__(self, manifest: PluginManifest, config: Dict | None = None) -> None:
         """
         Initialize plugin.
@@ -294,7 +300,7 @@ class BasePlugin(ABC):
         self._logger = logging.getLogger(f"plugin.{manifest.name}")
         #: Scoped credential resolver injected by the host before ``initialize()``
         #: (#18094); ``None`` when the plugin runs standalone.
-        self.credential_resolver: Callable[[str], str] | None = None
+        self.credential_resolver = None
 
     @abstractmethod
     async def initialize(self) -> None:

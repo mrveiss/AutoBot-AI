@@ -10,6 +10,7 @@ event points are the registries that already exist, described as points; no stor
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from ..file_types_contract import file_type_refusal
@@ -23,7 +24,7 @@ from .contracts import (
     members,
     text,
 )
-from .hooks import HOOK_REGISTRY
+from .hooks import HOOK_REGISTRY, Hook
 
 #: Chat tools: ``{name: JSON schema}``, the system-prompt text, ``async (name, params, company_id, user_id)``
 #: and the exception class that dispatch raises for a refusal the model may read.
@@ -92,7 +93,21 @@ def _subscription(value: Any) -> str | None:
     hook = value[0]
     if hook not in HOOK_REGISTRY:
         return f"names the unknown hook {hook!r}"
-    return f"names {hook!r}, which is not fired" if hook in NOT_FIRED_HOOKS else None
+    if hook in NOT_FIRED_HOOKS:
+        return f"names {hook!r}, which is not fired"
+    return None if hook == Hook.CUSTOM.value else _callback_fault(hook, value[1])
+
+
+def _callback_fault(hook: str, callback: Any) -> str | None:
+    """A callback that cannot take what the hook passes fails on every call, and the call only logs it."""
+    params = HOOK_REGISTRY[hook].params
+    try:
+        inspect.signature(callback).bind(**dict.fromkeys(params))
+    except TypeError:
+        return f"has a callback for {hook!r} that does not accept ({', '.join(params)})"
+    except ValueError:  # no signature to read: a builtin
+        return None
+    return None
 
 
 def _module_point(point: str, unfilled: Unfilled, check: Any, note: str = "") -> Contract:

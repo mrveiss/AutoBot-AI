@@ -57,7 +57,9 @@ def loader_and_manifest(tmp_path, monkeypatch):
     manifest = PluginManifest(
         name=name, version="1.0.0", display_name="Fx", description="fx", author="mrveiss", entry_point=name
     )
-    yield PluginLoader([]), manifest, mod
+    loader = PluginLoader([])
+    loader._manifest_dirs[name] = tmp_path
+    yield loader, manifest, mod
     HookRegistry().unregister_plugin(name)
     CapabilityChecker().revoke_capabilities(name)
     PluginRegistry().unregister(name)

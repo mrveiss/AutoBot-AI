@@ -33,6 +33,7 @@ from .config_validation import (  # noqa: F401 -- validate_plugin_config is re-e
     validate_plugin_config,
 )
 from .credential_binding import bound_resolver
+from .entry_resolution import is_inside, resolves_outside
 from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing, record_failed_file_load
 from .hooks import validate_hook_names
 from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
@@ -459,6 +460,14 @@ class PluginLoader:
         Returns:
             Plugin class or None on failure
         """
+        # A manifest nothing discovered, or whose directory is gone, has no package to import from (#24017).
+        if plugin_dir is None or not plugin_dir.is_dir():
+            logger.error("Entry point %r has no package directory; not importing it", entry_point)
+            return None
+        if resolves_outside(entry_point, plugin_dir):
+            logger.error("Entry point %r is not a module of its own package; not importing it", entry_point)
+            return None
+
         # #13677: bind the documented `plugin_sdk.*` names to the canonical
         # modules BEFORE the plugin imports them, so the class it subclasses is
         # the one this loader will test against.
@@ -495,76 +504,49 @@ class PluginLoader:
         logger.error("No plugin class found in module: %s", entry_point)
         return None
 
-    def _import_from_file(self, entry_point: str, plugin_dir: Path | None) -> ModuleType | None:
+    def _import_from_file(self, entry_point: str, plugin_dir: Path) -> ModuleType | None:
         """
         File-path fallback for plugins whose directory name is not importable
         (e.g. ``core-plugins/image-generation-plugin`` -- hyphen prevents normal import).
 
-        Resolves ``main.py`` relative to *plugin_dir* (preferred) or by translating
-        the underscored entry-point path back to the hyphenated on-disk path inside
-        any configured plugin_dirs.  Registers the module under *entry_point* in
-        ``sys.modules`` so intra-plugin relative imports and dataclasses resolve.
+        Resolves ``main.py`` in *plugin_dir*, the directory of the manifest. Registers the module
+        under *entry_point* in ``sys.modules`` so intra-plugin relative imports and dataclasses resolve.
 
         GH#10294 -- mirrors ``autobot-backend/api/_video_providers_loader.py``.
         """
         import sys
 
-        # Candidate file paths, most-canonical first.
-        candidates: List[Path] = []
-
         # The module filename is the entry point's LAST segment, not always
         # "main". telemetry-prompt-middleware declares
         # `...telemetry_prompt_middleware.plugin` and ships plugin.py, so a
         # hardcoded main.py could never find it (#10294).
-        module_filename = f"{entry_point.rsplit('.', 1)[-1]}.py"
-
-        # 1. Use the stored manifest directory directly (most reliable).
-        if plugin_dir is not None:
-            candidates.append(plugin_dir / module_filename)
-
-        # 2. Derive the path from the entry_point by mapping underscores -> hyphens
-        #    for each segment, then looking inside every configured plugin_dir.
-        #    entry_point like "plugins.core_plugins.image_generation_plugin.main"
-        #    -> segments ["plugins", "core_plugins", "image_generation_plugin", "main"]
-        #    -> on-disk path: <plugin_root>/core-plugins/image-generation-plugin/main.py
-        parts = entry_point.split(".")
-        # Drop the leading "plugins" segment and the trailing "main" module name.
-        inner_parts = parts[1:-1] if len(parts) >= 3 else parts[:-1]
-        hyphenated_parts = [p.replace("_", "-") for p in inner_parts]
-        rel_path = Path(*hyphenated_parts) / module_filename if hyphenated_parts else None
-
-        for base_dir in self.plugin_dirs:
-            if rel_path is not None:
-                candidates.append(base_dir / rel_path)
+        path = plugin_dir / f"{entry_point.rsplit('.', 1)[-1]}.py"
 
         if entry_point in _FAILED_FILE_LOADS:
             logger.error("Plugin module %r failed to load once; not executing it again", entry_point)
             return None
-        for path in candidates:
-            if not path.exists():
-                continue
-            try:
-                spec = importlib.util.spec_from_file_location(entry_point, path)
-                if spec is None or spec.loader is None:
-                    continue
-                module = importlib.util.module_from_spec(spec)
-                # #10294: locating the file was never the whole problem. The
-                # module's OWN imports reference `plugins.core_plugins.*`, and
-                # those parent packages exist in no sys.modules, so exec_module
-                # raised ModuleNotFoundError even though the right file had been
-                # found — which read as "the fallback failed to load the file".
-                self._synthesise_parent_packages(entry_point, path)
-                # Register before exec so intra-plugin dataclasses/relative refs resolve.
-                sys.modules[entry_point] = module
-                spec.loader.exec_module(module)  # type: ignore[union-attr]
-                logger.info("Loaded plugin module %r from %s (file-path fallback)", entry_point, path)
-                return module
-            except Exception as exc:
-                logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
-                record_failed_file_load(entry_point, exc)
+        if not path.exists() or not is_inside(path, plugin_dir):  # a link out of the package is not its file
+            return None
+        try:
+            spec = importlib.util.spec_from_file_location(entry_point, path)
+            if spec is None or spec.loader is None:
                 return None
-
-        return None
+            module = importlib.util.module_from_spec(spec)
+            # #10294: locating the file was never the whole problem. The
+            # module's OWN imports reference `plugins.core_plugins.*`, and
+            # those parent packages exist in no sys.modules, so exec_module
+            # raised ModuleNotFoundError even though the right file had been
+            # found — which read as "the fallback failed to load the file".
+            self._synthesise_parent_packages(entry_point, path)
+            # Register before exec so intra-plugin dataclasses/relative refs resolve.
+            sys.modules[entry_point] = module
+            spec.loader.exec_module(module)  # type: ignore[union-attr]
+            logger.info("Loaded plugin module %r from %s (file-path fallback)", entry_point, path)
+            return module
+        except Exception as exc:
+            logger.warning("File-path fallback failed for %r at %s: %s", entry_point, path, exc)
+            record_failed_file_load(entry_point, exc)
+            return None
 
     def _synthesise_parent_packages(self, entry_point: str, module_path: Path) -> List[str]:
         """Make `plugins.core_plugins.<name>` importable for the plugin's own imports.

@@ -196,6 +196,12 @@ further change.
 
 ---
 
+## Building a package
+
+The SDKs above call AutoBot over HTTP. To add to AutoBot itself, write a module, extension or plugin: see [the package guides](../developer/PLUGIN_SDK.md#packages-create-test-install).
+
+---
+
 ## Contributing
 
 Both packages live in this repository, under `libs/`. Changes to either must keep

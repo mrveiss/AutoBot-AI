@@ -100,11 +100,18 @@ def _add_plugin(root, names, name):
     (root / name).mkdir()
     (root / name / "plugin.json").write_text(
         json.dumps(
-            dict(name=name, version="1.0.0", display_name=name, description=name, author="mrveiss", entry_point=name)
+            dict(
+                name=name,
+                version="1.0.0",
+                display_name=name,
+                description=name,
+                author="mrveiss",
+                entry_point=f"{name}.main",
+            )
         ),
         encoding="utf-8",
     )
-    (root / f"{name}.py").write_text(textwrap.dedent(_MODULE), encoding="utf-8")
+    (root / name / "main.py").write_text(textwrap.dedent(_MODULE), encoding="utf-8")
     names.append(name)
 
 

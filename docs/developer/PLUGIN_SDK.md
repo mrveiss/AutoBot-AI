@@ -20,79 +20,141 @@ The AutoBot Plugin SDK allows you to create modular, self-contained extensions t
 
 ---
 
-## Quick Start
+## Packages: create, test, install
 
-### 1. Create Plugin Directory
+There are three levels of package (see [PLATFORM_MODEL.md](../architecture/PLATFORM_MODEL.md)). All three are one
+directory with a `plugin.json`, and one command writes a working one:
 
 ```bash
-mkdir -p plugins/core-plugins/my-plugin
-cd plugins/core-plugins/my-plugin
+python -m autobot_shared.plugin_sdk.new_package plugin call_counter --into ~/packages
+python -m pytest ~/packages/call_counter
 ```
 
-### 2. Create Plugin Manifest (`plugin.json`)
+**What you need installed** to do this outside this repository: Python 3.14, a checkout of AutoBot, and the shared
+library from it, `pip install -c constraints/shared.txt -e './autobot_shared[test]'`. No server, database or model.
+A `config_schema` in the manifest also needs `jsonschema`.
+
+The command takes one lowercase word as the name, refuses a Python keyword and a name Python or AutoBot already
+uses, and never writes into a directory that exists. It writes two tests. The first runs `check_package`, which loads
+the package, enables it, runs what it registered through the
+[contracts](#public-surface-and-what-a-version-promises), disables and unloads it; a package that registers no hook
+and no tool, or a callback that cannot take what its hook passes, fails. The second enables the package with
+`enabled_package`, fires its hook and asserts the effect: replace it with a test of what your package does.
+**Both run the package's code**, so use them only on code you wrote or have read.
+
+To run it in AutoBot, zip the directory and an administrator installs it (`POST /api/plugins/install/upload`), enables
+it and loads it. `entry_point` stays `<name>.main`: `<module>.py` at the top of the package directory. The loader
+imports a package only when every module the import would newly run lies in the package's own directory, so an
+entry point that leads anywhere else is refused, as is a package whose directory is not known.
+
+### Guide: a plugin
+
+A plugin adds one function at a connection point. The command above writes `main.py`:
+
+```python
+"""call_counter: counts the tool calls it sees. Replace this with what your package does."""
+
+from autobot_shared.plugin_sdk.base import BasePlugin
+from autobot_shared.plugin_sdk.hooks import Hook, HookRegistry
+
+
+class CallCounterPackage(BasePlugin):
+    """The package's one entry class."""
+
+    calls = 0
+
+    async def initialize(self) -> None:
+        HookRegistry().register_hook(Hook.ON_TOOL_CALL.value, self.on_tool_call, plugin_name=self.manifest.name)
+
+    async def on_tool_call(self, tool_name: str, args: dict, session_id: str) -> None:
+        self.calls += 1
+
+    async def shutdown(self) -> None:
+        HookRegistry().unregister_plugin(self.manifest.name)
+```
+
+and `plugin.json`, whose `level` is `plugin` and `extends` is `base`:
 
 ```json
 {
-  "name": "my-plugin",
-  "version": "1.0.0",
-  "display_name": "My Plugin",
-  "description": "Description of what my plugin does",
-  "author": "Your Name",
-  "entry_point": "plugins.core_plugins.my_plugin.main",
-  "dependencies": [],
-  "config_schema": {
-    "type": "object",
-    "properties": {
-      "setting1": {
-        "type": "string",
-        "default": "value"
-      }
-    }
-  },
-  "hooks": []
+  "name": "call_counter",
+  "version": "0.1.0",
+  "display_name": "Call Counter",
+  "description": "A new plugin.",
+  "author": "unknown",
+  "level": "plugin",
+  "extends": "base",
+  "base_version": "1.0",
+  "entry_point": "call_counter.main"
 }
 ```
 
-### 3. Create Plugin Code (`main.py`)
+### Guide: an extension
 
-```python
-from typing import Dict, Optional
-from plugin_sdk.base import BasePlugin, PluginManifest
-
-class MyPlugin(BasePlugin):
-    def __init__(self, manifest: PluginManifest, config: Optional[Dict] = None):
-        super().__init__(manifest, config)
-        self.my_setting = config.get("setting1", "default") if config else "default"
-
-    async def initialize(self) -> None:
-        """Initialize plugin resources."""
-        self._logger.info("MyPlugin initializing...")
-        # Setup code here
-        self._logger.info("MyPlugin initialized!")
-
-    async def shutdown(self) -> None:
-        """Clean up plugin resources."""
-        self._logger.info("MyPlugin shutting down...")
-        # Cleanup code here
-
-# Export plugin class
-Plugin = MyPlugin
-```
-
-### 4. Load Plugin via API
+An extension belongs to one parent package and must name it. It is on only while the parent is.
 
 ```bash
-# Discover plugins
-curl -X GET http://localhost:8001/api/plugins/discover
-
-# Load plugin
-curl -X POST http://localhost:8001/api/plugins/my-plugin/load \
-  -H "Content-Type: application/json" \
-  -d '{"config": {"setting1": "custom_value"}}'
-
-# Enable plugin
-curl -X POST http://localhost:8001/api/plugins/my-plugin/enable
+python -m autobot_shared.plugin_sdk.new_package extension call_export --extends call_counter --into ~/packages
+python -m pytest ~/packages/call_export
 ```
+
+Its manifest has `"level": "extension"` and `"extends": "call_counter"`. Its test checks the package alone; install
+the parent first, or the extension is refused.
+
+### Guide: a module
+
+A module is a large capability that extends only the base.
+
+```bash
+python -m autobot_shared.plugin_sdk.new_package module reporting --into ~/packages
+python -m pytest ~/packages/reporting
+```
+
+**A module outside this repository cannot fill the backend's module connection points yet** (`provides`): those are
+read only from packages inside the backend's source tree, and the plugin loader refuses a package that declares them.
+An outside module can do what a plugin can. A module never needs the base to import it, and no base feature may
+depend on a module or on a local model.
+
+---
+
+## Public surface and what a version promises
+
+These names are public. The list itself is `autobot_shared/plugin_sdk/public_surface.py`; its recorded shape is
+`public_surface.json`, and a test fails when the two differ.
+
+| Module | Names |
+|--------|-------|
+| `autobot_shared.plugin_sdk.base` | `BASE_CONTRACT_VERSION`, `BasePlugin`, `PackageLevel`, `PackageOwns`, `PluginManifest`, `PluginStatus`, `ProvidedPoint`, `RequiredEnvVar` |
+| `autobot_shared.plugin_sdk.hooks` | `HOOK_REGISTRY`, `Hook`, `HookRegistry` |
+| `autobot_shared.plugin_sdk.credential_binding` | `CredentialSlot`, `CredentialUnavailableError` |
+| `autobot_shared.plugin_sdk.lifecycle` | `report_cleanup_failure` |
+| `autobot_shared.plugin_sdk.point_catalog` | `CONTRACTS` |
+| `autobot_shared.plugin_sdk.package_check` | `check_package`, `enabled_package` |
+| `autobot_shared.file_types_contract` | `FileType` |
+| `autobot_shared.tool_sdk.base` | `BaseTool`, `ToolMetadata`, `ToolPermission`, `ToolResult` |
+| `autobot_shared.tool_sdk.registry` | `ToolSDKRegistry`, `get_tool_registry` |
+| `autobot_shared.logging_manager` | `get_logger` |
+| `autobot_shared.http_client` | `get_http_client` |
+
+A class of ours that a public field, parameter or return names is public too: `PluginCapability`, `TrustTier`, and
+`HTTPClientManager`, of which only `tracked_request` is promised. Field defaults, declared attributes and class
+attribute values are recorded, so changing one is a breaking change.
+
+The connection points and their contract versions (`CONTRACTS`) and the hook payloads (`HOOK_REGISTRY`) are part of
+it. Anything not listed may change without notice. Inside AutoBot, `from plugin_sdk.base import BasePlugin` keeps
+working; outside it, import from `autobot_shared`.
+
+The SDK version is `base_version`, `MAJOR.MINOR`:
+
+- **Within one major version** nothing public is removed or changed. A new name, or a new optional field or method,
+  raises the minor version.
+- **A removal** is first listed as deprecated, with what to use instead, in a released minor version, and happens only
+  in a new major version. A changed signature also needs a new major version.
+- **A base serves** a package written for the same major version and no newer minor, and refuses any other with the
+  reason.
+
+*Not yet promised (owner decision):* how long a deprecated name or an old major version is kept. Today only the
+current major is served.
 
 ---
 
@@ -385,46 +447,9 @@ Wraps MCP tools for plugin-based access.
 
 ---
 
-## Best Practices
+## Writing a good plugin
 
-### 1. Resource Management
-
-- Always clean up in `shutdown()`
-- Use context managers where possible
-- Release file handles, connections, threads
-
-### 2. Error Handling
-
-- Catch exceptions in plugin methods
-- Use `self._logger` for logging
-- Don't crash the main system
-
-```python
-async def initialize(self):
-    try:
-        self.connection = await connect_to_service()
-    except Exception as e:
-        self._logger.error("Failed to connect: %s", e)
-        raise  # Or handle gracefully
-```
-
-### 3. Dependencies
-
-- List plugin dependencies in manifest
-- Check dependency versions if needed
-- Fail fast if dependencies missing
-
-### 4. Configuration
-
-- Provide sensible defaults
-- Validate config in `__init__`
-- Document all config options in schema
-
-### 5. Testing
-
-- Test plugin lifecycle (load, enable, disable, unload)
-- Test with missing/invalid config
-- Test dependency resolution
+See [Best Practices](PLUGIN_PUBLISHING_GUIDE.md#best-practices) and [Offering an MCP Tool Through a Plugin](PLUGIN_PUBLISHING_GUIDE.md#offering-an-mcp-tool-through-a-plugin).
 
 ---
 
@@ -565,19 +590,6 @@ Current MVP does not sandbox plugins. Future versions will add:
 - Don't store secrets in `plugin.json`
 - Use environment variables or secrets manager
 - Encrypt sensitive config in Redis (future)
-
----
-
-## Migration Guide
-
-### Migrating MCP Tools to Plugins
-
-1. Create plugin manifest
-2. Wrap MCP tool calls in plugin methods
-3. Register hooks for tool events
-4. Test plugin lifecycle
-
-See `mcp-wrapper-plugin` for example.
 
 ---
 
