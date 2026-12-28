@@ -34,7 +34,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import delete_if_holder
 from autobot_shared.ssot_constants import QueryDefaults
 
 from ..company_scope import belongs_to_company
@@ -604,7 +604,7 @@ class WorkItemService(LLCServiceBase):
 
         # Only once the release is audited: a failed audit rolls the DB back and the lock must survive it.
         if (redis := await get_async_redis_client()) is not None:
-            await delete_if_value(redis, f"llc:checkout:{work_item_id}", f"user:{user_id}")  # the claim's own
+            await delete_if_holder(redis, f"llc:checkout:{work_item_id}", f"user:{user_id}")  # the claim's own
 
         return item
 

@@ -27,6 +27,7 @@ import re
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import LOG_MASK, redact_text
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import redact_cloud_identifiers
 from services.secrets_audit_store import (
     REASON_LOOKUP_ERROR,
@@ -243,3 +244,33 @@ def load_credentials_from_vault() -> tuple[str | None, str | None, str | None]:
         return None, None, None
     logger.info("Loaded Bedrock credentials from SecretsService (encrypted, access audited)")
     return creds.get("aws_access_key_id"), creds.get("aws_secret_access_key"), creds.get("region")
+
+
+def _vault_holds_credentials() -> bool:
+    """Whether the vault has a live Bedrock entry; no value is read and no access is audited."""
+    try:
+        rows = get_secrets_service().list_secrets(scope="general", secret_type=BEDROCK_VAULT_ENTRY_TYPE)
+    except Exception as exc:  # noqa: BLE001 - the AWS chain is still to be asked
+        logger.warning("Bedrock: could not list the vault entries: %s", describe_failure(exc))
+        return False
+    return any(row["name"] == BEDROCK_VAULT_ENTRY_NAME for row in rows)
+
+
+def bedrock_credentials_found() -> bool:
+    """Whether Bedrock has a credential to run on: the vault pair, or any source of the AWS chain (#22417).
+
+    False without boto3. Outside AWS the chain ends at the instance-metadata probe, which botocore
+    bounds by its own short timeout and ``AWS_EC2_METADATA_DISABLED=true`` skips. It blocks: call it
+    off the event loop.
+    """
+    try:
+        import boto3
+    except ImportError:
+        return False
+    if _vault_holds_credentials():
+        return True
+    try:
+        return boto3.Session().get_credentials() is not None
+    except Exception as exc:  # a broken profile or half a key pair: not usable, and never fatal to start-up
+        logger.warning("Bedrock: AWS credential lookup failed: %s", describe_failure(exc))
+        return False

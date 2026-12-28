@@ -81,7 +81,7 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     ),
     "autobot-backend/initialization/lifespan.py": ("_init_secrets_store",),
     "autobot-backend/llc/sync/outbound_sync.py": ("_sync",),
-    "autobot-backend/llm_shared/providers/bootstrap.py": ("_register_cloud_providers",),
+    "autobot-backend/llm_shared/providers/bootstrap.py": ("_register_cloud_providers", "_register_bedrock"),
     "autobot-backend/mcp_server/autobot_server.py": ("_validate_redis_token",),
     "autobot-backend/models/mobile_device.py": ("device_token",),
     "autobot-backend/pki/generator.py": ("get_certificate_status",),
