@@ -109,8 +109,9 @@ def test_the_worker_words_an_unknown_voice_as_the_client_reads_it():
 
 
 @pytest.mark.asyncio
-async def test_a_worker_that_fails_while_creating_a_voice_is_unavailable():
-    with patch("services.tts_client.get_http_client", return_value=_worker_answering(500, "boom")):
+@pytest.mark.parametrize("status", [500, 404], ids=["server-error", "no-such-route"])
+async def test_a_worker_that_fails_while_creating_a_voice_is_unavailable(status):
+    with patch("services.tts_client.get_http_client", return_value=_worker_answering(status, "boom")):
         with pytest.raises(TTSWorkerUnavailable):
             await TTSClient().create_voice("n", b"RIFF")
 
@@ -149,9 +150,28 @@ async def test_every_chunk_is_passed_on_in_order():
 
 
 @pytest.mark.asyncio
-async def test_an_empty_stream_stays_empty():
+async def test_a_stream_with_no_audio_is_a_failure_not_an_empty_answer():
     async def _chunks():
         return
         yield b""
 
-    assert [chunk async for chunk in await with_first_chunk(_chunks())] == []
+    with pytest.raises(TTSStreamFailed, match="no audio"):
+        await with_first_chunk(_chunks())
+
+
+@pytest.mark.parametrize("stream", ["false", "true"], ids=["whole", "streamed"])
+def test_an_address_that_serves_no_speech_routes_is_the_coded_503(stream):
+    app = FastAPI()
+    app.include_router(voice_router, prefix="/api/voice")
+    app.dependency_overrides[voice_router.dependencies[0].dependency] = lambda: True
+    app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
+    app.state.security_layer = types.SimpleNamespace(check_permission=lambda *_a: True, audit_log=lambda *_a: None)
+    with (
+        patch("services.tts_client.get_http_client", return_value=_worker_answering(404, "Not Found")),
+        patch("api.voice.resolve_tts_provider", return_value=TTSClient()),
+    ):
+        client = TestClient(app, raise_server_exceptions=False)
+        response = client.post("/api/voice/synthesize", data={"text": "hi", "voice_id": "alba", "stream": stream})
+
+    assert response.status_code == 503
+    assert SPEECH_UNAVAILABLE_CODE in response.text

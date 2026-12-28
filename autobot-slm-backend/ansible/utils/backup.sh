@@ -215,7 +215,9 @@ backup_app_data() {
         rsync -av --compress --exclude="*.tmp" "autobot@$host:/var/log/autobot/" "$logs_backup_dir/$vm_name/" 2>/dev/null || true
     done
 
-    log "INFO" "✅ Application data backup completed"
+    if [[ "$failed" -eq 0 ]]; then
+        log "INFO" "✅ Application data backup completed"
+    fi
     return "$failed"
 }
 

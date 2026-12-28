@@ -22,11 +22,13 @@ _remote_sqlite_snapshot() {
     local path
     printf -v path '%q' "$1"
     ssh "autobot@$BACKEND_HOST" "python3 - $path" <<'PY'
-import contextlib, os, shutil, sqlite3, sys, tempfile
+import contextlib, os, pathlib, shutil, sqlite3, sys, tempfile
 
+# as_uri() escapes "%", "?" and "#", which SQLite would otherwise read as part of the address and not of the name
+source_uri = pathlib.Path(sys.argv[1]).absolute().as_uri() + "?mode=ro"
 with tempfile.TemporaryDirectory() as workdir:
     copy = f"{workdir}/snapshot.db"
-    with contextlib.closing(sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)) as source:
+    with contextlib.closing(sqlite3.connect(source_uri, uri=True)) as source:
         with contextlib.closing(sqlite3.connect(copy)) as target:
             source.backup(target)
     sys.stdout.buffer.write(b"%d\n" % os.path.getsize(copy))
@@ -65,7 +67,7 @@ PY
 _transcriber_store_state() {
     local folder
     printf -v folder '%q' "$1"
-    ssh "autobot@$BACKEND_HOST" "d=$folder; if [ -f \"\$d/$TRANSCRIBER_DB_FILE\" ]; then echo database; elif [ -d \"\$d\" ]; then echo files; else q=\$(dirname \"\$d\"); while [ ! -e \"\$q\" ]; do q=\$(dirname \"\$q\"); done; if [ -x \"\$q\" ]; then echo absent; else echo hidden; fi; fi"
+    ssh "autobot@$BACKEND_HOST" "d=$folder; if [ -f \"\$d/$TRANSCRIBER_DB_FILE\" ]; then echo database; elif [ -d \"\$d\" ]; then echo files; else q=\$(dirname \"\$d\"); while [ ! -e \"\$q\" ]; do q=\$(dirname \"\$q\"); done; if [ ! -L \"\$d\" ] && [ -x \"\$q\" ]; then echo absent; else echo hidden; fi; fi"
 }
 
 # Copies the database file $1 on the backend into the local folder $2 and checks the copy.
@@ -90,11 +92,12 @@ backup_transcriber_store() {
     local source="$1" target="$2" state failed=0
     state=$(_transcriber_store_state "$source") || state="hidden"
     case "$state" in
+        database | files) ;;
         absent)
             log "INFO" "No transcriber data at $source"
             return 0
             ;;
-        hidden)
+        *) # hidden, or an answer that is none of these, as when the remote shell prints something of its own
             log "WARN" "⚠️ Could not look for transcriber data in $source"
             return 1
             ;;
@@ -114,12 +117,13 @@ backup_transcriber_store() {
     log "INFO" "✅ Transcriber data backup completed for $source"
 }
 
-# Prints the settings that place the store, from the backend's environment file, or no-env-file.
+# Prints the settings that place the store, from the backend's environment file, or no-env-file. It fails when the
+# file cannot be looked at: a link that leads nowhere it can see, or a folder above it that cannot be entered.
 _transcriber_host_settings() {
     local keys='^(AUTOBOT_DATA_DIR|TRANSCRIBER_DATA_DIR|AUTOBOT_TRANSCRIBER_DB_PATH|AUTOBOT_UPLOAD_DIR)='
     local file
     printf -v file '%q' "$_BACKEND_ENV_FILE"
-    ssh "autobot@$BACKEND_HOST" "if [ ! -e $file ]; then echo no-env-file; else grep -E '$keys' $file || [ \$? -eq 1 ]; fi"
+    ssh "autobot@$BACKEND_HOST" "if [ -e $file ]; then grep -E '$keys' $file || [ \$? -eq 1 ]; else q=\$(dirname $file); while [ ! -e \"\$q\" ]; do q=\$(dirname \"\$q\"); done; [ ! -L $file ] && [ -x \"\$q\" ] && echo no-env-file; fi"
 }
 
 # Prints the path that setting $2 holds in the settings $1, made absolute; nothing when it is not set.

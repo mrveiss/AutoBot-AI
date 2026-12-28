@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import shlex
+
+import jinja2
 import yaml
 from repo_tests._paths import repo_root
 
@@ -16,11 +19,15 @@ def _lines(relative: str) -> list[str]:
     return [line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()]
 
 
-def _task_names(tasks: list[dict]):
+def _tasks(tasks: list[dict]):
     for task in tasks:
-        yield str(task.get("name", ""))
+        yield task
         for key in ("block", "rescue", "always"):
-            yield from _task_names(task.get(key) or [])
+            yield from _tasks(task.get(key) or [])
+
+
+def _role_tasks(path: str = _TASKS) -> list[dict]:
+    return list(_tasks(yaml.safe_load((repo_root() / path).read_text(encoding="utf-8"))))
 
 
 def test_the_gpu_file_names_all_four() -> None:
@@ -33,10 +40,36 @@ def test_all_four_are_pinned_once_in_the_shared_constraints() -> None:
     assert [pinned.count(name) for name in _PACKAGES] == [1, 1, 1, 1]
 
 
-def test_the_cuda_install_runs_after_the_media_step() -> None:
-    """So its ``--upgrade`` replaces whatever the media step took from the default index on this run."""
-    names = list(_task_names(yaml.safe_load((repo_root() / _TASKS).read_text(encoding="utf-8"))))
+def test_the_cuda_install_after_the_media_step_replaces_all_four_on_a_gpu_host() -> None:
+    """So whatever the media step took from the default index on this run is replaced."""
+    tasks = _role_tasks()
+    names = [str(task.get("name", "")) for task in tasks]
     media = next(i for i, name in enumerate(names) if name.startswith("Backend | Install media libraries"))
     cuda = next(i for i, name in enumerate(names) if name.startswith("Backend | Install CUDA torch requirements"))
+    pip = tasks[cuda]["ansible.builtin.pip"]
 
     assert media < cuda
+    assert set(_PACKAGES) <= set(_lines(pip["requirements"].rsplit("/filtered-", 1)[1]))
+    assert "--upgrade" in pip["extra_args"].split()
+    assert tasks[cuda]["when"] == "backend_gpu_available | default(false) | bool"
+
+
+def test_the_filter_commands_keep_a_path_with_spaces_as_one_argument() -> None:
+    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # nosec B701  # a shell line
+    env.filters["quote"] = lambda value: shlex.quote(str(value))
+    facts = {"code_source_dir": "/srv/Auto Bot", "autobot": {"base_dir": "/srv/Auto Base"}}
+    commands = [
+        task["ansible.builtin.shell"]["cmd"]
+        for role in (_TASKS, _TASKS.replace("/backend/", "/ai-stack/"))
+        for task in _role_tasks(role)
+        if "build-filtered-requirements.sh" in str(task.get("ansible.builtin.shell", ""))
+    ]
+
+    assert len(commands) == 6
+    for command in commands:
+        line = env.from_string(command).render(
+            **facts, inventory_hostname="node", _req_run_id="1", ai_stack_requirements_rel="r.txt"
+        )
+        _bash, script, manifest, source, root, _redirect, _out = shlex.split(line)
+        assert script == "/srv/Auto Bot/scripts/build-filtered-requirements.sh"
+        assert manifest.startswith("/srv/Auto Bot/") and (source, root) == ("/srv/Auto Bot", "/srv/Auto Base")

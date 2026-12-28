@@ -179,3 +179,75 @@ def test_the_backup_script_calls_it() -> None:
 
     assert 'source "$SCRIPT_DIR/backup-transcriber.sh"' in script
     assert 'backup_transcriber_data "$data_backup_dir" || failed=1' in script
+
+
+def test_a_database_name_that_reads_as_an_address_is_copied_as_the_file_it_is(tmp_path: Path) -> None:
+    named, other = tmp_path / "calls%20old.db", tmp_path / "calls old.db"
+    for path in (named, other):
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE recording (name TEXT)")
+            db.execute("INSERT INTO recording VALUES (?)", (path.name,))
+            db.commit()
+
+    result = _run(tmp_path, "_backup_transcriber_database", named, tmp_path / "backup")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    with contextlib.closing(sqlite3.connect(tmp_path / "backup" / "transcriber.db")) as copy:
+        assert copy.execute("SELECT name FROM recording").fetchall() == [("calls%20old.db",)]
+
+
+def test_an_answer_that_is_none_of_the_expected_ones_is_a_failure(tmp_path: Path) -> None:
+    prelude = "_transcriber_store_state() { printf 'welcome\\ndatabase\\n'; }"
+
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "call.wav").write_bytes(b"RIFF")  # without the check this is copied and reported as done
+
+    result = _run(tmp_path, "backup_transcriber_store", tmp_path / "state", tmp_path / "backup", prelude=prelude)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+def test_an_environment_file_that_cannot_be_reached_is_not_reported_as_missing(tmp_path: Path) -> None:
+    backend, locked = tmp_path / "install" / "autobot-backend", tmp_path / "locked"
+    backend.mkdir(parents=True)
+    locked.mkdir()
+    (locked / "env").write_text("TRANSCRIBER_DATA_DIR=/elsewhere\n", encoding="utf-8")
+    (backend / ".env").symlink_to(locked / "env")
+    locked.chmod(0o000)
+    try:
+        prelude = f"_BACKEND_DATA_DIR={tmp_path / 'data'}"
+        result = _run(tmp_path, "backup_transcriber_data", tmp_path / "backup", prelude=prelude)
+    finally:
+        locked.chmod(0o700)
+
+    if os.geteuid() != 0:  # root reaches it, and then reads it
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "Could not read" in result.stdout
+
+
+def test_a_link_that_leads_nowhere_is_not_reported_as_absent(tmp_path: Path) -> None:
+    (tmp_path / "state").symlink_to(tmp_path / "gone")
+
+    result = _run(tmp_path, "backup_transcriber_store", tmp_path / "state", tmp_path / "backup")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+
+
+_APP_DATA = """
+set -euo pipefail
+log() { echo "$*"; }
+rsync() { :; }
+backup_transcriber_data() { return 1; }
+eval "$(sed -n '/^backup_app_data() {/,/^}/p' "$1")"
+backup_app_data "$2"
+"""
+
+
+def test_the_application_data_is_not_reported_as_completed_when_a_part_failed(tmp_path: Path) -> None:
+    hosts = {f"{name}_HOST": "h.invalid" for name in ("FRONTEND", "BACKEND", "DATABASE", "AIML", "BROWSER")}
+    argv = ["bash", "-c", _APP_DATA, "harness", str(_UTILS / "backup.sh"), str(tmp_path)]
+
+    result = subprocess.run(argv, env={**os.environ, **hosts}, capture_output=True, text=True, check=False, timeout=60)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Application data backup completed" not in result.stdout

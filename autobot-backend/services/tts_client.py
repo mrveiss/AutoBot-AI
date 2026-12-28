@@ -272,10 +272,15 @@ class TTSWorkerUnavailable(RuntimeError):
     """
 
 
-def raise_for_worker_status(status: int, body: str) -> None:
-    """Raise ``TTSWorkerUnavailable`` for a 5xx and a plain ``RuntimeError`` for any other non-200 status."""
-    error = TTSWorkerUnavailable if status >= HTTP_SERVER_ERROR_MIN else RuntimeError
-    raise error(f"TTS worker error {status}: {body}")
+#: An answer that says the route is not served. An unknown voice is a 404 too, and is told apart before this.
+_ROUTE_NOT_SERVED = (404, 405)
+
+
+def raise_for_worker_status(status: int, body: str, what: str = "TTS worker error") -> None:
+    """Raise ``TTSWorkerUnavailable`` for a 5xx or a route nothing serves, else a plain ``RuntimeError`` (#19866)."""
+    down = status >= HTTP_SERVER_ERROR_MIN or status in _ROUTE_NOT_SERVED
+    error = TTSWorkerUnavailable if down else RuntimeError
+    raise error(f"{what} {status}: {body}")
 
 
 def _is_unsupported_audio(body: str) -> bool:
@@ -390,7 +395,7 @@ class TTSClient:
             headers={STREAM_END_MARKER_HEADER: "1"},  # ask for terminal frames; an older worker ignores it (#23372)
             guard_egress=EGRESS_POLICY,
         ) as resp:
-            if resp.status in (404, 405):
+            if resp.status in _ROUTE_NOT_SERVED:
                 # An unknown voice is a 404 too, and says nothing about the route (#19866).
                 _raise_for_unknown_voice(resp.status, await _error_body(resp))
                 # Route table skew, not a synthesis failure — see #12886.
@@ -538,8 +543,7 @@ class TTSClient:
                 body = await _error_body(resp)
                 if resp.status == 422 and _is_unsupported_audio(body):
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
-                error = TTSWorkerUnavailable if resp.status >= HTTP_SERVER_ERROR_MIN else RuntimeError
-                raise error(f"Voice create error {resp.status}: {body}")
+                raise_for_worker_status(resp.status, body, "Voice create error")
             return await resp.json()
 
     async def delete_voice(self, voice_id: str) -> bool:

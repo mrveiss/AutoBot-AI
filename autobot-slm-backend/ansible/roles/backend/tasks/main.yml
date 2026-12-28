@@ -1046,10 +1046,10 @@
   - name: Create filtered backend requirements (on the controller, #17242, #17331)
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/autobot-backend/requirements.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/autobot-backend/requirements.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1089,10 +1089,10 @@
       - name: "Backend | Filter requirements-media.txt on the controller (#23661)"
         ansible.builtin.shell:
           cmd: >-
-            bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-            {{ code_source_dir }}/autobot-backend/requirements-media.txt
-            {{ code_source_dir }}
-            {{ autobot.base_dir }}
+            bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+            {{ code_source_dir | quote }}/autobot-backend/requirements-media.txt
+            {{ code_source_dir | quote }}
+            {{ autobot.base_dir | quote }}
             > /tmp/filtered-requirements-media.{{ inventory_hostname }}.{{ _req_run_id }}.txt
         changed_when: false
         delegate_to: localhost
@@ -1167,10 +1167,10 @@
   - name: "Backend | Filter requirements-gpu-torch.txt on the controller (#17243)"
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu-torch.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/requirements-gpu-torch.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1189,10 +1189,10 @@
   - name: "Backend | Filter requirements-gpu-faiss.txt on the controller (#17243)"
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu-faiss.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/requirements-gpu-faiss.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements-gpu-faiss.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
@@ -1211,10 +1211,10 @@
   - name: "Backend | Filter requirements-gpu.txt on the controller (#17243)"
     ansible.builtin.shell:
       cmd: >-
-        bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir }}/requirements-gpu.txt
-        {{ code_source_dir }}
-        {{ autobot.base_dir }}
+        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+        {{ code_source_dir | quote }}/requirements-gpu.txt
+        {{ code_source_dir | quote }}
+        {{ autobot.base_dir | quote }}
         > /tmp/filtered-requirements-gpu.{{ inventory_hostname }}.{{ _req_run_id }}.txt
     changed_when: false
     delegate_to: localhost
