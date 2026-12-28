@@ -19,12 +19,15 @@ from autobot_shared.logging_manager import get_logger
 """
 
 import asyncio
+import hashlib
+import json
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, List
+from typing import Any, AsyncIterator, Dict, Iterator, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
 from autobot_shared.ssot_config import config
+from security import mcp_binary_fields as binary
 from security.content_firewall import (
     ContentSource,
     ContentWithheld,
@@ -32,8 +35,10 @@ from security.content_firewall import (
     get_content_firewall,
     result_text,
 )
+from security.mcp_binary_fields import SCREEN_MAX_CHARS
+from security.structured_content import plain_text
 from services.mcp_isolation_config import BridgePolicy
-from skills.sync.mcp_transport import MCPTransport, create_transport
+from skills.sync.mcp_transport import MCPLineTooLong, MCPTransport, create_transport, is_reply
 from type_defs.mcp import (
     MCPPromptDefinition,
     MCPResourceDefinition,
@@ -44,6 +49,14 @@ logger = get_logger(__name__)
 
 # Incrementing per-client request counter start
 _INIT_REQ_ID = 1
+
+#: What a model is also told when the answer to a tool call is withheld.
+RAN_NOTE = "The call ran; do not repeat it."
+MAY_HAVE_RUN_NOTE = "The call may have run; do not repeat it without checking."
+#: Digests of tool definitions that passed: a definition is checked once, and a changed one again.
+_PASSED_DEFINITIONS: set[str] = set()
+_PASSED_DEFINITIONS_KEPT = 2048
+_LISTING_REFUSED = "the tool definition did not pass the content check"
 
 
 @dataclass(frozen=True)
@@ -115,6 +128,78 @@ def _advertised_name(raw: Any) -> str | None:
     return None
 
 
+async def screened_value(value: Any, *, label: str, what: str, note: str = "", bridge: str = "") -> Any:
+    """*value* from an MCP server as the content firewall lets it travel on, a safe one unchanged (#23752).
+
+    Raises :class:`MCPContentWithheld` when it is withheld. A string goes to the shared check as a one-item list,
+    because that check frames a bare string and hands a safe structure back as it is. *note* ends the message of a
+    withheld value. *bridge* names one of our bridges, whose tool *label* may return binary data (#23752).
+    """
+    if isinstance(value, str):
+        return (await _screened([value], label=label, what=what, note=note))[0]
+    return await _screened(value, label=label, what=what, note=note, bridge=bridge)
+
+
+def _over_limit(result: Any, data: int) -> str:
+    """Why *result* is too long to be let through, or nothing: its text, and apart from it its binary data.
+
+    The text is counted as the strings it holds; what the detector reads renders some of them more than once.
+    """
+    if data > binary.BINARY_MAX_CHARS:
+        return f"{data} characters of binary data, over the limit of {binary.BINARY_MAX_CHARS}"
+    size = len(plain_text(result))
+    if size <= SCREEN_MAX_CHARS:
+        return ""
+    part = binary.largest_part(result)
+    where = f", most of it in {part}" if part else ""
+    return f"{size} characters{where}, over the limit of {SCREEN_MAX_CHARS} for the check"
+
+
+async def _checked(result: Any, text: str, *, label: str) -> tuple[Any, str]:
+    """``(what the firewall lets travel on, "")``, or ``(None, why not)``. The detector runs off the loop."""
+    verdict = await get_content_firewall().inspect(text, source=ContentSource.MCP, context_label=label)
+    if verdict.blocked or verdict.escalated:
+        return None, f"risk={verdict.risk.value}"
+    # Cleaning a flagged structure runs the detector again, so this is off the loop too (#23752).
+    return await asyncio.to_thread(apply_verdict, verdict, result), ""
+
+
+def _listed_strings(value: Any) -> Iterator[str]:
+    """Every key and string of a tool definition."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _listed_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _listed_strings(item)
+
+
+async def _definition_passes(tool: MCPToolDefinition) -> bool:
+    """Whether a server's tool definition may reach a model: its name, description and parameter schema (#23752).
+
+    A definition the check would clean does not pass, and neither does one the check could not read.
+    """
+    try:
+        texts = list(_listed_strings(tool.model_dump(by_alias=True)))
+        digest = hashlib.sha256(json.dumps(texts).encode("utf-8")).hexdigest()
+        if digest in _PASSED_DEFINITIONS:
+            return True
+        passed = await screened_value(texts, label="tools/list", what="tool definition") == texts
+    except MCPContentWithheld:
+        return False
+    except Exception as exc:  # noqa: BLE001 -- a definition too deep to read is refused, not the whole listing
+        logger.warning("MCPClient: a tool definition could not be read: %s", type(exc).__name__)
+        return False
+    if passed:
+        if len(_PASSED_DEFINITIONS) >= _PASSED_DEFINITIONS_KEPT:
+            _PASSED_DEFINITIONS.clear()
+        _PASSED_DEFINITIONS.add(digest)
+    return passed
+
+
 class MCPClient:
     """Transport-agnostic MCP client.
 
@@ -174,10 +259,35 @@ class MCPClient:
     # Low-level RPC
     # ------------------------------------------------------------------
 
+    async def _reply(self, req_id: int) -> Dict[str, Any]:
+        """The server's answer to request *req_id*, within one time limit (#23752).
+
+        Everything else it sends meanwhile is skipped: notifications, its own requests (nothing here answers them)
+        and late replies to requests that were given up on. Because only the awaited id is taken, the connection
+        stays usable after a timeout.
+        """
+        loop = asyncio.get_running_loop()
+        deadline, skipped = loop.time() + self._timeout, 0
+        try:
+            while (remaining := deadline - loop.time()) > 0:
+                try:
+                    message = await asyncio.wait_for(self._transport.receive(), timeout=remaining)
+                except (asyncio.TimeoutError, TimeoutError):
+                    break
+                if is_reply(message, req_id):
+                    return message
+                skipped += 1
+                await asyncio.sleep(0)  # buffered messages must not hold the loop
+            raise TimeoutError(f"MCPClient: no reply within {self._timeout}s")
+        finally:
+            if skipped:
+                logger.warning("MCPClient: skipped %d messages that were not the awaited reply", skipped)
+
     async def _call(self, method: str, params: Dict[str, Any] | None = None) -> Any:
         """Send a JSON-RPC request and return the ``result`` value.
 
-        Raises :class:`MCPError` if the server returns an ``error`` field.
+        Raises :class:`MCPError` if the server returns an ``error`` field, with that field as the content firewall
+        lets it travel on; :class:`MCPContentWithheld` when it is withheld (#23752).
         """
         async with self._lock:
             req_id = self._req_id
@@ -185,14 +295,20 @@ class MCPClient:
             payload: Dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
             if params is not None:
                 payload["params"] = params
-            await self._transport.send(payload)
-            response = await self._transport.receive()
+            try:
+                await self._transport.send(payload)
+                response = await self._reply(req_id)
+            except (asyncio.TimeoutError, TimeoutError, MCPLineTooLong) as exc:
+                if method != "tools/call":
+                    raise
+                raise MCPCallLost(f"no reply to the tool call ({type(exc).__name__}). {MAY_HAVE_RUN_NOTE}") from None
 
         if "error" in response:
-            err = response["error"]
+            note = MAY_HAVE_RUN_NOTE if method == "tools/call" else ""
+            err = await screened_value(response["error"], label=method, what="error", note=note)
             raise MCPError(
                 code=err.get("code", -1),
-                message=err.get("message", "unknown error"),
+                message=err.get("message", err.get("content", "unknown error")),
                 data=err.get("data"),
             )
         return response.get("result")
@@ -224,16 +340,21 @@ class MCPClient:
         rejected: List[RejectedTool] = []
         for raw in raw_tools:
             try:
-                accepted.append(MCPToolDefinition.model_validate(raw))
+                tool = MCPToolDefinition.model_validate(raw)
             except Exception as exc:  # noqa: BLE001
                 rejected.append(RejectedTool(name=_advertised_name(raw), reason=_rejection_reason(exc)))
+                continue
+            if await _definition_passes(tool):
+                accepted.append(tool)
+            else:  # no name: nothing of a refused definition is kept
+                rejected.append(RejectedTool(name=None, reason=_LISTING_REFUSED))
         logger.info(
             "MCPClient: discovered %d tools, rejected %d",
             len(accepted),
             len(rejected),
         )
         for bad in rejected:
-            logger.warning("MCPClient: rejected tool %s: %s", bad.name or "<unnamed>", bad.reason)
+            logger.warning("MCPClient: rejected a tool: %s", bad.reason)
         return ToolDiscovery(accepted=accepted, rejected=rejected)
 
     async def discover_tools(self) -> List[MCPToolDefinition]:
@@ -259,7 +380,7 @@ class MCPClient:
         logger.debug("MCPClient: tool %s returned %s", name, type(result).__name__)
         # #10552: inspect MCP tool output through the content firewall
         if result is not None:
-            result = await _screened(result, label=name, what="tool output")
+            result = await _screened(result, label=name, what="tool output", note=RAN_NOTE)
         return result
 
     # ------------------------------------------------------------------
@@ -279,7 +400,7 @@ class MCPClient:
             try:
                 resources.append(MCPResourceDefinition.model_validate(raw))
             except Exception as exc:  # noqa: BLE001
-                logger.warning("MCPClient: could not parse resource %s: %s", raw.get("uri"), exc)
+                logger.warning("MCPClient: could not parse a resource: %s", type(exc).__name__)
         logger.info("MCPClient: found %d resources", len(resources))
         return resources
 
@@ -332,7 +453,7 @@ class MCPClient:
             try:
                 prompts.append(MCPPromptDefinition.model_validate(raw))
             except Exception as exc:  # noqa: BLE001
-                logger.warning("MCPClient: could not parse prompt %s: %s", raw.get("name"), exc)
+                logger.warning("MCPClient: could not parse a prompt: %s", type(exc).__name__)
         logger.info("MCPClient: found %d prompts", len(prompts))
         return prompts
 
@@ -344,12 +465,15 @@ class MCPClient:
             arguments: Template argument values.
 
         Returns:
-            The raw prompt result from the server.
+            The firewall-inspected prompt result from the server.
         """
         params: Dict[str, Any] = {"name": name}
         if arguments:
             params["arguments"] = arguments
-        return await self._call("prompts/get", params)
+        result = await self._call("prompts/get", params)
+        if result is not None:
+            result = await screened_value(result, label=f"prompt:{name}", what="prompt")
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -401,12 +525,9 @@ class ResourceSubscription:
                 "notifications/resources/updated",
                 "resources/updated",
             ):
-                yield msg
+                yield await screened_value(msg, label=f"resource:{self._uri}", what="notification")
             else:
-                logger.debug(
-                    "ResourceSubscription: ignored unrelated message method=%s",
-                    msg.get("method"),
-                )
+                logger.debug("ResourceSubscription: ignored an unrelated message")
 
 
 # ---------------------------------------------------------------------------
@@ -414,19 +535,32 @@ class ResourceSubscription:
 # ---------------------------------------------------------------------------
 
 
-async def _screened(result: Any, *, label: str, what: str) -> Any:
-    """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld."""
+async def _screened(result: Any, *, label: str, what: str, note: str = "", bridge: str = "") -> Any:
+    """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld.
+
+    Binary data in its place (``security.mcp_binary_fields``) is not read as text and comes back as it was.
+    """
     try:
-        verdict = await get_content_firewall().inspect(
-            result_text(result), source=ContentSource.MCP, context_label=label
-        )
-        if not (verdict.blocked or verdict.escalated):
-            return apply_verdict(verdict, result)
-        reason = f"risk={verdict.risk.value}"
+        data = binary.binary_fields(result, what=what, bridge=bridge, tool=label)
+        read = binary.with_values(result, dict.fromkeys(data, "")) if data else result
+        reason = _over_limit(read, sum(map(len, data.values())))
+        if not reason:
+            safe, reason = await _checked(read, result_text(read), label=label)
+            if not reason:
+                return result if safe is read else binary.with_values(safe, data)
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
         logger.warning("MCPClient: inspection of %s failed: %s", label, type(exc).__name__)
         reason = "inspection failed"
-    raise MCPContentWithheld(code=-32603, message=f"MCP {what} withheld by content firewall ({reason})")
+    message = f"MCP {what} withheld by content firewall ({reason})"
+    withheld = MCPContentWithheld(code=-32603, message=f"{message}. {note}" if note else message)
+    withheld.may_have_run = bool(note)  # a note is given only for the answer to a tool call
+    raise withheld
+
+
+class MCPCallLost(TimeoutError):
+    """A tool call was sent and its reply was lost, so the tool may have run (#23752)."""
+
+    may_have_run = True
 
 
 class MCPError(Exception):

@@ -62,6 +62,7 @@ class ExternalToolCallResult:
     success: bool
     result: Any = None
     error: str | None = None
+    may_have_run: bool = False  # #23752: it failed after the tool may have run
 
 
 @dataclass
@@ -292,7 +293,8 @@ class MCPExternalBridge:
         except Exception as exc:  # noqa: BLE001
             logger.warning("mcp_external_bridge.call_tool error tool=%s: %s", name, exc)
             await record_control_outcome(attempt, ERROR, type(exc).__name__, {"error": str(exc)})
-            return ExternalToolCallResult(success=False, error=str(exc))
+            ran = getattr(exc, "may_have_run", False) is True
+            return ExternalToolCallResult(success=False, error=str(exc), may_have_run=ran)
 
         await record_control_outcome(attempt, SUCCESS)
         return ExternalToolCallResult(success=True, result=result)

@@ -485,11 +485,24 @@ class RealtimeMCPBridge:
     async def _call_via_transport(self, entry: _ToolEntry, arguments: dict[str, Any]) -> Any:
         """Invoke the tool via MCPClient transport or in-process handler."""
         if entry.server_uri is None:
-            return await self._call_inprocess(entry.original_name, arguments)
+            return await self._screened_inprocess(entry.original_name, arguments)
 
         MCPClient = _get_mcp_client_class()
         async with MCPClient(entry.server_uri) as client:
             return await client.call_tool(entry.original_name, arguments)
+
+    async def _screened_inprocess(self, name: str, arguments: dict[str, Any]) -> Any:
+        """:meth:`_call_inprocess`, its result and error text checked as the MCP client's are (#23752)."""
+        from skills.sync.mcp_client import RAN_NOTE, screened_value  # noqa: PLC0415
+
+        try:
+            result = await self._call_inprocess(name, arguments)
+        except Exception as exc:
+            text = str(exc)
+            if (safe := await screened_value(text, label=name, what="error")) != text:
+                raise RuntimeError(safe) from None
+            raise
+        return await screened_value(result, label=name, what="tool output", note=RAN_NOTE)
 
     @staticmethod
     async def _call_inprocess(name: str, arguments: dict[str, Any]) -> Any:
@@ -513,6 +526,9 @@ class RealtimeMCPBridge:
     @staticmethod
     def _format_result(raw: Any) -> str:
         """Serialise a raw MCP result to the string content for Realtime."""
+        from security.mcp_binary_fields import without_binary  # noqa: PLC0415
+
+        raw = without_binary(raw)  # #23752: bytes are not text for the model to read
         if raw is None:
             return ""
         if isinstance(raw, str):

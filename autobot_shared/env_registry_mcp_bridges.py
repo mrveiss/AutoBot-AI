@@ -93,3 +93,29 @@ register_env_var(
         component="security",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_SCREEN_MAX_CHARS",
+        type=int,
+        default=200_000,
+        description=(
+            "Characters of one MCP server answer or tool definition that the content check reads; longer text is "
+            "withheld whole (skills/sync/mcp_client.py, #23752). Clamped to 1000-4000000."
+        ),
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_BINARY_MAX_CHARS",
+        type=int,
+        default=20_000_000,
+        description=(
+            "Base64 characters of images, audio or blobs one MCP answer may carry; more is withheld whole "
+            "(security/mcp_binary_fields.py, #23752). Clamped to 1000-100000000."
+        ),
+        component="security",
+    )
+)

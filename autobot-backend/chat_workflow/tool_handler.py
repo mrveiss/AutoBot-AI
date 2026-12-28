@@ -948,6 +948,7 @@ async def _try_mcp_dispatch(
 
     Returns a WorkflowMessage on success, or None if the tool is not in the registry (-> unknown-tool error).
     """
+    from security.mcp_binary_fields import without_binary
     from services.mcp_dispatch import get_mcp_dispatcher
 
     dispatcher = get_mcp_dispatcher()
@@ -981,8 +982,7 @@ async def _try_mcp_dispatch(
         if isinstance(raw_result, dict) and raw_result.get("status") == "approval_required":
             return _build_mcp_approval_message(tool_name, bridge, raw_result, execution_results)
 
-        result_text = str(raw_result)
-
+        result_text = str(without_binary(raw_result, bridge, tool_name))  # #23752: bytes are not text to read
         # Issue #4261: Wire AFTER_TOOL_EXECUTE hook to allow result modification
         result_text = await _emit_after_tool_execute(tool_name, result_text, session_id, {}, success=bool(success))
 

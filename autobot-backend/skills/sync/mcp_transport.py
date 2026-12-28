@@ -25,12 +25,17 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.url_safety import is_public_url_async
+from security.mcp_binary_fields import LINE_LIMIT_BYTES
 from services.mcp_isolation_config import BridgePolicy
 
 logger = get_logger(__name__)
 
 # JSON-RPC version used by MCP
 _JSONRPC = "2.0"
+
+
+class MCPLineTooLong(RuntimeError):
+    """A stdio server sent a line over the pipe's limit; the server has been stopped (#23752)."""
 
 
 async def _check_egress(url: str, guard_egress: bool | None) -> None:
@@ -51,6 +56,15 @@ async def _check_egress(url: str, guard_egress: bool | None) -> None:
 # ---------------------------------------------------------------------------
 # Abstract base
 # ---------------------------------------------------------------------------
+
+
+def is_reply(message: Any, request_id: Any) -> bool:
+    """Whether *message* answers the request *request_id*: not a request or notification of the server's own, and
+    the same id of the same type, so ``"1"`` is not ``1`` (#23752)."""
+    if not isinstance(message, dict) or "method" in message:
+        return False
+    answered = message.get("id")
+    return type(answered) is type(request_id) and answered == request_id
 
 
 class MCPTransport(ABC):
@@ -123,7 +137,11 @@ class StdioTransport(MCPTransport):
         self._recv_lock = asyncio.Lock()
 
     async def connect(self) -> None:
-        """Spawn the subprocess."""
+        """Spawn the subprocess.
+
+        ``limit`` bounds what one server's pipe holds: asyncio buffers up to twice that before it stops reading.
+        stderr is discarded: nothing reads it, and an unread pipe would hold that much again (#23752).
+        """
         parts = self._command.split()
         logger.info("StdioTransport: spawning %s", parts)
         preexec_fn = self._make_preexec_fn()
@@ -131,8 +149,9 @@ class StdioTransport(MCPTransport):
             *parts,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             preexec_fn=preexec_fn,
+            limit=LINE_LIMIT_BYTES,
         )
         logger.debug("StdioTransport: pid=%s", self._proc.pid)
 
@@ -177,6 +196,12 @@ class StdioTransport(MCPTransport):
                 raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=self._timeout)
             except asyncio.TimeoutError:
                 raise TimeoutError(f"StdioTransport: no response within {self._timeout}s")
+            except ValueError:  # over the limit: the rest of that line must not be read as the next reply
+                await self.close()
+                raise MCPLineTooLong(
+                    f"StdioTransport: a reply was longer than {LINE_LIMIT_BYTES} bytes; the server was stopped and "
+                    "a call in progress may have run"
+                ) from None
         if not raw:
             raise EOFError("StdioTransport: subprocess closed stdout")
         return json.loads(raw.decode("utf-8"))
@@ -261,10 +286,7 @@ class SSETransport(MCPTransport):
                             try:
                                 await self._queue.put(json.loads(payload))
                             except json.JSONDecodeError:
-                                logger.warning(
-                                    "SSETransport: invalid JSON in SSE data: %s",
-                                    payload,
-                                )
+                                logger.warning("SSETransport: invalid JSON in SSE data (%d characters)", len(payload))
         except aiohttp.ClientError as exc:
             logger.error("SSETransport: SSE stream error: %s", exc)
 
@@ -359,7 +381,7 @@ class HTTPTransport(MCPTransport):
     async def receive(self) -> Dict[str, Any]:
         """Return the buffered response from the last send() call."""
         if self._pending is None:
-            raise RuntimeError("HTTPTransport: receive() called before send()")
+            raise RuntimeError("HTTPTransport: receive() called before send(), or after its one reply")
         result, self._pending = self._pending, None
         return result
 
@@ -429,25 +451,32 @@ class StreamableHTTPTransport(MCPTransport):
 
             content_type = resp.headers.get("Content-Type", "")
             if "text/event-stream" in content_type:
-                self._pending = await self._first_sse_event(resp.content)
+                self._pending = await self._first_sse_reply(resp.content, request.get("id"))
             else:
                 self._pending = await resp.json()
         logger.debug("StreamableHTTPTransport: sent method=%s", request.get("method"))
 
     @staticmethod
-    async def _first_sse_event(stream: aiohttp.StreamReader) -> Dict[str, Any]:
-        """Return the first SSE ``data:`` frame from *stream*, parsed as JSON."""
+    async def _first_sse_reply(stream: aiohttp.StreamReader, request_id: Any) -> Dict[str, Any]:
+        """The first SSE ``data:`` frame of *stream* that answers *request_id*, parsed as JSON.
+
+        A server may send notifications and requests of its own on the stream before the reply; they are skipped.
+        """
+        skipped = 0
         async for line in _iter_sse_lines(stream):
-            if line.startswith("data:"):
-                payload = line[5:].strip()
-                if payload:
-                    return json.loads(payload)
-        raise EOFError("StreamableHTTPTransport: SSE response closed with no data frame")
+            payload = line[5:].strip() if line.startswith("data:") else ""
+            if not payload:
+                continue
+            message = json.loads(payload)
+            if request_id is None or is_reply(message, request_id):
+                return message
+            skipped += 1
+        raise EOFError(f"StreamableHTTPTransport: SSE response closed with no reply ({skipped} other messages)")
 
     async def receive(self) -> Dict[str, Any]:
         """Return the buffered response from the last send() call."""
         if self._pending is None:
-            raise RuntimeError("StreamableHTTPTransport: receive() called before send()")
+            raise RuntimeError("StreamableHTTPTransport: receive() called before send(), or after its one reply")
         result, self._pending = self._pending, None
         return result
 

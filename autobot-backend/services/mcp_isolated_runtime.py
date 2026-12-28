@@ -323,7 +323,7 @@ class IsolatedBridgeClient:
                 logger.error(
                     "mcp_isolation: bridge %s transport error: %s",
                     self._bridge,
-                    exc,
+                    type(exc).__name__,
                 )
                 metrics = get_metrics_manager()
                 metrics.set_mcp_circuit_breaker_activated(self._bridge, True)
@@ -352,7 +352,7 @@ class IsolatedBridgeClient:
                 logger.warning(
                     "mcp_isolation: bridge %s health check failed: %s",
                     self._bridge,
-                    exc,
+                    type(exc).__name__,
                 )
                 return False
 

@@ -366,9 +366,12 @@ async def _call_inprocess_returning(raw):
 
     bridge._registry = {"web.read": _ToolEntry(server_id="autobot", server_uri=None, original_name="web.read")}
     handler = AsyncMock(side_effect=raw) if isinstance(raw, Exception) else AsyncMock(return_value=raw)
+    # The framing is what is under test: the firewall, which would withhold this text, is taken out (#23752).
+    unjudged = AsyncMock(side_effect=lambda value, **_kwargs: value)
     with patch("services.realtime_mcp_bridge.RealtimeMCPBridge._call_inprocess", new=handler):
         with patch("services.realtime_mcp_bridge._audit_log", new_callable=AsyncMock):
-            return await bridge.call_tool("web.read", {"url": "x"})
+            with patch("skills.sync.mcp_client.screened_value", unjudged):
+                return await bridge.call_tool("web.read", {"url": "x"})
 
 
 class TestResultFraming:

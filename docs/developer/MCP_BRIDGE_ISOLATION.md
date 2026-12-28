@@ -73,6 +73,25 @@ containers without a user namespace, so a count taken by the worker can fall sho
 a thread. An external MCP server's command (`skills/sync/mcp_transport.py`) gets one: what its user runs at
 spawn plus 256, at least 64. Each request has a wall-time limit.
 
+## Content check on server text
+
+What an MCP server sends (tool results, error text, resources, prompts, notifications, and the names, descriptions
+and parameter schemas of its tools) passes the content firewall before it reaches a model. A tool whose definition
+does not pass is left out of the listing. `AUTOBOT_MCP_SCREEN_MAX_CHARS` (default `200000`) is the most text of one
+answer or definition that is checked: longer text, such as a large file or screenshot, is withheld whole with a
+notice that names the size and the limit.
+The count is of the characters in the strings. The detector reads up to about four times that for long multiline
+text, so a full 200,000 takes from a few seconds to about ten of one core (HTML, loaded host), off the event loop.
+
+Binary data is not read as text: the `data` of an image or audio part, the `blob` of a resource, and the fields our
+screenshot and media tools return (`security/mcp_binary_fields.py`), when the value is strict base64 of a known
+image or audio format that agrees with the declared MIME type. SVG and anything else there is checked as text. The
+chat and voice paths replace such data with a short note before a model reads the result.
+`AUTOBOT_MCP_BINARY_MAX_CHARS` (default `20000000`) caps it.
+
+An external stdio server's reply line is limited to the binary cap plus six times the screen limit (about 21 MB by
+default); a longer line stops that server's process. Each running server's pipe can hold up to twice that.
+
 ## Caller API
 
 The MCP dispatcher API (`MCPDispatcher.dispatch`) is unchanged.  Isolation

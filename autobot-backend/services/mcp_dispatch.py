@@ -40,6 +40,7 @@ from services.mcp_admin_access import bridge_call_failure, record_admin_tool, re
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
+from services.mcp_result_screen import screened_outcome
 from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS, IN_PROCESS_ONLY_BRIDGES, run_agent_id, run_task_id
 
 logger = get_logger(__name__)
@@ -139,10 +140,10 @@ class MCPDispatcher:
                 )
                 return len(self._tool_cache)
         except aiohttp.ClientError as exc:
-            logger.warning("MCPDispatcher: HTTP error refreshing tool cache: %s", exc)
+            logger.warning("MCPDispatcher: HTTP error refreshing tool cache: %s", type(exc).__name__)
             return 0
         except Exception as exc:
-            logger.warning("MCPDispatcher: failed to refresh tool cache: %s", exc)
+            logger.warning("MCPDispatcher: failed to refresh tool cache: %s", type(exc).__name__)
             return 0
 
     async def _merge_external_tools(self) -> None:
@@ -390,11 +391,12 @@ class MCPDispatcher:
         outcome = await get_mcp_external_bridge().call_tool(
             tool_name, arguments, role=role, user_id=user_id, session_id=session_id
         )
-        return {
+        adapted = {
             "success": outcome.success,
             "result": outcome.result if outcome.success else outcome.error,
             "bridge": "external",
         }
+        return {**adapted, "may_have_run": True} if outcome.may_have_run is True else adapted
 
     @staticmethod
     def _resolve_bridge_url(endpoint: str) -> str:
@@ -489,9 +491,10 @@ class MCPDispatcher:
             # It cannot read one from its environment (_WORKER_ENV_ALLOW scrubs
             # MCP_RUN_JWT by design), so it must be passed per request.
             # The worker's token stays unbound (#23347); what was just checked goes beside it (#22474)
-            return await isolated.call_tool(
+            outcome = await isolated.call_tool(
                 tool_name, arguments, run_jwt=self._mint_bridge_jwt(bridge, tool_name), workspace_claim=claim
             )
+            return await screened_outcome(outcome, tool_name)  # #23752: before anything reads or logs it
 
         try:
             http_client = get_http_client()
@@ -510,29 +513,22 @@ class MCPDispatcher:
             )
             async with await pending as response:
                 if response.status == 200:
-                    result = await response.json()
-                    return {"success": True, "result": result, "bridge": bridge}
-                text = await response.text()
-                logger.error(
-                    "MCPDispatcher: bridge %s returned %s for tool %s: %s",
-                    bridge,
-                    response.status,
-                    tool_name,
-                    text[:200],
-                )
-                return {
-                    "success": False,
-                    "result": f"Bridge {bridge} returned {response.status}: {text[:200]}",
-                    "bridge": bridge,
-                }
-        except Exception as exc:
+                    outcome = {"success": True, "result": await response.json(), "bridge": bridge}
+                    return await screened_outcome(outcome, tool_name)
+                # the whole text is checked, then cut: a cut could part what the check looks for
+                outcome = {"success": False, "result": await response.text(), "bridge": bridge}
+                status = response.status
+            screened = await screened_outcome(outcome, tool_name)
+            text = screened["result"][:200]
+            size = len(outcome["result"])  # the body itself is logged nowhere: it may repeat what was typed
             logger.error(
-                "MCPDispatcher: error calling %s via %s: %s",
-                tool_name,
-                bridge,
-                exc,
+                "MCPDispatcher: bridge %s returned %s for tool %s (%d characters)", bridge, status, tool_name, size
             )
-            return bridge_call_failure(bridge, exc)
+            return {**screened, "result": f"Bridge {bridge} returned {status}: {text}"}
+        except Exception as exc:
+            failed = await screened_outcome(bridge_call_failure(bridge, exc), tool_name)
+            logger.error("MCPDispatcher: error calling %s via %s: %s", tool_name, bridge, type(exc).__name__)
+            return failed
 
     # ------------------------------------------------------------------
     # Tool definition export

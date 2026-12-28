@@ -26,6 +26,7 @@ Usage::
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from dataclasses import dataclass, field
@@ -184,7 +185,10 @@ class ContentFirewall:
         if not content or not content.strip():
             return FirewallVerdict(content=content, action=FirewallAction.PASS, risk=InjectionRisk.SAFE, source=source)
 
-        detection = self._detector.detect_injection(content, context=f"untrusted_{source.value}")
+        # #23752: the detector reads the whole text, so it runs off the event loop.
+        detection = await asyncio.to_thread(
+            self._detector.detect_injection, content, context=f"untrusted_{source.value}"
+        )
 
         # issue #11264 / #11278: when HARDBLOCK_ENABLED=true and confidence >=
         # HARDBLOCK_THRESHOLD, detect_injection now flags result.hard_blocked
