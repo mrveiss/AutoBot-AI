@@ -18,6 +18,7 @@ import json
 
 from autobot_memory_graph import chat_scripts, entity_upsert
 from autobot_shared.redis_utils import COMPARE_AND_DELETE_LUA
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 
 class _Json:
@@ -46,33 +47,14 @@ class _Json:
         return parent, names[-1]
 
 
-class _Pipeline:
+class _Pipeline(FakeAsyncPipeline):
     """Batched reads, or the writes of one MULTI: every queued write is checked before any is applied."""
 
-    def __init__(self, redis: "FakeGraphRedis") -> None:
-        self._redis, self._keys, self._writes = redis, [], []
-
-    def json(self):
-        return self
-
-    def get(self, key):
-        self._keys.append(key)
-
-    def zrem(self, key, *members):
-        self._writes.append(("zrem", key, members))
-
-    def srem(self, key, *members):
-        self._writes.append(("srem", key, members))
-
-    def delete(self, key):
-        self._writes.append(("delete", key, ()))
-
-    async def execute(self):
-        for command, key, _members in self._writes:
-            self._redis.check(command, key)
-        for command, key, members in self._writes:
-            await getattr(self._redis, command)(key, *members)
-        return [await self._redis.json().get(key) for key in self._keys]
+    def _begin(self):
+        for command, key, *_members in self.commands:
+            if command != "json.get":  # a read is checked where it is read
+                self._target.check(command, key)
+        return super()._begin()
 
 
 class FakeGraphRedis:
@@ -90,7 +72,7 @@ class FakeGraphRedis:
         return _Json(self)
 
     def pipeline(self, transaction=True) -> _Pipeline:
-        return _Pipeline(self)
+        return _Pipeline(self, transaction=transaction)
 
     async def execute_command(self, *_args):
         raise RuntimeError("no RediSearch here")

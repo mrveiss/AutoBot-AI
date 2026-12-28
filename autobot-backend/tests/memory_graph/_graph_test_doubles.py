@@ -18,6 +18,7 @@ from typing import Dict, List
 from autobot_memory_graph.owner_scope import OwnerScope, entity_visible, require_scope
 from autobot_memory_graph.property_graph import PropertyGraph
 from autobot_memory_graph.property_graph_mixin import PropertyGraphMixin
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 #: Owner id stamped on the harness entities (#18825); the wiring test's tenant uses the same id.
 HARNESS_OWNER_ID = "11111111-1111-1111-1111-111111111111"
@@ -112,8 +113,8 @@ class FakeRedis:
 
     # ---- transaction ----
 
-    def pipeline(self, transaction: bool = True) -> "_Queued":
-        return _Queued(self)
+    def pipeline(self, transaction: bool = True) -> FakeAsyncPipeline:
+        return FakeAsyncPipeline(self, transaction=transaction)
 
     # ---- generic ----
 
@@ -128,19 +129,6 @@ class FakeRedis:
                     del store[key]
                     removed += 1
         return removed
-
-
-class _Queued:
-    """Commands queued for one MULTI, run in order by ``execute``."""
-
-    def __init__(self, redis: FakeRedis) -> None:
-        self._redis, self._queued = redis, []
-
-    def __getattr__(self, name: str):
-        return lambda *args: self._queued.append((name, args))
-
-    async def execute(self) -> list:
-        return [await getattr(self._redis, name)(*args) for name, args in self._queued]
 
 
 def make_graph() -> PropertyGraph:
