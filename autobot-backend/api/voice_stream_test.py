@@ -14,6 +14,8 @@ barge-in (cancel_event) stopping mid-stream, and error propagation.
 import asyncio
 import base64
 import contextlib
+import io
+import wave
 from unittest.mock import patch
 
 import pytest
@@ -148,6 +150,26 @@ class TestStreamChunksPipelined:
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
         assert ws.sent[1]["audio_sent"] is False
+
+
+class TestStreamedWavIsMarked:
+    @pytest.mark.asyncio
+    async def test_each_websocket_wav_carries_the_marker_inside(self):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(24_000)
+            out.writeframes(b"\x01\x00" * 240)
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([buffer.getvalue()])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        sent = base64.b64decode(ws.sent[1]["data"])
+        assert b"X-Synthetic-Audio: ai-generated" in sent
+        with wave.open(io.BytesIO(sent), "rb") as wav:
+            assert (wav.getnframes(), wav.getframerate(), wav.readframes(240)) == (240, 24_000, b"\x01\x00" * 240)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("chunks", [[], [b""]], ids=["no-chunk", "empty-chunk"])

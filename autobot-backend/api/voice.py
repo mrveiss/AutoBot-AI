@@ -35,7 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from integrations.capability_registry import TTS, get_capability_registry
 from services.personality_service import resolve_voice_id
 from services.realtime_mcp_bridge import get_realtime_bridge
-from services.synthetic_audio import mark_synthetic
+from services.synthetic_audio import mark_synthetic, mark_wav_synthetic
 from services.tts_client import VOICE_IN_USE_CODE, TTSReferenceAudioRejected, TTSVoiceInUse
 from services.tts_client import get_tts_client as _canonical_tts_client
 
@@ -118,7 +118,8 @@ async def _framed_audio_chunks(text: str, voice_id: str, language: str) -> Async
     tts = resolve_tts_provider()
     async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
         async for chunk in stream:
-            yield len(chunk).to_bytes(4, "big") + chunk
+            marked = mark_wav_synthetic(chunk)
+            yield len(marked).to_bytes(4, "big") + marked
 
 
 async def _synthesized_audio_response(text: str, voice_id: str, language: str, stream: bool) -> Response:
@@ -138,7 +139,7 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
             )
         wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
     return Response(
-        content=wav_bytes,
+        content=mark_wav_synthetic(wav_bytes),
         media_type="audio/wav",
         headers=mark_synthetic({"Content-Disposition": "attachment; filename=speech.wav"}),
     )
@@ -351,7 +352,7 @@ async def voice_clone_api(
         raise reference_rejected(exc) from exc
     security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
     return Response(
-        content=wav_bytes,
+        content=mark_wav_synthetic(wav_bytes),
         media_type="audio/wav",
         headers=mark_synthetic({"Content-Disposition": "attachment; filename=cloned_speech.wav"}),
     )

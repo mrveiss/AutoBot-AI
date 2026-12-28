@@ -50,7 +50,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services.personality_service import resolve_voice_id
-from services.synthetic_audio import mark_synthetic
+from services.synthetic_audio import mark_synthetic, mark_wav_synthetic
 from services.tts_client import get_tts_client
 
 logger = get_logger(__name__)
@@ -136,7 +136,7 @@ async def _stream_chunks_pipelined(
                     break
                 if not wav_bytes:
                     continue
-                audio_b64 = base64.b64encode(wav_bytes).decode("ascii")
+                audio_b64 = base64.b64encode(mark_wav_synthetic(wav_bytes)).decode("ascii")
                 if not await _send_json(ws, {"type": "tts_audio", "data": audio_b64, "chunk": index + 1}):
                     break
                 index += 1
