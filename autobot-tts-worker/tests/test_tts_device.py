@@ -12,7 +12,8 @@ import logging
 import sys
 import types
 import weakref
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -277,6 +278,26 @@ def test_clone_voice_says_not_available_when_the_cloning_weights_are_not_loaded(
         asyncio.run(worker["clone_voice"]("hi", MagicMock()))
 
     assert refused.value.status_code == 503
+
+
+def test_clone_voice_says_not_available_when_the_model_that_renders_has_lost_cloning():
+    """The check on arrival passes; the model in use when the render starts is another one."""
+    app = types.SimpleNamespace(post=lambda *_a, **_k: lambda route: route)
+    references = []
+
+    def render(_text, path):
+        references.append(Path(path))
+        raise worker["CloningUnavailable"]()
+
+    provide = {"app": app, "_model_loaded": True, "_hf_auth_ok": True, "_voice_cloning_loaded": True}
+    worker = load_tts_worker_template({"clone_voice"}, provide={**provide, "_run_clone_synthesis": render})
+    upload = types.SimpleNamespace(read=AsyncMock(return_value=b"reference"), filename="ref.wav")
+
+    with pytest.raises(worker["HTTPException"]) as refused:
+        asyncio.run(worker["clone_voice"]("hi", upload))
+
+    assert refused.value.status_code == 503 and refused.value.detail == worker["CLONING_UNAVAILABLE_MESSAGE"]
+    assert not references[0].exists()  # the temporary reference is removed
 
 
 def test_a_half_moved_model_is_dropped_before_the_card_s_memory_is_given_back():

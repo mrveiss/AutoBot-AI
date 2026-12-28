@@ -76,11 +76,42 @@ function fails(text: string, audioSent: boolean, id = idOf(text)): void {
   serverSend({ type: 'tts_end', sentence_id: id })
 }
 
+/** One fake for the file: the composable keeps the first context it makes. */
+const audio = {
+  state: 'running',
+  started: vi.fn(),
+  decode: (): Promise<{ duration: number }> => Promise.resolve({ duration: 1 }),
+}
+
+class FakeAudioContext {
+  currentTime = 0
+  destination = {}
+  get state() {
+    return audio.state
+  }
+  // While the browser blocks sound, resume() does not settle
+  resume = () => (audio.state === 'running' ? Promise.resolve() : new Promise<void>(() => {}))
+  decodeAudioData = () => audio.decode()
+  createBufferSource = () => ({ connect() {}, start: audio.started, stop() {}, onended: null })
+  createGain = () => ({ gain: { value: 1 }, connect() {} })
+}
+
+/** The server speaks *text*: its start, one chunk and its end. */
+function spoken(text: string): void {
+  const id = idOf(text)
+  serverSend({ type: 'tts_start', text, sentence_id: id })
+  serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: id })
+  serverSend({ type: 'tts_end', sentence_id: id })
+}
+
 describe('useVoiceOutput — a sentence the server could not speak (#13299)', () => {
   beforeEach(() => {
     vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
     useVoiceOutput().stopSpeaking()
     vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
   })
 
   it('is said over HTTP after the sentences already sent, with what came later behind it', async () => {
@@ -178,32 +209,41 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
 
   it('asks for the second attempt only once the audio before it is on the timeline', async () => {
     let decoded: () => void = () => {}
-    const started = vi.fn()
-    vi.stubGlobal(
-      'AudioContext',
-      class {
-        state = 'running'
-        currentTime = 0
-        destination = {}
-        decodeAudioData = () => new Promise((resolve) => (decoded = () => resolve({ duration: 1 })))
-        createBufferSource = () => ({ connect() {}, start: started, stop() {}, onended: null })
-        createGain = () => ({ gain: { value: 1 }, connect() {} })
-      },
-    )
+    audio.decode = () => new Promise((resolve) => (decoded = () => resolve({ duration: 1 })))
     const { speakStreaming } = useVoiceOutput()
     await speakStreaming('first')
     await speakStreaming('second')
 
     fails('first', false)
-    serverSend({ type: 'tts_start', text: 'second', sentence_id: idOf('second') })
-    serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: idOf('second') })
-    serverSend({ type: 'tts_end', sentence_id: idOf('second') })
+    spoken('second')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(saidOverHttp()).toEqual([])
 
     decoded()
 
     await vi.waitFor(() => expect(saidOverHttp()).toEqual(['first']))
-    expect(started).toHaveBeenCalledTimes(1)
+    expect(audio.started).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes back to the socket after a stop while sound is blocked', async () => {
+    audio.state = 'suspended'
+    const { speakStreaming, stopSpeaking } = useVoiceOutput()
+    await speakStreaming('blocked first')
+    await speakStreaming('blocked second')
+    fails('blocked first', false)
+    spoken('blocked second') // its chunk waits for resume(), and the second attempt waits for the chunk
+
+    stopSpeaking()
+    audio.state = 'running'
+    await speakStreaming('after the stop')
+
+    expect(idOf('after the stop')).toBeDefined()
+    spoken('after the stop')
+    await vi.waitFor(() => expect(audio.started).toHaveBeenCalledTimes(1))
+    expect(saidOverHttp()).toEqual([])
+
+    await speakStreaming('retried')
+    fails('retried', false)
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['retried']))
   })
 })

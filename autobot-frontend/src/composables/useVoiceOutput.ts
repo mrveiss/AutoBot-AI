@@ -22,6 +22,7 @@ import {
 import {
   SPEECH_UNAVAILABLE_CODE,
   forgetSentences,
+  forgetSocketAudio,
   handleSentenceError,
   nextSentenceId,
   sentenceEnded,
@@ -362,11 +363,11 @@ function unlockAudio(): void {
 }
 
 function _stopCurrentAudio(): void {
-  // #12502: an intentional stop / new reply must cancel ALL pending audio —
-  // drop any queued fallback sentences and abort the in-flight synthesis so the
-  // drain loop stops instead of continuing to speak a superseded reply.
+  // #12502: a stop / new reply cancels ALL pending audio: queued sentences and the request in flight.
   _speakQueue.length = 0
   _speakController?.abort()
+  _speakDraining = false // the old drain may still be waiting on a blocked context: it is done with
+  forgetSocketAudio()
   forgetSentences() // #13299: an error for one of them must speak nothing now
   // #12460: audio still inside the pre-roll buffer belongs to the superseded
   // reply — dropping it here is what makes barge-in immediate. Bumping the stop
@@ -389,10 +390,12 @@ function _stopCurrentAudio(): void {
 }
 
 async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
+  const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
   if (ctx.state === 'suspended') {
     await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
   }
+  if (stopSeq !== _stopSeq) return
   if (ctx.state === 'suspended') {
     // #12503: still suspended outside a user gesture — playback would be silent
     // and onended would never fire, hanging this promise and sticking the
@@ -403,6 +406,7 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
     return
   }
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0))
+  if (stopSeq !== _stopSeq) return
   const source = ctx.createBufferSource()
   source.buffer = audioBuffer
   // Issue #1146: Amplify TTS output — Pocket TTS generates lower-amplitude audio
@@ -784,7 +788,7 @@ function _connectTtsWs(): Promise<WebSocket> {
  * first one, so they must be split here and scheduled individually on the same
  * gapless timeline the WebSocket path uses. Returns true when some or all of the audio was lost.
  */
-async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise<boolean> {
+async function _playFramedAudioStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<boolean> {
   const reader = body.getReader()
   let buffer = new Uint8Array(0)
   let played = 0
@@ -816,6 +820,7 @@ async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise
         buffer = buffer.slice(FRAME_HEADER_BYTES + size)
         // One undecodable frame must not silence the rest of the reply — the
         // WebSocket path already guards per-chunk this way.
+        if (signal.aborted) return false // frames already buffered belong to a stopped reply
         try {
           await _scheduleGaplessChunk(wav.buffer as ArrayBuffer)
           played++
@@ -848,6 +853,7 @@ async function _playFramedAudioStream(body: ReadableStream<Uint8Array>): Promise
  * runtime without ReadableStream support still gets the whole-blob response.
  */
 async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<boolean> {
+  const stopSeq = _stopSeq
   const { effectiveVoiceId } = useVoiceProfiles()
   const { language: prefLang } = usePreferences()
   const language = prefLang.value || ''
@@ -887,16 +893,17 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<bo
     // still flush whatever was held rather than swallow it.
     _beginUtterance(text)
     try {
-      return await _playFramedAudioStream(response.body)
+      return await _playFramedAudioStream(response.body, signal)
     } finally {
-      _endUtterance()
+      if (stopSeq === _stopSeq) _endUtterance() // after a stop, what is held is a newer reply's
     }
   }
   const blob = await response.blob()
   const arrayBuffer = await blob.arrayBuffer()
+  if (signal.aborted) return false
   await _playAudioBuffer(arrayBuffer)
   // Issue #1146: clear isSpeaking so watch(isSpeaking) in useVoiceConversation fires
-  isSpeaking.value = false
+  if (stopSeq === _stopSeq) isSpeaking.value = false
   return false
 }
 
@@ -908,28 +915,26 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<bo
  */
 async function _drainSpeakQueue(): Promise<void> {
   _speakDraining = true
+  const stopSeq = _stopSeq // a stop ends this drain: the queue and the flag are then a newer one's
   try {
-    while (_speakQueue.length > 0) {
+    while (stopSeq === _stopSeq && _speakQueue.length > 0) {
       const next = _speakQueue.shift() as string
       _speakController = new AbortController()
       const { signal } = _speakController
       try {
-        await socketAudioScheduled() // never ahead of a sentence whose audio is still being decoded
-        if (signal.aborted) continue // stopped while waiting
+        await socketAudioScheduled(signal) // never ahead of a sentence whose audio is still being decoded
+        if (signal.aborted) break // stopped while waiting
         // #13299: this path is the second attempt, so a failure here is never left unsaid.
         if ((await _synthesizeAndPlay(next, signal)) && !signal.aborted) notifySpeechUnavailable()
       } catch (e) {
-        if (e instanceof DOMException && (e as DOMException).name === 'AbortError') {
-          // Intentional stop / new reply cleared the queue — stop draining.
-          break
-        }
+        if (signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) break // stopped
         logger.error('queued speak() error:', e)
-        if (!signal.aborted) notifySpeechUnavailable() // broke off midway
+        notifySpeechUnavailable() // broke off midway
         isSpeaking.value = false
       }
     }
   } finally {
-    _speakDraining = false
+    if (stopSeq === _stopSeq) _speakDraining = false
   }
 }
 

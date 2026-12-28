@@ -50,9 +50,15 @@ export function socketAudio(chunk: Promise<unknown>): void {
   _audioScheduled = Promise.all([_audioScheduled, chunk]).then(() => undefined)
 }
 
-/** Resolves once every socket chunk received so far has its place on the timeline, or was dropped. */
-export function socketAudioScheduled(): Promise<void> {
-  return _audioScheduled
+/** After a stop: chunks still decoding are dropped, and one blocked by the browser may never finish. */
+export function forgetSocketAudio(): void {
+  _audioScheduled = Promise.resolve()
+}
+
+/** Resolves once every socket chunk received so far is on the timeline or dropped, or *signal* aborts. */
+export function socketAudioScheduled(signal: AbortSignal): Promise<void> {
+  const aborted = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+  return Promise.race([_audioScheduled, aborted])
 }
 
 /** One not heard at all is said again; one that broke off is reported; one from before the last stop is neither. */
