@@ -460,7 +460,7 @@ const formatTime = createDateFormatter({ locale: () => locale.value, unit: 'seco
 
 .summary-card.total .summary-icon {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .summary-info {
@@ -495,7 +495,7 @@ const formatTime = createDateFormatter({ locale: () => locale.value, unit: 'seco
 }
 
 .trend-up {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .trend-down {
