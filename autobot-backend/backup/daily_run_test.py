@@ -98,6 +98,29 @@ async def test_a_failed_backup_is_recorded_and_not_made_again(redis) -> None:
     assert (await daily_run.read_last_run())["result"]["status"] == "error"
 
 
+async def test_the_recorded_time_is_the_end_of_the_run_whose_result_is_recorded(redis, monkeypatch) -> None:
+    clock = [datetime(2026, 12, 28, 2, tzinfo=timezone.utc)]
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def _takes_an_hour(result: dict):
+        async def _backup() -> dict:
+            clock[0] += timedelta(hours=1)
+            return result
+
+        return _backup
+
+    monkeypatch.setattr(daily_run, "datetime", _Clock)
+    for day, result in ((28, _DONE), (29, {"status": "error", "message": "disk full"})):
+        clock[0] = datetime(2026, 12, day, 2, tzinfo=timezone.utc)
+        await _within(5, daily_run.make_daily_backup(clock[0], _takes_an_hour(result), _lease("a")))
+        last = await daily_run.read_last_run()
+        assert (last["at"], last["result"]) == (f"2026-12-{day}T03:00:00+00:00", result)
+
+
 async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_worker(redis, monkeypatch) -> None:
     write = redis.set
 
