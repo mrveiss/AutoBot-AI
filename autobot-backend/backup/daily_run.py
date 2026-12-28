@@ -52,6 +52,8 @@ async def _make_and_record(due: datetime, backup: Backup) -> None:
     if await _is_made(due):  # by a worker that let go of the lease just before this one got it
         return
     result = await backup()
+    if asyncio.current_task().cancelling():  # a backup that is cut off can end as a failed one: leave it to the others
+        raise asyncio.CancelledError
     record = {"due": due.isoformat(), "at": datetime.now(tz=timezone.utc).isoformat(), "result": result}
     try:
         await (await _redis()).set(LAST_RUN_KEY, json.dumps(record, ensure_ascii=False, default=str))

@@ -12,7 +12,7 @@ status went on saying "running".
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -82,9 +82,35 @@ async def test_the_loop_and_the_status_work_on_the_last_day_of_a_month(monkeypat
     status = await scheduler.get_status()
     assert (status["status"], status["next_run_at"]) == ("running", "2027-01-01T02:00:00+00:00")
     await scheduler.stop()
-    assert waits == [24 * 3600 - 7] * 2  # before the run and after it
+    assert waits == [24 * 3600 - 7, 48 * 3600 - 7]  # until the next run, and until the one after it
     assert made == [_utc(2027, 1, 1, 2)]
     assert (await scheduler.get_status())["status"] == "stopped"
+
+
+async def test_a_day_without_a_backup_does_not_cost_the_next_one(monkeypatch) -> None:
+    clock = [_utc(2026, 12, 28, 1)]
+    made: list[datetime] = []
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    async def _sleep(seconds: float) -> None:
+        clock[0] += timedelta(seconds=seconds)
+
+    async def _gives_up_after_a_day(due: datetime, backup) -> None:
+        made.append(due)
+        clock[0] = due + timedelta(days=1, seconds=1)
+        scheduler._running = len(made) < 3
+
+    monkeypatch.setattr(module, "datetime", _Clock)
+    monkeypatch.setattr(module.asyncio, "sleep", _sleep)
+    monkeypatch.setattr(module, "make_daily_backup", _gives_up_after_a_day)
+    scheduler = BackupScheduler()
+    scheduler._schedule_hour, scheduler._running = 2, True
+    await scheduler._loop()
+    assert made == [_utc(2026, 12, day, 2) for day in (28, 29, 30)]
 
 
 async def test_a_loop_that_died_is_not_running_and_can_be_started_again(monkeypatch) -> None:

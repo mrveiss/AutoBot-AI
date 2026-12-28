@@ -176,10 +176,10 @@ async def _held(redis, **kw) -> LeaderLease:
 @pytest.mark.asyncio
 async def test_work_longer_than_the_lease_keeps_it_and_lets_go_of_it_at_the_end():
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    lease = await _held(redis, ttl_ms=200)
+    lease = await _held(redis, ttl_ms=1000)
 
     async def _work():
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.2)
         return await redis.get("test:leader")
 
     assert await lease.run_while_held(_work) == "worker-1"
@@ -202,6 +202,27 @@ async def test_work_is_cancelled_when_another_worker_has_the_lease():
         await asyncio.wait_for(lease.run_while_held(_work), timeout=5)
     assert ended == [True]
     assert await redis.get("test:leader") == "worker-2"
+
+
+@pytest.mark.asyncio
+async def test_one_renewal_without_an_answer_does_not_end_the_work():
+    redis, asked = AsyncMock(), []
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=5000)
+
+    async def _eval(*_args):
+        asked.append(True)
+        if len(asked) == 1:
+            raise ConnectionError("gone")
+        return 1
+
+    async def _work():
+        while len(asked) < 3:
+            await asyncio.sleep(0.01)
+        return "done"
+
+    redis.eval.side_effect = _eval
+    assert await asyncio.wait_for(lease.run_while_held(_work), timeout=5) == "done"
 
 
 @pytest.mark.asyncio

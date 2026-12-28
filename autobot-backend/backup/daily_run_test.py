@@ -90,6 +90,45 @@ async def test_another_worker_takes_over_when_the_first_one_died(redis) -> None:
     backup.assert_awaited_once()
 
 
+async def test_a_worker_that_gets_the_lease_too_late_does_not_make_it_again(redis) -> None:
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    for _ in range(2):
+        await daily_run._make_and_record(due, backup)
+    backup.assert_awaited_once()
+
+
+async def test_a_backup_whose_lease_was_lost_is_made_after_all(redis, monkeypatch) -> None:
+    lease, backup, lost = _lease("a"), AsyncMock(return_value=_DONE), [leader_lease.LeaderLeaseLost("a")]
+    run = lease.run_while_held
+
+    async def _lost_once(work):
+        if lost:
+            raise lost.pop()
+        return await run(work)
+
+    monkeypatch.setattr(lease, "run_while_held", _lost_once)
+    await _within(5, daily_run.make_daily_backup(_now(), backup, lease))
+    backup.assert_awaited_once()
+
+
+async def test_a_backup_that_is_cut_off_is_not_recorded_as_a_failed_one(redis) -> None:
+    begun = asyncio.Event()
+
+    async def _ends_as_failed() -> dict:
+        try:
+            begun.set()
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:  # as when the unfinished file cannot be removed
+            return {"status": "error"}
+
+    task = asyncio.create_task(daily_run._make_and_record(_now(), _ends_as_failed))
+    await asyncio.wait_for(begun.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await daily_run.read_last_run() == {}
+
+
 async def test_a_failed_backup_is_recorded_and_not_made_again(redis) -> None:
     due, backup = _now(), AsyncMock(return_value={"status": "error", "message": "down"})
     for worker in "ab":
@@ -136,10 +175,12 @@ async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_wo
 
 
 async def test_without_redis_no_worker_makes_one_and_the_last_run_is_not_known(monkeypatch) -> None:
+    asked = AsyncMock(return_value=None)
     for module in (daily_run, leader_lease):
-        monkeypatch.setattr(module, "get_async_redis_client", AsyncMock(return_value=None))
+        monkeypatch.setattr(module, "get_async_redis_client", asked)
     backup, a_day_ago = AsyncMock(return_value=_DONE), _now() - timedelta(days=1)
-    await _within(5, daily_run.make_daily_backup(a_day_ago + timedelta(seconds=0.1), backup, _lease("a")))
+    await _within(5, daily_run.make_daily_backup(a_day_ago + timedelta(seconds=0.5), backup, _lease("a")))
+    asked.assert_awaited()
     backup.assert_not_awaited()
     with pytest.raises(ConnectionError):
         await daily_run.read_last_run()

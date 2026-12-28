@@ -100,10 +100,9 @@ class BackupScheduler:
         }
 
     async def _loop(self) -> None:
+        due = _next_run(datetime.now(tz=timezone.utc), self._schedule_hour)
         while self._running:
-            now = datetime.now(tz=timezone.utc)
-            due = _next_run(now, self._schedule_hour)
-            seconds_until = max((due - now).total_seconds(), 1.0)
+            seconds_until = max((due - datetime.now(tz=timezone.utc)).total_seconds(), 1.0)
             logger.debug("BackupScheduler sleeping %.0f s until %02d:00 UTC", seconds_until, self._schedule_hour)
             try:
                 await asyncio.sleep(seconds_until)
@@ -112,6 +111,7 @@ class BackupScheduler:
             if not self._running:
                 return
             await make_daily_backup(due, self._run_backup)
+            due = _next_run(due, self._schedule_hour)  # not after now: the wait for a backup can last a day
 
     async def _run_backup(self) -> Dict[str, Any]:
         logger.info("BackupScheduler: starting scheduled knowledge-base backup")
