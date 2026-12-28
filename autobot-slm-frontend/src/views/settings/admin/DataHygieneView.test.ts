@@ -82,6 +82,7 @@ function defaultGetImplementation(url: string) {
   if (url.startsWith('/admin/orphan-storage')) return Promise.resolve(STORAGE_RESPONSE)
   if (url.startsWith('/admin/orphans')) return Promise.resolve(ORPHANS_RESPONSE)
   if (url === '/user-management/users') return Promise.resolve(USERS_RESPONSE)
+  if (url === '/admin/oauth-bundle-strip') return Promise.resolve({ outcomes: {}, bundle_ids: {} })
   if (url.startsWith('/audit/logs')) return Promise.resolve(EMPTY_AUDIT_RESPONSE)
   return Promise.reject(new Error(`unexpected GET ${url}`))
 }
@@ -122,6 +123,16 @@ describe('DataHygieneView (#17040)', () => {
     expect(resourceRows).toHaveLength(2)
     expect(resourceRows[0]!.text()).toContain('fact-1')
     expect(resourceRows[1]!.text()).toContain('fact-2')
+  })
+
+  it('counts the old OAuth credential copies when asked to, not when the page opens (#22219)', async () => {
+    const wrapper = await mountAndSettle()
+    expect(backendClient.get).not.toHaveBeenCalledWith('/admin/oauth-bundle-strip')
+
+    await wrapper.get('[data-testid="oauth-bundle-check"]').trigger('click')
+    await flushPromises()
+
+    expect(backendClient.get).toHaveBeenCalledWith('/admin/oauth-bundle-strip')
   })
 
   it('cancelling the preview issues no POST /approval-gates request', async () => {
