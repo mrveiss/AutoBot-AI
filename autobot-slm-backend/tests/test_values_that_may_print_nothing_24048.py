@@ -47,6 +47,8 @@ def _prints(body: list) -> bool:
     for node in body:
         if isinstance(node, nodes.Output) and node.nodes:
             return True
+        if isinstance(node, nodes.With) and _prints(node.body):
+            return True
         if isinstance(node, nodes.If):
             branches = [node.body, *(branch.body for branch in node.elif_), node.else_]
             if all(_prints(branch) for branch in branches):
@@ -90,6 +92,11 @@ def _templates(data: object, bare: bool = False) -> Iterator[str]:
             yield from _templates(child, key in _BARE)
 
 
+def _filter_name(node: nodes.Filter) -> str:
+    """``ansible.builtin.split`` is ``split``."""
+    return node.name.removeprefix("ansible.builtin.")
+
+
 def _replaces_none(default: nodes.Filter) -> bool:
     """Whether a ``default`` replaces a None: its second argument is true, and its first is no None itself."""
     named = {kwarg.key: kwarg.value for kwarg in default.kwargs}
@@ -101,7 +108,7 @@ def _replaces_none(default: nodes.Filter) -> bool:
 
 def _behind_defaults(node: nodes.Node | None) -> nodes.Node | None:
     """What a filter gets: the value behind each ``default`` that would let a None through."""
-    while isinstance(node, nodes.Filter) and node.name in ("default", "d") and not _replaces_none(node):
+    while isinstance(node, nodes.Filter) and _filter_name(node) in ("default", "d") and not _replaces_none(node):
         node = node.node
     return node
 
@@ -115,7 +122,7 @@ def _names_taken_as_text(data: object) -> set[str]:
             tree = _JINJA.parse(template)
         except TemplateSyntaxError:  # braces of another language in a shell command, such as docker's --format
             continue
-        asked = [node.node for node in tree.find_all(nodes.Filter) if node.name in _NEEDS_TEXT]
+        asked = [node.node for node in tree.find_all(nodes.Filter) if _filter_name(node) in _NEEDS_TEXT]
         asked += [node.node.node for node in tree.find_all(nodes.Call) if isinstance(node.node, nodes.Getattr)]
         found |= {node.name for node in map(_behind_defaults, asked) if isinstance(node, nodes.Name)}
     return found
@@ -162,6 +169,8 @@ _JOINED = "{%- for s in all_services -%}{%- if s in mine -%}{{ s }}{%- endif -%}
         ("{% if a %}one{% elif b %}two{% else %}three{% endif %}", False),
         ("{% if a %}{% if b %}one{% endif %}{% else %}two{% endif %}", True),
         ("{% if a %}one{% endif %}{{ b }}", False),
+        ("{% with x = 1 %}known{% endwith %}", False),
+        ("{% with x = 1 %}{% if a %}one{% endif %}{% endwith %}", True),
         ("{{ a }}", False),
         ("plain", False),
     ],
@@ -181,6 +190,9 @@ def test_the_guard_knows_which_template_can_print_nothing(value: str, expected: 
         ({"when": "sid | default('') | length > 0"}, {"sid"}),
         ({"when": "sid | default(none, true) | length > 0"}, {"sid"}),
         ({"when": "sid | d('', false) | trim | length > 0"}, {"sid"}),
+        ({"when": "sid | ansible.builtin.split(',') | length > 0"}, {"sid"}),
+        ({"when": "sid | ansible.builtin.default('') | length > 0"}, {"sid"}),
+        ({"when": "sid | ansible.builtin.default('', true) | length > 0"}, set()),
         ({"debug": {"msg": "sid | length > 0"}}, set()),
         ({"when": "sid is defined"}, set()),
     ],
