@@ -171,3 +171,11 @@ async def test_a_webhook_refused_in_the_body_was_not_set_24100(monkeypatch, capl
 
     assert raised.value.status == 400
     assert "bad webhook" in caplog.text and "sent-secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("body", "status"), [({"ok": False}, 200), ({}, None), ({"result": True}, None)])
+async def test_only_a_plain_no_is_a_refusal_of_the_webhook_24100(monkeypatch, body, status):
+    with pytest.raises(tbs.TelegramRequestFailed) as raised:
+        await _telegram_answers(monkeypatch, body).set_webhook("https://hook.example.com/x", "sent-secret")
+    assert raised.value.status == status

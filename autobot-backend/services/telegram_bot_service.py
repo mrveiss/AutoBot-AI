@@ -244,9 +244,11 @@ class TelegramBotService:
                 raise await self._refused("setWebhook", response, secret_token, webhook_url)
 
             result = await response.json()
-            if not result.get("ok"):
+            if result.get("ok") is False:
                 code = result.get("error_code")
                 raise await self._refused("setWebhook", response, secret_token, webhook_url, code=code)
+            if not result.get("ok"):  # neither done nor refused
+                raise TelegramRequestFailed()
             # The host only: a path can hold a token
             logger.info("Set the Telegram webhook to host %s", urlsplit(webhook_url).hostname)
             return result

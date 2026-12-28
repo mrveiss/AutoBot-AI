@@ -3,4 +3,4 @@ type: fix
 scope: chat
 issue: 24100
 ---
-When setting up the Telegram bot fails, the settings from before stay in use, and the answer says what was saved.
+The settings of the Telegram bot are never stored in part. When setting it up fails, the answer says what is known about them, and whether to save again.

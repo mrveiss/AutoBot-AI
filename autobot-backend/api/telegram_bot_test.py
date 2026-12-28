@@ -273,6 +273,7 @@ class TestConfigurationIsAllOrNothing:
             (telegram_bot.TelegramRequestFailed(400), 400, telegram_bot._REFUSED),
             (telegram_bot.TelegramRequestFailed(429), 503, telegram_bot._REFUSED),
             (telegram_bot.TelegramRequestFailed(502), 503, telegram_bot._NO_ANSWER),
+            (telegram_bot.TelegramRequestFailed(), 503, telegram_bot._NO_ANSWER),
             (TimeoutError(), 503, telegram_bot._NO_ANSWER),
             (_NotJson("https://api.telegram.org/botnew/setWebhook"), 503, telegram_bot._NO_ANSWER),
         ],
@@ -294,6 +295,20 @@ class TestConfigurationIsAllOrNothing:
 
         assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_STORED)
         assert telegram.stored == self.BEFORE
+
+    @pytest.mark.asyncio
+    async def test_settings_whose_storing_is_not_confirmed_are_not_called_unsaved(self, telegram):
+        """The store can have saved them before its answer was lost."""
+
+        async def _saved_but_no_answer(values):
+            telegram.stored.update(values)
+            raise ConnectionError("lost")
+
+        telegram.redis.mset.side_effect = _saved_but_no_answer
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert telegram.stored != self.BEFORE
+        assert "not known whether" in answer.detail and "save again" in answer.detail
 
     @pytest.mark.asyncio
     async def test_settings_that_cannot_be_encrypted_leave_telegram_as_it_is(self, telegram, monkeypatch):

@@ -378,8 +378,8 @@ _NO_ANSWER = (
 )
 _NOT_ENCRYPTED = "The new settings could not be encrypted. Nothing was changed, the settings from before still apply."
 _NOT_STORED = (
-    "The new settings could not be stored, the ones from before are still stored. "
-    "Telegram may use the new ones already: save again, or messages may not arrive."
+    "The store did not confirm the new settings, so it is not known whether they were saved. "
+    "Telegram may use them already: save again, or messages may not arrive."
 )
 
 

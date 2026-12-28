@@ -147,6 +147,7 @@ _ALSO_READ: dict[str, tuple[str, ...]] = {
     "autobot-backend/api/telegram_bot.py": (
         "telegram_webhook",
         "configure_telegram_bot",
+        "_not_configured",
         "_confirmed_bot_id",
         "_switch_ingest",
         "get_telegram_config",
