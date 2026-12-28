@@ -8,7 +8,7 @@ Both propose routes read for an open proposal and then create one, so two reques
 covers everything it is about and carries a ``scope`` marker with one value, so a partial unique index on that marker
 admits one pending row per action and makes the second insert fail; the proposer then answers with the winner.
 
-Chain: descends from ``20261226_140``. A single head is required, so this one is re-parented if another revision
+Chain: descends from ``20261227_141``. A single head is required, so this one is re-parented if another revision
 lands first.
 
 ``NO DATA REWRITE``: rows that are already duplicated are left exactly as they are, and nothing is deleted. An index
@@ -26,7 +26,7 @@ from migrations.guards import has_index, has_table
 from migrations.pending_unique import create_over_duplicates
 
 revision: str = "20261228_142"
-down_revision: Union[str, None] = "20261226_140"
+down_revision: Union[str, None] = "20261227_141"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

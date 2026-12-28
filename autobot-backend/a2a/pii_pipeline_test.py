@@ -21,6 +21,7 @@ import unittest
 
 from a2a.pii_pipeline import (
     _DEFAULT_POLICY,
+    _DETECTORS,
     PIIAction,
     PIIBlocked,
     PIIPipeline,
@@ -102,6 +103,19 @@ class TestJWTDetector(unittest.TestCase):
         result = self._scrub_with_policy(PIIType.JWT, PIIAction.REDACT, f"auth: {self.SAMPLE}")
         self.assertFalse(result.blocked)
         self.assertIn("[REDACTED:JWT]", result.text)
+
+    def test_redaction_replaces_the_token_and_keeps_the_text_before_it(self):
+        result = self._scrub_with_policy(PIIType.JWT, PIIAction.REDACT, f"ref-{self.SAMPLE} end")
+        self.assertEqual(result.text, "ref-[REDACTED:JWT] end")
+
+    def test_a_long_line_is_searched_quickly(self):
+        line = "-eyJ" * 25_000
+        for wanted in (PIIType.JWT, PIIType.EMAIL):
+            with self.subTest(wanted):
+                pattern = next(found for kind, found, _ in _DETECTORS if kind is wanted)
+                started = time.perf_counter()
+                list(pattern.finditer(line))
+                self.assertLess(time.perf_counter() - started, 1.0)
 
 
 class TestBearerTokenDetector(unittest.TestCase):
@@ -262,6 +276,16 @@ class TestEmailDetector(unittest.TestCase):
         result = p.scrub("Contact: user@example.com for info")
         self.assertIn("[REDACTED:EMAIL]", result.text)
         self.assertNotIn("user@example.com", result.text)
+
+    def test_only_the_addresses_are_replaced(self):
+        cases = {
+            "no.name here, -a.b@example.com!": "no.name here, -[REDACTED:EMAIL]!",
+            "a@example.com%b@example.org": "[REDACTED:EMAIL][REDACTED:EMAIL]",
+            "plain words and x@y stay": "plain words and x@y stay",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text):
+                self.assertEqual(PIIPipeline().scrub(text).text, expected)
 
     def test_false_positive_no_tld(self):
         p = PIIPipeline()

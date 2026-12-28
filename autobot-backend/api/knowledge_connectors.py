@@ -30,25 +30,43 @@ import inspect
 import json
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from redis.exceptions import RedisError
 
-from api._connector_auth_validation import apply_credential_update, served_config, validated_connector_auth
+from api._connector_auth_validation import (
+    apply_credential_update,
+    plan_new_credential,
+    save_with_credential,
+    served_config,
+    validated_connector_auth,
+)
+from api._connector_instances import drop_if_deleted
+from api._connector_instances import load_or_create_instance as _load_or_create_instance
+from api._connector_instances import rebuild_after_edit, refresh_instance
 from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
 from api._connector_keys import is_config_key as _is_config_key
-from api._connector_sync_claim import claim_or_refuse, run_claimed_sync
+from api._connector_keys import record_data
+from api._connector_sync_claim import (
+    ConnectorChangeRefused,
+    claim_or_refuse,
+    one_write_per_connector,
+    read_pair,
+    refuse_while_changing,
+    run_claimed_sync,
+)
 from api._connector_sync_result import record_last_sync
 from api.admin_connector_credentials import router as _credentials_router
 from api.knowledge_connector_oauth import attachable_secret_id
-from api.secrets_failure_log import describe_failure
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from constants.error_constants import ERR_CONNECTOR_NOT_FOUND
 from knowledge.connectors.credential_store import get_credential_store
@@ -153,28 +171,10 @@ async def _save_connector(cfg: ConnectorConfig) -> None:
     """Serialize and save a ConnectorConfig to Redis (Issue #1254)."""
     await _validate_instance_hosts(cfg)
     redis = get_redis_client(database="knowledge")
-    data = {
-        "connector_id": cfg.connector_id,
-        "connector_type": cfg.connector_type,
-        "name": cfg.name,
-        "config": cfg.config,
-        "enabled": cfg.enabled,
-        "verification_mode": cfg.verification_mode,
-        "schedule_cron": cfg.schedule_cron,
-        "created_at": cfg.created_at.isoformat(),
-        "last_sync_at": cfg.last_sync_at.isoformat() if cfg.last_sync_at else None,
-        "include_patterns": cfg.include_patterns,
-        "exclude_patterns": cfg.exclude_patterns,
-        "tier": int(getattr(cfg, "tier", 0)),
-        "auth_type": getattr(cfg, "auth_type", None),
-        "max_concurrency": cfg.max_concurrency,
-        "secret_id": cfg.secret_id,
-        "owner_id": cfg.owner_id,
-    }
     await asyncio.to_thread(
         redis.set,
         _connector_key(cfg.connector_id),
-        json.dumps(data, ensure_ascii=False),
+        json.dumps(record_data(cfg), ensure_ascii=False),
     )
 
 
@@ -303,25 +303,14 @@ async def _oauth_full_config(cfg: ConnectorConfig, auth_cls: type, owner_id: str
     return {**cfg.config, token_field: access_token}
 
 
-async def _load_or_create_instance(cfg: ConnectorConfig):
-    """Return existing instance or create+register a new one (Issue #1254)."""
-    existing = ConnectorRegistry.get(cfg.connector_id)
-    if existing is not None:
-        existing.config = cfg
-        return existing
-    instance = await ConnectorRegistry.create(cfg)
-    ConnectorRegistry.add_instance(instance)
-    return instance
-
-
-async def _record_failed_sync(connector_id: str, started_at: datetime, stage: str) -> None:
+async def _record_failed_sync(connector_id: str, started_at: datetime, stage: str, reason: str | None = None) -> None:
     """A failed run leaves a history entry, so the panel can say so (#19714). The details stay in the log."""
     entry = {
         "connector_id": connector_id,
         "started_at": started_at.isoformat(),
         "completed_at": now_utc().isoformat(),
         "status": "failed",
-        "errors": [f"The sync failed while {stage}. See the backend log."],
+        "errors": [reason or f"The sync failed while {stage}. See the backend log."],
     }
     await _append_history(connector_id, entry)
 
@@ -330,23 +319,23 @@ async def _record_failed_sync(connector_id: str, started_at: datetime, stage: st
 async def _run_sync_background(connector_id: str, incremental: bool) -> None:
     """Background task: run sync and persist result + last_sync_at."""
     started_at = now_utc()
-    cfg = await _load_connector(connector_id)
+    # ADR-007: record and credentials, read as one, before the connector is invoked.
+    try:
+        cfg = await read_pair(connector_id, _load_connector, _cfg_with_credentials)
+    except Exception as exc:
+        logger.error("Background sync: credential load failed for %s: %s", connector_id, describe_failure(exc))
+        busy = isinstance(exc, ConnectorChangeRefused) and exc.status_code == 409
+        reason = "The connector was being changed; try again." if busy else None
+        await _record_failed_sync(connector_id, started_at, "loading its credentials", reason)
+        return
     if cfg is None:
         logger.error("Background sync: connector %s not found", connector_id)
         return
 
-    # ADR-007: reconstruct full config with credentials before invoking connector.
-    klass = ConnectorRegistry.get_registered_class(cfg.connector_type)
-    auth_cls = klass.auth_schema() if klass else None
-    try:
-        cfg = await _cfg_with_credentials(cfg, auth_cls)
-    except Exception as exc:
-        logger.error("Background sync: credential load failed for %s: %s", connector_id, describe_failure(exc))
-        await _record_failed_sync(connector_id, started_at, "loading its credentials")
-        return
-
     try:
         instance = await _load_or_create_instance(cfg)
+        if await drop_if_deleted(connector_id, _load_connector):
+            return
     except Exception as exc:
         logger.error("Background sync: could not start %s: %s", connector_id, exc, exc_info=True)
         await _record_failed_sync(connector_id, started_at, "starting the connector")
@@ -379,6 +368,12 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
             "sources_done": sync_result.sources_done,
         }
         await _append_history(connector_id, history_entry)
+
+
+# A scheduled sync brings its instance up to date first; the scheduler cannot import this layer (#24171).
+ConnectorRegistry.set_refresher(
+    partial(refresh_instance, load=_load_connector, merge=_cfg_with_credentials, record_failure=_record_failed_sync)
+)
 
 
 # --- API endpoints ---
@@ -468,20 +463,14 @@ async def create_connector(
     owner_id = getattr(request, "owner_id", None) or caller_id
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated caller has no resolvable identity")
-    safe_config = request.config
-    secret_id: str | None = None
+    safe_config, secret_id, pending = request.config, None, None
     # The OAuth flow stored the token bundle and returned a secret_id: attach by reference, never re-store.
     if request.secret_id:
         secret_id = await attachable_secret_id(request.secret_id, owner_id)
         auth_type = _OAUTH_AUTH_TYPE
     elif auth_cls is not None and hasattr(auth_cls, "__sensitive_fields__"):
-        credential_store = get_credential_store()
-        secret_id, safe_config = await credential_store.store(
-            connector_id=connector_id,
-            owner_id=owner_id,
-            auth_cls=auth_cls,
-            config=request.config,
-        )
+        safe_config, pending = plan_new_credential(connector_id, owner_id, auth_cls, request.config)
+        secret_id = pending.secret_id
 
     cfg = ConnectorConfig(
         connector_id=connector_id,
@@ -500,21 +489,18 @@ async def create_connector(
         owner_id=owner_id,
     )
     # For the connection test pass full config with credentials reconstructed.
-    test_cfg = await _cfg_with_credentials(cfg, auth_cls)
+    test_cfg = pending.with_credentials(cfg) if pending else await _cfg_with_credentials(cfg, auth_cls)
     instance = await _load_or_create_instance(test_cfg)
-    healthy = await instance.test_connection()
-    if not healthy:
-        ConnectorRegistry.remove_instance(connector_id)
-        if secret_id:
-            try:
-                await get_credential_store().revoke(secret_id, owner_id)
-            except Exception as exc:
-                logger.warning("Failed to revoke credential after failed test: %s", describe_failure(exc))
-        raise HTTPException(
-            status_code=400,
-            detail="Connection test failed — verify connector config and target availability",
-        )
-    await _save_connector(cfg)
+    try:
+        if not await instance.test_connection():
+            raise HTTPException(
+                status_code=400,
+                detail="Connection test failed — verify connector config and target availability",
+            )
+        await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
+    except Exception:
+        ConnectorRegistry.remove_instance(connector_id)  # it was only made for the test above (#24171)
+        raise
     return await _finish_create(cfg, request, background_tasks)
 
 
@@ -588,9 +574,10 @@ async def _hydrate_all_instances() -> None:
     for cid in ids:
         try:
             cfg = await _load_connector(cid)
-            if cfg is None:
+            if cfg is None or ConnectorRegistry.get(cid) is not None:  # this config has no credential to compare
                 continue
             await _load_or_create_instance(cfg)
+            await drop_if_deleted(cid, _load_connector)
         except Exception as exc:  # noqa: BLE001 — isolate bad records per Issue #5055
             logger.warning("Skipping corrupted connector %s: %s", cid, exc)
 
@@ -616,6 +603,7 @@ async def get_connector(connector_id: str):
     operation="update_connector",
     error_code_prefix="KNOWLEDGE_CONNECTORS",
 )
+@one_write_per_connector  # #23093
 async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     """Update mutable fields of an existing connector."""
     cfg = await _load_connector(connector_id)
@@ -623,15 +611,12 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
 
     # ADR-007 / #22629: credential fields go to the credential store (rotate, or create), never into Redis.
-    await apply_credential_update(cfg, request, _validate_instance_hosts)  # host check BEFORE the store write
+    pending = await apply_credential_update(cfg, request, _validate_instance_hosts)
 
     _apply_updates(cfg, request)
-    await _save_connector(cfg)
+    await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
 
-    instance = ConnectorRegistry.get(connector_id)
-    if instance is not None:
-        instance.config = cfg
-
+    await rebuild_after_edit(cfg, _cfg_with_credentials)
     await _reschedule(cfg)
     logger.info("Updated connector %s", connector_id)
     return {"connector_id": connector_id, "config": _cfg_to_dict(cfg)}
@@ -643,6 +628,7 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     operation="delete_connector",
     error_code_prefix="KNOWLEDGE_CONNECTORS",
 )
+@one_write_per_connector  # #23093
 async def delete_connector(connector_id: str):
     """Remove a connector, stop its schedule, and delete its Redis keys."""
     cfg = await _load_connector(connector_id)
@@ -659,8 +645,8 @@ async def delete_connector(connector_id: str):
 
     scheduler = get_connector_scheduler()
     await scheduler.stop(connector_id)
-    ConnectorRegistry.remove_instance(connector_id)
     await _delete_connector_keys(connector_id)
+    ConnectorRegistry.remove_instance(connector_id)  # after the record, so a build in between is dropped (#24171)
     logger.info("Deleted connector %s", connector_id)
 
 
@@ -672,14 +658,12 @@ async def delete_connector(connector_id: str):
 )
 async def test_connector_connection(connector_id: str):
     """Run a connection test against the connector's target."""
-    cfg = await _load_connector(connector_id)
+    cfg = await read_pair(connector_id, _load_connector, _cfg_with_credentials)  # ADR-007
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
-    # ADR-007: reconstruct full config with credentials before invoking connector.
-    klass = ConnectorRegistry.get_registered_class(cfg.connector_type)
-    auth_cls = klass.auth_schema() if klass else None
-    cfg = await _cfg_with_credentials(cfg, auth_cls)
     instance = await _load_or_create_instance(cfg)
+    if await drop_if_deleted(connector_id, _load_connector):
+        raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
     try:
         healthy = await instance.test_connection()
     except Exception as exc:
@@ -704,6 +688,7 @@ async def trigger_sync(
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
     lease = await claim_or_refuse(connector_id)
+    await refuse_while_changing(connector_id, lease)
     background_tasks.add_task(run_claimed_sync, _run_sync_background.__wrapped__, connector_id, lease, incremental)
     logger.info("Triggered sync for connector %s (incremental=%s)", connector_id, incremental)
     return {

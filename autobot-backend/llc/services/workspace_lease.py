@@ -33,13 +33,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Sequence
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from sqlalchemy import func, not_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
 from llc.models.workspace_lease import LLCWorkspaceLease
+from utils.workspaces_root import session_workspace_path
 
 logger = logging.getLogger(__name__)
 
@@ -122,11 +123,15 @@ def is_session_owner(owner: str) -> bool:
 
 async def live_lease_count(
     session: AsyncSession,
-    company_id: Optional[UUID] = None,
+    *,
+    company_id: Optional[UUID],
     now: Optional[datetime] = None,
     session_pool: Optional[bool] = None,
 ) -> int:
-    """How many workspace slots are currently held; ``session_pool`` narrows to chat leases (True) or runs (False)."""
+    """How many workspace slots *company_id* holds now, or with ``None`` all companies together.
+
+    ``session_pool`` narrows to chat leases (True) or runs (False).
+    """
     query = (
         select(func.count())
         .select_from(LLCWorkspaceLease)
@@ -157,16 +162,6 @@ async def lease_for_path(session: AsyncSession, path: str, lock: bool = False) -
 #: Written to a chat session's lease when the session closes.
 SESSION_RELEASE_REASON = "chat session closed: workspace released (#23105)"
 SESSION_PURPOSE = "chat session workspace (#23105)"
-
-
-def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
-    """The directory a session's workspace lease is on: ``<root>/<company>/<id derived from the owner>``.
-
-    Session-scoped, not company-scoped: a lease is one holder per path, so two concurrent chats of one company
-    sharing a directory would collide on it, and one chat's close would release the other's workspace. The name is
-    derived from the owner, so it is stable across the session and never carries caller-chosen characters.
-    """
-    return str(root / str(company_id) / str(uuid5(company_id, owner)))
 
 
 def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str) -> bool:
@@ -257,16 +252,16 @@ async def release_holder(
     holder: str,
     reason: str,
     now: Optional[datetime] = None,
-    company_id: Optional[UUID] = None,
+    *,
+    company_id: UUID,
 ) -> list[LLCWorkspaceLease]:
     """*holder* has let go of *owner*'s workspace; the lease is released only when no holder, on any worker, is left.
 
-    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease. With
-    *company_id* only that company's lease of the owner is touched (one owner can hold one per company, #23133).
+    Under the row lock, so two closes cannot each see the other still holding it and both keep the lease. Only
+    that company's lease of the owner is touched (one owner can hold one per company, #23133).
     """
-    query = select(LLCWorkspaceLease).where(LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.released_at.is_(None))
-    if company_id is not None:
-        query = query.where(LLCWorkspaceLease.company_id == company_id)
+    held = (LLCWorkspaceLease.owner == owner, LLCWorkspaceLease.company_id == company_id)
+    query = select(LLCWorkspaceLease).where(*held, LLCWorkspaceLease.released_at.is_(None))
     result = await session.execute(query.with_for_update())
     released = []
     for lease in result.scalars().all():
@@ -314,7 +309,7 @@ async def _admit_to_pool(session: AsyncSession, owner: str, moment: datetime) ->
     in_session_pool = is_session_owner(owner)
     cap = CHAT_WORKSPACE_CAP if in_session_pool else WORKSPACE_CAP
     await _serialise_pool_admission(session, in_session_pool)
-    if await live_lease_count(session, now=moment, session_pool=in_session_pool) >= cap:
+    if await live_lease_count(session, company_id=None, now=moment, session_pool=in_session_pool) >= cap:
         raise WorkspaceCapacityExhausted(
             f"all {cap} workspace slots are held by live leases; none has expired, so none can be reclaimed"
         )
@@ -468,7 +463,6 @@ __all__ = [
     "SESSION_RELEASE_REASON",
     "acquire_session_workspace",
     "release_holder",
-    "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",
     "lock_workspace_path",

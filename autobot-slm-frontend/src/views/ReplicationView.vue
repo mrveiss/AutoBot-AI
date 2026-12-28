@@ -200,8 +200,8 @@ function getStatusClass(status: string): string {
     case 'syncing': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'pending': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    case 'stopped': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'stopped': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -325,7 +325,7 @@ function getNodeHostname(nodeId: string): string {
             <p class="text-2xl font-bold text-autobot-error">{{ stats.failed }}</p>
           </div>
           <div class="w-10 h-10 rounded-full bg-autobot-pill-bad-bg flex items-center justify-center">
-            <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class="w-5 h-5 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           </div>
@@ -428,7 +428,7 @@ function getNodeHostname(nodeId: string): string {
                   <button
                     v-if="['active', 'syncing'].includes(replication.status)"
                     @click="handleStop(replication.replication_id)"
-                    class="text-autobot-error hover:text-autobot-pill-bad-fg"
+                    class="text-autobot-error hover:underline"
                     :title="$t('replicationView.stopReplication')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -609,7 +609,7 @@ function getNodeHostname(nodeId: string): string {
               d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
             />
           </svg>
-          <p :class="['font-medium', syncVerifyResult.is_healthy ? 'text-autobot-pill-ok-fg' : 'text-autobot-pill-bad-fg']">
+          <p :class="['font-medium', syncVerifyResult.is_healthy ? 'text-autobot-pill-ok-fg' : 'text-autobot-error']">
             {{ syncVerifyResult.is_healthy ? $t('replicationView.replicationIsHealthyAndInSync') : $t('replicationView.replicationIssuesDetected') }}
           </p>
         </div>
@@ -620,7 +620,7 @@ function getNodeHostname(nodeId: string): string {
             v-for="check in syncVerifyResult.checks"
             :key="check.name"
             class="flex items-center gap-2 p-2 rounded-md"
-            :class="check.status === 'passed' ? 'bg-autobot-success-bg' : check.status === 'failed' ? 'bg-autobot-pill-bad-bg' : 'bg-autobot-bg-secondary'"
+            :class="check.status === 'passed' ? 'bg-autobot-success-bg' : check.status === 'failed' ? 'bg-autobot-error-bg' : 'bg-autobot-bg-secondary'"
           >
             <svg
               :class="[

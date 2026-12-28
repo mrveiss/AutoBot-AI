@@ -8,6 +8,8 @@ aliases:
 
 # Changelog
 
+**What belongs here:** release notes. Write one fragment per notable change in `unreleased/`, copied from its `TEMPLATE.md`. Records of how a feature was built go to `docs/feature-records/`.
+
 Per-version release notes compiled from changelog fragments and git-cliff.
 
 - **Add a fragment** for your PR: copy [TEMPLATE.md](unreleased/TEMPLATE.md), rename to `{issue}-{slug}.md`, place in [unreleased/](unreleased/)
@@ -22,7 +24,7 @@ Fragment files pending next release: [unreleased/](unreleased/)
 
 | Version | Date | Notes |
 | --- | --- | --- |
-| _(no releases yet)_ | — | Releases appear here after the first version tag | 
+| _(no releases yet)_ | — | Releases appear here after the first version tag |
 
 ## Released versions
 

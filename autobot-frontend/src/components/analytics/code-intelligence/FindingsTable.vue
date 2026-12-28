@@ -279,7 +279,7 @@ function copyPath(finding: Finding): void {
 
 .severity-badge.critical {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .severity-badge.high {

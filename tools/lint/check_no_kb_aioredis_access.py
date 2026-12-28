@@ -82,7 +82,7 @@ ALLOWLIST = {
     # `MinimalFakeKB`/`FactsFakeKB` stubs *define* `_aioredis_client` so their
     # own `redis()` accessor has something to return; they do not reach into a
     # real KnowledgeBase.
-    "autobot-backend/tests/helpers/fake_kb.py",
+    "autobot-backend/tests/helpers/_fake_kb.py",
     "autobot-backend/utils/stats_counter_parsing_test.py",
     "autobot-backend/api/knowledge_audit_test.py",
     # Pre-existing string-literal-in-source assertion (Pattern D, #5225).

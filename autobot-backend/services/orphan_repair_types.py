@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.scoping.scope_level import ScopeLevel
 from autobot_shared.scoping.visibility import ResourceDescriptor, is_unreachable
 from autobot_shared.secrets_vault import VaultKind, VaultRef
@@ -35,6 +36,8 @@ from services.orphan_repair import (
     owner_blocks_repair,
     user_state,
 )
+
+logger = get_logger(__name__)
 
 _OPEN_ACCESS_LEVELS = ("general", "autobot")  # knowledge AccessLevel values that reach anyone signed in
 
@@ -126,6 +129,8 @@ class KnowledgeFactRepairer:
         # Unconditional: update_fact has no compare-and-set to hold the judgment to the write (#16984).
         result = await kb.update_fact(fact_id=resource_id, metadata={"owner_id": new_owner_id})
         if result.get("status") != "success":
+            if result.get("search_stale"):
+                logger.warning("Fact %s needs a metadata resync: new owner saved, vector rows not written", resource_id)
             raise RepairWriteFailed("the knowledge store did not accept the new owner")
         return {"before": {"owner_id": metadata.get("owner_id")}, "after": {"owner_id": new_owner_id}}
 

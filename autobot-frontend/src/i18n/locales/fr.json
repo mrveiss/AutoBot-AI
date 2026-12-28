@@ -4326,8 +4326,6 @@
       "loading": "Chargement...",
       "noPending": "Aucune approbation en attente",
       "requestedBy": "Demandé par : {id}",
-      "showPayload": "Afficher la charge utile",
-      "hidePayload": "Masquer la charge utile",
       "approve": "Approuver",
       "reject": "Rejeter",
       "requestChanges": "Demander des modifications",
@@ -6006,5 +6004,24 @@
     "label": "Arborescence des fichiers du bac à sable",
     "empty": "Le bac à sable est vide",
     "loading": "Chargement…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Cette demande a changé depuis que vous l’avez ouverte. Relisez-la, puis décidez.",
+      "read": "J’ai lu la nouvelle version",
+      "reload": "Rechargez la page avant de décider. Cette page n’a pas la version actuelle de la demande.",
+      "settled": "Cette demande a déjà été tranchée ou retirée. La liste a été mise à jour.",
+      "reviewInInbox": "Examiner dans la boîte de réception",
+      "fields": "Champs modifiés : {fields}"
+    },
+    "details": {
+      "show": "Afficher les détails",
+      "hide": "Masquer les détails",
+      "openToApprove": "Ouvrez les détails avant d’approuver.",
+      "label": "Détails de la demande"
+    },
+    "requester": {
+      "named": "{id} (se présente comme : {name})"
+    }
   }
 }

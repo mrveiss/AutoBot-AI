@@ -25,7 +25,6 @@ Business logic for organization (tenant) management operations.
 Used in multi_company and provider deployment modes.
 """
 
-import asyncio
 import uuid
 from typing import ClassVar, List
 
@@ -47,6 +46,7 @@ from autobot_shared.user_management.models.organization import OrganizationCore
 from autobot_shared.user_management.models.team import Team
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.org_member_revocation import queue_member_token_revocation
+from autobot_shared.user_management.user_limit import NO_USER_LIMIT, count_active_users
 
 logger = get_logger(__name__)
 
@@ -363,14 +363,7 @@ class OrganizationService(BaseService):
         Returns:
             Number of active users
         """
-        result = await self.session.execute(
-            select(func.count())
-            .select_from(self.user_model)
-            .where(self.user_model.org_id == org_id)
-            .where(self.user_model.is_active.is_(True))
-            .where(self.user_model.deleted_at.is_(None))
-        )
-        return result.scalar() or 0
+        return await count_active_users(self.session, self.user_model, org_id)
 
     async def get_team_count(self, org_id: uuid.UUID) -> int:
         """
@@ -389,7 +382,7 @@ class OrganizationService(BaseService):
 
     async def can_add_user(self, org_id: uuid.UUID) -> bool:
         """
-        Check if organization can add more users.
+        Check if organization can add more users, for display. ``refuse_beyond_user_limit`` keeps to the limit.
 
         Args:
             org_id: Organization ID
@@ -401,8 +394,7 @@ class OrganizationService(BaseService):
         if not org:
             return False
 
-        # -1 means unlimited
-        if org.max_users == -1:
+        if org.max_users == NO_USER_LIMIT:
             return True
 
         current_count = await self.get_user_count(org_id)
@@ -422,12 +414,10 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
-        # Issue #619: Parallelize independent async operations
-        user_count, team_count, can_add = await asyncio.gather(
-            self.get_user_count(org_id),
-            self.get_team_count(org_id),
-            self.can_add_user(org_id),
-        )
+        # One after the other: a session cannot run two queries at the same time (#24086).
+        user_count = await self.get_user_count(org_id)
+        team_count = await self.get_team_count(org_id)
+        can_add = await self.can_add_user(org_id)
 
         return {
             "organization_id": str(org_id),
@@ -435,7 +425,7 @@ class OrganizationService(BaseService):
             "slug": org.slug,
             "users": {
                 "current": user_count,
-                "max": org.max_users if org.max_users != -1 else "unlimited",
+                "max": org.max_users if org.max_users != NO_USER_LIMIT else "unlimited",
                 "can_add": can_add,
             },
             "teams": {

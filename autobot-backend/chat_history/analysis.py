@@ -16,11 +16,12 @@ import re
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 
 logger = get_logger(__name__)
 
 # Issue #380: Module-level frozenset for sender type detection
-_BOT_SENDER_TYPES = frozenset({"bot", "assistant"})
+_BOT_SENDER_TYPES = frozenset({"bot", CategoryDefaults.ROLE_ASSISTANT})
 
 # Performance optimization: O(1) lookup for topic keywords (Issue #326)
 TOPIC_PATTERNS = {
@@ -66,7 +67,7 @@ class AnalysisMixin:
 
             all_text.append(text)
 
-            if sender == "user":
+            if sender == CategoryDefaults.ROLE_USER:
                 user_messages.append(text)
             elif sender in _BOT_SENDER_TYPES:
                 bot_messages.append(text)

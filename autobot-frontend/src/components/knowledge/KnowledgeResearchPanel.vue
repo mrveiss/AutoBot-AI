@@ -201,7 +201,7 @@ function scoreColor(score: number | null): string {
   if (score === null) return 'var(--text-muted)'
   if (score >= 0.8) return 'var(--color-success)'
   if (score >= 0.6) return 'var(--color-warning)'
-  return 'var(--color-error)'
+  return 'var(--alert-text)'
 }
 
 // ── WebSocket research session ─────────────────────────────────────────────
@@ -761,7 +761,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -785,7 +785,7 @@ onUnmounted(() => {
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-error-bg);
   border-bottom: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   flex-shrink: 0;
 }
@@ -981,7 +981,7 @@ onUnmounted(() => {
 
 .btn-reject {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 

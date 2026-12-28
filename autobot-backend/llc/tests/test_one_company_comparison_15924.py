@@ -6,7 +6,7 @@
 
 Found by shape: ``row.company_id`` compared with ``==`` or ``!=``, with ``str()`` around one side or both, and
 ``!=`` without any. The files that still compare by hand are listed with their number, and a number only gets
-smaller. All are routes; those in ``work_items.py`` wait for #15989. A new one uses ``belongs_to_company``, or a
+smaller. All are routes. A new one uses ``belongs_to_company``, or a
 loader that does (``load_authorized``, ``load_in_org``).
 
 Not seen: ``==`` without ``str()``, which looks the same as a condition of a query, and a company held under
@@ -34,9 +34,7 @@ _BY_HAND = {
     "api/findings.py": 1,
     "api/goals.py": 1,
     "api/sprints.py": 15,
-    "api/work_item_comments.py": 1,
     "api/work_item_relations_routes.py": 1,
-    "api/work_items.py": 24,
 }
 
 

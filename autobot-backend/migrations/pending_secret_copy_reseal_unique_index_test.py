@@ -92,7 +92,7 @@ def _upgrade(mod, conn, monkeypatch) -> dict[str, str]:
 def test_the_indexes_are_named_and_chained() -> None:
     mod = _migration()
     assert mod._INDEXES == _INDEXES
-    assert (mod.revision, mod.down_revision) == ("20261228_142", "20261226_140")
+    assert (mod.revision, mod.down_revision) == ("20261228_142", "20261227_141")
 
 
 def test_the_indexes_are_baseline_markers_of_their_revision() -> None:

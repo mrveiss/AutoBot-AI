@@ -15,9 +15,9 @@ After each heartbeat run reaches a terminal status (succeeded/failed),
 All operations are best-effort: failures are logged and swallowed so a KB
 write error never blocks run teardown.
 
-Write guard (GH#8598): When company_id is provided and work_item_id is available,
-verifies that the agent's company does not write diary entries for a parent
-company's work item via ``assert_not_writing_to_ancestor_kb()``.
+Write guard (GH#8598): a run on a work item writes only when the agent's company and
+the item's are both known, and the item does not belong to a parent company
+(``assert_not_writing_to_ancestor_kb()``). Otherwise nothing is written (#15989).
 """
 
 import logging
@@ -95,7 +95,8 @@ class AgentDiaryKbWriter:
         status: str,
         work_item_id: Optional[str] = None,
         context_snapshot: Optional[Dict[str, Any]] = None,
-        company_id: Optional[str] = None,
+        *,
+        company_id: Optional[str],
         session: Optional[AsyncSession] = None,
     ) -> None:
         """Write diary entry and patterns for a completed heartbeat run.
@@ -106,18 +107,23 @@ class AgentDiaryKbWriter:
             status: Terminal status — ``"succeeded"`` or ``"failed"``.
             work_item_id: Optional work item the run was scoped to.
             context_snapshot: JSONB snapshot from ``LLCHeartbeatRun.context_snapshot``.
-            company_id: UUID of the requester's company (for write guard).
-            session: Async SQLAlchemy session (required if company_id is provided).
+            company_id: UUID of the agent's company. ``None``: nothing is written for a run on a work item.
+            session: Async SQLAlchemy session (needed for a run on a work item).
 
         Raises:
-            HTTPException: If requester's company is a child of the work item's company (GH#8598).
+            HTTPException: If requester's company is a child of the work item's company (GH#8598), or
+                the companies cannot be verified (#24059).
         """
         if status not in ("succeeded", "failed", "completed"):
             return
 
         # Guard: verify requester's company does not write diary for ancestor company's work item (GH#8598).
-        if company_id and work_item_id and session:
-            await self._check_write_guard(work_item_id, company_id, session)
+        # An owner that cannot be established is a refusal, not a pass (#15989).
+        if work_item_id and not (
+            company_id and session and await self._check_write_guard(work_item_id, company_id, session)
+        ):
+            logger.warning("AgentDiaryKbWriter: run %s not written, its work item's owner is not known", run_id)
+            return
 
         try:
             await self._write_diary_entry(run_id, agent_id, status, work_item_id, context_snapshot)
@@ -145,8 +151,8 @@ class AgentDiaryKbWriter:
         work_item_id: str,
         company_id: str,
         session: AsyncSession,
-    ) -> None:
-        """Verify requester's company owns the work item (GH#8598)."""
+    ) -> bool:
+        """Refuse a parent company's work item (GH#8598); ``False`` when there is no such item."""
         import uuid
 
         from sqlalchemy import select
@@ -155,12 +161,14 @@ class AgentDiaryKbWriter:
 
         result = await session.execute(select(LLCWorkItem).where(LLCWorkItem.id == uuid.UUID(work_item_id)))
         work_item = result.scalar_one_or_none()
-        if work_item:
-            await assert_not_writing_to_ancestor_kb(
-                requester_org_id=company_id,
-                target_org_id=str(work_item.company_id),
-                session=session,
-            )
+        if work_item is None:
+            return False
+        await assert_not_writing_to_ancestor_kb(
+            requester_org_id=company_id,
+            target_org_id=str(work_item.company_id),
+            session=session,
+        )
+        return True
 
     # ------------------------------------------------------------------
     # Diary entry
@@ -242,18 +250,16 @@ class AgentDiaryKbWriter:
         agent_id: str,
         status: str,
         context_snapshot: Optional[Dict[str, Any]],
-        company_id: Optional[str] = None,
+        company_id: Optional[str],
     ) -> None:
         """Run TaskPatternLearner on available outcomes and index results."""
         try:
             snap = context_snapshot or {}
             task_type = snap.get("task_type", "llc_heartbeat")
             outcomes = snap.get("outcomes", [])
-            # GH#11071: scope learning to the owning company/tenant. Prefer the
-            # authoritative company_id passed by the caller; fall back to the
-            # snapshot. Absent → the learner fails closed (skips) rather than
-            # writing a shared strategy.
-            tenant_id = str(company_id or snap.get("tenant_id") or snap.get("company_id") or "")
+            # GH#11071: scope learning to the agent's company. Only the caller's company_id counts, never one
+            # named in the snapshot (#15989). Absent → the learner fails closed (skips).
+            tenant_id = str(company_id or "")
 
             if not outcomes:
                 return

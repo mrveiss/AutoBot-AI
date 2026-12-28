@@ -59,6 +59,7 @@ async def _complete(sso_auth, path: str):
             request=request, response=response, code="c", state="s", db=MagicMock(), audit_db=audit_db
         )
     if path == "ldap":
+        # Test value.
         login = SimpleNamespace(username="sso-user", password="pw", provider_id=uuid.uuid4())  # nosec B106
         return await sso_auth.ldap_login(login_data=login, response=response, db=MagicMock(), audit_db=audit_db)
     return await sso_auth.saml_callback(SAMLResponse="x", RelayState="s", db=MagicMock(), audit_db=audit_db)

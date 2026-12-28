@@ -13,6 +13,7 @@ from autobot_shared.secret_file_names import _MAX_COPY_MARKS, is_secret_file_nam
     [
         "credentials.json", "secrets.toml", "api-token.txt", "db_password.conf", "my.private.key.txt",
         "server.pem", "tls.key", "id_rsa", "id_ed25519.pub", ".env", ".env.local", "prod.env",
+        ".env-production", ".env_local", ".envrc",
         ".netrc", "API_KEY.yaml", "apikeys.json", "service-account-key.json", "key.json", "keys.json",
         "ssh_key", "gcp.service_account.key.json", "credentials2.json",
     ],

@@ -22,9 +22,10 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.ollama_urls import ollama_tags_url  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 
 API_BASE_URL = ServiceURLs.BACKEND_API
-OLLAMA_URL = ServiceURLs.OLLAMA_LOCAL
+OLLAMA_URL = config.ollama_url  # the address the backend dials (#18357)
 
 
 @dataclass

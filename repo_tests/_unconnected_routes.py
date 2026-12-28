@@ -149,6 +149,10 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # #23730: the shared provider switch is set and cleared by an administrator; both verbs require the admin
     # permission. No screen offers it yet (#20970).
     "/api/llm/switch": "an administrator, over HTTP (no UI yet; #20970)",
+    # #24191: a signed-in person checks the VNC connection over HTTP, as documented in
+    # docs/developer/VNC_MCP_ARCHITECTURE.md ("Test VNC Proxy") and docs/guides/vision-vnc-ui-testing.md
+    # ("Check VNC Accessibility"). The vnc_mcp tools call the same function in-process.
+    "/api/vnc-proxy/{p}/status": "a signed-in user, over HTTP (docs/developer/VNC_MCP_ARCHITECTURE.md)",
 }
 
 

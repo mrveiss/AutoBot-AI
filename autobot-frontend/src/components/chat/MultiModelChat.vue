@@ -302,8 +302,8 @@ defineExpose({ reset })
 }
 
 .multi-model-chat__response-badge--error {
-  background: var(--color-error-900, var(--mmchat-badge-error-bg));
-  color: var(--color-error-300, var(--mmchat-badge-error-text));
+  background: var(--mmchat-badge-error-bg);
+  color: var(--mmchat-badge-error-text);
 }
 
 .multi-model-chat__response-body {
@@ -324,7 +324,7 @@ defineExpose({ reset })
 
 .multi-model-chat__error-msg {
   font-size: 0.8125rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: var(--spacing-0);
 }
 

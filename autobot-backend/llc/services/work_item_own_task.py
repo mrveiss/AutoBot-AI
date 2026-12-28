@@ -236,6 +236,13 @@ def checkout_fence_value(agent_id: str, run_id: Optional[str]) -> str:
     return f"{agent_id}{_FENCE_GENERATION_SEP}{run_id}" if run_id else agent_id
 
 
+async def fence_refusal(get: Any, session: AsyncSession, item_id: str, company_id: str, holder: str) -> Exception:
+    """The refusal for a fence *holder* keeps: only the item's own company learns that it is held, and by whom."""
+    if await get(session, item_id, company_id=company_id) is None:
+        return CompanyOsNotFound(f"Work item {item_id} not found")
+    return CheckoutConflict(f"Work item {item_id} is already held by {holder}")
+
+
 async def drop_fence(redis: Any, key: str, value: str, acquired: bool) -> None:
     """Take back a fence THIS call acquired, while it still names *value*; a fence it did not take is left alone."""
     if acquired:

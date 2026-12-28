@@ -212,7 +212,7 @@ class WorkerInferenceMixin:
 
         # Use constants for embedding dimensions
         dim = EMBEDDING_DIM_NOMIC if "nomic" in model_name.lower() else EMBEDDING_DIM_DEFAULT
-        embedding = [random.uniform(-1, 1) for _ in range(dim)]  # nosec B311 -- deterministic mock, not security
+        embedding = [random.uniform(-1, 1) for _ in range(dim)]  # nosec B311  # deterministic mock, not security
 
         # Normalize
         norm = sum(x**2 for x in embedding) ** 0.5

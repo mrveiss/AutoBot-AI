@@ -447,7 +447,7 @@ const scoreColor = computed(() => {
 
     <!-- Error Alert -->
     <div v-if="error" class="mb-4 p-4 bg-autobot-error-bg border border-autobot-error-light rounded-lg" role="alert">
-      <p class="text-autobot-error-hover">{{ error }}</p>
+      <p class="text-autobot-error">{{ error }}</p>
     </div>
 
     <!-- Tab Navigation -->
@@ -724,10 +724,10 @@ const scoreColor = computed(() => {
                   :class="[
                     'px-2 py-1 rounded-sm text-xs',
                     event.is_resolved
-                      ? 'bg-autobot-success-bg text-autobot-success-hover'
+                      ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : event.is_acknowledged
-                      ? 'bg-autobot-warning-bg text-autobot-warning-hover'
-                      : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                      ? 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
+                      : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                   ]"
                 >
                   {{ event.is_resolved ? $t('securityView.resolved') : event.is_acknowledged ? $t('securityView.acknowledged') : $t('securityView.new') }}
@@ -796,10 +796,10 @@ const scoreColor = computed(() => {
                   :class="[
                     'px-2 py-1 rounded-sm text-xs',
                     policy.status === 'active'
-                      ? 'bg-autobot-success-bg text-autobot-success-hover'
+                      ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
                       : policy.status === 'inactive'
-                      ? 'bg-autobot-bg-tertiary text-autobot-text-secondary'
-                      : 'bg-autobot-warning-bg text-autobot-warning-hover'
+                      ? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+                      : 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
                   ]"
                 >
                   {{ policy.status }}
