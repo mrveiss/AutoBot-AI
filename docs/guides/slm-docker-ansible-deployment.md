@@ -776,7 +776,7 @@ The SLM provides three API paths for deploying Docker containers:
 
 ### Method A: Infrastructure Playbook Execution
 
-This is the primary method for ad-hoc Docker deployments. The playbook must be registered in the `AVAILABLE_PLAYBOOKS` list in `autobot-slm-backend/api/infrastructure.py`.
+This is the primary method for ad-hoc Docker deployments. The playbook must be registered in the `AVAILABLE_PLAYBOOKS` list in `autobot-slm-backend/api/infrastructure_catalog.py`.
 
 ```python
 """Deploy Docker containers via the SLM Infrastructure API.
@@ -812,7 +812,7 @@ async def deploy_docker_container(
 
     This function submits an Ansible playbook execution request to the SLM
     backend and polls for completion. The playbook must be registered in
-    the AVAILABLE_PLAYBOOKS list in api/infrastructure.py.
+    the AVAILABLE_PLAYBOOKS list in api/infrastructure_catalog.py.
 
     The SLM backend creates a PlaybookExecution record, launches
     ansible-playbook as an async subprocess, and streams output to the
@@ -2116,7 +2116,7 @@ if __name__ == "__main__":
 
 ### Registering the Playbook in SLM
 
-To make the Docker deployment playbook available via the SLM admin UI and API, add a `PlaybookInfo` entry to the `AVAILABLE_PLAYBOOKS` list in `autobot-slm-backend/api/infrastructure.py`:
+To make the Docker deployment playbook available via the SLM admin UI and API, add a `PlaybookInfo` entry to the `AVAILABLE_PLAYBOOKS` list in `autobot-slm-backend/api/infrastructure_catalog.py`:
 
 ```python
 PlaybookInfo(

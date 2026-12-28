@@ -10,6 +10,7 @@ a sync client raises TypeError. The fake below mirrors that contract.
 
 import base64
 import os
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -99,3 +100,16 @@ async def test_an_unreadable_token_is_an_error_never_not_configured_17981(redis)
     redis.data[tbs.TELEGRAM_BOT_TOKEN_KEY] = "enc:fe1.AAAA"
     with pytest.raises(FieldDecryptionError):
         await tbs.get_telegram_bot_token()
+
+
+@pytest.mark.asyncio
+async def test_no_connection_says_nothing_about_the_token_23989(monkeypatch, caplog):
+    client = MagicMock()
+    client.tracked_request.side_effect = ConnectionError("no route to https://api.telegram.org/bothunter2/getMe")
+    monkeypatch.setattr(tbs, "get_http_client", lambda: client)
+
+    with pytest.raises(tbs.TelegramRequestFailed) as raised:
+        await tbs.TelegramBotService(bot_token="hunter2").get_me()
+
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__, "the cause quotes the address"
+    assert "ConnectionError" in caplog.text and "hunter2" not in caplog.text + str(raised.value)

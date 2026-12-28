@@ -537,7 +537,7 @@ onMounted(() => {
 }
 
 .stat-rejected {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-label {
