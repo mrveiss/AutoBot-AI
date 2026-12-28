@@ -29,6 +29,7 @@ from autobot_shared.status_enums import Severity
 # Import existing monitoring infrastructure
 from constants.api_constants import PATH_API_HEALTH
 from utils.performance_monitoring.decorator import monitor_performance  # noqa: F401 - re-export
+from utils.performance_monitoring.hardware import HardwareDetector
 from utils.performance_monitoring.metrics import (
     GPUMetrics,
     MultiModalMetrics,
@@ -75,8 +76,8 @@ class HardwarePerformanceMonitor:
         self.performance_alerts = deque(maxlen=100)
 
         # Hardware acceleration tracking
-        self.gpu_available = self._check_gpu_availability()
-        self.npu_available = self._check_npu_availability()
+        self.gpu_available = HardwareDetector.check_gpu_availability()
+        self.npu_available = HardwareDetector.check_npu_availability()
 
         # Redis client for persistent storage
         self.redis_client = None
@@ -100,34 +101,6 @@ class HardwarePerformanceMonitor:
         except Exception as e:
             self.logger.warning(f"Could not initialize Redis for performance metrics: {e}")
             self.redis_client = None
-
-    def _check_gpu_availability(self) -> bool:
-        """Whether nvidia-smi reports any NVIDIA GPU (#16289).
-
-        It used to answer True only when the name contained "RTX 4070", so GPU
-        metrics were off on every other NVIDIA card.
-        """
-        return bool(query_nvidia_gpus(("name",)))
-
-    def _check_npu_availability(self) -> bool:
-        """Check if Intel NPU is available"""
-        try:
-            # Check CPU model for Intel Ultra series
-            with open("/proc/cpuinfo", "r", encoding="utf-8") as f:
-                cpuinfo = f.read()
-                if "Intel(R) Core(TM) Ultra" in cpuinfo:
-                    # Check for OpenVINO NPU support
-                    try:
-                        from openvino.runtime import Core
-
-                        core = Core()
-                        npu_devices = [d for d in core.available_devices if "NPU" in d]
-                        return len(npu_devices) > 0
-                    except ImportError:
-                        return False
-            return False
-        except Exception:
-            return False
 
     def _gpu_metrics_from_row(self, row: Dict[str, str]) -> GPUMetrics | None:
         """One GPU's metrics from a METRICS_QUERY_FIELDS row; the mapping is gpu_telemetry's (#16289)."""
