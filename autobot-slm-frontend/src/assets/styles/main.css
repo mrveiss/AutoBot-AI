@@ -37,14 +37,15 @@
 @layer components {
   :is(
     [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], .status-badge, .source-badge, .role-badge, .health-badge,
-    .text-xs.font-medium:not(button):is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg'])
+    span[class*='px-']:is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg'])
   ):not([class*='border']) {
     border: var(--pill-b);
   }
 
   /* The design's `.dot`: a thin outline in every theme. In Contrast the dot of what is off is white, and only
-     the outline shows it. A bar (`h-full`) and a count (`px-`) are no dots. */
-  .rounded-full:is([class^='bg-autobot-dot-'], [class*=' bg-autobot-dot-']):not([class*='border'], [class*='px-'], [class*='h-full']) {
+     the outline shows it. A dot has one of these widths: bars, counts, toggles and round buttons have not. The
+     round mark inside a chosen option has the colour of the card and stays as it is. */
+  .rounded-full:is(.w-1\.5, .w-2, .w-2\.5, .w-3, .w-4):not([class*='border'], [class*='bg-autobot-bg-']) {
     border: 1px solid var(--stroke);
   }
 }

@@ -100,7 +100,7 @@ describe('the border of a status pill', () => {
     expect(rules[0][1].replace(/\s+/g, ' ').trim()).toBe(
       ":is( [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
         '.status-badge, .source-badge, .role-badge, .health-badge, ' +
-        ".text-xs.font-medium:not(button):is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg']) " +
+        "span[class*='px-']:is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg']) " +
         "):not([class*='border'])",
     )
   })
@@ -123,8 +123,20 @@ describe('what only an outline shows in Contrast', () => {
   it('is the dot of something that is off: it has the colour of the card', () => {
     expect(themeValue('contrast', '--dot-idle')).toBe(themeValue('contrast', '--surface'))
     expect(drawn('w-3 h-3 rounded-full shrink-0 bg-autobot-dot-idle')).toBe(true)
-    expect(drawn('px-1.5 rounded-full bg-autobot-dot-warn')).toBe(false)
-    expect(drawn('h-full rounded-full transition-all bg-autobot-dot-ok')).toBe(false)
+    expect(drawn('w-1.5 h-1.5 rounded-full bg-autobot-dot-ok')).toBe(true)
+    expect(drawn('w-3 h-3 rounded-full bg-autobot-info-solid')).toBe(true)
+  })
+
+  it.each([
+    ['a count', 'px-1.5 rounded-full bg-autobot-dot-warn'],
+    ['a bar', 'h-full rounded-full transition-all bg-autobot-dot-ok'],
+    ['a bar with a height of its own', 'h-2 rounded-full transition-all bg-autobot-dot-ok'],
+    ['a toggle', 'relative inline-flex h-5 w-9 rounded-full bg-autobot-dot-ok'],
+    ['a round button', 'w-32 h-32 rounded-full bg-autobot-dot-bad'],
+    ['the mark in a chosen option', 'w-2 h-2 bg-autobot-bg-secondary rounded-full'],
+    ['a dot with a border of its own', 'w-3 h-3 rounded-full border border-autobot-border-strong'],
+  ])('is not %s', (_what, classes) => {
+    expect(drawn(classes)).toBe(false)
   })
 
   it('is a secondary button, whose border comes from the theme', () => {
