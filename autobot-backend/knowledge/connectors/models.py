@@ -54,6 +54,9 @@ class ChangeInfo:
     change_type: str  # "added", "modified", "deleted"
     timestamp: datetime
     details: Dict[str, Any] = field(default_factory=dict)
+    #: What tells one state of the source from the next: its last-modified time, a content hash. Empty when the
+    #: source has none; such a source is read once in a series of runs that end early (#24183).
+    version: str | None = ""
 
 
 @dataclass
