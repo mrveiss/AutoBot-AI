@@ -35,7 +35,8 @@ PUBLIC: Mapping[str, tuple[str, ...]] = {
         "ProvidedPoint",
         "RequiredEnvVar",
     ),
-    "autobot_shared.plugin_sdk.hooks": ("HOOK_REGISTRY", "Hook", "HookRegistry"),
+    "autobot_shared.plugin_sdk.hooks": ("HOOK_CAPABILITIES", "HOOK_REGISTRY", "Hook", "HookRegistry"),
+    "autobot_shared.plugin_sdk.capabilities": ("CapabilityError", "PluginCapability"),
     "autobot_shared.plugin_sdk.credential_binding": ("CredentialSlot", "CredentialUnavailableError"),
     "autobot_shared.plugin_sdk.lifecycle": ("report_cleanup_failure",),
     "autobot_shared.plugin_sdk.point_catalog": ("CONTRACTS",),
@@ -104,6 +105,8 @@ def _shape(shape: Shape, name: str, value: Any) -> list[str]:
         return [f"point {c.point} {c.version} {c.unfilled.value} many={c.many}" for c in value.values()]
     if name.endswith(":HOOK_REGISTRY"):
         return [f"hook {hook}({sorted(found.params.items())})" for hook, found in value.items()]
+    if name.endswith(":HOOK_CAPABILITIES"):
+        return [f"hook {hook} needs {needed and needed.value}" for hook, needed in value.items()]
     if isinstance(value, type):
         return shape.of_class(value)
     if callable(value):

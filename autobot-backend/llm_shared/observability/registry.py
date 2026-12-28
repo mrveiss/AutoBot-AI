@@ -18,7 +18,12 @@ from __future__ import annotations
 import asyncio
 from typing import Dict, List
 
-from autobot_shared.plugin_attribution import record_reversal, resolve_owner
+from autobot_shared.plugin_attribution import (
+    attribute_methods,
+    record_reversal,
+    require_capability,
+    resolve_owner,
+)
 from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 
 from .base import LLMObserver
@@ -30,7 +35,8 @@ _owners: Dict[int, str] = {}
 
 def register(observer: LLMObserver) -> None:
     owner = resolve_owner(None)
-    _registry.append(observer)
+    require_capability("llm:call", "observe model calls")  # an observer sees prompts and answers
+    _registry.append(attribute_methods(owner, observer))
     if owner:
         _owners[id(observer)] = owner
         record_reversal(owner, _remove_package_observers)

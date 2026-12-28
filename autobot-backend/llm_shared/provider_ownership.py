@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from autobot_shared.llm_provider_names import ProviderRefusal, current_provider_name, former_provider_name, shown_name
-from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_attribution import current_plugin, record_reversal, require_capability
 from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 from autobot_shared.status_enums import LLMProvider
 
@@ -82,6 +82,7 @@ class ProviderOwnership:
         owner = current_plugin()
         if owner is None:
             return None
+        require_capability("llm:call", f"register the provider {name}")
         previous = self._owners.get(name) or self._departed.get(name)
         taken = name in self._providers or name in self._departed
         if (taken and previous != owner) or (previous is None and name in _base_names()):

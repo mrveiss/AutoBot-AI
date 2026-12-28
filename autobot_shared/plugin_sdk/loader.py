@@ -23,7 +23,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Callable, Dict, List, Tuple, Type
 
-from autobot_shared.plugin_attribution import registering_for_plugin
+from autobot_shared.plugin_attribution import attribute_methods, registering_for_plugin
 from autobot_shared.testfile_names import is_test_filename
 
 from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus, base_version_refusal
@@ -38,6 +38,7 @@ from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing, record_f
 from .hooks import validate_hook_names
 from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
 from .manifest_reading import refusal_entry
+from .package_grants import gated_resolver, grant_on_load
 from .package_order import switch_off_orphans
 from .registry import get_registry
 
@@ -279,19 +280,20 @@ class PluginLoader:
 
             # Import plugin module — pass on-disk directory for file-path fallback (#10294)
             plugin_dir = self._manifest_dirs.get(manifest.name)
+            await grant_on_load(manifest, plugin_dir, self.trusted_roots)  # before any of its code runs (#17459)
             # Module-scope and constructor registrations are attributed to the plugin (#19302).
             with registering_for_plugin(manifest.name):
                 plugin_class = self._import_plugin_class(manifest.entry_point, plugin_dir)
                 plugin = plugin_class(manifest, config) if plugin_class else None
             if plugin is None:
+                reverse_registrations(manifest.name)  # its grants, and what its module registered
                 return None
 
             # Registered (UNLOADED, so inactive) before initialize(): its callbacks wait for ENABLED (#19302).
-            self.registry.register(plugin)
+            self.registry.register(attribute_methods(manifest.name, plugin))  # shutdown(), disable() too
             registered = True
-            plugin.credential_resolver = bound_resolver(
-                manifest.name, plugin_dir, self.credential_resolvers, self.trusted_roots
-            )
+            resolver = bound_resolver(manifest.name, plugin_dir, self.credential_resolvers, self.trusted_roots)
+            plugin.credential_resolver = gated_resolver(manifest.name, resolver)
             await initialize_attributed(plugin)  # its tools are recorded for host-side reversal (#19302)
             plugin.status = PluginStatus.LOADED
             get_registry().register(manifest)

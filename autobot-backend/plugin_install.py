@@ -33,6 +33,7 @@ from autobot_shared.plugin_sdk.manifest_reading import manifest_fault
 from autobot_shared.plugin_sdk.package_order import plugin_form_refusal
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
+from plugin_approvals import SYSTEM_ACTOR, forget_earlier_approval
 from security.upload_filename_policy import ZIP_EXTENSIONS, is_safe_file
 
 logger = get_logger(__name__)
@@ -153,7 +154,7 @@ def _find_plugin_root(extract_dir: Path) -> Path:
     return _arch.find_package_root(extract_dir, "plugin.json")
 
 
-async def install_from_zip(upload: UploadFile) -> InstallResult:
+async def install_from_zip(upload: UploadFile, actor: str = SYSTEM_ACTOR) -> InstallResult:
     if not upload.filename or not is_safe_file(upload.filename, ZIP_EXTENSIONS):  # #19088: bare name, .zip only
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -181,6 +182,7 @@ async def install_from_zip(upload: UploadFile) -> InstallResult:
         async with lock:
             target = _claim_install_target(name)
             try:
+                await forget_earlier_approval(name, actor)  # #17459: not this package's
                 await asyncio.to_thread(_move_into_target, plugin_root, target)
             except Exception:
                 shutil.rmtree(target, ignore_errors=True)
@@ -258,7 +260,7 @@ async def _git_clone(url: str, ref: str | None, dest: Path) -> None:
         )
 
 
-async def install_from_git(url: str, ref: str | None) -> InstallResult:
+async def install_from_git(url: str, ref: str | None, actor: str = SYSTEM_ACTOR) -> InstallResult:
     _validate_git_url(url)
     ref = _validate_git_ref(ref)
     with tempfile.TemporaryDirectory(prefix="plugin-git-") as tmp:
@@ -274,6 +276,7 @@ async def install_from_git(url: str, ref: str | None) -> InstallResult:
         async with lock:
             target = _claim_install_target(name)
             try:
+                await forget_earlier_approval(name, actor)  # #17459: not this package's
                 await asyncio.to_thread(_move_into_target, clone_dir, target)
             except Exception:
                 shutil.rmtree(target, ignore_errors=True)

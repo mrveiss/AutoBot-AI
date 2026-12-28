@@ -5,7 +5,7 @@
   "description": "Example plugin demonstrating hook-based event logging",
   "author": "AutoBot Team",
   "entry_point": "plugins.core_plugins.logger_plugin.main",
-  "capabilities": ["filesystem:write"],
+  "capabilities": ["filesystem:write", "agent:read"],
   "trust_tier": "official",
   "dependencies": [],
   "config_schema": {

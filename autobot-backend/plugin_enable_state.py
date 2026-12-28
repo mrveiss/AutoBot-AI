@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import PluginLoader, PluginRegistry
 from autobot_shared.plugin_sdk.base import BasePlugin, PluginStatus
+from autobot_shared.plugin_sdk.capabilities import set_grant_source
 from autobot_shared.plugin_sdk.hooks import set_activity_refresher
 from autobot_shared.plugin_sdk.lifecycle import enable_attributed
 from autobot_shared.plugin_sdk.package_order import (
@@ -40,6 +41,7 @@ from autobot_shared.plugin_sdk.package_order import (
 )
 from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.store_authority import system_of_record
+from plugin_approvals import approved_capabilities
 from plugin_content_checksum import checksum_async
 from plugin_refusals import enable_claim_fault, raise_missing, refuse_enable, refuse_load
 from services.audit.taxonomy import AuditAction
@@ -109,12 +111,19 @@ def install_activity_refresher(store: "PluginEnableStore") -> None:
     if not _refresher_installed:
         _refresher_installed.append(store)
         set_activity_refresher(lambda: sync_plugin_status(store))
+        set_grant_source(_read_approval)  # #17459: approvals outlive a restart and reach every worker
+
+
+async def _read_approval(plugin_name: str, declared: List[str]) -> List[str]:
+    """:func:`approved_capabilities`, given no longer than one read of the enable table; a timeout adds nothing."""
+    return await asyncio.wait_for(approved_capabilities(plugin_name, declared), PLUGIN_ENABLE_READ_TIMEOUT_S)
 
 
 def reset_activity_refresher() -> None:
     """Forget the installed store and the SDK's refresher (tests)."""
     _refresher_installed.clear()
     set_activity_refresher(None)
+    set_grant_source(None)
 
 
 async def sync_plugin_status(store: "PluginEnableStore", plugins: Mapping[str, BasePlugin] | None = None) -> None:

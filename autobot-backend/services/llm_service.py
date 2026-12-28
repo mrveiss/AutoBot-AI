@@ -38,6 +38,7 @@ from functools import partial
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import base_service
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.tracing import get_tracer
@@ -114,6 +115,7 @@ def _build_error_response(request: LLMRequest, message: str, provider_name: str)
     )
 
 
+@base_service("llm:call", "chat", "stream", "chat_optimized")
 class LLMService(LLMResponseCacheMixin):
     """
     Unified service for all LLM interactions in AutoBot.
@@ -129,10 +131,8 @@ class LLMService(LLMResponseCacheMixin):
         # Shared response cache (L1 in-memory + L2 Redis) for clear_cache /
         # get_cache_metrics and the optimized chat path (#3185).
         self._response_cache = get_llm_cache()
-        # Extractive prompt compression for chat()/stream() (#16526). The enabled/min-chars config is read LIVE in
-        # _compress_messages, not baked in here -- this is a process-wide singleton, so a flag read only at construction
-        # would miss every later config change. Pinned to min_length_to_compress=0 so this instance never gates on a
-        # stale threshold of its own.
+        # Prompt compression for chat()/stream() (#16526): _compress_messages reads the config live, as this
+        # singleton outlives a config change; 0 here, so the instance never gates on a threshold of its own.
         self._prompt_compressor = PromptCompressor(CompressionConfig(min_length_to_compress=0))
         # The switch names providers of the shared registry; a service over its own registry keeps its own (#23730).
         self._switch = service_switch_store(registry, switch_store)

@@ -24,6 +24,7 @@ from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, re
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from autobot_shared.store_authority import system_of_record
@@ -124,7 +125,8 @@ async def _registered_desktop_origins() -> list[str]:
     return _desktop_origins()
 
 
-register_internal_origin_provider(_registered_desktop_origins)
+with registering_for_host():  # the base's, whichever code imported this first (#17459)
+    register_internal_origin_provider(_registered_desktop_origins)
 
 
 async def _request(method: str, path: str, params: dict | None = None) -> dict:

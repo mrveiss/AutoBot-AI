@@ -212,7 +212,7 @@ def test_ties_are_ordered_by_name_whatever_the_order_given() -> None:
     assert parents_first([manifest(name) for name in reversed(names)]) == ["amy", "kim", "zed"]
 
 
-@pytest.mark.parametrize("wanted", ["2.0", "0.9", "1.1"])
+@pytest.mark.parametrize("wanted", ["2.0", "0.9", "1.2"])
 def test_an_unsupported_major_or_a_newer_minor_is_refused_with_a_clear_message(wanted) -> None:
     ordered, refused = plan_load_order([manifest("new", base_version=wanted)])
 

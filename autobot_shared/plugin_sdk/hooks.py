@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 from autobot_shared.plugin_attribution import resolve_owner, scope_for
 
 from .base import PluginRegistry, PluginStatus
+from .capabilities import CapabilityChecker, PluginCapability
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +179,37 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
 }
 
 
+#: What a package needs to receive a hook, by what the hook carries (#17459); None carries nothing of ours.
+HOOK_CAPABILITIES: Dict[str, PluginCapability | None] = {
+    Hook.ON_STARTUP.value: None,
+    Hook.ON_SHUTDOWN.value: None,
+    Hook.CUSTOM.value: None,  # the caller of a custom hook chooses what it passes
+    Hook.ON_CONFIG_CHANGE.value: PluginCapability.SYSTEM_ENV,
+    Hook.ON_AGENT_EXECUTE.value: PluginCapability.AGENT_READ,
+    Hook.ON_AGENT_COMPLETE.value: PluginCapability.AGENT_READ,
+    Hook.ON_AGENT_ERROR.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_CALL.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_COMPLETE.value: PluginCapability.AGENT_READ,
+    Hook.ON_TOOL_ERROR.value: PluginCapability.AGENT_READ,
+    Hook.ON_MESSAGE_RECEIVED.value: PluginCapability.AGENT_READ,
+    Hook.ON_MESSAGE_SENT.value: PluginCapability.AGENT_READ,
+    Hook.ON_KB_SEARCH.value: PluginCapability.KB_READ,
+    Hook.ON_KB_DOCUMENT_ADDED.value: PluginCapability.KB_READ,
+    Hook.ON_KB_DOCUMENT_REMOVED.value: PluginCapability.KB_READ,
+    Hook.ON_WORKFLOW_START.value: PluginCapability.WORKFLOW_READ,
+    Hook.ON_WORKFLOW_COMPLETE.value: PluginCapability.WORKFLOW_READ,
+    Hook.ON_WORKFLOW_ERROR.value: PluginCapability.WORKFLOW_READ,
+}
+
+
+def _may_receive(plugin_name: str | None, hook_name: str) -> bool:
+    """A package receives a hook only when granted what the hook carries; the refusal is recorded."""
+    needed = HOOK_CAPABILITIES.get(hook_name)
+    if plugin_name is None or needed is None:
+        return True
+    return CapabilityChecker().permits(plugin_name, needed, f"hook {hook_name}")
+
+
 def validate_hook_names(hook_names: List[str], plugin_name: str = "unknown") -> None:
     """Emit a DeprecationWarning for any hook name not in HOOK_REGISTRY.
 
@@ -234,7 +266,8 @@ def set_activity_refresher(refresher: ActivityRefresher | None) -> None:
 
 
 async def refresh_plugin_activity() -> None:
-    """Run the host's refresher, if any; a failing refresher keeps current statuses (fail static)."""
+    """Run the host's refreshers: approvals, then statuses; a failing one keeps what is held (fail static)."""
+    await CapabilityChecker().refresh_all()
     if _activity_refresher is None:
         return
     try:
@@ -362,7 +395,7 @@ class HookRegistry:
         for callback_info in self._hooks[hook_name]:
             callback = callback_info["callback"]
             plugin_name = callback_info["plugin_name"]
-            if not is_plugin_active(plugin_name):
+            if not is_plugin_active(plugin_name) or not _may_receive(plugin_name, hook_name):
                 continue
 
             try:

@@ -34,7 +34,7 @@ import asyncio
 from typing import TYPE_CHECKING, Awaitable, Callable
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_attribution import attributed, current_plugin, record_reversal, require_capability
 from autobot_shared.security.safe_response import safe_error_reason
 from models.approval import ApprovalComment, ApprovalStatus
 from services.audit_logger import audit_log
@@ -120,7 +120,7 @@ _ADMIN_ONLY: set[str] = set()
 _PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
 
 
-def _claim_name(kind: str, name: str, *, taken: bool) -> None:
+def _claim_name(kind: str, name: str, *, taken: bool) -> str | None:
     """Record the package registering *name*, so its handlers are removed when it is unloaded (#23844).
 
     Raises:
@@ -131,12 +131,14 @@ def _claim_name(kind: str, name: str, *, taken: bool) -> None:
         if _PACKAGE_OWNERS.pop(key, None) is not None and kind == "action":
             _DECLINED_HANDLERS.pop(name, None)  # the package's own, which the base's registration may not replace
             _DECISION_REVIEWS.pop(name, None)
-        return
+        return None
+    require_capability("agent:admin", f"register the {kind} {name}")
     holder = _PACKAGE_OWNERS.get(key)
     if holder != owner and (holder is not None or taken):
         raise PermissionError(f"package {owner!r} cannot register the {kind} {name!r}: it is already held")
     _PACKAGE_OWNERS[key] = owner
     record_reversal(owner, _remove_package_handlers)
+    return owner
 
 
 def _remove_package_handlers(owner: str) -> None:
@@ -244,8 +246,8 @@ def register_post_approval_action(
         raise ValueError("a post-approval action needs a non-empty name")
     if not proposed_by or not proposed_by.strip():
         raise ValueError(f"action {action!r} must name the production module that proposes it (#17315)")
-    _claim_name("action", action, taken=action in _REGISTRY)
-    _REGISTRY[action] = handler
+    owner = _claim_name("action", action, taken=action in _REGISTRY)
+    _REGISTRY[action] = attributed(owner, handler)
     _PROPOSERS[action] = proposed_by.strip()
     if server_only:
         _SERVER_ONLY.add(action)
@@ -253,9 +255,9 @@ def register_post_approval_action(
         _ADMIN_ONLY.add(action)
     _FREE_TEXT_KEYS[action] = frozenset(free_text_keys)
     if review is not None:
-        _DECISION_REVIEWS[action] = review
+        _DECISION_REVIEWS[action] = attributed(owner, review)
     if on_declined is not None:
-        _DECLINED_HANDLERS[action] = on_declined
+        _DECLINED_HANDLERS[action] = attributed(owner, on_declined)
 
 
 def register_resume_handler(source: str, handler: PostApprovalAction) -> None:
@@ -266,8 +268,8 @@ def register_resume_handler(source: str, handler: PostApprovalAction) -> None:
     """
     if not source or not source.strip():
         raise ValueError("a resume handler needs a non-empty source")
-    _claim_name("resume", source, taken=source in _RESUME_HANDLERS)
-    _RESUME_HANDLERS[source] = handler
+    owner = _claim_name("resume", source, taken=source in _RESUME_HANDLERS)
+    _RESUME_HANDLERS[source] = attributed(owner, handler)
 
 
 def is_registered_resume_source(source: str) -> bool:

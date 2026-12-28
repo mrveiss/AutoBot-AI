@@ -99,6 +99,13 @@
       "field required: bool = False",
       "field secret: bool = False"
     ],
+    "autobot_shared.plugin_sdk.capabilities:CapabilityError": [
+      "attribute capability: PluginCapability",
+      "attribute message: str",
+      "attribute plugin_name: str",
+      "class(PermissionError)",
+      "method __init__(self, plugin_name: str, capability: PluginCapability, message: str = '')"
+    ],
     "autobot_shared.plugin_sdk.capabilities:PluginCapability": [
       "class(str, Enum)",
       "member AGENT_ADMIN = 'agent:admin'",
@@ -141,6 +148,26 @@
     ],
     "autobot_shared.plugin_sdk.credential_binding:CredentialUnavailableError": [
       "class(RuntimeError)"
+    ],
+    "autobot_shared.plugin_sdk.hooks:HOOK_CAPABILITIES": [
+      "hook custom needs None",
+      "hook on_agent_complete needs agent:read",
+      "hook on_agent_error needs agent:read",
+      "hook on_agent_execute needs agent:read",
+      "hook on_config_change needs system:env",
+      "hook on_kb_document_added needs kb:read",
+      "hook on_kb_document_removed needs kb:read",
+      "hook on_kb_search needs kb:read",
+      "hook on_message_received needs agent:read",
+      "hook on_message_sent needs agent:read",
+      "hook on_shutdown needs None",
+      "hook on_startup needs None",
+      "hook on_tool_call needs agent:read",
+      "hook on_tool_complete needs agent:read",
+      "hook on_tool_error needs agent:read",
+      "hook on_workflow_complete needs workflow:read",
+      "hook on_workflow_error needs workflow:read",
+      "hook on_workflow_start needs workflow:read"
     ],
     "autobot_shared.plugin_sdk.hooks:HOOK_REGISTRY": [
       "hook custom([])",
@@ -272,5 +299,5 @@
       "def () -> ToolSDKRegistry"
     ]
   },
-  "version": "1.0"
+  "version": "1.1"
 }

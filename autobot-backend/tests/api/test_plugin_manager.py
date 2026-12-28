@@ -151,9 +151,8 @@ async def test_env_status_endpoint_with_real_loader_no_mock(monkeypatch):
 #   1. Signature mismatch — plugin_manager.load_plugin passed
 #      grant_capabilities= to loader.load_plugin, which accepts no such
 #      argument, so every manual load raised TypeError.
-#   2. #9049 auto-grant contract — official plugins should auto-grant on
-#      load; non-official plugins must remain ungranted until an operator
-#      approves them via /approve-capabilities.
+#   2. #9049, #17459 — the endpoint grants nothing; the loader grants a shipped
+#      plugin what it declares and any other what an operator approved.
 
 
 def _make_load_endpoint_mocks(trust_tier, capabilities):
@@ -209,12 +208,11 @@ async def test_load_plugin_endpoint_does_not_pass_grant_capabilities_kwarg():
 
 
 @pytest.mark.asyncio
-async def test_load_plugin_endpoint_auto_grants_official_plugin_capabilities():
-    """#9049 contract: official plugins auto-grant on load."""
+async def test_load_plugin_endpoint_grants_nothing_itself():
+    """#17459: the loader grants, by where the package is and what was approved; the manifest's tier does not."""
     from autobot_shared.plugin_sdk.capabilities import PluginCapability, TrustTier
 
-    granted = [PluginCapability.KB_READ, PluginCapability.LLM_CALL]
-    loader, manifest, _ = _make_load_endpoint_mocks(TrustTier.OFFICIAL, granted)
+    loader, _, _ = _make_load_endpoint_mocks(TrustTier.OFFICIAL, [PluginCapability.KB_READ])
 
     with (
         patch("plugin_manager.get_plugin_loader", return_value=loader),
@@ -222,35 +220,10 @@ async def test_load_plugin_endpoint_auto_grants_official_plugin_capabilities():
         patch("plugin_manager.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
         patch("plugin_manager.CapabilityChecker") as checker_cls,
     ):
-        checker_instance = checker_cls.return_value
         result = await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
 
     assert result["status"] == "success"
-    checker_instance.grant_capabilities.assert_called_once_with("test-plugin", granted)
-
-
-@pytest.mark.asyncio
-async def test_load_plugin_endpoint_does_not_auto_grant_community_plugin():
-    """#9049 contract: non-official plugins are NOT auto-granted.
-
-    Positive control for the OFFICIAL test above — proves the endpoint is
-    actually gating on trust_tier, not blindly granting every load.
-    """
-    from autobot_shared.plugin_sdk.capabilities import PluginCapability, TrustTier
-
-    loader, _, _ = _make_load_endpoint_mocks(TrustTier.COMMUNITY, [PluginCapability.KB_READ])
-
-    with (
-        patch("plugin_manager.get_plugin_loader", return_value=loader),
-        patch("plugin_manager._save_plugin_config", new=AsyncMock()),
-        patch("plugin_manager.require_enabled", new=AsyncMock()),  # an admin enabled it (#17421)
-        patch("plugin_manager.CapabilityChecker") as checker_cls,
-    ):
-        checker_instance = checker_cls.return_value
-        result = await load_plugin(plugin_name="test-plugin", config=None, admin_check=True)
-
-    assert result["status"] == "success"
-    checker_instance.grant_capabilities.assert_not_called()
+    checker_cls.return_value.grant_capabilities.assert_not_called()
 
 
 @pytest.mark.asyncio

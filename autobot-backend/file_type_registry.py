@@ -19,7 +19,7 @@ from typing import Mapping
 
 from autobot_shared.file_types_contract import TEXT_CATEGORIES, FileType, file_type_refusal
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_attribution import current_plugin, record_reversal, require_capability
 from autobot_shared.plugin_sdk.connection_points import ConnectionPoints
 from autobot_shared.plugin_sdk.hooks import refresh_plugin_activity
 from autobot_shared.plugin_sdk.point_catalog import KNOWLEDGE_FILE_TYPE
@@ -83,6 +83,7 @@ class FileTypeRegistry:
         why = file_type_refusal(file_type)
         if why:
             raise ValueError(f"File type refused: it {why}")
+        require_capability("kb:write", f"register the file type {file_type.name}")
         owner = current_plugin()
         entry = usable_entry(file_type, owner=owner)
         with self._lock:

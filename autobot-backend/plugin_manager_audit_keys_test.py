@@ -21,21 +21,20 @@ endpoint emitted one row per real audit record with every string field empty and
 a denial.
 
 Correcting the key type alone is not enough. The writer,
-``CapabilityChecker._log_capability_use``, stores ``str(context.granted)`` —
+``capability_use.UsageRecorder``, stores ``str(granted)`` —
 i.e. ``"True"``/``"False"`` — so the reader's ``== "true"`` comparison must
 casefold or grants still read denied. The writer/reader pairing is pinned by
 ``test_writer_mapping_round_trips`` below, which drives the real writer and
 feeds exactly what it emitted back into the real reader.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 import pytest
 
 import plugin_manager
 from autobot_shared.plugin_sdk.capabilities import (
     CapabilityChecker,
-    CapabilityContext,
     PluginCapability,
 )
 
@@ -128,19 +127,13 @@ async def test_writer_mapping_round_trips(monkeypatch):
     This is the pairing check: if either side changes its field-name or value
     shape without the other, this test fails.
     """
-    import autobot_shared.plugin_sdk.capabilities as capabilities_module
+    import autobot_shared.plugin_sdk.capability_use as capabilities_module
 
     writer_redis = _install(monkeypatch, [], module=capabilities_module)
-    context = CapabilityContext(
-        plugin_name="demo-plugin",
-        capability=PluginCapability.KB_READ,
-        granted=True,
-        timestamp=datetime(2026, 8, 2, 7, 0, 0, tzinfo=timezone.utc),
-        operation="kb_query",
-        metadata={"query": "hello"},
-    )
+    CapabilityChecker().clear()
+    CapabilityChecker().grant_capabilities("demo-plugin", [PluginCapability.KB_READ])
 
-    await CapabilityChecker()._log_capability_use(context)
+    await CapabilityChecker().check("demo-plugin", PluginCapability.KB_READ, "kb_query")
 
     assert writer_redis.xadd_calls, "the writer never reached xadd"
     stream, written, _maxlen = writer_redis.xadd_calls[0]
@@ -154,7 +147,7 @@ async def test_writer_mapping_round_trips(monkeypatch):
     assert entry.plugin_name == "demo-plugin"
     assert entry.capability == "kb:read"
     assert entry.operation == "kb_query"
-    assert entry.timestamp == "2026-08-02T07:00:00+00:00"
+    assert datetime.fromisoformat(entry.timestamp).tzinfo is not None
 
 
 @pytest.mark.asyncio
@@ -219,3 +212,40 @@ def test_audit_route_validates_response_and_returns_200(monkeypatch):
     assert body["total"] == 2
     assert [e["granted"] for e in body["entries"]] == [True, False]
     assert body["entries"][0]["plugin_name"] == "demo-plugin"
+
+
+def test_a_capability_use_is_served_by_the_audit_route(monkeypatch):
+    """What one use writes is what GET /plugins/audit answers with (#17459)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import autobot_shared.plugin_sdk.capability_use as capability_use
+    from auth_middleware import check_admin_permission
+
+    stream: list = []
+
+    class _Stream:
+        async def xadd(self, name, fields, maxlen=None):
+            stream.insert(0, (f"{len(stream) + 1}-0", dict(fields)))
+
+        async def xrevrange(self, name, count=None):
+            return stream[:count]
+
+    async def _factory(*args, **kwargs):
+        return _Stream()
+
+    monkeypatch.setattr(plugin_manager, "get_async_redis_client", _factory)
+    monkeypatch.setattr(capability_use, "get_async_redis_client", _factory)
+    CapabilityChecker().clear()
+    CapabilityChecker().grant_capabilities("demo-plugin", [])
+    CapabilityChecker()._declared["demo-plugin"] = [PluginCapability.KB_READ]
+    assert CapabilityChecker().permits("demo-plugin", PluginCapability.KB_READ, "kb_query") is False
+    app = FastAPI()
+    app.include_router(plugin_manager.router, prefix="/api")
+    app.dependency_overrides[check_admin_permission] = lambda: True
+
+    body = TestClient(app).get("/api/plugins/audit").json()
+    CapabilityChecker().clear()
+
+    assert body["total"] == 1
+    assert (body["entries"][0]["plugin_name"], body["entries"][0]["granted"]) == ("demo-plugin", False)

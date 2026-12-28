@@ -22,6 +22,7 @@ from autobot_shared.egress_allowlist import register_internal_origin_provider
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.plugin_attribution import registering_for_host
 
 logger = get_logger(__name__)
 
@@ -49,7 +50,8 @@ async def _paired_worker_origins() -> List[str]:
     return [] if manager is None else [w.config.url for w in await manager.get_healthy_workers_sorted()]
 
 
-register_internal_origin_provider(_paired_worker_origins)
+with registering_for_host():  # the base's, whichever code imported this first (#17459)
+    register_internal_origin_provider(_paired_worker_origins)
 
 
 async def npu_worker_urls(configured_url: str) -> List[str]:

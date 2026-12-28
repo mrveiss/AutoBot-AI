@@ -186,6 +186,15 @@ def test_a_name_like_an_imported_class_gives_a_package_that_works(tmp_path) -> N
     assert asyncio.run(check_package(package)) == []
 
 
+def test_a_hook_taken_without_declaring_what_it_carries_is_reported(tmp_path) -> None:
+    package = create_package("plugin", "kit_undeclared", tmp_path)
+    _rewrite(package / "plugin.json", '"agent:read"', "")
+
+    problems = asyncio.run(check_package(package))
+
+    assert "subscribes to on_tool_call without declaring agent:read" in problems
+
+
 def test_a_checkout_may_have_another_name_than_the_package(tmp_path) -> None:
     checkout = create_package("plugin", "kit_checkout", tmp_path).rename(tmp_path / "my-repo")
 

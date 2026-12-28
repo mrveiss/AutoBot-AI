@@ -84,7 +84,10 @@ and `plugin.json`, whose `level` is `plugin` and `extends` is `base`:
   "author": "unknown",
   "level": "plugin",
   "extends": "base",
-  "base_version": "1.0",
+  "base_version": "1.1",
+  "capabilities": [
+    "agent:read"
+  ],
   "entry_point": "call_counter.main"
 }
 ```
@@ -117,6 +120,37 @@ depend on a module or on a local model.
 
 ---
 
+## Capabilities: what a package declares and is granted
+
+A package lists in `capabilities` what it needs. A value the base does not know refuses the manifest.
+
+| The package | Needs |
+|---|---|
+| receives a hook about an agent run, a tool call or a chat message | `agent:read` |
+| receives a knowledge-base hook | `kb:read` |
+| receives a workflow hook | `workflow:read` |
+| receives `on_config_change`, or the credential resolver (only shipped plugins are given one) | `system:env` |
+| calls the model service (`LLMService` chat, stream, chat_optimized) | `llm:call` |
+| runs a tool it registered | `agent:execute` |
+| sends outbound HTTP through the base's client, or allows an internal origin | `network:outbound` |
+| registers a model provider or a model-call observer | `llm:call` |
+| registers a file type | `kb:write` |
+| registers an approval handler or review | `agent:admin` |
+
+`HOOK_CAPABILITIES` is the hook table. A shipped plugin is granted what it declares. Any other package is granted
+what an administrator approves (`POST /api/plugins/{name}/approve-capabilities`); the approval is kept across
+restarts and a plain disable (an off switch), and deleted when the package is unloaded or installed again. It holds
+for the declaration it was made against: a package that declares anything else is granted nothing until it is
+approved again. Approving and deleting are each written to the audit trail. A refused use fails for that package
+only, is logged with its name and appears in `GET /api/plugins/audit`, which counts uses per package, capability and
+interval. A worker re-reads approvals when it dispatches a hook or runs a tool (or otherwise asks which packages are
+running), so a package that only works in the background keeps a revoked grant in another worker until that worker's
+next such dispatch or a restart.
+
+This records and checks a package's declared use. It is not a sandbox and does not contain code running in the process; install only code you trust.
+
+---
+
 ## Public surface and what a version promises
 
 These names are public. The list itself is `autobot_shared/plugin_sdk/public_surface.py`; its recorded shape is
@@ -125,7 +159,8 @@ These names are public. The list itself is `autobot_shared/plugin_sdk/public_sur
 | Module | Names |
 |--------|-------|
 | `autobot_shared.plugin_sdk.base` | `BASE_CONTRACT_VERSION`, `BasePlugin`, `PackageLevel`, `PackageOwns`, `PluginManifest`, `PluginStatus`, `ProvidedPoint`, `RequiredEnvVar` |
-| `autobot_shared.plugin_sdk.hooks` | `HOOK_REGISTRY`, `Hook`, `HookRegistry` |
+| `autobot_shared.plugin_sdk.hooks` | `HOOK_CAPABILITIES`, `HOOK_REGISTRY`, `Hook`, `HookRegistry` |
+| `autobot_shared.plugin_sdk.capabilities` | `CapabilityError`, `PluginCapability` |
 | `autobot_shared.plugin_sdk.credential_binding` | `CredentialSlot`, `CredentialUnavailableError` |
 | `autobot_shared.plugin_sdk.lifecycle` | `report_cleanup_failure` |
 | `autobot_shared.plugin_sdk.point_catalog` | `CONTRACTS` |

@@ -47,7 +47,7 @@ _SEMVER_PATTERN = re.compile(
 #: The name a package's ``extends`` uses for the base itself; no package may take it.
 BASE_PACKAGE = "base"
 #: The version of the plugin SDK's contract with packages, not the product's release number.
-BASE_CONTRACT_VERSION = "1.0"
+BASE_CONTRACT_VERSION = "1.1"
 _CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 

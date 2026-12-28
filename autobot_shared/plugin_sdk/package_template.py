@@ -69,6 +69,7 @@ def manifest_data(level: str, name: str, extends: str, author: str) -> dict[str,
         "level": level,
         "extends": extends,
         "base_version": BASE_CONTRACT_VERSION,
+        "capabilities": ["agent:read"],  # what receiving on_tool_call needs
         "entry_point": f"{name}.main",
     }
     PluginManifest.model_validate(data)

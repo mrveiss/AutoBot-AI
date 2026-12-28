@@ -13,7 +13,7 @@ import logging
 from typing import Dict, List, Type
 
 from autobot_shared.coordination.run_progress import record_progress
-from autobot_shared.plugin_attribution import resolve_owner
+from autobot_shared.plugin_attribution import require_capability, resolve_owner, scope_for
 
 from .base import (
     BaseTool,
@@ -128,6 +128,16 @@ class ToolSDKRegistry:
         from autobot_shared.plugin_sdk.hooks import is_plugin_active  # noqa: PLC0415  (plugin_sdk imports this package)
 
         return is_plugin_active(owner)
+
+    def _capability_refusal(self, name: str) -> ToolResult | None:
+        """The failed result for a package's tool that may not run; None for a base tool or a granted one."""
+        try:
+            if owner := self._owners.get(name):
+                require_capability("agent:execute", f"run tool {name}", owner)
+        except Exception as exc:  # noqa: BLE001 -- whatever the gate raises, the tool does not run
+            logger.warning("Tool '%s' refused: %s", name, type(exc).__name__)
+            return ToolResult(success=False, error="refused: its package is not granted agent:execute")
+        return None
 
     async def _dispatchable_class(self, name: str) -> Type[BaseTool] | None:
         """The tool class when it may run now, else None; a plugin's tool first has its status refreshed (#21944)."""
@@ -244,6 +254,9 @@ class ToolSDKRegistry:
             logger.warning("Input validation failed for tool '%s': %s", name, exc)
             return ToolResult(success=False, error=str(exc))
 
+        if (refused := self._capability_refusal(name)) is not None:
+            return refused
+
         # Step 4: execute
         logger.debug(
             "Executing tool '%s' with caller_permission=%s",
@@ -251,7 +264,8 @@ class ToolSDKRegistry:
             caller_permission.value,
         )
         try:
-            return await _timed_execute(tool, validated)
+            with scope_for(self._owners.get(name)):  # what the tool asks of the base is its package's (#17459)
+                return await _timed_execute(tool, validated)
         finally:
             # A finished tool call is progress for the claimed run it belongs to (#15950 AC4).
             record_progress()

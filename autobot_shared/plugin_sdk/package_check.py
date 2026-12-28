@@ -23,7 +23,7 @@ from pathlib import Path
 from autobot_shared.tool_sdk.registry import get_tool_registry
 
 from .base import BasePlugin, PluginManifest, PluginStatus, base_version_refusal
-from .hooks import HookRegistry
+from .hooks import HOOK_CAPABILITIES, HookRegistry
 from .lifecycle import enable_attributed
 from .loader import PluginLoader
 from .manifest_reading import manifest_fault
@@ -71,7 +71,8 @@ async def enabled_package(directory: Path) -> AsyncIterator[BasePlugin]:
 
 async def _load(directory: Path) -> tuple[PluginLoader, BasePlugin | None, list[str]]:
     """The loaded package, or why there is none."""
-    loader = PluginLoader(plugin_dirs=[directory])
+    # Its own directory is the trusted root here: it is granted what it declares, and nothing it leaves out.
+    loader = PluginLoader(plugin_dirs=[directory], trusted_roots=[directory])
     manifest, problems = _read_manifest(directory)
     if manifest is None or (problems := _form_problems(manifest, directory)):
         return loader, None, problems
@@ -132,6 +133,9 @@ async def _enabled_problems(plugin: BasePlugin, tools_before: set[str]) -> list[
     if not subscriptions and not _tool_names() - tools_before:
         problems.append("registered no hook and no tool, so there is nothing it does")
     for subscription in subscriptions:
+        needed = HOOK_CAPABILITIES.get(subscription[0])
+        if needed is not None and needed not in plugin.manifest.capabilities:
+            problems.append(f"subscribes to {subscription[0]} without declaring {needed.value}")
         if why := CONTRACTS[EVENT_HOOK].check(subscription):
             problems.append(f"{EVENT_HOOK}: {why}")
     for name in sorted(_tool_names() - tools_before):

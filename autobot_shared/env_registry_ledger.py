@@ -274,3 +274,31 @@ register_env_var(
         range=(1, 86400),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLUGIN_GRANT_TTL_S",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds a worker trusts its read of a package's approved capabilities; an approval on any worker "
+            "reaches every other worker within this time (#17459)."
+        ),
+        component="backend",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLUGIN_AUDIT_INTERVAL_S",
+        type=float,
+        default=60.0,
+        description=(
+            "Seconds in which repeated uses of one capability by one package for one operation are counted into "
+            "one audit entry; the first use of an interval is written at once (#17459)."
+        ),
+        component="backend",
+        range=(1, 3600),
+    )
+)

@@ -45,7 +45,7 @@ from autobot_shared.llm_provider_candidates import (
 )
 from autobot_shared.llm_provider_names import former_provider_name
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.plugin_attribution import registering_for_host
+from autobot_shared.plugin_attribution import attribute_methods, registering_for_host
 from llm_shared.model_param_registry import apply_model_defaults, apply_prompt_prefix
 from llm_shared.models import LLMRequest
 from prepared_facts import ProviderRuntimeFact
@@ -112,7 +112,7 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         if not name:
             raise ValueError("Provider must set provider_name before registration.")
         owner = self._claim_provider(name)
-        self._store_entry(name, provider)
+        self._store_entry(name, attribute_methods(owner, provider))
         self._record_owner(name, owner)
         self._provider_facts[name] = ProviderRuntimeFact.build_at_startup(name, provider)
         logger.info("Registered provider: %s", name)

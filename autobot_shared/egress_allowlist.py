@@ -49,12 +49,12 @@ import ipaddress
 import re
 import threading
 import time
-from typing import Awaitable, Callable, Iterable, Optional
+from typing import Any, Awaitable, Callable, Iterable, Optional
 from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.plugin_attribution import current_plugin, record_reversal
+from autobot_shared.plugin_attribution import attributed, current_plugin, record_reversal, require_capability
 from autobot_shared.url_safety import embedded_ipv4
 
 logger = get_logger(__name__)
@@ -263,16 +263,22 @@ def _leave_with_package(entries: list, entry: Callable) -> None:
     record_reversal(owner, remove)
 
 
+def _holds(entries: list[Any], call: Callable[..., Any]) -> bool:
+    """Whether *call* is in *entries*, as it is or wrapped for the package that added it."""
+    return any(kept == call or getattr(kept, "__wrapped__", None) == call for kept in entries)
+
+
 def register_internal_origin_provider(provider: OriginProvider) -> None:
     """Add an async callable yielding extra internal URLs/origins (e.g. SLM nodes).
 
     Registering invalidates the cache so the new provider is consulted at once.
     """
     global _cache, _generation
+    require_capability("network:outbound", "allow an internal origin")
     with _state_lock:
-        if provider not in _providers:
-            _providers.append(provider)
-            _leave_with_package(_providers, provider)
+        if not _holds(_providers, provider):
+            _providers.append(attributed(current_plugin(), provider))
+            _leave_with_package(_providers, _providers[-1])
         _cache = None
         _generation += 1
 
@@ -288,10 +294,11 @@ def register_internal_origin_source(source: OriginSource) -> None:
     Note that :func:`reset_internal_origin_state` drops every source, so a test that resets re-registers
     what it needs.
     """
+    require_capability("network:outbound", "allow an internal origin")
     with _state_lock:
-        if source not in _sources:
-            _sources.append(source)
-            _leave_with_package(_sources, source)
+        if not _holds(_sources, source):
+            _sources.append(attributed(current_plugin(), source))
+            _leave_with_package(_sources, _sources[-1])
 
 
 def invalidate_internal_origin_cache() -> None:

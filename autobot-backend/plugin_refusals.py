@@ -208,3 +208,22 @@ async def discovery_listing(loader: PluginLoader, store: Any) -> PluginDiscoverR
         count=len(manifests),
         refused=[RefusedPlugin(name=name, reason=reason) for name, reason in sorted(reasons.items())],
     )
+
+
+def declaring_manifest(loader: Callable[[], PluginLoader], plugin_name: str) -> PluginManifest:
+    """The manifest of the loaded package *plugin_name*, else of the discovered one; 404 when there is neither.
+
+    Not only of a loaded one: a package refused while loading has to be approvable (#17459).
+    """
+    if plugin := PluginRegistry().get_plugin(plugin_name):
+        return plugin.manifest
+    found = next((m for m in loader().discover_plugins() if m.name == plugin_name), None)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Plugin not found: {plugin_name}")
+    return found
+
+
+def refuse_undeclared(manifest: PluginManifest, capabilities: Collection[Any]) -> None:
+    """400 for an approval of what the plugin's manifest does not ask for (#17459)."""
+    if undeclared := sorted(cap.value for cap in capabilities if cap not in manifest.capabilities):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The plugin does not declare: {', '.join(undeclared)}")
