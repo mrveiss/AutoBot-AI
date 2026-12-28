@@ -13,13 +13,16 @@ import re
 
 from repo_tests._paths import repo_root
 
+from tools.lint._parse_cache import parse
+
 _ROOT = repo_root()
 _BACKEND = _ROOT / "autobot-backend"
 _PAGES = _ROOT / "autobot-frontend" / "src" / "utils" / "approvalVersion.ts"
 
 
 def _tree(relative: str) -> ast.Module:
-    return ast.parse((_BACKEND / relative).read_text(encoding="utf-8"))
+    path = _BACKEND / relative
+    return parse(path.read_text(encoding="utf-8"), str(path))
 
 
 def _value_of(tree: ast.Module, name: str) -> ast.expr:
