@@ -14,8 +14,10 @@ import { describe, expect, it } from 'vitest'
 const src = resolve(__dirname, '../..')
 const read = (file: string): string => readFileSync(resolve(src, file), 'utf-8')
 const files = import.meta.glob('/src/**/*.vue', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
-const CELL = /<td\b[^>]*class="[^"]*\bempty-state\b/
-const withMessageCell = Object.entries(files).filter(([, text]) => CELL.test(text))
+/** A whole cell tag; a `>` inside a quoted attribute does not end it. */
+const CELL = /<t[dh]\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g
+const hasMessageCell = (text: string): boolean => (text.match(CELL) ?? []).some((tag) => /class="[^"]*\bempty-state\b/.test(tag))
+const withMessageCell = Object.entries(files).filter(([, text]) => hasMessageCell(text))
 
 /** The `display` a component's own style gives `.empty-state`. */
 function ownDisplay(text: string): string | undefined {
@@ -27,6 +29,11 @@ describe('the message cell of an empty table', () => {
   it('has to undo the shared flex box', () => {
     expect(read('assets/css/components.css')).toMatch(/\n\.empty-state \{\s*display: flex;/)
     expect(withMessageCell.length).toBeGreaterThan(0)
+  })
+
+  it('finds the cell behind a condition with a >', () => {
+    expect(hasMessageCell('<td v-if="rows.length > 0" class="empty-state">')).toBe(true)
+    expect(hasMessageCell('<td>1</td><div class="empty-state">')).toBe(false)
   })
 
   it.each(withMessageCell)('%s: stays a table cell', (_file, text) => {
