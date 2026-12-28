@@ -37,7 +37,7 @@ from models.schemas import BlueGreenCreate, BlueGreenResponse, EligibleNodeRespo
 from services.ansible_utils import run_single_host_playbook
 from services.deploy_inventory import role_deploy_inventory
 from services.manifest_units import released_role_units, released_units_by_role
-from services.node_run import change_declared_roles, move_declared_roles, node_turn, roles_to_undo, start_afresh
+from services.node_run import change_declared_roles, move_declared_roles, move_turn, node_turn, read_anew, roles_to_undo
 from services.purge_playbook import purge_playbook_text
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -533,7 +533,7 @@ class BlueGreenService:
                 await self._phase_activate_and_monitor(db, deployment, bg_deployment_id)
 
             except asyncio.CancelledError:
-                await start_afresh(db, deployment)
+                await read_anew(db, deployment)
                 if deployment.status == BlueGreenStatus.ROLLING_BACK.value:
                     return  # rollback() cancelled this run and undoes it itself
                 deployment.status = BlueGreenStatus.ROLLING_BACK.value
@@ -627,10 +627,10 @@ class BlueGreenService:
         deployment.current_step = "Switching traffic to green node"
         await db.commit()
 
-        blue_node = await self._get_node(db, deployment.blue_node_id)
-        async with node_turn(db, blue_node):
-            await self._stop_role_services(blue_node, deployment.blue_roles)
-            blue, green, moved = deployment.blue_node_id, deployment.green_node_id, deployment.blue_roles
+        blue, green, moved = deployment.blue_node_id, deployment.green_node_id, deployment.blue_roles
+        blue_node, green_node = await self._get_node(db, blue), await self._get_node(db, green)
+        async with move_turn(db, source=blue_node, target=green_node, roles=moved):
+            await self._stop_role_services(blue_node, moved)
             await move_declared_roles(db, source=blue, leaving=moved, target=green, joining=moved)
             deployment.switched_at = datetime.now(timezone.utc)
             await db.commit()
@@ -722,7 +722,7 @@ class BlueGreenService:
     ) -> None:
         """Handle deployment error with optional auto-rollback."""
         logger.error("Blue-green deployment failed: %s - %s", bg_deployment_id, error)
-        await start_afresh(db, deployment)
+        await read_anew(db, deployment)
         deployment.error = str(error)
         await db.commit()
 
@@ -755,7 +755,7 @@ class BlueGreenService:
 
             except Exception as e:
                 logger.error("Rollback failed for %s: %s", bg_deployment_id, e)
-                await start_afresh(db, deployment)
+                await read_anew(db, deployment)
                 deployment.status = BlueGreenStatus.FAILED.value
                 deployment.error = f"Rollback failed: {e}"
                 deployment.completed_at = datetime.now(timezone.utc)

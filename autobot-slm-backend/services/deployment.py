@@ -41,7 +41,7 @@ from services.ansible_utils import (
 from services.code_tree_lock import reader_argv
 from services.deploy_inventory import DEPLOY_PLAYBOOK, role_deploy_inventory
 from services.encryption import decrypt_data
-from services.node_run import BROUGHT_ROLES, change_declared_roles, node_turn, roles_to_undo, start_afresh
+from services.node_run import BROUGHT_ROLES, change_declared_roles, node_turn, read_anew, undo_declared_roles
 from services.node_ssh_password import propose_password_deletion
 from services.temp_inventory import single_host_inventory
 from services.yaml_scalar import yaml_double_quoted
@@ -166,7 +166,7 @@ class DeploymentService:
         if not node:
             raise ValueError("Node not found")
 
-        await change_declared_roles(db, node.node_id, remove=await roles_to_undo(db, deployment))
+        await undo_declared_roles(db, deployment)
 
         # Mark deployment as rolled back
         deployment.status = DeploymentStatus.ROLLED_BACK.value
@@ -313,7 +313,7 @@ class DeploymentService:
                 logger.info("Deployment cancelled: %s", deployment_id)
 
             except Exception as e:
-                await start_afresh(db, deployment)
+                await read_anew(db, deployment)
                 deployment.status = DeploymentStatus.FAILED.value
                 deployment.error = redact_text(redact_content(str(e)))
                 deployment.completed_at = datetime.now(timezone.utc)

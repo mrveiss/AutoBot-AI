@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-import tempfile
 import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,84 +21,21 @@ from unittest.mock import AsyncMock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _real_orm_import import (  # noqa: E402
-    REAL_MODULES,
-    SLM_ROOT,
-    import_modules_with_real_orm,
-    real_modules_swapped,
-)
+from _fleet_database import Fleet as _Fleet  # noqa: E402
+from _fleet_database import blue_green as _blue_green  # noqa: E402
+from _fleet_database import blue_green_row as _blue_green_row  # noqa: E402
+from _fleet_database import db_models as _db  # noqa: E402
+from _fleet_database import deployment as _deployment  # noqa: E402
+from _fleet_database import deployment_row as _deployment_row  # noqa: E402
+from _fleet_database import fleet_fixture  # noqa: E402
+from _fleet_database import postgresql  # noqa: E402
+from _fleet_database import select  # noqa: E402
+from _fleet_database import node_row as _node_row  # noqa: E402
+from _fleet_database import node_run as _node_run  # noqa: E402
+from _fleet_database import read_node as _node  # noqa: E402
+from _fleet_database import reconciler as _reconciler  # noqa: E402
 
-_SERVICES = ("node_run", "deployment", "blue_green", "reconciler")
-
-
-def _load() -> tuple:
-    """The four modules against the real ORM. Two of them make a path of ``settings.ansible_dir`` at import."""
-    settings = sys.modules["config"].settings
-    before = settings.ansible_dir
-    settings.ansible_dir = str(Path(tempfile.gettempdir()) / "autobot-slm-test-ansible")
-    try:
-        files = {f"services.{name}": SLM_ROOT / "services" / f"{name}.py" for name in _SERVICES}
-        return import_modules_with_real_orm((), files)
-    finally:
-        settings.ansible_dir = before
-
-
-_node_run, _deployment, _blue_green, _reconciler = _load()
-_db = REAL_MODULES["models.database"]
-with real_modules_swapped():
-    from sqlalchemy import select
-    from sqlalchemy.dialects import postgresql
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
-
-class _Fleet:
-    """The database, with the two things a person does on the node page."""
-
-    def __init__(self, maker) -> None:
-        self.session = maker
-
-    async def store(self, *rows) -> None:
-        async with self.session() as db:
-            db.add_all(rows)
-            await db.commit()
-
-    async def roles(self, node_id: str) -> list[str]:
-        async with self.session() as db:
-            return sorted((await _node(db, node_id)).roles)
-
-    async def set_roles(self, node_id: str, *roles: str) -> None:
-        async with self.session() as db:
-            (await _node(db, node_id)).roles = list(roles)
-            await db.commit()
-
-
-async def _node(db, node_id: str):
-    return (await db.execute(select(_db.Node).where(_db.Node.node_id == node_id))).scalar_one()
-
-
-def _node_row(node_id: str, *roles: str):
-    return _db.Node(node_id=node_id, hostname=node_id, ip_address=f"{node_id}.example.test", roles=list(roles))
-
-
-@pytest.fixture
-async def fleet(tmp_path, monkeypatch):
-    with real_modules_swapped():
-        url = f"sqlite+aiosqlite:///{tmp_path / 'slm.db'}"
-        engine = create_async_engine(url)  # canonical: ignore py-adhoc-db-engine (test-local engine)
-        async with engine.begin() as conn:
-            await conn.run_sync(_db.Base.metadata.create_all)
-        maker = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
-            engine, expire_on_commit=False
-        )
-        database = types.ModuleType("services.database")
-        database.db_service = types.SimpleNamespace(session=maker)
-        monkeypatch.setitem(sys.modules, "services.database", database)
-        yield _Fleet(maker)
-        await engine.dispose()
-
-
-def _deployment_row(deployment_id: str, *roles: str, status: str = "pending"):
-    return _db.Deployment(deployment_id=deployment_id, node_id="one", roles=list(roles), status=status)
+fleet = fleet_fixture
 
 
 async def _status(fleet: _Fleet, deployment_id: str) -> str:
@@ -258,12 +194,6 @@ async def test_a_move_within_one_node_changes_nothing(fleet) -> None:
 # --- blue and green ----------------------------------------------------------------------------
 
 
-def _blue_green_row(**changed):
-    row = {"bg_deployment_id": "bg", "blue_node_id": "blue", "green_node_id": "green"}
-    row |= {"blue_roles": ["frontend"], "green_original_roles": ["redis"], "borrowed_roles": ["frontend"]}
-    return _db.BlueGreenDeployment(**(row | changed))
-
-
 @contextlib.asynccontextmanager
 async def _blue_green_run(fleet: _Fleet):
     """The service, a session that has read both nodes, as a run has, and the stored deployment."""
@@ -274,7 +204,9 @@ async def _blue_green_run(fleet: _Fleet):
 
 
 async def test_the_switch_keeps_what_was_assigned_to_either_node_meanwhile(fleet) -> None:
-    await fleet.store(_node_row("blue", "backend", "frontend"), _node_row("green", "redis"), _blue_green_row())
+    await fleet.store(
+        _node_row("blue", "backend", "frontend"), _node_row("green", "redis", "frontend"), _blue_green_row()
+    )
 
     async def stop(*_args) -> list[str]:
         await fleet.set_roles("blue", "backend", "frontend", "npu-worker")

@@ -19,7 +19,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from models.database import Base, BlueGreenDeployment, BlueGreenStatus, Deployment, DeploymentStatus, Node
+from models.database import Base, BlueGreenDeployment, BlueGreenStatus, Deployment, DeploymentStatus, Node, NodeRole
 
 logger = get_logger(__name__)
 
@@ -47,6 +47,26 @@ async def node_turn(db: AsyncSession, node: Node | None) -> AsyncIterator[None]:
     async with lock:
         await db.refresh(node)
         await db.commit()  # so that no transaction stays open for the minutes of the run
+        yield
+
+
+@asynccontextmanager
+async def move_turn(
+    db: AsyncSession, *, source: Node | None, target: Node | None, roles: Iterable[str]
+) -> AsyncIterator[None]:
+    """A turn on both nodes, to move *roles* from *source* to *target*, which must still have them.
+
+    Another run may have purged them from the target since they were deployed there; after the move no node would
+    run them. The turns are taken in the order of the names, so two moves cannot wait for each other.
+    """
+    if source is None or target is None or source.node_id == target.node_id:
+        raise RuntimeError("a move needs two nodes, and one of them is gone")
+    first, second = sorted((source, target), key=lambda node: node.node_id)
+    async with node_turn(db, first), node_turn(db, second):
+        await db.refresh(target)
+        await db.commit()
+        if lost := sorted(set(roles) - set(target.roles or ())):
+            raise RuntimeError(f"node {target.node_id} no longer has: {', '.join(lost)}")
         yield
 
 
@@ -83,6 +103,13 @@ async def change_declared_roles(
     return [role for role in node.roles if role not in before]
 
 
+async def _roles_assigned_since(db: AsyncSession, node_id: str, run: Deployment | BlueGreenDeployment) -> set[str]:
+    """The roles that a person gave this node after *run* was asked for: they are no longer the run's to take away."""
+    by_hand = (NodeRole.assignment_type == "manual") & (NodeRole.created_at > run.created_at)
+    found = await db.execute(select(NodeRole.role_name).where(NodeRole.node_id == node_id, by_hand))
+    return set(found.scalars())
+
+
 async def _roles_another_run_needs(db: AsyncSession, node_id: str, run: Deployment | BlueGreenDeployment) -> set[str]:
     """The roles that another run put on this node after *run* was asked for, or is about to put there."""
     plain, moved = Deployment, BlueGreenDeployment
@@ -104,18 +131,29 @@ async def _roles_another_run_needs(db: AsyncSession, node_id: str, run: Deployme
 async def roles_to_undo(db: AsyncSession, run: Deployment | BlueGreenDeployment) -> list[str]:
     """The roles to take away when *run* is undone: only what it certainly brought.
 
-    Not one that the node had before it, and not one that a later run needs. A deployment from before this was
-    recorded names only what it was asked for.
+    Not one that the node had before it, one that a later run needs, or one that a person assigned since. A deployment
+    from before this was recorded names only what it was asked for.
     """
     if isinstance(run, BlueGreenDeployment):
         node_id, brought = run.green_node_id, run.borrowed_roles
     else:
         node_id, brought = run.node_id, (run.extra_data or {}).get(BROUGHT_ROLES, run.roles)
-    needed = await _roles_another_run_needs(db, node_id, run)
+    needed = await _roles_another_run_needs(db, node_id, run) | await _roles_assigned_since(db, node_id, run)
     return [role for role in brought or () if role not in needed]
 
 
-async def start_afresh(db: AsyncSession, record: Base) -> None:
+async def undo_declared_roles(db: AsyncSession, run: Deployment) -> list[str]:
+    """Take the roles that *run* brought from its node, and return those the node still had. The caller commits.
+
+    The node is locked first, so that a run which ends meanwhile is seen.
+    """
+    node = (await _stored_nodes(db, run.node_id))[run.node_id]
+    undone = [role for role in await roles_to_undo(db, run) if role in (node.roles or ())]
+    _change(node, remove=undone)
+    return undone
+
+
+async def read_anew(db: AsyncSession, record: Base) -> None:
     """After an error: drop what was not committed, and read *record* again so that the error can be stored on it.
 
     Without this a database error would refuse the commit that is to record it.
