@@ -2007,13 +2007,13 @@
         "runPipeline": "Palaist konveijeru",
         "dismissError": "Aizvērt kļūdu",
         "pipelineComplete": "Konveijers pabeigts",
+        "finishedWithErrors": "Konveijers beidzās ar kļūdām",
+        "completedStages": "Pabeigtie posmi:",
         "chunks": "Fragmenti",
         "entities": "Entītījas",
         "relationships": "Attiecības",
         "events": "Notikumi",
-        "summaries": "Kopsavilkumi",
-        "pipelineLabel": "Konveijers:",
-        "statusLabel": "Statuss:"
+        "summaries": "Kopsavilkumi"
       }
     },
     "stats": {

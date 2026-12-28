@@ -2932,12 +2932,13 @@
         "runPipeline": "Ejecutar pipeline",
         "dismissError": "Descartar error",
         "pipelineComplete": "Pipeline completado",
+        "finishedWithErrors": "El pipeline terminó con errores",
+        "completedStages": "Etapas completadas:",
         "chunks": "Fragmentos",
         "entities": "Entidades",
         "relationships": "Relaciones",
         "events": "Eventos",
-        "summaries": "Resúmenes",
-        "statusLabel": "Estado:"
+        "summaries": "Resúmenes"
       }
     },
     "stats": {

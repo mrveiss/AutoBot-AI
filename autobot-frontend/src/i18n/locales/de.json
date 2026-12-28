@@ -2897,6 +2897,8 @@
         "runPipeline": "Pipeline ausführen",
         "dismissError": "Fehler schließen",
         "pipelineComplete": "Pipeline abgeschlossen",
+        "finishedWithErrors": "Pipeline mit Fehlern beendet",
+        "completedStages": "Abgeschlossene Stufen:",
         "chunks": "Abschnitte",
         "entities": "Entitäten",
         "relationships": "Beziehungen",

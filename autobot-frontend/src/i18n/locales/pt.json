@@ -2033,6 +2033,8 @@
         "runPipeline": "Executar pipeline",
         "dismissError": "Dispensar erro",
         "pipelineComplete": "Pipeline concluído",
+        "finishedWithErrors": "Pipeline concluído com erros",
+        "completedStages": "Etapas concluídas:",
         "chunks": "Fragmentos",
         "entities": "Entidades",
         "relationships": "Relacionamentos",

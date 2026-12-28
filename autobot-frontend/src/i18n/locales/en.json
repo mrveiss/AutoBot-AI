@@ -4145,13 +4145,13 @@
         "runPipeline": "Run Pipeline",
         "dismissError": "Dismiss error",
         "pipelineComplete": "Pipeline Complete",
+        "finishedWithErrors": "Pipeline finished with errors",
+        "completedStages": "Completed stages:",
         "chunks": "Chunks",
         "entities": "Entities",
         "relationships": "Relationships",
         "events": "Events",
-        "summaries": "Summaries",
-        "pipelineLabel": "Pipeline:",
-        "statusLabel": "Status:"
+        "summaries": "Summaries"
       }
     },
     "stats": {

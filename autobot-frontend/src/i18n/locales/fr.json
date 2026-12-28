@@ -2394,13 +2394,13 @@
         "runPipeline": "Exécuter le pipeline",
         "dismissError": "Fermer l'erreur",
         "pipelineComplete": "Pipeline terminé",
+        "finishedWithErrors": "Pipeline terminé avec des erreurs",
+        "completedStages": "Étapes terminées :",
         "chunks": "Fragments",
         "entities": "Entités",
         "relationships": "Relations",
         "events": "Événements",
-        "summaries": "Résumés",
-        "pipelineLabel": "Pipeline :",
-        "statusLabel": "Statut :"
+        "summaries": "Résumés"
       }
     },
     "stats": {

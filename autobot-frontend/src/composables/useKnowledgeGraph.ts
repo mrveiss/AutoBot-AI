@@ -16,12 +16,15 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import type { components } from '@/types/generated/api'
 
 const logger = createLogger('useKnowledgeGraph')
 
 // ============================================================================
 // Types
 // ============================================================================
+
+export type PipelineRunResponse = components['schemas']['PipelineRunResponse']
 
 export interface Entity {
   id: string
@@ -66,20 +69,6 @@ export interface Summary {
   document_id: string
   parent_id: string | null
   children_ids: string[]
-}
-
-export interface PipelineResult {
-  pipeline_id: string
-  status: string
-  document_id: string
-  stats: {
-    chunks_processed: number
-    entities_extracted: number
-    relationships_created: number
-    events_detected: number
-    summaries_generated: number
-  }
-  duration_seconds: number
 }
 
 export interface DocumentOverview {
@@ -183,15 +172,15 @@ export function useKnowledgeGraph() {
 
   async function runPipeline(
     config: PipelineConfig
-  ): Promise<PipelineResult | null> {
+  ): Promise<PipelineRunResponse | null> {
     clearError()
     return wrap(async () => {
       try {
-        const data = await apiClient.post<Record<string, unknown>>(
+        const data = await apiClient.post<PipelineRunResponse>(
           `${API_BASE}/pipeline/run`, config
         )
-        logger.info('Pipeline completed:', data?.pipeline_id)
-        return data as unknown as PipelineResult
+        logger.info('Pipeline run returned for document:', data.document_id)
+        return data
       } catch (err) {
         setError(err)
         return null

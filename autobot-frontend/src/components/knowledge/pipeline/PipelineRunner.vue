@@ -93,53 +93,57 @@
     </div>
 
     <!-- Result Display -->
-    <div v-if="result" class="result-panel">
+    <div
+      v-if="result"
+      class="result-panel"
+      :style="result.errors.length ? { borderColor: 'var(--color-error)' } : undefined"
+    >
+      <!-- #17274: a run that ended with errors never shows the success heading -->
+      <div v-if="result.errors.length" class="error-banner" role="alert">
+        <Icon name="exclamation-triangle" />
+        <div>
+          <strong>{{ $t('knowledge.pipeline.runner.finishedWithErrors') }}</strong>
+          <ul>
+            <li v-for="(message, index) in result.errors" :key="index">{{ message }}</li>
+          </ul>
+        </div>
+      </div>
+
       <div class="result-header">
-        <h5>
+        <h5 v-if="!result.errors.length">
           <Icon name="check-circle" />
           {{ $t('knowledge.pipeline.runner.pipelineComplete') }}
         </h5>
-        <span class="result-duration">
-          {{ result.duration_seconds.toFixed(1) }}s
+        <span v-if="result.stages_completed.length" class="result-duration">
+          {{ $t('knowledge.pipeline.runner.completedStages') }} {{ completedStages }}
         </span>
       </div>
 
       <div class="result-stats">
         <div class="result-stat">
-          <span class="stat-value">
-            {{ result.stats.chunks_processed }}
-          </span>
+          <span class="stat-value">{{ result.chunks_count }}</span>
           <span class="stat-label">{{ $t('knowledge.pipeline.runner.chunks') }}</span>
         </div>
         <div class="result-stat">
-          <span class="stat-value">
-            {{ result.stats.entities_extracted }}
-          </span>
+          <span class="stat-value">{{ result.entities_count }}</span>
           <span class="stat-label">{{ $t('knowledge.pipeline.runner.entities') }}</span>
         </div>
         <div class="result-stat">
-          <span class="stat-value">
-            {{ result.stats.relationships_created }}
-          </span>
+          <span class="stat-value">{{ result.relationships_count }}</span>
           <span class="stat-label">{{ $t('knowledge.pipeline.runner.relationships') }}</span>
         </div>
         <div class="result-stat">
-          <span class="stat-value">
-            {{ result.stats.events_detected }}
-          </span>
+          <span class="stat-value">{{ result.events_count }}</span>
           <span class="stat-label">{{ $t('knowledge.pipeline.runner.events') }}</span>
         </div>
         <div class="result-stat">
-          <span class="stat-value">
-            {{ result.stats.summaries_generated }}
-          </span>
+          <span class="stat-value">{{ result.summaries_count }}</span>
           <span class="stat-label">{{ $t('knowledge.pipeline.runner.summaries') }}</span>
         </div>
       </div>
 
       <div class="result-meta">
-        <span>{{ $t('knowledge.pipeline.runner.pipelineLabel') }} {{ result.pipeline_id }}</span>
-        <span>{{ $t('knowledge.pipeline.runner.statusLabel') }} {{ result.status }}</span>
+        <span>{{ $t('knowledge.pipeline.runner.documentId') }}: {{ result.document_id }}</span>
       </div>
     </div>
   </div>
@@ -150,10 +154,10 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 
-import { ref, reactive } from 'vue'
+import { computed, ref, reactive } from 'vue'
 import {
   useKnowledgeGraph,
-  type PipelineResult,
+  type PipelineRunResponse,
 } from '@/composables/useKnowledgeGraph'
 import { createLogger } from '@/utils/debugUtils'
 import PipelineConfig from './PipelineConfig.vue'
@@ -173,7 +177,20 @@ const showConfigEditor = ref(true)
 const configJson = ref('')
 const configError = ref('')
 const documentIdError = ref('')
-const result = ref<PipelineResult | null>(null)
+const result = ref<PipelineRunResponse | null>(null)
+
+// The names the backend sends in `stages_completed` (knowledge/pipeline/base.py).
+const STAGE_LABELS: Record<string, string> = {
+  extract: 'knowledge.pipeline.config.stageExtract',
+  cognify: 'knowledge.pipeline.config.stageCognify',
+  load: 'knowledge.pipeline.config.stageLoad',
+}
+
+const completedStages = computed(() =>
+  (result.value?.stages_completed ?? [])
+    .map((stage) => (STAGE_LABELS[stage] ? t(STAGE_LABELS[stage]) : stage))
+    .join(', '),
+)
 
 function applyVisualConfig(config: Record<string, unknown>): void {
   configJson.value = JSON.stringify(config, null, 2)
@@ -209,7 +226,7 @@ async function handleSubmit(): Promise<void> {
 
   if (pipelineResult) {
     result.value = pipelineResult
-    logger.info('Pipeline result:', pipelineResult.pipeline_id)
+    logger.info('Pipeline result for document:', pipelineResult.document_id)
   }
 }
 </script>
