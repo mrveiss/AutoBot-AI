@@ -31,17 +31,25 @@ if str(_SCRIPTS_ROOT) not in sys.path:
 import owned_database_optimization  # noqa: E402
 from apply_memory_optimizations import MemoryOptimizationApplier  # noqa: E402
 
+from autobot_shared.ssot_config import config  # noqa: E402
+
+#: The real lookup, taken before the fixture below replaces it.
+_ASK_THE_OWNER = owned_database_optimization._live_databases
+
 _LEFTOVER_PLACEHOLDER_RE = re.compile(r"\{[A-Za-z_]")
 
 
 @pytest.fixture(autouse=True)
 def _owners_open_under_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The conversation database's owner opens it under this test's data folder."""
-    import conversation_file_manager
+    live = {(tmp_path / "data" / "conversation_files.db").resolve()}
+    monkeypatch.setattr(owned_database_optimization, "_live_databases", lambda: live)
 
-    data = tmp_path / "data"
-    paths = (data / "conversation_files", data / "conversation_files.db")
-    monkeypatch.setattr(conversation_file_manager.ConversationFileManager, "default_paths", lambda: paths)
+
+def test_the_live_database_is_the_one_the_backend_opens():
+    configured = config.data_db or owned_database_optimization.live_data_dir() / "conversation_files.db"
+
+    assert _ASK_THE_OWNER() == {Path(configured).resolve()}
 
 
 def test_markdown_report_renders_real_values_not_placeholders(tmp_path: Path):
