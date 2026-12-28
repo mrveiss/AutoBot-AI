@@ -123,14 +123,14 @@ def _run_piece(
 ) -> tuple[str, float]:
     """Transcribe one stretch of *wav_path*. BLOCKING; owns its slice file until the model is done."""
 
-    def model(inputs: Any, **kwargs: Any) -> Any:  # called with the shared Whisper lock held
+    def holding() -> None:  # called with the shared Whisper lock held
         if stop.is_set():
             raise _Abandoned
         started()
-        return pipe(inputs, **kwargs)
 
     with turn_slice(wav_path, *span) as (path, rms):
-        return pipeline.transcribe_path(model, path, language=language, timestamps=True).text, rms
+        heard = pipeline.transcribe_path(pipe, path, language=language, timestamps=True, before=holding)
+        return heard.text, rms
 
 
 async def _wait_for_model(task: asyncio.Task, started: asyncio.Event) -> None:

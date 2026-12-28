@@ -88,7 +88,7 @@ def _choice(model_id: str, note: str | None = None) -> ModelChoice:
 
 def free_memory_mb() -> int:
     """Free memory where the model would load: the GPU when the device setting picks it, else the host."""
-    if whisper_device_kwargs().get("device"):
+    if cpu_fallback.load_kwargs(whisper_device_kwargs).get("device"):
         return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
     import psutil
 
@@ -152,6 +152,7 @@ def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | 
             return None, NOTE_MEMORY
         with model_load.loading(model_id, local=local):  # limited like the live-speech model (#23783)
             (_loaded[model_id],) = load_verified(model_id, lambda revision: build_speech_pipeline(model_id, revision))
+        logger.info("Speech model loaded: %s on %s", model_id, getattr(_loaded[model_id], "device", "cpu"))
     except ModelIntegrityError as exc:
         _integrity_errors[model_id] = exc
         raise
@@ -193,7 +194,7 @@ def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
 
 def _load_language_model(model: LanguageSpeechModel) -> tuple[Any | None, str | None]:
     """:func:`load_recorded` for a language's own model: from the cache, with its own memory estimate. BLOCKING."""
-    on_gpu = bool(whisper_device_kwargs().get("device"))
+    on_gpu = bool(cpu_fallback.load_kwargs(whisper_device_kwargs).get("device"))
     estimate = model.min_free_gpu_mb if on_gpu else model.min_free_host_mb
     needed = env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate
     return load_recorded(model.model_id, needed, local=True)

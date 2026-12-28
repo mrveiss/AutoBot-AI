@@ -241,6 +241,10 @@ def test_every_audio_name_the_frontend_produces_passes(name):
     assert policy.require_safe_upload(name, policy.AUDIO_EXTENSIONS) == name
 
 
+#: A WebM header, and the names of it that claim nothing or claim WebM (#17993: the content is read).
+_AUDIO = b"\x1a\x45\xdf\xa3" + bytes(12)
+
+
 @pytest.mark.parametrize("name", ["blob", "audio", "speech", "recording", ""])
 def test_a_name_with_no_extension_is_refused_and_the_frontend_never_sends_one(name):
     # Every producer above sets an explicit name with an extension; a nameless Blob would 400, by design.
@@ -340,13 +344,13 @@ async def test_general_file_upload_refuses_a_bad_name_before_reading_the_body(na
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["blob", "clip", "", None, "speech.wav", "recording.webm"])
+@pytest.mark.parametrize("name", ["blob", "clip", "", None, "speech.webm", "recording.webm"])
 async def test_transcribe_accepts_a_recorder_blob_with_no_audio_extension(name):
     from media.audio.upload_limits import read_capped_audio
 
     assert (
-        await read_capped_audio(FakeUpload(name, "audio/webm;codecs=opus", b"RIFFdata"), name_from_mime="audio/webm")
-        == b"RIFFdata"
+        await read_capped_audio(FakeUpload(name, "audio/webm;codecs=opus", _AUDIO), name_from_mime="audio/webm")
+        == _AUDIO
     )
 
 

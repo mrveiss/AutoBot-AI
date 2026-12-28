@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy
+from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy, speech_input
 from media.audio.disk_reserve import DiskReserveError
 from media.audio.ffmpeg_service import FFmpegService, FFmpegTimeoutError
 
@@ -59,6 +59,7 @@ def copying_ffmpeg():
     with (
         patch.object(recording_energy, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
         patch.object(decode, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
+        patch.object(speech_input, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),  # 10 Hz is decoded
     ):
         yield
 

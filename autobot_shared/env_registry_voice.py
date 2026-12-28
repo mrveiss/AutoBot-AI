@@ -182,3 +182,14 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_GPU_COOL_DOWN_SECONDS",
+        type=int,
+        default=300,
+        description="Seconds speech recognition stays off a graphics card that failed, before trying again (#20095).",
+        component="voice",
+        range=(1, 86400),
+    )
+)

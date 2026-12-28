@@ -9,15 +9,19 @@
 
 """Unit tests for the one pinned Whisper inference path."""
 
+import io
 import os
 import wave
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from media.audio import pipeline, speech_input
+from media.audio.decode import UndecodableAudioError
 from media.audio.pipeline import (
     suffix_for_mime,
     transcribe_array,
     transcribe_bytes,
-    transcribe_path,
     whisper_device,
     whisper_device_kwargs,
 )
@@ -36,33 +40,50 @@ class TestSuffixMapping:
         assert suffix_for_mime("") == ".wav"
 
 
+def _wav_clip() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(bytes(3200))
+    return buffer.getvalue()
+
+
+_WAV = _wav_clip()
+
+
 class TestTranscribeBytes:
-    def test_writes_temp_file_and_cleans_up(self):
+    def test_the_model_is_handed_samples_and_the_temp_file_is_gone(self, monkeypatch):
         """Asserts the temp file is GONE, not that `os.unlink` was called once (#17780)."""
-        seen_paths = []
+        read = []
+        original = pipeline.pcm_for_model
+        monkeypatch.setattr(pipeline, "pcm_for_model", lambda path: read.append(path) or original(path))
+        pipe = MagicMock(return_value={"text": " hello world ", "language": "en", "chunks": []})
 
-        def capture(path, **kwargs):
-            seen_paths.append(path)
-            return {"text": " hello world ", "language": "en", "chunks": []}
+        result = transcribe_bytes(pipe, _WAV, mime="audio/wav")
 
-        result = transcribe_bytes(MagicMock(side_effect=capture), b"fake audio bytes", mime="audio/wav")
+        assert (result.text, result.language) == ("hello world", "en")
+        (inputs,) = pipe.call_args.args
+        assert inputs["sampling_rate"] == 16000 and len(inputs["raw"]) == 1600
+        assert len(read) == 1 and read[0].endswith(".wav") and not os.path.exists(read[0])
 
-        assert result.text == "hello world"
-        assert result.language == "en"
-        assert len(seen_paths) == 1, "Whisper was handed something other than exactly one temp path"
-        assert seen_paths[0].endswith(".wav"), f"temp file got the wrong suffix: {seen_paths[0]}"
-        assert not os.path.exists(seen_paths[0]), f"temp file was left behind: {seen_paths[0]}"
+    def test_bytes_that_are_no_container_never_reach_the_model(self):
+        pipe = MagicMock()
+        with pytest.raises(UndecodableAudioError):
+            transcribe_bytes(pipe, b"#EXTM3U\n#EXT-X-VERSION:3\n", mime="audio/webm")
+        pipe.assert_not_called()
 
     def test_non_dict_output_is_empty_unknown(self):
-        result = transcribe_bytes(MagicMock(return_value="not a dict"), b"bytes", mime="audio/wav")
+        result = transcribe_bytes(MagicMock(return_value="not a dict"), _WAV, mime="audio/wav")
         assert result.text == ""
         assert result.language == "unknown"
 
     def test_language_hint_is_passed_only_when_set(self):
         pipe = MagicMock(return_value={"text": "x"})
-        transcribe_bytes(pipe, b"b", language="lv")
+        transcribe_bytes(pipe, _WAV, language="lv")
         assert pipe.call_args.kwargs["generate_kwargs"] == {"language": "lv"}
-        transcribe_bytes(pipe, b"b")
+        transcribe_bytes(pipe, _WAV)
         assert pipe.call_args.kwargs["generate_kwargs"] == {}, "never None: the ASR pipeline updates a dict (#23518)"
 
 
@@ -77,10 +98,10 @@ class TestNoLanguageHintReachesThePipelineAsADict:
     """#23518: with no hint (an upload routed to ``auto``) every Whisper call raised ``TypeError``."""
 
     def test_bytes_without_a_hint(self):
-        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav").text == "ok"
+        assert transcribe_bytes(_strict_pipe, _WAV, mime="audio/wav").text == "ok"
 
     def test_bytes_with_a_hint_still_carry_it(self):
-        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav", language="lv").language == "lv"
+        assert transcribe_bytes(_strict_pipe, _WAV, mime="audio/wav", language="lv").language == "lv"
 
     def test_array_without_generate_kwargs(self):
         assert transcribe_array(_strict_pipe, [0.0, 0.1], 16000).text == "ok"
@@ -243,8 +264,8 @@ class TestWhisperProviderReportsADependencyFailureAsUnavailable:
         assert not isinstance(raised.value, ProviderUnavailable)
 
 
-def test_a_wav_header_that_states_no_data_reaches_long_form(tmp_path):
-    """A cut-off or streamed WAV claims 0 bytes of audio: that is an unknown length, not a short one (#23779)."""
+def test_a_wav_header_that_states_no_data_is_left_to_the_decoder(tmp_path):
+    """A cut-off or streamed WAV claims 0 bytes of audio: the decoder reads what is really there (#23779)."""
     path = str(tmp_path / "streamed.wav")
     with wave.open(path, "wb") as out:
         out.setnchannels(1)
@@ -252,13 +273,14 @@ def test_a_wav_header_that_states_no_data_reaches_long_form(tmp_path):
         out.setframerate(16000)
     with open(path, "ab") as fh:
         fh.write(b"\x00\x01" * 100)  # audio the header does not count
-    asked = []
+    assert speech_input._own_wav(path) is None
 
-    def pipe(_inputs, *, return_timestamps, generate_kwargs):
-        asked.append(return_timestamps)
-        if not return_timestamps:
-            raise ValueError("long-form audio needs timestamps")
-        return {"text": "all of it"}
 
-    assert transcribe_path(pipe, path).text == "all of it"
-    assert asked == [False, True]
+def test_a_wav_stating_a_tiny_rate_is_left_to_the_decoder(tmp_path):
+    path = str(tmp_path / "slow.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(1)  # resampled here, these bytes would become hours of samples
+        out.writeframes(bytes(2000))
+    assert speech_input._own_wav(path) is None

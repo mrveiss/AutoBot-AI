@@ -30,11 +30,6 @@ class _WhisperPipe:
         raise NotImplementedError
 
 
-class _Librosa:
-    def load(self, path, *, sr):
-        raise NotImplementedError
-
-
 @pytest.fixture
 def processor():
     with (
@@ -118,13 +113,11 @@ def test_a_two_channel_array_is_reduced_to_mono_by_mean(processor) -> None:
     assert rate == 16000
 
 
-def test_a_file_path_is_loaded_at_16khz_and_reports_the_loaders_rate(processor, monkeypatch) -> None:
-    fake = create_autospec(_Librosa, instance=True, spec_set=True)
-    fake.load.return_value = (np.zeros(4, dtype=np.float64), 16000)
-    monkeypatch.setattr(voice_module, "librosa", fake, raising=False)
-    data = _audio_input("/clip.wav")
-    audio, rate = processor._prepare_audio_data(data)
-    fake.load.assert_called_once_with("/clip.wav", sr=16000)
+def test_a_file_path_is_read_as_samples_by_the_one_decoder(processor, monkeypatch) -> None:
+    asked = []
+    monkeypatch.setattr(voice_module, "pcm_for_model", lambda path: asked.append(path) or np.zeros(4, np.float32))
+    audio, rate = processor._prepare_audio_data(_audio_input("/clip.webm"))
+    assert asked == ["/clip.webm"]
     assert (rate, audio.dtype) == (16000, np.float32)
 
 

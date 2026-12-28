@@ -172,10 +172,6 @@ async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSessi
     from api.knowledge import _ingest_audio_source
 
     params = session.params
-    # #17993: judged by content; its code (upload.content_mismatch) is what the person polling is told
-    from media.audio.container import require_file_matches  # the media package is not inert (#17138)
-
-    await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
     reply = await _ingest_audio_source(
         req=request,
         kb_to_use=kb,
@@ -217,6 +213,25 @@ async def _hand_over(kb, request: Request, session: uploads.UploadSession, user:
     uploads.record_handoff(session, result)
 
 
+async def _refuse_other_content(session: uploads.UploadSession) -> None:
+    """A complete transcript upload that is not what its name says is removed and refused with 415 (#17993).
+
+    It is the refused upload itself: sending the same bytes again cannot succeed.
+    """
+    from media.audio.container import ContainerMismatchError, require_file_matches  # not inert (#17138)
+
+    if session.params["target"] != "transcript" or session.received != session.total_size:
+        return
+    if session.state not in ("receiving", "failed"):
+        return
+    try:
+        await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
+    except ContainerMismatchError as exc:
+        await asyncio.to_thread(uploads.cancel_session, session)
+        detail = {"code": exc.code, "claimed": exc.claimed, "content": exc.content, "message": str(exc)}
+        raise HTTPException(status_code=415, detail=detail) from exc
+
+
 @router.post("/{upload_id}/complete", status_code=202)
 async def complete_upload(
     upload_id: str,
@@ -232,6 +247,7 @@ async def complete_upload(
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:
         raise HTTPException(status_code=503, detail="Knowledge base not initialized")
+    await _refuse_other_content(session)
     try:
         session = await uploads.begin_handoff(session)
     except uploads.UploadOffsetMismatch as exc:

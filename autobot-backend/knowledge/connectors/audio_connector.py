@@ -343,7 +343,7 @@ class AudioConnector(AbstractConnector):
                 extra_meta = {}
             from media.audio.container import require_file_matches  # the media package is not inert (#17138)
 
-            await asyncio.to_thread(require_file_matches, audio_path, claimed)  # #17993
+            await asyncio.to_thread(require_file_matches, audio_path, claimed, audio_path)  # #17993
 
             transcript = await self._run_transcription(audio_path)
 

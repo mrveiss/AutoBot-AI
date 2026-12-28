@@ -21,9 +21,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.subprocess_reap import kill_and_reap
-from media.audio.container import TAGGED, identify_file
-from media.audio.disk_reserve import DecodingLimitError, require_disk_reserve
-from media.audio.ffmpeg_limits import ended_at_a_limit, limited_process
+from media.audio.container import identify_file
+from media.audio.disk_reserve import require_disk_reserve
+from media.audio.ffmpeg_limits import limit_failure, limited_process
 
 logger = get_logger(__name__)
 
@@ -136,9 +136,7 @@ def demuxer_for(path: str) -> str | None:
     A recording stored before the content was checked may match no signature; its extension then decides, as before.
     """
     own = Path(path).suffix.lower()
-    found = identify_file(path)
-    if found == TAGGED:
-        found = own if own in (".mp3", ".flac") else ".mp3"
+    found = identify_file(path, path)
     return EXTENSION_TO_FORMAT.get(found or own)
 
 
@@ -263,7 +261,6 @@ class FFmpegService:
         """
         _require_extractable(input_path)
 
-        # Create output path if not provided
         if output_path is None:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
@@ -279,8 +276,10 @@ class FFmpegService:
             async with limited_process(cmd, input_path, stdout=pipe, stderr=pipe) as process:
                 _stdout, stderr = await _communicate_bounded(process, output_path)
 
-            if ended_at_a_limit(process.returncode):
-                raise DecodingLimitError()
+            if failure := limit_failure(process.returncode):
+                raise failure
+            if process.returncode == 127:  # the wrapper in front of ffmpeg could not run it
+                raise FileNotFoundError(self.ffmpeg_path)
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")
                 logger.error("FFmpeg extraction failed: %s", error_msg)
@@ -350,7 +349,7 @@ class FFmpegService:
         cmd = [self.ffmpeg_path, "-nostdin", "-nostats", "-loglevel", "error", "-protocol_whitelist", "file"]
         if input_format := demuxer_for(file_path):
             cmd += ["-f", input_format]
-        cmd += ["-i", file_path, "-vn", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
+        cmd += ["-i", file_path, "-map", "0:a:0", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
         try:
             quiet, pipe = asyncio.subprocess.DEVNULL, asyncio.subprocess.PIPE
             async with limited_process(cmd, file_path, stdout=quiet, stderr=pipe) as process:

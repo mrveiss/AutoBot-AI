@@ -5,8 +5,12 @@
 """How every ffmpeg and ffprobe that reads an uploaded file is started: a limited process of its own (#13615).
 
 It gets a private empty directory, a small environment, limits on CPU time, address space and the size of a file it
-writes, and, where the host lets an unprivileged process make one, a network namespace with no network. The limits
-on CPU and output grow with the input, so they do not cap the length of a recording (#23731).
+writes, and, where the host lets an unprivileged process make one, a network namespace with no network. The limits are
+set by the ``prlimit`` program before ffmpeg starts; a host without it sets them just after the start, and one without
+either (macOS, Windows) runs ffmpeg without them and logs that.
+
+There is no limit on total wall-clock time: a recording may be of any length (#23731), so what stops a stuck decoder is
+the no-progress limit of ``ffmpeg_service``. The CPU and output limits grow with the input for the same reason.
 
 This is not a file system sandbox: the process reads and writes what the service user can.
 """
@@ -26,17 +30,25 @@ from typing import AsyncIterator
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from media.audio.disk_reserve import DecodingLimitError
 from utils.bounded_subprocess import child_env
 
 logger = get_logger(__name__)
 
-#: Return codes of a process the kernel ended at one of the limits.
-_LIMIT_SIGNALS = frozenset(-int(getattr(signal, name, 0)) for name in ("SIGXCPU", "SIGXFSZ", "SIGKILL")) - {0}
 _network_prefix: list[str] | None = None
+#: Variables a decoder built outside the system paths may need, on top of what every child gets.
+_EXTRA_ENVIRONMENT = ("LD_LIBRARY_PATH",)
 
 
-def ended_at_a_limit(returncode: int | None) -> bool:
-    return returncode in _LIMIT_SIGNALS
+def limit_failure(returncode: int | None) -> DecodingLimitError | None:
+    """The error for a process the kernel ended at a limit, or stopped outright; None for any other ending."""
+    if returncode in (-getattr(signal, "SIGXCPU", 0), -getattr(signal, "SIGXFSZ", 0)) and returncode:
+        return DecodingLimitError()
+    if returncode and returncode == -getattr(signal, "SIGKILL", 0):
+        return DecodingLimitError(
+            "The decoder was stopped before it finished: it reached its CPU time limit, or memory ran short."
+        )
+    return None
 
 
 def _probe_network_prefix() -> list[str]:
@@ -78,27 +90,57 @@ def limits_for(input_bytes: int) -> dict[str, int]:
     return {name: value for name, value in limits.items() if value > 0}
 
 
-def _apply_limits(pid: object, input_bytes: int) -> None:
-    """Set the limits on the running process *pid*, from outside: nothing runs between fork and exec."""
-    if not isinstance(pid, int):
-        return
+def _enforceable(input_bytes: int) -> dict[str, int]:
+    """:func:`limits_for` with no core dump (it would hold the recording), each within this process's hard limit."""
+    wanted = {"RLIMIT_CORE": 0, **limits_for(input_bytes)}
+    try:
+        import resource
+    except ImportError:
+        return wanted
+    for name, value in wanted.items():
+        hard = resource.getrlimit(getattr(resource, name))[1]
+        if hard != resource.RLIM_INFINITY:
+            wanted[name] = min(value, hard)
+    return wanted
+
+
+def _limit_prefix(input_bytes: int) -> list[str] | None:
+    """The command that runs another under the limits, or None where the ``prlimit`` program is missing.
+
+    Each limit is set soft and hard alike: at a soft CPU limit ffmpeg would catch the signal and end a truncated
+    output tidily.
+    """
+    program = shutil.which("prlimit")
+    if not program:
+        return None
+    options = [f"--{name.removeprefix('RLIMIT_').lower()}={value}" for name, value in _enforceable(input_bytes).items()]
+    return [program, *options, "--"]
+
+
+def _limit_after_start(pid: object, input_bytes: int) -> None:
+    """The fallback: set the limits on the process *pid* once it runs. A failure is logged as an error."""
     try:
         import resource
 
-        resource.prlimit(pid, resource.RLIMIT_CORE, (0, 0))  # a core dump would hold the recording
-        for name, value in limits_for(input_bytes).items():
-            # soft = hard: at a soft CPU limit ffmpeg would catch the signal and end a truncated output tidily
+        for name, value in _enforceable(input_bytes).items():
             resource.prlimit(pid, getattr(resource, name), (value, value))
     except ProcessLookupError:
         return  # it has already ended
-    except (ImportError, AttributeError, OSError, ValueError) as exc:
+    except (ImportError, AttributeError, OSError, TypeError, ValueError) as exc:
         log_once(
             logger,
             logging.ERROR,
             "ffmpeg-limits-not-applied",
-            "The resource limits of ffmpeg could not be set on this host: %s",
+            "ffmpeg runs WITHOUT resource limits on this host: %s",
             type(exc).__name__,
         )
+        return
+    log_once(
+        logger,
+        logging.WARNING,
+        "ffmpeg-limits-late",
+        "No prlimit program: the limits of ffmpeg are set just after it starts",
+    )
 
 
 def _size(path: str) -> int:
@@ -113,10 +155,13 @@ async def limited_process(
     command: list[str], input_path: str, *, stdout: int, stderr: int
 ) -> AsyncIterator[asyncio.subprocess.Process]:
     """Start *command*, which reads *input_path*, under the limits. Paths in it must be absolute."""
-    prefix = await network_prefix()
+    network, size = await network_prefix(), _size(input_path)
+    limited = _limit_prefix(size)
     with tempfile.TemporaryDirectory(prefix="ffmpeg-run-") as own_dir:
+        environment = {**child_env(own_dir, extra=_EXTRA_ENVIRONMENT), "TMPDIR": own_dir}
         process = await asyncio.create_subprocess_exec(
-            *prefix, *command, stdout=stdout, stderr=stderr, cwd=own_dir, env={**child_env(own_dir), "TMPDIR": own_dir}
+            *network, *(limited or []), *command, stdout=stdout, stderr=stderr, cwd=own_dir, env=environment
         )
-        _apply_limits(process.pid, _size(input_path))
+        if limited is None:
+            _limit_after_start(getattr(process, "pid", None), size)
         yield process

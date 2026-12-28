@@ -32,6 +32,7 @@ from media.audio.pipeline import (
     whisper_device,
     whisper_loadable,
 )
+from media.audio.speech_input import pcm_for_model
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
@@ -58,7 +59,6 @@ def _get_torch():
 
 
 # Audio models, resolved on first use: importing transformers here pulled torch in at module import time (#22946).
-librosa = LazyAttr("librosa")
 Wav2Vec2ForCTC = LazyAttr("transformers", "Wav2Vec2ForCTC")
 Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
 AUDIO_MODELS_AVAILABLE = modules_available("transformers", "librosa")
@@ -330,7 +330,7 @@ class VoiceProcessor(BaseModalProcessor):
             # not raw samples; reinterpreting them as float32 transcribed noise.
             audio_array = decode_audio_bytes(input_data.data)
         elif isinstance(input_data.data, str):
-            audio_array, sampling_rate = librosa.load(input_data.data, sr=STT_SAMPLE_RATE)
+            audio_array = pcm_for_model(input_data.data)
         elif isinstance(input_data.data, np.ndarray):
             audio_array = input_data.data
         else:
@@ -387,7 +387,7 @@ class VoiceProcessor(BaseModalProcessor):
 
         try:
             # Prepare audio data (Issue #315 - extracted method)
-            audio_array, sampling_rate = self._prepare_audio_data(input_data)
+            audio_array, sampling_rate = await asyncio.to_thread(self._prepare_audio_data, input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
             transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)

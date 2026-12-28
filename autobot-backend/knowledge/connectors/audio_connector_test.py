@@ -204,7 +204,7 @@ async def test_detect_changes_incremental_still_returns_all():
 @pytest.mark.asyncio
 async def test_fetch_content_uses_the_canonical_pipeline():
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
-        tmp.write(b"ID3")  # the content is checked against the name (#17993)
+        tmp.write(b"\xff\xfb\x90\x00" + bytes(16))  # the content is checked against the name (#17993)
         tmp_path = tmp.name
 
     try:

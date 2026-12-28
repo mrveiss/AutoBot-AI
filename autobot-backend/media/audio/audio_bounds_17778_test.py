@@ -86,6 +86,6 @@ class _Upload:
 async def test_upload_over_the_byte_cap_is_413_and_under_it_is_read(monkeypatch):
     monkeypatch.setenv("AUTOBOT_AUDIO_UPLOAD_MAX_BYTES", "10")
     with pytest.raises(HTTPException) as caught:
-        await read_capped_audio(_Upload(b"x" * 11))
+        await read_capped_audio(_Upload(b"x" * 11))  # over the cap is refused before the content is read
     assert caught.value.status_code == 413
-    assert await read_capped_audio(_Upload(b"x" * 10)) == b"x" * 10
+    assert await read_capped_audio(_Upload(b"OggS" + b"x" * 6)) == b"OggS" + b"x" * 6

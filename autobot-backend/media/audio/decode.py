@@ -35,7 +35,7 @@ from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio.container import TAGGED, identify_bytes
+from media.audio.container import identify_bytes
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.wav_reader import open_wav
@@ -162,10 +162,10 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
-    found = identify_bytes(data)
+    found = identify_bytes(data, lenient=True)  # an upload was judged where it came in
     if found is None:
         raise UndecodableAudioError(UNDECODABLE_MESSAGE)
-    return ".mp3" if found == TAGGED else found
+    return found
 
 
 def _to_float(raw: bytes, width: int) -> np.ndarray:

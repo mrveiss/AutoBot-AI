@@ -4,6 +4,7 @@
 // Author: mrveiss
 
 /** #19713: chunks go up in order, and after any failure the server's offset says where to carry on. */
+import { HttpError } from '@autobot/ui'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resumeKey, useChunkedUpload } from './useChunkedUpload'
 
@@ -108,6 +109,13 @@ describe('uploadInChunks', () => {
     chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
     get.mockResolvedValueOnce({ ...done, state: 'failed', error: 'upload.checksum_mismatch' })
     await expect(useChunkedUpload().uploadInChunks(file, { target: 'transcript' })).rejects.toThrow('knowledge.upload.chunked.checksum')
+  })
+
+  it('words a file whose content was refused when it was handed over', async () => {
+    chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
+    const detail = { code: 'upload.content_mismatch', claimed: '.mp4', content: '.ogg' }
+    post.mockRejectedValueOnce(HttpError.withDetail(415, 'Unsupported Media Type', detail))
+    await expect(useChunkedUpload().uploadInChunks(file, { target: 'transcript' })).rejects.toThrow('knowledge.upload.chunked.contentMismatch')
   })
 
   it('words a full disk rather than retrying it', async () => {

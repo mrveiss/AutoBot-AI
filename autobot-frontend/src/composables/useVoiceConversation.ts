@@ -365,7 +365,7 @@ async function _startWhisperFallback(): Promise<void> {
         return
       }
       state.value = 'processing'
-      _transcribeAudioWithLanguage(blob)
+      _transcribeAudioWithLanguage(blob, 'speech.webm') // the name says what the recorder made (#17993)
         .then((text) => {
           if (text) {
             _dispatchTranscript(text)

@@ -60,9 +60,18 @@ def engine(monkeypatch, seen):
         "chunks": [{"text": "hello world", "timestamp": (0.0, 1.0)}],
     }
 
+    files: list[bytes] = []
+    read = audio_pipeline.pcm_for_model
+
+    def _read(path):
+        # The route's temp file is removed afterwards: capture its content now.
+        files.append(Path(path).read_bytes())
+        return read(path)
+
+    monkeypatch.setattr(audio_pipeline, "pcm_for_model", _read)
+
     def _record(inputs, *, return_timestamps=None, generate_kwargs=None):
-        # The route hands the engine a temp path it removes afterwards: capture the content now.
-        seen.append((Path(inputs).read_bytes(), generate_kwargs))
+        seen.append((files[-1], generate_kwargs))
         return result
 
     asr.side_effect = _record

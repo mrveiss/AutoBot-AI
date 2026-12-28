@@ -46,7 +46,10 @@ export interface ChunkedUploadFields {
 
 /** An answer from the server that retrying won't change; `code` is what the person is told. */
 export class UploadRefused extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly params: Record<string, string> = {},
+  ) {
     super(code)
   }
 }
@@ -59,6 +62,7 @@ const REASON_KEYS: Record<string, string> = {
   'upload.keeps_failing': 'keepsFailing',
   'upload.still_processing': 'stillProcessing',
   'upload.content_mismatch': 'contentMismatch',
+  'upload.content_unknown': 'contentUnknown',
 }
 
 const CHUNK_TIMEOUT_MS = 120_000
@@ -93,6 +97,16 @@ function remember(key: string, id: string | null): void {
 
 async function refusalFrom(response: Response): Promise<UploadRefused> {
   return new UploadRefused((await httpErrorFrom(response)).code || 'upload.refused')
+}
+
+/** The server refused the finished file for its content, and removed it: the two types it names, when it knows both. */
+function contentRefusal(error: unknown): UploadRefused | null {
+  const refused = error as { code?: string; details?: { detail?: { claimed?: string; content?: string } } }
+  if (refused?.code !== 'upload.content_mismatch') return null
+  const { claimed, content } = refused.details?.detail ?? {}
+  return claimed && content
+    ? new UploadRefused(refused.code, { claimed, content })
+    : new UploadRefused('upload.content_unknown')
 }
 
 async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<UploadState> {
@@ -173,7 +187,9 @@ async function sendAll(
 }
 
 async function handOver(id: string, signal: AbortSignal): Promise<UploadState> {
-  await apiClient.post(`${uploadsUrl()}/${id}/complete`, {})
+  await apiClient.post(`${uploadsUrl()}/${id}/complete`, {}).catch((error: unknown) => {
+    throw contentRefusal(error) ?? error
+  })
   const giveUpAt = Date.now() + HANDOFF_WATCH_MS
   while (Date.now() < giveUpAt && !signal.aborted) {
     const state: UploadState = await apiClient.get(`${uploadsUrl()}/${id}`)
@@ -226,7 +242,7 @@ export function useChunkedUpload(documentAccept = '') {
     } catch (error) {
       if (!(error instanceof UploadRefused)) throw error
       const reason = REASON_KEYS[error.code] ?? 'failed'
-      throw new Error(t(`knowledge.upload.chunked.${reason}`))
+      throw new Error(t(`knowledge.upload.chunked.${reason}`, error.params))
     } finally {
       running.delete(resumeKey(file))
     }

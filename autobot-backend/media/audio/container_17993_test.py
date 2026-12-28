@@ -18,6 +18,8 @@ _OGG = b"OggS" + b"\x00" * 12
 _MP4 = b"\x00\x00\x00\x20ftypisom" + b"\x00" * 4
 _FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 12
 _TAG = b"ID3\x03\x00\x00\x00\x00\x00\x02xx"
+_FRAMES = (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 2  # 128 kbit/s at 44.1 kHz: 417 bytes each
+_LAYER_II = b"\xff\xfd\x80\x00" + b"\x00" * 413  # 128 kbit/s at 44.1 kHz
 
 #: (name, content): every allowed extension with content it may hold.
 _ACCEPTED = [
@@ -26,7 +28,11 @@ _ACCEPTED = [
     ("a.wav", b"BW64\xff\xff\xff\xffWAVEds64"),
     ("a.mp3", _FRAME),
     ("a.mp3", _TAG + _FRAME),
-    ("a.mp3", _TAG + b"\x00" * 16),
+    ("a.mp3", _TAG + b"\x00" * 64 + _FRAMES),  # padding between the tag and the stream
+    ("a.mp3", b"\x00" * 300 + _FRAMES),  # junk ahead of the first frame
+    ("a.mp3", b"APETAGEX" + b"\x00" * 24 + _FRAMES),
+    ("a.mp3", _FRAMES[100:] + _FRAMES),  # a file cut in the middle of a frame
+    ("a.mp3", _LAYER_II * 2),
     ("a.mp4", _MP4),
     ("a.m4a", _MP4),
     ("a.mov", _MP4),
@@ -95,3 +101,23 @@ def test_the_demuxer_follows_the_content_and_the_name_only_when_the_content_is_u
     path = tmp_path / name
     path.write_bytes(content)
     assert demuxer_for(str(path)) == demuxer
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _TAG + b"MZ\x90\x00" * 8,  # a tag in front of something else
+        _TAG,  # nothing behind the tag
+        b"ID3\x04\x00\x00\x00\x7f\x7f\x7f" + _FRAMES,  # a tag that claims to run past the end
+    ],
+)
+def test_an_id3_tag_alone_admits_nothing(content):
+    with pytest.raises(container.ContainerMismatchError):
+        container.require_bytes_match(content, "talk.mp3")
+
+
+def test_frames_are_looked_for_only_in_a_file_that_claims_to_be_mp3():
+    with pytest.raises(container.ContainerMismatchError):
+        container.require_bytes_match(b"\x00" * 300 + _FRAMES, "talk.wav")
+    assert container.identify_bytes(b"\x00" * 300 + _FRAMES, "talk.mp3") == ".mp3"
+    assert container.identify_bytes(b"\x00" * 300_000 + _FRAMES, "talk.mp3") is None  # past the window

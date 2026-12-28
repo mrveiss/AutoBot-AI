@@ -28,7 +28,7 @@ async def _staged(_data, _suffix):
 
 
 def _request() -> SimpleNamespace:
-    recording = SimpleNamespace(filename="talk.mp3", read=AsyncMock(return_value=b"ID3"))
+    recording = SimpleNamespace(filename="talk.mp3", read=AsyncMock(return_value=b"\xff\xfb\x90\x00" + bytes(16)))
     return SimpleNamespace(app=None, client=None, form=AsyncMock(return_value={"file": recording}))
 
 

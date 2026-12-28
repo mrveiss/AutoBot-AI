@@ -24,6 +24,7 @@ from fastapi import HTTPException, Request
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+from media.audio.container import ContainerMismatchError, require_bytes_match
 from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
 from media.audio.long_upload import is_long_upload
 from media.audio.work_dir import write_file
@@ -157,6 +158,14 @@ async def _queue(db: Database, new: _NewRecording) -> int:
     return recording_id
 
 
+def _require_content(data: bytes, filename: str) -> None:
+    """415 unless *data* is the kind of file *filename* says: a mismatch is refused, never renamed (#17993)."""
+    try:
+        require_bytes_match(data, filename)
+    except ContainerMismatchError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+
+
 async def queue_if_long(
     request: Request, user: dict, data: bytes, filename: str, kb: KbEntry | None = None, language: str | None = None
 ) -> int | None:
@@ -168,6 +177,7 @@ async def queue_if_long(
         if not await is_long_upload(data):
             return None
         user_id = resolve_user_id(user)  # it can refuse, so before anything is written
+        _require_content(data, filename)
         dest = _new_path(request, stored_suffix(data[:HEAD_BYTES], filename))
         await write_file(lambda: _write(dest, data))
     except MediaLimitError as exc:

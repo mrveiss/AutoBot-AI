@@ -29,10 +29,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
 from media.audio import cpu_fallback, model_load
-from media.audio.decode import NotPcmWavError, decode_audio_bytes
-from media.audio.input_length import container_seconds_at_most as _container_seconds_at_most
-from media.audio.input_length import wav_seconds as _wav_seconds
+from media.audio.container import identify_bytes
+from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
+from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
+from media.audio.speech_input import pcm_for_model
 from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -182,7 +183,7 @@ def whisper_device_kwargs() -> dict:
     if choice not in ("cpu", "auto"):
         logger.warning("AUTOBOT_WHISPER_DEVICE=%r is not cpu|auto; using cpu", choice)
         return {}
-    if choice == "cpu" or cpu_fallback.forced():  # #20095: the card has failed once
+    if choice == "cpu":
         return {}
     torch = lazy_torch()  # a failed torch import is recorded once, not retried after the load-retry deadline
 
@@ -195,7 +196,7 @@ def whisper_device() -> str:
     """Where Whisper actually runs: the loaded pipeline's device, else what a load would use."""
     if _whisper_pipeline is not None:
         return str(getattr(_whisper_pipeline, "device", "cpu"))
-    return "cuda" if whisper_device_kwargs().get("device") else "cpu"
+    return "cuda" if cpu_fallback.load_kwargs(whisper_device_kwargs).get("device") else "cpu"
 
 
 def whisper_dependency_failed() -> bool:
@@ -265,7 +266,7 @@ def build_speech_pipeline(model_id: str, revision: str) -> Any:
     """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
 
     def build() -> Any:
-        kwargs, model = whisper_device_kwargs(), model_id
+        kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs), model_id  # #20095
         if is_language_speech_model(model_id):
             model = _local_copy(model_id)
             kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
@@ -333,59 +334,52 @@ def _attempt_load() -> None:
 SHORT_FORM_SECONDS = 30.0
 
 
-def _input_seconds(inputs: Any) -> float | None:
-    """Seconds of audio in what the pipeline is handed, for its budget: a path or decoded samples."""
-    if isinstance(inputs, str):
-        seconds = _wav_seconds(inputs)
-        return seconds or _container_seconds_at_most(inputs)  # a header that states no data is not believed
-    if isinstance(inputs, dict):
-        return len(inputs["raw"]) / inputs["sampling_rate"]
-    return None
-
-
-def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwargs: dict | None) -> WhisperTranscription:
+def _call_pipe(
+    pipe: Any,
+    inputs: Any,
+    *,
+    timestamps: bool | str,
+    generate_kwargs: dict | None,
+    before: Callable[[], None] | None = None,
+) -> WhisperTranscription:
     """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
 
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
     explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
+    *before* runs with the engine held, ahead of the call; what it raises stops it.
     """
 
     def call() -> Any:
+        if before:
+            before()
         given = dict(inputs) if isinstance(inputs, dict) else inputs  # the pipeline empties the dict it is handed
         return pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
 
-    return _as_transcription(_on_engine(pipe, _input_seconds(inputs), call))
+    seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
+    return _as_transcription(_on_engine(pipe, seconds, call))
 
 
 def transcribe_path(
-    pipe: Any, path: str, *, language: str = "", timestamps: bool = False, words: bool = False
+    pipe: Any,
+    path: str,
+    *,
+    language: str = "",
+    timestamps: bool = False,
+    words: bool = False,
+    before: Callable[[], None] | None = None,
 ) -> WhisperTranscription:
     """Run Whisper over the audio file at *path*. BLOCKING -- call via ``asyncio.to_thread``.
 
-    The file-taking half of :func:`transcribe_bytes`. *language* is a BCP-47 hint;
-    empty means auto-detect. ``timestamps=True`` returns ``chunks`` with real
-    ``timestamp`` pairs and handles any length. Without it the call keeps
-    ``return_timestamps=False`` (the short-form behaviour) and retries once with
-    timestamps when transformers refuses the audio as long-form (> 30 s), so the
-    text of a short clip is exactly what it was and a long one no longer fails.
-    The long-form choice is made from the WAV's duration, never from an error message.
+    The file-taking half of :func:`transcribe_bytes`. The model is handed the file's samples, never the file
+    (:func:`~media.audio.speech_input.pcm_for_model`). *language* is a BCP-47 hint; empty means auto-detect.
+    ``timestamps=True`` returns ``chunks`` with real ``timestamp`` pairs; audio over 30 s is always transcribed
+    long-form, which needs them. *words*: one chunk per word (#23662). *before*: see :func:`_call_pipe`.
     """
+    samples = pcm_for_model(path)
     generate_kwargs = {"language": language} if language else None
-    if words:  # one chunk per word (#23662)
-        return _call_pipe(pipe, path, timestamps="word", generate_kwargs=generate_kwargs)
-    seconds = _wav_seconds(path) or None  # a header that states no data says nothing about the length (#23779)
-    if timestamps or (seconds is not None and seconds > SHORT_FORM_SECONDS):
-        return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)
-    if seconds is not None:
-        return _call_pipe(pipe, path, timestamps=False, generate_kwargs=generate_kwargs)
-    # A container (webm/ogg/mp3...) has no stdlib duration: try short-form, and on ANY
-    # ValueError retry once long-form. If the audio was fine the retry succeeds; if the
-    # error was something else the retry raises it again, so nothing is masked.
-    try:
-        return _call_pipe(pipe, path, timestamps=False, generate_kwargs=generate_kwargs)
-    except ValueError:
-        logger.info("Short-form transcription of a container raised; retrying with long-form timestamps")
-        return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)
+    wanted: bool | str = "word" if words else timestamps or len(samples) / STT_SAMPLE_RATE > SHORT_FORM_SECONDS
+    inputs = {"raw": samples, "sampling_rate": STT_SAMPLE_RATE}
+    return _call_pipe(pipe, inputs, timestamps=wanted, generate_kwargs=generate_kwargs, before=before)
 
 
 def transcribe_array(
@@ -540,8 +534,12 @@ def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language:
     *language* is a BCP-47 hint; empty means auto-detect. A ``language`` entry is
     added to ``generate_kwargs`` only when set, preserving the voice route's
     behaviour without imposing it on the pipeline's (empty otherwise, #23518).
+    Bytes that are no known container raise :class:`~media.audio.decode.UndecodableAudioError`.
     """
-    with tempfile.NamedTemporaryFile(suffix=suffix_for_mime(mime), delete=False) as tmp:
+    suffix = identify_bytes(audio_bytes, f"speech{suffix_for_mime(mime)}")
+    if suffix is None:
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
         tmp_path = tmp.name
     try:

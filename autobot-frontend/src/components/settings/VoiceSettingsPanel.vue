@@ -225,6 +225,11 @@ const consentHintId = `voice-consent-hint-${useId()}`
 const speakerInputId = `voice-consent-speaker-${useId()}`
 
 let mediaRecorder: MediaRecorder | null = null
+
+function recordingExtension(type: string): string {
+  if (type.includes('mp4')) return 'm4a'
+  return type.includes('ogg') ? 'ogg' : 'webm'
+}
 let recordedChunks: Blob[] = []
 
 onMounted(() => {
@@ -259,9 +264,10 @@ async function toggleRecording() {
       if (e.data.size > 0) recordedChunks.push(e.data)
     }
     mediaRecorder.onstop = () => {
-      const blob = new Blob(recordedChunks, { type: 'audio/webm' })
+      const type = mediaRecorder?.mimeType || 'audio/webm' // not every browser records webm (#17993)
+      const blob = new Blob(recordedChunks, { type })
       audioFile.value = blob
-      audioFileName.value = 'recording.webm'
+      audioFileName.value = `recording.${recordingExtension(type)}`
       stream.getTracks().forEach((t) => t.stop())
     }
     mediaRecorder.start()

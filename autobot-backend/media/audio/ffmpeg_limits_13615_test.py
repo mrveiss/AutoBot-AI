@@ -8,10 +8,12 @@ import os
 import shutil
 import subprocess  # nosec B404  # builds the test's own input
 import wave
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from media.audio import ffmpeg_limits
+from media.audio import ffmpeg_limits, ffmpeg_service
 from media.audio.disk_reserve import DecodingLimitError
 from media.audio.ffmpeg_service import FFmpegService
 
@@ -78,3 +80,55 @@ def test_a_setting_of_zero_leaves_that_limit_off(monkeypatch):
 def test_the_command_takes_the_first_audio_stream_only(tmp_path):
     command = FFmpegService()._extract_command(str(tmp_path / "a.mkv"), "/out.wav", 16000, 1, None)
     assert command[command.index("-map") + 1] == "0:a:0" and "-vn" in command
+
+
+def _spawned(monkeypatch, *, programs: tuple[str, ...], isolated: list[str]) -> dict:
+    """Run one ``limited_process`` with the process spawn recorded instead of made."""
+    seen: dict = {}
+
+    async def spawn(*argv, **kwargs):
+        seen.update(argv=list(argv), env=kwargs["env"], cwd=kwargs["cwd"], made=os.path.isdir(kwargs["cwd"]))
+        return SimpleNamespace(pid=4242)
+
+    monkeypatch.setattr(ffmpeg_limits.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(ffmpeg_limits.shutil, "which", lambda name: f"/bin/{name}" if name in programs else None)
+    monkeypatch.setattr(ffmpeg_limits, "_network_prefix", isolated)
+    return seen
+
+
+async def _run(tmp_path) -> None:
+    async with ffmpeg_limits.limited_process(["ffmpeg", "-version"], str(tmp_path / "in"), stdout=-1, stderr=-1):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_the_limits_and_the_isolation_are_in_the_command_and_the_work_directory_goes(tmp_path, monkeypatch):
+    seen = _spawned(monkeypatch, programs=("prlimit",), isolated=["/bin/unshare", "--net", "--"])
+    await _run(tmp_path)
+    argv = seen["argv"]
+    assert argv[:4] == ["/bin/unshare", "--net", "--", "/bin/prlimit"] and argv[-3:] == ["--", "ffmpeg", "-version"]
+    assert {option.split("=")[0] for option in argv[4:-3]} == {"--core", "--cpu", "--as", "--fsize"}
+    assert seen["made"] and not os.path.exists(seen["cwd"]) and seen["env"]["TMPDIR"] == seen["cwd"]
+
+
+@pytest.mark.asyncio
+async def test_without_the_prlimit_program_the_limits_are_set_after_the_start(tmp_path, monkeypatch):
+    seen = _spawned(monkeypatch, programs=(), isolated=[])
+    late = MagicMock()
+    monkeypatch.setattr(ffmpeg_limits, "_limit_after_start", late)
+    await _run(tmp_path)
+    assert seen["argv"] == ["ffmpeg", "-version"]
+    late.assert_called_once_with(4242, 0)
+
+
+def test_a_host_that_refuses_a_new_namespace_gets_no_prefix(monkeypatch):
+    monkeypatch.setattr(ffmpeg_limits.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(ffmpeg_limits.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=1))
+    assert ffmpeg_limits._probe_network_prefix() == []
+
+
+def test_the_probe_reads_with_the_demuxer_of_the_content(tmp_path):
+    source = tmp_path / "talk.mp3"  # the name says one thing, the content another: the content decides
+    source.write_bytes(b"OggS" + bytes(16))
+    command = ffmpeg_service._probe_command(str(source), "-show_entries", "format=duration")
+    assert command[command.index("-f") + 1] == "ogg"

@@ -47,7 +47,9 @@ class DecodingLimitError(MediaLimitError):
 
     user_message = "This recording needs more than the decoder is allowed. Check the file and try again."
 
-    def __init__(self) -> None:
+    def __init__(self, message: str | None = None) -> None:
+        if message:
+            self.user_message = message
         super().__init__(self.user_message)
 
 
