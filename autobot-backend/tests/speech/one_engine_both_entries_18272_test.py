@@ -7,22 +7,23 @@
 The transcriber (``SpeechProviderRegistry`` -> ``WhisperProvider``) and ``POST /voice/transcribe`` each import
 the loader their own way. The engine is planted where both must find it -- the loader's own cache,
 ``media.audio.pipeline._whisper_pipeline`` -- so neither entry point is patched. If either is pointed at
-another engine, that engine never sees the file and this fails. Assertions are about which engine was reached,
+another engine, that engine never hears the clip and this fails. Assertions are about which engine was reached,
 never about the transcript text.
 """
 
 import math
 import struct
 import wave
-from pathlib import Path
 from unittest.mock import create_autospec
 
+import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.voice import router as voice_router
 from media.audio import pipeline as audio_pipeline
+from media.audio.decode import decode_audio_bytes
 from security_layer import SecurityLayer
 from voice_processing.providers import SpeechProviderRegistry
 from voice_processing.providers.whisper_provider import WhisperProvider
@@ -46,8 +47,8 @@ def _tone_wav(path) -> bytes:
 
 
 @pytest.fixture
-def seen() -> list[tuple[bytes, dict | None]]:
-    """What the engine was handed, as ``(file content, generate_kwargs)`` per call."""
+def seen() -> list[tuple[np.ndarray, int, dict | None]]:
+    """What the engine was handed, as ``(samples, sampling rate, generate_kwargs)`` per call."""
     return []
 
 
@@ -61,8 +62,7 @@ def engine(monkeypatch, seen):
     }
 
     def _record(inputs, *, return_timestamps=None, generate_kwargs=None):
-        # The route hands the engine a temp path it removes afterwards: capture the content now.
-        seen.append((Path(inputs).read_bytes(), generate_kwargs))
+        seen.append((np.array(inputs["raw"]), inputs["sampling_rate"], generate_kwargs))
         return result
 
     asr.side_effect = _record
@@ -108,5 +108,9 @@ async def test_the_transcriber_and_the_route_reach_the_same_engine_with_the_same
     )
     assert response.status_code == 200, response.text
     assert engine.call_count == 2, "the route did not reach the engine the transcriber used"
-    assert [content for content, _ in seen] == [audio, audio], "an entry sent a different recording"
-    assert [kwargs for _, kwargs in seen] == [{"language": "en"}] * 2, "an entry dropped the language hint"
+    tone = decode_audio_bytes(audio)
+    assert np.abs(tone).max() > 0.3, "the clip itself must not be silent"
+    for samples, rate, _ in seen:
+        assert rate == 16_000
+        np.testing.assert_array_equal(samples, tone, err_msg="an entry sent a different recording")
+    assert [kwargs for *_, kwargs in seen] == [{"language": "en"}] * 2, "an entry dropped the language hint"
