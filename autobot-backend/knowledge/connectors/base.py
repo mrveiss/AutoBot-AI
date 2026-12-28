@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
-from knowledge.connectors.claim import writing_for
+from knowledge.connectors.claim import settle, writing_for
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -577,7 +577,7 @@ class AbstractConnector(ABC):
         Uses the global KB singleton so the connector does not need a direct
         reference to the KnowledgeBase instance at construction time.
         """
-        from knowledge import document_ingest, get_knowledge_base
+        from knowledge import get_knowledge_base
 
         kb = await get_knowledge_base()
         ingest_metadata = {
@@ -595,9 +595,7 @@ class AbstractConnector(ABC):
 
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
-            await document_ingest.drop_replaced_by_duplicate(kb, fact_id, stored)  # the source's earlier text
-        if stored.get("status") == "error":
-            raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
+            await settle(kb, fact_id, stored, content.source_id)
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)
         return stored.get("status")
 
