@@ -16,7 +16,7 @@
 
 import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
-import KnowledgeBackupCard from '@/components/backups/KnowledgeBackupCard.vue'
+import KnowledgeBackupCard from '@/components/KnowledgeBackupCard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'

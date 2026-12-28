@@ -1,0 +1,64 @@
+<!-- Copyright 2025-2026 mrveiss -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- AutoBot - AI-Powered Automation Platform -->
+<!-- Author: mrveiss -->
+<!--
+  KnowledgeBackupCard - whether the daily knowledge backup runs, how the last one ended and when the
+  next one is due (#22665). It only reports: the backend decides the hour and does the backup.
+-->
+<template>
+  <BaseCard :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)" data-testid="knowledge-backup">
+    <BaseAlert v-if="error" variant="error" :title="t(`${NS}.unreadable`)" data-testid="knowledge-backup-error">
+      <p>{{ error }}</p>
+      <BaseButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t(`${NS}.retry`) }}</BaseButton>
+    </BaseAlert>
+    <p v-else-if="!backup" role="status" class="flex items-center gap-2 text-sm text-autobot-text-secondary">
+      <BaseSpinner size="sm" />{{ t(`${NS}.loading`) }}
+    </p>
+    <template v-else>
+      <BaseAlert v-if="problem" class="mb-4" variant="warning" :message="problem" data-testid="knowledge-backup-problem" />
+      <dl class="grid gap-4 sm:grid-cols-3 text-sm">
+        <div>
+          <dt class="text-autobot-text-tertiary">{{ t(`${NS}.schedule`) }}</dt>
+          <dd class="mt-1"><BaseBadge :variant="isRunning ? 'success' : 'error'" size="sm">{{ t(`${NS}.${isRunning ? 'running' : 'stopped'}`) }}</BaseBadge></dd>
+        </div>
+        <div>
+          <dt class="text-autobot-text-tertiary">{{ t(`${NS}.lastRun`) }}</dt>
+          <dd class="mt-1 flex flex-wrap items-center gap-2 text-autobot-text-primary">
+            {{ formatFleetDateTime(backup.last_backup_at, t(`${NS}.noRunYet`)) }}
+            <BaseBadge v-if="backup.last_backup_at" :variant="hasFailed ? 'error' : 'success'" size="sm">{{ t(`${NS}.${hasFailed ? 'failed' : 'succeeded'}`) }}</BaseBadge>
+          </dd>
+        </div>
+        <div v-if="isRunning">
+          <dt class="text-autobot-text-tertiary">{{ t(`${NS}.nextRun`) }}</dt>
+          <dd class="mt-1 text-autobot-text-primary">{{ formatFleetDateTime(backup.next_run_at, '—') }}</dd>
+        </div>
+      </dl>
+    </template>
+  </BaseCard>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseSpinner } from '@autobot/ui'
+import { useKnowledgeBackupStatus } from '@/composables/useKnowledgeBackupStatus'
+import { formatFleetDateTime } from '@/composables/useTimezone'
+
+const NS = 'backupsView.knowledge'
+const { t } = useI18n()
+const { backup, error, load } = useKnowledgeBackupStatus()
+
+const isRunning = computed(() => backup.value?.status === 'running')
+/** Anything but a success is a failure: an answer nobody knows must not look like a good backup. */
+const hasFailed = computed(() => !!backup.value?.last_backup_at && backup.value.last_backup_result?.status !== 'success')
+
+/** What an administrator has to act on, in words. */
+const problem = computed(() => {
+  if (backup.value?.status === 'unavailable') return t(`${NS}.unavailableHint`)
+  if (!isRunning.value) return t(`${NS}.stoppedHint`)
+  return hasFailed.value ? t(`${NS}.failedHint`) : ''
+})
+
+onMounted(load)
+</script>
