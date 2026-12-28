@@ -256,14 +256,14 @@ def test_the_diverging_fallback_still_fails_when_some_ports_are_sentinels(guard,
 
 
 def test_the_library_restates_the_ssot_exactly(guard):
-    """#19331: the real library against the real SSOT, and every service host it gives has a home there."""
+    """#19331: the real library against the real SSOT, and the check sees each default the library sets."""
     root = guard._repo_root()
     text = (root / guard._LIBRARY).read_text(encoding="utf-8")
-    ssot = guard._ssot_ports(root) | guard._ssot_hosts(root)
-    wrong, unknown = guard._library_defaults(text, ssot)
-    assert wrong == [] and not {name for name in unknown if name.endswith("_HOST")}
-    stated = {match.group(1) for line in text.splitlines() if (match := guard._LIBRARY_DEFAULT.match(line))}
-    assert {"AUTOBOT_BACKEND_HOST", "AUTOBOT_REDIS_HOST", "AUTOBOT_BROWSER_SERVICE_HOST"} <= stated
+    ssot = guard._library_ssot(root)
+    assert guard._library_defaults(text, ssot) == []
+    stated = {var for var, _ in guard._LIBRARY_DEFAULT.findall(text)}
+    assert {"AUTOBOT_BACKEND_HOST", "AUTOBOT_BROWSER_SERVICE_PORT", "AUTOBOT_BACKEND_TLS_PORT"} <= stated
+    assert len(guard._library_defaults(text, dict.fromkeys(ssot, "other"))) == len(stated)
 
 
 @pytest.mark.parametrize(
@@ -272,6 +272,10 @@ def test_the_library_restates_the_ssot_exactly(guard):
         (': "${AUTOBOT_REDIS_HOST:=127.0.0.1}"', 0),
         (': "${AUTOBOT_REDIS_HOST:=localhost}"', 1),
         (': "${AUTOBOT_BROWSER_SERVICE_PORT:=3000}"', 1),
+        (":  ${AUTOBOT_BROWSER_SERVICE_PORT:=3000}", 1),  # another way to write it
+        (': "${AUTOBOT_BACKEND_TLS_PORT:=8443}"', 0),
+        (': "${AUTOBOT_BACKEND_TLS_PORT:=8444}"', 1),
+        (': "${AUTOBOT_NEW_SERVICE_HOST:=127.0.0.1}"', 1),  # no home in the SSOT
         (': "${AUTOBOT_VNC_WEB_HOST:=${AUTOBOT_REDIS_HOST}}"', 0),  # derived
     ],
 )
@@ -281,6 +285,9 @@ def test_a_library_default_that_differs_from_the_ssot_fails_the_hook(guard, tmp_
         'redis: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")\n'
         'browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")\n',
         encoding="utf-8",
+    )
+    (tmp_path / "autobot_shared" / "ssot_tls.py").write_text(
+        'backend: int = Field(default=8443, alias="AUTOBOT_BACKEND_TLS_PORT")\n', encoding="utf-8"
     )
     library = tmp_path / guard._LIBRARY
     library.parent.mkdir(parents=True)

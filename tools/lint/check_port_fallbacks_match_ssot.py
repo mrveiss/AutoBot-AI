@@ -51,9 +51,11 @@ _SSOT_FIELD = re.compile(r'Field\(\s*default=(\d+|_pg\.[A-Z0-9_]+)[^)]*alias="(A
 
 _SSOT_HOST_FIELD = re.compile(r'Field\(\s*default="([^"]*)"[^)]*alias="(AUTOBOT_[A-Z0-9_]*HOST)"')
 #: One default of the library. A value built from another variable is derived, not restated, and does not match.
-_LIBRARY_DEFAULT = re.compile(r'^\s*: "\$\{(AUTOBOT_[A-Z0-9_]*(?:HOST|PORT)):=([^}$]*)\}"')
+_LIBRARY_DEFAULT = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*(?:HOST|PORT)):=([^}$]*)\}")
 
 _SSOT_PATH = Path("autobot_shared/ssot_config.py")
+#: The two TLS listener ports have their fields here; ssot_config imports the class.
+_TLS_PATH = Path("autobot_shared/ssot_tls.py")
 _LIBRARY = "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
 #: #19320: Postgres defaults have one home, which ssot_config imports as ``_pg``; a ``_pg.NAME``
 #: default resolves to that module's literal ``NAME = <int>``.
@@ -120,24 +122,22 @@ def _ssot_ports(root: Path) -> dict[str, str]:
     return comparable
 
 
-def _ssot_hosts(root: Path) -> dict[str, str]:
-    """Map every AUTOBOT_*_HOST alias to its SSOT default."""
-    text = (root / _SSOT_PATH).read_text(encoding="utf-8")
-    return {match.group(2): match.group(1) for match in _SSOT_HOST_FIELD.finditer(text)}
+def _library_ssot(root: Path) -> dict[str, str]:
+    """Every host and port default that the library restates: the ports, the hosts, and the TLS ports of TLSConfig."""
+    tls = root / _TLS_PATH
+    ports = _SSOT_FIELD.finditer(tls.read_text(encoding="utf-8")) if tls.is_file() else ()
+    hosts = _SSOT_HOST_FIELD.finditer((root / _SSOT_PATH).read_text(encoding="utf-8"))
+    return _ssot_ports(root) | {match.group(2): match.group(1) for match in (*ports, *hosts)}
 
 
-def _library_defaults(text: str, ssot: dict[str, str]) -> tuple[list[str], set[str]]:
-    """The library's defaults that differ from *ssot*, and those it has no entry for."""
-    wrong, unknown = [], set()
+def _library_defaults(text: str, ssot: dict[str, str]) -> list[str]:
+    """The library's defaults that differ from *ssot*. One that *ssot* does not know is wrong too."""
+    wrong = []
     for lineno, line in enumerate(text.splitlines(), start=1):
-        if (match := _LIBRARY_DEFAULT.match(line)) is None:
-            continue
-        var, literal = match.groups()
-        if var not in ssot:
-            unknown.add(var)
-        elif literal != ssot[var]:
-            wrong.append(f"{_LIBRARY}:{lineno}: {var} defaults to {literal}, SSOT says {ssot[var]}")
-    return wrong, unknown
+        for var, literal in _LIBRARY_DEFAULT.findall(line):
+            if literal != ssot.get(var):
+                wrong.append(f"{_LIBRARY}:{lineno}: {var} defaults to {literal}, SSOT says {ssot.get(var, 'nothing')}")
+    return wrong
 
 
 def _shell_files(root: Path) -> list[str]:
@@ -179,9 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         violations += _host_fallbacks(name, text)
         if name == _LIBRARY:
-            wrong, unknown = _library_defaults(text, ssot | _ssot_hosts(root))
-            violations += wrong
-            unverifiable |= unknown
+            violations += _library_defaults(text, _library_ssot(root))
         for lineno, line in enumerate(text.splitlines(), start=1):
             for match in _FALLBACK.finditer(line):
                 var, literal = match.group(1), match.group(2)
