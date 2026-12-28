@@ -216,7 +216,14 @@ def test_the_updater_claims_before_it_renders_and_verifies_after_the_backend_is_
 
 
 @pytest.mark.parametrize(
-    "flags", [("--skip-tags", "restart"), ("--skip-tags", "celery")], ids=["no-restart", "no-celery"]
+    "flags",
+    [
+        ("--skip-tags", "restart"),
+        ("--skip-tags", "celery"),
+        ("-e", "backend_venv_blocked=true"),
+        ("-e", "backend_venv_imports=false"),
+    ],
+    ids=["no-restart", "no-celery", "venv-not-recovered", "venv-does-not-import"],
 )
 def test_a_run_that_wont_restart_or_verify_does_not_spend_the_approval(tmp_path: Path, flags) -> None:
     """Claim -> render -> restart -> verify -> outcome is one unit: no claim when the run skips part of it."""

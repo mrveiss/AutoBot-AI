@@ -1551,7 +1551,7 @@
         tasks_from: enforcement_mode
         apply:
           tags: [backend, access-control, enforcement]
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and not backend_venv_blocked | bool"  # #23757: it runs the venv's interpreter
       tags: [backend, access-control, enforcement]
 
     # #22146: the fleet update never ran the vnc role, so a node installed before the

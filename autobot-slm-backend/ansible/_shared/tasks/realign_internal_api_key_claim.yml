@@ -34,6 +34,7 @@
   ansible.builtin.set_fact:
     internal_api_key_realign_can_apply: >-
       {{ (autobot_restart_services | default(true) | bool)
+         and not (backend_venv_blocked | default(false) | bool) and (backend_venv_imports | default(true) | bool)
          and (['backend', 'env', 'restart', 'celery'] | intersect(ansible_skip_tags | default([])) | length == 0)
          and ((['all', 'backend'] | intersect(ansible_run_tags | default(['all'])) | length > 0)
               or (['env', 'restart'] | difference(ansible_run_tags | default([])) | length == 0)) }}

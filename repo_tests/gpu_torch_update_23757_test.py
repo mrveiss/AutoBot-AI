@@ -9,10 +9,10 @@ import os
 import shutil
 import subprocess  # nosec B404  # runs this repository's own script and ansible-playbook
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
-import jinja2
 import pytest
 import yaml
 from repo_tests._paths import repo_root
@@ -28,17 +28,18 @@ _needs_ansible = pytest.mark.skipif(_PLAYBOOK is None, reason="ansible-playbook 
 
 def _answer(tmp_path: Path, versions: dict[str, str], index: str = _INDEX, broken: str = "", reason: str = "") -> str:
     """Run the check against stand-ins: metadata and an empty module each, with no site-packages in reach."""
+    site = Path(tempfile.mkdtemp(dir=tmp_path))  # one per call: two versions of one package answer by directory order
     for name, version in versions.items():
         body = "raise OSError('a library is missing')\n" if name == broken else "class version:\n    cuda = '13.2'\n"
-        (tmp_path / f"{name}.py").write_text(body, encoding="utf-8")
-        info = tmp_path / f"{name}-{version}.dist-info"
-        info.mkdir(exist_ok=True)
+        (site / f"{name}.py").write_text(body, encoding="utf-8")
+        info = site / f"{name}-{version}.dist-info"
+        info.mkdir()
         (info / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
     constraints = tmp_path / "shared.txt"
     constraints.write_text("".join(f"{n}=={v}  # pin\n" for n, v in _PINS.items()), encoding="utf-8")
     args = [sys.executable, "-S", str(_CHECK), str(constraints), index, str(tmp_path / "refused"), reason]
     args = args if reason else args[:-1]
-    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    env = {**os.environ, "PYTHONPATH": str(site)}
     done = subprocess.run(args, check=True, capture_output=True, text=True, env=env)  # nosec B603
     return done.stdout.strip()
 
@@ -91,12 +92,23 @@ def test_a_refused_build_is_named_until_another_one_is_wanted(tmp_path: Path) ->
     assert "refused here" not in _answer(tmp_path, _built("cu132"))
 
 
-def _jinja() -> jinja2.Environment:
-    env = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)  # nosec B701  # an expression
-    env.filters["bool"] = lambda value: str(value).lower() in ("true", "1", "yes")
-    return env
+def _play(tmp_path: Path, tasks: list[dict], facts: dict) -> str:
+    """What ansible prints for *tasks* on this machine, with *facts* as extra variables."""
+    file = tmp_path / "expressions.yml"
+    file.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": tasks}]), encoding="utf-8")
+    args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(facts)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+    assert done.returncode == 0, done.stdout[-1500:]
+    return done.stdout
 
 
+def _holds(tmp_path: Path, condition: object, facts: dict) -> bool:
+    """Whether a task with this ``when`` runs; ``failed_when`` reads a list the same way."""
+    step = {"ansible.builtin.debug": {"msg": "HE{{ 'LD' }}"}, "when": condition}
+    return "HELD" in _play(tmp_path, [step], facts)
+
+
+@_needs_ansible
 @pytest.mark.parametrize(
     ("before", "rc", "refused"),
     [
@@ -108,7 +120,9 @@ def _jinja() -> jinja2.Environment:
     ],
     ids=["worse", "same-working", "same-broken", "better", "new"],
 )
-def test_the_install_refuses_torchcodec_only_when_it_got_worse(before: str, rc: int, refused: bool) -> None:
+def test_the_install_refuses_torchcodec_only_when_it_got_worse(
+    tmp_path: Path, before: str, rc: int, refused: bool
+) -> None:
     step = next(
         t
         for t in walk(load(f"{ROLE}/tasks/gpu_torch_install.yml"))
@@ -116,43 +130,52 @@ def test_the_install_refuses_torchcodec_only_when_it_got_worse(before: str, rc: 
     )
     facts = {"_gpu_torch_codec": {"rc": rc}, "_gpu_torch_before": {"stdout": before}}
 
-    assert all(_jinja().compile_expression(part)(**facts) for part in step["failed_when"]) is refused
+    assert _holds(tmp_path, step["failed_when"], facts) is refused
 
 
+@_needs_ansible
 @pytest.mark.parametrize(("update", "needed"), [(True, "False"), (False, "True")], ids=["update", "role-run"])
-def test_an_update_does_not_try_a_refused_build_again(update: bool, needed: str) -> None:
+def test_an_update_does_not_try_a_refused_build_again(tmp_path: Path, update: bool, needed: str) -> None:
     decide = next(
         t for t in walk(load(f"{ROLE}/tasks/gpu_torch.yml")) if t["name"].startswith("Backend | Decide whether")
     )
-    said = _jinja().from_string(decide["ansible.builtin.set_fact"]["gpu_torch_needed"])
+    tasks = [
+        {"ansible.builtin.set_fact": {"gpu_torch_needed": decide["ansible.builtin.set_fact"]["gpu_torch_needed"]}},
+        {"ansible.builtin.debug": {"msg": "NEEDED={{ gpu_torch_needed | bool }}"}},
+    ]
     facts = {"backend_gpu_available": True, "_gpu_torch_venv": {"stat": {"exists": True}}, "gpu_torch_update": update}
     refused = {"stdout": "differs: torch 2.14.1+cu130; refused here on an earlier run (x)"}
+    facts |= {"backend_vllm_enabled": False, "_gpu_torch_before": refused}
 
-    assert said.render(**facts, backend_vllm_enabled=False, _gpu_torch_before=refused).strip() == needed
+    assert f"NEEDED={needed}" in _play(tmp_path, tasks, facts)
 
 
+@_needs_ansible
 @pytest.mark.parametrize(
     ("error", "stops"),
     [("Backend | Import torchcodec from the new build: no", False), ("Backend | Name the failed install: no", True)],
     ids=["torchcodec-alone", "anything-else"],
 )
-def test_a_role_run_does_not_fail_for_torchcodec_alone(error: str, stops: bool) -> None:
+def test_a_role_run_does_not_fail_for_torchcodec_alone(tmp_path: Path, error: str, stops: bool) -> None:
     stop = next(t for t in load(f"{ROLE}/tasks/gpu_torch.yml") if t["name"].startswith("Backend | Stop this host"))
     facts = {"gpu_torch_error": error, "gpu_torch_update": False, "backend_code_dir": "/srv/b"}
 
-    assert all(_jinja().compile_expression(part)(**facts) for part in stop["when"]) is stops
+    assert _holds(tmp_path, stop["when"], facts) is stops
 
 
 def test_an_index_that_labels_nothing_is_not_installed_from_again(tmp_path: Path) -> None:
     assert _answer(tmp_path, dict(_PINS), "https://mirror.example/simple").startswith("fits: ")
 
 
-def test_the_install_removes_the_four_first_and_imports_all_four() -> None:
-    """Or pip keeps a higher ``+cu`` label for ever, and leaves a broken package that looks installed."""
+def test_the_install_fetches_the_four_whole_before_replacing_any_and_imports_all_four() -> None:
+    """Forced, or pip keeps a higher ``+cu`` label and a broken package; never uninstalled ahead of the download."""
     block = next(t for t in load(f"{ROLE}/tasks/gpu_torch_install.yml") if "block" in t)["block"]
     words = [t["ansible.builtin.command"].get("argv", []) for t in block if "ansible.builtin.command" in t]
+    pips = [argv for argv in words if any(word.endswith("/bin/pip") for word in argv)]
 
-    assert words[0][1:] == ["uninstall", "-y", *_PINS] and "install" in words[1]
+    assert not any("uninstall" in argv for argv in words)
+    assert len(pips) == 2 and {"--force-reinstall", "--no-deps"} <= set(pips[0])
+    assert not {"--force-reinstall", "--no-deps"} & set(pips[1])
     assert [w[-1] for w in words if "-c" in w] == ["import torch, torchvision, torchaudio", "import torchcodec"]
 
 
@@ -188,7 +211,8 @@ def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
     assert recover < install < step
     # A venv put back lacks what was installed since its copy; a venv a failed put-back lost takes no pip step.
     assert "backend_venv_put_back" in str(tasks[install]["when"])
-    for index in (install, step, names.index("[PLAY 2] Backend | Database migration sequence (#10001)")):
+    seed = names.index("[PLAY 2] Backend | Provision access control enforcement mode (#14866)")
+    for index in (install, step, seed, names.index("[PLAY 2] Backend | Database migration sequence (#10001)")):
         assert "not backend_venv_blocked" in str(tasks[index]["when"])
     for name in (names[restart], "[PLAY 2] Backend | Restart celery workers so they run the synced code (#13539)"):
         assert "backend_venv_imports | default(true) | bool" in str(tasks[names.index(name)]["when"])
