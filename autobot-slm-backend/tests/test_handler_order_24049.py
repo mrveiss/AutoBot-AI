@@ -6,6 +6,9 @@
 
 Ansible runs notified handlers in the order of ``handlers/main.yml``, not in the order of ``notify``. A restart that
 stands before the reload starts the service with the old unit, and the change waits for the next restart.
+
+In a play with several roles only the last handler named ``reload systemd`` counts, and it may stand after another
+role's restart. So the shared restart also reloads by itself; the order within a role keeps the handler files honest.
 """
 
 from __future__ import annotations
@@ -70,6 +73,12 @@ def _too_early(handlers: str, tasks: str) -> list[tuple[str, str]]:
             if reloads and i < min(reloads) and _is_restart(order[i]) and not _reloads_itself(order[i]):
                 found.append((str(task.get("name")), order[i]["name"]))
     return found
+
+
+def test_the_shared_restart_reads_the_unit_files_itself() -> None:
+    text = (_ROLES.parent / "_shared" / "tasks" / "restart_unit.yml").read_text(encoding="utf-8")
+    reloads = [task["ansible.builtin.systemd"]["daemon_reload"] for task in _tasks(text) if _is_reload(task)]
+    assert reloads == ["{{ restart_unit_daemon_reload | default(true) | bool }}"]
 
 
 _ROLES_WITH_HANDLERS = sorted(path.parents[1].name for path in _ROLES.glob("*/handlers/main.yml"))

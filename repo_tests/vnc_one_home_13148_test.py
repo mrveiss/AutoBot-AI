@@ -33,11 +33,12 @@ _STARTS = {
     f"{_SCRIPTS}/utilities/fix-vnc-desktop.sh": "-SecurityTypes ${VNC_SECURITY_TYPES} ",
     f"{_SCRIPTS}/infrastructure/deploy_browser_vnc_services.sh": "-SecurityTypes ${VNC_SECURITY_TYPES}|",
     "autobot-slm-backend/ansible/roles/vnc/templates/vnc-config.j2": "SecurityTypes={{ vnc_security_type }}",
-    # Copies of the default: the deploy script above puts the configured list into the installed unit.
+    # Copies of the default.
     f"{_SCRIPTS}/infrastructure/browser-vnc.service": f"-SecurityTypes {_DEFAULT} ",
     f"{_SCRIPTS}/lib/ssot-config.sh": f': "${{AUTOBOT_VNC_SECURITY_TYPES:={_DEFAULT}}}"',
     _ROLE: f"lookup('env', 'AUTOBOT_VNC_SECURITY_TYPES') | trim | default('{_DEFAULT}', true)",
     ".env.example": f"AUTOBOT_VNC_SECURITY_TYPES={_DEFAULT}",
+    "autobot_shared/env_registry_vnc.py": f'default="{_DEFAULT}"',
 }
 
 
@@ -75,9 +76,11 @@ def test_no_place_that_reads_the_home_names_a_method_itself(rel: str) -> None:
 
 
 @pytest.mark.parametrize("rel", [rel for rel in _STARTS if "${VNC_SECURITY_TYPES}" in _STARTS[rel]])
-def test_each_script_takes_the_checked_list_before_it_starts_a_server(rel: str) -> None:
+def test_each_script_takes_the_checked_list_before_it_stops_or_starts_a_server(rel: str) -> None:
     code = "\n".join(line.text for line in code_lines(_ROOT / rel))
-    assert code.index('VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1') < code.index(_STARTS[rel])
+    check = code.index('VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1')
+    assert check < code.index(_STARTS[rel])
+    assert all(check < stop.start() for stop in re.finditer(r"-kill |pkill |systemctl stop", code))
 
 
 def _role_accepts(types: str) -> bool:
