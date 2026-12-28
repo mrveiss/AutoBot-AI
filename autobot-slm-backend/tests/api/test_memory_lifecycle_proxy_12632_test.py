@@ -75,6 +75,11 @@ def _install(monkeypatch, result, *, key: str = "k", url: str = "https://node") 
     monkeypatch.setattr(backend.node_proxy, "node_client", lambda **_k: _Client(result))
 
 
+async def _answer() -> Dict[str, Any]:
+    """The route's answer as the page gets it."""
+    return (await proxy.get_memory_lifecycle(limit=5, _user=None)).model_dump(mode="json")
+
+
 _HEALTHY: Dict[str, Any] = {
     "reinforcement": {"hot": [{"fact_id": "a"}], "cold": [{"fact_id": "b"}]},
     "decay": {"last_run": "2026-08-19T00:00:00Z", "config": {"epoch_set": True}, "prune_preview": []},
@@ -85,17 +90,18 @@ _HEALTHY: Dict[str, Any] = {
 @pytest.mark.asyncio
 async def test_a_healthy_node_is_reported_healthy(monkeypatch):
     _install(monkeypatch, _Response(200, _HEALTHY))
-    body = await proxy.get_memory_lifecycle(limit=5, _user=None)
+    body = await _answer()
 
     assert body["degraded"] is False
-    assert body["nodes"][0]["reinforcement"]["hot"] == [{"fact_id": "a"}]
+    assert [fact["fact_id"] for fact in body["nodes"][0]["reinforcement"]["hot"]] == ["a"]
+    assert body["nodes"][0]["error"] is None
 
 
 @pytest.mark.asyncio
 async def test_a_partially_degraded_node_is_not_reported_healthy(monkeypatch):
     """The composition property. This is the one that fails silently."""
     _install(monkeypatch, _Response(200, {**_HEALTHY, "degraded": True}))
-    body = await proxy.get_memory_lifecycle(limit=5, _user=None)
+    body = await _answer()
 
     assert body["degraded"] is True, "a degraded node was reported as healthy by the aggregator"
     assert body["nodes"][0]["degraded"] is True
@@ -103,16 +109,18 @@ async def test_a_partially_degraded_node_is_not_reported_healthy(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "failure,expected",
+    "failure,expected,http_status",
     [
-        (httpx.ConnectError("refused"), "node_unreachable"),
-        (httpx.TimeoutException("slow"), "node_timeout"),
-        (_Response(403), "node_status_403"),
-        (_Response(404), "node_status_404"),
-        (_Response(200, None, bad_json=True), "node_bad_payload"),
+        (httpx.ConnectError("refused"), "node_unreachable", None),
+        (httpx.TimeoutException("slow"), "node_timeout", None),
+        (_Response(403), "node_status", 403),
+        (_Response(404), "node_status", 404),
+        (_Response(200, None, bad_json=True), "node_bad_payload", None),
+        (_Response(200, ["no", "object"]), "node_bad_payload", None),
+        (_Response(200, {"decay": "no section"}), "node_bad_payload", None),
     ],
 )
-async def test_every_failure_mode_degrades_rather_than_raising(monkeypatch, failure, expected):
+async def test_every_failure_mode_degrades_rather_than_raising(monkeypatch, failure, expected, http_status):
     """Each cause is reported distinctly.
 
     403 means the key is wrong, 404 means the node predates #12631, a timeout
@@ -120,17 +128,48 @@ async def test_every_failure_mode_degrades_rather_than_raising(monkeypatch, fail
     collapsing them all into "unreachable" would throw away the diagnosis.
     """
     _install(monkeypatch, failure)
-    body = await proxy.get_memory_lifecycle(limit=5, _user=None)
+    body = await _answer()
 
     assert body["degraded"] is True
     assert body["nodes"][0]["error"] == expected
+    assert body["nodes"][0]["http_status"] == http_status
+
+
+def test_every_cause_the_shared_client_can_give_has_a_name_here():
+    """#14888: a new `REASON_*` there would otherwise be an error in the route instead of a cause on the page."""
+    from autobot_shared import node_proxy
+
+    reasons = {value for name, value in vars(node_proxy).items() if name.startswith("REASON_")}
+    assert len(reasons) >= 5
+    assert reasons <= {cause.value for cause in proxy.NodeReadFailure}
+
+
+@pytest.mark.asyncio
+async def test_one_odd_figure_does_not_hide_the_other_facts(monkeypatch):
+    odd = {"fact_id": "a", "quality_score": "high", "effective_score": float("nan"), "access_count": "3"}
+    payload = {**_HEALTHY, "reinforcement": {"hot": [odd, {"fact_id": "b", "quality_score": 0.5}], "cold": []}}
+    _install(monkeypatch, _Response(200, payload))
+    node = (await _answer())["nodes"][0]
+
+    assert node["error"] is None
+    first, second = node["reinforcement"]["hot"]
+    assert (first["quality_score"], first["effective_score"], first["access_count"]) == (None, None, 3)
+    assert second["quality_score"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_a_node_cannot_name_itself_or_a_cause(monkeypatch):
+    _install(monkeypatch, _Response(200, {**_HEALTHY, "node": "https://other", "error": "node_timeout"}))
+    node = (await _answer())["nodes"][0]
+
+    assert (node["node"], node["error"]) == ("https://node", None)
 
 
 @pytest.mark.asyncio
 async def test_a_missing_internal_key_is_named_as_config_not_as_a_node_fault(monkeypatch):
     """Otherwise an operator checks the node when the fault is a variable here."""
     _install(monkeypatch, _Response(200, _HEALTHY), key="")
-    body = await proxy.get_memory_lifecycle(limit=5, _user=None)
+    body = await _answer()
 
     assert body["degraded"] is True
     assert body["nodes"][0]["error"] == "internal_api_key_not_configured"
@@ -144,7 +183,7 @@ async def test_an_unreachable_node_still_has_every_section_key(monkeypatch):
     and different things to code.
     """
     _install(monkeypatch, httpx.ConnectError("refused"))
-    node = (await proxy.get_memory_lifecycle(limit=5, _user=None))["nodes"][0]
+    node = (await _answer())["nodes"][0]
 
     assert node["reinforcement"] == {"hot": [], "cold": []}
     assert set(node["decay"]) >= {"last_run", "config", "prune_preview"}
@@ -155,7 +194,7 @@ async def test_the_payload_nests_per_node(monkeypatch):
     """Fleet-aware in shape even at one node, so a second is a loop here rather
     than a breaking change to every consumer."""
     _install(monkeypatch, _Response(200, _HEALTHY))
-    body = await proxy.get_memory_lifecycle(limit=5, _user=None)
+    body = await _answer()
 
     assert isinstance(body["nodes"], list)
     assert body["nodes"][0]["node"] == "https://node"

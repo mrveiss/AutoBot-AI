@@ -8359,6 +8359,69 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LifecycleDecay */
+        LifecycleDecay: {
+            config: components["schemas"]["LifecycleDecayConfig"];
+            /** Last Run */
+            last_run: string | null;
+            /**
+             * Last Run Unavailable
+             * @default false
+             */
+            last_run_unavailable: boolean;
+            /** Prune Preview */
+            prune_preview: components["schemas"]["LifecyclePruneCandidate"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleDecayConfig */
+        LifecycleDecayConfig: {
+            /** Epoch Set */
+            epoch_set: boolean | null;
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Per Run */
+            max_per_run: number | null;
+            /** Quality Floor */
+            quality_floor: number | null;
+            /** Scan Limit */
+            scan_limit: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleFactUsage */
+        LifecycleFactUsage: {
+            /** Access Count */
+            access_count: number | null;
+            /** Effective Score */
+            effective_score: number | null;
+            /** Fact Id */
+            fact_id: string | null;
+            /** Last Accessed */
+            last_accessed: string | null;
+            /** Quality Score */
+            quality_score: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecyclePruneCandidate */
+        LifecyclePruneCandidate: {
+            /** Fact Id */
+            fact_id: string | null;
+            /** Reasons */
+            reasons: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleReinforcement */
+        LifecycleReinforcement: {
+            /** Cold */
+            cold: components["schemas"]["LifecycleFactUsage"][];
+            /** Hot */
+            hot: components["schemas"]["LifecycleFactUsage"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** ListedSetting */
         ListedSetting: {
             /** Description */
@@ -8592,6 +8655,15 @@ export interface components {
             success: boolean;
             /** Version */
             version: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MemoryLifecycleResponse */
+        MemoryLifecycleResponse: {
+            /** Degraded */
+            degraded: boolean;
+            /** Nodes */
+            nodes: components["schemas"]["NodeMemoryLifecycle"][];
         } & {
             [key: string]: unknown;
         };
@@ -9209,6 +9281,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NodeMemoryLifecycle */
+        NodeMemoryLifecycle: {
+            decay: components["schemas"]["LifecycleDecay"];
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            error: components["schemas"]["NodeReadFailure"] | null;
+            /** Http Status */
+            http_status: number | null;
+            /** Node */
+            node: string;
+            reinforcement: components["schemas"]["LifecycleReinforcement"];
+        } & {
+            [key: string]: unknown;
+        };
         /** NodeMetrics */
         NodeMetrics: {
             /** Cpu Percent */
@@ -9298,6 +9387,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * NodeReadFailure
+         * @enum {string}
+         */
+        NodeReadFailure: "node_unreachable" | "node_timeout" | "node_url_not_configured" | "internal_api_key_not_configured" | "service_signing_key_missing" | "node_status" | "node_bad_payload";
         /** NodeRedisCommandRequest */
         NodeRedisCommandRequest: {
             /** Command */
@@ -17728,9 +17822,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MemoryLifecycleResponse"];
                 };
             };
             422: {
