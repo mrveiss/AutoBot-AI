@@ -56,7 +56,10 @@ def _load_route():
         "models.database": {"EventSeverity": MagicMock(name="EventSeverity"), "Node": SimpleNamespace},
         "services.auth": {"require_permission": lambda _permission: lambda: None},
         "services.database": {"get_db": lambda: None},
-        "services.redis_cli_auth": {"redis_cli_auth": _auth_mod.redis_cli_auth},
+        "services.redis_cli_auth": {
+            "mask_redis_password": _auth_mod.mask_redis_password,
+            "redis_cli_auth": _auth_mod.redis_cli_auth,
+        },
     }
     before = {name: sys.modules.get(name) for name in stand_ins}
     try:
@@ -93,7 +96,7 @@ def world(monkeypatch):
     monkeypatch.setattr(_mod, "_get_node_or_404", AsyncMock(return_value=seen.node))
     timeout = SimpleNamespace(subprocess=30.0)
     path = SimpleNamespace(ssh_key_path="/nonexistent")
-    settings = SimpleNamespace(redis=redis, port=SimpleNamespace(redis=_PORT), timeout=timeout, path=path)
+    settings = SimpleNamespace(port=SimpleNamespace(redis=_PORT), timeout=timeout, path=path)
     monkeypatch.setattr(_mod, "config", settings)
     monkeypatch.setattr(_mod, "_audit_execute_event", seen.audit)
     monkeypatch.setattr(_mod, "communicate_or_kill", seen.answer)
@@ -259,7 +262,7 @@ async def test_a_reply_that_is_no_error_stays_an_answer(world, printed: str) -> 
     ids=["plain", "escaped by redis-cli"],
 )
 async def test_the_configured_password_is_masked_in_the_answer(world, monkeypatch, configured, printed) -> None:
-    monkeypatch.setattr(_mod.config.redis, "password", configured)
+    monkeypatch.setattr(_auth_mod.ssot_config.redis, "password", configured)
     world.answer.return_value = (f'1) "requirepass"\n2) "{printed}"\n'.encode(), b"")
     answer = await _run("CONFIG GET requirepass")
     assert (answer.success, answer.stdout) == (True, '1) "requirepass"\n2) "***"\n')
@@ -267,7 +270,7 @@ async def test_the_configured_password_is_masked_in_the_answer(world, monkeypatc
 
 @pytest.mark.asyncio
 async def test_an_error_is_seen_before_the_password_is_masked(world, monkeypatch) -> None:
-    monkeypatch.setattr(_mod.config.redis, "password", "NOAUTH")
+    monkeypatch.setattr(_auth_mod.ssot_config.redis, "password", "NOAUTH")
     world.answer.return_value = (b"NOAUTH Authentication required.\n", b"")
     answer = await _run("INFO")
     assert (answer.success, answer.stderr) == (False, "*** Authentication required.\n")

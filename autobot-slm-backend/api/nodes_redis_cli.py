@@ -25,14 +25,13 @@ from api.services import _get_node_or_404
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.network_utils import is_local_ip
-from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import EventSeverity, Node
 from services.auth import require_permission
 from services.database import get_db
-from services.redis_cli_auth import redis_cli_auth
+from services.redis_cli_auth import mask_redis_password, redis_cli_auth
 from services.ssh_utils import InvalidSshDestination, build_ssh_base_cmd
 
 logger = get_logger(__name__)
@@ -56,8 +55,6 @@ _ZERO = re.compile(r"[+-]?(?:0x)?(?=\.*0)[0.]+(?:[ep][+-]?\d+)?", re.IGNORECASE)
 _FORMATTED = "--no-raw"
 #: ``redis-cli`` exits 0 on an error reply. ``INFO`` prints one without the mark: ``NOAUTH Authentication…``.
 _ERROR_REPLY = re.compile(r"\(error\) |(?:ERR|NOAUTH|NOPERM|LOADING|MASTERDOWN) ")
-#: How formatted output writes these bytes; any other byte outside printable ASCII is ``\xNN``.
-_ESCAPES = {34: '\\"', 92: "\\\\", 10: "\\n", 13: "\\r", 9: "\\t", 7: "\\a", 8: "\\b"}
 
 
 class NodeRedisCommandRequest(BaseModel):
@@ -150,16 +147,7 @@ def _outcome(code: int | None, stdout: str, stderr: str) -> tuple[int, str, str]
     """An error reply becomes a failure on stderr; the configured password (``CONFIG GET requirepass``) is masked."""
     if code == 0 and _ERROR_REPLY.match(stdout):
         code, stdout, stderr = 1, "", stdout.removeprefix("(error) ")
-    return 1 if code is None else code, _without_password(stdout), _without_password(stderr)
-
-
-def _without_password(text: str) -> str:
-    """*text* with the configured password masked, as it is and as formatted output escapes it."""
-    secret = config.redis.password
-    if not secret:
-        return text
-    escaped = "".join(_ESCAPES.get(b) or (chr(b) if 32 <= b < 127 else f"\\x{b:02x}") for b in secret.encode())
-    return text.replace(escaped, LOG_MASK).replace(secret, LOG_MASK)
+    return 1 if code is None else code, mask_redis_password(stdout), mask_redis_password(stderr)
 
 
 @router.post(
