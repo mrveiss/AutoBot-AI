@@ -1359,10 +1359,11 @@ class BulkOperationsMixin:
         facts: List,
         file_size: int,
         include_embeddings: bool,
+        embeddings_count: int,
         compression: bool,
         created_at: str,
     ) -> Dict[str, Any]:
-        """Build successful backup result (Issue #398: extracted)."""
+        """The result of a backup: the embeddings that were asked for, and how many facts have theirs (#24132)."""
         return {
             "status": "success",
             "backup_file": backup_file,
@@ -1370,6 +1371,7 @@ class BulkOperationsMixin:
             "facts_count": len(facts),
             "file_size": file_size,
             "include_embeddings": include_embeddings,
+            "embeddings_count": embeddings_count,
             "compression": compression,
             "created_at": created_at,
         }
@@ -1393,21 +1395,19 @@ class BulkOperationsMixin:
 
             facts = await read_every_fact(self, audit_actor)
             backup_data = await self._build_backup_data(facts, description, include_embeddings, include_metadata)
-            await write_backup(self, backup_file, backup_data, compression)
+            embedded = await write_backup(self, backup_file, backup_data, compression)
 
             file_size = os.path.getsize(backup_file)
-            logger.info(
-                "Backup created: %s (%d facts, %d bytes)",
-                backup_file,
-                len(facts),
-                file_size,
-            )
+            log = logger.warning if include_embeddings and embedded < len(facts) else logger.info
+            line = "Backup created: %s (%d facts, %d of them with their embedding, %d bytes)"
+            log(line, backup_file, len(facts), embedded, file_size)
             return self._build_backup_success_result(
                 backup_name,
                 backup_file,
                 facts,
                 file_size,
                 include_embeddings,
+                embedded,
                 compression,
                 backup_data["created_at"],
             )
@@ -1587,19 +1587,17 @@ class BulkOperationsMixin:
         return None
 
     def _build_dry_run_response(self, backup_data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Build dry run response with preview.
-
-        Issue #398: Extracted from restore_backup.
-        """
+        """What a backup file holds, with a preview; its embeddings are counted, not taken from its word (#24132)."""
         facts = backup_data.get("facts", [])
+        embeddings_count = sum(bool(fact.get("embedding")) for fact in facts)
         return {
             "status": "success",
             "mode": "dry_run",
             "backup_version": backup_data.get("version", "unknown"),
             "backup_created_at": backup_data.get("created_at", "unknown"),
             "total_facts_in_backup": len(facts),
-            "has_embeddings": backup_data.get("include_embeddings", False),
+            "has_embeddings": embeddings_count > 0,
+            "embeddings_count": embeddings_count,
             "metadata": backup_data.get("metadata", {}),
             "preview": [
                 {

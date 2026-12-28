@@ -17,6 +17,7 @@ import fakeredis
 import pytest
 
 from autobot_shared import leader_lease
+from autobot_shared.eventually import eventually
 from backup import daily_run
 
 _DONE = {"status": "success", "facts_count": 3}
@@ -66,7 +67,7 @@ async def test_of_four_workers_one_makes_the_backup_and_all_know_of_it(redis) ->
     assert made[1:] == ["e"]
 
 
-async def test_another_worker_takes_over_when_the_first_one_is_stopped(redis) -> None:
+async def test_another_worker_takes_over_when_the_first_one_is_stopped(redis, monkeypatch) -> None:
     due, begun, second = _now(), asyncio.Event(), AsyncMock(return_value=_DONE)
 
     async def _never_ends():
@@ -75,8 +76,11 @@ async def test_another_worker_takes_over_when_the_first_one_is_stopped(redis) ->
 
     first = asyncio.create_task(daily_run.make_daily_backup(due, _never_ends, _lease("a")))
     await asyncio.wait_for(begun.wait(), timeout=5)
-    waiting = asyncio.create_task(daily_run.make_daily_backup(due, second, _lease("b")))
-    await asyncio.sleep(0.05)
+    lease = _lease("b")
+    asked = AsyncMock(wraps=lease.hold_or_refresh)
+    monkeypatch.setattr(lease, "hold_or_refresh", asked)
+    waiting = asyncio.create_task(daily_run.make_daily_backup(due, second, lease))
+    await eventually(lambda: asked.await_count >= 2, watch=waiting)  # refused once, and asking again
     second.assert_not_awaited()
     first.cancel()
     await _within(5, waiting)
