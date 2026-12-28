@@ -109,7 +109,7 @@ async function refusalFrom(response: Response): Promise<UploadRefused> {
   return new UploadRefused((await httpErrorFrom(response)).code || 'upload.refused')
 }
 
-/** The server refused the finished file for its content, and removed it: the two types it names, when it knows both. */
+/** The server refused the finished file for its content: the two types it names, when it knows both. */
 function contentRefusal(error: unknown): UploadRefused | null {
   const refused = error as { code?: string; details?: { detail?: { claimed?: string; content?: string } } }
   if (refused?.code !== 'upload.content_mismatch') return null
@@ -122,7 +122,7 @@ function contentRefusal(error: unknown): UploadRefused | null {
 async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<UploadState> {
   const entered = JSON.stringify(fields)
   const known = remembered(resumeKey(file))
-  if (known && (remembered(fieldsKey(file)) ?? entered) !== entered) {
+  if (known && remembered(fieldsKey(file)) !== entered) { // or kept before the fields were noted
     await discard(known) // resumed, it would silently keep the earlier title, category or tags
     remember(resumeKey(file), null)
   } else if (known) {

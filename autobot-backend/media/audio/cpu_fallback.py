@@ -45,12 +45,15 @@ def resting() -> bool:
     return time.monotonic() < _rest_until
 
 
-def load_kwargs(device_kwargs: Callable[[], dict]) -> dict:
+def load_kwargs(device_kwargs: Callable[[], dict], on_cpu: bool | None = None) -> dict:
     """``pipeline()`` arguments for a load made now: *device_kwargs*, or the processor while the card rests.
+
+    *on_cpu*: what :func:`build_with_fallback` decided for this attempt; None asks whether the card rests now.
 
     The processor is always named: left without a device, the model library may choose the card by itself.
     """
-    return (None if resting() else device_kwargs()) or {"device": "cpu"}
+    off_card = resting() if on_cpu is None else on_cpu
+    return (None if off_card else device_kwargs()) or {"device": "cpu"}
 
 
 def on_unusable(replace: Callable[[Any, Any], None]) -> None:
@@ -135,7 +138,7 @@ def _replace(pipe: Any, failure: Exception) -> Any:
     rebuild, fresh = getattr(pipe, "__dict__", {}).get(_REBUILD), None
     logger.error("%s could not be moved to the processor (%s)", _name(pipe), type(failure).__name__)
     try:
-        fresh = rebuild() if rebuild else None  # the card rests, so this loads on the processor
+        fresh = rebuild() if rebuild else None  # on the processor while the card rests, else with a retry there
     finally:
         for replace in _replacers:
             replace(pipe, fresh)  # no cache keeps the unusable one
@@ -173,35 +176,41 @@ def _return_to_card(pipe: Any) -> Any:
     return pipe
 
 
-def build_with_fallback(build: Callable[[], Any], rebuild: Callable[[], Any] | None = None) -> Any:
-    """*build*, which asks :func:`load_kwargs` for its device; once more on the processor if the card fails.
+def build_with_fallback(build: Callable[[bool], Any], rebuild: Callable[[], Any] | None = None) -> Any:
+    """*build*, told whether to stay off the card; once more on the processor if the card fails.
+
+    The device is decided once per attempt, so a rest that starts or ends during a load changes nothing for it.
 
     *rebuild*: how to load the same pipeline again, should it later fail to move off the card.
     """
-    rested = resting()  # asked before the load: another one that fails meanwhile must not cost this one its retry
+    on_cpu = resting()
     try:
-        pipe = build()
+        pipe = build(on_cpu)
     except Exception as exc:
-        if rested or not is_gpu_failure(exc):
+        if on_cpu or not is_gpu_failure(exc):
             raise
         logger.error("The card failed to load a speech model (%s); loading on the processor", type(exc).__name__)
         _rest()
     else:
-        off_card = not _device(pipe).startswith("cuda")
-        if off_card and (rested or resting()):  # on the processor only because the card is resting
+        if on_cpu:  # on the processor only because the card is resting
             _come_back(pipe, "cuda", lazy_torch().float16)
         setattr(pipe, _REBUILD, rebuild)
         return pipe
     _free_gpu_memory()  # outside the handler: the traceback held the half-built model
-    pipe = build()
+    pipe = build(True)
     _come_back(pipe, "cuda", lazy_torch().float16)
     setattr(pipe, _REBUILD, rebuild)
     return pipe
 
 
-def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[], None]) -> Any:
-    """*call* with *pipe*; once more on the processor if the card fails. The caller holds the engine."""
+def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[bool], None]) -> Any:
+    """*call* with *pipe*; once more on the processor if the card fails. The caller holds the engine.
+
+    *renew* starts a new time budget: with True for moving or rebuilding the model, with False for the inference.
+    """
+    renew(True)
     pipe = _return_to_card(_current(pipe))
+    renew(False)
     try:
         return call(pipe)
     except Exception as exc:
@@ -211,6 +220,7 @@ def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[], None
         if not _out_of_memory(exc):
             _rest()
         logger.error("The card failed (%s); %s runs on the processor for now", type(exc).__name__, _name(pipe))
+    renew(True)
     dtype = getattr(pipe.model, "dtype", None) or lazy_torch().float16
     try:
         _to_cpu(pipe)
@@ -218,5 +228,5 @@ def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[], None
         pipe = _replace(pipe, stuck)
     else:
         _come_back(pipe, device, dtype)
-    renew()  # the processor gets a whole budget of its own
+    renew(False)  # the processor gets a whole budget of its own
     return call(pipe)

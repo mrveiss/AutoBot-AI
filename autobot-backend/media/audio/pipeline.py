@@ -266,8 +266,8 @@ def get_whisper_pipeline() -> Any | None:
 def build_speech_pipeline(model_id: str, revision: str) -> Any:
     """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
 
-    def build() -> Any:
-        kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs), model_id  # #20095
+    def build(on_cpu: bool) -> Any:
+        kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs, on_cpu), model_id  # #20095
         if is_language_speech_model(model_id):
             model = _local_copy(model_id)
             if kwargs["device"] == "cpu":
@@ -289,9 +289,10 @@ cpu_fallback.on_unusable(_swap_pipeline)
 def _on_engine(pipe: Any, seconds: float | None, call: Callable[[Any], Any]) -> Any:
     """*call* under the engine lock, retried on the processor when the graphics card fails (#20095)."""
 
-    def renew() -> None:
+    def renew(moving: bool) -> None:
         global _holder_deadline  # noqa: PLW0603
-        _holder_deadline = time.monotonic() + inference_budget_seconds(seconds)
+        # how long moving a model takes does not follow from the length of the audio
+        _holder_deadline = time.monotonic() + inference_budget_seconds(None if moving else seconds)
 
     with _inference(seconds):
         return cpu_fallback.retry_on_cpu(pipe, call, renew)

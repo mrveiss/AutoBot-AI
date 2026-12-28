@@ -53,9 +53,12 @@ async def _keep(
     insert: Callable[[str], Awaitable[int]],
     start: Callable[[int], Awaitable[None]],
     named: Callable[[str], Awaitable[bool]],
+    check: Callable[[Path], None] | None = None,
 ) -> int:
-    """Give the whole file its name and its row, neither left without the other; then *start* the recording."""
+    """*check* the whole file, then give it its name and its row, neither left without the other, and *start* it."""
     try:
+        if check:
+            await _checked(check, part)
         await asyncio.to_thread(os.replace, part, dest)
         recording_id = await insert(str(dest))
     except asyncio.CancelledError:  # a shutdown: the insert may have committed all the same
@@ -116,9 +119,7 @@ async def store_upload(
                     raise HTTPException(413, f"File exceeds maximum upload size of {max_bytes // (1024 * 1024)}MB")
                 await out.write(chunk)
             await out.flush()
-            if check:
-                await _checked(check, part)
-            keeping = asyncio.ensure_future(_keep(part, dest, insert, start, named))
+            keeping = asyncio.ensure_future(_keep(part, dest, insert, start, named, check))
             _keeping_tasks.add(keeping)
             keeping.add_done_callback(_keeping_tasks.discard)
             keeping.add_done_callback(_retrieve)

@@ -5,8 +5,10 @@
 """Every uploaded container is read by a limited process; a bad one fails there and harms nothing (#13615)."""
 
 import asyncio
+import contextlib
 import os
 import shutil
+import signal
 import subprocess  # nosec B404  # builds the test's own input
 import wave
 from types import SimpleNamespace
@@ -182,3 +184,34 @@ async def test_limits_that_cannot_be_set_refuse_the_file_where_they_are_required
     else:
         await _run(tmp_path)
     assert reap.await_count == int(refused)
+
+
+@pytest.fixture
+def short_wav(tmp_path) -> str:
+    """A file that starts as a WAV does; the tests that use it run no decoder."""
+    path = tmp_path / "a.wav"
+    path.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt ")
+    return str(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("probe", ["header_duration", "packet_duration", "get_audio_duration"])
+async def test_a_length_probe_ended_at_a_limit_says_so(short_wav, monkeypatch, probe):
+    @contextlib.asynccontextmanager
+    async def killed(*_args, **_kwargs):
+        yield SimpleNamespace(returncode=-signal.SIGKILL)
+
+    monkeypatch.setattr(ffmpeg_service, "limited_process", killed)
+    monkeypatch.setattr(ffmpeg_service, "_communicate_bounded", AsyncMock(return_value=(b"", b"")))
+    with pytest.raises(DecodingLimitError):
+        await getattr(FFmpegService(), probe)(short_wav)
+
+
+@pytest.mark.asyncio
+async def test_a_request_cancelled_before_the_decoder_starts_leaves_no_output(tmp_path, short_wav, monkeypatch):
+    output = tmp_path / "out.wav"
+    output.touch()  # as the temporary file made for a caller that names none
+    monkeypatch.setattr(ffmpeg_service.asyncio, "to_thread", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await FFmpegService().extract_audio(short_wav, str(output))
+    assert not output.exists()
