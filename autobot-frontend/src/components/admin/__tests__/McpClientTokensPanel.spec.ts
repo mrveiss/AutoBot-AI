@@ -51,7 +51,9 @@ async function makeOne() {
 }
 
 describe('McpClientTokensPanel.vue', () => {
-  beforeEach(() => get.mockResolvedValue(listed(TOKEN)))
+  beforeEach(() => {
+    get.mockResolvedValue(listed(TOKEN))
+  })
   afterEach(() => wrapper.unmount())
 
   it('lists the tokens, also with a scope that this page does not know', async () => {

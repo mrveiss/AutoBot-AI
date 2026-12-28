@@ -299,8 +299,6 @@ route:autobot-backend/api/logs.py:GET /search
 route:autobot-backend/api/logs.py:GET /sources
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens
 route:autobot-backend/api/memory.py:DELETE /relations
 route:autobot-backend/api/memory.py:GET /graph
 route:autobot-backend/api/memory.py:GET /search
