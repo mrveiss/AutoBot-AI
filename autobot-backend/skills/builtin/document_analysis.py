@@ -139,6 +139,8 @@ class DocumentAnalysisSkill(BaseSkill):
             return None, {"success": False, "error": str(exc)}
 
         unreadable = self._unreadable_error(extracted)
+        if unreadable:
+            logger.warning("Nothing to read in %s: %s", path.name, unreadable["error"])
         return (None, unreadable) if unreadable else (extracted, None)
 
     def _resolve_path(self, raw_path: Any) -> Tuple[Path | None, Dict[str, Any] | None]:

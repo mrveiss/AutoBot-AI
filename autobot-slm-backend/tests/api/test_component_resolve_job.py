@@ -8,7 +8,7 @@ Covers:
   - _run_post_sync_steps(..., restart=False) defers restart, adds "restart deferred" step.
   - _run_post_sync_steps(..., restart=True) (default) calls _restart_component_services.
   - _run_component_resolve_job happy path: rsync ok + pip ok → job status="completed",
-    restart IS called, and the DB commit happens BEFORE the restart.
+    restart IS called, and the job stays "running" until it is over (#24021).
   - _run_component_resolve_job rsync-failure path: status="failed", restart NOT called.
 """
 
@@ -226,6 +226,21 @@ def test_run_post_sync_steps_restart_false_frontend() -> None:
     assert any("restart deferred" in s for s in steps)
 
 
+def test_a_sync_whose_service_is_unknown_is_reported_as_failed() -> None:
+    """#16025: without a usable manifest nothing is restarted, so the component must not read as updated."""
+    with (
+        patch("api.code_sync._compute_deps_changed", AsyncMock(return_value=False)),
+        patch("api.code_sync._snapshot_component", AsyncMock(return_value=None)),
+        patch("api.code_sync._run_post_sync_worker_branch", AsyncMock(return_value=True)),
+        patch("api.code_sync._COMPONENT_UNIT_GAPS", {"autobot-npu-worker": ["npu-worker"]}),
+    ):
+        _, steps, npu_ok = _run(_run_post_sync_steps("autobot-npu-worker", "/src/x", "/opt/x"))
+        _, _, agent_ok = _run(_run_post_sync_steps("autobot-slm-agent", "/src/y", "/opt/y"))
+
+    assert npu_ok is False and agent_ok is True
+    assert any("restart: FAILED for npu-worker" in s for s in steps)
+
+
 def test_run_post_sync_steps_restart_false_shared_library() -> None:
     """restart=False defers restart for the autobot_shared library component."""
     restart_mock = AsyncMock()
@@ -258,23 +273,13 @@ def test_run_post_sync_steps_restart_false_shared_library() -> None:
 
 
 def test_run_component_resolve_job_happy_path() -> None:
-    """Happy path: rsync ok + pip ok → job committed as 'completed' BEFORE restart."""
+    """rsync, post-steps and restart ok → the job is 'completed', and not before the restart (#24021)."""
     row = _FakeRow()
     db_mock = _make_db_service_mock(row)
-
-    restart_order: list[str] = []
-
-    class _TrackingSession(FakeAsyncSession):
-        """Session that records commit() timing vs restart calls."""
-
-        async def commit(self):
-            restart_order.append("committed")
-            await super().commit()
-
-    db_mock.session.return_value = _TrackingSession(default_result=[row])
+    status_at_restart: list[str] = []
 
     async def _fake_restart(component, steps):
-        restart_order.append("restarted")
+        status_at_restart.append(row.status)
 
     with (
         patch("api.code_sync.get_default_source_dir", return_value="/src/autobot-slm-backend"),
@@ -289,27 +294,13 @@ def test_run_component_resolve_job_happy_path() -> None:
             AsyncMock(return_value=(False, ["step1", "post-sync: restart deferred"], True)),
         ),
         patch("api.code_sync._restart_component_services", side_effect=_fake_restart),
+        patch("api.code_sync._advance_node_version_if_fully_synced", AsyncMock()),
         patch("api.code_sync._running_tasks", {}),
-        patch("api.code_sync.db_service", db_mock, create=True),
+        patch.dict("sys.modules", {"services.database": MagicMock(db_service=db_mock)}),
     ):
-        # Also patch the local import inside _run_component_resolve_job
-        with patch.dict("sys.modules", {"services.database": MagicMock(db_service=db_mock)}):
-            pass
+        _run(_run_component_resolve_job("abc123", "autobot-slm-backend"))
 
-            import api.code_sync as _cs_mod
-
-            __builtins__.__import__ if hasattr(__builtins__, "__import__") else None
-
-            # Directly patch the module-level reference that the function imports
-            getattr(_cs_mod, "db_service", None)
-            _run(_run_component_resolve_job("abc123", "autobot-slm-backend"))
-
-    # Commit must happen BEFORE restart
-    assert "committed" in restart_order, "DB was never committed"
-    assert "restarted" in restart_order, "restart was never called"
-    assert restart_order.index("committed") < restart_order.index(
-        "restarted"
-    ), f"DB commit must precede restart; order was {restart_order}"
+    assert status_at_restart == ["running"]
     assert row.status == "completed"
     assert row.success is True
 

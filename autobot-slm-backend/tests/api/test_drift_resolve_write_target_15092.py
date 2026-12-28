@@ -149,7 +149,7 @@ def stub_user():
 def _noop_post_sync():
     return patch(
         "api.code_sync._run_post_sync_steps",
-        side_effect=lambda comp, src, dep: (False, [], True),
+        side_effect=lambda comp, src, dep, snapshot: (False, [], True),
     )
 
 

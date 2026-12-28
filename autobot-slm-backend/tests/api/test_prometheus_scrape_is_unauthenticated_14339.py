@@ -37,7 +37,7 @@ above shipped, and are closed here rather than in a second, parallel check:
 from __future__ import annotations
 
 import ast
-import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,20 +46,25 @@ pytest.importorskip("fastapi")
 
 from api import performance  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _main_route_surface import (  # noqa: E402
+    _add_api_route_calls,
+    _all_bypass_calls,
+    _app_aliases,
+    _app_mounts,
+    _bypass_calls,
+    _decorator_calls,
+    _is_declared,
+    _is_gated,
+    _is_plain_name_arg,
+    _main_source,
+    _main_tree,
+    _mount_calls,
+    _receiver_kind,
+)
+
 _SCRAPE_PATH = "/performance/metrics/prometheus"
 _MOUNTED_AT = "/api/performance/metrics/prometheus"
-
-_HTTP_VERB_DECORATORS = {
-    "get",
-    "post",
-    "put",
-    "delete",
-    "patch",
-    "options",
-    "head",
-    "trace",
-    "websocket",
-}
 
 
 def _paths(router) -> set[str]:
@@ -92,380 +97,6 @@ def test_the_two_routers_share_a_prefix_so_the_path_is_unchanged():
     is also redeployed — two coupled deployments instead of one.
     """
     assert performance.metrics_router.prefix == performance.router.prefix
-
-
-def _main_source() -> str:
-    return (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
-
-
-def _main_tree() -> ast.Module:
-    return ast.parse(_main_source())
-
-
-def _app_aliases(tree: ast.Module) -> frozenset[str]:
-    """Module-level names bound directly (transitively) to `app` (#14366).
-
-    One pass over `tree.body` in source order: `x = app` followed later by
-    `y = x` extends the known set, because `known` already contains `x` by
-    the time the second assignment is read. Deliberately scoped to the
-    module's *top-level* statements — an alias introduced inside a function
-    body (a helper that takes the app as a parameter, a closure) is a
-    different, open-ended problem that #14366 records as future work rather
-    than one this pass closes.
-    """
-    known = {"app"}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        if not (isinstance(node.value, ast.Name) and node.value.id in known):
-            continue
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                known.add(target.id)
-    known.discard("app")
-    return frozenset(known)
-
-
-def _is_app_receiver(receiver: ast.expr, aliases: frozenset[str] = frozenset()) -> bool:
-    """Whether a call's receiver is the application object itself, or a known
-    module-level alias of it (#14366).
-
-    A named helper, not an inline condition, so the tests below can pin the
-    decision rather than restate it. Restating it is how two tests here came
-    to pass while the production branch they claimed to guard was deleted.
-    """
-    return isinstance(receiver, ast.Name) and (receiver.id == "app" or receiver.id in aliases)
-
-
-def _receiver_kind(receiver: ast.expr, aliases: frozenset[str]) -> str:
-    """Classify a call's receiver as `"app"`, `"skip"`, or `"unparseable"`.
-
-    Shared by every matcher below so the fail-closed rule is defined once:
-    `app` or a known alias resolves; a *different* bare name is a legitimately
-    different object — a router mounting its own sub-router, a route
-    decorator on some other router entirely — and is skipped; anything else
-    (an attribute chain like `app.router`, a call result, a subscript) cannot
-    be proven to miss the app, so it is reported rather than silently
-    skipped. `app.router.include_router(...)` proved that an attribute chain
-    can reach the app just as directly as a bare name.
-    """
-    if _is_app_receiver(receiver, aliases):
-        return "app"
-    if isinstance(receiver, ast.Name):
-        return "skip"
-    return "unparseable"
-
-
-def _is_plain_name_arg(call: ast.Call) -> bool:
-    """Whether the first argument is a bare router name this parser can read."""
-    return bool(call.args) and isinstance(call.args[0], ast.Name)
-
-
-def _is_empty_constructor(value: ast.expr) -> bool:
-    """`list()`, `tuple()`, `set()` with no arguments.
-
-    These parse as calls, so the collection-literal rule does not see them, and
-    the residual below would read them as gates. They are statically resolvable
-    — a no-argument builtin constructor is empty by definition — so they belong
-    with the literals rather than with the names this check cannot evaluate.
-    """
-    return (
-        isinstance(value, ast.Call)
-        and isinstance(value.func, ast.Name)
-        and value.func.id in {"list", "tuple", "set", "dict"}
-        and not value.args
-        and not value.keywords
-    )
-
-
-def _is_gated(call: ast.AST) -> bool:
-    """Whether a registration actually carries a gate, not merely the keyword.
-
-    Three rounds of this were patched one empty-form at a time — first
-    `dependencies=[]`, then `dependencies=None`, FastAPI's own default and
-    functionally identical to omitting the keyword. Each patch enumerated the
-    forms it had thought of and kept a permissive catch-all underneath, so the
-    next unlisted form read as gated. The rule is stated by kind now rather
-    than by example:
-
-    * **Any constant is ungated.** `None`, `False`, `0`, `""` — no constant is
-      a sequence of dependencies, so none of them can gate anything.
-    * **An empty collection is ungated** — the `[]`, `()` and `{}` literals,
-      and a no-argument `list()` / `tuple()` / `set()` / `dict()`, which parse
-      as calls rather than literals but construct exactly the same nothing.
-      `{}` belongs here for the same reason as the rest: FastAPI stores
-      `list(dependencies or [])`, and an empty dict is falsy.
-    * **Everything else is gated** — a name, an attribute, a call, a
-      non-empty collection.
-
-    That last line is the residual, stated rather than hidden: this check
-    cannot evaluate what a name points at, so `dependencies=some_empty_var`
-    reads as gated. Resolving it needs the value, not the syntax. It is the
-    permissive direction, which is why the two rules above are exhaustive by
-    kind instead of by enumeration — a form nobody listed now falls into the
-    constant or collection rules rather than through a gap beneath them.
-    """
-    for keyword in getattr(call, "keywords", []):
-        if keyword.arg != "dependencies":
-            continue
-        value = keyword.value
-        if isinstance(value, ast.Constant):
-            return False
-        if isinstance(value, (ast.List, ast.Tuple, ast.Set)) and not value.elts:
-            return False
-        if isinstance(value, ast.Dict) and not value.keys:
-            return False
-        if _is_empty_constructor(value):
-            return False
-        return True
-    return False
-
-
-def _record(calls: dict, unparseable: list, idiom: str, name: str, node, lineno: int) -> None:
-    """Store a public-surface registration, reporting an ambiguous name.
-
-    Registrations are keyed by name because the registry declares names. A name
-    is not a unique identity for a route surface, though: a router and an
-    endpoint function can carry the same one. The three collectors overwrote
-    each other, so the last registration won — and FastAPI resolves
-    first-match-wins, meaning the overwritten one is what serves. The check
-    reported clean about a route it was not looking at.
-
-    Two registrations of one name are reported when they cannot be the same
-    declaration:
-
-    * **Different idioms.** An `@app.get` endpoint named after a declared router
-      borrows that router's registry entry while being a different surface. Both
-      may be ungated, so comparing gating alone does not catch it.
-    * **Same idiom, different gating.** One carries the service-management
-      dependency and the other does not.
-
-    The same router mounted twice with identical gating — two prefixes, both
-    gated — is a legitimate FastAPI pattern and is deliberately left alone.
-    """
-    previous = calls.get(name)
-    if previous is None:
-        calls[name] = (idiom, node)
-        return
-    prior_idiom, prior_node = previous
-    if prior_idiom != idiom:
-        unparseable.append(
-            f"line {lineno}: {name} registered as both {prior_idiom} and {idiom}; "
-            "the registry declares names, so it cannot say which surface it covers"
-        )
-    elif _is_gated(prior_node) != _is_gated(node):
-        unparseable.append(
-            f"line {lineno}: {name} registered twice with different gating; "
-            "first-match-wins means the ungated registration serves"
-        )
-
-
-def _app_mounts(tree: ast.Module | None = None) -> tuple[dict[str, ast.Call], list[str]]:
-    """`app.include_router(...)` calls, split into readable and unreadable.
-
-    Read structurally rather than executed: importing `main` works from a shell
-    but not under pytest, where `api` resolves as a different namespace package
-    and the import dies on an unrelated router. Parsing gets at the same wiring
-    without depending on which of the two import environments is in play.
-
-    This asserts on the shape of the call — which keywords it carries — not on
-    the text of the line, so reformatting cannot make it pass or fail.
-
-    Scope limit, stated because review demonstrated it: `ast.walk` finds the call
-    wherever it sits, so wrapping the mount in a branch that never runs leaves
-    these tests green. What is verified is that the wiring is *declared*
-    correctly, not that it *executes*. The direction of that blind spot is
-    "looks mounted but is not" — a 404, not an exposure — so it cannot hide a
-    leak. Closing it means making `main` importable under pytest, which is a
-    separate problem from this one.
-
-    Two further gaps recorded here previously are now closed rather than
-    open: a route added with `@app.get(...)` or `app.add_api_route(...)`
-    instead of `include_router` is now caught by `_decorator_calls` and
-    `_add_api_route_calls` (#14363), and a receiver reached through a
-    module-level alias of `app` is now resolved by `_app_aliases` before
-    `_receiver_kind` classifies it (#14366).
-    """
-    tree = tree if tree is not None else _main_tree()
-    aliases = _app_aliases(tree)
-    calls: dict[str, ast.Call] = {}
-    unparseable: list[str] = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-            continue
-        if node.func.attr != "include_router":
-            continue
-        receiver = node.func.value
-        kind = _receiver_kind(receiver, aliases)
-        if kind == "skip":
-            # Not `app` (or an alias of it). A plain name that resolves to
-            # something else is a router-on-router include — a different
-            # question, correctly skipped.
-            continue
-        if kind == "unparseable":
-            unparseable.append(f"line {node.lineno}: receiver {ast.dump(receiver)[:70]}")
-            continue
-        if _is_plain_name_arg(node):
-            _record(calls, unparseable, "include_router", node.args[0].id, node, node.lineno)
-        else:
-            shape = ast.dump(node.args[0])[:80] if node.args else "no arguments"
-            unparseable.append(f"line {node.lineno}: argument {shape}")
-    return {name: node for name, (_, node) in calls.items()}, unparseable
-
-
-def _decorator_calls(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str, ast.Call], list[str]]:
-    """Every `@app.<verb>(...)` route decorator in `main.py` (#14363).
-
-    Keyed by the decorated function's name — the identifier the registry
-    block can name, the same way it names a router variable. Only recognised
-    HTTP-verb attributes (`get`, `post`, ... `websocket`) are treated as
-    route registration; other decorators on `app` (`exception_handler`,
-    `on_event`, ...) are not routes and are correctly ignored. Among the
-    recognised verbs, a receiver this parser cannot resolve to either `app`
-    or a clearly different object is reported rather than skipped, matching
-    `_app_mounts`'s fail-closed rule.
-    """
-    calls: dict[str, ast.Call] = {}
-    unparseable: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for deco in node.decorator_list:
-            if not (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)):
-                continue
-            if deco.func.attr not in _HTTP_VERB_DECORATORS:
-                continue
-            receiver = deco.func.value
-            kind = _receiver_kind(receiver, aliases)
-            if kind == "skip":
-                continue
-            if kind == "unparseable":
-                unparseable.append(f"line {deco.lineno}: receiver {ast.dump(receiver)[:70]}")
-                continue
-            _record(calls, unparseable, "decorator", node.name, deco, node.lineno)
-    return {name: node for name, (_, node) in calls.items()}, unparseable
-
-
-def _endpoint_arg(call: ast.Call) -> ast.expr | None:
-    """The `endpoint` argument of an `add_api_route(...)` call, positional or keyword."""
-    if len(call.args) >= 2:
-        return call.args[1]
-    for kw in call.keywords:
-        if kw.arg == "endpoint":
-            return kw.value
-    return None
-
-
-def _add_api_route_calls(tree: ast.Module, aliases: frozenset[str]) -> tuple[dict[str, ast.Call], list[str]]:
-    """Every `app.add_api_route(...)` call in `main.py` (#14363).
-
-    Keyed by the endpoint callable's name when it is a bare function name;
-    anything else — a lambda, an attribute, a call result — is unparseable
-    rather than silently skipped, the same "cannot read this must not look
-    like nothing here" rule `_app_mounts` already applies to router mounts.
-    """
-    calls: dict[str, ast.Call] = {}
-    unparseable: list[str] = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
-            continue
-        if node.func.attr != "add_api_route":
-            continue
-        receiver = node.func.value
-        kind = _receiver_kind(receiver, aliases)
-        if kind == "skip":
-            continue
-        if kind == "unparseable":
-            unparseable.append(f"line {node.lineno}: receiver {ast.dump(receiver)[:70]}")
-            continue
-        endpoint = _endpoint_arg(node)
-        if isinstance(endpoint, ast.Name):
-            _record(calls, unparseable, "add_api_route", endpoint.id, node, node.lineno)
-        else:
-            shape = ast.dump(endpoint)[:80] if endpoint is not None else "no endpoint argument"
-            unparseable.append(f"line {node.lineno}: endpoint {shape}")
-    return {name: node for name, (_, node) in calls.items()}, unparseable
-
-
-def _all_bypass_calls(tree: ast.Module | None = None) -> tuple[dict[str, ast.AST], list[str]]:
-    """Every route-adding call in `main.py` that can make a route reachable
-    from outside, across all three idioms the registry must see (#14363,
-    #14366): `app.include_router(...)`, `@app.<verb>(...)`, and
-    `app.add_api_route(...)`, each resolved through any module-level alias of
-    `app`.
-
-    Merged into one map rather than checked with three separate registry
-    tests, because the registry answers a single question per name — is this
-    declared? — regardless of which idiom put the name there. Extending the
-    one gate, not adding a second one beside it.
-    """
-    tree = tree if tree is not None else _main_tree()
-    aliases = _app_aliases(tree)
-    router_calls, unparseable = _app_mounts(tree)
-    decorator_calls, decorator_unparseable = _decorator_calls(tree, aliases)
-    api_route_calls, api_route_unparseable = _add_api_route_calls(tree, aliases)
-
-    # NOT `dict.update` across the three. That is the same name-keyed collapse
-    # the collectors themselves had, one layer up: a name registered by two
-    # different idioms silently kept the last, and when the colliding name was
-    # already on the registry's open list the resulting ungated route passed
-    # with zero failures. Reconciled through `_record` so every registration is
-    # judged by the same rule wherever it came from.
-    calls: dict[str, tuple[str, ast.AST]] = {}
-    merged: list[str] = [*unparseable, *decorator_unparseable, *api_route_unparseable]
-    for idiom, source in (
-        ("include_router", router_calls),
-        ("decorator", decorator_calls),
-        ("add_api_route", api_route_calls),
-    ):
-        for name, node in source.items():
-            _record(calls, merged, idiom, name, node, getattr(node, "lineno", 0))
-    return {name: node for name, (_, node) in calls.items()}, merged
-
-
-def _bypass_calls() -> dict[str, ast.AST]:
-    """`_all_bypass_calls()` against the real `main.py`, asserting every call
-    was readable.
-
-    Mirrors `_mount_calls`'s contract for the merged surface: an unreadable
-    call must fail the suite, not be silently dropped from what the registry
-    checks.
-    """
-    calls, unparseable = _all_bypass_calls()
-    assert not unparseable, (
-        f"bypass-surface calls this check cannot read: {unparseable}. A shape it "
-        "does not recognise used to be skipped in silence, which let an ungated "
-        "route be invisible rather than flagged. Use a plain `app`/alias receiver "
-        "and a bare endpoint name, or teach this parser the new shape (#14363, #14366)."
-    )
-    return calls
-
-
-def _mount_calls() -> dict[str, ast.Call]:
-    """`app.include_router(...)` calls, asserting every one was readable."""
-    calls, unparseable = _app_mounts()
-    assert not unparseable, (
-        f"mount calls this check cannot read: {unparseable}. A shape it does not "
-        "recognise used to be skipped in silence, which let an ungated router be "
-        "invisible rather than flagged. Mount with a plain router name, or teach "
-        "this parser the new shape (#14339)."
-    )
-    return calls
-
-
-def _keywords(call: ast.Call) -> set[str]:
-    return {kw.arg for kw in call.keywords if kw.arg}
-
-
-def _is_declared(name: str, declared: str) -> bool:
-    """Whether *name* appears in the registry block as a whole word.
-
-    A function rather than an inline expression so a test can pin the decision
-    itself. Inline, reverting this to a substring check went undetected: the
-    whole-word test asserted the technique on its own synthetic string and never
-    touched the line that actually decides.
-    """
-    return bool(re.search(rf"\b{re.escape(name)}\b", declared))
 
 
 _REGISTRY_OPENS = "# Routers intentionally left open"
@@ -654,7 +285,8 @@ def test_only_app_level_mounts_are_checked():
     look ungated even when the outer app mount gated it.
     """
     empty_aliases: frozenset[str] = frozenset()
-    assert _receiver_kind(ast.parse("sub_router.include_router(x)").body[0].value.func.value, empty_aliases) == "skip"
+    sub_router = ast.parse("sub_router.include_router(x)").body[0].value.func.value
+    assert _receiver_kind(sub_router, empty_aliases, frozenset({"sub_router"})) == "skip"
     assert _receiver_kind(ast.parse("app.include_router(x)").body[0].value.func.value, empty_aliases) == "app"
     # `app.router.include_router(...)` reaches the app just as directly, and is
     # NOT a plain `app` receiver — so it must be reported, never skipped.
@@ -718,65 +350,6 @@ def test_an_add_api_route_call_is_caught_as_an_ungated_bypass():
     assert not unparseable
     assert "sneaky" in calls, "app.add_api_route(...) was not caught"
     assert not _is_gated(calls["sneaky"])
-
-
-def test_an_alias_of_app_is_resolved_before_receiver_matching():
-    """The concrete exploit demonstrated in #14366.
-
-    ``application = app`` followed by ``application.include_router(...)``
-    used to read as a receiver that is not literally named ``app`` and was
-    skipped exactly like a genuinely different router object — leaving a
-    mounted, ungated, undeclared router unreachable by this check.
-    """
-    tree = ast.parse("application = app\napplication.include_router(some_router, prefix='/x')\n")
-    aliases = _app_aliases(tree)
-    assert "application" in aliases, "a direct alias of app was not resolved"
-
-    calls, unparseable = _app_mounts(tree)
-    assert not unparseable
-    assert "some_router" in calls, "a router mounted through an alias of app was not caught"
-
-
-def test_an_alias_extends_transitively_within_the_module():
-    """`y = x` after `x = app` is still a module-level alias of `app`.
-
-    Bounded to a single forward pass over `tree.body`, matching what
-    `_app_aliases` documents: only names that resolve back to `app` through
-    other module-level assignments are treated as aliases.
-    """
-    tree = ast.parse("x = app\ny = x\ny.include_router(some_router)\n")
-    aliases = _app_aliases(tree)
-    assert {"x", "y"} <= aliases
-
-    calls, unparseable = _app_mounts(tree)
-    assert not unparseable
-    assert "some_router" in calls
-
-
-def test_a_name_that_is_never_assigned_from_app_is_not_treated_as_an_alias():
-    """The alias resolution must not swallow ordinary router-on-router includes.
-
-    `sub_router` is never assigned from `app` anywhere in this snippet, so it
-    must still read as a legitimately different object, not a bypass.
-    """
-    tree = ast.parse("sub_router.include_router(x)\n")
-    aliases = _app_aliases(tree)
-    assert "sub_router" not in aliases
-
-    calls, unparseable = _app_mounts(tree)
-    assert not calls
-    assert not unparseable
-
-
-def test_a_decorator_reached_through_an_ambiguous_receiver_fails_closed():
-    """`@app.router.get(...)` reaches the app just as directly as
-    `app.router.include_router(...)` already does. It must be reported as
-    unreadable, never silently skipped as "some other object's decorator".
-    """
-    tree = ast.parse("@app.router.get('/api/sneaky3')\nasync def sneaky3():\n    return {}\n")
-    calls, unparseable = _decorator_calls(tree, frozenset())
-    assert not calls, "an ambiguous receiver must not be classified as a clean mount"
-    assert unparseable, "an ambiguous receiver was silently skipped instead of failing closed"
 
 
 def test_the_two_declared_app_get_routes_in_main_are_found_by_the_combined_matcher():

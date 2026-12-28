@@ -20,8 +20,15 @@ whole command string and cannot tell a test fixture from an invocation (#14144).
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
+from agents.overseer import step_executor_agent
+from autobot_shared.status_enums import CommandRisk
+from secure_command_executor import SecureCommandExecutor
+from security import command_patterns
+from utils import command_validator
 from utils.command_validator import CommandValidator
 
 _MODE = "7" * 3
@@ -35,6 +42,20 @@ def validator() -> CommandValidator:
     return CommandValidator()
 
 
+#: The three bypass classes of #14027, on a target that no path pattern matches by itself.
+_EVASIONS = {
+    "homoglyph": f"{_CHMOD.replace('m', chr(0xFF4D))} {_MODE} notes.txt",
+    "ansi-inside-the-name": f"ch\x1b[31mmod {_MODE} notes.txt",
+    "nul-for-the-space": "\x00".join(("rm", "-r", "notes")),
+}
+
+
+def _raw_match(command: str) -> bool:
+    """Whether any pattern of either set matches *command* as it was written."""
+    own = any(pattern.search(command) for pattern in command_validator._DANGEROUS_PATTERNS)
+    return own or any(dp.pattern.search(command) for dp in command_patterns.DANGEROUS_REGEX_PATTERNS)
+
+
 def _blocked(validator: CommandValidator, command: str) -> bool:
     return validator._check_dangerous_patterns(command)["safe"] is False
 
@@ -42,12 +63,10 @@ def _blocked(validator: CommandValidator, command: str) -> bool:
 class TestEvasionsAreNormalisedAway:
     """Evasions that defeat a raw-string match.
 
-    An earlier draft of these tests used an ANSI-wrapped and a NUL-split
-    command. Both already passed against the unfixed validator, because its
-    patterns are written with ``.*`` (``chmod.*777``) which spans an escape
-    sequence or a control byte quite happily — so those cases proved nothing.
-    A homoglyph is the evasion that actually defeats the raw match, since it
-    breaks the literal token itself.
+    Each evasion sits where it breaks the raw match: inside the command name, or in
+    place of the space a pattern asks for. Between two tokens it would prove nothing,
+    because ``chmod.*777`` spans an escape sequence or a control byte. ``_raw_match``
+    states that for every case.
     """
 
     def test_a_plain_dangerous_command_is_blocked(self, validator: CommandValidator) -> None:
@@ -63,6 +82,11 @@ class TestEvasionsAreNormalisedAway:
         homoglyph = _CHMOD.replace("m", "\uff4d")
         assert homoglyph != _CHMOD
         assert _blocked(validator, f"{homoglyph} {_MODE} {_TARGET}")
+
+    @pytest.mark.parametrize("command", _EVASIONS.values(), ids=_EVASIONS.keys())
+    def test_each_evasion_defeats_the_raw_match_and_is_blocked(self, validator: CommandValidator, command: str) -> None:
+        assert not _raw_match(command), "the raw patterns already see this one, so the case proves nothing"
+        assert _blocked(validator, command)
 
     def test_a_safe_command_is_still_safe(self, validator: CommandValidator) -> None:
         """Normalising must not turn ordinary commands into false positives."""
@@ -80,3 +104,28 @@ class TestCanonicalPatternsAlsoApply:
     def test_a_pattern_only_the_canonical_set_carries_is_blocked(self, validator: CommandValidator) -> None:
         fork_bomb = ":()" + "{ :|:& };:"
         assert _blocked(validator, fork_bomb)
+
+    def test_a_pattern_added_to_the_canonical_set_reaches_every_consumer(
+        self, validator: CommandValidator, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One list to extend: the validator, the command executor and the agent's step executor all read it.
+
+        Each is asked for its own verdict. The local probe and the DNS lookup are rated by their arguments
+        before the executor reaches the shared patterns, so they are the commands a new pattern could miss.
+        """
+        probe, lookup = "curl http://localhost/sentinel-14042/health", "dig sentinel-14042.example"
+        command = "echo sentinel-14042"
+        executor = SecureCommandExecutor()
+        agent = step_executor_agent.StepExecutorAgent.__new__(step_executor_agent.StepExecutorAgent)
+        ratings = [executor.assess_command_risk(line)[0] for line in (command, probe, lookup)]
+        assert not _blocked(validator, command) and agent._validate_command(command)[0]
+        assert ratings[1] is CommandRisk.SAFE and CommandRisk.FORBIDDEN not in ratings
+
+        added = command_patterns.DangerousPattern(re.compile("sentinel-14042"), "Added by a test", "high")
+        monkeypatch.setattr(
+            command_patterns, "DANGEROUS_REGEX_PATTERNS", (*command_patterns.DANGEROUS_REGEX_PATTERNS, added)
+        )
+        assert _blocked(validator, command)
+        assert agent._validate_command(command) == (False, "Blocked for security: Added by a test")
+        for line in (command, probe, lookup):
+            assert executor.assess_command_risk(line) == (CommandRisk.FORBIDDEN, ["Dangerous pattern: Added by a test"])

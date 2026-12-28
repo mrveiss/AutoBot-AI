@@ -44,8 +44,14 @@ async def _reconcile_component_sync_jobs() -> None:
     # #11437: jobs interrupted by a racing restart are re-queued (once) and
     # re-run here so their post-steps (incl. DB migrations) are not skipped.
     try:
-        from api.code_sync import _run_component_resolve_job, reconcile_stale_component_sync_jobs
+        from api.code_sync import (
+            _run_component_resolve_job,
+            finish_restarted_resolve_jobs,
+            reconcile_stale_component_sync_jobs,
+        )
 
+        # #24021: a resolve that ended with our own restart is checked and finished, not run again.
+        await finish_restarted_resolve_jobs()
         reconciled_comp, requeued_jobs = await reconcile_stale_component_sync_jobs()
         if reconciled_comp:
             logger.warning("Reconciled %d stale component sync job(s)", reconciled_comp)

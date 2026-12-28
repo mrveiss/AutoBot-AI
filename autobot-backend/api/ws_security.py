@@ -26,6 +26,7 @@ from fastapi import HTTPException, WebSocket
 from autobot_shared.auth.device_capabilities import DeviceCapability
 from autobot_shared.auth.permissions import Permission, is_admin_role, role_has_permission
 from autobot_shared.env_utils import env_flag
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.websocket_subprotocol import accept_websocket
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -234,8 +235,8 @@ async def authenticate_ws_admin(websocket: WebSocket) -> bool:
     except HTTPException:  # revoked JWT (401), epoch store down (503), device token (403)
         logger.warning("WS admin auth refused (password-change revoked or unverifiable) -- denying")
         return False
-    except Exception:
-        logger.warning("WS admin auth error — denying", exc_info=True)
+    except Exception as exc:
+        logger.warning("WS admin auth error — denying: %s", describe_failure(exc))
         return False
 
 
@@ -277,11 +278,13 @@ async def _resolve_ws_device_credential(websocket: WebSocket) -> "dict | None":
 
     try:
         credential = await get_auth_middleware()._extract_user_from_device_jwt(websocket)  # type: ignore[arg-type]
-    except Exception:
+    except Exception as exc:
         # A resolution failure is a handshake with no device credential, never
         # an exception escaping into the endpoint's error boundary -- there it
         # would become a 500 and leave the socket hanging instead of refused.
-        logger.warning("Device credential resolution failed — treating handshake as credential-less", exc_info=True)
+        logger.warning(
+            "Device credential resolution failed (%s) — treating handshake as credential-less", describe_failure(exc)
+        )
         return None
     return credential if isinstance(credential, dict) else None
 
@@ -468,8 +471,9 @@ async def _allowed(allow: "Callable[[dict], Awaitable[bool]]", user: dict) -> bo
     """Run an endpoint's authorization check; an error in it refuses, logged, never an unhandled drop."""
     try:
         return bool(await allow(user))
-    except Exception:
-        logger.exception("WebSocket authorization check failed for %s; refusing", user.get("username"))
+    except Exception as exc:
+        failure = describe_failure(exc)
+        logger.error("WebSocket authorization check failed for %s; refusing: %s", user.get("username"), failure)
         return False
 
 

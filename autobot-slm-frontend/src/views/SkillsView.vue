@@ -316,7 +316,7 @@ function categoryIcon(category: string): string {
     <template v-if="activeTab === 'active'">
     <div
       v-if="error"
-      class="mb-4 p-3 bg-autobot-error/30 border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
+      class="mb-4 p-3 bg-autobot-error-bg border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
     >
       {{ error }}
     </div>

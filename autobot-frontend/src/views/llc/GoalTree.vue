@@ -96,7 +96,7 @@ async function selectGoal(goal: Goal) {
 const itemStatusColor = (status: string) => {
   if (status === 'done') return 'text-green-600'
   if (status === 'in_progress') return 'text-blue-600'
-  if (status === 'blocked') return 'text-red-500'
+  if (status === 'blocked') return 'text-autobot-error'
   return 'text-autobot-text-muted'
 }
 

@@ -199,7 +199,7 @@ async def test_sync_failure_is_logged_not_raised():
         mock_log.assert_called_once()
         call_args = mock_log.call_args[0]
         assert call_args[0] == "00000000-0000-0000-0000-000000000001"
-        assert "boom" in call_args[3]
+        assert "RuntimeError" in call_args[3] and "boom" not in call_args[3]  # the text may quote a credential (#23989)
 
 
 @pytest.mark.asyncio

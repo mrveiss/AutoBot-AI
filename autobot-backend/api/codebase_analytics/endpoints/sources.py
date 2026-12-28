@@ -20,11 +20,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from api.knowledge_code_indexing import trigger_code_graph_index
-from api.secrets_failure_log import describe_failure
 from api.source_scope import CROSS_SOURCE_OPENAPI
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.safe_response import safe_error_reason
 from autobot_shared.subprocess_reap import kill_and_reap
 from security.secrets_store_errors import SecretsStoreUnavailable
