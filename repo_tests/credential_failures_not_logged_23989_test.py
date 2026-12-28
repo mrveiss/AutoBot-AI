@@ -308,7 +308,8 @@ def test_a_webhook_that_was_set_is_logged_by_its_host(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger=_LOG.name):
         asyncio.run(run(SimpleNamespace(bot_token="t", base_url="b"), f"https://hook.example.com/{VALUE}", "s"))
 
-    assert "hook.example.com" in caplog.text and VALUE not in caplog.text
+    (record,) = caplog.records
+    assert record.getMessage() == "Set the Telegram webhook to host hook.example.com"
 
 
 class _Wrapped(Exception):

@@ -10,7 +10,7 @@ opt in (health probes) get the DEBUG downgrade.
 
 import asyncio
 import logging
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
@@ -19,16 +19,16 @@ import pytest
 from autobot_shared.http_client import HTTPClientManager
 
 
-async def _run_request(suppress: bool, address: str = "http://unreachable") -> None:
+async def _run_request(suppress: bool) -> None:
     client = HTTPClientManager()
     fake_session = AsyncMock()
-    fake_session.request = AsyncMock(side_effect=ConnectionError(f"boom {address}"))
+    fake_session.request = AsyncMock(side_effect=ConnectionError("boom"))
     with (
         patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
         patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
     ):
         with pytest.raises(ConnectionError):
-            await client.request("GET", address, suppress_error_log=suppress)
+            await client.request("GET", "http://unreachable", suppress_error_log=suppress)
 
 
 def _failure_records(caplog, level):
@@ -51,13 +51,34 @@ async def test_request_failure_suppressed_logs_debug(caplog):
     assert not _failure_records(caplog, logging.ERROR)
 
 
+@asynccontextmanager
+async def _own_session():
+    """A manager with the real session it makes for itself; the session it had before is put back."""
+    client = HTTPClientManager()
+    before = client._session, client._connector
+    client._session = None
+    try:
+        with patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)):
+            yield client
+    finally:
+        if client._session is not None:
+            await client._session.close()
+        client._session, client._connector = before
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("suppress", [False, True])
-async def test_a_failed_request_is_logged_by_its_host_and_never_by_its_address(caplog, suppress):
-    """#23989: a path or a query can hold a token, and the error's text quotes the address."""
-    with caplog.at_level(logging.DEBUG, logger="autobot_shared.http_client_manager"):
-        await _run_request(suppress, "https://unreachable.example/bot-hunter2/send?key=hunter2")
-    assert "GET unreachable.example: ConnectionError" in caplog.text
+@pytest.mark.parametrize("failure", [asyncio.TimeoutError, ConnectionResetError])
+async def test_a_failed_request_is_logged_by_its_host_and_never_by_its_address(caplog, suppress, failure):
+    """#23989: a path or a query can hold a token, and the error may quote the address. The host is the client's own."""
+    address = "https://user:hunter2@unreachable.example:8443/bot-hunter2/send?key=hunter2"  # pragma: allowlist secret
+    with patch.object(aiohttp.TCPConnector, "connect", AsyncMock(side_effect=failure(address))):
+        with caplog.at_level(logging.DEBUG, logger="autobot_shared.http_client_manager"):
+            async with _own_session() as client:
+                with pytest.raises((asyncio.TimeoutError, OSError, aiohttp.ClientError)):
+                    await client.request("GET", address, suppress_error_log=suppress)
+    (record,) = _failure_records(caplog, logging.DEBUG if suppress else logging.ERROR)
+    assert record.getMessage().startswith("HTTP request failed: GET unreachable.example:8443: ")
     assert "hunter2" not in caplog.text
 
 

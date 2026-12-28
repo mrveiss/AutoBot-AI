@@ -26,6 +26,7 @@ import json
 import os
 import ssl
 import traceback
+from typing import Any
 from urllib.parse import urlsplit
 
 from autobot_shared.security.redaction import safe_log_text
@@ -70,6 +71,15 @@ def describe_failed_request(method: str, url: object, exc: BaseException) -> str
     The rest of an address may hold a token, and the client's error may quote it.
     """
     return f"{method} {safe_log_text(_host_of(str(url)) or 'unknown host')}: {describe_failure(exc)}"
+
+
+async def keep_failed_address(_session: object, context: Any, params: Any) -> None:
+    """``aiohttp`` hook ``on_request_exception``: put the address that failed into the request's ``trace_request_ctx``.
+
+    It is the address the client was asking then: after a redirect that is another one than the caller gave.
+    """
+    if context.trace_request_ctx is not None:  # None: the caller of the session did not ask for it
+        context.trace_request_ctx["url"] = params.url
 
 
 def _host_of(address: str) -> str:
