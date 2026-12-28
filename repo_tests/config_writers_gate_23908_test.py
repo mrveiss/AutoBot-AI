@@ -17,6 +17,8 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._parse_cache import parse
+
 _NAMES_A_CONFIG_FILE = re.compile(r"base_config_file|settings_file|[\"'/]settings\.json|[\"'/]config\.yaml")
 _WRITE_CALLS = {"write_atomically", "write_private_file", "write_text", "write_bytes", "_write_settings"}
 _WRITE_MODE = re.compile(r"[\"'][wax]b?\+?[\"']")
@@ -59,7 +61,7 @@ def _writes(source: str, call: ast.Call) -> bool:
 
 def _unchecked_in(source: str) -> set:
     """The functions of *source* that write a file and never call the check; ``<module>`` for code outside them."""
-    tree = ast.parse(source)
+    tree = parse(source)
     functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     inside = {id(child) for function in functions for child in ast.walk(function)}
     scopes = [(function.name, list(ast.walk(function))) for function in functions]
