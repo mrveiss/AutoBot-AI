@@ -506,7 +506,6 @@
 1|ssot|autobot-backend/utils/model_optimizer.py|gemma:2b
 1|ssot|autobot-backend/utils/model_optimizer.py|llama3:8b
 1|other|autobot-backend/utils/operation_timeout_integration.py|300
-1|other|autobot-backend/utils/operation_timeout_integration.py|50
 1|other|autobot-backend/utils/path_validation.py|"/opt/autobot/backups/../../../etc/passwd
 1|other|autobot-backend/utils/path_validation.py|"/opt/autobot/backups/kb_backup.json
 1|other|autobot-backend/utils/service_client.py|30
