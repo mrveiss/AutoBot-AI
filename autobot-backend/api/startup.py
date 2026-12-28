@@ -12,8 +12,9 @@ import json
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, WebSocket
+from fastapi import APIRouter, Depends, WebSocket
 
+from auth_middleware import check_admin_permission
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -168,7 +169,7 @@ async def startup_websocket(websocket: WebSocket):
             startup_state["websocket_clients"].discard(websocket)
 
 
-@router.post("/phase", response_model=StartupPhaseUpdateData)
+@router.post("/phase", response_model=StartupPhaseUpdateData, dependencies=[Depends(check_admin_permission)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="update_startup_phase",

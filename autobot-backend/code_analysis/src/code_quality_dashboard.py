@@ -27,6 +27,7 @@ from testing_coverage_analyzer import TestingCoverageAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from constants.ttl_constants import TTL_30_DAYS
 
@@ -75,7 +76,7 @@ class QualityTrend:
     files_analyzed: int
 
 
-class CodeQualityDashboard:
+class CodeQualityDashboard(AsyncRedisAttributeMixin):
     """Comprehensive code quality dashboard"""
 
     def __init__(self, redis_client=None):
@@ -103,13 +104,6 @@ class CodeQualityDashboard:
         self.ISSUES_KEY = "code_quality:issues"
 
         logger.info("Code Quality Dashboard initialized with all analyzers")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def _gather_analysis_results(self, root_path: str, patterns: List[str]) -> Dict[str, Any]:
         """Run all analyses in parallel and return results dict. Issue #1183."""

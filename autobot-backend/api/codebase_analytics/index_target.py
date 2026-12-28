@@ -12,8 +12,12 @@ from fastapi import HTTPException
 
 from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 
-from . import progress_tracker
+from . import progress_tracker, run_status
 from .index_dedup import peek_running_task, source_key
+
+#: ``abandoned`` is only ever presented, never stored (run_status), and the job is over all the same.
+_ENDED_STATUSES = run_status.TERMINAL_STATUSES | {run_status.STATUS_ABANDONED}
+_ABANDONED_REASON = "The run stopped reporting and was abandoned"
 
 if TYPE_CHECKING:
     from .endpoints.indexing import IndexCodebaseRequest
@@ -133,3 +137,43 @@ async def remote_running_body(source_id: str) -> dict | None:
         return None
     task_data = await progress_tracker.load_task_from_redis(task_id) or {}
     return running_body(task_id, {"source_id": source_id, **task_data})
+
+
+async def ended_job(source_id: str, task_id: str | None = None) -> dict | None:
+    """How this source's job ended, ``{task_id, status, error}``, from the task record the status route reads (#18764).
+
+    Without *task_id* the source's run record names the newest run. That record's status answers when the task
+    record has expired, or still says running for a run that is ``abandoned``. None while the job has not ended.
+    """
+    run: dict = {}
+    if task_id is None:
+        run = (await run_status.run_response_fields(source_id))["run"] or {}
+        task_id = run.get("run_id")
+    if not task_id:
+        return None
+    task = await progress_tracker.load_task_from_redis(task_id) or {}
+    if task.get("source_id") not in (None, source_id):
+        return None
+    status = task.get("status")
+    if status not in run_status.TERMINAL_STATUSES:
+        run = run or (await run_status.run_response_fields(source_id))["run"] or {}
+        status = run.get("status") if run.get("run_id") == task_id else None
+    if status not in _ENDED_STATUSES:
+        return None
+    reason = _ABANDONED_REASON if status == run_status.STATUS_ABANDONED else None
+    return {"task_id": task_id, "status": status, "error": task.get("error") or run.get("reason") or reason}
+
+
+def with_ended(body: dict, ended: dict) -> dict:
+    """*body* with ``last_job``; a body that still says running is over, so it takes how the job ended (#18764)."""
+    if body.get("status") == run_status.STATUS_RUNNING:
+        body = {**body, "has_active_job": False, "status": ended["status"], "error": ended["error"]}
+    return {**body, "last_job": ended}
+
+
+async def overdue_fields(task_id: str, task_data: dict) -> dict:
+    """What replaces a task record's ``running`` when the run record says that job has ended (#18764)."""
+    if task_data.get("status") != run_status.STATUS_RUNNING or not task_data.get("source_id"):
+        return {}
+    ended = await ended_job(task_data["source_id"], task_id)
+    return {"status": ended["status"], "error": ended["error"]} if ended else {}

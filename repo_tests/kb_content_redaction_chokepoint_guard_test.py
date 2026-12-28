@@ -132,6 +132,7 @@ _EXEMPT_REDERIVES_EXISTING_CONTENT = frozenset(
     {
         "_adopt_one_fact",  # re-persists a Redis-only fact's existing content into the durable store
         "rebuild_fact_projections",  # rebuilds Redis from the durable store's own content
+        "serve_what_is_stored",  # projects the durable row's own content to Redis again after a failed write
         "vectorize_existing_fact",  # re-embeds a fact's already-stored content in ChromaDB
         # knowledge/index.py: copies documents/embeddings/metadatas verbatim from an
         # OLD ChromaDB collection's own .get() into a NEW one during a collection
@@ -169,10 +170,6 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
-        # knowledge/rag_benchmarks.py: a pytest fixture seeding an ephemeral,
-        # in-memory ChromaDB client with a hardcoded synthetic corpus for benchmark
-        # timing -- no production write path, no user-controllable content.
-        ("autobot-backend/knowledge/rag_benchmarks.py", "chroma_collection"),
     }
 )
 

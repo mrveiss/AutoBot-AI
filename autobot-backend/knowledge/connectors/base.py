@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
-from knowledge.connectors.claim import writing_for
+from knowledge.connectors.claim import settle_stored_source, writing_for
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -36,6 +36,7 @@ from knowledge.connectors.models import (
     ConnectorStatus,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.sync_lease import ConnectorSyncLeaseLost, raise_if_sync_lease_lost
@@ -501,7 +502,6 @@ class AbstractConnector(ABC):
         try:
             if change.change_type == "deleted":
                 result.deleted += 1
-                result.sources_done += 1
                 return
 
             content = await self.fetch_content(change.source_id)
@@ -509,22 +509,22 @@ class AbstractConnector(ABC):
                 self.logger.warning("fetch_content returned None for %s", change.source_id)
                 result.errors.append("No content for source_id=%s" % change.source_id)
                 result.sources_failed += 1
-                result.sources_done += 1
                 return
 
             self._validate_metadata(content, result)
             await self._ingest_content(content)
-
             if change.change_type == "added":
                 result.added += 1
             else:
                 result.updated += 1
-            result.sources_done += 1
-
+        except SourceLeftOut as left_out:
+            self.logger.warning("Source %s is left out: %s", change.source_id, left_out)
+            result.sources_left_out += 1
         except Exception as exc:
             self.logger.error("Error processing source %s: %s", change.source_id, exc)
             result.errors.append("source_id=%s: %s" % (change.source_id, exc))
             result.sources_failed += 1
+        finally:
             result.sources_done += 1
 
     def _validate_metadata(self, content: ContentResult, result: SyncResult) -> None:
@@ -595,8 +595,7 @@ class AbstractConnector(ABC):
 
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
-        if stored.get("status") == "error":
-            raise RuntimeError("store_fact failed for source %s: %s" % (content.source_id, stored.get("message")))
+            await settle_stored_source(kb, fact_id, stored, content.source_id)
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)
         return stored.get("status")
 

@@ -10,6 +10,7 @@
   "company.member_companies": "llc.services.successor:companies_in_join_order",
   "company.successor": "llc.services.successor:resolve_successor",
   "company.ai_line": "llc.services.ai_lines:stored_line",
+  "knowledge.organization_write": "llc.kb.write_guard:is_company_below",
   "security.agent_controls": "llc.services.controls_service:ControlsService",
   "security.agent_not_found": "llc.services.controls_service:AgentNotFoundError"
 }

@@ -102,7 +102,9 @@ SKIP_PATH_FRAGMENTS = (
     "/build/",
     "/migrations/",
 )
-TEST_PATH_FRAGMENTS = ("_test.", ".test.", "/tests/", "/__tests__/")
+# A testkit/ directory holds what tests share: only tests call it, so a missing production caller is no finding, and
+# an import from it is no production caller either (#22874).
+TEST_PATH_FRAGMENTS = ("_test.", ".test.", "/tests/", "/__tests__/", "/testkit/")
 # #7128: pytest TEST_*.PY prefix style is checked separately on the basename.
 # We don't add "/test_" to TEST_PATH_FRAGMENTS because pytest's own tmp_path
 # directories embed `test_<name>/` and would short-circuit the audit's walker.
@@ -462,7 +464,7 @@ Tracker is **{finding.tracker_state}**, but the module has **{finding.production
 ```bash
 grep -rn 'from .*\\b{Path(finding.file).stem}\\b' \\
     autobot-backend autobot-frontend autobot_shared --include="*.py" --include="*.ts" --include="*.vue" \\
-  | grep -v __pycache__ | grep -vE '(_test\\.|\\.test\\.|/tests/)'
+  | grep -v __pycache__ | grep -vE '(_test\\.|\\.test\\.|/tests/|/testkit/)'
 ```
 returns 0 production-caller hits.
 

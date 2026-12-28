@@ -459,6 +459,7 @@
       "fleetOverview": "Fleet Overview",
       "healthy": "Healthy:",
       "highContrast": "High Contrast",
+      "homeAria": "SLM Admin, Fleet Overview",
       "logOutAria": "Log out",
       "mainNavigationAria": "Main navigation",
       "maintenance": "Maintenance",
@@ -474,6 +475,8 @@
       "sharedLinks": "Shared Links",
       "sidebarNavigationAria": "Sidebar navigation",
       "skills": "Skills",
+      "slmBadge": "SLM",
+      "slmBadgeExplained": "Service Lifecycle Manager: fleet administration console",
       "standardMode": "Standard Mode",
       "toggleHighContrastAria": "Toggle high contrast mode",
       "tools": "Tools",
@@ -1401,17 +1404,20 @@
         "line": "#",
         "loadingLogs": "Loading logs...",
         "message": "Message",
-        "mcpInstance": "MCP Instance",
-        "mcpInstancePlaceholder": "default",
         "next": "Next",
         "noLogsFound": "No application logs found",
+        "noServicesBody": "Only AutoBot services registered on the node are listed.",
+        "noServicesTitle": "No AutoBot service is registered on this node",
         "node": "Node",
         "pageOfTotal": "Page {page} of {totalPages}",
+        "pagesLabel": "Pages of the application log",
         "previous": "Previous",
         "refresh": "Refresh",
         "search": "Search...",
+        "searchLabel": "Search",
         "selectNode": "Select a node",
         "service": "Service",
+        "servicesError": "Failed to load the services of this node: {error}",
         "severity": "Severity",
         "severityCritical": "Critical",
         "severityDebug": "Debug",
@@ -1419,7 +1425,9 @@
         "severityInfo": "Info",
         "severityWarning": "Warning",
         "showingCountOfTotalEntries": "Showing {count} of {total} entries",
-        "time": "Time"
+        "time": "Time",
+        "unavailableBody": "The service may write its log elsewhere, may not have started yet, or its file cannot be read.",
+        "unavailableTitle": "No log file of {service} to read on this node"
       },
       "clear": "Clear",
       "level": "Level:",
@@ -1892,6 +1900,75 @@
         "medium": "Medium",
         "low": "Low"
       }
+    },
+    "memoryLifecycle": {
+      "title": "Memory",
+      "subtitle": "Which facts each node's knowledge memory uses, and which ones qualify for deletion.",
+      "refresh": "Refresh",
+      "loading": "Reading the memory of each node…",
+      "errorTitle": "The memory could not be read",
+      "errorBody": "The memory could not be read.",
+      "unnamedNode": "Node without an address",
+      "unreadTitle": "This node could not be read",
+      "partialTitle": "This node answered only in part",
+      "partialBody": "A part of its memory could not be read. What is missing below is unknown, not empty.",
+      "pruningOffTitle": "Pruning is off",
+      "pruningOffBody": "This node has no start date for pruning, so it never deletes a fact.",
+      "notReported": "Not reported",
+      "never": "Never",
+      "noFacts": "No facts",
+      "scanLimit": "These lists cover the first {count} facts that were read. The node may hold more.",
+      "col": {
+        "fact": "Fact",
+        "score": "Score",
+        "quality": "Quality",
+        "accesses": "Times used",
+        "last": "Last used",
+        "reasons": "Why it qualifies"
+      },
+      "hot": {
+        "title": "Most used facts",
+        "note": "Highest score first."
+      },
+      "cold": {
+        "title": "Least used facts",
+        "note": "Lowest score first. Pinned, verified and owned facts can be among them; decay never deletes those."
+      },
+      "decay": {
+        "title": "Decay",
+        "pruning": "Pruning",
+        "pruningPossible": "Start date set",
+        "pruningReports": "Only reported",
+        "pruningDeletes": "Deletes",
+        "pruningOff": "Off",
+        "lastRun": "Last run",
+        "never": "Never completed",
+        "qualityFloor": "Quality floor",
+        "maxAgeDays": "Age in days",
+        "maxPerRun": "Most per run",
+        "scanLimit": "Most facts looked at"
+      },
+      "prune": {
+        "title": "Facts that qualify for deletion",
+        "dryRun": "This is a preview. Nothing has been deleted, and opening this page deletes nothing.",
+        "modeReports": "The nightly run on this node only writes these facts to its log. It deletes none of them.",
+        "modeDeletes": "The nightly run on this node deletes the facts that qualify.",
+        "modeUnknown": "The node did not say whether its nightly run deletes these facts or only logs them.",
+        "empty": "No fact qualifies",
+        "refused": "{all} facts qualify, more than the {most} one run may delete. A run would stop and delete none of them.",
+        "partShown": "Showing {shown} of {all} facts."
+      },
+      "causes": {
+        "unreachable": "The node does not answer. Check that its backend is running and that the network lets the SLM reach it.",
+        "timeout": "The request to the node timed out. It may be busy, or not reachable at all.",
+        "urlNotConfigured": "The SLM has no address for the node's backend.",
+        "keyNotConfigured": "The SLM has no internal API key, so it cannot ask the node.",
+        "signingKeyMissing": "The SLM has no signing key, so it cannot ask the node.",
+        "httpStatus": "The node answered with status {status}.",
+        "refused": "The node refused the SLM's request (401). Compare the internal API key and the signing key on both machines.",
+        "tooOld": "The node does not know this request (404). Update the node.",
+        "badPayload": "The node answered with something this page cannot read. Its version may differ from the SLM's."
+      }
     }
   },
   "monitoringView": {
@@ -1912,7 +1989,8 @@
       "agentLedger": "Agent ledger",
       "validation": "Validation",
       "rum": "Real user monitoring",
-      "install": "Install metrics"
+      "install": "Install metrics",
+      "memory": "Memory"
     }
   },
   "orchestration": {

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from code_intelligence.security import SecurityAnalyzer as _ModernSecurityAnalyzer
 from code_intelligence.security import VulnerabilityType as _ModernVulnerabilityType
@@ -141,7 +142,7 @@ _LEGACY_BUCKET_BY_VULN_TYPE: Dict[_ModernVulnerabilityType, str] = {
 }
 
 
-class LegacySecurityAnalyzer:
+class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code for security vulnerabilities.
 
     Issue #12362: Legacy-shaped facade. Detection is delegated to the
@@ -156,13 +157,6 @@ class LegacySecurityAnalyzer:
         self.SECURITY_KEY = "security_analysis:vulnerabilities"
         self.RECOMMENDATIONS_KEY = "security_analysis:recommendations"
         logger.info("Security Analyzer (deprecated legacy shim) initialized — delegating to code_intelligence.security")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_security(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze codebase for security vulnerabilities.

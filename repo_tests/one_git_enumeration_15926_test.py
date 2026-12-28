@@ -76,7 +76,8 @@ REPO_ROOT = repo_root()
 #: migrating them breaks the test that proves their floors work. That is the
 #: same empty-population tension described above, reached from the other side:
 #: here the empty result is the evidence, not the failure.
-MAX_DIRECT_INVOCATIONS = 33
+#: 33 -> 32: `conftest_stub_no_autovivify_test` catches the empty tree itself (#15409).
+MAX_DIRECT_INVOCATIONS = 32
 
 #: Floor on files EXAMINED, not on findings. A findings floor is satisfied by
 #: finding nothing, which is also what a collapsed sweep reports.

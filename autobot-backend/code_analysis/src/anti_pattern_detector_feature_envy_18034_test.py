@@ -101,7 +101,7 @@ _REAL_FALSE_POSITIVES = [
         "class TestRAGQueryBenchmarks:\n"
         "    def bench(self):\n"
         "        return np.dot(np.array(np.zeros(3)), np.ones(np.int64(2)))\n",
-        id="np, a module (rag_benchmarks.py:76)",
+        id="np, a module (rag_queries_performance_test.py)",
     ),
     pytest.param(
         "PluginLoader",

@@ -13,7 +13,7 @@ Host Machine (Windows)
 ├── Windows Firewall (traffic filtering)
 └── AutoBot VMs:
     ├── Frontend VM      (192.168.100.10)
-    ├── Backend VM       (192.168.100.20)  
+    ├── Backend VM       (192.168.100.20)
     ├── AI Stack VM      (192.168.100.30)
     ├── NPU Worker VM    (192.168.100.40)
     └── Redis VM         (192.168.100.50)
@@ -57,12 +57,12 @@ This creates:
 ### 2. Create AutoBot VMs
 
 ```powershell
-# Create all 5 AutoBot VMs with proper resource allocation
+# Create the VMs that the script lists, one per role, with proper resource allocation
 .\scripts\hyperv\create-autobot-vms.ps1
 ```
 
 This creates:
-- 5 VMs with allocated RAM, CPU, and disk space
+- One VM per listed role, with allocated RAM, CPU, and disk space
 - Connection to AutoBot-Internal switch
 - GPU passthrough for AI Stack VM
 - NPU configuration for NPU Worker VM

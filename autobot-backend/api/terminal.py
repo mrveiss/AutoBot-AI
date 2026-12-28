@@ -171,7 +171,7 @@ from api.terminal_workspace import require_terminal_chat_owner, terminal_princip
 
 # Import models from dedicated module (Issue #185 - split oversized files)
 # Response schemas for OpenAPI documentation and response validation
-from api.ws_security import enforce_ws_origin, enforce_ws_terminal_auth
+from api.ws_security import enforce_ws_origin, enforce_ws_terminal_auth, require_ws_terminal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
@@ -193,10 +193,10 @@ from services.terminal_secrets_service import get_terminal_secrets_service
 logger = get_logger(__name__)
 _ADMIN_COMMAND_TIMEOUT_S = 30.0  # one value for the wait and its timeout message (#18056)
 
-# Issue #14998: a router-level admin `Depends` 500s every `@router.websocket`
-# handshake below (Request-typed, unresolvable in a WS scope). HTTP routes keep
-# the gate via `admin_router`; WS routes stay on `router` and self-authenticate.
-router = APIRouter(tags=["terminal"])
+# Issue #14998: a router-level admin `Depends` 500s every `@router.websocket` handshake below (Request-typed,
+# unresolvable in a WS scope), so HTTP routes keep that gate on `admin_router`. The guard here takes either kind of
+# connection and refuses a socket whose caller may not use the terminal, also on a route added later (#14963).
+router = APIRouter(tags=["terminal"], dependencies=[Depends(require_ws_terminal)])
 admin_router = APIRouter(dependencies=[Depends(check_admin_permission)])
 
 

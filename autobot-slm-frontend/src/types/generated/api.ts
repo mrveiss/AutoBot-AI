@@ -2484,6 +2484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/monitoring/app-logs/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_app_log_services_api_monitoring_app_logs_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/monitoring/dashboard": {
         parameters: {
             query?: never;
@@ -6238,10 +6254,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AppLogServicesResponse */
+        AppLogServicesResponse: {
+            /** Node Id */
+            node_id: string;
+            /** Services */
+            services: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** AppLogsResponse */
         AppLogsResponse: {
             /** Entries */
             entries: components["schemas"]["AppLogEntry"][];
+            /** Log Available */
+            log_available: boolean;
             /** Node Id */
             node_id: string;
             /** Page */
@@ -8359,6 +8386,77 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LifecycleDecay */
+        LifecycleDecay: {
+            config: components["schemas"]["LifecycleDecayConfig"];
+            /** Last Run */
+            last_run: string | null;
+            /**
+             * Last Run Unavailable
+             * @default false
+             */
+            last_run_unavailable: boolean;
+            /** Prune Candidates */
+            prune_candidates: number | null;
+            /** Prune Preview */
+            prune_preview: components["schemas"]["LifecyclePruneCandidate"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleDecayConfig */
+        LifecycleDecayConfig: {
+            /** Epoch Set */
+            epoch_set: boolean | null;
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Per Run */
+            max_per_run: number | null;
+            /** Only Reports */
+            only_reports: boolean | null;
+            /** Quality Floor */
+            quality_floor: number | null;
+            /** Scan Limit */
+            scan_limit: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleFactUsage */
+        LifecycleFactUsage: {
+            /** Access Count */
+            access_count: number | null;
+            /** Effective Score */
+            effective_score: number | null;
+            /** Fact Id */
+            fact_id: string | null;
+            /** Last Accessed */
+            last_accessed: string | null;
+            /** Quality Score */
+            quality_score: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecyclePruneCandidate */
+        LifecyclePruneCandidate: {
+            /** Fact Id */
+            fact_id: string | null;
+            /** Reasons */
+            reasons: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LifecycleReinforcement */
+        LifecycleReinforcement: {
+            /** Cold */
+            cold: components["schemas"]["LifecycleFactUsage"][];
+            /** Facts Read */
+            facts_read: number | null;
+            /** Hot */
+            hot: components["schemas"]["LifecycleFactUsage"][];
+            /** Scan Limit Reached */
+            scan_limit_reached: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ListedSetting */
         ListedSetting: {
             /** Description */
@@ -8592,6 +8690,15 @@ export interface components {
             success: boolean;
             /** Version */
             version: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MemoryLifecycleResponse */
+        MemoryLifecycleResponse: {
+            /** Degraded */
+            degraded: boolean;
+            /** Nodes */
+            nodes: components["schemas"]["NodeMemoryLifecycle"][];
         } & {
             [key: string]: unknown;
         };
@@ -9209,6 +9316,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NodeMemoryLifecycle */
+        NodeMemoryLifecycle: {
+            decay: components["schemas"]["LifecycleDecay"];
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            error: components["schemas"]["NodeReadFailure"] | null;
+            /** Http Status */
+            http_status: number | null;
+            /** Node */
+            node: string;
+            reinforcement: components["schemas"]["LifecycleReinforcement"];
+        } & {
+            [key: string]: unknown;
+        };
         /** NodeMetrics */
         NodeMetrics: {
             /** Cpu Percent */
@@ -9298,6 +9422,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * NodeReadFailure
+         * @enum {string}
+         */
+        NodeReadFailure: "node_unreachable" | "node_timeout" | "node_url_not_configured" | "internal_api_key_not_configured" | "service_signing_key_missing" | "node_status" | "node_bad_payload";
         /** NodeRedisCommandRequest */
         NodeRedisCommandRequest: {
             /** Command */
@@ -17728,9 +17857,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MemoryLifecycleResponse"];
                 };
             };
             422: {
@@ -18379,7 +18506,6 @@ export interface operations {
                 q?: string | null;
                 page?: number;
                 per_page?: number;
-                mcp_instance?: string | null;
             };
             header?: never;
             path?: never;
@@ -18393,6 +18519,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppLogsResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_log_services_api_monitoring_app_logs_services_get: {
+        parameters: {
+            query: {
+                node_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLogServicesResponse"];
                 };
             };
             422: {

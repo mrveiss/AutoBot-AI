@@ -40,6 +40,6 @@ async def test_primitives_publish_event_respects_persist_strategy():
     fake_bus = MagicMock()
     fake_bus.publish = AsyncMock()
     with patch.object(bus, "get_event_bus", return_value=fake_bus):
-        await primitives.publish_event("global", "settings_update", {"a": True}, persist=PersistStrategy.NONE)
+        await primitives.publish_event("global", "settings_update", {"a": True}, persist=PersistStrategy.BOTH)
 
-    fake_bus.publish.assert_awaited_once_with("global", "settings_update", {"a": True}, persist=PersistStrategy.NONE)
+    fake_bus.publish.assert_awaited_once_with("global", "settings_update", {"a": True}, persist=PersistStrategy.BOTH)
