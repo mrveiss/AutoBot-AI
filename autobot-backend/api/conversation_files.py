@@ -47,7 +47,7 @@ from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_audit_actor_id
+from autobot_shared.principal import require_audit_actor_id, resolve_audit_actor_id
 from autobot_shared.ssot_constants import QueryDefaults
 from conversation_file_mcp_dispatch import dispatch_mcp_tool
 from conversation_file_quota_owner import mcp_quota_owner, resolve_agent_quota_owner
@@ -147,7 +147,8 @@ async def upload_conversation_file(
             session_id=session_id,
             filename=file.filename,
             content=content,
-            user_id=user_data.get("username"),
+            user_id=require_audit_actor_id(user_data),
+            quota_owner=user_data.get("username"),  # the quota key stored rows are charged under (#22386)
             description=description,
             file_hash=file_hash,
             content_type=file.content_type,
@@ -177,18 +178,7 @@ async def upload_conversation_file(
 
 
 def _build_file_list_response(session_id: str, result: Dict, page: int, page_size: int) -> ConversationFileListResponse:
-    """
-    Build file list response from manager result.
-
-    Args:
-        session_id: Conversation session ID
-        result: Result dict from file manager
-        page: Current page number
-        page_size: Page size
-
-    Returns:
-        ConversationFileListResponse with file list
-    """
+    """The list response for one page of *result*, the file manager's answer."""
     files = [ConversationFileInfo(**f) for f in result["files"]]
     return ConversationFileListResponse(
         session_id=session_id,
@@ -469,7 +459,7 @@ async def delete_conversation_file(request: Request, session_id: str, file_id: s
         user_data = await _authorize_file_operation(request, session_id, "delete", existing_only=True)
         file_manager = _get_required_file_manager(request)
 
-        deleted = await file_manager.delete_file(session_id, file_id)
+        deleted = await file_manager.delete_file(session_id, file_id, resolve_audit_actor_id(user_data))
         if not deleted:
             raise_not_found("File", file_id)
 
@@ -561,7 +551,8 @@ async def create_conversation_file(request: Request, session_id: str, body: Conv
             filename=body.filename,
             content=body.content,
             mime_type=body.mime_type,
-            created_by=user_data.get("username"),
+            created_by=require_audit_actor_id(user_data),
+            quota_owner=user_data.get("username"),
             file_type="created",
         )
 
@@ -695,7 +686,13 @@ async def copy_conversation_file(request: Request, session_id: str, file_id: str
         if body.new_filename and not is_safe_file(body.new_filename):
             raise_invalid_input("new_filename", f"invalid filename: {body.new_filename}")
 
-        result = await file_manager.copy_file(session_id=session_id, file_id=file_id, new_filename=body.new_filename)
+        result = await file_manager.copy_file(
+            session_id=session_id,
+            file_id=file_id,
+            new_filename=body.new_filename,
+            uploaded_by=require_audit_actor_id(user_data),
+            quota_owner=user_data.get("username"),  # the person who copies pays, as for upload and create
+        )
 
         _audit_file_operation(
             request,
@@ -763,7 +760,7 @@ async def agent_generate_file(request: Request, session_id: str, body: AgentGene
             filename=body.filename,
             content=body.content,
             mime_type=body.mime_type,
-            created_by=body.agent_name or user_data.get("username"),
+            created_by=body.agent_name or require_audit_actor_id(user_data),
             file_type=body.file_type,
             metadata=agent_metadata,
             quota_owner=await resolve_agent_quota_owner(request, session_id, user_data),  # not the agent (#20678)
