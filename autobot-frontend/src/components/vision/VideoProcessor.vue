@@ -14,22 +14,25 @@
         @refused="error = refusalText($event[0])"
       >
         <template #icon><Icon name="video" /></template>
-        <div v-if="selectedFile && previewUrl" class="file-preview">
-          <video
-            ref="videoPreview"
-            :src="previewUrl"
-            class="preview-video"
-            @loadedmetadata="handleVideoLoaded"
-          />
-          <div class="file-info">
-            <span class="filename">{{ selectedFile.name }}</span>
-            <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
-            <span class="duration" v-if="videoDuration">{{ formatDuration(videoDuration, { style: 'clock', rounding: 'floor' }) }}</span>
+        <template #default="{ open }">
+          <div v-if="selectedFile && previewUrl" class="file-preview">
+            <video
+              ref="videoPreview"
+              :src="previewUrl"
+              class="preview-video"
+              @loadedmetadata="handleVideoLoaded"
+            />
+            <div class="file-info">
+              <span class="filename">{{ selectedFile.name }}</span>
+              <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
+              <span class="duration" v-if="videoDuration">{{ formatDuration(videoDuration, { style: 'clock', rounding: 'floor' }) }}</span>
+            </div>
+            <BaseButton variant="outline" size="xs" @click="open">{{ t('ui.fileDrop.replace') }}</BaseButton>
+            <button type="button" @click="clearFile" class="btn-clear" :aria-label="t('ui.fileDrop.remove', { name: selectedFile.name })">
+              <Icon name="times" />
+            </button>
           </div>
-          <button type="button" @click="clearFile" class="btn-clear" :aria-label="t('ui.fileDrop.remove', { name: selectedFile.name })">
-            <Icon name="times" />
-          </button>
-        </div>
+        </template>
       </BaseDropZone>
     </div>
 
@@ -178,7 +181,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseDropZone, httpErrorText, saveTextFile } from '@autobot/ui'
+import { BaseButton, BaseDropZone, httpErrorText, saveTextFile } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { formatFileSize, formatDuration } from '@/utils/formatHelpers'
 import { ref, computed, onUnmounted } from 'vue';

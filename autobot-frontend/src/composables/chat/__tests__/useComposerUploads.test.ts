@@ -12,6 +12,7 @@ import { nextTick } from 'vue'
 
 const m = vi.hoisted(() => ({
   showToast: vi.fn(), post: vi.fn(), ensure: vi.fn(), cancel: vi.fn(),
+  limit: null as number | null, // the server's, null while it has not said
   store: null as unknown as { currentSessionId: string | null; sessions: Array<{ id: string }> }, // a reactive store, built by the mock below
 }))
 
@@ -29,6 +30,7 @@ vi.mock('@/stores/useChatStore', async () => {
   return { useChatStore: () => m.store }
 })
 vi.mock('@/models/controllers', () => ({ useChatController: () => ({}) }))
+vi.mock('@/stores/useRuntimeFeaturesStore', () => ({ useRuntimeFeaturesStore: () => ({ chatAttachmentMaxBytes: m.limit }) }))
 vi.mock('@/utils/formatHelpers', () => ({ formatFileSize: (n: number) => `${n}B` }))
 vi.mock('@/utils/conversationFileUpload', () => ({
   postConversationUpload: m.post,
@@ -50,9 +52,12 @@ vi.mock('@/composables/useUploadCancel', () => ({
   },
 }))
 
-import { MAX_FILE_SIZE, useComposerUploads } from '../useComposerUploads'
+import { useComposerUploads } from '../useComposerUploads'
+
+const LIMIT = 4096
 
 beforeEach(() => {
+  m.limit = LIMIT
   Object.values(m).forEach((f) => { if (typeof f === 'function') f.mockReset() })
   m.ensure.mockResolvedValue('session-1')
   m.store.currentSessionId = 'session-1'
@@ -64,7 +69,7 @@ describe('useComposerUploads', () => {
     const u = useComposerUploads()
     u.showRefused([{ file: new File(['x'], 'big.pdf'), reason: 'size' }, { file: new File(['x'], 'a.exe'), reason: 'type' }])
     expect(u.uploadProgress.value.map((row) => [row.filename, row.phase, row.refused, row.file, row.error])).toEqual([
-      ['big.pdf', 'failed', true, undefined, `chat.input.refusedSize:{"max":"${MAX_FILE_SIZE}B"}`],
+      ['big.pdf', 'failed', true, undefined, `chat.input.refusedSize:{"max":"${LIMIT}B"}`],
       ['a.exe', 'failed', true, undefined, 'chat.input.refusedType'],
     ])
     expect(u.attachedFiles.value).toEqual([])
@@ -72,9 +77,17 @@ describe('useComposerUploads', () => {
     expect(m.post).not.toHaveBeenCalled()
   })
 
+  it('takes its size limit from the server, and checks and names none while that is unknown', () => {
+    const known = useComposerUploads()
+    expect([known.maxFileBytes.value, known.dropHint.value]).toEqual([LIMIT, `chat.input.dropHint:{"max":"${LIMIT}B"}`])
+    m.limit = null
+    const unknown = useComposerUploads()
+    expect([unknown.maxFileBytes.value, unknown.dropHint.value]).toEqual([undefined, 'chat.input.dropHintTypes'])
+  })
+
   it('says a refused file with its name for the screen reader', () => {
     const { refusalText } = useComposerUploads()
-    expect(refusalText({ file: new File(['x'], 'big.pdf'), reason: 'size' })).toBe(`chat.input.fileTooLarge:{"name":"big.pdf","max":"${MAX_FILE_SIZE}B"}`)
+    expect(refusalText({ file: new File(['x'], 'big.pdf'), reason: 'size' })).toBe(`chat.input.fileTooLarge:{"name":"big.pdf","max":"${LIMIT}B"}`)
     expect(refusalText({ file: new File(['x'], 'a.exe'), reason: 'type' })).toBe('chat.input.refusedTypeNamed:{"name":"a.exe"}')
   })
 

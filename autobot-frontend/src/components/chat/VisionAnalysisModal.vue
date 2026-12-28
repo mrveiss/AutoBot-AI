@@ -140,16 +140,19 @@ onUnmounted(() => {
           @refused="error = refusalText($event[0])"
         >
           <template #icon><Icon name="cloud-upload-alt" /></template>
-          <div v-if="selectedFile && previewUrl" class="file-preview">
-            <img :src="previewUrl" :alt="$t('chat.vision.preview')" class="preview-image" loading="lazy" />
-            <div class="file-info">
-              <span class="filename">{{ selectedFile.name }}</span>
-              <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
+          <template #default="{ open }">
+            <div v-if="selectedFile && previewUrl" class="file-preview">
+              <img :src="previewUrl" :alt="$t('chat.vision.preview')" class="preview-image" loading="lazy" />
+              <div class="file-info">
+                <span class="filename">{{ selectedFile.name }}</span>
+                <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
+              </div>
+              <BaseButton variant="outline" size="xs" @click="open">{{ $t('ui.fileDrop.replace') }}</BaseButton>
+              <button type="button" @click="clearFile" class="btn-clear" :aria-label="$t('ui.fileDrop.remove', { name: selectedFile.name })">
+                <Icon name="times" />
+              </button>
             </div>
-            <button type="button" @click="clearFile" class="btn-clear" :aria-label="$t('ui.fileDrop.remove', { name: selectedFile.name })">
-              <Icon name="times" />
-            </button>
-          </div>
+          </template>
         </BaseDropZone>
 
         <!-- Options -->

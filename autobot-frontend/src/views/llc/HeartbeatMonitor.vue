@@ -364,6 +364,7 @@ let refreshInterval: ReturnType<typeof setInterval> | null = null
 
 watch(companyId, () => {
   selectedAgent.value = null
+  replayPanelRun.value = null
   void fetchAgents()
 })
 

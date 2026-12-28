@@ -5,14 +5,18 @@
   BaseDropZone -- the one place to drop or pick files (#22365), on top of `useFileDrop`.
 
     - `panel`: the dashed zone, with a title, a hint and a real "Browse files" button: dropping is never the only way.
+      A click anywhere on it opens the picker too; that is an extra for the pointer, the button is the control.
     - `overlay`: wraps its host (the default slot) and covers it only while files are dragged over it. The host has
-      its own attach button and calls the exposed `open()`.
+      its own attach button and calls `open()`, which the slot gets and the component exposes.
+
+  A screen may change from one to the other, to show a chosen file in place of the zone. The focus then moves to the
+  first button of what came instead, if it was inside.
 
   It checks the files and emits them: `files` with those it takes, `refused` with the others and the reason. Upload,
   progress and messages belong to the caller. Every text comes from the app, translated.
 -->
 <script setup lang="ts">
-import { computed, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import BaseButton from './BaseButton.vue'
 import { useAnnounce } from '../composables/useAnnounce'
 import { useFileDrop, type FileRefusal } from '../composables/useFileDrop'
@@ -61,6 +65,13 @@ const { fileInput, isOver, dropHandlers, onPick, open } = useFileDrop({
 })
 
 const isPanel = computed(() => props.variant === 'panel')
+const root = ref<HTMLElement | null>(null)
+// Runs before the old content leaves the page: the focused button is still there to be recognised.
+watch(isPanel, async () => {
+  if (!root.value?.contains(document.activeElement)) return
+  await nextTick()
+  root.value?.querySelector('button')?.focus()
+})
 const shownTitle = computed(() => (isOver.value && props.activeTitle) || props.title)
 watch(isOver, (over) => { if (over) announce(shownTitle.value) })
 // Through the live region that is already there: an alert that appears together with its text is not read by all readers
@@ -76,6 +87,7 @@ defineExpose({ open })
 
 <template>
   <div
+    ref="root"
     data-slot="drop-zone"
     class="aui-drop-zone"
     :class="[`aui-drop-zone--${variant}`, { 'aui-drop-zone--over': isOver, 'aui-drop-zone--compact': compact, 'aui-drop-zone--error': !!error }]"
@@ -84,13 +96,13 @@ defineExpose({ open })
     :aria-disabled="isPanel && disabled ? 'true' : undefined"
     v-on="dropHandlers"
   >
-    <slot v-if="!isPanel" />
+    <slot v-if="!isPanel" :open="open" />
     <!-- The host stays as it is under the overlay: `disabled` stops the files, not the host's own controls. -->
-    <div v-if="isPanel || isOver" data-slot="drop-zone-prompt" :aria-hidden="isPanel ? undefined : 'true'">
+    <div v-if="isPanel || isOver" data-slot="drop-zone-prompt" :aria-hidden="isPanel ? undefined : 'true'" @click="open">
       <span v-if="$slots.icon" data-slot="drop-zone-icon" aria-hidden="true"><slot name="icon" /></span>
       <span :id="`${id}-title`" data-slot="drop-zone-title">{{ shownTitle }}</span>
       <span v-if="hint" :id="`${id}-hint`" data-slot="drop-zone-hint">{{ hint }}</span>
-      <BaseButton v-if="isPanel" variant="secondary" size="sm" :disabled="disabled" :aria-describedby="describedBy" @click="open">
+      <BaseButton v-if="isPanel" variant="secondary" size="sm" :disabled="disabled" :aria-describedby="describedBy" @click.stop="open">
         {{ browseLabel }}
       </BaseButton>
       <span v-if="isPanel && error" :id="`${id}-error`" data-slot="drop-zone-error">{{ error }}</span>
@@ -136,6 +148,10 @@ defineExpose({ open })
 
 [data-slot="drop-zone-error"] {
   color: var(--aui-color-error-text);
+}
+
+.aui-drop-zone--panel:not([aria-disabled='true']) > [data-slot="drop-zone-prompt"] {
+  cursor: pointer;
 }
 
 /* ---- the overlay covers its host, and the pointer goes through it to the zone ---- */

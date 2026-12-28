@@ -12,12 +12,11 @@ from typing import Awaitable, Callable
 
 from fastapi import HTTPException, UploadFile
 
-from conversation_file_quota import file_too_large
+from conversation_file_quota import MAX_FILE_BYTES, file_too_large
 from security.upload_filename_policy import is_safe_file
 from utils.catalog_http_exceptions import raise_invalid_input
 
-# Maximum file size (50MB) - consistent with general file API
-MAX_FILE_SIZE = 50 * 1024 * 1024
+MAX_FILE_SIZE = MAX_FILE_BYTES
 
 _CHUNK_BYTES = 1024 * 1024
 

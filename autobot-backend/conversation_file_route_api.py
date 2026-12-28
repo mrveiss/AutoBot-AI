@@ -15,7 +15,7 @@ import mimetypes
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from conversation_file_quota import UploadRefused, quota_refusal, remaining_bytes, usage
+from conversation_file_quota import MAX_FILE_BYTES, UploadRefused, quota_refusal, remaining_bytes, usage
 
 logger = get_logger(__name__)
 
@@ -70,6 +70,8 @@ def with_extension(row: Dict[str, Any]) -> Dict[str, Any]:
 
 class ConversationFileRouteApi:
     """Route-facing methods, mixed into ``ConversationFileManager`` (uses its connection, lock, cache)."""
+
+    MAX_FILE_SIZE = MAX_FILE_BYTES  # bytes of one stored file
 
     async def hash_content(self, content: bytes) -> str:
         """SHA-256 of *content* (``_compute_file_hash``) in a worker thread: up to 50 MiB must not stall the loop."""

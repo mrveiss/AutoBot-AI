@@ -31,6 +31,9 @@ from fastapi import HTTPException
 
 from autobot_shared.env_registry import env
 
+#: Bytes of one stored file (``AUTOBOT_CONVERSATION_FILE_MAX_BYTES``): the upload route and the manager read it here.
+MAX_FILE_BYTES: int = int(env("AUTOBOT_CONVERSATION_FILE_MAX_BYTES"))
+
 #: Bytes one owner may keep (``AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES``).
 USER_QUOTA_BYTES: int = int(env("AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES"))
 

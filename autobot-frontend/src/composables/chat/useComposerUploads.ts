@@ -14,6 +14,7 @@ import { computed, ref, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast, ownValue, type FileRefusal } from '@autobot/ui'
 import { useChatStore } from '@/stores/useChatStore'
+import { useRuntimeFeaturesStore } from '@/stores/useRuntimeFeaturesStore'
 import { useChatController } from '@/models/controllers'
 import { formatFileSize } from '@/utils/formatHelpers'
 import { createLogger } from '@/utils/debugUtils'
@@ -25,7 +26,6 @@ import { useUploadCancel, isUploadCancelled } from '@/composables/useUploadCance
 
 const logger = createLogger('useComposerUploads')
 
-export const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
 const COMPLETE_ROW_LINGER_MS = 2000
 const NO_CHAT = '' // the attachment list of a composer with no chat open
 
@@ -51,6 +51,7 @@ export function useComposerUploads() {
   const { t } = useI18n()
   const { showToast } = useToast()
   const store = useChatStore()
+  const runtime = useRuntimeFeaturesStore()
   const controller = useChatController()
 
   const filesByChat = reactive<Record<string, File[]>>({}) // chat id -> its attached files; an empty list has no key
@@ -135,12 +136,15 @@ export function useComposerUploads() {
     }
   }
 
-  const maxSize = formatFileSize(MAX_FILE_SIZE)
+  /** The largest file the server reads; undefined until it has said so, and then no size is refused here. */
+  const maxFileBytes = computed(() => runtime.chatAttachmentMaxBytes ?? undefined)
+  const maxSize = computed(() => (maxFileBytes.value === undefined ? '' : formatFileSize(maxFileBytes.value)))
+  const dropHint = computed(() => (maxSize.value ? t('chat.input.dropHint', { max: maxSize.value }) : t('chat.input.dropHintTypes')))
   const refusalReason = ({ reason }: FileRefusal): string =>
-    reason === 'size' ? t('chat.input.refusedSize', { max: maxSize }) : t('chat.input.refusedType')
+    reason === 'size' ? t('chat.input.refusedSize', { max: maxSize.value }) : t('chat.input.refusedType')
   /** A refused file and why, in one sentence for the screen reader. */
   const refusalText = ({ file, reason }: FileRefusal): string =>
-    reason === 'size' ? t('chat.input.fileTooLarge', { name: file.name, max: maxSize }) : t('chat.input.refusedTypeNamed', { name: file.name })
+    reason === 'size' ? t('chat.input.fileTooLarge', { name: file.name, max: maxSize.value }) : t('chat.input.refusedTypeNamed', { name: file.name })
 
   const dropRefusedRows = (): void => { uploadProgress.value = uploadProgress.value.filter((u) => !u.refused) }
 
@@ -211,6 +215,6 @@ export function useComposerUploads() {
 
   return {
     attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload,
-    serverFileIds, uploadFiles, showRefused, refusalText, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles, chatsWithFiles,
+    serverFileIds, uploadFiles, showRefused, refusalText, maxFileBytes, dropHint, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles, chatsWithFiles,
   }
 }

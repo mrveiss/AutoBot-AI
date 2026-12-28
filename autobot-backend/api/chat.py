@@ -2397,7 +2397,7 @@ async def get_chat_capabilities(
                 "analytical",
             ],
             "supported_languages": ["en"],
-            "max_message_length": 50000,
+            "max_message_length": MAX_MESSAGE_LENGTH,
             "context_window": 10,
         }
 

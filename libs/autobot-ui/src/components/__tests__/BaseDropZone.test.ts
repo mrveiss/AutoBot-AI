@@ -4,7 +4,7 @@
 // BaseDropZone and useFileDrop (#22365): which drags count, one check for dropped and picked files, the picker by
 // button, and what is said about it. jsdom has no DragEvent, so a drag is a plain event with a `dataTransfer`.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import BaseDropZone from '../BaseDropZone.vue'
 import { LIVE_REGION_ID } from '../../composables/useAnnounce'
@@ -157,6 +157,16 @@ describe('the picker', () => {
     expect(click).toHaveBeenCalledTimes(2)
   })
 
+  it('is opened by a click anywhere on the panel, once', async () => {
+    render()
+    const click = vi.spyOn(wrapper.get('input[type="file"]').element as HTMLInputElement, 'click').mockImplementation(() => {})
+    await wrapper.get('[data-slot="drop-zone-title"]').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+    await wrapper.setProps({ disabled: true })
+    await wrapper.get('[data-slot="drop-zone-title"]').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps its input out of the tab order and hands it the same limits', () => {
     render({ accept: '.csv', multiple: false })
     const input = wrapper.get('input[type="file"]')
@@ -171,6 +181,47 @@ describe('the picker', () => {
     await done
     expect(reset).toHaveBeenCalledWith('')
     expect(names('files')).toEqual([['a.csv']])
+  })
+})
+
+describe('a zone that gives way to the chosen file', () => {
+  const Screen = defineComponent({
+    setup: () => ({ TEXTS, chosen: ref(false) }),
+    components: { BaseDropZone },
+    template: `
+      <button id="elsewhere">elsewhere</button>
+      <BaseDropZone v-bind="TEXTS" :variant="chosen ? 'overlay' : 'panel'" @files="chosen = true">
+        <template #default="{ open }">
+          <button id="replace" @click="open">replace</button><button id="remove" @click="chosen = false">remove</button>
+        </template>
+      </BaseDropZone>`,
+  })
+  const settle = async () => { for (let i = 0; i < 3; i++) await nextTick() }
+
+  it('keeps the focus inside, and hands `open` to the content', async () => {
+    wrapper = mount(Screen, { attachTo: document.body })
+    ;(wrapper.get('[data-slot="drop-zone"] button').element as HTMLElement).focus()
+    await pickFiles(file('a.csv')).done
+    await settle()
+    expect(document.activeElement?.id).toBe('replace')
+
+    const click = vi.spyOn(wrapper.get('input[type="file"]').element as HTMLInputElement, 'click').mockImplementation(() => {})
+    await wrapper.get('#replace').trigger('click')
+    expect(click).toHaveBeenCalledTimes(1)
+
+    ;(wrapper.get('#remove').element as HTMLElement).focus()
+    await wrapper.get('#remove').trigger('click')
+    await settle()
+    expect(document.activeElement?.textContent?.trim()).toBe('Browse files')
+  })
+
+  it('leaves the focus alone when it is elsewhere', async () => {
+    wrapper = mount(Screen, { attachTo: document.body })
+    document.getElementById('elsewhere')?.focus()
+    drag(wrapper.get('[data-slot="drop-zone"]').element, 'drop', [file('a.csv')])
+    await settle()
+    expect(wrapper.find('#replace').exists()).toBe(true)
+    expect(document.activeElement?.id).toBe('elsewhere')
   })
 })
 

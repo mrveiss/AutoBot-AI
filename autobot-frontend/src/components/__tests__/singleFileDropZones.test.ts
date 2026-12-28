@@ -75,7 +75,8 @@ describe('screens that take one file (#22365)', () => {
     await drop(file('company.json', 'application/json'))
     expect(wrapper.get('[data-testid="import-file"]').text()).toContain('company.json')
 
-    await wrapper.get('[data-testid="import-file"] button').trigger('click')
+    const clear = wrapper.findAll('[data-testid="import-file"] button').find((b) => b.text() === en.llc.portability.clearFile)
+    await clear!.trigger('click')
     expect(wrapper.find('[data-testid="import-file"]').exists()).toBe(false)
   })
 

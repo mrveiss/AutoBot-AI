@@ -291,6 +291,20 @@ register_env_var(
 )
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_MAX_BYTES",
+        type=int,
+        default=50 * 1024 * 1024,
+        range=(1, None),
+        description=(
+            "Bytes of one file that a conversation stores (conversation_file_quota.py, #22202). How much of a file "
+            "the chat reads is AUTOBOT_CHAT_ATTACHMENT_MAX_FILE_BYTES. Minimum 1."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES",
         type=int,
         default=1073741824,

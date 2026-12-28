@@ -15,9 +15,9 @@
       ref="dropZone"
       variant="overlay"
       :title="$t('chat.input.dropTitle')"
-      :hint="$t('chat.input.dropHint', { max: formatFileSize(MAX_FILE_SIZE) })"
+      :hint="dropHint"
       :accept="ACCEPTED_FILE_TYPES"
-      :max-size="MAX_FILE_SIZE"
+      :max-size="maxFileBytes"
       :disabled="isDisabled"
       :refusal-text="refusalText"
       class="flex flex-col gap-2 rounded-[var(--aui-radius-lg)] border bg-[var(--aui-color-surface)] p-3 transition-colors"
@@ -155,12 +155,11 @@ import { BaseDropZone } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import type { MultiModalResponse } from '@/utils/VisionMultimodalApiClient'
-import { formatFileSize } from '@/utils/formatHelpers'
 import { useStopGeneration } from '@/composables/useStopGeneration'
 import { useThinkingMode } from '@/composables/useThinkingMode'
 import { useChatModelSelection } from '@/composables/chat/useChatModelSelection'
 import { useChatKnowledge } from '@/composables/chat/useChatKnowledge'
-import { MAX_FILE_SIZE, useComposerUploads } from '@/composables/chat/useComposerUploads'
+import { useComposerUploads } from '@/composables/chat/useComposerUploads'
 import { useComposerVoice } from '@/composables/chat/useComposerVoice'
 import { useComposerSend } from '@/composables/chat/useComposerSend'
 import { MAX_CHARACTERS, isImeKey, resetTextareaHeight, useComposerInput } from '@/composables/chat/useComposerInput'
@@ -206,7 +205,7 @@ const showPresetsModal = ref(false)
 const messageQueueLength = ref(0) // no producer yet: nothing queues chat messages
 
 const { enabled: useKnowledge } = useChatKnowledge()
-const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, uploadFiles, showRefused, refusalText, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
+const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, uploadFiles, showRefused, refusalText, maxFileBytes, dropHint, dismissUpload, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
   useComposerUploads()
 const { stopping, failed: stopFailed, stop } = useStopGeneration()
 const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(messageText)

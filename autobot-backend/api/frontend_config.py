@@ -25,8 +25,10 @@ from fastapi import APIRouter
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
+from chat_workflow import limits as chat_limits
 from constants.network_constants import NetworkConstants
 from constants.path_constants import PathConstants
+from conversation_file_quota import MAX_FILE_BYTES
 from services.config_service import ConfigService
 
 router = APIRouter()
@@ -150,6 +152,15 @@ def _build_timeouts_config(source: Dict[str, Any]) -> Dict[str, int]:
     }
 
 
+def _build_limits_config() -> Dict[str, int]:
+    """
+    The largest file the chat reads from an attachment, so the message box keeps no copy of it (#22202).
+
+    A file the chat would not read is refused before it is uploaded; one that is too large to store is refused as well.
+    """
+    return {"chat_attachment_max_bytes": min(chat_limits.ATTACHMENT_MAX_FILE_BYTES, MAX_FILE_BYTES)}
+
+
 def _build_fallback_config() -> Dict[str, Any]:
     """
     Build fallback frontend config when primary config fails.
@@ -191,6 +202,7 @@ def _build_fallback_config() -> Dict[str, Any]:
         "features": _build_features_config(features_config),
         "ui": _build_ui_config(ui_config),
         "performance": _build_performance_config(performance_config),
+        "limits": _build_limits_config(),
     }
 
 
@@ -230,6 +242,7 @@ async def get_frontend_config():
             "features": _build_features_config(full_config.get("features", {})),
             "ui": _build_ui_config(full_config.get("ui", {})),
             "performance": _build_performance_config(full_config.get("performance", {})),
+            "limits": _build_limits_config(),
         }
 
         logger.info("Frontend configuration provided successfully")

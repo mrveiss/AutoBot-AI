@@ -69,11 +69,14 @@
           @refused="showToast(refusalText($event[0]), 'error')"
         >
           <template #icon><Icon name="cloud-upload-alt" /></template>
-          <div v-if="importFile" class="flex flex-wrap items-center gap-3 rounded-lg border border-autobot-border p-4" data-testid="import-file">
-            <Icon name="file" />
-            <span class="min-w-0 flex-1 break-all text-sm">{{ importFile.name }}</span>
-            <BaseButton variant="outline" size="xs" @click="clearFile">{{ t('llc.portability.clearFile') }}</BaseButton>
-          </div>
+          <template #default="{ open }">
+            <div v-if="importFile" class="flex flex-wrap items-center gap-3 rounded-lg border border-autobot-border p-4" data-testid="import-file">
+              <Icon name="file" />
+              <span class="min-w-0 flex-1 break-all text-sm">{{ importFile.name }}</span>
+              <BaseButton variant="outline" size="xs" @click="open">{{ t('ui.fileDrop.replace') }}</BaseButton>
+              <BaseButton variant="outline" size="xs" @click="clearFile">{{ t('llc.portability.clearFile') }}</BaseButton>
+            </div>
+          </template>
         </BaseDropZone>
 
         <!-- Preview button -->

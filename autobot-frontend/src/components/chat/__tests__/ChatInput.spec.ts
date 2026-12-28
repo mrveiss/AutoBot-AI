@@ -45,13 +45,17 @@ vi.mock('@/composables/useThinkingMode', async () => {
 
 import ChatInput from '../ChatInput.vue'
 import { useChatStore } from '@/stores/useChatStore'
+import { useRuntimeFeaturesStore } from '@/stores/useRuntimeFeaturesStore'
 import { resetChatKnowledgeState, useChatKnowledge } from '@/composables/chat/useChatKnowledge'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const stub = (name: string) => ({ name, template: `<span data-stub="${name}" />` })
 
-function render(overseer = false) {
+const TEN_MB = 10 * 1024 * 1024
+
+function render(overseer = false, limit: number | null = TEN_MB) {
   setActivePinia(createPinia())
+  useRuntimeFeaturesStore().chatAttachmentMaxBytes = limit
   return mount(ChatInput, {
     attachTo: document.body,
     global: {
@@ -171,10 +175,17 @@ describe('files dropped on the composer (#22202)', () => {
     w.unmount()
   })
 
+  it('names no size while the server has not said its limit', async () => {
+    const w = render(false, null)
+    await drag(w, 'dragenter')
+    expect(w.get('[data-slot="drop-zone-hint"]').text()).toBe(en.chat.input.dropHintTypes)
+    w.unmount()
+  })
+
   it('checks them as it checks picked ones, and names a refused one in the list', async () => {
     const w = render()
     const big = new File(['x'], 'big.pdf')
-    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    Object.defineProperty(big, 'size', { value: TEN_MB + 1 })
     await drag(w, 'drop', [new File(['x'], 'setup.exe'), big])
     const rows = w.findAll('[data-testid="composer-upload"]').map((row) => row.text())
     expect(rows).toEqual([

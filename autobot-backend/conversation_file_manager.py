@@ -70,7 +70,6 @@ class ConversationFileManager(ConversationFileRouteApi):
     CACHE_DB = 2  # Redis database for session file caching
     CACHE_TTL = TTL_1_HOUR
     CACHE_KEY_PREFIX = "conv_files:"
-    MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB max file size
     CLEANUP_DAYS = 30  # Schedule cleanup 30 days after session end
     SESSION_DIR_PREFIX = "sessions"  # Issue #70: Session-isolated file storage
 

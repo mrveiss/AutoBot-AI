@@ -39,7 +39,7 @@
           :refusal-text="refusalText"
           data-testid="slm-themes-drop"
           @files="install($event[0])"
-          @refused="notice = { variant: 'error', text: refusalText($event[0]) }"
+          @refused="showRefused"
         />
       </BaseCard>
 
@@ -122,6 +122,13 @@ async function load(): Promise<void> {
 const refusalText = ({ file, reason }: FileRefusal): string =>
   reason === 'count' ? t(`${NS}.oneOnly`, { name: file.name }) : t(`${NS}.notZip`)
 
+/** The package left out of a drop of several; it is still named once the other one is installed. */
+const leftOut = ref('')
+function showRefused(refusals: FileRefusal[]): void {
+  leftOut.value = refusalText(refusals[0])
+  notice.value = { variant: 'error', text: leftOut.value }
+}
+
 /** The reason a write failed, in words: the proxy's size cap, a non-admin session, the main app down, else the backend's own detail. */
 function failureText(e: unknown, fallback: string): string {
   if (isHttpError(e) && e.status === UPLOAD_TOO_LARGE_STATUS) return t(`${NS}.tooLarge`)
@@ -132,10 +139,12 @@ function failureText(e: unknown, fallback: string): string {
 
 async function install(file: File): Promise<void> {
   notice.value = null
+  leftOut.value = ''
   installing.value = true
   try {
     const installed = await api.install(file)
-    notice.value = { variant: 'success', text: t(`${NS}.installedOk`, { name: installed.name, version: installed.version }) }
+    const done = t(`${NS}.installedOk`, { name: installed.name, version: installed.version })
+    notice.value = { variant: 'success', text: [done, leftOut.value].filter(Boolean).join(' ') }
   } catch (e) {
     notice.value = { variant: 'error', text: failureText(e, t(`${NS}.installFailed`)) }
     installing.value = false

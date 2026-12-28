@@ -446,6 +446,7 @@
       "stopHint": "Esc to stop the reply",
       "dropTitle": "Drop files to attach",
       "dropHint": "Text, PDF, Word, CSV, JSON and images, up to {max} each",
+      "dropHintTypes": "Text, PDF, Word, CSV, JSON and images",
       "refusedSize": "Failed · over {max}",
       "refusedType": "Failed · this type of file can't be attached",
       "refusedTypeNamed": "File \"{name}\" can't be attached: its type isn't accepted",
@@ -6771,7 +6772,8 @@
       "browse": "Browse files",
       "browseOne": "Choose a file",
       "oneOnly": "Only one file can be taken at a time, so \"{name}\" was left out",
-      "remove": "Remove {name}"
+      "remove": "Remove {name}",
+      "replace": "Replace"
     },
     "toastContainer": {
       "notifications": "Notifications",

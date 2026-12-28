@@ -23,12 +23,15 @@ export interface RuntimeFeatures {
 
 interface FrontendConfigResponse {
   features?: Partial<RuntimeFeatures>
+  limits?: { chat_attachment_max_bytes?: number }
 }
 
 export const useRuntimeFeaturesStore = defineStore('runtimeFeatures', () => {
   // Default fail-closed for deployment-gated modules: hidden until the backend
   // confirms availability, so deployments without company mode never surface a 503 view.
   const features = ref<RuntimeFeatures>({ company_os_enabled: false })
+  // The largest file the chat reads (#22202). Null while unknown: the message box then checks no size, the server does.
+  const chatAttachmentMaxBytes = ref<number | null>(null)
   const isLoaded = ref(false)
   const isLoading = ref(false)
 
@@ -43,6 +46,7 @@ export const useRuntimeFeaturesStore = defineStore('runtimeFeatures', () => {
       features.value = {
         company_os_enabled: resp?.features?.company_os_enabled === true,
       }
+      chatAttachmentMaxBytes.value = resp?.limits?.chat_attachment_max_bytes ?? null
       isLoaded.value = true
     } catch (err) {
       // Leave defaults (fail-closed) on failure; surface for diagnostics only.
@@ -54,6 +58,7 @@ export const useRuntimeFeaturesStore = defineStore('runtimeFeatures', () => {
 
   return {
     features,
+    chatAttachmentMaxBytes,
     isLoaded,
     isLoading,
     companyOsEnabled,

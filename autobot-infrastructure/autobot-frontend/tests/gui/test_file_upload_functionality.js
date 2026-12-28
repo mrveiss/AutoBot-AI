@@ -50,37 +50,20 @@ test.describe('File Upload Functionality', () => {
     console.log('✅ File browser interface is accessible');
   });
 
-  test('should have both hidden and visible file input elements', async ({ page }) => {
-    console.log('🧪 Testing file input element presence...');
-
-    // Navigate to file browser
+  test('should take files through one hidden input', async ({ page }) => {
     await page.goto('http://localhost:3000');
 
-    // Look for file browser component
     const fileBrowser = page.locator('.file-browser');
     await expect(fileBrowser).toBeVisible({ timeout: 15000 });
 
-    // Check for hidden file input (legacy)
-    const hiddenFileInput = page.locator('input[data-testid="file-upload-input"]');
-    await expect(hiddenFileInput).toBeAttached();
-
-    // Verify it's hidden
-    const isHidden = await hiddenFileInput.evaluate(el => {
-      const style = window.getComputedStyle(el);
-      return style.display === 'none';
-    });
-    expect(isHidden).toBe(true);
-
-    // Check for visible file input (new)
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
-    await expect(visibleFileInput).toBeVisible();
-    await expect(visibleFileInput).toHaveAttribute('type', 'file');
-
-    console.log('✅ Both file input elements are present and configured correctly');
+    // The header's Upload button opens it, and files dropped on the list pass the same check (#22365).
+    const fileInput = fileBrowser.locator('input[type="file"]');
+    await expect(fileInput).toHaveCount(1);
+    await expect(fileInput).toBeHidden();
   });
 
-  test('should handle file upload via visible file input', async ({ page }) => {
-    console.log('🧪 Testing direct file upload via visible input...');
+  test('should upload the files handed to the input', async ({ page }) => {
+    console.log('🧪 Testing upload through the file input...');
 
     // Navigate to file browser
     await page.goto('http://localhost:3000');
@@ -93,13 +76,13 @@ test.describe('File Upload Functionality', () => {
     const testFileContent = 'This is a test file for upload functionality testing.';
 
     // Use Playwright's file upload capability
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
+    const fileInput = page.locator('.file-browser input[type="file"]');
 
     // Create a temporary file for testing
     const testFilePath = path.join(__dirname, '..', 'fixtures', testFileName);
 
     // Set the files on the input (simulates file selection)
-    await visibleFileInput.setInputFiles({
+    await fileInput.setInputFiles({
       name: testFileName,
       mimeType: 'text/plain',
       buffer: Buffer.from(testFileContent)
@@ -108,7 +91,7 @@ test.describe('File Upload Functionality', () => {
     // Wait for upload processing
     await page.waitForTimeout(2000);
 
-    console.log('✅ File upload via visible input completed');
+    console.log('✅ File upload through the input completed');
   });
 
   test('should handle file upload via upload button', async ({ page }) => {
@@ -157,7 +140,7 @@ test.describe('File Upload Functionality', () => {
     const invalidFileName = 'malicious.exe';
     const invalidFileContent = 'Fake executable content';
 
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
+    const fileInput = page.locator('.file-browser input[type="file"]');
 
     // Listen for console errors or alerts
     let alertMessage = '';
@@ -167,7 +150,7 @@ test.describe('File Upload Functionality', () => {
     });
 
     // Try to upload invalid file
-    await visibleFileInput.setInputFiles({
+    await fileInput.setInputFiles({
       name: invalidFileName,
       mimeType: 'application/octet-stream',
       buffer: Buffer.from(invalidFileContent)
@@ -199,8 +182,8 @@ test.describe('File Upload Functionality', () => {
     const testFileName = 'refresh-test.txt';
     const testFileContent = 'File for testing refresh functionality.';
 
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
-    await visibleFileInput.setInputFiles({
+    const fileInput = page.locator('.file-browser input[type="file"]');
+    await fileInput.setInputFiles({
       name: testFileName,
       mimeType: 'text/plain',
       buffer: Buffer.from(testFileContent)
@@ -240,10 +223,10 @@ test.describe('File Upload Functionality', () => {
       await dialog.accept();
     });
 
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
+    const fileInput = page.locator('.file-browser input[type="file"]');
 
     try {
-      await visibleFileInput.setInputFiles({
+      await fileInput.setInputFiles({
         name: largeFileName,
         mimeType: 'text/plain',
         buffer: Buffer.from(largeFileContent)
@@ -270,24 +253,10 @@ test.describe('File Upload Functionality', () => {
     const fileBrowser = page.locator('.file-browser');
     await expect(fileBrowser).toBeVisible({ timeout: 15000 });
 
-    // Check ARIA labels
-    const visibleFileInput = page.locator('input[data-testid="visible-file-upload-input"]');
-    await expect(visibleFileInput).toHaveAttribute('aria-label', 'Visible file upload input');
-
-    const hiddenFileInput = page.locator('input[data-testid="file-upload-input"]');
-    await expect(hiddenFileInput).toHaveAttribute('aria-label', 'File upload input');
-
-    // Check for proper labeling
-    const label = page.locator('label[for="visible-file-input"]');
-    await expect(label).toBeVisible();
-
-    // Test keyboard navigation
-    await visibleFileInput.focus();
-    await expect(visibleFileInput).toBeFocused();
-
-    // Test tab navigation
-    await page.keyboard.press('Tab');
-    // Should move to next focusable element
+    // The input is out of the tab order; the button that opens it is not.
+    const uploadButton = page.locator('button[aria-label="Upload file"]');
+    await uploadButton.focus();
+    await expect(uploadButton).toBeFocused();
 
     console.log('✅ File input accessibility test completed');
   });
