@@ -174,12 +174,14 @@ async def test_the_requester_gets_400_and_the_other_admin_then_succeeds(factory)
         audit.patch(),
         patch("events.bus.publish_event", AsyncMock()),
     ):
-        assert _gates_client(factory, _ADMIN).post(url, json={}).status_code == 400
+        read = _gates_client(factory, _ADMIN).get(url.removesuffix("/approve")).json()["content_version"]
+        body = {"content_version": read}
+        assert _gates_client(factory, _ADMIN).post(url, json=body).status_code == 400
         [row] = await _rows(factory, Approval)
         assert (row.status, row.decided_by_user) == ("pending", None)
         assert await _rows(factory, ApprovalComment) == []
         assert not audit.awaited
-        assert _gates_client(factory, _OTHER).post(url, json={}).status_code == 200
+        assert _gates_client(factory, _OTHER).post(url, json=body).status_code == 200
     [row] = await _rows(factory, Approval)
     assert row.status == "approved"
     bodies = [c.body for c in await _rows(factory, ApprovalComment) if not c.body.startswith("Status ")]

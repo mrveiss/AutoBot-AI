@@ -1,0 +1,273 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A decision names the version of the approval that was read (#23882).
+
+The real routes and services over SQLite: an outdated version changes nothing and answers 409, the check is
+part of the claiming write, and a destructive approval is not decided without a version.
+"""
+
+# flake8: noqa: F811 -- fixtures imported from the support module are re-bound as parameters
+from __future__ import annotations
+
+import uuid
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI, HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from api import approval_gates
+from api.approval_decision_refusals import VERSION_REQUIRED, require_named_version
+from api.user_management.dependencies import get_db_session
+from llc.models.enums import ApprovalType
+from llc.tests.approval_enforcement_support_test import _edges  # noqa: F401 -- autouse fixture
+from llc.tests.approval_enforcement_support_test import activity  # noqa: F401 -- fixture
+from llc.tests.approval_enforcement_support_test import session_factory  # noqa: F401 -- fixture
+from llc.tests.approval_enforcement_support_test import _BOARD, _board_app, _live_member, _post, _request, _rows
+from models.approval import (
+    DESTRUCTIVE_APPROVAL_TYPES,
+    Approval,
+    ApprovalComment,
+    ApprovalStatus,
+    TaskApprovalLink,
+)
+from services import approval_gate_service
+from services.approval_execution import registered_action_proposers
+from services.approval_gate_service import ApprovalGateService
+from services.approval_version import ApprovalContentChanged, content_version
+
+
+@pytest_asyncio.fixture
+async def factory(tmp_path):  # noqa: ANN001, ANN201
+    # A file, so the decider and whoever changes the content hold two connections.
+    eng = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/a.db")  # canonical: ignore py-adhoc-db-engine
+    async with eng.begin() as conn:
+        for model in (Approval, ApprovalComment, TaskApprovalLink):
+            await conn.run_sync(model.__table__.create)
+    with patch("events.bus.publish_event", AsyncMock()):
+        yield async_sessionmaker(eng, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
+    await eng.dispose()
+
+
+async def _stored(
+    factory, approval_type: str = "workflow_gate", status: str = "pending", context: object = None
+) -> uuid.UUID:
+    async with factory() as session:
+        row = Approval(title="t", description="as read", approval_type=approval_type, status=status)
+        row.context = {"n": 1} if context is None else context
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
+async def _row(factory, approval_id: uuid.UUID) -> Approval:
+    async with factory() as session:
+        return await session.get(Approval, approval_id)
+
+
+async def _change(factory, approval_id: uuid.UUID, **values) -> None:
+    async with factory() as session:
+        await session.execute(update(Approval).where(Approval.id == approval_id).values(**values))
+        await session.commit()
+
+
+async def _untouched(factory, approval_id: uuid.UUID) -> None:
+    row = await _row(factory, approval_id)
+    assert (row.status, row.decided_by_user, row.decided_at) == ("pending", None, None)
+    async with factory() as session:
+        assert (await session.execute(select(ApprovalComment))).scalars().all() == []
+
+
+async def _call(factory, method: str, path: str, body: dict | None = None):
+    app = FastAPI()
+    app.include_router(approval_gates.router, prefix="/api")
+
+    async def _session():
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = _session
+    app.dependency_overrides[approval_gates.get_current_user] = lambda: {
+        "id": str(_BOARD),
+        "username": "ann",
+        "auth_method": "session",
+    }
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        return await client.request(method, f"/api/approval-gates/{path}", json=body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["approve", "reject", "request-revision"])
+async def test_an_outdated_version_changes_nothing_and_answers_409_with_the_new_content(factory, action) -> None:
+    approval_id = await _stored(factory)
+    read = (await _call(factory, "GET", str(approval_id))).json()["content_version"]
+    await _change(factory, approval_id, description="rewritten")
+
+    response = await _call(factory, "POST", f"{approval_id}/{action}", {"content_version": read, "comment": "ok"})
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["approval"]["description"] == "rewritten"
+    assert detail["content_version"] == detail["approval"]["content_version"] != read
+    await _untouched(factory, approval_id)
+
+
+@pytest.mark.asyncio
+async def test_the_version_that_was_read_decides(factory) -> None:
+    approval_id = await _stored(factory, ApprovalType.DESTRUCTIVE_ACTION.value)
+    read = (await _call(factory, "GET", str(approval_id))).json()["content_version"]
+
+    response = await _call(factory, "POST", f"{approval_id}/approve", {"content_version": read})
+
+    assert response.status_code == 200, response.text
+    assert (await _row(factory, approval_id)).status == "approved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approval_type", DESTRUCTIVE_APPROVAL_TYPES)
+@pytest.mark.parametrize("action", ["approve", "reject", "request-revision"])
+async def test_a_destructive_approval_is_not_decided_without_a_version(factory, approval_type, action) -> None:
+    approval_id = await _stored(factory, approval_type)
+
+    response = await _call(factory, "POST", f"{approval_id}/{action}", {})
+
+    assert response.status_code == 409, response.text
+    await _untouched(factory, approval_id)
+
+
+@pytest.mark.asyncio
+async def test_another_type_is_still_decided_without_a_version(factory) -> None:
+    approval_id = await _stored(factory)
+    assert (await _call(factory, "POST", f"{approval_id}/approve", {})).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [True, False])
+async def test_a_change_between_the_review_and_the_write_is_not_approved(factory, named) -> None:
+    """The second-person rule is judged on one content; the claim matches no other (the comment on #23882)."""
+    approval_id = await _stored(factory)
+    read = content_version(await _row(factory, approval_id)) if named else None
+
+    async def _review_then_refresh(approval, session, decider) -> bool:
+        await _change(factory, approval_id, context={"n": 2})
+        return False
+
+    with patch.object(approval_gate_service, "review_decision", _review_then_refresh):
+        async with factory() as session:
+            with pytest.raises(ApprovalContentChanged) as refused:
+                await ApprovalGateService(session).approve(
+                    approval_id, "ann", author_type="human", content_version=read
+                )
+    assert refused.value.approval.context == {"n": 2}
+    await _untouched(factory, approval_id)
+
+
+@pytest.mark.asyncio
+async def test_a_status_change_after_the_read_is_a_new_version(factory) -> None:
+    approval_id = await _stored(factory)
+    read = content_version(await _row(factory, approval_id))
+    await _change(factory, approval_id, status=ApprovalStatus.REVISION_REQUESTED.value)
+
+    response = await _call(factory, "POST", f"{approval_id}/approve", {"content_version": read})
+
+    assert response.status_code == 409, response.text
+    assert (await _row(factory, approval_id)).status == "revision_requested"
+
+
+async def _company_approval(session_factory, gate: ApprovalType) -> uuid.UUID:
+    await _live_member(session_factory, _BOARD, "owner")
+    return await _request(session_factory, gate, {"summary": "as read"})
+
+
+def _decide_url(approval_id: uuid.UUID) -> str:
+    return f"/api/llc/approvals/{approval_id}/decide"
+
+
+@pytest.mark.asyncio
+async def test_a_company_decision_on_an_outdated_version_is_409(session_factory) -> None:
+    approval_id = await _company_approval(session_factory, ApprovalType.STRATEGY)
+    (row,) = await _rows(session_factory, Approval)
+    read = content_version(row)
+    await _change(session_factory, approval_id, context={"summary": "rewritten"})
+    app = _board_app(session_factory, user_id=_BOARD)
+
+    response = await _post(app, _decide_url(approval_id), {"decision": "approved", "content_version": read})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["approval"]["payload"] == {"summary": "rewritten"}
+    (row,) = await _rows(session_factory, Approval)
+    assert (row.status, row.decided_by_user) == ("pending", None)
+
+
+@pytest.mark.asyncio
+async def test_a_destructive_company_approval_needs_the_version(session_factory) -> None:
+    approval_id = await _company_approval(session_factory, ApprovalType.DESTRUCTIVE_ACTION)
+    app = _board_app(session_factory, user_id=_BOARD)
+
+    unnamed = await _post(app, _decide_url(approval_id), {"decision": "rejected"})
+    (row,) = await _rows(session_factory, Approval)
+    assert (unnamed.status_code, row.status) == (409, "pending")
+
+    body = {"decision": "rejected", "content_version": content_version(row)}
+    named = await _post(app, _decide_url(approval_id), body)
+    assert named.status_code == 200, named.text
+
+
+def _refusal(response) -> dict:
+    assert response.status_code == 409, response.text
+    return response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_an_action_filed_as_a_workflow_gate_needs_the_version(factory) -> None:
+    approval_id = await _stored(factory, context={"action": "test.action_23882"})
+
+    assert _refusal(await _call(factory, "POST", f"{approval_id}/approve", {})) == {"message": VERSION_REQUIRED}
+    await _untouched(factory, approval_id)
+
+    read = (await _call(factory, "GET", str(approval_id))).json()["content_version"]
+    response = await _call(factory, "POST", f"{approval_id}/approve", {"content_version": read})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+async def test_a_company_action_filed_as_a_workflow_gate_needs_the_version(session_factory) -> None:
+    await _live_member(session_factory, _BOARD, "owner")
+    approval_id = await _request(session_factory, ApprovalType.WORKFLOW_GATE, {"action": "test.action_23882"})
+    app = _board_app(session_factory, user_id=_BOARD)
+
+    unnamed = await _post(app, _decide_url(approval_id), {"decision": "approved"})
+    assert _refusal(unnamed) == {"message": VERSION_REQUIRED}
+    (row,) = await _rows(session_factory, Approval)
+    assert row.status == "pending"
+
+    body = {"decision": "approved", "content_version": content_version(row)}
+    named = await _post(app, _decide_url(approval_id), body)
+    assert named.status_code == 200, named.text
+
+
+def test_every_registered_action_needs_the_version() -> None:
+    """Walks the registry the two routers fill on import, so a new action is covered without editing this."""
+    actions = registered_action_proposers()
+    assert actions
+    for action in actions:
+        row = Approval(approval_type="workflow_gate", context={"action": action})
+        with pytest.raises(HTTPException):
+            require_named_version(row, None)
+
+
+@pytest.mark.parametrize("context", [{"action": ""}, {"action": 0}, {"action": ["x"]}, {"action": {}}, [], "text"])
+def test_an_odd_action_or_context_needs_the_version(context) -> None:
+    with pytest.raises(HTTPException) as refused:
+        require_named_version(Approval(approval_type="workflow_gate", context=context), None)
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.parametrize("context", [None, {}, {"n": 1}, {"action": None}])
+def test_an_ordinary_gate_is_still_decided_without_a_version(context) -> None:
+    require_named_version(Approval(approval_type="workflow_gate", context=context), None)

@@ -9,13 +9,15 @@ CRUD and lifecycle endpoints for human-in-the-loop approval gates.
 """
 
 import uuid
-from typing import List
+from typing import Awaitable, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.approval_decision_refusals import content_changed, require_named_version
 from api.approval_gates_approver import require_action_approver_role
+from api.approval_gates_nested import build_comments, build_task_links
 from api.approval_gates_requester import (
     display_requester,
     requester_is_caller,
@@ -46,6 +48,7 @@ from models.approval import ApprovalSource, ApprovalStatus, ApprovalType
 from services.ai_line_change_action import register_ai_line_change_action
 from services.approval_execution import context_change_violation, is_registered_action, is_server_only_action
 from services.approval_gate_service import ApprovalGateService
+from services.approval_version import ApprovalContentChanged, content_version
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
@@ -78,38 +81,6 @@ register_workflow_step_resume()  # #20917: a person's approval is what releases 
 
 
 # -- Helpers -----------------------------------------------------------
-def _build_comments(approval) -> List[ApprovalCommentResponse]:
-    """Build comment responses from approval ORM object (#1402)."""
-    comments = []
-    for c in getattr(approval, "comments", []) or []:
-        comments.append(
-            ApprovalCommentResponse(
-                id=str(c.id),
-                approval_id=str(c.approval_id),
-                author=c.author,
-                author_type=c.author_type,
-                body=c.body,
-                created_at=(c.created_at.isoformat() if c.created_at else None),
-            )
-        )
-    return comments
-
-
-def _build_task_links(approval) -> List[TaskApprovalLinkResponse]:
-    """Build task link responses from approval ORM object (#1402)."""
-    task_links = []
-    for tl in getattr(approval, "task_links", []) or []:
-        task_links.append(
-            TaskApprovalLinkResponse(
-                id=str(tl.id),
-                approval_id=str(tl.approval_id),
-                task_id=tl.task_id,
-                task_type=tl.task_type,
-            )
-        )
-    return task_links
-
-
 def _to_response(approval, names: dict[str, str] | None = None) -> ApprovalGateResponse:
     """Convert an Approval ORM object to a response dict."""
     return ApprovalGateResponse(
@@ -132,8 +103,9 @@ def _to_response(approval, names: dict[str, str] | None = None) -> ApprovalGateR
         expires_at=(approval.expires_at.isoformat() if approval.expires_at else None),
         payload_hash=approval.payload_hash,
         resume_ref=approval.resume_ref,
-        comments=_build_comments(approval),
-        task_links=_build_task_links(approval),
+        content_version=content_version(approval),
+        comments=build_comments(approval),
+        task_links=build_task_links(approval),
     )
 
 
@@ -145,6 +117,17 @@ async def _respond(session: AsyncSession, approvals: list) -> list[ApprovalGateR
 
 async def _respond_one(session: AsyncSession, approval) -> ApprovalGateResponse:
     return (await _respond(session, [approval]))[0]
+
+
+async def _decided(session: AsyncSession, decision: Awaitable) -> ApprovalGateResponse:
+    """Await a service decision and answer it: the decided row, 409 with the new content, or the fixed 400."""
+    try:
+        approval = await decision
+    except ApprovalContentChanged as exc:
+        raise content_changed(await _respond_one(session, exc.approval)) from None
+    except ValueError:
+        raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
+    return await _respond_one(session, approval)
 
 
 def _user_uuid(current_user: dict) -> uuid.UUID | None:
@@ -379,18 +362,15 @@ async def approve(
     svc = ApprovalGateService(session)
     visible = await _require_visible(svc, approval_id, current_user)
     await require_action_approver_role(visible, current_user)
+    require_named_version(visible, body.content_version)
     username = current_user.get("username", "unknown")
-    try:
-        approval = await svc.approve(
-            approval_id,
-            username,
-            body.comment,
-            author_type=classify_author_type(current_user),
-            decider_id=_user_uuid(current_user),
-        )
-    except ValueError:
-        raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return await _respond_one(session, approval)
+    decision = svc.approve(
+        *(approval_id, username, body.comment),
+        author_type=classify_author_type(current_user),
+        decider_id=_user_uuid(current_user),
+        content_version=body.content_version,
+    )
+    return await _decided(session, decision)
 
 
 @router.post(
@@ -411,18 +391,15 @@ async def reject(
     """Reject a pending approval gate (#1402); only a person may (#17042)."""
     require_interactive_human(current_user, "approval gate reject")
     svc = ApprovalGateService(session)
-    await _require_visible(svc, approval_id, current_user)
+    visible = await _require_visible(svc, approval_id, current_user)
+    require_named_version(visible, body.content_version)
     username = current_user.get("username", "unknown")
-    try:
-        approval = await svc.reject(
-            approval_id,
-            username,
-            body.comment,
-            author_type=classify_author_type(current_user),
-        )
-    except ValueError:
-        raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return await _respond_one(session, approval)
+    decision = svc.reject(
+        *(approval_id, username, body.comment),
+        author_type=classify_author_type(current_user),
+        content_version=body.content_version,
+    )
+    return await _decided(session, decision)
 
 
 @router.post(
@@ -443,18 +420,15 @@ async def request_revision(
     """Request revision on a pending approval gate (#1402); only a person may (#17042)."""
     require_interactive_human(current_user, "approval gate request_revision")
     svc = ApprovalGateService(session)
-    await _require_visible(svc, approval_id, current_user)
+    visible = await _require_visible(svc, approval_id, current_user)
+    require_named_version(visible, body.content_version)
     username = current_user.get("username", "unknown")
-    try:
-        approval = await svc.request_revision(
-            approval_id,
-            username,
-            body.comment,
-            author_type=classify_author_type(current_user),
-        )
-    except ValueError:
-        raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
-    return await _respond_one(session, approval)
+    decision = svc.request_revision(
+        *(approval_id, username, body.comment),
+        author_type=classify_author_type(current_user),
+        content_version=body.content_version,
+    )
+    return await _decided(session, decision)
 
 
 @router.post(

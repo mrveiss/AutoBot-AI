@@ -41,6 +41,8 @@ class ApprovalTransitionRequest(BaseModel):
     """Request body for approve / reject / request-revision."""
 
     comment: str | None = None
+    # What was read (``ApprovalGateResponse.content_version``); needed for destructive types and actions (#23882).
+    content_version: str | None = None
 
 
 class ApprovalResubmitRequest(BaseModel):
@@ -107,5 +109,6 @@ class ApprovalGateResponse(BaseModel):
     expires_at: str | None = None
     payload_hash: str | None = None
     resume_ref: str | None = None
+    content_version: str | None = None  # send it back with a decision (#23882)
     comments: List[ApprovalCommentResponse] = Field(default_factory=list)
     task_links: List[TaskApprovalLinkResponse] = Field(default_factory=list)

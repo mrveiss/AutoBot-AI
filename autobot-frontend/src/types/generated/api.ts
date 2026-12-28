@@ -41688,6 +41688,8 @@ export interface components {
             decision: components["schemas"]["ApprovalStatus"];
             /** Decided By Agent Id */
             decided_by_agent_id?: string | null;
+            /** Content Version */
+            content_version?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -41738,6 +41740,8 @@ export interface components {
             payload_hash?: string | null;
             /** Resume Ref */
             resume_ref?: string | null;
+            /** Content Version */
+            content_version?: string | null;
             /** Comments */
             comments?: components["schemas"]["ApprovalCommentResponse"][];
             /** Task Links */
@@ -41825,6 +41829,8 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+            /** Content Version */
+            content_version?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -41853,6 +41859,8 @@ export interface components {
         ApprovalTransitionRequest: {
             /** Comment */
             comment?: string | null;
+            /** Content Version */
+            content_version?: string | null;
         } & {
             [key: string]: unknown;
         };

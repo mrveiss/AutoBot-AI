@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.approval_decision_refusals import content_changed, require_named_version
 from api.user_management.dependencies import get_current_user, require_org_context
 from api.user_management.human_decider import require_interactive_human
 from autobot_shared.http_refusal import fixed_refusal, http_refusal
@@ -27,6 +28,7 @@ from llc.deps import SESSION_DEP, assert_company_access, load_authorized, servic
 from models.approval import Approval
 from services.ai_line_change_action import ACTION as LINE_CHANGE_ACTION
 from services.approval_execution import is_server_only_action, run_post_approval_actions, set_verified_decider
+from services.approval_version import ApprovalContentChanged, content_version
 from services.project_backfill_action import ACTION as PROJECT_BACKFILL_ACTION
 from user_management.services import TenantContext
 
@@ -72,6 +74,8 @@ class ApprovalDecision(BaseModel):
     # Kept so older clients that still send it are logged rather than silently
     # accepted or rejected.
     decided_by_agent_id: Optional[uuid.UUID] = None
+    # What the decider read (``ApprovalResponse.content_version``); required for destructive types and actions (#23882).
+    content_version: Optional[str] = None
 
 
 class ApprovalResponse(BaseModel):
@@ -85,6 +89,7 @@ class ApprovalResponse(BaseModel):
     decided_at: Optional[str]
     created_at: str
     updated_at: str
+    content_version: Optional[str] = None  # send it back with a decision (#23882)
 
     model_config = {"from_attributes": True}
 
@@ -191,47 +196,7 @@ async def decide_approval(
     if authorized.company_id is None:
         raise HTTPException(status_code=404, detail="Approval not found")
 
-    # #18430: ``load_authorized`` above already began this session's transaction, so the former
-    # ``async with session.begin()`` raised "a transaction is already begun" for EVERY real decision
-    # (the route's tests mock the session, which hid it): a company-scoped approval could not be decided.
-    # Commit the transaction that is open instead.
-    try:
-        # Board only: owner/admin of THIS company (or a platform admin), never the requesting agent --
-        # an agent credential is already refused by require_interactive_human above.
-        await require_company_admin_unless_platform(
-            session, authorized.company_id, ctx.user_id, platform_admin=ctx.is_platform_admin
-        )
-        approval = await svc.decide(
-            session,
-            approval_id=aid,
-            decision=body.decision,
-            decided_by=decided_by,
-        )
-        await session.commit()
-    except NotAuthorisedError as exc:
-        await session.rollback()
-        logger.warning("Refused approval decision on %s: %s", aid, safe_log_text(repr(exc)))
-        raise HTTPException(status_code=403, detail="Only a company owner or admin may decide an approval")
-    except ApprovalHookError as exc:
-        await session.rollback()
-        logger.warning(
-            "Approval %s left pending: its action could not be applied: %s",
-            aid,
-            safe_log_text(repr(exc)),
-        )
-        raise HTTPException(
-            status_code=409, detail="The approved action could not be applied; the approval is still pending"
-        )
-    except ApprovalNotFoundError as exc:
-        await session.rollback()
-        logger.error("Exception in API handler: %s", safe_log_text(repr(exc)))
-        raise fixed_refusal(404)
-    except (ApprovalStateError, ApprovalRequiredError):
-        await session.rollback()
-        raise fixed_refusal(409)
-    except Exception:
-        await session.rollback()
-        raise
+    approval = await _record_decision(session, svc, authorized, body, ctx, decided_by)
 
     await svc.finish_decision(approval)  # GH#8214: what an approved hire / budget override needs after the commit
     await svc.publish_decided(approval, body.decision)
@@ -251,6 +216,61 @@ async def decide_approval(
 # ------------------------------------------------------------------
 # Helpers
 # ------------------------------------------------------------------
+
+
+async def _record_decision(
+    session: AsyncSession,
+    svc: ApprovalService,
+    authorized: Approval,
+    body: ApprovalDecision,
+    ctx: TenantContext,
+    decided_by: uuid.UUID,
+) -> Approval:
+    """Check the board role, record the decision and commit; every refusal rolls back and is answered."""
+    # #18430: ``load_authorized`` already began this session's transaction, so ``async with session.begin()``
+    # raised "a transaction is already begun" for every real decision. Commit the transaction that is open.
+    try:
+        # Board only: owner/admin of THIS company (or a platform admin), never the requesting agent --
+        # an agent credential is already refused by require_interactive_human in the route.
+        await require_company_admin_unless_platform(
+            session, authorized.company_id, ctx.user_id, platform_admin=ctx.is_platform_admin
+        )
+        require_named_version(authorized, body.content_version)
+        approval = await svc.decide(
+            session,
+            approval_id=authorized.id,
+            decision=body.decision,
+            decided_by=decided_by,
+            content_version=body.content_version,
+        )
+        await session.commit()
+    except Exception as exc:
+        refusal = _decision_refusal(exc, authorized.id)  # before the rollback expires the row it may read
+        await session.rollback()
+        if refusal is None:
+            raise
+        raise refusal from None
+    return approval
+
+
+def _decision_refusal(exc: Exception, approval_id: uuid.UUID) -> HTTPException | None:
+    """The answer for a decision the service or the board check refused; ``None`` for anything else."""
+    if isinstance(exc, ApprovalContentChanged):
+        return content_changed(_to_response(exc.approval))
+    if isinstance(exc, NotAuthorisedError):
+        logger.warning("Refused approval decision on %s: %s", approval_id, safe_log_text(repr(exc)))
+        return HTTPException(status_code=403, detail="Only a company owner or admin may decide an approval")
+    if isinstance(exc, ApprovalHookError):
+        left = "Approval %s left pending: its action could not be applied: %s"
+        logger.warning(left, approval_id, safe_log_text(repr(exc)))
+        detail = "The approved action could not be applied; the approval is still pending"
+        return HTTPException(status_code=409, detail=detail)
+    if isinstance(exc, ApprovalNotFoundError):
+        logger.error("Exception in API handler: %s", safe_log_text(repr(exc)))
+        return fixed_refusal(404)
+    if isinstance(exc, (ApprovalStateError, ApprovalRequiredError)):
+        return fixed_refusal(409)
+    return None
 
 
 def _refuse_unrequestable(body: ApprovalRequest) -> None:
@@ -308,6 +328,7 @@ def _to_response(approval: Any) -> ApprovalResponse:
         decided_at=approval.decided_at.isoformat() if approval.decided_at else None,
         created_at=approval.created_at.isoformat(),
         updated_at=approval.updated_at.isoformat(),
+        content_version=content_version(approval),
     )
 
 

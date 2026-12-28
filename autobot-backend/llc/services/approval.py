@@ -32,6 +32,7 @@ from services.approval_lifecycle import (
     decide_locked_approval,
     lock_approval_for_decision,
     pending_approval_clauses,
+    require_same_content,
 )
 
 from ..company_scope import belongs_to_company
@@ -158,6 +159,7 @@ class ApprovalService(LLCServiceBase):
         approval_id: uuid.UUID,
         decision: ApprovalStatus,
         decided_by: uuid.UUID,
+        content_version: Optional[str] = None,
     ) -> Approval:
         """Record an approve or reject decision.
 
@@ -166,6 +168,7 @@ class ApprovalService(LLCServiceBase):
             approval_id: ID of the pending approval.
             decision: Must be ``APPROVED`` or ``REJECTED``.
             decided_by: Agent ID making the decision.
+            content_version: What the decider read; checked on the locked row (#23882).
 
         Returns:
             Updated ``Approval`` row.
@@ -184,6 +187,7 @@ class ApprovalService(LLCServiceBase):
         approval = await lock_approval_for_decision(session, approval_id)
         if approval is None:
             raise ApprovalNotFoundError(f"Approval {approval_id} not found")
+        require_same_content(approval, content_version)  # on the locked row, which the four eyes then judge
         try:
             # PENDING only: a company approval has no revision round, so no other status is decidable here.
             await decide_locked_approval(

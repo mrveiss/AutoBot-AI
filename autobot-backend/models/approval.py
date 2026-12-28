@@ -55,6 +55,12 @@ class ApprovalType(str, Enum):
     FINDING_PROMOTION = "finding_promotion"
 
 
+#: The types whose approval destroys or disposes of something: every clean-up and credential proposal is filed
+#: as ``destructive_action``, a project's disposal as ``project_disposal``. A decision on one of them must name
+#: the content version that was read (#23882).
+DESTRUCTIVE_APPROVAL_TYPES = (ApprovalType.DESTRUCTIVE_ACTION.value, ApprovalType.PROJECT_DISPOSAL.value)
+
+
 class ApprovalSource(str, Enum):
     """Which surface raised an approval (#13421).
 
