@@ -114,6 +114,33 @@ describe('error words use the readable error colour, not the status fill', () =>
   })
 })
 
+/** *share* of *colour* over *ground*, as `color-mix(in srgb, …)` paints it. */
+function tint(colour: string, ground: string, share: number): string {
+  const [a, b] = [channels(colour), channels(ground)]
+  return `#${a.map((c, i) => Math.round((c * share + b[i] * (1 - share)) * 255).toString(16).padStart(2, '0')).join('')}`
+}
+
+describe('the words of an alert and a badge are readable on their own tint (#24016)', () => {
+  const STATUSES = ['success', 'warning', 'error', 'info']
+
+  it.each(['BaseAlert', 'BaseBadge'])('%s takes them from the readable status colours', (name) => {
+    const part = name === 'BaseAlert' ? 'alert' : 'badge'
+    const source = SOURCES[`../${name}.vue`]
+    for (const status of STATUSES) expect(source).toContain(`--aui-${part}-text: var(--aui-color-${status}-text);`)
+    expect(source).toContain(`color: var(--aui-${part}-text);`)
+  })
+
+  describe.each(CASES)('$app, $theme', ({ app, attributes }) => {
+    const resolve = tokenResolver(app, attributes)
+    it.each(STATUSES)('%s', (status) => {
+      const [fill, words, surface] = [`--aui-color-${status}`, `--aui-color-${status}-text`, '--aui-color-surface'].map(resolve)
+      for (const share of [0.12, 0.15]) {
+        expect(contrast(words, tint(fill, surface, share)), `${share}`).toBeGreaterThanOrEqual(4.5)
+      }
+    })
+  })
+})
+
 describe("a native list of the kit keeps its arrow under an app's form reset", () => {
   const withSelect = Object.entries(SOURCES).filter(([, source]) => /<select\b/.test(source))
 

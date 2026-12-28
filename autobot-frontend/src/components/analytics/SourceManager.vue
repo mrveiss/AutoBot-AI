@@ -22,7 +22,7 @@
               <Icon name="clock" />
               {{ queueLength }} {{ $t('analytics.sources.queued') }}
             </span>
-            <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+            <BaseButton variant="primary" size="sm" @click="$emit('open-add-source')">
               <Icon name="plus" />
               {{ $t('analytics.sources.addSource') }}
             </BaseButton>
@@ -50,7 +50,7 @@
           <Icon name="folder-open" />
           <p>{{ $t('analytics.sources.noSources') }}</p>
           <p class="panel-empty-hint">{{ $t('analytics.sources.noSourcesHint') }}</p>
-          <BaseButton variant="info" size="sm" @click="$emit('open-add-source')">
+          <BaseButton variant="primary" size="sm" @click="$emit('open-add-source')">
             <Icon name="plus" />
             {{ $t('analytics.sources.addFirstSource') }}
           </BaseButton>
@@ -616,7 +616,7 @@ defineExpose({ loadSources })
   flex-shrink: 0;
   font-size: 0.7em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.1rem 0.4rem;
   border-radius: 999px;

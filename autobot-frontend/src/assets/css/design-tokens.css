@@ -999,24 +999,6 @@
   --kresearch-on-accent: #fff;  /* white button label on info, success and error fills */
 
   /* ============================================
-   * ACTIVITY FEED VIEW TOKENS (#12014, umbrella #11515)
-   * Scoped to llc/ActivityFeedView.vue. Hex-only (deliberately NO OKLCH
-   * override) so the actor badges render pixel-identical to their previous
-   * hardcoded values across all browsers. These are the literal fallbacks the
-   * badges rendered because their intended Ember semantic tokens (--bg-muted,
-   * --color-info-subtle, --color-info-text — undefined in any theme — and
-   * --color-accent-subtle, --color-accent-text — defined only by the ember
-   * theme) do not resolve elsewhere; preserved behind those intended token
-   * names via nested var() so ember still wins where it defines them.
-   * ============================================ */
-  --actfeed-badge-neutral-bg: #f3f4f6;  /* default actor badge fill (undefined --bg-muted fallback) */
-  --actfeed-system-badge-bg: #e5e7eb;   /* system actor badge fill (undefined --bg-muted fallback) */
-  --actfeed-accent-subtle: #fcefe0;     /* agent actor badge fill (non-ember --color-accent-subtle fallback) */
-  --actfeed-accent-text: #c4651a;       /* agent badge + ghost-button text (non-ember --color-accent-text fallback) */
-  --actfeed-info-subtle: #dbeafe;       /* user actor badge fill (undefined --color-info-subtle fallback) */
-  --actfeed-info-text: #1d4ed8;         /* user actor badge text (undefined --color-info-text fallback) */
-
-  /* ============================================
    * BUDGET POLICIES TOKENS (#12015, umbrella #11515)
    * Scoped to views/BudgetPolicies.vue. The error-banner border renders the
    * soft-red fallback because --color-danger-border is never defined in any
@@ -1035,22 +1017,6 @@
    * (--text-on-primary carries an OKLCH override that would drift).
    * ============================================ */
   --coportability-on-accent: #fff;        /* white button label + spinner highlight on accent */
-
-  /* ============================================
-   * COMPANY SELECTOR VIEW TOKENS (#12036, umbrella #11515)
-   * Scoped to llc/CompanySelectorView.vue. Hex-only (deliberately NO OKLCH
-   * override) so the view renders pixel-identical to its previous hardcoded
-   * values across all browsers. These are the literal fallbacks the accent
-   * card, dot, status badge and create-link styles rendered because their
-   * intended Ember semantic tokens (--color-accent, --color-accent-subtle,
-   * --color-accent-text, --color-accent-border) are defined only by the
-   * ember theme; preserved behind those intended token names via nested
-   * var() so ember still wins where it defines them. Batch-mate
-   * ApprovalsInbox.vue (#12035) needed no scoped tokens - its style hexes
-   * were all dead fallbacks of defined tokens and were dropped.
-   * ============================================ */
-  --coselector-accent: #c4651a;         /* accent border, dot fill, create link (non-ember --color-accent fallback) */
-  --coselector-accent-subtle: #fcefe0;  /* active card + status badge fill (non-ember --color-accent-subtle fallback) */
 
   /* ============================================
    * MEMORY PRIVACY PANEL TOKENS (#12037, umbrella #11515)
@@ -1081,17 +1047,6 @@
   --aidoc-hover-bg: #2a2a2a;   /* title hover fill (undefined --color-background-hover fallback) */
   --aidoc-input-bg: #2a2a2a;   /* title/refine input fill (undefined --color-background-input fallback) */
   --aidoc-panel-bg: #252525;   /* refine panel fill (undefined --color-background-secondary fallback) */
-
-  /* ============================================
-   * PROJECT BROWSER VIEW TOKENS (#12030, umbrella #11515)
-   * Scoped to llc/ProjectBrowserView.vue. The action/repo links render the
-   * ember-orange fallback because --color-accent-text and --color-accent are
-   * defined only by the ember theme; preserved hex-only (deliberately NO OKLCH
-   * override) behind those intended token names via nested var() so ember
-   * still wins where it defines them and the links render pixel-identical to
-   * their previous hardcoded value everywhere else.
-   * ============================================ */
-  --projbrowser-accent-text: #c4651a;  /* action/repo link text (non-ember --color-accent-text fallback) */
 
   /* ============================================
    * TEMPLATE BROWSER TOKENS (#12031, umbrella #11515)

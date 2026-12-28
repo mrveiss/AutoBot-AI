@@ -1158,7 +1158,7 @@ onMounted(async () => {
 .action-link {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
+  color: var(--text-link);
   text-decoration: none;
 }
 
@@ -1247,7 +1247,7 @@ onMounted(async () => {
 
 .repo-link {
   font-size: 0.8125rem;
-  color: var(--color-accent-text, var(--color-accent, var(--projbrowser-accent-text)));
+  color: var(--text-link);
   text-decoration: none;
   word-break: break-all;
 }

@@ -304,24 +304,19 @@ onUnmounted(() => {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  border-radius: 999px;
-  background: var(--bg-muted, var(--actfeed-badge-neutral-bg));
-  color: var(--text-secondary);
+  border: var(--bw) solid var(--border);
+  border-radius: 5px;
+  background: var(--surface2);
+  color: var(--text);
 }
 
+/* The design's actor colours: `.ab` in docs/design/mockups/refined-ui/screens/Activity.dc.html (#24016). */
 .actor-agent {
-  background: var(--color-accent-subtle, var(--actfeed-accent-subtle));
-  color: var(--color-accent-text, var(--actfeed-accent-text));
+  background: var(--i1t);
 }
 
 .actor-user {
-  background: var(--color-info-subtle, var(--actfeed-info-subtle));
-  color: var(--color-info-text, var(--actfeed-info-text));
-}
-
-.actor-system {
-  background: var(--bg-muted, var(--actfeed-system-badge-bg));
-  color: var(--text-muted);
+  background: var(--i2t);
 }
 
 .event-body {

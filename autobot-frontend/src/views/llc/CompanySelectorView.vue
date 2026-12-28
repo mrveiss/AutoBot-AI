@@ -247,7 +247,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* Ember semantic tokens — marigold accent (--color-accent = #C4651A light) */
 .company-selector {
   max-width: 42rem;
   margin: 0 auto;
@@ -355,12 +354,12 @@ onMounted(async () => {
 }
 
 .company-row:hover {
-  border-color: var(--color-accent-border, var(--color-accent, var(--coselector-accent)));
+  border-color: var(--border-strong);
   background: var(--bg-hover);
 }
 
-.company-card.active {
-  color: var(--color-accent, var(--coselector-accent));
+.company-card.active .company-name {
+  color: var(--text-link);
 }
 
 /* #12212: status control + delete action share the row's action strip */
@@ -405,7 +404,7 @@ onMounted(async () => {
   height: 0.625rem;
   border-radius: var(--radius-full);
   flex: none;
-  background: var(--color-accent, var(--coselector-accent));
+  background: var(--color-primary);
 }
 
 .company-meta {
@@ -429,7 +428,7 @@ onMounted(async () => {
 }
 
 .selector-create {
-  color: var(--color-accent-text, var(--color-accent, var(--coselector-accent)));
+  color: var(--text-link);
   font-size: var(--text-sm);
   font-weight: 600;
   text-decoration: none;

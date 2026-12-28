@@ -86,6 +86,7 @@ function onRemove(event: MouseEvent): void {
 [data-slot="badge"] {
   --aui-badge-color: var(--aui-color-text-muted);
   --aui-badge-contrast: var(--aui-color-text);
+  --aui-badge-text: var(--aui-color-text);
   display: inline-flex;
   align-items: center;
   gap: var(--aui-space-1);
@@ -124,29 +125,35 @@ function onRemove(event: MouseEvent): void {
 .aui-badge--primary {
   --aui-badge-color: var(--aui-color-primary);
   --aui-badge-contrast: var(--aui-color-primary-contrast);
+  --aui-badge-text: color-mix(in srgb, var(--aui-color-primary) 70%, var(--aui-color-text));
 }
 .aui-badge--success {
   --aui-badge-color: var(--aui-color-success);
   --aui-badge-contrast: var(--aui-color-success-contrast);
+  --aui-badge-text: var(--aui-color-success-text);
 }
 .aui-badge--warning {
   --aui-badge-color: var(--aui-color-warning);
   --aui-badge-contrast: var(--aui-color-warning-contrast);
+  --aui-badge-text: var(--aui-color-warning-text);
 }
 .aui-badge--error {
   --aui-badge-color: var(--aui-color-error);
   --aui-badge-contrast: var(--aui-color-error-contrast);
+  --aui-badge-text: var(--aui-color-error-text);
   --aui-badge-fill: var(--aui-color-error-solid);
 }
 .aui-badge--info {
   --aui-badge-color: var(--aui-color-info);
   --aui-badge-contrast: var(--aui-color-info-contrast);
+  --aui-badge-text: var(--aui-color-info-text);
   --aui-badge-fill: var(--aui-color-info-solid);
 }
 
 .aui-badge--solid {
   /* The solid tone paints --aui-badge-fill (a darker shade where white label text
-     needs it, #19872); soft and outline tones keep --aui-badge-color. */
+     needs it, #19872); soft and outline tones keep --aui-badge-color,
+     and write in --aui-badge-text, which reads on them (#24016). */
   background-color: var(--aui-badge-fill, var(--aui-badge-color));
   color: var(--aui-badge-contrast);
 }
@@ -161,7 +168,7 @@ function onRemove(event: MouseEvent): void {
 }
 .aui-badge--subtle {
   background-color: color-mix(in srgb, var(--aui-badge-color) 15%, transparent);
-  color: color-mix(in srgb, var(--aui-badge-color) 70%, var(--aui-color-text));
+  color: var(--aui-badge-text);
 }
 .aui-badge--subtle.aui-badge--neutral {
   background-color: var(--aui-color-surface-sunken);
@@ -170,7 +177,7 @@ function onRemove(event: MouseEvent): void {
 }
 .aui-badge--outline {
   background-color: transparent;
-  color: color-mix(in srgb, var(--aui-badge-color) 70%, var(--aui-color-text));
+  color: var(--aui-badge-text);
   border-color: var(--aui-badge-color);
 }
 .aui-badge--outline.aui-badge--neutral {
