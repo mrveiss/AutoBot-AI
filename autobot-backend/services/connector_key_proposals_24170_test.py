@@ -18,12 +18,13 @@ from models.approval import Approval
 from services import approval_execution, connector_key_proposals
 from services.approval_gate_service import ApprovalGateService
 from services.kb_cleanup_proposals import BLOCKING_STATUSES
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession, apply_update_claim
 from testkit.fake_result import FakeResult
 
 _ARMOUR = "-----{} PRIVATE " + "KEY-----"
 _KEY = "\n".join([_ARMOUR.format("BEGIN"), base64.b64encode(b"\x01" * 48).decode(), _ARMOUR.format("END")])
-_SHARED = {"source_connector_id": "c1", "visibility": "system"}
+_SHARED = {"source_type": "connector", "source_connector_id": "c1", "visibility": "system"}
 _DECIDER = uuid.uuid4()
 
 
@@ -67,13 +68,13 @@ def _approvals(session) -> list[Approval]:
 
 
 @pytest.fixture
-def world(monkeypatch):
-    """The real proposer, gate and executor over an in-memory store; every audit entry lands in ``audited``."""
-    session, facts, audited = _session(), _facts(), []
-    seen = SimpleNamespace(session=session, facts=facts, audited=audited, audit_ok=True)
+def world(monkeypatch, approval_chain):  # noqa: F811
+    """The real proposer, gate and executor over an in-memory store, with every audit entry kept."""
+    session, facts, removed = _session(), _facts(), []
+    seen = SimpleNamespace(session=session, facts=facts, removed=removed, audited=approval_chain.audited, audit_ok=True)
 
     async def _delete(fact_id):
-        assert ("removed", fact_id) in audited, "the audit entry comes before the removal"
+        assert fact_id in removed, "the audit entry comes before the removal"
         facts.pop(fact_id)
         return {"status": "success"}
 
@@ -84,12 +85,8 @@ def world(monkeypatch):
     async def _load_fact(fact_id):
         return facts.get(fact_id)
 
-    async def _audit(operation, result="success", **kwargs):
-        audited.append((operation, result, kwargs))
-        return seen.audit_ok
-
     async def _record(event):
-        audited.append(("removed", event.resource_id))
+        removed.append(event.resource_id)
         seen.actor = event.actor_id
         return seen.audit_ok
 
@@ -98,15 +95,14 @@ def world(monkeypatch):
         yield session
 
     seen.kb = MagicMock(delete_fact=AsyncMock(side_effect=_delete))
-    for registry in ("_REGISTRY", "_PROPOSERS", "_DECLINED_HANDLERS"):
-        monkeypatch.setattr(approval_execution, registry, {})
-    for module in ("services.approval_execution", "services.kb_cleanup_proposals", "services.connector_key_proposals"):
-        monkeypatch.setattr(f"{module}.audit_log", _audit)
+    monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
+    approval_chain.capture_audit(
+        "services.kb_cleanup_proposals.audit_log", "services.connector_key_proposals.audit_log"
+    )
     monkeypatch.setattr("services.audit.audit.record", _record)
     monkeypatch.setattr("knowledge.fact_store.iter_facts", _iter_facts)
     monkeypatch.setattr("knowledge.fact_store.load_fact", _load_fact)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: _factory)
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
     monkeypatch.setattr(knowledge_base, "get_knowledge_base", AsyncMock(return_value=seen.kb))
     connector_key_proposals.register_key_removal()
     return seen
@@ -132,8 +128,8 @@ async def test_a_stored_key_is_proposed_by_its_source_and_nothing_is_removed(wor
     assert "3 knowledge base entries" in approval.title and "ops/backup.txt" not in approval.title
     for text in (approval.title, approval.description, str(approval.context)):
         assert "PRIVATE" not in text and "secret-plan" not in text
-    ((operation, result, entry),) = world.audited
-    assert (operation, result) == ("knowledge.key_removal_proposed", "success")
+    ((operation, entry),) = world.audited
+    assert (operation, entry["result"]) == ("knowledge.key_removal_proposed", "success")
     assert entry["durable"] is True and entry["details"] == {"approval_id": gate_id}
     assert set(world.facts) == set(_facts())
     world.kb.delete_fact.assert_not_awaited()
@@ -144,7 +140,7 @@ async def test_only_what_came_from_a_connector_is_looked_at(world) -> None:
 
     (clause,) = world.where
     compiled = clause.compile(dialect=postgresql.dialect())
-    assert "source_connector_id" in compiled.params.values() and "IS NOT NULL" in str(compiled)
+    assert set(compiled.params.values()) == {"source_type", "connector"}
 
 
 async def test_without_a_stored_key_nothing_is_proposed(world) -> None:
@@ -165,6 +161,13 @@ async def test_the_next_start_proposes_only_what_no_request_names(world) -> None
     assert [a.context["fact_ids"] for a in _approvals(world.session)] == [["f-file", "f-page", "f-own"], ["f-new"]]
 
 
+async def test_a_request_that_was_not_created_is_not_reported_as_raised(world, monkeypatch) -> None:
+    monkeypatch.setattr(connector_key_proposals, "create_proposal_or_none", AsyncMock(return_value=None))
+
+    assert await connector_key_proposals.propose_key_removal() is None
+    assert _approvals(world.session) == [] and set(world.facts) == set(_facts())
+
+
 async def test_a_request_lists_a_bounded_number(world, monkeypatch) -> None:
     monkeypatch.setattr(connector_key_proposals, "_MAX_LISTED", 2)
 
@@ -180,8 +183,9 @@ async def test_a_refused_request_keeps_everything_and_is_not_raised_again(world)
 
     await ApprovalGateService(world.session).reject(approval.id, decided_by="alice", author_type="human", comment=None)
 
-    operation, result, entry = world.audited[-1]
-    assert (operation, result, entry["user_id"], entry["durable"]) == ("knowledge.key_removal", "denied", "alice", True)
+    operation, entry = world.audited[-1]
+    assert (operation, entry["result"], entry["user_id"]) == ("knowledge.key_removal", "denied", "alice")
+    assert entry["durable"] is True
     assert entry["details"] == {"approval_id": str(approval.id), "decision": "rejected"}
     assert set(world.facts) == set(_facts())
     assert await connector_key_proposals.propose_key_removal() is None
@@ -194,10 +198,10 @@ async def test_an_approved_request_removes_exactly_the_named_entries(world) -> N
     await _approve(world, approval)
 
     assert set(world.facts) == {"f-plain"}
-    assert [e[1] for e in world.audited if e[0] == "removed"] == ["f-file", "f-page", "f-own"]
+    assert world.removed == ["f-file", "f-page", "f-own"]
     assert world.actor == str(_DECIDER)
-    operation, result, entry = world.audited[-1]
-    assert (operation, result, entry["user_id"]) == ("knowledge.key_removal", "success", "alice")
+    operation, entry = world.audited[-1]
+    assert (operation, entry["result"], entry["user_id"]) == ("knowledge.key_removal", "success", "alice")
     assert await connector_key_proposals.propose_key_removal() is None
 
 
@@ -205,13 +209,14 @@ async def test_what_changed_since_the_request_stays(world) -> None:
     await connector_key_proposals.propose_key_removal()
     (approval,) = _approvals(world.session)
     world.facts["f-file"]["content"] = "the key is gone from this file"
-    world.facts["f-page"]["metadata"].pop("source_connector_id")
+    world.facts["f-page"]["metadata"].pop("source_type")
 
     await _approve(world, approval)
 
     assert set(world.facts) == {"f-file", "f-page", "f-plain"}
-    assert world.audited[-1][1] == "failed"
-    reason = world.audited[-1][2]["details"]["reason"]
+    entry = world.audited[-1][1]
+    reason = entry["details"]["reason"]
+    assert entry["result"] == "failed"
     assert "f-file: holds no private key any more" in reason and "f-page: no longer from a connector" in reason
 
 

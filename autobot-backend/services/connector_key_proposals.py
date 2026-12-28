@@ -24,13 +24,14 @@ from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_url_credentials
 from knowledge.ownership import VisibilityLevel
+from knowledge.provenance import CONNECTOR, came_from_connector, connector_kind, document_origin
 from knowledge_sync_replacement import record_fact_removal
 from services.approval_execution import register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.kb_approved_delete import the_only_proposer
 from services.kb_cleanup_proposals import (
-    cleanup_proposal,
+    create_proposal_or_none,
     record_cleanup_outcome,
     record_cleanup_proposed,
     require_context,
@@ -79,8 +80,8 @@ def _source_name(metadata: dict[str, Any]) -> str:
     if metadata.get("owner_id") or metadata.get("visibility") != VisibilityLevel.SYSTEM.value:
         return _PRIVATE
     item = next((str(metadata[key]) for key in _NAMED_BY if metadata.get(key)), "")
-    connector = metadata.get("connector_type") or "connector"
-    return " ".join(f"{connector}: {redact_url_credentials(item)}".split())[:_MAX_NAME]
+    kind = connector_kind(metadata) or CONNECTOR
+    return " ".join(f"{kind}: {redact_url_credentials(item)}".split())[:_MAX_NAME]
 
 
 def _with_keys(facts: list[dict[str, Any]]) -> dict[str, str]:
@@ -93,8 +94,7 @@ async def find_connector_keys() -> dict[str, str]:
     from models.knowledge_fact import KnowledgeFact
 
     found: dict[str, str] = {}
-    from_a_connector = (KnowledgeFact.metadata_json["source_connector_id"].astext.isnot(None),)
-    async for batch in iter_facts(where=from_a_connector):
+    async for batch in iter_facts(where=(came_from_connector(KnowledgeFact.metadata_json),)):
         found |= await asyncio.to_thread(_with_keys, batch)
     return found
 
@@ -108,8 +108,8 @@ def _description(sources: dict[str, str]) -> str:
     )
 
 
-async def _raise_request(session: "AsyncSession", sources: dict[str, str]) -> str:
-    """The durable audit row first (no row, no request), then the pending request it names."""
+async def _raise_request(session: "AsyncSession", sources: dict[str, str]) -> str | None:
+    """The durable audit row first (no row, no request), then the pending request it names; ``None`` without one."""
     from services.approval_gate_service import ApprovalGateService
 
     approval_id = uuid.uuid4()
@@ -119,14 +119,19 @@ async def _raise_request(session: "AsyncSession", sources: dict[str, str]) -> st
         operation=AuditAction.KNOWLEDGE_STORED_KEY_REMOVAL_PROPOSED.value,
         resource=_RESOURCE,
     )
-    proposal = cleanup_proposal(
-        _SERVICE_USER,
+    approval = await create_proposal_or_none(
+        session,
+        ApprovalGateService(session),
+        requested_by=REQUESTED_BY,
         title=f"Remove {len(sources)} knowledge base entries that hold a private key",
         description=_description(sources),
         context={"action": ACTION, "fact_ids": list(sources), "sources": sources},
         approval_id=approval_id,
     )
-    return str((await ApprovalGateService(session).create_approval(**proposal)).id)
+    if approval is None:
+        logger.error("The request %s to remove stored private keys was audited but not created", approval_id)
+        return None
+    return str(approval.id)
 
 
 async def propose_key_removal() -> str | None:
@@ -144,6 +149,8 @@ async def propose_key_removal() -> str | None:
         if not fresh:
             return None
         gate_id = await _raise_request(session, dict(fresh[:_MAX_LISTED]))
+    if gate_id is None:
+        return None
     logger.warning(
         "Proposed the removal of private keys that connectors stored: %d of %d entries (approval %s)",
         min(len(fresh), _MAX_LISTED),
@@ -163,7 +170,7 @@ async def _remove_one(kb: Any, fact_id: str, approval: "Approval", decider: uuid
     fact = await load_fact(fact_id)
     if fact is None:
         return None
-    if not fact["metadata"].get("source_connector_id"):
+    if document_origin(fact["metadata"]).leg != CONNECTOR:
         return "no longer from a connector, kept"
     if not await asyncio.to_thread(is_key_material, fact["content"].encode("utf-8")):
         return "holds no private key any more, kept"
@@ -219,7 +226,7 @@ async def record_key_removal_refusal(approval: "Approval", _session: "AsyncSessi
 
 
 def register_key_removal() -> None:
-    """Idempotent. Server-only and admin-decided: this approves deleting stored knowledge."""
+    """Idempotent; ``api/approval_gates.py`` calls it. Server-only and admin-decided: it deletes stored knowledge."""
     register_post_approval_action(
         ACTION,
         execute_key_removal,
@@ -228,8 +235,3 @@ def register_key_removal() -> None:
         admin_only=True,
         on_declined=record_key_removal_refusal,
     )
-
-
-# At import: the executor must be in place before any approve() can reach a request this module raised, and
-# knowledge_factory imports this module.
-register_key_removal()

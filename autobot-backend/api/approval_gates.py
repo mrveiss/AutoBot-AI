@@ -48,6 +48,7 @@ from services.approval_execution import context_change_violation, is_registered_
 from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
+from services.connector_key_proposals import register_key_removal
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
 from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
@@ -72,10 +73,8 @@ register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk del
 register_collection_delete_actions()  # #21383: approving a collection delete after a restart needs its handlers
 register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
 register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
+register_key_removal()  # #24170: approving the removal of stored private keys after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
-
-
-# -- Helpers -----------------------------------------------------------
 
 
 def _build_comments(approval) -> List[ApprovalCommentResponse]:

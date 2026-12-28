@@ -45,14 +45,33 @@ def _config(connector_id: str = "c1", last_sync_at: datetime | None = None, **co
     )
 
 
+class _Store:
+    """The knowledge base behind the connectors; it fails for the texts in ``fails``."""
+
+    def __init__(self) -> None:
+        self.fails: dict[str, BaseException] = {}
+
+    async def store_fact(self, content: str, _metadata: dict, *, fact_id: str) -> dict[str, str]:
+        if content in self.fails:
+            raise self.fails[content]
+        return {"status": "success", "fact_id": fact_id}
+
+
+@pytest.fixture(autouse=True)
+def store(monkeypatch) -> _Store:
+    kb = _Store()
+    monkeypatch.setattr("knowledge.get_knowledge_base", AsyncMock(return_value=kb))
+    return kb
+
+
 class _Files(AbstractConnector):
-    """Files with a last-modified time, found by the base class's own comparison."""
+    """Files with a last-modified time, found by the base class's own comparison; the text is the file's name."""
 
     connector_type = "marks-test"
 
-    def __init__(self, files: dict[str, str], fails: dict[str, BaseException], since: datetime | None = None) -> None:
+    def __init__(self, files: dict[str, str], since: datetime | None = None) -> None:
         super().__init__(_config(last_sync_at=since))
-        self.files, self.fails, self.read = files, fails, []
+        self.files, self.read = files, []
         self._write_progress = AsyncMock()
 
     async def test_connection(self) -> bool:
@@ -73,43 +92,44 @@ class _Files(AbstractConnector):
         await self._store_ts(source_id, self.files[name])
         return ContentResult(source_id=source_id, content=name, content_type="text/plain")
 
-    async def _ingest_content(self, content: ContentResult) -> str:
-        if content.content in self.fails:
-            raise self.fails[content.content]
-        return "success"
-
 
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
-async def test_after_a_partial_run_only_the_failed_and_the_changed_source_is_read(a_now, read) -> None:
-    first = _Files({"a": "2026-02-01", "b": "2026-02-01"}, {"b": RuntimeError("store down")})
+async def test_after_a_partial_run_only_the_failed_and_the_changed_source_is_read(store, a_now, read) -> None:
+    store.fails = {"b": RuntimeError("store down")}
+    first = _Files({"a": "2026-02-01", "b": "2026-02-01"})
     assert (await first.sync()).status == "partial"
     assert first.read == ["a", "b"]
 
-    second = _Files({"a": a_now, "b": "2026-02-01"}, {})
+    store.fails = {}
+    second = _Files({"a": a_now, "b": "2026-02-01"})
     result = await second.sync()
     assert (result.status, second.read) == ("success", read)
 
 
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
-async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(a_now, read) -> None:
-    first = _Files({"a": "2026-02-01", "b": "2026-02-01"}, {"b": asyncio.CancelledError()})
+async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(store, a_now, read) -> None:
+    store.fails = {"b": asyncio.CancelledError()}
+    first = _Files({"a": "2026-02-01", "b": "2026-02-01"})
     with pytest.raises(asyncio.CancelledError):
         await first.sync()
 
-    second = _Files({"a": a_now, "b": "2026-02-01"}, {})
+    store.fails = {}
+    second = _Files({"a": a_now, "b": "2026-02-01"})
     result = await second.sync()
     assert (result.status, second.read) == ("success", read)
 
 
-async def test_a_source_that_was_not_stored_is_found_again_by_an_incremental_run() -> None:
+async def test_a_source_that_was_not_stored_is_found_again_by_an_incremental_run(store) -> None:
     files = {"a": "2026-02-01", "b": "2026-02-01"}
-    first = _Files(files, {"b": RuntimeError("store down")}, since=SINCE)
+    store.fails = {"b": RuntimeError("store down")}
+    first = _Files(files, since=SINCE)
     assert (await first.sync()).status == "partial"
 
-    second = _Files(files, {}, since=SINCE)
+    store.fails = {}
+    second = _Files(files, since=SINCE)
     assert (await second.sync()).status == "success"
     assert second.read == ["b"]
-    third = _Files(files, {}, since=SINCE)
+    third = _Files(files, since=SINCE)
     assert (await third.sync()).status == "success"
     assert third.read == []
 
@@ -231,13 +251,13 @@ async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> 
         return [FetchResult(url=seed, success=True, markdown=seed)]
 
     def _crawler(broken: str) -> tuple[WebCrawlerConnector, AsyncMock]:
-        async def _store(content: ContentResult) -> str:
+        async def _keep(content: ContentResult) -> str:
             if content.content == broken:
                 raise RuntimeError("store down")
             return "success"
 
         made = WebCrawlerConnector(_config(urls=urls, respect_robots=False))
-        made._ingest_content = _store
+        made._ingest_content = _keep
         made._crawl_seed = AsyncMock(side_effect=_pages)
         return made, made._crawl_seed
 
@@ -274,7 +294,7 @@ async def test_a_page_that_two_connectors_share_is_read_by_both() -> None:
 
 
 async def test_a_nextcloud_file_is_read_again_only_when_it_changed(monkeypatch) -> None:
-    connector = NextcloudConnector(_config(nextcloud_url="https://cloud.example.com", username="u"))
+    connector = NextcloudConnector(_config(nextcloud_url="https://cloud.example.com", username="u", password="x" * 12))
     answer = SimpleNamespace(
         status=200,
         headers={"Content-Type": "text/plain", "Last-Modified": "Sun, 01 Feb 2026 10:00:00 GMT"},

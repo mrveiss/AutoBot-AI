@@ -79,9 +79,19 @@ def _text(metadata: Mapping[str, Any], key: str) -> str | None:
     return text or None
 
 
+def connector_kind(metadata: Mapping[str, Any]) -> str | None:
+    """The type of the connector that wrote the fact, or the connector's id when no type was stored."""
+    return _text(metadata, "connector_type") or _text(metadata, "source_connector_id")
+
+
+def came_from_connector(metadata_column: Any) -> Any:
+    """The SQL condition for :func:`document_origin` answering ``CONNECTOR``, on a JSONB metadata column."""
+    return metadata_column["source_type"].astext == CONNECTOR
+
+
 def _connector_origin(metadata: Mapping[str, Any]) -> DocumentOrigin:
     """The only leg that writes no `source`: connector plus the id it gave the item."""
-    connector = _text(metadata, "connector_type") or _text(metadata, "source_connector_id")
+    connector = connector_kind(metadata)
     item = _text(metadata, "source_id")
     parts = [p for p in (connector, item) if p]
     return DocumentOrigin(leg=CONNECTOR, reference=f"connector:{':'.join(parts)}" if parts else None)
@@ -107,7 +117,7 @@ def document_origin(metadata: Mapping[str, Any] | None) -> DocumentOrigin:
     if not metadata:
         return _UNKNOWN
     source_type = _text(metadata, "source_type")
-    if source_type == "connector":
+    if source_type == CONNECTOR:
         return _connector_origin(metadata)
     if source_type == "transcript":
         # Already a URN: `recording:<id>`.

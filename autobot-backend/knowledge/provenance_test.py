@@ -23,6 +23,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from knowledge.provenance import (
     CONNECTOR,
@@ -30,9 +31,12 @@ from knowledge.provenance import (
     TRANSCRIPT,
     UPLOAD,
     WATCH_FOLDER,
+    came_from_connector,
+    connector_kind,
     document_origin,
     document_origins,
 )
+from models.knowledge_fact import KnowledgeFact
 
 # ---------------------------------------------------------------------------
 # The five dialects, copied from the writers.
@@ -106,6 +110,19 @@ def test_the_connector_leg_writes_no_source_key_at_all():
     """
     assert "source" not in CONNECTOR_META
     assert document_origin(CONNECTOR_META).known
+
+
+def test_the_query_for_connector_facts_asks_what_document_origin_asks():
+    clause = came_from_connector(KnowledgeFact.metadata_json).compile(dialect=postgresql.dialect())
+
+    assert set(clause.params.values()) == {"source_type", CONNECTOR_META["source_type"]}
+
+
+@pytest.mark.parametrize(
+    "metadata, kind", [(CONNECTOR_META, "confluence"), ({"source_connector_id": "c-7"}, "c-7"), (MANUAL_META, None)]
+)
+def test_a_connector_is_named_by_its_type_else_by_its_id(metadata, kind):
+    assert connector_kind(metadata) == kind
 
 
 def test_source_means_something_different_in_each_leg_that_sets_it():
