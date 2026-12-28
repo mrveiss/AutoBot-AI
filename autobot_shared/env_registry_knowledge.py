@@ -491,3 +491,16 @@ register_env_var(
         range=(1, 10000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONNECTOR_READ_WAIT_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds a connector read waits for a change in progress before it answers that the connector "
+            "is being changed. At most 5 (#23093)."
+        ),
+        component="knowledge",
+    )
+)
