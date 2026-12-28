@@ -1321,6 +1321,10 @@
       "label": "Clean up microphone audio",
       "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
     },
+    "browserSpeech": {
+      "label": "Use the browser's speech recognition",
+      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
+    },
     "consent": {
       "title": "Speaker consent",
       "self": "This is my own voice",

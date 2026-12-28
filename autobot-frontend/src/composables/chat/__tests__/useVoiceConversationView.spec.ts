@@ -11,6 +11,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 }))
 
 import { useVoiceConversationView, VOICE_HINT_KEYS } from '../useVoiceConversationView'
+import { browserSpeechChosen } from '@/composables/browserSpeech'
 import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
 
 const PANEL = VOICE_HINT_KEYS.panel
@@ -52,14 +53,17 @@ describe('useVoiceConversationView (#22349)', () => {
     expect(viewFor(state, 'walkie-talkie').view.stateIcon.value).toBe(icon)
   })
 
-  it('flags the insecure context only for a microphone-dependent mode without microphone access', () => {
+  it('flags missing microphone access, except for walkie-talkie with the browser\'s own recogniser', () => {
     const { voice, view } = viewFor('idle', 'walkie-talkie')
     voice.micAccessAvailable.value = false
+    expect(view.showInsecureContextWarning.value).toBe(true) // #20094: AutoBot's own recognition records
+    browserSpeechChosen.value = true
     expect(view.showInsecureContextWarning.value).toBe(false)
     voice.mode.value = 'hands-free'
     expect(view.showInsecureContextWarning.value).toBe(true)
     voice.micAccessAvailable.value = true
     expect(view.showInsecureContextWarning.value).toBe(false)
+    browserSpeechChosen.value = false
   })
 
   it('reports the connection only for full-duplex and realtime, from each one\'s own state', () => {

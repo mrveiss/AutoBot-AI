@@ -79,8 +79,11 @@ export function useVoiceConversationView(voice: VoiceConversation, hintKeys: Voi
   const isHandsFree = computed(() => voice.mode.value === 'hands-free')
   // Modes that listen without a tap: they need the microphone from the moment they start.
   const isAutoMode = computed(() => ['full-duplex', 'hands-free', 'realtime-webrtc'].includes(voice.mode.value))
-  // A mic-dependent mode is selected but the browser cannot provide getUserMedia (#1059).
-  const showInsecureContextWarning = computed(() => isAutoMode.value && !voice.micAccessAvailable.value)
+  // The mode records through getUserMedia but the browser cannot provide it (#1059). Only walkie-talkie with the
+  // browser's own recogniser does without (#20094).
+  const showInsecureContextWarning = computed(
+    () => (isAutoMode.value || !browserSpeechChosen.value) && !voice.micAccessAvailable.value
+  )
 
   const stateIcon = computed(() => stateIconFor(voice.state.value))
   const micIcon = computed(() => micIconFor(voice.state.value, isAutoMode.value))

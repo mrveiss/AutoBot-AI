@@ -1,0 +1,126 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/**
+ * Speech recognised by AutoBot itself: record one utterance, send it to `/api/voice/transcribe` (#1329, #20094).
+ * Shared by the voice conversation and the composer's dictation.
+ */
+import apiClient from '@/utils/ApiClient'
+import appConfig from '@/config/AppConfig.js'
+import { openMicStream } from '@/composables/micCapture'
+import { createLogger } from '@/utils/debugUtils'
+import {
+  isQueuedAnswer,
+  queuedNotice,
+  refusalNotice,
+  type TranscriptionNotice,
+} from '@/composables/transcriber/queuedTranscription'
+
+const logger = createLogger('localSpeech')
+
+// In order of preference: Safari records none of the WebM kinds.
+const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+
+export interface UtteranceEvents {
+  /** The microphone is open and recording. */
+  started: () => void
+  /** The recording after `finish()`, or null when nothing was recorded. */
+  finished: (audio: Blob | null) => void
+  failed: (error: Error) => void
+}
+
+export interface UtteranceRecording {
+  /** End the utterance and hand over what was recorded. */
+  finish: () => void
+  /** Drop the recording; no event follows. */
+  cancel: () => void
+}
+
+export function canRecord(): boolean {
+  return typeof MediaRecorder !== 'undefined'
+}
+
+/** The microphone was refused, or there is none. */
+export function isMicRefusal(error: Error): boolean {
+  return error.name === 'NotAllowedError' || error.name === 'NotFoundError'
+}
+
+/** Record until `finish()` or `cancel()`. Both also work while the browser still asks for the microphone. */
+export function recordUtterance(events: UtteranceEvents): UtteranceRecording {
+  let recorder: MediaRecorder | null = null
+  let stream: MediaStream | null = null
+  let ended = false
+  const release = () => stream?.getTracks().forEach((track) => track.stop())
+
+  const open = async (): Promise<void> => {
+    try {
+      stream = await openMicStream()
+      if (ended) return release() // given up while the browser was asking
+      recorder = startRecorder(stream, (audio) => {
+        release()
+        ended = true
+        events.finished(audio.size > 0 ? audio : null)
+      })
+      events.started()
+    } catch (e) {
+      release()
+      if (ended) return
+      ended = true
+      events.failed(e instanceof Error ? e : new Error(String(e)))
+    }
+  }
+  void open()
+
+  return {
+    finish: () => {
+      if (ended) return
+      ended = true
+      if (recorder) recorder.stop() // its onstop hands the recording over
+      else events.finished(null)
+    },
+    cancel: () => {
+      ended = true
+      if (recorder) recorder.onstop = null
+      if (recorder && recorder.state !== 'inactive') recorder.stop()
+      release()
+    },
+  }
+}
+
+function startRecorder(stream: MediaStream, onAudio: (audio: Blob) => void): MediaRecorder {
+  const mimeType = RECORDING_TYPES.find((type) => MediaRecorder.isTypeSupported(type))
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+  const chunks: Blob[] = []
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data)
+  }
+  recorder.onstop = () => onAudio(new Blob(chunks, { type: recorder.mimeType || mimeType }))
+  recorder.start()
+  return recorder
+}
+
+export interface SpokenText {
+  text: string
+  /** Why there is no text: refused, or left to a background run (#23731). */
+  notice: TranscriptionNotice | null
+}
+
+/** The words in *audio*. The server goes by the recording's type, not its name. */
+export async function transcribeSpeech(audio: Blob, language: string, signal?: AbortSignal): Promise<SpokenText> {
+  const form = new FormData()
+  form.append('audio', audio, 'speech.wav')
+  if (language) form.append('language', language)
+  const response = await apiClient.callRaw('post', '/api/voice/transcribe', {
+    body: form,
+    signal,
+    timeout: appConfig.getTimeout('upload'), // the first request after a start also loads the model
+  })
+  if (!response.ok) {
+    logger.warn('Transcribe failed:', response.status)
+    return { text: '', notice: refusalNotice(response.status, await response.json().catch(() => null)) }
+  }
+  const data = await response.json()
+  if (isQueuedAnswer(data)) return { text: '', notice: queuedNotice(data) }
+  return { text: (data.text ?? '').trim(), notice: null }
+}
