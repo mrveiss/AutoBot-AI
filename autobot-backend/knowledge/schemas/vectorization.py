@@ -171,6 +171,7 @@ class ReindexWithContextStatusResponse(BaseModel):
     started_at: str | None
     completed_at: str | None
     error: str | None
+    skipped: Dict[str, int] = Field(default_factory=dict, description="Chunks left as they were, counted by reason")
 
 
 class BatchVectorizeRequest(BaseModel):
@@ -202,7 +203,7 @@ class ReindexWithContextRequest(BaseModel):
         default=None,
         max_length=200,
         pattern=_REINDEX_COLLECTION_PATTERN,
-        description="ChromaDB collection (defaults to knowledge_vectors)",
+        description="Only the collection in use is accepted.",
     )
     batch_size: int = Field(
         default=_REINDEX_DEFAULT_BATCH_SIZE,

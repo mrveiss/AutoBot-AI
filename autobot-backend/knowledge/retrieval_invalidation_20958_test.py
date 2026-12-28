@@ -360,7 +360,6 @@ _ENTRY = "entry"
 _BACKEND_ADAPTER = "storage adapter: its callers are the registered entry points or non-RAG collections"
 _NOT_RAG = "collection the RAG service does not read (it reads KB facts, autobot_docs and kb_synthesis*)"
 _VECTOR_WRITES: dict[tuple[str, str], str] = {
-    ("api/knowledge_vectorization.py", "_upsert_enriched_chunks"): _NOT_RAG,
     ("knowledge/backends/async_chromadb_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
     ("knowledge/backends/async_chromadb_adapter.py", "upsert"): _BACKEND_ADAPTER,
     ("knowledge/backends/async_memory_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
