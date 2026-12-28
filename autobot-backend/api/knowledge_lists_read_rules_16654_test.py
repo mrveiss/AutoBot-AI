@@ -18,7 +18,8 @@ import pytest
 import pytest_asyncio
 
 from api import knowledge_collaboration as collab
-from knowledge import ownership
+from api import knowledge_readable_ids
+from knowledge import ownership, search_filters
 from knowledge.ownership import KnowledgeOwnership
 
 _ORG = "org-1"
@@ -140,7 +141,12 @@ async def test_a_group_list_decides_on_the_stored_record_not_on_the_index(knowle
     await knowledge.file_fact("g-group", "anna", "group", group_ids=["team-1"])
     await knowledge.file_fact("h-left", "anna", "group", group_ids=["team-1"])
     knowledge.write("h-left", json.dumps({"owner_id": "anna", "visibility": "private"}))  # its index entry stayed
-    with patch.object(collab, "extract_user_context_from_request", return_value=("ben", _ORG, ["team-1"])):
+    context, member = "extract_user_context_from_request", ("ben", _ORG, ["team-1"])
+    with (
+        patch.object(collab, context, return_value=member),
+        patch.object(knowledge_readable_ids, context, return_value=member),
+        patch.object(search_filters, context, return_value=member),
+    ):
         answer = await collab.get_group_knowledge("team-1", MagicMock(), _BEN, _pages())
     assert (_ids(answer), answer["count"]) == (["g-group"], 1)
 

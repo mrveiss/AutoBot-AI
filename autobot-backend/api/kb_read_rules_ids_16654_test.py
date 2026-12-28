@@ -14,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from knowledge.ownership import KnowledgeOwnership
+from testkit.fake_redis_pipeline import FakePipeline
 
 U1 = {"user_id": "u1", "role": "user", "org_id": "org-1"}
 U2 = {"user_id": "u2", "role": "user", "org_id": "org-1"}
@@ -26,10 +27,18 @@ CASES = [(U1, ["f1"]), (U2, ["f2"]), (ADMIN, ["f1", "f2"])]
 JOBS = {f"vectorization_job:{n}": {"job_id": str(n), "fact_id": f"f{n}", "status": "failed"} for n in (1, 2)}
 
 
+def _fact_client() -> MagicMock:
+    """A client that holds the metadata of FACTS, read in a pipeline as the ownership manager does."""
+    metadata = {f"fact:{key}": json.dumps(fact["metadata"]) for key, fact in FACTS.items()}
+    client = MagicMock()
+    client.hget = MagicMock(side_effect=lambda key, _field: metadata.get(key))
+    client.pipeline = MagicMock(side_effect=lambda **options: FakePipeline(client, **options))
+    return client
+
+
 def _kb(store: dict) -> MagicMock:
     kb = MagicMock()
-    kb.ownership_manager = KnowledgeOwnership(redis_client=object())
-    kb.get_fact = MagicMock(side_effect=FACTS.get)
+    kb.ownership_manager = KnowledgeOwnership(redis_client=_fact_client())
     kb.redis_client.get = MagicMock(side_effect=store.get)
     kb.redis_client.setex = MagicMock(side_effect=lambda key, _ttl, value: store.__setitem__(key, value))
     kb.redis_client.scan = MagicMock(return_value=(0, list(JOBS)))
@@ -96,7 +105,7 @@ async def test_organisation_statistics_count_readable_facts(user, facts):
     from api import knowledge_organization as mod
 
     kb = _kb({})
-    kb.ownership_manager.get_organization_facts = AsyncMock(return_value=["f1", "f2"])
+    kb.ownership_manager.get_organization_facts = AsyncMock(return_value=["f1", "f2", "gone"])
     stored = {f"fact:{key}": {"content": "c", "metadata": json.dumps(f["metadata"])} for key, f in FACTS.items()}
     kb.redis.return_value.hgetall = AsyncMock(side_effect=stored.get)
     with patch.object(mod, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):

@@ -234,7 +234,7 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
     try:
         # Get all organization facts
         fact_ids = await kb.ownership_manager.get_organization_facts(organization_id=str(org_id))
-        fact_ids = await readable_fact_ids(kb, fact_ids, current_user)  # #16654: count what the caller may read
+        fact_ids = await readable_fact_ids(kb, fact_ids, current_user, stored_only=True)  # #16654
 
         # Analyze facts
         analysis = await _analyze_organization_facts(kb, fact_ids)

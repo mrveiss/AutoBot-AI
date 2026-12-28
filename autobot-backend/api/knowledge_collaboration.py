@@ -18,6 +18,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
     KnowledgeAccessInfoResponse,
     KnowledgePermissionsUpdateResponse,
@@ -58,13 +59,6 @@ router = APIRouter(prefix="/knowledge/collaboration", tags=["knowledge-collabora
 # =============================================================================
 # Private Helpers
 # =============================================================================
-
-
-async def _readable_facts(manager, fact_ids: List[str], current_user: Dict) -> List[str]:
-    """The ids in *fact_ids* the caller may read, by the rule the search follows; an admin any stored one (#16654)."""
-    if is_admin_role(current_user.get("role")):
-        return await manager.filter_stored_facts(fact_ids)
-    return await manager.filter_accessible_facts(fact_ids, *extract_user_context_from_request(current_user))
 
 
 async def _fetch_facts_from_redis(
@@ -274,10 +268,12 @@ async def get_organization_knowledge(
 
     try:
         indexed = await kb.ownership_manager.get_organization_facts(organization_id=organization_id)
-        page = apply_pagination(await _readable_facts(kb.ownership_manager, indexed, current_user), pagination)
+        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
         facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
         return {"facts": facts, "count": len(facts)}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error retrieving organization knowledge: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -320,10 +316,12 @@ async def get_group_knowledge(
 
     try:
         indexed = await kb.ownership_manager.get_group_facts(group_id=group_id)
-        page = apply_pagination(await _readable_facts(kb.ownership_manager, indexed, current_user), pagination)
+        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
         facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
         return {"facts": facts, "count": len(facts)}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error retrieving group knowledge: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
