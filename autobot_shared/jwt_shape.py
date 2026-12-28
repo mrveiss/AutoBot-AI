@@ -6,7 +6,7 @@
 
 A JWT is three base64url segments joined by dots. The HEADER always opens ``eyJ`` (``alg`` is mandatory);
 the PAYLOAD is anchored on the dot structure only, since a serializer emitting ``{ "sub"`` encodes to
-``eyAi``. Deliberately a superset of ``a2a/pii_pipeline.py``'s ``jwt_re``, never a narrowing
+``eyAi``. Used by ``secret_redaction`` and by the A2A PII pipeline, ``a2a/pii_pipeline.py`` (#23649)
 (see docs/developer/REDACTION_BOUNDARY.md).
 
 **The token is the ``jwt`` group, not the whole match.** A bare ``\\beyJ...`` search is retried after every

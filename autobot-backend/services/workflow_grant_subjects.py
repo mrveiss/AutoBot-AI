@@ -20,6 +20,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from models.workflow_permission import WorkflowPermission
 from services.approval_execution import register_post_approval_action
 from services.audit.taxonomy import AuditAction
@@ -62,10 +63,7 @@ async def usernames_to_ids(session: "AsyncSession", usernames: set[str]) -> dict
     """One query: name -> id for active, not-deleted users. A name held by several rows is left out (ambiguous)."""
     if not usernames:
         return {}
-    # An active, not-deleted account, as chat_session_owner_action.active_user_id selects one (keyword form).
-    query = (
-        select(User.username, User.id).where(User.username.in_(usernames)).filter_by(is_active=True, deleted_at=None)
-    )
+    query = select(User.username, User.id).where(User.username.in_(usernames), *usable_account_criteria(User))
     seen: dict[str, list[str]] = {}
     for name, found in (await session.execute(query)).all():
         seen.setdefault(name, []).append(str(found))
@@ -79,7 +77,7 @@ async def username_to_id(session: "AsyncSession", username: str) -> str | None:
 
 async def usable_grant_target_id(session: "AsyncSession", candidate: uuid.UUID) -> str | None:
     """*candidate* as a string when it is the id of an active, not-deleted user, else None."""
-    query = select(User.id).where(User.id == candidate).filter_by(is_active=True, deleted_at=None)
+    query = select(User.id).where(User.id == candidate, *usable_account_criteria(User))
     return str(candidate) if (await session.execute(query)).scalars().first() is not None else None
 
 
