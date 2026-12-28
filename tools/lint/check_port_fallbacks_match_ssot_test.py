@@ -253,3 +253,39 @@ def test_the_diverging_fallback_still_fails_when_some_ports_are_sentinels(guard,
     monkeypatch.setattr(guard, "_shell_files", lambda root: ["bad.sh"])
 
     assert guard.main([]) == 1
+
+
+def test_the_library_restates_the_ssot_exactly(guard):
+    """#19331: the real library against the real SSOT, and every service host it gives has a home there."""
+    root = guard._repo_root()
+    text = (root / guard._LIBRARY).read_text(encoding="utf-8")
+    ssot = guard._ssot_ports(root) | guard._ssot_hosts(root)
+    wrong, unknown = guard._library_defaults(text, ssot)
+    assert wrong == [] and not {name for name in unknown if name.endswith("_HOST")}
+    stated = {match.group(1) for line in text.splitlines() if (match := guard._LIBRARY_DEFAULT.match(line))}
+    assert {"AUTOBOT_BACKEND_HOST", "AUTOBOT_REDIS_HOST", "AUTOBOT_BROWSER_SERVICE_HOST"} <= stated
+
+
+@pytest.mark.parametrize(
+    ("line", "result"),
+    [
+        (': "${AUTOBOT_REDIS_HOST:=127.0.0.1}"', 0),
+        (': "${AUTOBOT_REDIS_HOST:=localhost}"', 1),
+        (': "${AUTOBOT_BROWSER_SERVICE_PORT:=3000}"', 1),
+        (': "${AUTOBOT_VNC_WEB_HOST:=${AUTOBOT_REDIS_HOST}}"', 0),  # derived
+    ],
+)
+def test_a_library_default_that_differs_from_the_ssot_fails_the_hook(guard, tmp_path, monkeypatch, line, result):
+    (tmp_path / "autobot_shared").mkdir()
+    (tmp_path / "autobot_shared" / "ssot_config.py").write_text(
+        'redis: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")\n'
+        'browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")\n',
+        encoding="utf-8",
+    )
+    library = tmp_path / guard._LIBRARY
+    library.parent.mkdir(parents=True)
+    library.write_text(f"{line}\n", encoding="utf-8")
+    monkeypatch.setattr(guard, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(guard, "_shell_files", lambda root: [guard._LIBRARY])
+
+    assert guard.main([]) == result
