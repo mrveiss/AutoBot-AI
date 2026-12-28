@@ -44,6 +44,8 @@ export interface PluginManifest {
   config_schema: Record<string, unknown>
   hooks: string[]
   trust_tier?: 'official' | 'verified' | 'community' | 'unverified'
+  /** Whether an admin enabled it (#18015); null when the server could not read that, absent from older ones. */
+  enabled?: boolean | null
 }
 
 export interface DiscoveredPlugin {
@@ -114,17 +116,18 @@ export function usePlugins() {
     }
   }
 
-  async function unloadPlugin(name: string): Promise<boolean> {
+  /** What the server said about the unload ('' when nothing), or null when it failed. */
+  async function unloadPlugin(name: string): Promise<string | null> {
     error.value = null
     try {
-      await ApiClient.post<unknown>(`${getApiBase()}/plugins/${name}/unload`, {})
+      const data = await ApiClient.post<{ message?: string }>(`${getApiBase()}/plugins/${name}/unload`, {})
       await listPlugins()
-      return true
+      return data?.message ?? ''
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : `Failed to unload plugin ${name}`
       error.value = msg
       logger.error('unloadPlugin error: %s', msg)
-      return false
+      return null
     }
   }
 

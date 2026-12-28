@@ -292,7 +292,8 @@
               </div>
               <div style="display: flex; gap: 0.5rem; align-items: center;">
                 <TrustTierBadge v-if="manifest.trust_tier" :tier="manifest.trust_tier" />
-                <span class="status-badge status-unloaded">{{ $t('views.plugins.available') }}</span>
+                <span v-if="manifest.enabled === false" class="status-badge status-disabled">{{ $t('admin.mcpServers.statusDisabled') }}</span>
+                <span v-else class="status-badge status-unloaded">{{ $t('views.plugins.available') }}</span>
               </div>
             </div>
 
@@ -310,6 +311,15 @@
 
             <div class="card-actions">
               <button
+                v-if="manifest.enabled === false"
+                class="action-btn action-enable"
+                :disabled="actionLoading[manifest.name]"
+                @click="handleEnableAvailable(manifest.name)"
+              >
+                {{ $t('views.plugins.enable') }}
+              </button>
+              <button
+                v-else
                 class="action-btn action-install"
                 :disabled="actionLoading[manifest.name]"
                 @click="handleLoad(manifest.name)"
@@ -322,7 +332,7 @@
                     d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                   />
                 </svg>
-                {{ $t('views.plugins.install') }}
+                {{ $t('views.plugins.install.install') }}
               </button>
             </div>
           </div>
@@ -443,6 +453,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { BaseModal, BaseButton } from '@autobot/ui'
+import { useNotificationBus } from '@/composables/useNotificationBus'
 import { usePlugins, type PluginInfo, type PluginManifest } from '@/composables/usePlugins'
 import PluginInstallModal from '@/components/plugins/PluginInstallModal.vue'
 import CapabilityApprovalDialog from '@/components/plugins/CapabilityApprovalDialog.vue'
@@ -451,6 +462,7 @@ import TrustTierBadge from '@/components/plugins/TrustTierBadge.vue'
 import SchemaForm, { type JsonSchema } from '@/components/plugins/SchemaForm.vue'
 
 const { t } = useI18n()
+const { showToast } = useNotificationBus()
 const route = useRoute()
 const isMarketplaceActive = computed(() => route.path.startsWith('/plugins/marketplace'))
 
@@ -537,7 +549,7 @@ async function handleLoad(name: string) {
     }
 
     // Official plugin or no pending approvals - proceed with load
-    await loadPlugin(name)
+    if (!(await loadPlugin(name))) return // rediscovering would clear the error
     await discoverPlugins()
     activeTab.value = 'installed'
   } finally {
@@ -551,7 +563,7 @@ async function handleApprovalComplete() {
   const name = pendingPluginName.value
   actionLoading.value[name] = true
   try {
-    await loadPlugin(name)
+    if (!(await loadPlugin(name))) return // rediscovering would clear the error
     await discoverPlugins()
     activeTab.value = 'installed'
   } finally {
@@ -568,40 +580,28 @@ function handleApprovalClose() {
   pendingPluginName.value = null
 }
 
+async function whileBusy<T>(name: string, action: () => Promise<T>): Promise<T> {
+  actionLoading.value[name] = true
+  try {
+    return await action()
+  } finally {
+    actionLoading.value[name] = false
+  }
+}
+
+const handleReload = (name: string) => whileBusy(name, () => reloadPlugin(name))
+const handleEnable = (name: string) => whileBusy(name, () => enablePlugin(name))
+const handleDisable = (name: string) => whileBusy(name, () => disablePlugin(name))
 async function handleUnload(name: string) {
-  actionLoading.value[name] = true
-  try {
-    await unloadPlugin(name)
-  } finally {
-    actionLoading.value[name] = false
-  }
+  const said = await whileBusy(name, () => unloadPlugin(name))
+  if (said === null) return
+  if (said) showToast(said, 'success')
+  await discoverPlugins() // unloading can change what the available card may offer (#18015)
 }
 
-async function handleReload(name: string) {
-  actionLoading.value[name] = true
-  try {
-    await reloadPlugin(name)
-  } finally {
-    actionLoading.value[name] = false
-  }
-}
-
-async function handleEnable(name: string) {
-  actionLoading.value[name] = true
-  try {
-    await enablePlugin(name)
-  } finally {
-    actionLoading.value[name] = false
-  }
-}
-
-async function handleDisable(name: string) {
-  actionLoading.value[name] = true
-  try {
-    await disablePlugin(name)
-  } finally {
-    actionLoading.value[name] = false
-  }
+// Enabling is its own click and loads nothing. A failed one keeps its error: rediscovering would clear it.
+async function handleEnableAvailable(name: string) {
+  if (await handleEnable(name)) await discoverPlugins()
 }
 
 async function openDetail(plugin: PluginInfo) {
