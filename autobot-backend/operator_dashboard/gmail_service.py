@@ -29,6 +29,7 @@ from services.gateway.egress_governor import (
     EGRESS_PLATFORM_GMAIL,
     RecipientKind,
     egress_governor,
+    mask_email,
 )
 
 logger = get_logger(__name__)
@@ -207,7 +208,7 @@ class GmailService:
             if result.get("error") == EGRESS_DENIED_ERROR:
                 return result
 
-            logger.info(f"Sent email reply: message_id={result['id']}, " f"thread_id={thread_id}, to={to}")
+            logger.info(f"Sent email reply: message_id={result['id']}, thread_id={thread_id}, to={mask_email(to)}")
 
             return result
 
@@ -247,7 +248,7 @@ class GmailService:
             if result.get("error") == EGRESS_DENIED_ERROR:
                 return result
 
-            logger.info(f"Sent new email: message_id={result['id']}, to={to}")
+            logger.info(f"Sent new email: message_id={result['id']}, to={mask_email(to)}")
 
             return result
 

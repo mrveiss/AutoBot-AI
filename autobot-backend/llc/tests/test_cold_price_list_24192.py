@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from llc.exceptions import UnpricedModel
-from llc.services.budget import _cost_when_priced
+from llc.services.budget import BudgetService, _cost_when_priced
+from llc.tests.test_budget_service import _make_row, _make_session
 from llm_shared.pricing import sync_cache
 from llm_shared.pricing.sources import ModelPricing
 
@@ -36,6 +37,20 @@ async def test_the_price_list_is_read_for_the_event_that_needs_it():
     price = ModelPricing(provider="test", model_id=_MODEL, input_per_1m=3.0, output_per_1m=15.0)
     with _store(AsyncMock(return_value={_MODEL: price})):
         assert await _cost_when_priced(_MODEL, "agent-a", 1_000_000, 0) == Decimal("3")
+
+
+@pytest.mark.asyncio
+async def test_a_cost_event_on_a_cold_list_is_charged():
+    """Through the call the routes use, so the read cannot be left out of it."""
+    price = ModelPricing(provider="test", model_id=_MODEL, input_per_1m=3.0, output_per_1m=15.0)
+    session = _make_session(_make_row(spent=0.5, limit=10.0))
+    company = "00000000-0000-4000-8000-0000000000c1"
+    with (
+        _store(AsyncMock(return_value={_MODEL: price})),
+        patch("llc.services.budget.get_async_redis_client", AsyncMock(return_value=None)),
+    ):
+        cost = await BudgetService().ingest_cost_event(session, "agent-001", company, 1_000_000, 0, _MODEL)
+    assert cost == Decimal("3")
 
 
 @pytest.mark.asyncio

@@ -375,14 +375,7 @@ class ControlsService(HeartbeatControlsMixin):
         if sprint is None:
             raise SprintNotFoundError(sprint_id)
 
-        resumed = 0
-        for agent_id in await self._paused_agents_in_sprint(session, company_id, sprint_id):
-            try:
-                await self.resume_agent(session, company_id, str(agent_id), actor_user_id)
-                resumed += 1
-            except AgentNotResumableError:
-                logger.info("Sprint %s resume skipped terminated agent %s", sprint_id, agent_id)
-
+        resumed = await self._resume_paused_agents(session, company_id, sprint_id, actor_user_id)
         await self._activity_log.record(
             session=session,
             company_id=company_id,
@@ -395,6 +388,19 @@ class ControlsService(HeartbeatControlsMixin):
         )
 
         return {"sprint_id": sprint_id, "agents_resumed": resumed}
+
+    async def _resume_paused_agents(
+        self, session: AsyncSession, company_id: str, sprint_id: str, actor_user_id: str
+    ) -> int:
+        """Resume the agents the sprint paused; how many. One terminated meanwhile is skipped (#24127)."""
+        resumed = 0
+        for agent_id in await self._paused_agents_in_sprint(session, company_id, sprint_id):
+            try:
+                await self.resume_agent(session, company_id, str(agent_id), actor_user_id)
+                resumed += 1
+            except AgentNotResumableError:
+                logger.info("Sprint %s resume skipped terminated agent %s", sprint_id, agent_id)
+        return resumed
 
     # ------------------------------------------------------------------
     # Company-wide controls

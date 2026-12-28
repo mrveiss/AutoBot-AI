@@ -55,6 +55,12 @@ def removed(monkeypatch) -> AsyncMock:
     return run
 
 
+async def _add_agent(session: AsyncSession, agent_id: str, status: str, company: str) -> None:
+    """*company* as the statement under test binds it: SQLite compares the text."""
+    insert = sa.text("INSERT INTO agent_org_nodes (company_id, agent_id, name, status) VALUES (:c, :a, :a, :s)")
+    await session.execute(insert, {"c": company, "a": agent_id, "s": status})
+
+
 async def _terminate(session: AsyncSession) -> None:
     service = ControlsService(activity_log=AsyncMock(spec=LLCActivityLogService))
     row = {"id": uuid.uuid4(), "status": "available"}
@@ -71,12 +77,14 @@ async def _finish_tasks() -> None:
 
 @pytest.mark.asyncio
 async def test_a_terminated_agent_leaves_the_search_after_the_commit(session, removed) -> None:
+    await _add_agent(session, "a", "available", _COMPANY)
     await _terminate(session)
     await _finish_tasks()
     removed.assert_not_called()
     await session.commit()
     await _finish_tasks()
     removed.assert_awaited_once_with("a", _COMPANY)
+    assert (await session.execute(sa.text("SELECT status FROM agent_org_nodes"))).scalar_one() == "terminated"
 
 
 @pytest.mark.asyncio
@@ -108,13 +116,22 @@ async def test_a_removal_that_fails_reaches_the_activity_log_of_the_company() ->
 @pytest.mark.asyncio
 async def test_a_terminated_agent_is_not_indexed_again(session, monkeypatch) -> None:
     """The query runs on real rows: one agent works and one is terminated."""
-    insert = sa.text("INSERT INTO agent_org_nodes (company_id, agent_id, name, status) VALUES (:c, :a, :a, :s)")
-    insert = insert.bindparams(sa.bindparam("c", uuid.UUID(_COMPANY), sa.Uuid()))
-    for agent_id, status in (("works", "available"), ("gone", "terminated")):
-        await session.execute(insert, {"a": agent_id, "s": status})
+    await _add_agent(session, "works", "available", uuid.UUID(_COMPANY).hex)
+    await _add_agent(session, "gone", "terminated", uuid.UUID(_COMPANY).hex)
     opened = MagicMock()
     opened.return_value.__aenter__ = AsyncMock(return_value=session)
     opened.return_value.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: opened)
     rows = await capability_indexer._fetch_agent_rows(["works", "gone"], _COMPANY)
     assert [row["agent_id"] for row in rows] == ["works"]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_terminated_while_it_is_being_indexed_is_taken_out_again(monkeypatch) -> None:
+    """Its removal can run between the read and the write; the write must not bring it back."""
+    works, gone = ({"agent_id": name, "name": name} for name in ("works", "gone"))
+    monkeypatch.setattr(capability_indexer, "_fetch_agent_rows", AsyncMock(side_effect=[[works, gone], [works]]))
+    indexer = AgentCapabilityIndexer()
+    with patch.object(indexer, "_write", AsyncMock()), patch.object(indexer, "remove", AsyncMock()) as remove:
+        assert await indexer.index_many(["works", "gone"], _COMPANY) == ["agent:works"]
+    remove.assert_awaited_once_with("gone", _COMPANY)

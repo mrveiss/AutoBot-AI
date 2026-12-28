@@ -186,6 +186,25 @@ async def test_two_callers_on_a_cold_cache_share_one_read():
 
 
 @pytest.mark.asyncio
+async def test_a_slow_read_does_not_replace_the_list_of_a_later_one():
+    begun, release = asyncio.Event(), asyncio.Event()
+
+    async def _slow():
+        begun.set()
+        await release.wait()
+        return {}
+
+    patcher, _ = _store_answering(_slow)
+    with patcher:
+        slow = asyncio.create_task(sync_cache.refresh_snapshot())
+        await begun.wait()
+    _populate({"claude-sonnet-4-0": _PRICE}, age_s=-1.0)
+    release.set()
+    await slow
+    assert sync_cache.get_cached_price("claude-sonnet-4-0") is _PRICE
+
+
+@pytest.mark.asyncio
 async def test_a_usable_price_list_is_not_read_again():
     _populate({"claude-sonnet-4-0": _PRICE})
     patcher, read = _store_answering({})

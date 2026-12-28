@@ -12,7 +12,7 @@ On agent capability update or termination, documents are updated or deleted.
 """
 
 import uuid
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from knowledge import get_knowledge_base
@@ -133,7 +133,7 @@ class AgentCapabilityIndexer:
         return cls._doc_id(row["agent_id"]), content, metadata
 
     async def index_many(self, agent_ids: Sequence[str], company_id: str) -> List[str]:
-        """Index agents of one company, and who reports to them: one query and one write, however many there are.
+        """Index agents of one company, and who reports to them: one read, one write, one check.
 
         Returns the ids of the documents written. One not in the table, or terminated, is logged and left out.
         Raises what the database or the vector store raises, so the caller can record that nothing was written.
@@ -142,9 +142,19 @@ class AgentCapabilityIndexer:
         for missing in sorted(set(agent_ids) - {row["agent_id"] for row in rows}):
             logger.warning("Agent %s not found in agent_org_nodes or terminated; not indexed", missing)
         documents = [self._document(company_id, row) for row in rows]
-        if documents:
-            await self._write(company_id, documents)
-        return [doc_id for doc_id, _content, _metadata in documents]
+        if not documents:
+            return []
+        await self._write(company_id, documents)
+        gone = await self._remove_terminated_meanwhile([row["agent_id"] for row in rows], company_id)
+        return [doc_id for doc_id, _content, _metadata in documents if doc_id not in gone]
+
+    async def _remove_terminated_meanwhile(self, written: Sequence[str], company_id: str) -> Set[str]:
+        """Take out what was written for an agent terminated since the read; its own removal may have run before."""
+        kept = {row["agent_id"] for row in await _fetch_agent_rows(written, company_id)}
+        gone = sorted(set(written) - kept)
+        for agent_id in gone:
+            await self.remove(agent_id, company_id)
+        return {self._doc_id(agent_id) for agent_id in gone}
 
     async def index_from_db(self, agent_id: str, company_id: str) -> Optional[str]:
         """Index one agent from agent_org_nodes; None if it is not there. Raises like :meth:`index_many`."""

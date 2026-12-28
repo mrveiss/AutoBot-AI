@@ -140,7 +140,7 @@ class PricingCacheStale(PricingCacheCold):
 
 @dataclass(frozen=True)
 class _Snapshot:
-    """The cached prices plus when they were fetched, so age is part of the value.
+    """The cached prices plus when their read began, so age is part of the value.
 
     `time.monotonic()`, not wall-clock: this is only ever compared against
     another `time.monotonic()` reading taken in the same process, and must
@@ -175,8 +175,11 @@ async def refresh_snapshot() -> int:
     from llm_shared.pricing.redis_store import PricingRedisStore
 
     store = PricingRedisStore()
+    started = time.monotonic()
     new_prices = await store.get_all_by_model()
-    _snapshot = _Snapshot(prices=new_prices, fetched_at=time.monotonic())
+    if _snapshot is not None and _snapshot.fetched_at > started:
+        return len(_snapshot.prices)  # a read that began later is already in place (#24192)
+    _snapshot = _Snapshot(prices=new_prices, fetched_at=started)
     return len(new_prices)
 
 

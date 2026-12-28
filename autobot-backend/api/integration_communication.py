@@ -192,9 +192,8 @@ async def send_message(
     # OPAQUE: a Slack/Discord channel id means nothing without this
     # integration's own token (channel-identity rule, #14540).
     # Slack's identifier lives on `message.channel`, Discord's on
-    # `message.channel_id` (see `SendMessageRequest`) — read whichever the
-    # request populated, or the audit record silently records an empty
-    # identifier for every Slack send.
+    # `message.channel_id` (see `SendMessageRequest`). The verdict names the
+    # field the send below uses, also when a request fills both.
     # Teams has no channel target in this schema at all — `SendMessageRequest`
     # carries no webhook field, so `raw_channel_id` is "" for it by
     # construction, not a bug (#14573). The Teams identifier that IS
@@ -203,7 +202,8 @@ async def send_message(
     # The HTTPException below carries a fixed message, never verdict.reason —
     # that field is audit-facing only and can carry raw approver-exception text
     # once #14068 registers real approvers (#14539).
-    raw_channel_id = getattr(message, "channel_id", None) or getattr(message, "channel", None) or ""
+    target_field = "channel" if provider_lower == "slack" else "channel_id"
+    raw_channel_id = getattr(message, target_field, None) or ""
     verdict = await egress_governor.gate(
         platform=provider_lower,
         recipient=str(raw_channel_id),
