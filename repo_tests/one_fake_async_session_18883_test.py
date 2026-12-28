@@ -17,7 +17,8 @@ WHAT MATCHES (syntax tree only, so a comment or string naming these is not a sit
     `testkit.fake_async_session`, so a same-named local base does not exempt it) or a non-session
     `BaseTool` or `BaseSkill` (imported from the module that defines it, `NON_SESSION_BASES`, and only when
     `execute` is its one session-looking method: that is the tool or skill hook, #22684; a
-    `commit` beside it is still flagged, and a qualified `sdk.BaseTool` or a relative import is not resolved, so it stays flagged too). Also the
+    `commit` beside it is still flagged, and a qualified `sdk.BaseTool` or a relative import is not
+    resolved, so it stays flagged too). Also the
     three-argument `type("Name", bases, {"commit": ...})` form whose dict literal has such a key
     (a factory function returning one is judged the same way: the call is the site). A nested class
     is judged on its own body. Each is keyed `path::enclosing_function::ClassName`

@@ -21,6 +21,7 @@ from autobot_shared.async_compat import finish_through_cancel
 from models.approval import ApprovalComment, ApprovalStatus
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
+from services.audit.taxonomy import AuditAction
 from services.env_secret_copies import EnvSecretCopy, PartialRemoval, remove_copies
 
 if TYPE_CHECKING:
@@ -31,8 +32,6 @@ if TYPE_CHECKING:
 ACTION = "env_secret_copy_removal"
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "api.settings_env_copies"
-OPERATION = "env_secret_copy_removal.execute"
-PROPOSED_OPERATION = "env_secret_copy_removal.proposed"
 RESOURCE = "config_files"
 
 
@@ -80,7 +79,10 @@ async def execute_env_secret_copy_removal(approval: "Approval", session: "AsyncS
     approved = _approved_copies(approval)
     approval_id = str(approval.id)
     attempt = await record_control_attempt(
-        OPERATION, user_id=str(approver), resource=RESOURCE, details={"approval_id": approval_id}
+        AuditAction.ENV_COPY_REMOVAL_EXECUTE.value,
+        user_id=str(approver),
+        resource=RESOURCE,
+        details={"approval_id": approval_id},
     )
     if attempt is None:
         raise RuntimeError("the attempt audit row could not be written; nothing was removed")

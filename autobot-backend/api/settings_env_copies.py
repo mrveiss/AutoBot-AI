@@ -29,11 +29,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
 from models.approval import Approval
 from services.approval_gate_service import ApprovalGateService
+from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.env_secret_copies import SCOPE_NOTE, EnvSecretCopy, find_copies
 from services.env_secret_copies_action import (
     ACTION,
-    PROPOSED_OPERATION,
     RESOURCE,
     register_env_secret_copy_removal_action,
 )
@@ -46,7 +46,6 @@ from services.kb_cleanup_proposals import (
 
 logger = get_logger(__name__)
 
-_LISTED_OPERATION = "env_secret_copy_removal.listed"
 _NOT_RECORDED = "The check could not be audit-logged, so it was not answered"
 _OTHER_COPIES = "Another request proposed a different set of copies; check the list and ask again"
 
@@ -66,7 +65,7 @@ async def _find_and_record(user: dict) -> List[EnvSecretCopy]:
     copies = await asyncio.to_thread(find_copies)
     try:
         written = await audit_log(
-            _LISTED_OPERATION,
+            AuditAction.ENV_COPY_REMOVAL_LISTED.value,
             result="success",
             user_id=actor,
             resource=RESOURCE,
@@ -94,7 +93,9 @@ async def _create(
     service: ApprovalGateService, user: dict, copies: List[EnvSecretCopy], approval_id: uuid.UUID
 ) -> Approval:
     """Audit-log, then create, the pending proposal (the audit row names the approval it precedes)."""
-    await record_cleanup_proposed(approval_id, user, operation=PROPOSED_OPERATION, resource=RESOURCE)
+    await record_cleanup_proposed(
+        approval_id, user, operation=AuditAction.ENV_COPY_REMOVAL_PROPOSED.value, resource=RESOURCE
+    )
     context = {
         "action": ACTION,
         "scope": RESOURCE,

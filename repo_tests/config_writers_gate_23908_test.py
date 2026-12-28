@@ -59,6 +59,7 @@ REACH = declare(
     what="non-test python source",
     roots=("autobot-backend",),
     growth=300,
+    floor=3339,  # mid-window: population 3489, window (3189, 3489); pins until it lands (#19676)
 )
 
 
