@@ -84,15 +84,15 @@ def test_a_pipeline_that_cannot_be_moved_is_forgotten(monkeypatch):
 
 
 def test_a_load_that_fails_on_the_card_is_built_once_more():
-    built = []
+    built, loaded = [], MagicMock()
 
     def build():
         built.append(cpu_fallback.resting())
         if len(built) == 1:
             raise RuntimeError("cuDNN error: CUDNN_STATUS_INTERNAL_ERROR")
-        return "pipe"
+        return loaded
 
-    assert cpu_fallback.build_with_fallback(build) == "pipe"
+    assert cpu_fallback.build_with_fallback(build) is loaded
     assert built == [False, True]
 
 

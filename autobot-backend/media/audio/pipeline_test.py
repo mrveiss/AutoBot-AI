@@ -156,13 +156,13 @@ class TestWhisperDevice:
 
         monkeypatch.delenv("AUTOBOT_WHISPER_DEVICE", raising=False)
         self._torch(monkeypatch, cuda=False)
-        hf = MagicMock(return_value="PIPE")
+        hf = MagicMock(return_value=MagicMock())
         monkeypatch.setattr(module, "hf_pipeline", hf, raising=False)
         monkeypatch.setattr(module, "_TRANSFORMERS_AVAILABLE", True)
         monkeypatch.setattr(module, "_whisper_pipeline", None)
         monkeypatch.setattr(module, "_whisper_retry_at", 0.0)
         monkeypatch.setattr("autobot_shared.pinned_model_registry.load_verified", lambda repo, loader: (loader("REV"),))
-        assert module.get_whisper_pipeline() == "PIPE"
+        assert module.get_whisper_pipeline() is hf.return_value
         hf.assert_called_once_with(
             "automatic-speech-recognition", model="openai/whisper-base", revision="REV", device="cpu"
         )
