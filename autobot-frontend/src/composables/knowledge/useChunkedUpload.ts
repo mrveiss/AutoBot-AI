@@ -114,7 +114,9 @@ async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<Uplo
   if (known) {
     try {
       const state: UploadState = await apiClient.get(`${uploadsUrl()}/${known}`)
-      if (state.state === 'receiving' && !state.expired) return state
+      // whole on the server but not handed over (#17993): ask for that again, sending nothing
+      const kept = state.state === 'failed' && state.error === 'upload.handoff_failed' && state.received === file.size
+      if (!state.expired && (state.state === 'receiving' || kept)) return state
     } catch {
       // gone: start again
     }
@@ -170,6 +172,7 @@ async function sendAll(
 ): Promise<void> {
   let offset = state.received
   let failures = 0
+  if (offset >= file.size) onProgress(100)
   while (offset < file.size) {
     if (signal.aborted) throw new UploadRefused('upload.cancelled')
     try {

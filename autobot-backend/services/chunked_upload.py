@@ -381,11 +381,10 @@ def cancel_session(session: UploadSession) -> None:
 def discard_refused(session: UploadSession) -> None:
     """Remove the upload whose content the attempt holding *session* refused.
 
-    Only that attempt's own handoff: a done session, or one another attempt has taken, stays.
+    Only that attempt's own handoff: a done session, or one another attempt has taken, stays. Blocking.
     """
-    with _Locked(session.id):
-        current = _load(session.id)
-        if current.state == "handing_off" and current.handoff_started_at == session.handoff_started_at:
+    with _own_handoff(session) as own:
+        if own:
             shutil.rmtree(_directory(session.id))
 
 

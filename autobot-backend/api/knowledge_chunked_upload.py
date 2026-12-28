@@ -19,6 +19,7 @@ from typing import Callable
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 
 from auth_middleware import check_admin_permission, get_auth_middleware
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
 from knowledge.schemas.chunked_upload import UploadCreate
@@ -252,32 +253,60 @@ async def _handed_over(kb, request: Request, session: uploads.UploadSession, use
     return partial(uploads.record_handoff, session, result)
 
 
+def _release(session: uploads.UploadSession) -> None:
+    """Record the attempt as failed, so that the person can try again or cancel. Blocking."""
+    try:
+        uploads.record_handoff_failure(session, "upload.handoff_failed")
+    except (uploads.UploadBusy, OSError) as exc:  # no renewal runs for it, so it counts as lost in time
+        logger.error(
+            "Upload %s stays held until its handoff counts as lost, then it can be tried again or removed: %s",
+            session.id,
+            type(exc).__name__,
+        )
+
+
+def _drop_refused(session: uploads.UploadSession) -> None:
+    """Remove a refused upload; one that cannot be removed is released instead. Blocking."""
+    try:
+        uploads.discard_refused(session)
+    except (uploads.UploadBusy, OSError) as exc:
+        logger.warning("A refused upload was not removed: %s", type(exc).__name__)
+        _release(session)
+
+
+async def _settle(step: Callable[[uploads.UploadSession], None], session: uploads.UploadSession) -> None:
+    """Run *step* off the event loop, to its end even when the request is cancelled (#17993)."""
+    await finish_through_cancel(asyncio.to_thread(step, session), name="upload refusal settlement")
+
+
 async def _refuse_other_content(session: uploads.UploadSession) -> None:
     """Judge the whole file of a transcript upload, as the attempt that now owns its handoff (#17993).
 
     Not what its name says: removed and refused with 415, as sending the same bytes again cannot succeed. A file
     that could not be read is not judged: the upload is kept for another try and the answer is 503.
     """
-    from media.audio.container import ContainerMismatchError, require_file_matches  # not inert (#17138)
+    from media.audio.container import (  # not inert (#17138)
+        ContainerMismatchError,
+        refusal_message,
+        require_file_matches,
+    )
 
     if session.params["target"] != "transcript":
         return
     try:
         await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
     except ContainerMismatchError as exc:
-        try:
-            await asyncio.to_thread(uploads.discard_refused, session)
-        except (uploads.UploadSessionNotFound, uploads.UploadBusy, OSError) as failure:
-            logger.warning("A refused upload was not removed: %s", type(failure).__name__)
-        detail = {"code": exc.code, "claimed": exc.claimed, "content": exc.content, "message": str(exc)}
+        await _settle(_drop_refused, session)
+        message = refusal_message(exc.claimed, exc.content)
+        detail = {"code": exc.code, "claimed": exc.claimed, "content": exc.content, "message": message}
         raise HTTPException(status_code=415, detail=detail) from exc
     except OSError as exc:
         logger.warning("Upload %s could not be checked: %s", session.id, type(exc).__name__)
-        uploads.record_handoff_failure(session, "upload.handoff_failed")
+        await _settle(_release, session)
         detail = {"code": "upload.handoff_failed", "message": "The upload could not be checked; it was kept"}
         raise HTTPException(status_code=503, detail=detail) from exc
     except BaseException:  # a dropped request too: the session must not stay held
-        uploads.record_handoff_failure(session, "upload.handoff_failed")
+        await _settle(_release, session)
         raise
 
 

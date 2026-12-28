@@ -24,7 +24,7 @@ from fastapi import HTTPException, Request
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
-from media.audio.container import ContainerMismatchError, require_bytes_match
+from media.audio.container import ContainerMismatchError, refusal_message, require_bytes_match
 from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
 from media.audio.long_upload import is_long_upload
 from media.audio.work_dir import write_file
@@ -163,7 +163,7 @@ def _require_content(data: bytes, filename: str) -> None:
     try:
         require_bytes_match(data, filename)
     except ContainerMismatchError as exc:
-        raise HTTPException(status_code=415, detail=str(exc)) from exc
+        raise HTTPException(status_code=415, detail=refusal_message(exc.claimed, exc.content)) from exc
 
 
 async def queue_if_long(

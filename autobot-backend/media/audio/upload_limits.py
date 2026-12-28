@@ -77,12 +77,17 @@ def judged_mime(upload: UploadFile) -> str:
 
 def _require_content(data: bytes, filename: str, hint: str, code: str | None = None) -> None:
     """415 unless *data* is audio or video, and of the type *filename* names when it names one (#17993)."""
-    from media.audio.container import ContainerMismatchError, require_bytes_match  # noqa: PLC0415 -- not inert
+    from media.audio.container import (  # noqa: PLC0415 -- not inert
+        ContainerMismatchError,
+        refusal_message,
+        require_bytes_match,
+    )
 
     try:
         require_bytes_match(data, filename, hint=hint)
     except ContainerMismatchError as exc:
-        detail = {"code": code, "message": str(exc)} if code else str(exc)
+        message = refusal_message(exc.claimed, exc.content)
+        detail = {"code": code, "message": message} if code else message
         raise HTTPException(status_code=415, detail=detail) from exc
 
 

@@ -19,7 +19,7 @@ import aiofiles
 from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
-from media.audio.container import ContainerMismatchError
+from media.audio.container import ContainerMismatchError, refusal_message
 from transcriber.handover_run import part_path
 
 logger = get_logger(__name__)
@@ -81,7 +81,7 @@ async def _checked(check: Callable[[Path], None], part: Path) -> None:
     try:
         await asyncio.to_thread(check, part)
     except ContainerMismatchError as exc:
-        raise HTTPException(415, str(exc)) from exc
+        raise HTTPException(415, refusal_message(exc.claimed, exc.content)) from exc
     except OSError as exc:  # not judged, so not refused
         logger.warning("An upload could not be checked: %s", type(exc).__name__)
         raise HTTPException(503, "The upload could not be checked; please try again") from exc

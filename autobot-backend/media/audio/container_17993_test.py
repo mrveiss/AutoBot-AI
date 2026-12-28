@@ -121,3 +121,9 @@ def test_frames_are_looked_for_only_in_a_file_that_claims_to_be_mp3():
         container.require_bytes_match(b"\x00" * 300 + _FRAMES, "talk.wav")
     assert container.identify_bytes(b"\x00" * 300 + _FRAMES, "talk.mp3") == ".mp3"
     assert container.identify_bytes(b"\x00" * 300_000 + _FRAMES, "talk.mp3") is None  # past the window
+
+
+@pytest.mark.parametrize("lead", [b"\x00" * 64, _TAG + b"\x00" * 64], ids=["bare", "behind a tag"])
+def test_padding_of_sync_bytes_does_not_use_up_the_headers_tried(lead):
+    padded = lead + b"\xff" * (container._MAX_CANDIDATES * 2) + _FRAMES
+    assert container.identify_bytes(padded, "talk.mp3") == ".mp3"

@@ -29,12 +29,12 @@ def form_whisper_model(value: object) -> str:
 
 def require_audio_content(data: bytes, filename: str) -> str:
     """The extension of *filename*, once *data* is shown to be that kind of file (#17993); else 415."""
-    from media.audio.container import ContainerMismatchError, require_bytes_match  # not inert (#17138)
+    from media.audio.container import ContainerMismatchError, refusal_message, require_bytes_match  # not inert (#17138)
 
     try:
         require_bytes_match(data, filename)
     except ContainerMismatchError as exc:
-        raise HTTPException(status_code=415, detail=str(exc)) from exc
+        raise HTTPException(status_code=415, detail=refusal_message(exc.claimed, exc.content)) from exc
     return os.path.splitext(filename.lower())[1]
 
 
@@ -82,7 +82,7 @@ async def fetch_transcript(connector, source_id: str):
     """``connector.fetch_content``, with each way of failing answered by its status and a fixed message."""
     # Imported here: these packages pull the decode and speech stacks (#17138).
     from knowledge.connectors.audio_connector import SpeechModelUnavailableError
-    from media.audio.container import ContainerMismatchError
+    from media.audio.container import ContainerMismatchError, refusal_message
     from media.audio.disk_reserve import MediaLimitError
     from media.audio.recording_energy import UnmeasurableAudioError
 
@@ -90,7 +90,7 @@ async def fetch_transcript(connector, source_id: str):
         return await connector.fetch_content(source_id)
     except ContainerMismatchError as exc:
         logger.warning("Audio ingest refused: %s", exc)
-        raise HTTPException(status_code=415, detail=str(exc)) from exc
+        raise HTTPException(status_code=415, detail=refusal_message(exc.claimed, exc.content)) from exc
     except UnmeasurableAudioError as exc:
         logger.warning("Audio ingest refused: %s", exc)
         raise HTTPException(status_code=422, detail="The recording could not be decoded") from exc

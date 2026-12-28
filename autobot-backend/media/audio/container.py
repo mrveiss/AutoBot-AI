@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from typing import BinaryIO
 
 from autobot_shared.ssot_constants import SecurityConstants
@@ -39,8 +40,10 @@ _FAMILIES = {".mp4": "mp4", ".m4a": "mp4", ".mov": "mp4", ".webm": "matroska", "
 _HEAD_BYTES = 16
 #: How far into a file two MPEG audio frames in a row are looked for.
 _FRAME_WINDOW = 256 * 1024
-#: Sync bytes tried inside that window, so a file full of them costs no more than any other.
+#: Frame headers tried inside that window, so a file full of them costs no more than any other.
 _MAX_CANDIDATES = 4096
+#: A sync byte that can start a header: 0xFF padding is passed over, as FF FF starts no layer II or III frame.
+_SYNC = re.compile(rb"\xff(?=[\xe0-\xfe])")
 #: kbit/s by (MPEG version 1 or not, layer): the index is the header's bit rate field, less one.
 _BITRATES = {
     (True, 2): (32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
@@ -62,6 +65,12 @@ class ContainerMismatchError(ValueError):
         self.claimed, self.content = claimed, content
 
 
+def refusal_message(claimed: str, content: str) -> str:
+    """What a person is told about a file that is not the type its name says; either type may be ""."""
+    said = f"is named as {claimed}" if claimed else "was offered as audio"
+    return f"The file {said}, but its content is {content or 'not a known audio or video container'}."
+
+
 def family(suffix: str) -> str:
     return _FAMILIES.get(suffix, suffix)
 
@@ -81,17 +90,20 @@ def _frame_length(header: bytes) -> int:
 
 def _two_frames(window: bytes) -> bool:
     """Two consecutive frames of one stream anywhere in *window*: junk rarely holds that by chance."""
-    start = window.find(0xFF)
-    for _ in range(_MAX_CANDIDATES):
-        if start < 0:
-            break
+    tried = 0
+    for sync in _SYNC.finditer(window):
+        start = sync.start()
         length = _frame_length(window[start : start + 4])
-        following = window[start + length : start + length + 4] if length else b""
+        if not length:
+            continue
+        following = window[start + length : start + length + 4]
         # the next frame has to be of the same stream: same version, layer and sample rate
         same = following[1:2] == window[start + 1 : start + 2] and _frame_length(following)
         if same and following[2] & 0x0C == window[start + 2] & 0x0C:
             return True
-        start = window.find(0xFF, start + 1)
+        tried += 1
+        if tried == _MAX_CANDIDATES:
+            break
     return False
 
 
@@ -180,9 +192,7 @@ def require_content_matches(found: str | None, filename: str) -> None:
     if fits:
         return
     named, content = claimed.lstrip(".").upper(), found.lstrip(".").upper() if found else ""
-    said = f"is named as {named}" if named else "was offered as audio"
-    heard = content or "not a known audio or video container"
-    raise ContainerMismatchError(f"The file {said}, but its content is {heard}.", named, content)
+    raise ContainerMismatchError(refusal_message(named, content), named, content)
 
 
 def require_file_matches(path: str | os.PathLike, filename: str, hint: str = "") -> None:

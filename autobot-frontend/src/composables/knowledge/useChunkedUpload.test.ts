@@ -92,6 +92,24 @@ describe('uploadInChunks', () => {
     expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
   })
 
+  it('asks again for a complete session whose handoff failed, sending nothing', async () => {
+    sessionStorage.setItem(resumeKey(file), 'u1')
+    get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.handoff_failed' })
+    const seen: number[] = []
+    await useChunkedUpload().uploadInChunks(file, { target: 'transcript' }, (p) => seen.push(p))
+    expect(rawRequest).not.toHaveBeenCalled()
+    expect(seen).toEqual([100])
+    expect(post).toHaveBeenCalledWith('/api/knowledge_base/uploads/u1/complete', {})
+  })
+
+  it('sends a file again when the kept copy did not match what was sent', async () => {
+    sessionStorage.setItem(resumeKey(file), 'u1')
+    get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.checksum_mismatch' })
+    chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
+    await useChunkedUpload().uploadInChunks(file, { target: 'transcript' })
+    expect(offsets()).toEqual([0, 4, 8])
+  })
+
   it('starts again when the remembered session is gone', async () => {
     sessionStorage.setItem(resumeKey(file), 'gone')
     get.mockRejectedValueOnce(new Error('404'))
