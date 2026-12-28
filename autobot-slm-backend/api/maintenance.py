@@ -18,14 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.auth.permissions import Permission
-from models.database import (
-    EventSeverity,
-    MaintenanceWindow,
-    Node,
-    NodeEvent,
-    NodeEventType,
-    NodeStatus,
-)
+from autobot_shared.status_enums import Severity
+from models.database import MaintenanceWindow, Node, NodeEvent, NodeEventType, NodeStatus
 from models.schemas import (
     MaintenanceWindowCreate,
     MaintenanceWindowListResponse,
@@ -402,7 +396,7 @@ async def _set_node_maintenance_status(
             event_id=str(uuid.uuid4())[:16],
             node_id=node_id,
             event_type=NodeEventType.MANUAL_ACTION.value,
-            severity=EventSeverity.INFO.value,
+            severity=Severity.INFO.value,
             message=f"Node {node.hostname} entered maintenance mode",
             details={"window_id": window_id, "previous_status": old_status},
         )
@@ -426,7 +420,7 @@ async def _set_node_maintenance_status(
             event_id=str(uuid.uuid4())[:16],
             node_id=node_id,
             event_type=NodeEventType.MANUAL_ACTION.value,
-            severity=EventSeverity.INFO.value,
+            severity=Severity.INFO.value,
             message=f"Node {node.hostname} exited maintenance mode",
             details={"window_id": window_id, "restored_status": pre_maintenance_status},
         )

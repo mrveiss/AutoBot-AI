@@ -47,7 +47,6 @@ _models_stub = MagicMock()
 for _name in (
     "Deployment",
     "DeploymentStatus",
-    "EventSeverity",
     "MaintenanceWindow",
     "Node",
     "NodeEvent",
