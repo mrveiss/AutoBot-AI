@@ -14,6 +14,7 @@ Refactoring History:
   ComplexityCalculator, PatternDetector, IssueDetector
 """
 
+import asyncio
 import json
 import time
 from functools import partial
@@ -38,6 +39,7 @@ from architectural_analysis import (
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.release_info import describe_analyzed_tree
 from autobot_shared.ssot_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
@@ -149,6 +151,7 @@ class ArchitecturalPatternAnalyzer:
         )
 
         # Cache results
+        results["analyzed_tree"] = await asyncio.to_thread(describe_analyzed_tree, Path(root_path))  # #17583
         await self._cache_results(results)
 
         logger.info(f"Architectural analysis complete in {analysis_time:.2f}s")

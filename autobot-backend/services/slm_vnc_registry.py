@@ -16,6 +16,7 @@ outage, not an empty fleet.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from autobot_shared.store_authority import system_of_record
 
@@ -70,7 +72,7 @@ _pinned_node_id: str | None = None
 PIN_REDIS_KEY = "autobot:vnc:desktop_pin"
 SYSTEM_OF_RECORD = system_of_record("vnc_desktop_pin")
 _ORIGIN_SCHEMES = ("http", "https", "ws", "wss")
-_cache_lock = asyncio.Lock()  # one in-flight registry read; concurrent callers share its result
+_reads: SingleFlight[None, DesktopVmEndpoint | None] = SingleFlight()  # the one in-flight registry read
 
 
 async def _pin_client():
@@ -111,7 +113,7 @@ def _desktop_origins() -> list[str]:
     """Origins of the registered desktop node's noVNC/websockify port: what the proxy and probes call.
 
     Reads the resolved endpoint only (never fetches): the fetch itself passes the egress check, so a fetch
-    from here would wait on its own lock.
+    from here would wait on its own read.
     """
     if _cache is None or time.monotonic() - _cache[0] >= REGISTRY_TTL_SECONDS or _cache[1] is None:
         return []
@@ -203,21 +205,39 @@ async def _fetch_endpoint() -> DesktopVmEndpoint | None:
 
 
 async def desktop_vnc_endpoint(*, force_refresh: bool = False) -> DesktopVmEndpoint | None:
-    """The registered VNC desktop node, or None when the registry has none or there is no SLM link."""
+    """The registered VNC desktop node, or None when the registry has none or there is no SLM link.
+
+    Concurrent callers share one registry read, and its failure. ``force_refresh`` reads again, after a read
+    already in flight has ended.
+    """
+    if force_refresh:
+        previous = _reads.live(None)
+        _reads.forget(None)  # that read may predate what this caller wants to see
+        return await _reads.run(None, functools.partial(_read_endpoint_after, previous))
+    if _cache is not None and time.monotonic() - _cache[0] < REGISTRY_TTL_SECONDS:
+        return _cache[1]
+    return await _reads.run(None, _read_endpoint)
+
+
+async def _read_endpoint_after(previous: asyncio.Task | None) -> DesktopVmEndpoint | None:
+    if previous is not None:
+        await _reads.wait(previous)  # in order, so an older answer never replaces a newer one
+    return await _read_endpoint()
+
+
+async def _read_endpoint() -> DesktopVmEndpoint | None:
+    """One registry read, cached. A failure is not cached, so the next caller reads again."""
     global _cache
-    async with _cache_lock:
-        if not force_refresh and _cache is not None and time.monotonic() - _cache[0] < REGISTRY_TTL_SECONDS:
-            return _cache[1]
-        try:
-            endpoint = await _fetch_endpoint()
-        except SlmLinkNotInitialised:
-            logger.info("No SLM link: no VNC desktop node is registered")
-            endpoint = None
-        if endpoint is not None:
-            logger.info("Desktop VM is registered node %s", endpoint.node_id)
-        _cache = (time.monotonic(), endpoint)  # stamped after the fetch, so the TTL counts from the answer
-        invalidate_internal_origin_cache()  # the egress policy must see the endpoint just resolved
-        return endpoint
+    try:
+        endpoint = await _fetch_endpoint()
+    except SlmLinkNotInitialised:
+        logger.info("No SLM link: no VNC desktop node is registered")
+        endpoint = None
+    if endpoint is not None:
+        logger.info("Desktop VM is registered node %s", endpoint.node_id)
+    _cache = (time.monotonic(), endpoint)  # stamped after the fetch, so the TTL counts from the answer
+    invalidate_internal_origin_cache()  # the egress policy must see the endpoint just resolved
+    return endpoint
 
 
 async def desktop_vnc_password(endpoint: DesktopVmEndpoint) -> bytes | None:

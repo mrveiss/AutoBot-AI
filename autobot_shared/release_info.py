@@ -31,7 +31,7 @@ from pathlib import Path
 from autobot_shared.env_utils import env_int
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.paths import project_root
+from autobot_shared.paths import is_install_root, project_root
 
 logger = get_logger(__name__)
 
@@ -256,3 +256,32 @@ def _release_and_notes(root: Path | None, commit: str | None, own_root: bool) ->
     info = get_release_info(root, commit=commit, own_root=own_root)
     bound = info.commit if commit else None
     return info, get_release_notes(info.version, root, tagged=info.from_tag, commit=bound)
+
+
+def _tree_of(root: Path) -> tuple[str, Path]:
+    """``(kind, top directory)`` of the tree *root* is in."""
+    from autobot_shared.ssot_config import config
+
+    checkout = next((path for path in (root, *root.parents) if (path / ".git").exists()), None)
+    # Unset, the code_source setting is this checkout itself, which would call every checkout a deployed copy.
+    if "code_source_dir" in config.path.model_fields_set:
+        code_source = config.path.code_source_path.resolve()
+        nested = checkout is not None and checkout != code_source and checkout.is_relative_to(code_source)
+        if root.is_relative_to(code_source) and not nested:
+            return "code_source", code_source
+    if checkout != root and is_install_root(root):
+        return "install", root
+    return ("repository", checkout) if checkout else ("directory", root)
+
+
+def describe_analyzed_tree(root: Path) -> dict[str, str | None]:
+    """Which tree a report read (#17583): its kind and commit. It holds no path, so an API answer may carry it.
+
+    Kinds: ``code_source`` (the configured deployed copy), ``repository`` (a git checkout), ``install`` (a deployed
+    install root, which holds more than one copy) and ``directory`` (none of these). The commit comes from git, or
+    from the marker a deploy wrote; a tree of any kind with neither has ``None``. Blocking, like this module.
+    """
+    kind, tree = _tree_of(Path(root).resolve())
+    marked = (tree / ".git").exists() or (tree / DEPLOYED_COMMIT_MARKER).exists()
+    commit = get_release_info(tree).commit if marked else None
+    return {"kind": kind, "commit": commit[:12] if commit else None}
