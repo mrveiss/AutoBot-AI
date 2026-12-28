@@ -106,3 +106,9 @@ def test_a_stalled_recorded_model_gives_way_to_the_loaded_live_one(larger, monke
             return
         pipe, choice = recorded_model.recorded_pipeline(MagicMock(side_effect=AssertionError("loaded")))
     assert pipe == live and (choice.model_id, choice.note) == (SPEECH_TO_TEXT_MODEL, "load_failed")
+
+
+def test_the_status_names_the_device_of_every_loaded_model(monkeypatch):
+    monkeypatch.setattr(recorded_model, "_loaded", {"lv/model": MagicMock(device="cpu")})
+    monkeypatch.setattr(pipeline, "_whisper_pipeline", MagicMock(device="cuda:0"))
+    assert recorded_model.loaded_devices() == {"lv/model": "cpu", recorded_model.WHISPER_MODEL: "cuda:0"}

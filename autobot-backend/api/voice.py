@@ -498,12 +498,13 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     # module level pulls in a chain that writes a temp file during import. The
     # original code had this import function-local too -- that was a hermeticity
     # boundary, not laziness, and #17780 briefly mistook it for one.
+    from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
     from media.audio.pipeline import TranscriptionEngineHung, transcribe_bytes  # noqa: PLC0415
 
     try:
         result = transcribe_bytes(pipe, audio_bytes, mime=mime, language=language)
-    except TranscriptionEngineHung:
-        raise
+    except (TranscriptionEngineHung, MediaLimitError):
+        raise  # each has its own answer in _transcribe_with_whisper
     except Exception as exc:
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc

@@ -227,7 +227,10 @@ async def _refuse_other_content(session: uploads.UploadSession) -> None:
     try:
         await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
     except ContainerMismatchError as exc:
-        await asyncio.to_thread(uploads.cancel_session, session)
+        try:
+            await asyncio.to_thread(uploads.cancel_session, session)
+        except (uploads.UploadSessionNotFound, uploads.UploadRejected, uploads.UploadBusy, OSError) as failure:
+            logger.warning("A refused upload was not removed: %s", type(failure).__name__)
         detail = {"code": exc.code, "claimed": exc.claimed, "content": exc.content, "message": str(exc)}
         raise HTTPException(status_code=415, detail=detail) from exc
 

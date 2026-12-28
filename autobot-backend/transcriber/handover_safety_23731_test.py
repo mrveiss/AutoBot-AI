@@ -52,8 +52,8 @@ async def store(tmp_path, monkeypatch):
     await db.close()
 
 
-def _half_written(part: Path) -> None:
-    part.write_bytes(b"half")
+def _half_written(part: Path, data: bytes = b"half") -> None:
+    part.write_bytes(data)
 
 
 async def _linked(store) -> int:
@@ -437,7 +437,7 @@ async def test_a_recording_deleted_while_its_link_is_fetched_leaves_no_file(stor
         return path
 
     async def download(_url, dest_dir):
-        _half_written(Path(dest_dir) / "a.mp3")
+        _half_written(Path(dest_dir) / "a.mp3", b"\xff\xfb\x90\x00data")  # accepted by content
         if moment == "downloading":
             await delete()
         return f"{dest_dir}/a.mp3", {}

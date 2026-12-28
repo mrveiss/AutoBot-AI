@@ -64,6 +64,16 @@ def _forget(pipe: Any) -> None:
 
 
 cpu_fallback.on_unusable(_forget)
+
+
+def loaded_devices() -> dict[str, str]:
+    """The device each loaded speech model is on, for the status (#20095)."""
+    pipes = dict(_loaded)
+    if pipeline._whisper_pipeline is not None:
+        pipes[WHISPER_MODEL] = pipeline._whisper_pipeline
+    return {model_id: str(getattr(pipe, "device", "cpu")) for model_id, pipe in pipes.items()}
+
+
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
 _locks: dict[str, threading.Lock] = {}  # one per model: a caller of a model that is loading waits for it here

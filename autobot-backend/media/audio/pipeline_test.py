@@ -284,3 +284,26 @@ def test_a_wav_stating_a_tiny_rate_is_left_to_the_decoder(tmp_path):
         out.setframerate(1)  # resampled here, these bytes would become hours of samples
         out.writeframes(bytes(2000))
     assert speech_input._own_wav(path) is None
+
+
+def test_a_wav_with_an_unusually_high_rate_is_left_to_the_decoder(tmp_path):
+    path = str(tmp_path / "fast.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(1_000_000)
+        out.writeframes(bytes(2000))
+    assert speech_input._own_wav(path) is None
+
+
+@pytest.mark.parametrize(("name", "reaches_the_decoder"), [("old.m4a", True), ("blob", False)])
+def test_a_stored_file_of_unknown_content_keeps_its_name_as_the_fallback(
+    tmp_path, monkeypatch, name, reaches_the_decoder
+):
+    path = tmp_path / name
+    path.write_bytes(b"\x00" * 64)
+    ffmpeg = MagicMock(side_effect=RuntimeError("decoder reached"))
+    monkeypatch.setattr(speech_input, "get_ffmpeg_service", ffmpeg)
+    with pytest.raises(RuntimeError if reaches_the_decoder else UndecodableAudioError):
+        speech_input.pcm_for_model(str(path))
+    assert ffmpeg.called is reaches_the_decoder

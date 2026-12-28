@@ -103,6 +103,7 @@ def _to_cpu(pipe: Any) -> None:
     try:
         _move(pipe, "cpu", lazy_torch().float32)
     except Exception:
+        _rest()  # a card that refuses the move rests
         for discard in _discarders:
             discard(pipe)  # the next call loads afresh
         raise

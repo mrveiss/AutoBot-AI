@@ -75,7 +75,8 @@ class _Upload:
     # need one (clone/create/process-audio) send an audio-typed name, so the fake sends one too (#19088).
     filename = "clip.wav"
 
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, filename: str = "clip.wav"):
+        self.filename = filename
         self._buf = io.BytesIO(data)
 
     async def read(self, size=-1):
@@ -88,4 +89,4 @@ async def test_upload_over_the_byte_cap_is_413_and_under_it_is_read(monkeypatch)
     with pytest.raises(HTTPException) as caught:
         await read_capped_audio(_Upload(b"x" * 11))  # over the cap is refused before the content is read
     assert caught.value.status_code == 413
-    assert await read_capped_audio(_Upload(b"OggS" + b"x" * 6)) == b"OggS" + b"x" * 6
+    assert await read_capped_audio(_Upload(b"OggS" + b"x" * 6, "clip.ogg")) == b"OggS" + b"x" * 6

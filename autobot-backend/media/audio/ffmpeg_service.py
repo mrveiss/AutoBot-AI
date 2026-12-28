@@ -140,6 +140,15 @@ def demuxer_for(path: str) -> str | None:
     return EXTENSION_TO_FORMAT.get(found or own)
 
 
+def _install_hint(program: str) -> str:
+    return f"FFmpeg not found at {program}. Please install FFmpeg: apt-get install ffmpeg"
+
+
+def _require_program(returncode: int | None, program: str) -> None:
+    if returncode == 127:  # the wrapper in front of it could not run it
+        raise RuntimeError(_install_hint(program))
+
+
 def _probe_command(file_path: str, *arguments: str) -> list[str]:
     """An ffprobe that opens only the file, with the demuxer pinned."""
     pinned = demuxer_for(file_path)
@@ -292,7 +301,7 @@ class FFmpegService:
             raise
         except FileNotFoundError:
             _remove_output(output_path)
-            raise RuntimeError(f"FFmpeg not found at {self.ffmpeg_path}. Please install FFmpeg: apt-get install ffmpeg")
+            raise RuntimeError(_install_hint(self.ffmpeg_path))
         except Exception as exc:
             logger.error("Audio extraction error: %s", exc)
             _remove_output(output_path)
@@ -314,6 +323,8 @@ class FFmpegService:
         except (OSError, asyncio.TimeoutError, RuntimeError) as exc:
             logger.warning("Could not probe for a video stream: %s", type(exc).__name__)
             return None
+        if process.returncode == 127:
+            logger.warning(_install_hint("ffprobe"))
         if process.returncode != 0:
             return None
         return "0" in stdout.decode("utf-8", errors="replace").split()
@@ -331,6 +342,7 @@ class FFmpegService:
                 stdout, _stderr = await _communicate_bounded(process)
         except OSError as exc:
             raise RuntimeError(f"FFprobe could not run: {exc}") from exc
+        _require_program(process.returncode, "ffprobe")
         if process.returncode != 0:
             raise RuntimeError("FFprobe could not read the file")
         try:
@@ -356,6 +368,7 @@ class FFmpegService:
                 await _communicate_bounded(process, report)
         except OSError as exc:
             raise RuntimeError(f"FFmpeg could not run: {exc}") from exc
+        _require_program(process.returncode, self.ffmpeg_path)
         if process.returncode != 0:
             raise RuntimeError("FFmpeg could not read the file")
         return await asyncio.to_thread(_reported_seconds, report)

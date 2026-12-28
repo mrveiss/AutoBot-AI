@@ -145,7 +145,9 @@ async def test_a_long_upload_is_transcribed_without_the_clip_timeout(copying_ffm
     assert _bounded(read_sizes)
 
 
-def test_the_local_provider_takes_a_long_recording_piece_by_piece(tmp_path, monkeypatch, fake_model, read_sizes):
+def test_the_local_provider_takes_a_long_recording_piece_by_piece(
+    tmp_path, monkeypatch, copying_ffmpeg, fake_model, read_sizes
+):
     from voice_processing.providers import whisper_provider
 
     monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "60")

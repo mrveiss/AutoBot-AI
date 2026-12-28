@@ -56,6 +56,11 @@ _HIGHEST_USUAL_BITS_PER_SECOND = 320_000
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
 
+#: The rates a WAV is read at directly; a WAV with an unusual rate is left to the decoder.
+MIN_WAV_RATE = 4000
+MAX_WAV_RATE = 384_000
+
+
 class UndecodableAudioError(ValueError):
     """The bytes are not audio that can be decoded."""
 
@@ -76,7 +81,7 @@ def decode_audio_bytes(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> np.nd
             raw = wav.readframes(wav.getnframes())
     except (wave.Error, EOFError) as exc:
         raise NotPcmWavError(UNDECODABLE_MESSAGE) from exc
-    if rate <= 0 or channels <= 0 or width not in (1, 2, 3, 4):
+    if not 0 < rate <= MAX_WAV_RATE or channels <= 0 or width not in (1, 2, 3, 4):
         raise NotPcmWavError(UNDECODABLE_MESSAGE)
     samples = _to_float(raw[: len(raw) - len(raw) % (width * channels)], width)
     return _resample(samples.reshape(-1, channels).mean(axis=1), rate, target_rate).astype(np.float32)
@@ -86,7 +91,7 @@ def _pcm_wav_seconds(data: bytes) -> float | None:
     """Seconds a PCM WAV header states and the bytes really hold; None when not one, or it states none."""
     try:
         with open_wav(io.BytesIO(data)) as wav:
-            if wav.getsampwidth() not in (1, 2, 3, 4):
+            if wav.getsampwidth() not in (1, 2, 3, 4) or wav.getframerate() > MAX_WAV_RATE:
                 return None
             return wav_duration_seconds(wav, file_bytes=len(data)) or None
     except (wave.Error, EOFError):
