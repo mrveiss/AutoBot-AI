@@ -376,6 +376,7 @@ _NO_ANSWER = (
     "Telegram did not confirm the change, so nothing was saved. It may have made the change anyway: "
     "save again, or messages may not arrive."
 )
+_NOT_ENCRYPTED = "The new settings could not be encrypted. Nothing was changed, the settings from before still apply."
 _NOT_STORED = (
     "The new settings could not be stored, the ones from before are still stored. "
     "Telegram may use the new ones already: save again, or messages may not arrive."
@@ -411,13 +412,13 @@ async def configure_telegram_bot(
     webhook_secret = secrets.token_urlsafe(32) if request.webhook_url else None
     try:
         settings = seal_telegram_config(request.bot_token, bot_id, request.ingest_mode, webhook_secret)
-        await _switch_ingest(service, request, webhook_secret)
-        await store_telegram_config(settings)
-    except (HTTPException, PassThroughError):
-        raise
     except Exception as exc:
-        logger.error("Failed to configure Telegram bot: %s", describe_failure(exc))
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=_NOT_STORED) from exc
+        raise _not_configured(exc, _NOT_ENCRYPTED) from exc
+    await _switch_ingest(service, request, webhook_secret)
+    try:
+        await store_telegram_config(settings)
+    except Exception as exc:
+        raise _not_configured(exc, _NOT_STORED) from exc
 
     return TelegramBotConfigResponse(
         status="success",
@@ -427,12 +428,20 @@ async def configure_telegram_bot(
     )
 
 
+def _not_configured(exc: Exception, detail: str) -> HTTPException:
+    """The 500 for a failure on our side; raises *exc* itself when the web layer has an answer for it."""
+    logger.error("Failed to configure Telegram bot: %s", describe_failure(exc))
+    if isinstance(exc, PassThroughError):
+        raise exc
+    return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=detail)
+
+
 async def _confirmed_bot_id(service: TelegramBotService) -> str:
     """The id of the bot that Telegram says the token belongs to, for the ingest self-filter (#14028)."""
     try:
         bot_info = await service.get_me()
     except TelegramRequestFailed as exc:  # no verdict on the token (#23989)
-        detail = "Telegram could not check the token. Try again later."
+        detail = "Telegram could not check the token, so nothing was changed. Try again later."
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
     if bot_info is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Telegram bot token")
@@ -454,9 +463,10 @@ async def _switch_ingest(
             await service.set_webhook(request.webhook_url, webhook_secret)
     except Exception as exc:
         logger.error("Telegram did not switch the ingest mode: %s", describe_failure(exc))
-        refusal = getattr(exc, "status", None) or 500  # from 500 on, it is not known what Telegram did
+        # Without Telegram's own refusal, or from 500 on, it is not known what Telegram did.
+        refusal = exc.status or 500 if isinstance(exc, TelegramRequestFailed) else 500
         code = status.HTTP_400_BAD_REQUEST if refusal == 400 else status.HTTP_503_SERVICE_UNAVAILABLE
-        raise HTTPException(status_code=code, detail=_REFUSED if refusal < 500 else _NO_ANSWER) from exc
+        raise HTTPException(status_code=code, detail=_REFUSED if refusal < 500 else _NO_ANSWER) from None
 
 
 @router.get(

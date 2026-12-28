@@ -182,6 +182,12 @@ class TestCaptionlessMediaRouting:
         assert captured.get("sent") is True
 
 
+class _NotJson(Exception):
+    """As the HTTP client's error for an answer that is no JSON: it has the HTTP status of the answer."""
+
+    status = 200
+
+
 class TestConfigurationIsAllOrNothing:
     """#24100: Telegram agrees first, then all settings are stored in one step."""
 
@@ -268,6 +274,7 @@ class TestConfigurationIsAllOrNothing:
             (telegram_bot.TelegramRequestFailed(429), 503, telegram_bot._REFUSED),
             (telegram_bot.TelegramRequestFailed(502), 503, telegram_bot._NO_ANSWER),
             (TimeoutError(), 503, telegram_bot._NO_ANSWER),
+            (_NotJson("https://api.telegram.org/botnew/setWebhook"), 503, telegram_bot._NO_ANSWER),
         ],
     )
     @pytest.mark.parametrize("mode", ["webhook", "polling"])
@@ -277,6 +284,7 @@ class TestConfigurationIsAllOrNothing:
         answer = await self._refused(ingest_mode=mode, webhook_url=self.HOOK if mode == "webhook" else None)
 
         assert (answer.status_code, answer.detail) == (code, detail)
+        assert answer.__cause__ is None and answer.__suppress_context__, "the cause can quote the address"
         assert telegram.stored == self.BEFORE
 
     @pytest.mark.asyncio
@@ -292,5 +300,6 @@ class TestConfigurationIsAllOrNothing:
         monkeypatch.setattr(tbs, "seal_tagged", MagicMock(side_effect=ValueError("no key")))
         answer = await self._refused(webhook_url=self.HOOK)
 
-        assert answer.status_code == 500 and telegram.calls == ["getMe"]
+        assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_ENCRYPTED)
+        assert telegram.calls == ["getMe"]
         assert telegram.stored == self.BEFORE
