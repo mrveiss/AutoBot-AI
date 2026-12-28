@@ -179,12 +179,19 @@ class AsyncSQLiteConnectionPool:
             await self._return_connection(conn, usable=usable, closings=closings)
 
     async def close_all(self):
-        """Close the idle connections; one still in use is closed when it comes back."""
+        """Close the idle connections; one still in use is closed when it comes back.
+
+        Cancelled halfway, it leaves the ones it did not reach idle, so that a second call closes them.
+        """
         self._closings += 1
         idle, self._idle = self._idle, []
-        for conn in idle:
-            await self._close_connection_safely(conn)
-        logger.info("Closed %s async connections from pool", len(idle))
+        found = len(idle)
+        try:
+            while idle:
+                await self._close_connection_safely(idle.pop())
+        finally:
+            self._idle.extend(idle)
+        logger.info("Closed %s async connections from pool", found)
 
     def get_stats(self) -> Dict[str, Any]:
         """Get pool usage statistics."""

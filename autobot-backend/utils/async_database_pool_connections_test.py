@@ -105,6 +105,7 @@ async def test_a_cancelled_caller_frees_its_place(tmp_path, monkeypatch, step):
     """Cancelled while opening, resetting or closing: the next caller is still served."""
     pool = AsyncSQLiteConnectionPool(str(tmp_path / "f.db"), pool_size=1, timeout=1)
     reached = asyncio.Event()
+    really_close = []
 
     async def stand_still(*_args):
         reached.set()
@@ -112,10 +113,12 @@ async def test_a_cancelled_caller_frees_its_place(tmp_path, monkeypatch, step):
 
     async def use():
         async with pool.get_connection() as conn:
+            if step == "close":
+                really_close.append(conn.close)
             if step != "pragmas":
                 patch.setattr(conn, step, stand_still)
             if step == "close":
-                raise ValueError("planted")
+                raise ValueError("planted")  # the pool closes a connection after an error
 
     async def cancel_then_use():
         task = asyncio.create_task(use())
@@ -124,15 +127,54 @@ async def test_a_cancelled_caller_frees_its_place(tmp_path, monkeypatch, step):
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    with monkeypatch.context() as patch:
-        if step == "pragmas":
-            patch.setattr("utils.async_database_pool.apply_sqlite_pragmas_async", stand_still)
-        await asyncio.wait_for(cancel_then_use(), _HANG_GUARD)
     try:
+        with monkeypatch.context() as patch:
+            if step == "pragmas":
+                patch.setattr("utils.async_database_pool.apply_sqlite_pragmas_async", stand_still)
+            await asyncio.wait_for(cancel_then_use(), _HANG_GUARD)
         assert await asyncio.wait_for(_select(pool, 9), _HANG_GUARD) == 9
         assert pool.get_stats()["total_connections_created"] == 1
     finally:
         await pool.close_all()
+        for close in really_close:  # the stand-in never closed it, and its thread would keep the process alive
+            await close()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_close_leaves_the_rest_for_the_next_one(tmp_path, monkeypatch):
+    pool = AsyncSQLiteConnectionPool(str(tmp_path / "h.db"), pool_size=3)
+    all_in, reached = asyncio.Barrier(3), asyncio.Event()
+    connections = []
+
+    async def hold():
+        async with pool.get_connection() as conn:
+            connections.append(conn)
+            await all_in.wait()
+
+    async def stand_still():
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def cancel_the_first_close():
+        closing = asyncio.create_task(pool.close_all())
+        await reached.wait()
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+
+    await asyncio.wait_for(asyncio.gather(*(hold() for _ in range(3))), _HANG_GUARD)
+    try:
+        with monkeypatch.context() as patch:
+            for conn in connections:
+                patch.setattr(conn, "close", stand_still)
+            await asyncio.wait_for(cancel_the_first_close(), _HANG_GUARD)
+        assert pool.get_stats()["current_pool_size"] == 2
+        await pool.close_all()
+        stats = pool.get_stats()
+        assert (stats["total_connections_created"], stats["current_pool_size"]) == (0, 0)
+    finally:
+        for conn in connections:  # closing a closed one does nothing
+            await conn.close()
 
 
 @pytest.mark.asyncio

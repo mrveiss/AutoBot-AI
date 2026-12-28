@@ -48,6 +48,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from autobot_shared.role_group_ownership import declared_and_detected, withhold_unowned_groups
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
@@ -586,38 +588,34 @@ def validate_inventory(inv: dict, required_groups: frozenset = REQUIRED_GROUPS) 
         )
 
 
+def _hosts_patterns(node) -> list[str]:
+    """Every ``hosts:`` value in parsed YAML as text, one per list entry. In an inventory it is a mapping: not one."""
+    if isinstance(node, dict):
+        hosts = node.get("hosts")
+        own = [value for value in (hosts if isinstance(hosts, list) else [hosts]) if isinstance(value, str)]
+        return own + _hosts_patterns(list(node.values()))
+    return [text for child in node for text in _hosts_patterns(child)] if isinstance(node, list) else []
+
+
 def scan_playbook_dir_for_groups(playbook_dir: Path) -> frozenset:
-    """Parse ``hosts:`` and ``groups[...]`` references from playbook YAML files.
+    """The static group names that ``hosts:`` and ``groups[...]`` name in the *.yml files below *playbook_dir*.
 
-    inventory_builder_test.py checks REQUIRED_GROUPS against it (#23541).
-    Returns the union set of all static group names referenced; skips Jinja2
-    expressions and built-in names (all, localhost, target).
-
-    Args:
-        playbook_dir: Directory to search recursively for *.yml files.
-
-    Returns:
-        frozenset of group name strings found in the playbooks.
+    inventory_builder_test.py checks REQUIRED_GROUPS against it (#23541). Jinja2 expressions and the built-in
+    names (all, localhost, target) are left out.
     """
-    _STATIC = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*$")
-    _IGNORE = {"all", "localhost", "target"}
-
-    found: set[str] = set()
-    hosts_re = re.compile(r"^\s*-?\s*hosts:\s*([^\s#]+)")
+    static = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*")
     groups_re = re.compile(r"""groups\[['"]([a-zA-Z0-9_]+)['"]\]""")
 
+    found: set[str] = set()
     for yml_file in Path(playbook_dir).rglob("*.yml"):
         try:
             text = yml_file.read_text(encoding="utf-8")
         except OSError:
             continue
-        for line in text.splitlines():
-            m = hosts_re.match(line)
-            if m:
-                names = (part.lstrip("!&") for part in re.split(r"[:,]", m.group(1).strip("\"'")))
-                found.update(name for name in names if _STATIC.match(name) and name not in _IGNORE)
-            for g in groups_re.findall(line):
-                if g not in _IGNORE:
-                    found.add(g)
+        found.update(groups_re.findall(text))
+        # BaseLoader reads every value as text and knows no tag, so `!vault` is no error.
+        for pattern in _hosts_patterns(list(yaml.load_all(text, Loader=yaml.BaseLoader))):
+            names = re.split(r"[:,\s]+", re.sub(r"\{\{.*?\}\}", "", pattern))
+            found.update(name for name in (part.lstrip("!&") for part in names) if static.fullmatch(name))
 
-    return frozenset(found)
+    return frozenset(found - {"all", "localhost", "target"})

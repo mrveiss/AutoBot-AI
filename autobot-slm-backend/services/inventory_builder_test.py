@@ -464,9 +464,13 @@ def test_every_group_the_real_playbooks_name_is_in_the_inventory():
     [
         "- name: x\n  hosts: planted_group\n",
         "- name: x\n  hosts: backend:!planted_group\n",
+        '- name: x\n  hosts: "backend, planted_group"\n',
+        "- name: x\n  hosts: [backend, planted_group]\n",
+        "- name: x\n  hosts:\n    - backend\n    - planted_group\n",
+        "- name: x\n  hosts: \"{{ target_group | default('backend') }}:planted_group\"\n",
         "x: \"{{ groups['planted_group'][0] }}\"\n",
     ],
-    ids=["hosts", "hosts-pattern", "groups-lookup"],
+    ids=["hosts", "hosts-pattern", "text-with-a-blank", "list", "block-list", "beside-an-expression", "groups-lookup"],
 )
 def test_a_playbook_naming_an_unknown_group_is_reported(tmp_path, text):
     """#23541: the planted defect, in each spelling the scan reads."""
