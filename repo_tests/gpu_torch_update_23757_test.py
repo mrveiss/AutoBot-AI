@@ -71,6 +71,12 @@ def test_anything_else_is_named_as_differing(tmp_path: Path, versions: dict[str,
     assert all(f"{name} {versions.get(name, 'not installed')}" in line for name in _PINS)
 
 
+def test_a_broken_build_is_named_where_another_one_differs(tmp_path: Path) -> None:
+    line = _answer(tmp_path, {**_built("cu132"), "torchvision": "0.29.2"}, broken="torch")
+
+    assert line.startswith("differs: ") and "torch does not import (OSError" in line
+
+
 @pytest.mark.parametrize("name", list(_PINS)[:3])
 def test_metadata_without_a_working_import_does_not_fit(tmp_path: Path, name: str) -> None:
     line = _answer(tmp_path, _built("cu132"), broken=name)
@@ -167,8 +173,12 @@ def test_an_index_that_labels_nothing_is_not_installed_from_again(tmp_path: Path
     assert _answer(tmp_path, dict(_PINS), "https://mirror.example/simple").startswith("fits: ")
 
 
-def test_the_install_fetches_the_four_whole_before_replacing_any_and_imports_all_four() -> None:
-    """Forced, or pip keeps a higher ``+cu`` label and a broken package; never uninstalled ahead of the download."""
+def _install_step(register: str) -> dict:
+    return next(t for t in walk(load(f"{ROLE}/tasks/gpu_torch_install.yml")) if t.get("register") == register)
+
+
+def test_the_install_has_everything_on_disk_before_it_replaces_anything_and_imports_all_four() -> None:
+    """One command for the builds and their dependencies; only the step before it may force, never uninstall."""
     block = next(t for t in load(f"{ROLE}/tasks/gpu_torch_install.yml") if "block" in t)["block"]
     words = [t["ansible.builtin.command"].get("argv", []) for t in block if "ansible.builtin.command" in t]
     pips = [argv for argv in words if any(word.endswith("/bin/pip") for word in argv)]
@@ -176,7 +186,53 @@ def test_the_install_fetches_the_four_whole_before_replacing_any_and_imports_all
     assert not any("uninstall" in argv for argv in words)
     assert len(pips) == 2 and {"--force-reinstall", "--no-deps"} <= set(pips[0])
     assert not {"--force-reinstall", "--no-deps"} & set(pips[1])
+    assert [word.partition("==")[0] for word in pips[1] if "==" in word] == list(_PINS)
+    assert _install_step("_gpu_torch_install")["when"] == "_gpu_torch_forced is not failed"
     assert [w[-1] for w in words if "-c" in w] == ["import torch, torchvision, torchaudio", "import torchcodec"]
+
+
+@_needs_ansible
+@pytest.mark.parametrize(
+    ("index", "before", "forced"),
+    [
+        (_INDEX, "differs: torch 2.14.1+cpu", False),
+        (_INDEX, "differs: torch 2.14.1+cu132; torch does not import (OSError: x)", True),
+        (_INDEX, "differs: torch 2.14.1+cu132; torchvision does not import (OSError: x)", True),
+        (_INDEX, "differs: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", False),
+        ("https://mirror.example/simple", "differs: torch 2.14.1+cpu", True),
+    ],
+    ids=["another-build", "torch-broken", "vision-broken", "codec-broken", "unlabelled-index"],
+)
+def test_the_four_are_forced_only_where_their_label_cannot_select_them(
+    tmp_path: Path, index: str, before: str, forced: bool
+) -> None:
+    facts = {"backend_torch_cuda_index_url": index, "_gpu_torch_before": {"stdout": before}}
+
+    assert _holds(tmp_path, _install_step("_gpu_torch_forced")["when"], facts) is forced
+
+
+@_needs_ansible
+@pytest.mark.parametrize(
+    ("index", "label"), [(_INDEX + "/", "+cu132"), ("https://mirror.example/simple", "")], ids=["named", "unlabelled"]
+)
+def test_the_install_names_each_build_with_the_label_of_the_index(tmp_path: Path, index: str, label: str) -> None:
+    facts_step = next(
+        t
+        for t in walk(load(f"{ROLE}/tasks/gpu_torch_install.yml"))
+        if t["name"].startswith("Backend | Name the exact CUDA torch builds")
+    )
+    words = [w for w in _install_step("_gpu_torch_install")["ansible.builtin.command"]["argv"] if "==" in w]
+    (tmp_path / "constraints").mkdir()
+    pins = "".join(f"{name}=={version}  # pin\n" for name, version in _PINS.items())
+    (tmp_path / "constraints/shared.txt").write_text(pins + "torchmetrics>=1.9.0\n", encoding="utf-8")
+    tasks = [
+        {"ansible.builtin.set_fact": facts_step["ansible.builtin.set_fact"]},
+        {"ansible.builtin.debug": {"msg": " ".join(words)}},
+    ]
+    facts = {"code_source_dir": str(tmp_path), "backend_torch_cuda_index_url": index}
+
+    expected = " ".join(f"{name}=={version}{label}" for name, version in _PINS.items())
+    assert f'"{expected}"' in _play(tmp_path, tasks, facts)
 
 
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:

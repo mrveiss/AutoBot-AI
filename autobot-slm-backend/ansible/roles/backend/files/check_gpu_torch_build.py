@@ -78,7 +78,8 @@ def main(constraints: str, index_url: str, marker: str = "", reason: str = "") -
         return
     found = {name: _installed(name) for name in _NAMES}
     fits = _one_build(found, pins, index_url)
-    broken = next(filter(None, (_import_failure(name) for name in _NAMES[:3])), "") if fits else ""
+    # Also where another of them differs: pip would take an installed build of the pinned version as done.
+    broken = next(filter(None, (_import_failure(name) for name in _NAMES[:3] if found[name])), "")
     fits = fits and not broken
     codec = _import_failure("torchcodec") if found["torchcodec"] else ""
     notes = [broken, f"{codec}; check the system's FFmpeg libraries" if codec else ""]

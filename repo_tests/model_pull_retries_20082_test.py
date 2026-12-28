@@ -70,7 +70,9 @@ def test_the_gpu_torch_install_retries_then_stops_its_host_with_the_reason() -> 
     assert "df -h" in str(disk) and disk["failed_when"] is False
     message = stop["ansible.builtin.fail"]["msg"]
     assert "CUDA torch" in message and "_gpu_torch_disk" in message
-    assert disk["when"] == stop["when"] == "_gpu_torch_install is failed"
+    assert disk["when"] == stop["when"] == "_gpu_torch_forced is failed or _gpu_torch_install is failed"
+    forced = next(t for t in tasks if t.get("register") == "_gpu_torch_forced")
+    assert _retries(forced) and forced["ignore_errors"] is True
 
 
 def _runs_whole_backend_role(play: dict) -> bool:
