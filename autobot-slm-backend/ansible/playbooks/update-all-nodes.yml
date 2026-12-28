@@ -943,6 +943,8 @@
   vars:
     deploy_tmp: "/tmp/autobot-deploy"
     node_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"  # #19366
+    backend_venv_lost: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_lost_paths | default([]) }}"  # #23757
+    backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
 
   pre_tasks:
     - name: "[PLAY 2] Resolve the SLM admin password (#19318)"
@@ -996,18 +998,9 @@
       when: "'frontend' in group_names or 'browser' in group_names"
       tags: [frontend, browser, browser-worker, deps]
 
-    # #17243: the pip steps below constrain against constraints/shared.txt, but
-    # they used to reference it inside `code_source` -- the git checkout, which
-    # exists only on the manager. On an infrastructure node that path is absent
-    # and pip aborts with "Could not open constraint file", the exact failure
-    # scripts/build-filtered-requirements.sh warns about in its own header.
-    # Stage the file onto the node and constrain against the local copy.
-    # Tagged `always` deliberately. The staged file is a precondition for the
-    # backend, npu/npu-worker, browser/browser-worker and deps task groups, so
-    # a tag selection like `--tags backend` would otherwise skip the staging
-    # and leave the pip step constraining against a file that is not there.
-    # Enumerating the union of consumer tags would go stale the moment another
-    # tagged consumer is added; `always` cannot, and this play already uses it.
+    # #17243: code_source exists only on the manager, so the constraints file is staged onto each node.
+    # Tagged `always` on purpose: it is a precondition of the backend, npu, browser and deps groups, and a list
+    # of their tags would go stale when a consumer is added.
     - name: "[PLAY 2] Ensure the constraints directory exists on the node (#17243)"
       ansible.builtin.file:
         path: "{{ autobot.base_dir }}/constraints"
@@ -1178,6 +1171,17 @@
       when: "'backend' in group_names"
       tags: [backend]
 
+    # #23757: before the husk and pip steps, which need the venv an interrupted GPU torch install left changed.
+    - name: "[PLAY 2] Backend | Put back a venv an interrupted install left (#23757)"
+      ansible.builtin.include_tasks:
+        file: ../roles/_shared/tasks/venv_recover_interrupted.yml
+        apply:
+          tags: [backend, deps]
+      vars:
+        venv_path: "{{ autobot.base_dir }}/autobot-backend/venv"
+      when: "'backend' in group_names"
+      tags: [backend, deps]
+
     # #19973: pip stops at a husk (uninstall-no-record-file) and cannot reach the update that fixes it.
     - name: "[PLAY 2] Backend | Clear venv husks before pip (#17339)"
       ansible.builtin.include_tasks:
@@ -1188,8 +1192,8 @@
         repo_source_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"  # #20509
         husk_venv_dir: "{{ autobot.base_dir }}/autobot-backend/venv"
       when:
-        - "'backend' in group_names"
-        - hostvars['localhost']['python_deps_changed'] | bool
+        - "'backend' in group_names and not backend_venv_lost | bool"
+        - hostvars['localhost']['python_deps_changed'] | bool or backend_venv_put_back | bool
       tags: [backend, deps]
 
     - name: "[PLAY 2] Backend | Install Python dependencies"
@@ -1210,8 +1214,8 @@
         PIP_DEFAULT_TIMEOUT: "120"
       timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
       when:
-        - "'backend' in group_names"
-        - hostvars['localhost']['python_deps_changed'] | bool
+        - "'backend' in group_names and not backend_venv_lost | bool"
+        - hostvars['localhost']['python_deps_changed'] | bool or backend_venv_put_back | bool
       register: backend_pip_install
       tags: [backend, deps]
 
@@ -1253,7 +1257,21 @@
         - name: "[PLAY 2] Backend | Warn that the media install did not finish (#23661)"
           ansible.builtin.debug:
             msg: "WARNING: optional media libraries: {{ media_install_warning }}"
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and not backend_venv_lost | bool"
+      tags: [backend, deps]
+
+    # #23757: only a full provisioning installed the CUDA builds, so an existing node never got them. The role's
+    # own task file, after the dependency steps (which can move torch) and before the restart below.
+    - name: "[PLAY 2] Backend | CUDA torch builds on a GPU node (#23757)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: gpu_torch
+        apply:
+          tags: [backend, deps]
+      vars:
+        gpu_torch_update: true
+        backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names and not backend_venv_lost | bool"
       tags: [backend, deps]
 
     # #12907/#12959: the credential-store reconciliation is owned by
@@ -1384,19 +1402,9 @@
       when: "'backend' in group_names"
       tags: [backend, env]
 
-    # GH#12883: this render was unreachable until #12871 was fixed, and the first
-    # time it ran it overwrote a WORKING AUTOBOT_POSTGRES_PASSWORD with one
-    # PostgreSQL rejects — the next backend restart would have lost the database.
-    #
-    # Two stores claimed to hold this secret and they disagreed:
-    #   /etc/autobot/autobot-db-credentials.env   (legacy, observed a month stale)
-    #   /etc/autobot/db-credentials.env           (canonical; authenticates)
-    #
-    # The read task above now prefers the canonical store (last-wins), which is
-    # the convergence this issue asked for. This check stays as defence in depth:
-    # it costs nothing, and it still catches any host whose stores diverge for a
-    # reason we have not seen yet. A visibly failed update is recoverable; a dead
-    # credential on next restart is an outage.
+    # #12883: two stores held the database password and disagreed, and the render overwrote a working one with a
+    # rejected one. The read above prefers the canonical store; this check stays in case stores diverge again, as
+    # a failed update can be recovered from and a dead credential at the next restart cannot.
     - name: "[PLAY 2] Backend | Read the DB password currently in use (#12883)"
       ansible.builtin.shell:
         cmd: >-
@@ -1472,7 +1480,7 @@
 
     - name: "[PLAY 2] Backend | Database migration sequence (#10001)"
       when:
-        - "'backend' in group_names"
+        - "'backend' in group_names and not backend_venv_lost | bool"
         - backend_user_mode_probe.stdout | default('') | trim != ''
       tags: [backend, migrate]
       block:
@@ -1574,24 +1582,12 @@
       vars:
         restart_unit_name: autobot-backend
         restart_unit_daemon_reload: true
-      when: "'backend' in group_names"
+      when: "'backend' in group_names and backend_venv_imports | default(true) | bool and not backend_venv_lost | bool"  # #23757
       tags: [backend, restart]
 
-    # #13539: celery and celery-beat import the same tree this play just synced,
-    # but they were never restarted. The role DOES define `restart celery` /
-    # `restart celery beat` handlers (roles/backend/handlers/main.yml) and
-    # main.yml notifies them — and this play never includes main.yml, only
-    # env_only/unit_only/code_only, none of which contain a single `notify:`.
-    # So the handlers are present, correct and unreachable, and the workers
-    # served pre-deploy modules until someone restarted them by hand. Measured
-    # on a live host: celery ran 7 days behind the code, and any task lazily
-    # importing a symbol added in that window raised ImportError naming a file
-    # that visibly contained it.
-    #
-    # Restarting explicitly rather than notifying the handlers, for the same
-    # reason #13144 replaced the #13143 flush_handlers attempt: a handler only
-    # fires when its task reports `changed`, so once a file is already current
-    # the notify never happens and the restart silently does not occur.
+    # #13539: celery and celery-beat import the tree this play synced. The role's handlers are unreachable from
+    # here (main.yml is not included), and a handler fires only on `changed` (#13144), so they are restarted by
+    # a task: without it they ran days-old code.
     - name: "[PLAY 2] Backend | Check which celery units are installed (#13539)"
       ansible.builtin.stat:
         path: "/etc/systemd/system/{{ item }}.service"
@@ -1617,6 +1613,7 @@
         - "'backend' in group_names"
         - item.stat is defined
         - item.stat.exists
+        - backend_venv_imports | default(true) | bool and not backend_venv_lost | bool  # #23757
       tags: [backend, restart, celery]
 
     # A host that carries the backend but no celery unit is a real deployment
@@ -2901,7 +2898,7 @@
         msg:
           - ""
           - "======================================================="
-          - "  Fleet Update Complete (Git-Based Deploy)"
+          - "  Fleet Update Complete (Git-Based Deploy){{ ' - WARNING: a service venv needs attention' if False in (groups['backend'] | default([]) | map('extract', hostvars, 'backend_venv_imports') | select('defined') | map('bool') | list) or groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | select | list else '' }}"
           - "======================================================="
           - ""
           - "  Method:  GitHub pull → git archive"
@@ -2912,6 +2909,8 @@
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
+          - "  Venv recovery: {{ groups['all'] | default([]) | map('extract', hostvars, 'venv_recover_errors') | select('defined') | flatten | join(' | ') or 'no failure recorded' }}"
+          - "  GPU torch: {{ groups['backend'] | default([]) | map('extract', hostvars, 'gpu_torch_report') | select('defined') | join(' | ') or 'nothing to report' }}"
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"

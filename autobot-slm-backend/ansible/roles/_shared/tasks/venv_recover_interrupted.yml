@@ -1,0 +1,70 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Puts back the copy that an interrupted venv_install_with_rollback.yml left. Takes venv_path. Run it before
+# anything else touches the venv.
+#
+# <venv_path>.previous exists only while an install is unfinished: a finished one renames it away, and a provision
+# that ends with a working venv removes it (venv_clear_copies.yml). So it is taken without looking at the venv
+# beside it: a partly installed venv can import and still be broken.
+#
+# Never fails: it sets venv_recover_error ('' on success), so a caller under any_errors_fatal needs no rescue.
+# For the rest of the run it also keeps, across every venv it is asked about:
+#   venv_put_back_paths  venvs it put back, which may lack what was installed since the copy was made
+#   venv_lost_paths      venvs a failed put-back left without an interpreter
+#   venv_recover_errors  why each failed put-back failed
+
+- name: "Venv | Start with no recovery error"
+  ansible.builtin.set_fact:
+    venv_recover_error: ""
+
+- name: "Venv | Recover from an interrupted install"
+  block:
+    - name: "Venv | Remove a partial copy and a venv set aside"
+      ansible.builtin.file:
+        path: "{{ venv_path }}.{{ item }}"
+        state: absent
+      become: true
+      loop: [copying, discard]
+
+    - name: "Venv | Find a copy an interrupted install left"
+      ansible.builtin.stat:
+        path: "{{ venv_path }}.previous"
+      register: _venv_left_copy
+      become: true
+
+    - name: "Venv | Put back the copy an interrupted install left"
+      ansible.builtin.include_tasks: venv_put_back.yml
+      when: _venv_left_copy.stat.exists
+
+    - name: "Venv | Record that the venv was put back"
+      ansible.builtin.set_fact:
+        venv_put_back_paths: "{{ venv_put_back_paths | default([]) + [venv_path] }}"
+      when: _venv_left_copy.stat.exists
+  rescue:
+    - name: "Venv | Keep why the interrupted install could not be put back"
+      ansible.builtin.set_fact:
+        venv_recover_error: >-
+          {{ venv_path }}: {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('see its output') }}
+
+    - name: "Venv | See whether the venv still has its interpreter"
+      ansible.builtin.stat:
+        path: "{{ venv_path }}/bin/python"
+      register: _venv_after_failure
+      failed_when: false
+      become: true
+
+    - name: "Venv | Record the failed put-back"
+      ansible.builtin.set_fact:
+        venv_recover_errors: "{{ venv_recover_errors | default([]) + [venv_recover_error] }}"
+        venv_lost_paths: >-
+          {{ venv_lost_paths | default([]) + ([] if _venv_after_failure.stat.exists | default(false) else [venv_path]) }}
+
+    - name: "Venv | Say that the interrupted install could not be put back"
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: {{ venv_recover_error }}.
+          {{ 'The venv is still there.' if _venv_after_failure.stat.exists | default(false)
+          else 'The venv is MISSING: the steps that need it are skipped, and the next update tries again.' }}

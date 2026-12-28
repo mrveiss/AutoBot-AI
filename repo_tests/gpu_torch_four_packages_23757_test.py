@@ -9,6 +9,7 @@ import shlex
 import jinja2
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import provision_tasks
 
 _PACKAGES = ("torch", "torchvision", "torchaudio", "torchcodec")
 _TASKS = "autobot-slm-backend/ansible/roles/backend/tasks/main.yml"
@@ -42,16 +43,15 @@ def test_all_four_are_pinned_once_in_the_shared_constraints() -> None:
 
 def test_the_cuda_install_after_the_media_step_replaces_all_four_on_a_gpu_host() -> None:
     """So whatever the media step took from the default index on this run is replaced."""
-    tasks = _role_tasks()
+    tasks = provision_tasks()
     names = [str(task.get("name", "")) for task in tasks]
     media = next(i for i, name in enumerate(names) if name.startswith("Backend | Install media libraries"))
     cuda = next(i for i, name in enumerate(names) if name.startswith("Backend | Install CUDA torch requirements"))
-    pip = tasks[cuda]["ansible.builtin.pip"]
+    argv = tasks[cuda]["ansible.builtin.command"]["argv"]
 
     assert media < cuda
-    assert set(_PACKAGES) <= set(_lines(pip["requirements"].rsplit("/filtered-", 1)[1]))
-    assert "--upgrade" in pip["extra_args"].split()
-    assert tasks[cuda]["when"] == "backend_gpu_available | default(false) | bool"
+    assert set(_PACKAGES) <= set(_lines(argv[-1].rsplit("/filtered-", 1)[1]))
+    assert "--upgrade" in argv
 
 
 def test_the_filter_commands_keep_a_path_with_spaces_as_one_argument() -> None:
@@ -60,8 +60,8 @@ def test_the_filter_commands_keep_a_path_with_spaces_as_one_argument() -> None:
     facts = {"code_source_dir": "/srv/Auto Bot", "autobot": {"base_dir": "/srv/Auto Base"}}
     commands = [
         task["ansible.builtin.shell"]["cmd"]
-        for role in (_TASKS, _TASKS.replace("/backend/", "/ai-stack/"))
-        for task in _role_tasks(role)
+        for path in (_TASKS, _TASKS.replace("main.yml", "gpu_torch.yml"), _TASKS.replace("/backend/", "/ai-stack/"))
+        for task in _role_tasks(path)
         if "build-filtered-requirements.sh" in str(task.get("ansible.builtin.shell", ""))
     ]
 

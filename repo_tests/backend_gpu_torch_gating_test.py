@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import provision_tasks
 
 yaml = pytest.importorskip("yaml")
 
@@ -41,22 +42,8 @@ REQUIREMENTS_GPU_VLLM = REPO_ROOT / "requirements-gpu.txt"
 
 
 def _tasks() -> list[dict[str, Any]]:
-    """Every task in the backend role, including those nested in block/rescue/always."""
-    assert ANSIBLE_TASKS.is_file(), f"{ANSIBLE_TASKS} missing — this guard would pass vacuously"
-    loaded = yaml.safe_load(ANSIBLE_TASKS.read_text(encoding="utf-8"))
-    out: list[dict[str, Any]] = []
-
-    def walk(items: Any) -> None:
-        if not isinstance(items, list):
-            return
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            out.append(item)
-            for key in ("block", "rescue", "always"):
-                walk(item.get(key))
-
-    walk(loaded)
+    """Every task a provision runs, the GPU torch step's own files included."""
+    out = provision_tasks()
     assert out, "parsed no tasks — the guard would pass on an empty set"
     return out
 
@@ -121,19 +108,16 @@ def test_gpu_availability_fact_is_not_gated_on_vllm() -> None:
 
 
 def test_cuda_torch_install_is_gated_on_gpu_only() -> None:
-    """CUDA torch/torchvision install on GPU presence alone — this is the actual fix."""
-    task = _task_named("Install CUDA torch requirements")
-    pip = task.get("ansible.builtin.pip")
-    assert isinstance(pip, dict)
-    assert "requirements-gpu-torch.txt" in str(
-        pip.get("requirements", "")
-    ), "the CUDA-torch install task does not point at requirements-gpu-torch.txt"
-    when_text = _when_text(task)
-    assert "backend_gpu_available" in when_text
-    assert "backend_vllm_enabled" not in when_text, (
-        f"CUDA torch is still gated on backend_vllm_enabled ({when_text!r}); "
-        "a GPU host with vLLM disabled would silently keep CPU-only torch (#15162)"
-    )
+    """CUDA torch/torchvision install on GPU presence, vLLM or not — this is the actual fix."""
+    install = _task_named("Install CUDA torch requirements")["ansible.builtin.command"]["argv"]
+    assert install[-1].endswith("/filtered-requirements-gpu-torch.txt")
+    assert _when_text(_task_named("Install the CUDA torch builds")) == "gpu_torch_needed | bool"
+    decision = _task_named("Decide whether the CUDA torch install is needed")["ansible.builtin.set_fact"]
+    needed = " ".join(decision["gpu_torch_needed"].split())
+    assert "backend_gpu_available | bool" in needed
+    assert (
+        "not (gpu_torch_update | bool and backend_vllm_enabled | bool)" in needed
+    ), "a provision must install CUDA torch with or without vLLM (#15162); only the update leaves a vLLM host alone"
 
 
 def test_vllm_install_still_requires_both_flags() -> None:

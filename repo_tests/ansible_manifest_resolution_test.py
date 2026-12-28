@@ -33,6 +33,7 @@ from typing import Callable
 
 import pytest
 from repo_tests import ansible_manifest_resolution as resolution
+from repo_tests import ansible_manifest_sites as tables
 from repo_tests.ansible_requirements_parity_test import (
     _MIN_DERIVED_BINDINGS,
     _MIN_PIP_SITES,
@@ -70,7 +71,7 @@ def unresolved_and_stale_sites(table: dict, walked) -> tuple[list, list]:
 
 def unread_declared_manifests(table: dict, known) -> set[str]:
     """Declared manifests that no requirements walk reads -- a rename, or a typo."""
-    declared = {m for entry in table.values() for m in entry.manifests if m != resolution.EVERY_MANIFEST}
+    declared = {m for entry in table.values() for m in entry.manifests if m != tables.EVERY_MANIFEST}
     return declared - set(known)
 
 
@@ -79,7 +80,7 @@ def undeclared_installs(table: dict, bindings: dict, key_of: KeyOf) -> list[str]
     found = []
     for site, entry in sorted(table.items()):
         missing = bindings.get(key_of(*site), frozenset()) - set(entry.manifests)
-        if missing and resolution.EVERY_MANIFEST not in entry.manifests:
+        if missing and tables.EVERY_MANIFEST not in entry.manifests:
             found.append(f"{site[0]} [{site[1]}] installs {sorted(missing)}, not declared")
     return found
 
@@ -95,7 +96,7 @@ def dropped_declarations(table: dict, bindings: dict, exceptions: dict, key_of: 
     """
     found = []
     for site, entry in sorted(table.items()):
-        if resolution.EVERY_MANIFEST in entry.manifests:
+        if tables.EVERY_MANIFEST in entry.manifests:
             continue
         derived = bindings.get(key_of(*site), frozenset())
         for manifest in entry.manifests:
@@ -159,10 +160,10 @@ def test_every_declaration_site_resolves_to_the_manifests_it_provisions() -> Non
     """An unresolved site is a finding: it cannot be compared, so it must not be silent."""
     walked = ansible_declarations()[1]
     _reached(len(walked), _MIN_PIP_SITES, "pip declaration sites")
-    unresolved, stale = unresolved_and_stale_sites(resolution.SITE_MANIFESTS, walked)
+    unresolved, stale = unresolved_and_stale_sites(tables.SITE_MANIFESTS, walked)
     assert not unresolved, (
         "These ansible pip declaration sites resolve to no manifest. Add an entry to "
-        "SITE_MANIFESTS in repo_tests/ansible_manifest_resolution.py naming the manifest(s) "
+        "SITE_MANIFESTS in repo_tests/ansible_manifest_sites.py naming the manifest(s) "
         "the site provisions -- or an empty tuple and the reason it has none (#15629):\n  "
         + "\n  ".join(f"{path} [{environment or 'no venv'}]" for path, environment in unresolved)
     )
@@ -177,7 +178,7 @@ def test_every_declared_manifest_exists_and_is_read() -> None:
     files = requirement_files()
     _reached(len(files), _MIN_REQUIREMENT_FILES, "requirements manifests")
     known = {path.relative_to(_REPO_ROOT).as_posix() for path in files}
-    unread = unread_declared_manifests(resolution.SITE_MANIFESTS, known)
+    unread = unread_declared_manifests(tables.SITE_MANIFESTS, known)
     assert not unread, f"declared manifests no walk reads: {sorted(unread)}"
 
 
@@ -185,7 +186,7 @@ def test_the_declared_resolution_matches_what_ansible_states() -> None:
     """Where the tree binds a venv to a manifest, the declared entry must contain it."""
     bindings = resolution.derived_bindings()
     _reached(len(bindings), _MIN_DERIVED_BINDINGS, "derived venv->manifest bindings")
-    mismatched = undeclared_installs(resolution.SITE_MANIFESTS, bindings, resolution.environment_key)
+    mismatched = undeclared_installs(tables.SITE_MANIFESTS, bindings, resolution.environment_key)
     assert not mismatched, (
         "The ansible tree installs manifests into these venvs that their SITE_MANIFESTS "
         "entries do not name:\n  " + "\n  ".join(mismatched)
@@ -207,9 +208,7 @@ def test_every_declared_manifest_is_still_installed() -> None:
     """
     bindings = resolution.derived_bindings()
     _reached(len(bindings), _MIN_DERIVED_BINDINGS, "derived venv->manifest bindings")
-    dropped = dropped_declarations(
-        resolution.SITE_MANIFESTS, bindings, resolution.LOGICAL_ONLY, resolution.environment_key
-    )
+    dropped = dropped_declarations(tables.SITE_MANIFESTS, bindings, tables.LOGICAL_ONLY, resolution.environment_key)
     assert not dropped, (
         "These SITE_MANIFESTS entries name a manifest the ansible tree no longer "
         "installs into that venv. Either the wiring was removed and the entry is "
@@ -222,7 +221,7 @@ def test_no_logical_only_exception_is_stale() -> None:
     """An exception list that is never re-examined is a second table with the same drift."""
     bindings = resolution.derived_bindings()
     _reached(len(bindings), _MIN_DERIVED_BINDINGS, "derived venv->manifest bindings")
-    stale = stale_exceptions(resolution.SITE_MANIFESTS, bindings, resolution.LOGICAL_ONLY, resolution.environment_key)
+    stale = stale_exceptions(tables.SITE_MANIFESTS, bindings, tables.LOGICAL_ONLY, resolution.environment_key)
     assert not stale, "LOGICAL_ONLY carries entries that no longer describe the tree:\n  " + "\n  ".join(stale)
 
 
@@ -241,7 +240,7 @@ def test_no_venv_is_provisioned_from_more_than_one_source_shape() -> None:
     """
     shapes = resolution.provisioning_shapes()
     _reached(len(shapes), _MIN_PROVISIONED_VENVS, "venvs with a known source shape")
-    unrecorded, stale = multi_source_drift(shapes, resolution.MULTI_SOURCE_VENVS)
+    unrecorded, stale = multi_source_drift(shapes, tables.MULTI_SOURCE_VENVS)
     assert not unrecorded, (
         "These venvs are filled from BOTH a manifest and an inline `name:` list, so their "
         "contents depend on which ansible entry point ran. Move the inline packages into the "
@@ -304,7 +303,7 @@ def test_the_npu_worker_venv_is_filled_only_from_its_manifest() -> None:
         resolution.derived_bindings(),
         resolution.manifests_installed_by_file(_NPU_VENV),
         resolution.files_filling(_NPU_VENV),
-        resolution.NPU,
+        tables.NPU,
     )
     assert not findings, (
         "roles/npu-worker, playbooks/deploy-native-services.yml and update-all-nodes.yml all "

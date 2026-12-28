@@ -910,6 +910,16 @@
         tags: [always]
     tags: ['always']
 
+  # #23757: before anything reads or removes the venv: an interrupted update's copy is the one that worked.
+  - name: "Backend | Put back a venv an interrupted install left (#23757)"
+    ansible.builtin.include_tasks:
+      file: ../../_shared/tasks/venv_recover_interrupted.yml
+      apply:
+        tags: [backend, deps]
+    vars:
+      venv_path: "{{ backend_code_dir }}/venv"
+    tags: [backend, deps]
+
   - name: Check if venv directory itself is a symlink (legacy layout)
     ansible.builtin.stat:
       path: "{{ backend_code_dir }}/venv"
@@ -1130,61 +1140,9 @@
   # silently kept the CPU-only torch from requirements.txt. vllm itself stays
   # opt-in (#10251/#10287) since it drags the CUDA toolkit + extra wheels, but
   # CUDA torch/torchvision install whenever a GPU is present, vLLM or not.
-  # nvidia-smi exits rc != 0 when no GPU is present; the result only gates the
-  # optional GPU-reqs installs below, so a non-zero rc is expected on CPU nodes.
-  - name: "Backend | Detect NVIDIA GPU (#10288, #15162, #19731)"
-    ansible.builtin.include_tasks: ../../_shared/tasks/detect_nvidia_gpu.yml
-    when: backend_has_gpu == "auto"
-
-  - name: "Backend | Resolve GPU availability (#10288, #15162)"
-    ansible.builtin.set_fact:
-      backend_gpu_available: "{{ (nvidia_smi_probe.rc | default(1)) == 0 and (nvidia_smi_probe.stdout | default('') | trim | length > 0) if backend_has_gpu == 'auto' else (backend_has_gpu | bool) }}"
-
-  # Install CUDA-built torch/torchvision whenever a GPU is present, regardless
-  # of vLLM. This is the fix for #15162: a GPU host that does not opt into
-  # vLLM used to keep the CPU-only torch from requirements.txt with nothing
-  # reporting the downgrade. Uses the repo-root requirements-gpu-torch.txt from
-  # code_source (sibling of the autobot-backend subtree; not part of the
-  # backend code rsync).
-  # #17243: these three manifests sit at the REPO ROOT inside code_source. The
-  # backend sync copies only code_source/autobot-backend/, so on a non-manager
-  # backend the root-level files are absent and pip aborts -- the same defect as
-  # #17242, one directory up, and missed by the first sweep because these are
-  # `pip:` tasks rather than shell ones. Stage them from the controller.
-  # These three manifests sit at the REPO ROOT inside code_source, which is the
-  # controller's checkout; the backend sync copies only autobot-backend/, so the
-  # root-level files are absent on a non-manager backend and pip aborts (#17243).
-  #
-  # Filtered through the canonical script rather than copied raw: a file copied
-  # out of the repo lands at a different depth, so any relative -c/-r include it
-  # gains later would resolve somewhere else (#14272). requirements-gpu-torch.txt
-  # carries `-c constraints/shared.txt` since #19330, so the rewrite is load-bearing:
-  # it points that include at the staged constraints file on the node.
-  #
-  # One task per manifest, not a loop: a loop renders the destination as a
-  # template, and the manifest-resolution guard cannot tie that back to the
-  # manifest it carries.
-  - name: "Backend | Filter requirements-gpu-torch.txt on the controller (#17243)"
-    ansible.builtin.shell:
-      cmd: >-
-        bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
-        {{ code_source_dir | quote }}/requirements-gpu-torch.txt
-        {{ code_source_dir | quote }}
-        {{ autobot.base_dir | quote }}
-        > /tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt
-    changed_when: false
-    delegate_to: localhost
-    become: false
-    when: backend_gpu_available | default(false) | bool
-
-  - name: "Backend | Stage filtered requirements-gpu-torch.txt onto the target (#17243)"
-    ansible.builtin.copy:
-      src: "/tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt"
-      dest: "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
-      owner: "{{ backend_user }}"
-      mode: "0644"
-    become: true
-    when: backend_gpu_available | default(false) | bool
+  # Detection and the CUDA torch install are in gpu_torch.yml, which the builtin update runs too (#23757).
+  - name: "Backend | GPU detection and CUDA torch (#15162, #23757)"
+    ansible.builtin.include_tasks: gpu_torch.yml
 
   - name: "Backend | Filter requirements-gpu-faiss.txt on the controller (#17243)"
     ansible.builtin.shell:
@@ -1229,41 +1187,6 @@
       mode: "0644"
     become: true
     when: backend_gpu_available | default(false) | bool
-
-  # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
-  - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
-    ansible.builtin.pip:
-      requirements: "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
-      # #19805: `==2.14.1` also matches an installed +cpu build, so without --upgrade pip keeps it.
-      extra_args: "--upgrade --index-url {{ backend_torch_cuda_index_url }}"
-      virtualenv: "{{ backend_code_dir }}/venv"
-      # #16641: see "Upgrade pip" above.
-      virtualenv_command: "{{ python_interpreter_binary }} -m venv"
-    become_user: "{{ backend_user }}"
-    environment:
-      PIP_DEFAULT_TIMEOUT: "120"
-    timeout: 1800  # CUDA-built torch is large
-    when: backend_gpu_available | default(false) | bool
-    register: _gpu_torch_install
-    until: _gpu_torch_install is succeeded
-    retries: "{{ backend_torch_install_retries }}"
-    delay: "{{ backend_torch_install_retry_delay }}"
-    ignore_errors: true
-
-  - name: "Backend | Read the free disk space for a failed CUDA torch install"
-    ansible.builtin.command:
-      cmd: "df -h --output=avail {{ backend_code_dir }}"
-    register: _gpu_torch_disk
-    changed_when: false
-    failed_when: false
-    when: _gpu_torch_install is failed
-
-  - name: "Backend | Stop this host, naming the failed CUDA torch install"
-    ansible.builtin.fail:
-      msg: >-
-        Installing CUDA torch failed after {{ backend_torch_install_retries }} retries.
-        Free space for {{ backend_code_dir }}: {{ _gpu_torch_disk.stdout_lines | default([]) | last | default('unknown') }}.
-    when: _gpu_torch_install is failed
 
   # Install GPU-built faiss whenever a GPU is present, the same gate as CUDA
   # torch above and independent of vLLM (#15163: gpu_vector_search.py's
@@ -1838,6 +1761,18 @@
   failed_when: false
   changed_when: false
   tags: ['backend', 'cognition-seed']
+
+# #23757: after every pip step of this provision. A copy an interrupted update left must not come back later.
+- name: "Backend | Clear the venv copies an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_clear_copies.yml
+    apply:
+      tags: [backend, deps]
+  vars:
+    venv_path: "{{ backend_code_dir }}/venv"
+    venv_user: "{{ backend_user }}"
+    venv_import_check: import torch
+  tags: [backend, deps]
 
 # ==========================================================
 # Post-deploy smoke test (#3687)
