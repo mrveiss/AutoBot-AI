@@ -614,15 +614,9 @@
         - xvfb
         - x11-utils
         - x11-apps
-        # Audio / voice processing (PyAudio, librosa, Whisper)
-        - ffmpeg
-        - libsndfile1
+        # Headers for building the audio bindings; the run-time packages are in the lists read below (#19866)
         - libsndfile1-dev
         - portaudio19-dev
-        # Text-to-speech engine for pyttsx3 (#10566): without espeak-ng the backend
-        # reports "no speech voices installed" and TTS output is unavailable.
-        - espeak-ng
-        - espeak-ng-data
         # OCR / CAPTCHA solver (tesseract, Issue #206)
         - tesseract-ocr
         - libtesseract-dev
@@ -632,6 +626,23 @@
         # of a REMOTE (colocated SLM) Postgres before Alembic upgrades (#10045)
         - postgresql-client
       state: present
+    tags: ['backend', 'packages']
+
+  # #19866: a component declares its own run-time packages in a list file, read on the controller. This role
+  # installs what the files hold and names no component. A missing file fails the task.
+  - name: "Backend | Read the system packages components declare (#19866)"
+    ansible.builtin.set_fact:
+      _backend_declared_packages: >-
+        {{ _backend_declared_packages | default([])
+           + (lookup('file', item).splitlines() | map('trim') | reject('match', '^(#|$)') | list) }}
+    loop: "{{ backend_system_package_lists }}"
+    tags: ['backend', 'packages']
+
+  - name: "Backend | Install the declared system packages (#19866)"
+    ansible.builtin.apt:
+      name: "{{ _backend_declared_packages }}"
+      state: present
+    when: _backend_declared_packages | default([]) | length > 0
     tags: ['backend', 'packages']
 
 

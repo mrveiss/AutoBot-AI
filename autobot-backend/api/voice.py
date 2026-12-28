@@ -26,6 +26,7 @@ from api.schemas_code import (
 )
 from api.voice_bundle_helpers import voice_bundle_user_id
 from api.voice_consent import attested_reference
+from api.voice_failures import reference_rejected, speech_failures, with_first_chunk
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth.permissions import Role, is_admin_role, role_value
@@ -128,13 +129,14 @@ async def _synthesized_audio_response(text: str, voice_id: str, language: str, s
     time. With it, bytes leave as soon as the worker produces them.
     """
     resolved_voice = resolve_voice_id(voice_id, language)
-    if stream:
-        return StreamingResponse(
-            _framed_audio_chunks(text, resolved_voice, language),
-            media_type=AUDIO_STREAM_MEDIA_TYPE,
-            headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
-        )
-    wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
+    with speech_failures():
+        if stream:
+            return StreamingResponse(
+                await with_first_chunk(_framed_audio_chunks(text, resolved_voice, language)),
+                media_type=AUDIO_STREAM_MEDIA_TYPE,
+                headers=mark_synthetic({AUDIO_STREAM_FRAMING_HEADER: AUDIO_STREAM_FRAMING}),
+            )
+        wav_bytes = await resolve_tts_provider().synthesize(text, voice_id=resolved_voice, language=language)
     return Response(
         content=wav_bytes,
         media_type="audio/wav",
@@ -314,17 +316,6 @@ async def voice_synthesize_api(
     return response
 
 
-def _reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
-    """The worker could not decode the reference either: the client's file, a coded 422, never a 500 (#18477)."""
-    # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
-
-    logger.warning("TTS worker rejected the reference audio: %s", exc)
-    return HTTPException(
-        status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
-    )
-
-
 @router.post(  # Returns audio/wav Response — no Pydantic schema
     "/clone-voice",
     response_model=None,
@@ -354,9 +345,10 @@ async def voice_clone_api(
         )
     ref_bytes, consent = await attested_reference(reference_audio, current_user, consent_self, consent_speaker)
     try:
-        wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
+        with speech_failures():
+            wav_bytes = await resolve_tts_provider().clone_voice(text, ref_bytes)
     except TTSReferenceAudioRejected as exc:
-        raise _reference_rejected(exc) from exc
+        raise reference_rejected(exc) from exc
     security_layer.audit_log("voice_clone", user_role, "success", {"text_preview": text[:50], "consent": consent})
     return Response(
         content=wav_bytes,
@@ -404,9 +396,10 @@ async def voice_create_api(
     """Create a voice profile from reference audio; the speaker's consent is attested and stored with it (#23316)."""
     audio_bytes, consent = await attested_reference(audio, current_user, consent_self, consent_speaker)
     try:
-        return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
+        with speech_failures():
+            return await resolve_tts_provider().create_voice(name, audio_bytes, "ref.wav", consent=consent)
     except TTSReferenceAudioRejected as exc:
-        raise _reference_rejected(exc) from exc
+        raise reference_rejected(exc) from exc
 
 
 @router.delete(

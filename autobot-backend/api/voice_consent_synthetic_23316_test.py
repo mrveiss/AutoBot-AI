@@ -196,7 +196,10 @@ def test_every_synthesis_route_is_enumerated_and_marks_through_the_one_helper():
 async def test_speak_and_synthesize_mark_their_audio(stream):
     from api.voice import _synthesized_audio_response
 
-    tts = types.SimpleNamespace(synthesize=AsyncMock(return_value=_wav()))
+    async def _stream(*_args, **_kwargs):
+        yield _wav()
+
+    tts = types.SimpleNamespace(synthesize=AsyncMock(return_value=_wav()), stream_or_synthesize=_stream)
     with patch("api.voice.resolve_tts_provider", return_value=tts):
         response = await _synthesized_audio_response("hi", "alba", "", stream)  # an explicit voice: no profile lookup
     assert response.headers[SYNTHETIC_AUDIO_HEADER] == SYNTHETIC_AUDIO_VALUE

@@ -20,6 +20,10 @@ backend_shared_standalone_dir: "{{ autobot.base_dir }}/autobot_shared"  # Standa
 backend_log_dir: /var/log/autobot
 backend_data_dir: /var/lib/autobot
 
+# #19866: the files that declare components' run-time system packages, on the controller's checkout.
+backend_system_package_lists:
+  - "{{ role_path }}/../../../../autobot-backend/media/audio/system-packages.txt"
+
 # Deployment
 backend_repo_url: "https://github.com/mrveiss/AutoBot-AI.git"
 backend_version: main

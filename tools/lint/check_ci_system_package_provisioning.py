@@ -100,13 +100,15 @@ logger = logging.getLogger(__name__)
 _ANSIBLE_BACKEND_TASKS = "autobot-slm-backend/ansible/roles/backend/tasks/main.yml"
 _ANSIBLE_TASK_NAME = "Backend | Install backend-specific system dependencies"
 _SETUP_ACTION = ".github/actions/setup-python-suite/action.yml"
+#: Run-time packages a component declares and the backend role installs from the file (#19866).
+_DECLARED_PACKAGE_LIST = "autobot-backend/media/audio/system-packages.txt"
 
 #: Every repo-relative path this checker reads. code-quality.yml's
 #: dorny/paths-filter `backend` list must cover each of these, or a PR that
 #: touches only one of them skips the required check entirely -- verified by
 #: tools/lint/check_code_quality_guard_reach.py and
 #: repo_tests/code_quality_guard_reach_test.py.
-GUARD_INPUT_PATHS = (_ANSIBLE_BACKEND_TASKS, _SETUP_ACTION)
+GUARD_INPUT_PATHS = (_ANSIBLE_BACKEND_TASKS, _SETUP_ACTION, _DECLARED_PACKAGE_LIST)
 
 #: Python-build toolchain packages ansible installs so pyenv/deadsnakes can
 #: compile CPython from source, plus baseline tools every GitHub-hosted
@@ -168,6 +170,15 @@ _PROBE_CALL_RE = re.compile("|".join(re.escape(call) for call in PROBE_CALL_TO_B
 _APT_INSTALL_LINE_RE = re.compile(r"apt(?:-get)?\s+install[^\n]*")
 
 
+def _declared_packages(base: pathlib.Path) -> set[str]:
+    """The packages in the declared list file; none when *base* holds no such file."""
+    path = base / _DECLARED_PACKAGE_LIST
+    if not path.is_file():
+        return set()
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return {line for line in lines if line and not line.startswith("#")}
+
+
 def ansible_feature_packages(root: pathlib.Path | None = None) -> set[str]:
     """Packages the backend ansible role installs, minus the build toolchain."""
     base = root if root is not None else repo_root()
@@ -187,7 +198,7 @@ def ansible_feature_packages(root: pathlib.Path | None = None) -> set[str]:
         match = _APT_LIST_ITEM_RE.match(line)
         if match:
             packages.add(match.group(1))
-    return packages - TOOLCHAIN_PACKAGES
+    return (packages | _declared_packages(base)) - TOOLCHAIN_PACKAGES
 
 
 def _strip_comment_lines(text: str) -> str:

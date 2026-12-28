@@ -250,6 +250,20 @@ class TTSVoiceInUse(RuntimeError):
     """The worker refused to delete a voice a running synthesis holds (HTTP 409); retry once it ends (#23315)."""
 
 
+#: What the worker's 404 detail holds for a voice it does not have; any other 404 is a route it does not serve.
+UNKNOWN_VOICE_DETAIL = "Voice profile not found"
+
+
+class TTSVoiceNotFound(RuntimeError):
+    """The worker holds no voice with the requested id (HTTP 404): the request's fault, not the worker's (#19866)."""
+
+
+def _raise_for_unknown_voice(status: int, body: str) -> None:
+    """Raise ``TTSVoiceNotFound`` when the worker's answer says it does not have the voice."""
+    if status == 404 and UNKNOWN_VOICE_DETAIL in body:
+        raise TTSVoiceNotFound(f"TTS worker error {status}: {body}")
+
+
 class TTSWorkerUnavailable(RuntimeError):
     """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
 
@@ -345,7 +359,9 @@ class TTSClient:
             "POST", f"{self.base_url}/tts/synthesize", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
-                raise_for_worker_status(resp.status, await _error_body(resp))
+                body = await _error_body(resp)
+                _raise_for_unknown_voice(resp.status, body)
+                raise_for_worker_status(resp.status, body)
             return await resp.read()
 
     async def synthesize_stream(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
@@ -375,6 +391,8 @@ class TTSClient:
             guard_egress=EGRESS_POLICY,
         ) as resp:
             if resp.status in (404, 405):
+                # An unknown voice is a 404 too, and says nothing about the route (#19866).
+                _raise_for_unknown_voice(resp.status, await _error_body(resp))
                 # Route table skew, not a synthesis failure — see #12886.
                 raise TTSStreamUnsupported(f"TTS worker error {resp.status}: worker does not serve the stream route")
             if resp.status != 200:
@@ -520,7 +538,8 @@ class TTSClient:
                 body = await _error_body(resp)
                 if resp.status == 422 and _is_unsupported_audio(body):
                     raise TTSReferenceAudioRejected(f"Voice create rejected the reference audio: {body}")
-                raise RuntimeError(f"Voice create error {resp.status}: {body}")
+                error = TTSWorkerUnavailable if resp.status >= HTTP_SERVER_ERROR_MIN else RuntimeError
+                raise error(f"Voice create error {resp.status}: {body}")
             return await resp.json()
 
     async def delete_voice(self, voice_id: str) -> bool:
