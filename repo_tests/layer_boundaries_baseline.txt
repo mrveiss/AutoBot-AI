@@ -37,7 +37,6 @@ autobot-backend/api/envelope_secrets.py	imports-module	1
 autobot-backend/api/heartbeat.py	imports-module	1
 autobot-backend/api/heartbeat_scope.py	imports-module	1
 autobot-backend/api/integration_credential_ref.py	imports-module	1
-autobot-backend/api/knowledge.py	imports-module	2
 autobot-backend/api/knowledge_code_indexing.py	imports-module	7
 autobot-backend/api/live_events.py	imports-module	4
 autobot-backend/api/natural_language_search.py	imports-module	1
