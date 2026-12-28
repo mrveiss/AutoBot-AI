@@ -459,8 +459,7 @@ onMounted(async () => {
 }
 
 .login-footer p {
-  color: var(--text-on-primary);
-  opacity: 0.8;
+  color: var(--text-secondary);
   font-size: var(--text-sm);
   margin: var(--spacing-0);
 }

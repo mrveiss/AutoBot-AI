@@ -25,7 +25,6 @@ Business logic for organization (tenant) management operations.
 Used in multi_company and provider deployment modes.
 """
 
-import asyncio
 import uuid
 from typing import ClassVar, List
 
@@ -422,12 +421,10 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
-        # Issue #619: Parallelize independent async operations
-        user_count, team_count, can_add = await asyncio.gather(
-            self.get_user_count(org_id),
-            self.get_team_count(org_id),
-            self.can_add_user(org_id),
-        )
+        # One after the other: a session cannot run two queries at the same time (#24086).
+        user_count = await self.get_user_count(org_id)
+        team_count = await self.get_team_count(org_id)
+        can_add = await self.can_add_user(org_id)
 
         return {
             "organization_id": str(org_id),

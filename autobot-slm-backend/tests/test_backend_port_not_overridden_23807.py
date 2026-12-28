@@ -49,7 +49,7 @@ _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 
 def _plays(path: Path) -> list[dict]:
-    documents = yaml.load_all(path.read_text(encoding="utf-8"), Loader=_Loader)  # nosec B506 -- a SafeLoader
+    documents = yaml.load_all(path.read_text(encoding="utf-8"), Loader=_Loader)  # nosec B506  # a SafeLoader
     return [
         play for doc in documents if isinstance(doc, list) for play in doc if isinstance(play, dict) and "hosts" in play
     ]

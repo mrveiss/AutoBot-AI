@@ -89,6 +89,7 @@ def _service(session) -> TeamService:
     service.get_team = AsyncMock(return_value=SimpleNamespace(name="T", org_id=ORG_1))
     service._get_membership = AsyncMock(return_value=SimpleNamespace(role="member"))
     service._validate_membership_request = AsyncMock()
+    service._require_person_of = AsyncMock()
     service._create_membership_instance = MagicMock(return_value=SimpleNamespace())
     service._audit_log = AsyncMock()
     return service
@@ -98,6 +99,7 @@ def _session(with_commit_scope: bool = True) -> MagicMock:
     session = MagicMock()
     session.info = {POST_COMMIT_CALLBACKS: []} if with_commit_scope else {}
     session.flush = AsyncMock()
+    session.refresh = AsyncMock()
     session.delete = AsyncMock()
     return session
 

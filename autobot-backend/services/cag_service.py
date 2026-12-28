@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import with_partial_note
 
 if TYPE_CHECKING:
     from advanced_rag_optimizer import RAGMetrics
@@ -167,7 +168,7 @@ class CAGService:
             logger.info("CAG: no documents fit within budget %d — falling back to RAG", budget)
             return await self._fallback(query, search_metrics, principal)
 
-        context = _assemble_context(loaded)
+        context = with_partial_note(_assemble_context(loaded), search_metrics.degraded)
         elapsed = time.monotonic() - t_start
 
         from advanced_rag_optimizer import RAGMetrics
@@ -180,6 +181,7 @@ class CAGService:
             documents_considered=len(candidates),
             final_results_count=len(loaded),
             hybrid_search_enabled=search_metrics.hybrid_search_enabled,
+            degraded=search_metrics.degraded,
         )
         # Strategy + CAG observability — declared fields on RAGMetrics (#9018).
         metrics.strategy = "cag"

@@ -122,8 +122,8 @@ function getStatusClasses(status: ServiceStatus): { bg: string; text: string; do
       dot: 'bg-autobot-dot-ok',
     },
     stopped: {
-      bg: 'bg-autobot-bg-secondary',
-      text: 'text-autobot-text-secondary',
+      bg: 'bg-autobot-pill-idle-bg',
+      text: 'text-autobot-pill-idle-fg',
       dot: 'bg-autobot-dot-idle',
     },
     failed: {
@@ -142,7 +142,7 @@ function getStatusClasses(status: ServiceStatus): { bg: string; text: string; do
     'crash-loop': { bg: 'bg-autobot-pill-bad-bg', text: 'text-autobot-pill-bad-fg', dot: 'bg-autobot-dot-bad' },
     starting: { bg: 'bg-autobot-pill-info-bg', text: 'text-autobot-pill-info-fg', dot: 'bg-autobot-primary' },
     stopping: { bg: 'bg-autobot-pill-info-bg', text: 'text-autobot-pill-info-fg', dot: 'bg-autobot-primary' },
-    completed: { bg: 'bg-autobot-bg-secondary', text: 'text-autobot-text-secondary', dot: 'bg-autobot-dot-idle' },
+    completed: { bg: 'bg-autobot-pill-idle-bg', text: 'text-autobot-pill-idle-fg', dot: 'bg-autobot-dot-idle' },
   }
   return Object.prototype.hasOwnProperty.call(classes, status) ? classes[status] : classes.unknown
 }
@@ -320,7 +320,7 @@ onUnmounted(() => {
             <span class="w-2 h-2 rounded-full bg-autobot-dot-ok"></span>
             {{ statusCounts.running }}
           </span>
-          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             <span class="w-2 h-2 rounded-full bg-autobot-dot-idle"></span>
             {{ statusCounts.stopped }}
           </span>
