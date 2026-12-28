@@ -33,6 +33,7 @@ Security model
 
 import asyncio
 import logging
+import math
 import os
 import shlex
 import time
@@ -317,7 +318,10 @@ _OUTPUT_LIMIT_BYTES = 8 * 1024 * 1024
 
 
 async def _collect_capped(proc: asyncio.subprocess.Process, timeout: int, late: str) -> tuple[int, str, str]:
-    """Wait for *proc* and return (exit_code, stdout, stderr), each stream capped at ``_OUTPUT_LIMIT_BYTES``."""
+    """Wait for *proc* and return (exit_code, stdout, stderr), each stream capped at ``_OUTPUT_LIMIT_BYTES``.
+
+    The child is stopped and reaped when the wait ends early for any reason, a cancelled request included.
+    """
     try:
         raw_out, raw_err, cut = await asyncio.wait_for(
             communicate_capped(proc, _OUTPUT_LIMIT_BYTES), timeout=float(timeout)
@@ -325,6 +329,9 @@ async def _collect_capped(proc: asyncio.subprocess.Process, timeout: int, late: 
     except asyncio.TimeoutError:
         await kill_reap_and_drain(proc)
         return 124, "", late
+    except BaseException:
+        await kill_reap_and_drain(proc)
+        raise
     stderr = raw_err.decode("utf-8", errors="replace")
     if cut:
         stderr += f"\n[output cut at {_OUTPUT_LIMIT_BYTES} bytes per stream]"
@@ -425,7 +432,7 @@ async def _run_following_links(node: Node, tokens: list[str], timeout: int) -> t
     """Run a validated command, reading only where its file paths really lead (#23786).
 
     The node resolves every link first, each result is judged as the written path
-    was, and the program is given the resolved paths.
+    was, and the program is given the resolved paths.  Both calls share *timeout*.
     """
     executable = Path(tokens[0]).name
     positions = _check_sensitive_path(executable, tokens)
@@ -433,6 +440,7 @@ async def _run_following_links(node: Node, tokens: list[str], timeout: int) -> t
         return await _run_on_node(node, tokens, timeout)
 
     paths = [tokens[position] for position in positions]
+    deadline = time.monotonic() + timeout
     exit_code, stdout, stderr = await _run_on_node(node, ["realpath", "-e", "--", *paths], timeout)
     if exit_code != 0:
         return exit_code, "", stderr
@@ -443,7 +451,10 @@ async def _run_following_links(node: Node, tokens: list[str], timeout: int) -> t
     for position, path in zip(positions, resolved):
         _check_file_path(executable, path)
         command[position] = path
-    return await _run_on_node(node, command, timeout)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return 124, "", f"Execution timed out after {timeout}s"
+    return await _run_on_node(node, command, math.ceil(left))
 
 
 # ---------------------------------------------------------------------------

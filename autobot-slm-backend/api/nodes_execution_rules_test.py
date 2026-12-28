@@ -4,9 +4,11 @@
 # Author: mrveiss
 """The node execute route runs read-only diagnostics, one rule per program (#23786)."""
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -282,3 +284,31 @@ async def test_captured_output_is_capped() -> None:
     assert exit_code == 0
     assert len(stdout.encode()) == 10
     assert "output cut at 10 bytes" in stderr
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_request_stops_and_reaps_the_command() -> None:
+    proc = await asyncio.create_subprocess_exec("sleep", "30", stdout=-1, stderr=-1)
+    waiting = asyncio.ensure_future(_mod._collect_capped(proc, 30, "late"))
+    await asyncio.sleep(0.1)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert proc.returncode is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spent, second_timeout", [(4.5, 6), (10.0, None)])
+async def test_resolving_and_reading_share_one_timeout(spent: float, second_timeout: int | None) -> None:
+    clock, timeouts = [100.0], []
+
+    async def run(node, tokens, timeout):
+        timeouts.append(timeout)
+        clock[0] += spent
+        return 0, "/srv/a.log\n", ""
+
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    with patch.object(_mod, "_run_on_node", run), patch.object(_mod, "time", fake_time):
+        exit_code, _, _ = await _mod._run_following_links(MagicMock(), ["cat", "/tmp/a.log"], 10)
+    assert timeouts == ([10] if second_timeout is None else [10, second_timeout])
+    assert exit_code == (124 if second_timeout is None else 0)

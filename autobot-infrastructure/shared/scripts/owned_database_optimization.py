@@ -5,8 +5,9 @@
 """
 Which data files apply_memory_optimizations opens, and how it changes a database (#23791).
 
-A database is changed only when AutoBot owns it and it already runs on the shared
-pragma set. The secrets store and ChromaDB's files are never opened. The change is
+A database is changed only when AutoBot owns it, it already runs on the shared
+pragma set and it is the file the running code opens.
+The secrets store and ChromaDB's files are never opened. The change is
 made under an exclusive lock, after a copy taken with SQLite's online backup, and
 a failure puts the copy's content back.  The database must already be in WAL mode,
 as one that runs on the shared set is: there an open second connection holds a
@@ -21,8 +22,14 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
-from autobot_shared.secret_file_names import is_secret_file_name
-from autobot_shared.sqlite_connection import SHARED_PRAGMA_DATABASES, apply_sqlite_pragmas
+import repo_root_bootstrap  # noqa: E402 - puts the repo root on sys.path (#22566)
+
+# Before any autobot_shared import: logging looks up ``config``, and without the backend on the path it
+# would keep the repository's config folder under that name.
+repo_root_bootstrap.add_backend_to_path()
+
+from autobot_shared.secret_file_names import is_secret_file_name  # noqa: E402
+from autobot_shared.sqlite_connection import SHARED_PRAGMA_DATABASES, apply_sqlite_pragmas  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -32,17 +39,30 @@ class DatabaseOptimizationError(RuntimeError):
 
 
 def may_read(data_file: Path, data_dir: Path) -> bool:
-    """Whether the content of *data_file* may be read: no secret, nothing of ChromaDB's."""
-    target = data_file.resolve()
-    if is_secret_file_name(data_file.name) or is_secret_file_name(target.name):
+    """Whether the content of *data_file* may be read: it is under *data_dir*, no secret, nothing of ChromaDB's."""
+    target, root = data_file.resolve(), data_dir.resolve()
+    if not target.is_relative_to(root) or is_secret_file_name(data_file.name) or is_secret_file_name(target.name):
         return False
-    inside = [folder for folder in target.parents if folder.is_relative_to(data_dir.resolve())]
+    inside = [folder for folder in target.parents if folder.is_relative_to(root)]
     return not any((folder / "chroma.sqlite3").exists() for folder in inside)
 
 
+def _live_databases() -> set[Path]:
+    """The cleared databases whose location the base knows, where their owner opens them.
+
+    The transcriber's is not among them, so it is left alone: only the transcriber can say which of its
+    stores is in use, and asking it creates folders.
+    """
+    from conversation_file_manager import ConversationFileManager
+
+    return {ConversationFileManager.default_paths()[1].resolve()}
+
+
 def may_change(db_file: Path) -> bool:
-    """Whether *db_file* is a database cleared for the shared settings, under its own name."""
-    return not db_file.is_symlink() and db_file.name in SHARED_PRAGMA_DATABASES
+    """Whether *db_file* is a cleared database, under its own name, where its owner opens it."""
+    if db_file.is_symlink() or db_file.name not in SHARED_PRAGMA_DATABASES:
+        return False
+    return db_file.resolve() in _live_databases()
 
 
 def _hold_exclusively(conn: sqlite3.Connection) -> None:

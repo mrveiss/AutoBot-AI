@@ -34,6 +34,16 @@ from apply_memory_optimizations import MemoryOptimizationApplier  # noqa: E402
 _LEFTOVER_PLACEHOLDER_RE = re.compile(r"\{[A-Za-z_]")
 
 
+@pytest.fixture(autouse=True)
+def _owners_open_under_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The conversation database's owner opens it under this test's data folder."""
+    import conversation_file_manager
+
+    data = tmp_path / "data"
+    paths = (data / "conversation_files", data / "conversation_files.db")
+    monkeypatch.setattr(conversation_file_manager.ConversationFileManager, "default_paths", lambda: paths)
+
+
 def test_markdown_report_renders_real_values_not_placeholders(tmp_path: Path):
     applier = MemoryOptimizationApplier(project_root=tmp_path)
     report_data = {
@@ -114,11 +124,24 @@ def test_the_secrets_store_and_chromadb_files_are_never_opened(tmp_path: Path):
     assert [path.read_bytes() for path in kept] == before
 
 
+def _count(path: Path, query: str) -> int:
+    with closing(sqlite3.connect(path)) as conn:
+        return conn.execute(query).fetchone()[0]
+
+
 def test_an_owned_database_is_optimized_and_no_copy_is_left(tmp_path: Path):
     db = _database(tmp_path / "data" / "conversation_files.db")
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("INSERT INTO t VALUES ('dropped', zeroblob(?))", (_BIG,))
+        conn.commit()
+        conn.execute("DELETE FROM t WHERE name = 'dropped'")
+        conn.commit()
+    statistics = "SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_stat1'"
+    assert _count(db, "PRAGMA freelist_count") > 0 and _count(db, statistics) == 0
 
     MemoryOptimizationApplier(project_root=tmp_path).optimize_large_data_files()
 
+    assert _count(db, "PRAGMA freelist_count") == 0 and _count(db, statistics) == 1
     assert _journal_mode(db) == "wal"
     assert _names(db) == ["first"]
     assert not list(db.parent.glob("*.backup"))
@@ -140,8 +163,8 @@ def _run_failing(project_root: Path) -> None:
 
 
 def test_the_safety_copy_holds_rows_that_are_not_checkpointed(tmp_path: Path):
-    db = _database(tmp_path / "source" / "transcriber.db", "WAL")
-    left = tmp_path / "data" / "transcriber.db"
+    db = _database(tmp_path / "source" / "conversation_files.db", "WAL")
+    left = tmp_path / "data" / "conversation_files.db"
     left.parent.mkdir()
     with closing(sqlite3.connect(db)) as writer:
         writer.execute("PRAGMA wal_autocheckpoint = 0")
@@ -234,3 +257,24 @@ def test_a_copy_that_cannot_be_removed_is_reported_as_the_same_error(tmp_path: P
     with patch.object(Path, "unlink", side_effect=PermissionError("denied")):
         with pytest.raises(owned_database_optimization.DatabaseOptimizationError, match="was optimized"):
             owned_database_optimization.optimize_owned_database(db)
+
+
+@pytest.mark.parametrize("place", ["data/transcriber.db", "data/old/conversation_files.db"])
+def test_a_database_that_is_not_where_its_owner_opens_it_is_left_unchanged(tmp_path: Path, place: str):
+    db = _database(tmp_path / place)
+    before = db.read_bytes()
+
+    MemoryOptimizationApplier(project_root=tmp_path).optimize_large_data_files()
+
+    assert not owned_database_optimization.may_change(db)
+    assert db.read_bytes() == before
+
+
+def test_a_link_that_leads_out_of_the_data_folder_is_not_read(tmp_path: Path):
+    outside = tmp_path / "elsewhere" / "notes.json"
+    outside.parent.mkdir()
+    outside.write_text("{}", encoding="utf-8")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "notes.json").symlink_to(outside)
+
+    assert not owned_database_optimization.may_read(tmp_path / "data" / "notes.json", tmp_path / "data")
