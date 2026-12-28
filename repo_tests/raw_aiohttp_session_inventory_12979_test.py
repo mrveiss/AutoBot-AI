@@ -97,7 +97,7 @@ SIBLING_GUARD = "autobot-backend/tests/test_raw_client_session_ceiling_12992.py"
 #: ``CATEGORY`` below — the inventory alone cannot authorise it.
 INVENTORY: dict[str, int] = {
     "autobot-infrastructure/shared/mcp/servers/prometheus-mcp/server.py": 1,
-    "autobot-infrastructure/shared/scripts/analysis/npu_perf_http.py": 2,
+    "autobot-infrastructure/shared/scripts/analysis/npu_performance_measurement.py": 1,
     "autobot-infrastructure/shared/scripts/automated_testing_procedure.py": 1,
     "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py": 1,
     "autobot-infrastructure/shared/scripts/monitoring_system.py": 2,

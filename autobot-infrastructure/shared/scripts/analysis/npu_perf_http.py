@@ -16,7 +16,7 @@ logger = get_llm_logger("npu_performance_measurement")
 
 
 class NPUHttpProbes:
-    """Probes over HTTP, using the host class's URLs and test queries."""
+    """Probes over HTTP, using the host class's URLs, test queries and ``_http_session``."""
 
     async def _test_npu_worker_direct(self) -> Dict[str, Any]:
         """Test NPU Worker direct API performance."""
@@ -30,7 +30,7 @@ class NPUHttpProbes:
 
         try:
             start_time = time.time()
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            async with self._http_session(10) as session:
                 npu_results["connectivity"] = await self._check_npu_connectivity(session, start_time)
                 if npu_results["connectivity"].get("npu_available"):
                     npu_results["health_check"] = npu_results["connectivity"].pop("_health_data", {})
@@ -405,7 +405,7 @@ class NPUHttpProbes:
         }
 
         try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+            async with self._http_session(30) as session:
                 api_results["health_check"] = await self._test_api_health_check(session)
 
                 if api_results["health_check"]["success"]:
