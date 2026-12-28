@@ -15,7 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import knowledge.facts as facts_mod
+from autobot_shared.ssot_config import config
 from knowledge.facts import FactsMixin, _fact_is_protected
+from knowledge.serving import STORE_REDIS, mark_superseded
 
 NOW = datetime(2026, 7, 26, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=200)).isoformat()
@@ -140,9 +142,18 @@ async def test_enforce_deletes_only_dead_facts(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [{"pinned": True}, {"access_count": 1}, {"owner_id": "u1"}])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"pinned": True},
+        {"access_count": 1},
+        {"owner_id": "u1"},
+        {"collection": config.research_quarantine_collection},
+        mark_superseded(STORE_REDIS),
+    ],
+)
 async def test_a_fact_that_changes_after_the_scan_is_kept(monkeypatch, change):
-    """#24188: the second fact is pinned, used or taken over while the first one is being deleted."""
+    """#24188: the second fact is pinned, used, taken over or held back while the first one is being deleted."""
     monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
     facts = [_fact("first"), _fact("second")]
     kb = _KB(facts)

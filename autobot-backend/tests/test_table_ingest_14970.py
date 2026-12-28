@@ -280,19 +280,23 @@ def test_the_upload_still_refuses_a_docx_whose_table_is_blank():
 
 
 @pytest.mark.parametrize(
-    "table, usable",
+    "table, on_pages, usable",
     [
-        ([["", " "], ["", ""]], False),  # a blank form on a scan
-        ([["Page 1 of 3"]], False),  # a stamp in a frame
-        ([["Widget", "5"]], True),
+        ([["", " "], ["", ""]], (1, 2, 3), False),  # a blank form on a scan
+        ([["Page 1 of 3"]], (1, 2, 3), False),  # a stamp in a frame
+        ([["Bates", "0001"]], (1, 2, 3), False),  # a stamp in a box of two
+        ([["Name", "Amount"], ["Widget", "5"]], (1,), False),  # the other two pages were not read
+        ([["Name", "Amount"], ["Widget", "5"]], (1, 3), True),
     ],
 )
-def test_a_stamped_scan_needs_a_table_with_data_to_be_accepted(table, usable):
+def test_a_stamped_scan_needs_tables_with_data_to_be_accepted(table, on_pages, usable):
     """The stamps make the text non-empty, so the text alone cannot refuse the scan (#13884)."""
     from api.knowledge import _has_usable_content
 
     pages = tuple(PageText(number, f"ABC-{number}") for number in (1, 2, 3))
-    scan = ExtractedDocument(format="pdf", text="", pages=pages, page_count=3, tables=(table,), table_pages=(1,))
+    scan = ExtractedDocument(
+        format="pdf", text="", pages=pages, page_count=3, tables=(table,) * len(on_pages), table_pages=on_pages
+    )
     content, _spans = render_plain(with_tables_on_pages(scan).pages)
     assert content.strip() and _has_usable_content(content, scan) is usable
 

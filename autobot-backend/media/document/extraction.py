@@ -259,13 +259,20 @@ class ExtractedDocument:
         Distinct from :attr:`has_usable_text_layer`: a DOCX whose content is
         entirely a table has no text layer at all and is still a complete,
         successful extraction — its data lives in ``tables`` (#13884).
-        On a page, a box with one filled cell is no table: it is what a stamp
-        in a frame looks like, and a blank form grid has none (#15370).
+        A paged document needs a table with two rows of two filled cells on enough of its
+        pages: a stamp in a box has less, and one table does not make a scan readable (#15370).
         """
         if self.has_usable_text_layer:
             return True
-        filled = (sum(bool(cell.strip()) for row in table for cell in row) for table in self.tables)
-        return max(filled, default=0) >= (2 if self.pages else 1)
+        if not self.pages:
+            return any(_filled_rows(table, 1) for table in self.tables)
+        with_data = {page for page, table in zip(self.table_pages, self.tables) if _filled_rows(table, 2) >= 2}
+        return bool(with_data) and len(with_data) / len(self.pages) >= min_text_page_ratio()
+
+
+def _filled_rows(table: Any, cells: int) -> int:
+    """How many rows of *table* have at least that many cells with text."""
+    return sum(sum(bool(cell.strip()) for cell in row) >= cells for row in table)
 
 
 def render_pages(pages: Sequence[PageText], marker: str = PAGE_MARKER_TEMPLATE) -> str:

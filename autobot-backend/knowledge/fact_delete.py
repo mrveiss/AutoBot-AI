@@ -24,6 +24,8 @@ from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import unindex_deleted_fact
 from knowledge.fact_aggregate import invalidate_fact_rows
+from knowledge.quarantine import not_quarantined
+from knowledge.serving import not_superseded
 
 logger = get_logger(__name__)
 
@@ -154,7 +156,8 @@ class FactDeleteMixin:
     ) -> tuple[int, int]:
         """Delete the facts a clean-up chose, each only if it still qualifies as it stands now (#24188).
 
-        Returns how many were deleted, and how many were kept because they changed after they were chosen.
+        One that is held back by now (in quarantine, or waiting for a person to approve its removal) is kept, as the
+        scan would leave it out. Returns how many were deleted, and how many were kept because they changed.
         A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
         """
         pruned = kept = 0
@@ -163,7 +166,7 @@ class FactDeleteMixin:
                 current = await asyncio.to_thread(self.get_fact, fact_id)
                 if current is None:
                     logger.info("Clean-up: fact %s has no hash any more; left as it is", fact_id)
-                elif not still_qualifies(current):
+                elif not (not_quarantined(current) and not_superseded(current) and still_qualifies(current)):
                     kept += 1
                 elif (await self.delete_fact(fact_id, _skip_bm25_refresh=True)).get("status") == "success":
                     pruned += 1
