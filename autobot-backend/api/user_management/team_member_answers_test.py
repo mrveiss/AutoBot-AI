@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The team and organisation routes answer from a real async session (#24086).
+"""The team and organisation routes answer from a real async session (#24086, #24089).
 
 Adding a member and changing a member's role answered 500: the answer names the member's user, which was
 not loaded, and an async session refuses to load it at that point. Tests with a replaced service or session
@@ -11,26 +11,33 @@ could not see it, so here only the identity and the database are replaced.
 
 import asyncio
 import uuid
+from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 import pytest_asyncio
 from fastapi import FastAPI
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, get_db_session
 from api.user_management.router import router as user_management_router
 from autobot_shared.db_session import async_session_scope
+from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management.team_service import TeamService
 from tests.helpers._sqlite_test_engine import real_savepoint_session_factory
 from user_management.models import AuditLog, Organization, Team, TeamMembership, User
 
 _ORG, _ADMIN, _MEMBER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+_OTHER_ORG, _STRANGER, _DELETED, _UNKNOWN = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 _CALLER = {"role": "admin", "is_platform_admin": True, "user_id": str(_ADMIN), "org_id": str(_ORG)}
 
 
-def _user(user_id: uuid.UUID, name: str) -> User:
+def _user(user_id: uuid.UUID, name: str, org_id: uuid.UUID = _ORG, deleted_at=None) -> User:
     return User(
         id=user_id,
-        org_id=_ORG,
+        org_id=org_id,
+        deleted_at=deleted_at,
         email=f"{name}@example.test",
         username=name,
         display_name=name.title(),
@@ -48,7 +55,9 @@ async def database():
     async for factory in real_savepoint_session_factory(tables):
         async with factory() as session, session.begin():
             session.add(Organization(id=_ORG, name="Example", slug="example", settings={}))
-            session.add_all([_user(_ADMIN, "ada"), _user(_MEMBER, "bob")])
+            session.add(Organization(id=_OTHER_ORG, name="Other", slug="other", settings={}))
+            session.add_all([_user(_ADMIN, "ada"), _user(_MEMBER, "bob"), _user(_STRANGER, "eve", _OTHER_ORG)])
+            session.add(_user(_DELETED, "dan", deleted_at=now_utc()))
         yield factory
 
 
@@ -101,8 +110,33 @@ async def test_a_changed_role_is_answered_with_the_name_and_stays(client) -> Non
     assert (await client.post(f"{members}/{_MEMBER}")).status_code == 201
     answer = await client.patch(f"{members}/{_MEMBER}", json={"role": "admin"})
     assert answer.status_code == 200, answer.text
-    assert (answer.json()["username"], answer.json()["role"]) == ("bob", "admin")
+    changed = answer.json()
+    assert (changed["username"], changed["email"], changed["role"]) == ("bob", "bob@example.test", "admin")
     assert {m["username"]: m["role"] for m in (await client.get(members)).json()} == {"ada": "owner", "bob": "admin"}
+
+
+@pytest.mark.parametrize("person", [_STRANGER, _DELETED, _UNKNOWN], ids=["other organization", "deleted", "unknown"])
+async def test_a_person_who_does_not_belong_is_refused_like_an_unknown_one(client, person) -> None:
+    members = f"/teams/{(await _new_team(client))['id']}/members"
+    answer = await client.post(f"{members}/{person}")
+    assert (answer.status_code, answer.json()) == (404, {"detail": "Not found"})
+    assert [m["username"] for m in (await client.get(members)).json()] == ["ada"]
+
+
+async def test_a_role_in_a_deleted_team_is_not_changed(client, database) -> None:
+    team = f"/teams/{(await _new_team(client))['id']}"
+    assert (await client.post(f"{team}/members/{_MEMBER}")).status_code == 201
+    async with database() as session, session.begin():
+        await session.execute(update(Team).values(deleted_at=now_utc()))
+    assert (await client.patch(f"{team}/members/{_MEMBER}", json={"role": "admin"})).status_code == 404
+
+
+async def test_the_same_person_added_twice_at_once_is_a_conflict(client, monkeypatch) -> None:
+    members = f"/teams/{(await _new_team(client))['id']}/members"
+    monkeypatch.setattr(TeamService, "_get_membership", AsyncMock(return_value=None))  # neither saw the other
+    assert (await client.post(f"{members}/{_MEMBER}")).status_code == 201
+    assert (await client.post(f"{members}/{_MEMBER}")).status_code == 409
+    assert len((await client.get(members)).json()) == 2
 
 
 async def test_the_statistics_run_one_query_at_a_time(client, monkeypatch) -> None:
