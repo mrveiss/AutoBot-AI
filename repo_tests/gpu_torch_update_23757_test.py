@@ -177,8 +177,8 @@ def _install_step(register: str) -> dict:
     return next(t for t in walk(load(f"{ROLE}/tasks/gpu_torch_install.yml")) if t.get("register") == register)
 
 
-def test_the_install_has_everything_on_disk_before_it_replaces_anything_and_imports_all_four() -> None:
-    """One command for the builds and their dependencies; only the step before it may force, never uninstall."""
+def test_one_unforced_command_names_all_four_and_only_the_step_before_it_forces() -> None:
+    """The forced step replaces before dependencies are on disk; the one command after it does not. No uninstall."""
     block = next(t for t in load(f"{ROLE}/tasks/gpu_torch_install.yml") if "block" in t)["block"]
     words = [t["ansible.builtin.command"].get("argv", []) for t in block if "ansible.builtin.command" in t]
     pips = [argv for argv in words if any(word.endswith("/bin/pip") for word in argv)]
@@ -233,6 +233,24 @@ def test_the_install_names_each_build_with_the_label_of_the_index(tmp_path: Path
 
     expected = " ".join(f"{name}=={version}{label}" for name, version in _PINS.items())
     assert f'"{expected}"' in _play(tmp_path, tasks, facts)
+
+
+@_needs_ansible
+@pytest.mark.parametrize(("body", "imports"), [("exit 0", True), ("kill -SEGV $$", False)], ids=["imports", "killed"])
+def test_a_failed_step_asks_the_venv_before_it_counts_as_importing(tmp_path: Path, body: str, imports: bool) -> None:
+    step = next(t for t in load(f"{ROLE}/tasks/gpu_torch.yml") if t["name"] == "Backend | GPU torch")
+    python = tmp_path / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    python.chmod(0o755)
+    tasks = [
+        {"ansible.builtin.set_fact": {"backend_venv_imports": True}},
+        *step["rescue"][1:],  # the first reads the failure, which only a real rescue has
+        {"ansible.builtin.debug": {"msg": "IMPORTS={{ backend_venv_imports | bool }}"}},
+    ]
+    facts = {"backend_code_dir": str(tmp_path), "backend_user": "nobody", "ansible_become": False}
+
+    assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts)
 
 
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:

@@ -161,6 +161,24 @@
         gpu_torch_error: >-
           {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('see its output') }}
 
+    # A check that died gave no answer, and a native library can kill it: ask the venv before anything restarts.
+    - name: "Backend | Ask the venv whether torch still imports (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ backend_code_dir }}/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _gpu_torch_still
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ backend_user }}"
+
+    - name: "Backend | Say whether the venv imports after the failed step"
+      ansible.builtin.set_fact:
+        backend_venv_imports: "{{ _gpu_torch_still.rc | default(1) == 0 }}"
+
 # A provision stops here, as it always has; the venv is already back as it was. Not for torchcodec alone.
 - name: "Backend | Stop this host, naming the failed GPU torch step"
   ansible.builtin.fail:

@@ -102,7 +102,8 @@ def test_a_build_with_a_higher_label_is_replaced_when_the_wanted_one_is_named(tm
 
 
 def test_a_dependency_that_cannot_be_fetched_leaves_the_old_build(tmp_path: Path) -> None:
-    found = _installed_after(tmp_path, _task_flags(), "2.14.1+cpu", "2.14.1+cu132", requires="nvidia-stand-in")
+    wanted = "torch==2.14.1+cu132"  # as the task asks: the version with the index's label
+    found = _installed_after(tmp_path, _task_flags(), "2.14.1+cpu", "2.14.1+cu132", wanted, requires="nvidia-stand-in")
     assert found == "2.14.1+cpu"
 
 
