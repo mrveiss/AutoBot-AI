@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import en from '@/i18n/locales/en.json'
 
 const m = vi.hoisted(() => ({ sendMessage: vi.fn(), toggleOverseer: vi.fn(), stop: vi.fn() }))
@@ -175,10 +175,18 @@ describe('files dropped on the composer (#22202)', () => {
     w.unmount()
   })
 
-  it('names no size while the server has not said its limit', async () => {
+  it('names no size until the server has said its limit, and checks it from then on', async () => {
     const w = render(false, null)
     await drag(w, 'dragenter')
     expect(w.get('[data-slot="drop-zone-hint"]').text()).toBe(en.chat.input.dropHintTypes)
+
+    useRuntimeFeaturesStore().chatAttachmentMaxBytes = TEN_MB // it answers after the message box is there
+    await nextTick()
+    expect(w.get('[data-slot="drop-zone-hint"]').text()).toContain('10 MB')
+    const big = new File(['x'], 'big.pdf')
+    Object.defineProperty(big, 'size', { value: TEN_MB + 1 })
+    await drag(w, 'drop', [big])
+    expect(w.get('[data-testid="composer-upload"]').text()).toContain('over 10 MB')
     w.unmount()
   })
 

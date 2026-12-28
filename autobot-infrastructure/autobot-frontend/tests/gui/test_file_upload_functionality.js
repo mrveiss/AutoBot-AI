@@ -44,7 +44,7 @@ test.describe('File Upload Functionality', () => {
 
     // Verify file browser components are present
     await expect(page.locator('.file-browser')).toBeVisible();
-    await expect(page.locator('button[aria-label="Upload file"]')).toBeVisible();
+    await expect(page.locator('button[aria-label="Upload File"]')).toBeVisible();
     await expect(page.locator('button[aria-label="Refresh"]')).toBeVisible();
 
     console.log('✅ File browser interface is accessible');
@@ -118,7 +118,7 @@ test.describe('File Upload Functionality', () => {
     });
 
     // Click the upload button
-    const uploadButton = page.locator('button[aria-label="Upload file"]');
+    const uploadButton = page.locator('button[aria-label="Upload File"]');
     await uploadButton.click();
 
     // Wait for upload processing
@@ -254,7 +254,7 @@ test.describe('File Upload Functionality', () => {
     await expect(fileBrowser).toBeVisible({ timeout: 15000 });
 
     // The input is out of the tab order; the button that opens it is not.
-    const uploadButton = page.locator('button[aria-label="Upload file"]');
+    const uploadButton = page.locator('button[aria-label="Upload File"]');
     await uploadButton.focus();
     await expect(uploadButton).toBeFocused();
 

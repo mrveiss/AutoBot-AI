@@ -30,7 +30,7 @@ export const useRuntimeFeaturesStore = defineStore('runtimeFeatures', () => {
   // Default fail-closed for deployment-gated modules: hidden until the backend
   // confirms availability, so deployments without company mode never surface a 503 view.
   const features = ref<RuntimeFeatures>({ company_os_enabled: false })
-  // The largest file the chat reads (#22202). Null while unknown: the message box then checks no size, the server does.
+  // The largest file the chat reads (#22202). Null while unknown: the message box then checks no size.
   const chatAttachmentMaxBytes = ref<number | null>(null)
   const isLoaded = ref(false)
   const isLoading = ref(false)

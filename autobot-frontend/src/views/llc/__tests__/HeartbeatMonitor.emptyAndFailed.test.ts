@@ -86,6 +86,21 @@ describe('HeartbeatMonitor: empty and failed are two things (#12707)', () => {
     expect(has('agents-failed')).toBe(true)
   })
 
+  it('closes the replay log of a run when the company changes, also for an agent opened there', async () => {
+    await mountView((url) => Promise.resolve(url.includes('/replay') ? null : url.includes('/runs') ? [RUN] : [FIRST]))
+    await wrapper.get('.agent-row').trigger('click')
+    await flushPromises()
+    await wrapper.get('.btn-replay-log').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.replay-panel').exists()).toBe(true)
+
+    await wrapper.setProps({ companyId: 'c2' })
+    await flushPromises()
+    await wrapper.get('.agent-row').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.replay-panel').exists()).toBe(false)
+  })
+
   it('tells an agent without runs from runs that could not be loaded', async () => {
     await mountView((url) => Promise.resolve(url.includes('/runs') ? [] : [FIRST]))
     await wrapper.get('.agent-row').trigger('click')

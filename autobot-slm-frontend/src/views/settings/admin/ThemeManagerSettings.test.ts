@@ -38,9 +38,9 @@ async function mountView(): Promise<VueWrapper> {
 const byId = (w: VueWrapper, id: string) => w.find(`[data-testid="${id}"]`)
 
 /** Puts a file in the hidden input and fires its change, as the browser's picker does. */
-async function pick(w: VueWrapper, file: File): Promise<void> {
+async function pick(w: VueWrapper, ...files: File[]): Promise<void> {
   const input = w.get('[data-testid="slm-themes-drop"] input[type="file"]')
-  Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+  Object.defineProperty(input.element, 'files', { value: files, configurable: true })
   await input.trigger('change')
   await flushPromises()
 }
@@ -134,6 +134,15 @@ describe('ThemeManagerSettings failed and main app down', () => {
 })
 
 describe('ThemeManagerSettings upload', () => {
+  it('still names the package it left out once the other one is installed', async () => {
+    client.post.mockResolvedValue(amber)
+    const w = await mountView()
+    await pick(w, zip(), zip('second.zip'))
+    expect(client.post).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('Installed Amber 1.2.0.')
+    expect(w.text()).toContain(L.oneOnly.replace('{name}', 'second.zip'))
+  })
+
   it('posts the package as the multipart "file" field, says it installed, and reads the list again', async () => {
     client.post.mockResolvedValue(amber)
     const w = await mountView()
