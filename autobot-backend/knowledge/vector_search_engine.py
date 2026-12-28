@@ -169,13 +169,17 @@ class _GPUBackend:
     ) -> List[VectorSearchResult]:
         from knowledge.index_embedding_space import HYBRID_FAISS_INDEX, embed_in_index_space  # noqa: PLC0415
 
-        embedding_array = await embed_in_index_space(query, HYBRID_FAISS_INDEX)  # its space, or refused
         hybrid = await self._get_hybrid()
-        gpu_results, _ = await hybrid.search(
+        if hybrid.chromadb is None:  # nothing to fetch or filter-check a hit in: not "no matches" (#23077)
+            raise SearchFailedError("the GPU search has no document store")
+        embedding_array = await embed_in_index_space(query, HYBRID_FAISS_INDEX)  # its space, or refused
+        gpu_results, metrics = await hybrid.search(
             query_embedding=embedding_array,
             top_k=top_k,
             metadata_filter=filters,
         )
+        if metrics.index_type == "error":  # its ChromaDB query failed and came back empty (#23077)
+            raise SearchFailedError("the GPU search could not query the document store")
         return [
             VectorSearchResult(
                 text=r.content or "",

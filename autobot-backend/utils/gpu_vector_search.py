@@ -945,11 +945,8 @@ class HybridVectorSearch(AsyncInitializable):
         collection_name: str,
         metadata_filter: Dict[str, Any] | None = None,
     ) -> List[GpuSearchResult]:
-        """Fetch document content and metadata from ChromaDB.
-
-        Under a *metadata_filter* a hit is kept only when its metadata was fetched and matches: a hit
-        the lookup misses, or a failed lookup, cannot be checked and is dropped (fail closed, #19144).
-        """
+        """Fetch content and metadata from ChromaDB. Under a *metadata_filter* only a hit that was fetched and
+        matches is kept (fail closed, #19144). A failed lookup raises: it is not "no matches" (#23077)."""
         try:
             collection: BaseCollection = await asyncio.to_thread(self.chromadb.get_collection, collection_name)
             doc_ids = [r.doc_id for r in results]
@@ -969,7 +966,7 @@ class HybridVectorSearch(AsyncInitializable):
 
         except Exception as e:
             logger.error("Failed to enrich from ChromaDB: %s", e)
-            return [] if metadata_filter else results
+            raise
 
     def _convert_chromadb_results(self, chromadb_results: Dict[str, Any]) -> List[GpuSearchResult]:
         """

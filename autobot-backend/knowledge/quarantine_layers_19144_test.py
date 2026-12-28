@@ -90,9 +90,11 @@ async def test_gpu_enrich_drops_a_hit_it_cannot_check_under_a_filter():
 
 
 @pytest.mark.asyncio
-async def test_gpu_enrich_failure_serves_nothing_under_a_filter():
+@pytest.mark.parametrize("where", [{"collection": {"$ne": "research"}}, None])
+async def test_gpu_enrich_failure_raises_with_or_without_a_filter(where):
     search, hits = _hybrid(RuntimeError("chroma down"))
-    assert await search._enrich_from_chromadb(hits, "default", {"collection": {"$ne": "research"}}) == []
+    with pytest.raises(RuntimeError, match="chroma down"):  # nothing served, and not "no matches" (#23077)
+        await search._enrich_from_chromadb(hits, "default", where)
 
 
 @pytest.mark.asyncio
