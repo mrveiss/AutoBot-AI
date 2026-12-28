@@ -57,6 +57,7 @@ export function useConversationFiles(sessionIdSource: MaybeRefOrGetter<string>) 
     resetList()
     resetUpload()
     ctx.resetOps()
+    ctx.error.value = null
     clearSelection()
     pane.closePreview()
   }

@@ -86,15 +86,18 @@ describe('useConversationFiles latest-request ownership (#21159)', () => {
     expect(f.files.value.map((x) => x.file_id)).toEqual(['b'])
   })
 
-  it('resetForSession clears files, stats, selection and the preview at once', async () => {
-    get.mockResolvedValueOnce(listing('a'))
+  it('resetForSession clears files, stats, selection, the error and the preview at once', async () => {
+    get.mockResolvedValueOnce(listing('a')).mockRejectedValueOnce(new Error('boom'))
     const f = useConversationFiles('s1')
     await f.loadFiles()
+    await f.loadFiles()
+    expect(f.error.value).toBe('boom')
     f.toggleFileSelection('a')
     f.resetForSession()
     expect(f.files.value).toEqual([])
     expect(f.stats.value.total_files).toBe(0)
     expect(f.selectedCount.value).toBe(0)
+    expect(f.error.value).toBeNull()
     expect(f.preview.value).toBeNull()
   })
 
