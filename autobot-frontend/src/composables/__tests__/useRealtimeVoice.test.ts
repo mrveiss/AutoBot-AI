@@ -6,7 +6,7 @@
  * Covers:
  * - Mode transition (connect / disconnect)
  * - SDP exchange via mocked fetch (POST /api/voice/realtime/session)
- * - Tool registration message shape (session.update)
+ * - No session setting is sent from the browser; tools are decided by the server (#23707)
  * - Tool-call routing (response.function_call_arguments.done → POST tools/call)
  * - Disconnect cleanup (peer closed, tracks stopped, pending calls aborted)
  *
@@ -93,7 +93,7 @@ describe('useRealtimeVoice', () => {
     const form = init.body as FormData
     expect(form).toBeInstanceOf(FormData)
     expect(form.get('sdp')).toBe('offer-sdp')
-    expect(form.get('session')).toBe('{}')
+    expect([...form.keys()].sort()).toEqual(['provider', 'sdp'])
     expect(form.get('provider')).toBe('openai')
     expect(init.headers).toBeUndefined()
   })
@@ -255,50 +255,10 @@ describe('useRealtimeVoice', () => {
     expect(rtv.disconnectReason.value).not.toContain('server words')
   })
 
-  // ── Tool registration ────────────────────────────────
-
-  it('sends session.update with correct tool shape when data channel opens', async () => {
-    const tools = [
-      { name: 'search', description: 'Search KB', parameters: { type: 'object', properties: {} } },
-    ]
-    setFetchMock({ tools })
-
-    await rtv.connect()
-
-    // Simulate browser firing the datachannel open event
-    mockDC.onopen?.()
-    await nextTick()
-    await new Promise((r) => setTimeout(r, 20))
-
-    const raw = sentMessages.find((m) => {
-      try { return (JSON.parse(m) as { type: string }).type === 'session.update' } catch { return false }
-    })
-    expect(raw).toBeDefined()
-    const msg = JSON.parse(raw!) as { session: { tools: Array<{ name: string; type: string }> } }
-    // The provider rejects a session.update without its session type.
-    expect((msg.session as unknown as { type: string }).type).toBe('realtime')
-    expect(msg.session.tools).toHaveLength(1)
-    expect(msg.session.tools[0]).toMatchObject({ type: 'function', name: 'search', description: 'Search KB' })
-  })
-
-  it('skips session.update without a failure notice when no tools are configured', async () => {
-    setFetchMock({ tools: [] })
-    await rtv.connect()
-    mockDC.onopen?.()
-    await nextTick()
-    await new Promise((r) => setTimeout(r, 20))
-
-    const raw = sentMessages.find((m) => {
-      try { return (JSON.parse(m) as { type: string }).type === 'session.update' } catch { return false }
-    })
-    expect(raw).toBeUndefined()
-    expect(mockShowToast).not.toHaveBeenCalled()
-  })
-
   it.each([
     ['an HTTP error', async () => makeJsonResponse({}, false)],
     ['a network error', async () => { throw new TypeError('network down') }],
-  ])('tells the user and registers nothing when the tool request hits %s', async (_label, toolsFetch) => {
+  ])('tells the user when the tool request hits %s', async (_label, toolsFetch) => {
     mockCallRaw.mockImplementation(async (url: string) => {
       if (url.includes('/voice/realtime/tools')) return toolsFetch()
       return sdpResponse()

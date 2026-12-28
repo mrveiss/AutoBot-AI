@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import asdict
 from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query
@@ -31,7 +32,11 @@ from auth_middleware import check_admin_permission
 from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.error_boundaries import PassThroughError
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
+from autobot_shared.realtime_headers import (
+    REALTIME_PROVIDER_HEADER,
+    REALTIME_SESSION_ID_HEADER,
+    REALTIME_TOOLS_HEADER,
+)
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
 from services.voice_realtime_access import may_write_session
@@ -140,10 +145,43 @@ def _require_shown_provider(provider: Any, shown: str) -> None:
         raise HTTPException(status_code=409, detail={"success": False, "message": _PROVIDER_CHANGED})
 
 
-async def _negotiate(provider: Any, offer: str, session_config: str, session_id: str) -> Any:
+async def _allowed_tools(current_user: dict) -> tuple[Any, list]:
+    """The MCP bridge and the tools this user may use: a session is opened with them and a call checked against them."""
+    from services.realtime_mcp_bridge import get_realtime_bridge
+
+    role = current_user.get("role") or Role.USER.value
+    bridge = await get_realtime_bridge(is_admin=is_admin_role(role))  # #12717
+    user_id = voice_bundle_user_id(current_user)  # the same key the listing endpoint resolves the bundle by
+    return bridge, await bridge.list_realtime_tools(user_id=user_id, role=role)
+
+
+async def _session_tools(provider: Any, current_user: dict) -> list[dict] | None:
+    """The tools to open the session with (#23707); None when they could not be listed."""
+    if not provider.capabilities.supports_tools:
+        return []
+    try:
+        _, tools = await _allowed_tools(current_user)
+    except Exception as exc:  # the call opens with no tools, never with a list nobody checked
+        logger.warning("Realtime voice opens without tools, they could not be listed: %s", exc)
+        return None
+    return [asdict(tool) for tool in tools]
+
+
+async def _open_call(provider: Any, offer: str, tools: list[dict], session_id: str) -> tuple[Any, bool]:
+    """The answer, and whether the tools were left out: a session refused with them is tried once without."""
+    try:
+        return await provider.negotiate(offer=offer, tools=tools, session_id=session_id), False
+    except RealtimeProviderError as exc:
+        if not (tools and exc.refused):
+            raise
+        logger.warning("Realtime provider %r refused the session with tools; trying without", provider.provider_id)
+    return await provider.negotiate(offer=offer, tools=[], session_id=session_id), True
+
+
+async def _negotiate(provider: Any, offer: str, tools: list[dict], session_id: str) -> tuple[Any, bool]:
     """The provider's answer to the offer; a provider failure becomes its HTTP error."""
     try:
-        return await provider.negotiate(offer=offer, session_config=session_config, session_id=session_id)
+        return await _open_call(provider, offer, tools, session_id)
     except RealtimeProviderError as exc:
         logger.warning("Realtime provider %r negotiation failed: %s", provider.provider_id, exc)
         message = _NEGOTIATION_FAILURES.get(exc.status, _NEGOTIATION_FAILED)
@@ -159,17 +197,14 @@ async def _negotiate(provider: Any, offer: str, session_config: str, session_id:
 @router.post("/session")
 async def create_realtime_session(
     sdp: str = Form(..., media_type="text/plain"),
-    session: str = Form(..., media_type="application/json"),
     provider: str = Form(...),
     current_user: dict = Depends(get_current_user),
 ) -> Response:
     """
-    SDP offer proxy for realtime voice, dispatched to the selected provider.
+    SDP offer proxy for the selected provider. The server builds the session, tools included (#23707).
 
     Accepts multipart form fields:
       - sdp (text/plain): WebRTC SDP offer from the browser
-      - session (application/json): required; a provider decides which of it to honour
-        (OpenAI: none, the server builds the session configuration)
       - provider: the id of the provider the interface named to the user
 
     Returns the provider's negotiation answer. For WebRTC providers this is the
@@ -181,10 +216,13 @@ async def create_realtime_session(
     chosen = await _select_provider()
     _require_shown_provider(chosen, provider)
 
-    negotiation = await _negotiate(chosen, sdp, session, session_id)
+    tools = await _session_tools(chosen, current_user)
+    negotiation, dropped = await _negotiate(chosen, sdp, tools or [], session_id)
     await _start_telemetry(session_id, voice_bundle_user_id(current_user))
 
     headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: chosen.provider_id}
+    if tools is None or dropped:
+        headers[REALTIME_TOOLS_HEADER] = "unavailable"
     headers.update(negotiation.headers)
     return Response(content=negotiation.answer, media_type=negotiation.media_type, headers=headers)
 
@@ -305,13 +343,9 @@ async def call_realtime_tool(body: ToolCallRequest, current_user: dict = Depends
     authenticated session, user and company, never the model's (#18430). The session is the body's
     ``session_id`` only: the ``X-Session-ID`` header is a login credential and is never read here.
     """
-    from services.realtime_mcp_bridge import get_realtime_bridge
-
-    role = current_user.get("role") or Role.USER.value
-    user_id = voice_bundle_user_id(current_user)  # the same key the listing endpoint resolves the bundle by
-    bridge = await get_realtime_bridge(is_admin=is_admin_role(role))  # #12717
-    allowed = {t.name for t in await bridge.list_realtime_tools(user_id=user_id, role=role)}
-    if body.name not in allowed:
+    user_id = voice_bundle_user_id(current_user)
+    bridge, tools = await _allowed_tools(current_user)
+    if body.name not in {t.name for t in tools}:
         raise HTTPException(status_code=403, detail="Tool not permitted in active voice bundle")
     session_id = await _own_session_id(body.session_id, user_id)
     result = await bridge.call_tool(

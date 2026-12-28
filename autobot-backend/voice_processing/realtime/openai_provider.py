@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -133,13 +134,13 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         self,
         *,
         offer: str,
-        session_config: str,
+        tools: list[dict[str, Any]],
         session_id: str,
     ) -> RealtimeNegotiation:
         """Proxy the SDP offer to OpenAI Realtime and return the SDP answer.
 
-        ``session_config`` (the browser's) is not forwarded: the model, and anything else that decides cost or
-        permissions, comes from server config only (#23697).
+        The session is built here: the model, the tools and the tool choice, which decide cost and what the
+        model may try, come from the server only (#23697, #23707).
         """
         api_key = self._api_key()
         if not api_key:
@@ -149,12 +150,16 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         url = self._url()  # before the key is put on anything
         form = aiohttp.FormData()
         form.add_field("sdp", offer, content_type="application/sdp")
-        session = json.dumps({"type": "realtime", "model": self._model()})
-        form.add_field("session", session, content_type="application/json")
+        form.add_field("session", self._session(tools), content_type="application/json")
         headers = {"Authorization": f"Bearer {api_key}"}
 
         body = await self._post(url, form, headers)
         return RealtimeNegotiation(answer=body, media_type="application/sdp")
+
+    def _session(self, tools: list[dict[str, Any]]) -> str:
+        """The session configuration the call is opened with, as JSON."""
+        choice = "auto" if tools else "none"
+        return json.dumps({"type": "realtime", "model": self._model(), "tools": tools, "tool_choice": choice})
 
     async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
         """POST the offer upstream and map upstream failures to provider errors."""
@@ -191,4 +196,5 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             raise RealtimeProviderError("Upstream authentication failed", status=502)
         if status >= 500:
             raise RealtimeProviderError(f"Upstream error: {status}", status=502)
-        raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502)
+        refused = status in (400, 422)  # the request itself; not authentication, quota or a server fault
+        raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502, refused=refused)

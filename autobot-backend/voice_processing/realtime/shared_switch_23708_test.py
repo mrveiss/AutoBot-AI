@@ -77,7 +77,7 @@ async def test_a_session_for_a_provider_the_user_was_not_shown_is_refused(shown)
     provider = MagicMock(provider_id="openai")
     with patch("api.realtime_session.get_active_realtime_provider", return_value=provider):
         with pytest.raises(HTTPException) as refused:
-            await create_realtime_session(sdp="v=0", session="{}", provider=shown, current_user={"user_id": "u1"})
+            await create_realtime_session(sdp="v=0", provider=shown, current_user={"user_id": "u1"})
 
     assert refused.value.status_code == 409
     provider.negotiate.assert_not_called()

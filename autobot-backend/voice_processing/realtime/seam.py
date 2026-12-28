@@ -20,6 +20,7 @@ of the architecture is unchanged.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
@@ -84,7 +85,7 @@ class _SeamProvider(RealtimeVoiceProvider):
         self,
         *,
         offer: str,
-        session_config: str,
+        tools: list[dict[str, Any]],
         session_id: str,
     ) -> RealtimeNegotiation:
         logger.warning(

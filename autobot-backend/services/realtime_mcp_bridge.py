@@ -267,8 +267,8 @@ class RealtimeMCPBridge:
         When user_id is provided, the per-user bundle override is resolved first
         (GH#8605: user override → role default → global env).
 
-        The frontend uses this list to populate the ``session.update`` tools
-        array before opening a Realtime session.
+        The handshake puts this list into the Realtime session (#23707), and a
+        tool call is checked against it.
         """
         bundle = self._bundle
         if user_id is not None:

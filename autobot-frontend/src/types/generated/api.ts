@@ -43051,8 +43051,6 @@ export interface components {
         Body_create_realtime_session_api_voice_realtime_session_post: {
             /** Sdp */
             sdp: string;
-            /** Session */
-            session: string;
             /** Provider */
             provider: string;
         } & {

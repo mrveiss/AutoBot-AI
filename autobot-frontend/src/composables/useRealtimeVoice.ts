@@ -110,24 +110,6 @@ function _sendDataChannelEvent(event: Record<string, unknown>): void {
   _dataChannel.send(JSON.stringify(event))
 }
 
-async function _registerTools(tools: RealtimeTool[]): Promise<void> {
-  if (!tools.length) return
-  _sendDataChannelEvent({
-    type: 'session.update',
-    session: {
-      type: 'realtime',
-      tools: tools.map((t) => ({
-        type: 'function',
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
-      })),
-      tool_choice: 'auto',
-    },
-  })
-  logger.debug('Registered %d tools via session.update', tools.length)
-}
-
 // `[]` means no tools are configured; `null` means the request failed (#17734).
 async function _fetchTools(): Promise<RealtimeTool[] | null> {
   try {
@@ -144,16 +126,21 @@ async function _fetchTools(): Promise<RealtimeTool[] | null> {
   }
 }
 
-// The call carries on without tools; the user is told why none can be used.
-async function _loadTools(): Promise<void> {
+// One notice per call that its tools cannot be used (#17734).
+let _toolsNoticeFor = 0
+function _warnToolsUnavailable(): void {
+  if (_toolsNoticeFor === _attempt) return
+  _toolsNoticeFor = _attempt
+  useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
+}
+
+// The server puts the tools into the session at the handshake (#23707); the browser only says when the
+// list cannot be had. The call carries on without tools.
+async function _checkTools(): Promise<void> {
   const channel = _dataChannel
   const tools = await _fetchTools()
   if (channel !== _dataChannel) return // that call is over; the result is not the new one's
-  if (tools) {
-    await _registerTools(tools)
-  } else {
-    useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
-  }
+  if (!tools) _warnToolsUnavailable()
 }
 
 function _sendToolOutput(callId: string, output: unknown): void {
@@ -362,7 +349,6 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
 
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
-  form.append('session', '{}') // required by the route; the server decides the session configuration
   form.append('provider', shownRealtimeProvider()) // the one the user was shown; the server refuses another
   const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
     body: form,
@@ -380,6 +366,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
 
   // Issue #7421: capture session_id for telemetry
   _sessionId = sessionId
+  if (res.headers.get('X-Realtime-Tools') === 'unavailable') _warnToolsUnavailable()
   const sdp = await res.text()
   if (stale()) return
   await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp }))
@@ -394,7 +381,7 @@ export function useRealtimeVoice() {
    * 1. getUserMedia
    * 2. create RTCPeerConnection + oai-events data channel
    * 3. createOffer → POST /api/voice/realtime/session (form) → setRemoteDescription (SDP text)
-   * 4. register tool list via session.update
+   * The server configures the session, tools included; nothing here sends `session.update` (#23707).
    */
   async function connect(): Promise<void> {
     if (_peerConnection) {
@@ -433,7 +420,7 @@ export function useRealtimeVoice() {
       _dataChannel = _peerConnection.createDataChannel('oai-events')
       _dataChannel.onopen = () => {
         logger.debug('oai-events data channel open')
-        void _loadTools()
+        void _checkTools()
       }
       _dataChannel.onmessage = (ev) => _handleDataChannelMessage(ev.data as string)
       _dataChannel.onclose = () => logger.debug('oai-events data channel closed')

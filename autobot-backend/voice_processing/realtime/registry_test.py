@@ -68,7 +68,7 @@ async def test_no_usable_choice_sends_nothing_anywhere(selected):
         patch.object(get_http_client(), "tracked_request") as sent,
     ):
         with pytest.raises(HTTPException) as refused:
-            await create_realtime_session(sdp="v=0", session="{}", provider=selected, current_user={"user_id": "u1"})
+            await create_realtime_session(sdp="v=0", provider=selected, current_user={"user_id": "u1"})
     assert refused.value.status_code == 503
     sent.assert_not_called()
 
@@ -124,7 +124,7 @@ async def test_openai_negotiate_proxies_offer():
         patch.object(OpenAIRealtimeProvider, "_api_key", return_value="sk-test"),
         patch.object(manager, "tracked_request", return_value=_mock_http_response(200, answer)),
     ):
-        result = await provider.negotiate(offer="v=0", session_config="{}", session_id="sid")
+        result = await provider.negotiate(offer="v=0", tools=[], session_id="sid")
     assert result.answer == answer
     assert result.media_type == "application/sdp"
     assert provider.capabilities.transport is RealtimeTransport.WEBRTC
@@ -135,7 +135,7 @@ async def test_openai_negotiate_unconfigured_raises_503():
     provider = OpenAIRealtimeProvider()
     with patch.object(OpenAIRealtimeProvider, "_api_key", return_value=""):
         with pytest.raises(RealtimeProviderError) as exc:
-            await provider.negotiate(offer="v=0", session_config="{}", session_id="sid")
+            await provider.negotiate(offer="v=0", tools=[], session_id="sid")
     assert exc.value.status == 503
 
 
@@ -150,7 +150,7 @@ async def test_openai_negotiate_upstream_500_maps_502():
         patch.object(manager, "tracked_request", return_value=_mock_http_response(500, b"boom")),
     ):
         with pytest.raises(RealtimeProviderError) as exc:
-            await provider.negotiate(offer="v=0", session_config="{}", session_id="sid")
+            await provider.negotiate(offer="v=0", tools=[], session_id="sid")
     assert exc.value.status == 502
 
 
@@ -161,7 +161,7 @@ async def test_openai_negotiate_upstream_500_maps_502():
 async def test_seam_provider_refuses_with_503():
     provider = GeminiLiveProvider()
     with pytest.raises(RealtimeProviderError) as exc:
-        await provider.negotiate(offer="x", session_config="{}", session_id="sid")
+        await provider.negotiate(offer="x", tools=[], session_id="sid")
     assert exc.value.status == 503
 
 
