@@ -64,7 +64,7 @@ class _Knowledge:
     def redis(self):
         return self.store
 
-    async def add(self, fact_id, owner_id, visibility, **metadata):
+    async def file_fact(self, fact_id, owner_id, visibility, **metadata):
         await self.ownership_manager.set_owner(fact_id, owner_id, visibility=visibility, **metadata)
         self.write(fact_id, json.dumps({"owner_id": owner_id, "visibility": visibility, **metadata}))
 
@@ -75,11 +75,11 @@ class _Knowledge:
 @pytest_asyncio.fixture
 async def knowledge():
     kb = _Knowledge()
-    await kb.add("a-private", "anna", "private", organization_id=_ORG)
-    await kb.add("b-private", "ben", "private", organization_id=_ORG)
-    await kb.add("c-org", "anna", "organization", organization_id=_ORG)
-    await kb.add("d-shared", "anna", "shared", organization_id=_ORG, shared_with=["ben"])
-    await kb.add("e-system", "anna", "system")
+    await kb.file_fact("a-private", "anna", "private", organization_id=_ORG)
+    await kb.file_fact("b-private", "ben", "private", organization_id=_ORG)
+    await kb.file_fact("c-org", "anna", "organization", organization_id=_ORG)
+    await kb.file_fact("d-shared", "anna", "shared", organization_id=_ORG, shared_with=["ben"])
+    await kb.file_fact("e-system", "anna", "system")
     with patch.object(collab, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
         yield kb
 
@@ -137,8 +137,8 @@ async def test_an_admin_of_the_organization_still_sees_every_fact_filed_under_it
 
 @pytest.mark.asyncio
 async def test_a_group_list_decides_on_the_stored_record_not_on_the_index(knowledge):
-    await knowledge.add("g-group", "anna", "group", group_ids=["team-1"])
-    await knowledge.add("h-left", "anna", "group", group_ids=["team-1"])
+    await knowledge.file_fact("g-group", "anna", "group", group_ids=["team-1"])
+    await knowledge.file_fact("h-left", "anna", "group", group_ids=["team-1"])
     knowledge.write("h-left", json.dumps({"owner_id": "anna", "visibility": "private"}))  # its index entry stayed
     with patch.object(collab, "extract_user_context_from_request", return_value=("ben", _ORG, ["team-1"])):
         answer = await collab.get_group_knowledge("team-1", MagicMock(), _BEN, _pages())
