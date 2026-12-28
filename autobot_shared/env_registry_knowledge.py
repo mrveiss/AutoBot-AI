@@ -491,3 +491,25 @@ register_env_var(
         range=(1, 10000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_FAILURE_SECONDS",
+        type=int,
+        default=5,
+        description="Seconds a failed team-membership lookup is remembered before the team service is asked again.",
+        component="knowledge",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description="Seconds one team-membership lookup may take before it counts as failed.",
+        component="knowledge",
+        range=(0.1, 30.0),
+    )
+)

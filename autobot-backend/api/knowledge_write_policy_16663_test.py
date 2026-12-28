@@ -100,6 +100,7 @@ def _ownership_kb(write_status: str = "success"):
     kb.get_fact = MagicMock(return_value={"metadata": {"owner_id": "u1", "visibility": "system"}})  # sync (#16670)
     kb.ownership_manager = MagicMock()
     kb.ownership_manager.check_access = AsyncMock(return_value=True)
+    kb.ownership_manager.drop_lists_not_in_force = AsyncMock()
     kb.update_fact = AsyncMock(return_value={"status": write_status})
     return kb
 

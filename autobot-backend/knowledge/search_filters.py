@@ -20,6 +20,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.scoping import Principal
 from autobot_shared.ssot_config import config
+from knowledge import tenant_groups
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.root_read import (
@@ -89,16 +90,7 @@ async def build_chromadb_permission_filter(
     conditions.append({"visibility": {"$in": ["shared", "group"]}})
     conditions.append({"access_level": {"$in": ["general", "autobot"]}})
 
-    # Build final filter
-    if len(conditions) > 1:
-        where_clause = {"$or": conditions}
-    elif len(conditions) == 1:
-        where_clause = conditions[0]
-    else:
-        # Fallback: owner only
-        where_clause = {"owner_id": user_id}
-
-    return where_clause
+    return {"$or": conditions}
 
 
 async def filter_search_results_by_permission(
@@ -219,7 +211,7 @@ def extract_user_context_from_request(current_user) -> tuple:
         user_id = current_user.get("user_id") or current_user.get("username", "")
         raw_org_id = current_user.get("org_id")
         user_org_id = str(raw_org_id) if raw_org_id else None
-        # Dict-based auth does not carry team memberships
+        # A dict carries no team memberships: see request_user_context
         user_group_ids = []
     else:
         user_id = str(current_user.id)
@@ -227,6 +219,12 @@ def extract_user_context_from_request(current_user) -> tuple:
         user_group_ids = [str(m.team_id) for m in current_user.team_memberships if m.team and not m.team.is_deleted]
 
     return user_id, user_org_id, user_group_ids
+
+
+async def request_user_context(current_user) -> tuple:
+    """(user, org, groups) of a caller, a dict sign-in's groups from the team lookup (#24137)."""
+    user_id, org_id, group_ids = extract_user_context_from_request(current_user)
+    return user_id, org_id, group_ids or await tenant_groups.team_ids_of(user_id, org_id) or []
 
 
 def _user_field(user, name: str):
@@ -243,6 +241,7 @@ async def can_read_fact(
     *,
     user_id: str | None = None,
     is_admin: bool | None = None,
+    context: tuple | None = None,
 ) -> bool:
     """Whether a caller may read a fact: the one per-fact read decision (#18184).
 
@@ -254,7 +253,7 @@ async def can_read_fact(
     """
     org_id, group_ids = None, []
     if current_user is not None:
-        user_id, org_id, group_ids = extract_user_context_from_request(current_user)
+        user_id, org_id, group_ids = context or await request_user_context(current_user)
         if is_admin is None:
             is_admin = is_admin_role(_user_field(current_user, "role"))
     return await ownership_manager.check_access(
@@ -454,11 +453,9 @@ async def kb_principal_from_tenant(tenant, session, *, is_superadmin: bool = Fal
     *is_superadmin* is the caller's verified role claim, never ``tenant.is_platform_admin`` (true for a
     plain admin too); the route derives it from the authenticated user (#19860).
     """
-    from knowledge.tenant_groups import tenant_group_ids  # noqa: PLC0415 -- keeps the ORM off this import
-
     user_id = str(tenant.user_id) if getattr(tenant, "user_id", None) else None
     org_id = str(tenant.org_id) if getattr(tenant, "org_id", None) else None
-    group_ids = await tenant_group_ids(tenant, session) if user_id else []
+    group_ids = await tenant_groups.tenant_group_ids(tenant, session) if user_id else []
     return _authenticated_principal(user_id, org_id, group_ids, is_superadmin)
 
 
@@ -492,6 +489,7 @@ async def filter_for_principal(results: List[Dict], principal: KbPrincipal, owne
     principal = require_kb_principal(principal)
     if principal is SYSTEM_SCOPE:
         return filter_non_private_results(results)
+    principal = await tenant_groups.with_team_groups(principal)
     kept = await filter_search_results_by_permission(
         results,
         principal.user_id,

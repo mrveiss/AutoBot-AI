@@ -36,8 +36,8 @@ from constants.threshold_constants import CategoryDefaults
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
 from knowledge.search_filters import (
-    extract_user_context_from_request,
     filter_search_results_by_permission,
+    request_user_context,
 )
 from knowledge.serving import readable_answer, servable_response
 from knowledge.stale_filter import drop_stale
@@ -620,7 +620,7 @@ async def search(request: SearchRequest, req: Request, current_user: Dict = Depe
 
     # #16665: every fact returned below is filtered to what this caller may
     # see; an explicit admin read (this is one) sees every fact.
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
     async with admin_read_audit(current_user, user_id, "kb.search") as is_admin:  # audited on return (#19860)
         # Path 1: Full RAG search with synthesis
         if request.enable_rag and RAG_AVAILABLE:
