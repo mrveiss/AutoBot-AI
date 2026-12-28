@@ -112,6 +112,18 @@ def test_the_fact_with_every_key_is_not_logged() -> None:
     assert [task.get("no_log") for task in facts] == [True]
 
 
+def test_the_file_with_the_override_token_is_neither_logged_nor_shown_as_a_diff() -> None:
+    lines = {
+        task["name"]: (task["ansible.builtin.lineinfile"], task)
+        for task in _tasks(_ROLE / "tasks" / "configure-enforcement.yml")
+        if "ansible.builtin.lineinfile" in task
+    }
+    assert lines and all(module["path"].endswith("/service-auth.env") for module, _task in lines.values())
+    assert [name for name, (_module, task) in lines.items() if task.get("diff") is not False] == []
+    token = [task for module, task in lines.values() if "service_auth_override_token" in module["line"]]
+    assert [task.get("no_log") for task in token] == [True]
+
+
 def test_each_play_that_uses_the_services_determines_them_first() -> None:
     plays = [play for play in yaml.safe_load(_ROTATE.read_text(encoding="utf-8")) if "service_ids" in _text(play)]
     assert len(plays) == 2
