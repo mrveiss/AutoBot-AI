@@ -2,15 +2,23 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Author: mrveiss -->
-<!-- OrganizationsPanel (#22216): the organizations, their use, and what a platform admin can change about them. -->
+<!--
+  OrganizationsPanel (#22216): the organizations, their use, and what a platform admin can change about them.
+  Deleting one is not offered until the server also stops what runs for it (#24103).
+-->
 <template>
   <BaseCard flush :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)" data-testid="organizations">
     <template #actions>
       <BaseButton size="sm" data-testid="organization-new" @click="edit(null)">{{ t(`${NS}.new`) }}</BaseButton>
-      <BaseButton size="sm" variant="secondary" :disabled="loading" @click="load">{{ t('common.refresh') }}</BaseButton>
+      <BaseButton size="sm" variant="secondary" :disabled="loading" @click="refresh">{{ t('common.refresh') }}</BaseButton>
     </template>
 
-    <BaseAlert v-if="failure" class="m-4" variant="error" :message="failure" data-testid="organization-failed" />
+    <p class="sr-only" role="status" data-testid="organization-done">{{ done }}</p>
+    <BaseAlert v-if="failure" class="m-4" variant="error" :message="failure" data-testid="organization-failed">
+      <template v-if="toRepeat" #actions>
+        <BaseButton size="sm" variant="secondary" :disabled="busy" @click="deactivate(toRepeat)">{{ t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
     <div class="flex flex-wrap items-center gap-4 p-4">
       <BaseInput v-model="search" type="search" class="min-w-64 flex-1" :aria-label="t(`${NS}.search`)" :placeholder="t(`${NS}.search`)" />
       <BaseCheckbox v-model="includeInactive" name="include-inactive">{{ t(`${NS}.showInactive`) }}</BaseCheckbox>
@@ -68,18 +76,9 @@
             variant="secondary"
             :disabled="busy"
             :aria-label="t(`${NS}.deactivateNamed`, { name: row.name })"
-            @click="change('deactivate', row as Organization)"
+            @click="askToDeactivate(row as Organization)"
           >
             {{ t('adminUsers.titleDeactivate') }}
-          </BaseButton>
-          <BaseButton
-            size="sm"
-            variant="error"
-            :disabled="busy"
-            :aria-label="t(`${NS}.removeNamed`, { name: row.name })"
-            @click="change('remove', row as Organization)"
-          >
-            {{ t('common.delete') }}
           </BaseButton>
         </span>
       </template>
@@ -102,7 +101,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BasePagination, BaseTable, createDateFormatter, httpErrorText,
+  BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BasePagination, BaseTable, createDateFormatter, httpErrorText, isHttpError,
 } from '@autobot/ui'
 import OrganizationFormDialog from '@/components/admin/OrganizationFormDialog.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
@@ -151,12 +150,17 @@ const use = ref<OrganizationStats | null>(null)
 const useFailed = ref(false)
 const useRequest = useLatestRequest()
 
-async function toggleUse(id: string): Promise<void> {
-  const token = useRequest.begin()
+function toggleUse(id: string): Promise<void> {
   expanded.value = expanded.value === id ? null : id
   use.value = null
+  return readUse()
+}
+
+async function readUse(): Promise<void> {
+  const token = useRequest.begin()
+  const id = expanded.value
   useFailed.value = false
-  if (!expanded.value) return
+  if (!id) return
   try {
     const found = await organizationsApi.stats(id)
     if (useRequest.isCurrent(token)) use.value = found
@@ -164,6 +168,11 @@ async function toggleUse(id: string): Promise<void> {
     logger.error('Could not read the use of the organization', err)
     if (useRequest.isCurrent(token)) useFailed.value = true
   }
+}
+
+/** The list, and the figures of the open row. */
+async function refresh(): Promise<void> {
+  await Promise.all([load(), readUse()])
 }
 
 const formOpen = ref(false)
@@ -176,27 +185,38 @@ function edit(id: string | null): void {
 
 function saved(): void {
   formOpen.value = false
-  void load()
+  void refresh()
 }
 
 const busy = ref(false)
 const failure = ref('')
 
-/** Turn an organization off, or delete it, after a confirmation. The list is read again also after a failure. */
-async function change(kind: 'deactivate' | 'remove', organization: Organization): Promise<void> {
+const done = ref('')
+/** Turned off, but the server could not end the sign-ins of its users: only repeating the request does that. */
+const toRepeat = ref<Organization | null>(null)
+
+async function askToDeactivate(organization: Organization): Promise<void> {
+  const message = t(`${NS}.deactivateConfirm`, { name: organization.name })
+  if (await confirm({ title: t(`${NS}.deactivateTitle`), message })) await deactivate(organization)
+}
+
+/** The list is read again also after a failure, because the change may have been stored. */
+async function deactivate(organization: Organization): Promise<void> {
   const name = organization.name
-  if (!(await confirm({ title: t(`${NS}.${kind}Title`), message: t(`${NS}.${kind}Confirm`, { name }) }))) return
   busy.value = true
-  failure.value = ''
+  failure.value = done.value = ''
+  toRepeat.value = null
   try {
-    await organizationsApi[kind](organization.id)
+    await organizationsApi.deactivate(organization.id)
+    done.value = t(`${NS}.deactivated`, { name })
   } catch (err) {
-    logger.error(`Could not ${kind} the organization`, err)
-    failure.value = httpErrorText(err, t(`${NS}.${kind}Failed`, { name }))
+    logger.error('Could not deactivate the organization', err)
+    failure.value = httpErrorText(err, t(`${NS}.deactivateFailed`, { name }))
+    if (isHttpError(err) && err.status === 503) toRepeat.value = organization
   } finally {
     busy.value = false
   }
-  await load()
+  await refresh()
 }
 
 onMounted(load)

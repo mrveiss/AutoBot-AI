@@ -32,7 +32,7 @@
             :empty-title="t(`${NS}.empty`)"
           >
             <template #cell-name="{ row }">
-              <BaseButton size="sm" variant="ghost" :aria-pressed="row.id === chosenId" @click="chosenId = String(row.id)">
+              <BaseButton size="sm" variant="ghost" :aria-pressed="row.id === chosen?.id" @click="chosen = row as Team">
                 {{ row.name }}
               </BaseButton>
               <BaseBadge v-if="row.is_default" size="sm" variant="neutral">{{ t(`${NS}.default`) }}</BaseBadge>
@@ -67,7 +67,7 @@ import TeamFormDialog from '@/components/admin/TeamFormDialog.vue'
 import TeamMembersCard from '@/components/admin/TeamMembersCard.vue'
 import { useDebounce } from '@/composables/useDebounce'
 import { organizationsApi, type Organization } from '@/composables/useOrganizationsAdmin'
-import { TEAMS_PER_PAGE, useTeamsAdmin } from '@/composables/useTeamsAdmin'
+import { TEAMS_PER_PAGE, useTeamsAdmin, type Team } from '@/composables/useTeamsAdmin'
 import { createLogger } from '@/utils/debugUtils'
 
 const NS = 'adminUsers.teams'
@@ -88,8 +88,11 @@ const columns = computed(() => [
   { key: 'member_count', label: t(`${NS}.members`), numeric: true },
 ])
 const pages = computed(() => Math.ceil(total.value / TEAMS_PER_PAGE))
-const chosenId = ref('')
-const chosen = computed(() => teams.value?.find((team) => team.id === chosenId.value) ?? null)
+/** Stays chosen while the list is searched or paged. */
+const chosen = ref<Team | null>(null)
+watch(teams, (found) => {
+  chosen.value = found?.find((team) => team.id === chosen.value?.id) ?? chosen.value
+})
 const formOpen = ref(false)
 
 const reload = (): Promise<void> => load(organization.value)
@@ -101,7 +104,7 @@ function toFirstPage(): void {
 
 watch(organization, () => {
   teams.value = null
-  chosenId.value = ''
+  chosen.value = null
   toFirstPage()
 })
 watch(useDebounce(search, SEARCH_DELAY_MS), toFirstPage)

@@ -3,12 +3,12 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// #22216: the organizations tab reads, makes, changes, turns off and deletes organizations through their routes.
+// #22216: the organizations tab reads, makes, changes and turns off organizations through their routes.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { HttpError } from '@autobot/ui'
+import { BasePagination, HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const { call, confirm } = vi.hoisted(() => ({ call: vi.fn(), confirm: vi.fn() }))
@@ -148,26 +148,54 @@ describe('OrganizationsPanel.vue', () => {
     expect(reads()).toHaveLength(2)
   })
 
-  it('deletes an organization after a confirmation, never for good', async () => {
-    await open()
-    await press(named(L.removeNamed))
-    expect(confirm).toHaveBeenCalledWith({ title: L.removeTitle, message: named(L.removeConfirm) })
-    expect(sent('delete')).toEqual([['delete', ONE, { path: { org_id: 'o-1' } }]])
-  })
-
   it('sends nothing when the confirmation is declined', async () => {
     confirm.mockResolvedValue(false)
     await open()
-    await press(named(L.removeNamed))
     await press(named(L.deactivateNamed))
-    expect([...sent('delete'), ...sent('post')]).toEqual([])
+    expect(sent('post')).toEqual([])
   })
 
   it('shows a failure and reads the list again, because the change may have been stored', async () => {
-    answers[`delete ${ONE}`] = () => { throw new Error('') }
+    answers[`post ${ONE}/deactivate`] = () => { throw new Error('') }
     await open()
-    await press(named(L.removeNamed))
-    expect(wrapper.get('[data-testid="organization-failed"]').text()).toContain(named(L.removeFailed))
+    await press(named(L.deactivateNamed))
+    const shown = wrapper.get('[data-testid="organization-failed"]').text()
+    expect(shown).toContain(named(L.deactivateFailed))
+    expect(shown).not.toContain(en.common.retry)
     expect(reads()).toHaveLength(2)
+  })
+
+  it('offers to repeat the request when the sign-ins could not be ended, though the organization is off by then', async () => {
+    answers[`post ${ONE}/deactivate`] = () => { throw new HttpError(503, 'Service Unavailable', { detail: 'Repeat the request' }) }
+    await open()
+    answers[`get ${ROOT}`] = () => ({ organizations: [OFF], total: 1, limit: 20, offset: 0 })
+    await press(named(L.deactivateNamed))
+    expect(wrapper.get('[data-testid="organization-failed"]').text()).toContain('Repeat the request')
+
+    answers[`post ${ONE}/deactivate`] = () => undefined
+    await press(en.common.retry)
+    expect(sent('post')).toHaveLength(2)
+    expect(sent('post')[1]).toEqual(['post', `${ONE}/deactivate`, { path: { org_id: 'o-1' } }])
+    expect(wrapper.find('[data-testid="organization-failed"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="organization-done"]').text()).toBe(named(L.deactivated))
+  })
+
+  it('goes to the last page that is left when the only row of a page is gone', async () => {
+    answers[`get ${ROOT}`] = () => ({ organizations: [ACME], total: 21, limit: 20, offset: 0 })
+    await open()
+    wrapper.getComponent(BasePagination).vm.$emit('update:page', 2)
+    await flushPromises()
+    answers[`get ${ROOT}`] = () => ({ organizations: [ACME], total: 20, limit: 20, offset: 0 })
+    await press(named(L.deactivateNamed))
+    expect(reads().at(-1)?.[2]).toEqual({ query: { limit: 20, offset: 0, include_inactive: false } })
+    expect(wrapper.text()).toContain('Acme')
+  })
+
+  it('reads the figures of the open row again with the list', async () => {
+    await open()
+    await press(named(L.showUse))
+    answers[`get ${ONE}/stats`] = () => ({ users: { current: 8, max: 'unlimited', can_add: true }, teams: { current: 3 } })
+    await press(en.common.refresh)
+    expect(wrapper.get('[data-testid="organization-use"]').text()).toContain('8')
   })
 })

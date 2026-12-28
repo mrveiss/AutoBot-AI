@@ -50,9 +50,6 @@ export const organizationsApi = {
     apiClient.call('patch', '/api/user-management/organizations/{org_id}', { path: { org_id: id }, body: toBody(values) }),
   deactivate: (id: string) =>
     apiClient.call('post', '/api/user-management/organizations/{org_id}/deactivate', { path: { org_id: id } }),
-  /** Marks it as deleted. The server's permanent delete is not offered here. */
-  remove: (id: string) =>
-    apiClient.call('delete', '/api/user-management/organizations/{org_id}', { path: { org_id: id } }),
 }
 
 export function useOrganizationsAdmin() {
@@ -80,6 +77,11 @@ export function useOrganizationsAdmin() {
         },
       })
       if (!request.isCurrent(token)) return
+      const lastPage = Math.max(1, Math.ceil(found.total / ORGANIZATIONS_PER_PAGE))
+      if (page.value > lastPage) {
+        page.value = lastPage // the last row of a page is gone; the panel reads the page that is left
+        return
+      }
       organizations.value = found.organizations
       total.value = found.total
     } catch (err) {

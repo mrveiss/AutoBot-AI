@@ -88,6 +88,11 @@ export function useTeamsAdmin() {
         ...orgScope(org),
       })
       if (!request.isCurrent(token)) return
+      const lastPage = Math.max(1, Math.ceil(found.total / TEAMS_PER_PAGE))
+      if (page.value > lastPage) {
+        page.value = lastPage // the last row of a page is gone; the panel reads the page that is left
+        return
+      }
       teams.value = found.teams
       total.value = found.total
     } catch (err) {

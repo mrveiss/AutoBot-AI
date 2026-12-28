@@ -140,6 +140,53 @@ describe('TeamsPanel.vue', () => {
     expect(sent('get', TEAMS)).toHaveLength(2) // the number of members in the list
   })
 
+  it('announces what was done, and keeps it when the list of teams is read again', async () => {
+    await openTeam()
+    await pick(L.person, 'eve')
+    await wrapper.get('[data-testid="team-member-add"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="team-member-done"]').text()).toBe(L.added)
+  })
+
+  it('a person chosen for one team is not chosen for the next one', async () => {
+    await openTeam()
+    await pick(L.person, 'eve')
+    await pick(L.newRole, 'owner')
+    await press('Web')
+    expect(menu(L.person).props('modelValue')).toBe('')
+    expect(menu(L.newRole).props('modelValue')).toBe('member')
+    await wrapper.get('[data-testid="team-member-add"]').trigger('submit')
+    await flushPromises()
+    expect(sent('post', MEMBER)).toEqual([])
+  })
+
+  it.each([[409, L.alreadyMember], [404, L.gone]])('says in words why adding was refused with %i', async (status, text) => {
+    answers[`post ${MEMBER}`] = () => { throw new HttpError(status, 'Refused', { detail: 'Refused' }) }
+    await openTeam()
+    await pick(L.person, 'eve')
+    await wrapper.get('[data-testid="team-member-add"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="team-member-failed"]').text()).toContain(text)
+  })
+
+  it('names the team when a change failed after another team was opened', async () => {
+    let refuse: (reason: Error) => void = () => {}
+    answers[`patch ${MEMBER}`] = () => new Promise((_, reject) => { refuse = reject })
+    await openTeam()
+    await pick(L.roleOf.replace('{name}', 'bob'), 'admin')
+    await press('Web')
+    refuse(new HttpError(409, 'Conflict', { detail: 'Conflict' }))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="team-member-failed"]').text()).toContain(`Docs: ${L.alreadyMember}`)
+  })
+
+  it('the chosen team stays open when a refreshed list no longer shows it', async () => {
+    await openTeam()
+    answers[`get ${TEAMS}`] = () => ({ teams: [team('t-2', 'Web')], total: 1, limit: 20, offset: 0 })
+    await press(en.common.refresh)
+    expect(wrapper.get('[data-testid="team-members"]').text()).toContain('Docs')
+  })
+
   it('changes a role', async () => {
     await openTeam()
     await pick(L.roleOf.replace('{name}', 'bob'), 'owner')
