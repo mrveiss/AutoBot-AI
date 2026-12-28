@@ -83,6 +83,9 @@
 
 - name: "{{ caller_role }} | Clean: wrong-node {{ dir_name }} dir"
   ansible.builtin.include_tasks: ../../_shared/tasks/remove_component_dir.yml
+  args:
+    apply:
+      tags: [clean]
   # Explicitly, recognisably false — nothing else. An undefined, empty or
   # unparseable fact is "unknown", never "inactive", and unknown keeps the
   # directory. That distinction is the whole point of #14856.

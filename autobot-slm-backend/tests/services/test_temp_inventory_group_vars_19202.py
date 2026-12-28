@@ -294,3 +294,21 @@ def test_ansible_resolves_the_delegate_target_to_the_manager_host(scratch) -> No
     )
     assert out.returncode == 0, out.stdout[-500:] + out.stderr[-500:]
     assert "mgr|local" in out.stdout, out.stdout[-500:]
+
+
+def test_a_node_being_provisioned_learns_the_fleets_redis() -> None:
+    """#24030: without it a new node's services were given loopback; the Redis node goes by its name in this run."""
+
+    def row(name: str, roles: list) -> SimpleNamespace:
+        address = f"{name}.example.test"
+        return SimpleNamespace(node_id=name, ip_address=address, hostname=name, roles=roles, detected_roles=[])
+
+    fleet = [row("slm", ["slm-backend", "slm-database"]), row("db", ["redis"]), row("app", ["backend"])]
+    for node in fleet:
+        node.ssh_user, node.ssh_port = "svc", 22
+    named = {}
+    for name, node in (("app", fleet[2]), ("db", fleet[1])):
+        text = provision_inventory.build_provision_inventory(name, node, node.roles, fleet, lambda _ip: False)
+        named[name] = yaml.safe_load(text)["all"]["hosts"]["provision_target"]
+    assert (named["app"]["fleet_redis_node"], named["app"]["fleet_redis_host"]) == ("db", "db.example.test")
+    assert named["db"]["fleet_redis_node"] == "provision_target"

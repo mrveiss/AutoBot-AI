@@ -99,7 +99,7 @@ onMounted(async () => {
         </div>
         <div
           v-if="respondErrorSessionIds.has(invitation.sessionId)"
-          class="text-xs text-red-400 mb-2"
+          class="text-xs text-autobot-error mb-2"
         >
           {{ $t('collaboration.invitations.respondError') }}
         </div>
@@ -112,7 +112,7 @@ onMounted(async () => {
             {{ $t('collaboration.invitations.accept') }}
           </button>
           <button
-            class="flex-1 px-2 py-1 text-xs rounded bg-autobot-bg-tertiary hover:bg-red-500/10 hover:text-red-400 text-autobot-text-secondary transition-colors disabled:opacity-50"
+            class="flex-1 px-2 py-1 text-xs rounded bg-autobot-bg-tertiary hover:bg-red-500/10 hover:text-autobot-error text-autobot-text-secondary transition-colors disabled:opacity-50"
             :disabled="respondingSessionIds.has(invitation.sessionId)"
             @click="respond(invitation.sessionId, false)"
           >

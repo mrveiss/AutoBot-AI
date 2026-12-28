@@ -522,6 +522,19 @@
       app_log_dir_group: "{{ backend_group }}"
     tags: ['backend', 'config']
 
+  - name: "Backend | Keep the Redis address in use, or take the fleet's (#24030)"
+    ansible.builtin.include_tasks:
+      file: ../../../_shared/tasks/keep_redis_address.yml
+      apply:
+        tags: ['backend', 'config']
+    vars:
+      redis_address_for: backend
+      redis_address_var: backend_redis_host
+      redis_address_files:
+        - "{{ backend_code_dir | default(backend_install_dir) }}/.env"
+        - "{{ autobot_backend_env_file }}"
+    tags: ['backend', 'config']
+
   - name: "Backend | Deploy /etc/autobot/autobot-backend.env"
     ansible.builtin.template:
       src: backend.env.j2
@@ -530,6 +543,7 @@
       owner: root
       group: "{{ backend_service_account }}"
     diff: false  # the env carries secrets (#20941)
+    when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
     tags: ['backend', 'config']
     vars:
       internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get(autobot_backend_env_file, internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key
@@ -881,6 +895,8 @@
     ansible.builtin.include_role:
       name: python_interpreter
       tasks_from: resolve
+      apply:
+        tags: [always]
     tags: ['always']
 
   - name: Check if venv directory itself is a symlink (legacy layout)
@@ -1360,6 +1376,8 @@
   - name: "Backend | Configure PostgreSQL for user management (#2953)"
     ansible.builtin.include_role:
       name: postgresql
+      apply:
+        tags: [backend, postgresql]
     vars:
       db_user: "{{ backend_postgres_user | default('autobot_app') }}"
       db_env_prefix: "AUTOBOT"
@@ -1485,6 +1503,7 @@
       owner: "{{ backend_user }}"
       group: "{{ backend_group }}"
     diff: false  # the env carries secrets (#20941)
+    when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
     tags: ['backend', 'config']  # No backup: true (#20517): each render left another copy of the secrets
     vars:
       internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get((backend_code_dir | default(backend_install_dir)) ~ '/.env', internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key

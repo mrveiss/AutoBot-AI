@@ -99,6 +99,36 @@ async def test_head_schema_unstamped_stamps_head(fresh_db_url):
     assert upgrade.returncode == 0, upgrade.stderr
 
 
+_GUARD_TRIGGERS = "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE 'audit%guard%'"
+
+
+async def _count(db_url: str, sql: str) -> int:
+    engine = create_async_engine(db_url)
+    async with engine.connect() as conn:
+        found = (await conn.execute(text(sql))).scalar_one()
+    await engine.dispose()
+    return found
+
+
+@pytest.mark.parametrize("reached", ["20261226_140", "20261227_141"])
+async def test_a_schema_without_the_audit_guard_is_adopted_below_it_and_gets_it(fresh_db_url, reached):
+    """#22004: comparing the schema with the models cannot tell that triggers are missing, so the ladder decides."""
+    from autobot_shared.audit_chain_guard import TRIGGERS
+
+    assert run_alembic(["upgrade", reached], fresh_db_url).returncode == 0
+    if reached == "20261227_141":
+        for table, trigger in TRIGGERS:
+            await _exec(fresh_db_url, f"DROP TRIGGER {trigger} ON {table}")
+    await drop_alembic_version(fresh_db_url)
+
+    result = run_baseline(fresh_db_url)
+    assert result.returncode == 0, result.stderr
+    assert await fetch_version_rows(fresh_db_url) == ["20261226_140"], result.stderr
+    upgrade = run_alembic(["upgrade", "head"], fresh_db_url)
+    assert upgrade.returncode == 0, upgrade.stderr
+    assert await _count(fresh_db_url, _GUARD_TRIGGERS) == len(TRIGGERS)
+
+
 async def test_old_schema_bracketed_by_probe_ladder(fresh_db_url):
     """State 3c: deliberately old schema — ladder stamps the exact revision."""
     assert run_alembic(["upgrade", OLD_REV], fresh_db_url).returncode == 0
