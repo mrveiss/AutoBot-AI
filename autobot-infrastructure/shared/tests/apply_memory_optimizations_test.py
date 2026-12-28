@@ -278,3 +278,12 @@ def test_a_link_that_leads_out_of_the_data_folder_is_not_read(tmp_path: Path):
     (tmp_path / "data" / "notes.json").symlink_to(outside)
 
     assert not owned_database_optimization.may_read(tmp_path / "data" / "notes.json", tmp_path / "data")
+
+
+def test_by_default_it_scans_the_folder_the_backend_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    assert MemoryOptimizationApplier(project_root=tmp_path).data_dir == tmp_path / "data"
+
+    monkeypatch.setattr("autobot_shared.runtime_data_paths.REDIRECT", None)
+
+    root = owned_database_optimization.repo_root_bootstrap.REPO_ROOT
+    assert MemoryOptimizationApplier().data_dir == root / "autobot-backend" / "data"

@@ -38,7 +38,7 @@ from autobot_shared.logging_manager import get_logger
 logger = get_logger(__name__)
 
 #: The database files cleared for this set that a tool may convert by name (#23791); see the module docstring.
-SHARED_PRAGMA_DATABASES: frozenset[str] = frozenset({"conversation_files.db", "transcriber.db"})
+SHARED_PRAGMA_DATABASES: frozenset[str] = frozenset({"conversation_files.db"})
 
 _JOURNAL_MODES = frozenset({"DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"})
 _SYNCHRONOUS = frozenset({"OFF", "NORMAL", "FULL", "EXTRA"})

@@ -24,6 +24,7 @@ repo_root_bootstrap.add_backend_to_path()
 
 from owned_database_optimization import (  # noqa: E402
     DatabaseOptimizationError,
+    live_data_dir,
     may_change,
     may_read,
     optimize_owned_database,
@@ -43,6 +44,7 @@ class MemoryOptimizationApplier:
 
     def __init__(self, project_root: Path = None):
         """Initialize memory optimization applier with project paths."""
+        self.data_dir = project_root / "data" if project_root else live_data_dir()
         self.project_root = project_root or Path(__file__).parent.parent
         self.logs_dir = self.project_root / "logs"
         self.backup_dir = self.project_root / "logs" / "backup"
@@ -184,11 +186,11 @@ class MemoryOptimizationApplier:
             return None
 
         # JSON file compression opportunity (never of a secret or a ChromaDB file, #23791)
-        if data_file.suffix.lower() == ".json" and may_read(data_file, self.project_root / "data"):
+        if data_file.suffix.lower() == ".json" and may_read(data_file, self.data_dir):
             compressed_size = self._analyze_json_compression(data_file)
             if compressed_size and compressed_size < size_mb * 0.7:
                 return {
-                    "file": str(data_file.relative_to(self.project_root)),
+                    "file": str(data_file.relative_to(self.data_dir.parent)),
                     "size_mb": round(size_mb, 2),
                     "optimization": f"JSON compression could save ~{round(size_mb - compressed_size, 2)}MB",
                     "recommendation": "Consider compressing JSON data or using binary format",
@@ -197,7 +199,7 @@ class MemoryOptimizationApplier:
         # Binary data files
         if data_file.suffix.lower() in [".bin", ".dat"]:
             return {
-                "file": str(data_file.relative_to(self.project_root)),
+                "file": str(data_file.relative_to(self.data_dir.parent)),
                 "size_mb": round(size_mb, 2),
                 "optimization": "Binary data file",
                 "recommendation": "Consider memory mapping for large binary files",
@@ -205,7 +207,7 @@ class MemoryOptimizationApplier:
 
         # Generic large file
         return {
-            "file": str(data_file.relative_to(self.project_root)),
+            "file": str(data_file.relative_to(self.data_dir.parent)),
             "size_mb": round(size_mb, 2),
             "optimization": "Large file detected",
             "recommendation": "Review if file is necessary or can be optimized",
@@ -218,9 +220,8 @@ class MemoryOptimizationApplier:
         large_files_optimized = []
 
         # Check data directory
-        data_dir = self.project_root / "data"
-        if data_dir.exists():
-            for data_file in data_dir.rglob("*"):
+        if self.data_dir.exists():
+            for data_file in self.data_dir.rglob("*"):
                 if data_file.is_file() and data_file.stat().st_size > 5 * 1024 * 1024:  # >5MB
                     size_mb = data_file.stat().st_size / (1024**2)
                     result = self._analyze_single_data_file(data_file, size_mb)

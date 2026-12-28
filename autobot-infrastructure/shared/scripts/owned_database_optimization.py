@@ -28,6 +28,7 @@ import repo_root_bootstrap  # noqa: E402 - puts the repo root on sys.path (#2256
 # would keep the repository's config folder under that name.
 repo_root_bootstrap.add_backend_to_path()
 
+from autobot_shared.runtime_data_paths import runtime_data_dir  # noqa: E402
 from autobot_shared.secret_file_names import is_secret_file_name  # noqa: E402
 from autobot_shared.sqlite_connection import SHARED_PRAGMA_DATABASES, apply_sqlite_pragmas  # noqa: E402
 
@@ -36,6 +37,11 @@ logger = logging.getLogger(__name__)
 
 class DatabaseOptimizationError(RuntimeError):
     """A database was not optimized; the message says what state it is in."""
+
+
+def live_data_dir() -> Path:
+    """The backend's data folder: the one the running code writes, not one beside these scripts."""
+    return runtime_data_dir(repo_root_bootstrap.REPO_ROOT / "autobot-backend" / "data")
 
 
 def may_read(data_file: Path, data_dir: Path) -> bool:
@@ -48,11 +54,7 @@ def may_read(data_file: Path, data_dir: Path) -> bool:
 
 
 def _live_databases() -> set[Path]:
-    """The cleared databases whose location the base knows, where their owner opens them.
-
-    The transcriber's is not among them, so it is left alone: only the transcriber can say which of its
-    stores is in use, and asking it creates folders.
-    """
+    """Where the code that owns each cleared database opens it."""
     from conversation_file_manager import ConversationFileManager
 
     return {ConversationFileManager.default_paths()[1].resolve()}
