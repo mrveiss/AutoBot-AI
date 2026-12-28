@@ -131,6 +131,8 @@ class PerformanceMetricsRecorder(BaseMetricsRecorder):
             "NPU WSL limitation active (1=limited, 0=full support)",
             registry=self.registry,
         )
+        for gauge in (self.npu_utilization, self.npu_acceleration_ratio, self.npu_available):
+            gauge.set(float("nan"))  # a gauge without labels starts at 0, and nobody measured that (#24111)
 
     def _init_npu_worker_status_metrics(self) -> None:
         """

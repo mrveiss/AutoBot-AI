@@ -129,7 +129,7 @@ class SLOCreateRequest(BaseModel):
     metric_type: SLOMetric
     threshold_value: float
     threshold_unit: SLOUnit
-    window_days: int = Field(30, ge=1)
+    window_days: int = Field(30, ge=1, le=365)
     node_id: str | None = None
     enabled: bool = True
 

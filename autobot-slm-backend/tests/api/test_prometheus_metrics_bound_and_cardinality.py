@@ -425,12 +425,22 @@ async def test_compliance_is_counted_from_the_traces(db, _slow_traces_limit):
 
 
 @pytest.mark.parametrize(
-    ("metric_type", "threshold", "expected"),
-    [("availability", 0.0, 75.0), ("error_rate", 25.0, 100.0), ("error_rate", 24.0, 0.0), ("something_new", 1.0, None)],
+    ("metric_type", "threshold", "unit", "expected"),
+    [
+        ("availability", 0.0, "%", 75.0),
+        ("error_rate", 25.0, "%", 100.0),
+        ("error_rate", 24.0, "%", 0.0),
+        # Stored before the server refused them: a threshold in a foreign unit judges nothing (#24112).
+        ("something_new", 1.0, "ms", None),
+        ("error_rate", 25.0, "ms", None),
+        ("throughput", 500.0, "ms", None),
+        ("latency", 500.0, "%", None),
+        ("availability", 0.0, "ms", 75.0),  # its threshold is not used
+    ],
 )
-async def test_each_metric_type_judges_the_status_of_the_traces(db, metric_type, threshold, expected):
+async def test_each_metric_type_judges_the_status_of_the_traces(db, metric_type, threshold, unit, expected):
     slo = _slo("slo-1", "SLO", enabled=True)
-    slo.metric_type, slo.threshold_value = metric_type, threshold
+    slo.metric_type, slo.threshold_value, slo.threshold_unit = metric_type, threshold, unit
     db.add(slo)
     db.add_all([_trace("trace-0", "error", 5.0), *(_trace(f"trace-{i}", "ok", 5.0) for i in (1, 2, 3))])
     await db.commit()
@@ -525,6 +535,7 @@ def test_a_metric_or_unit_that_cannot_be_judged_is_refused(metric_type, unit, na
         _request(metric_type, unit)
 
 
-def test_a_window_without_days_is_refused():
+@pytest.mark.parametrize("days", [0, 366])
+def test_a_window_without_days_or_longer_than_a_year_is_refused(days):
     with pytest.raises(ValueError, match="window_days"):
-        _request("latency", "ms", window_days=0)
+        _request("latency", "ms", window_days=days)

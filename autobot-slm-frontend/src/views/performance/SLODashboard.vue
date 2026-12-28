@@ -355,6 +355,7 @@ async function handleDelete(): Promise<void> {
               v-model.number="form.window_days"
               type="number"
               min="1"
+              max="365"
               required
               class="w-full border border-autobot-border-strong rounded-lg px-3 py-2 text-sm"
             />

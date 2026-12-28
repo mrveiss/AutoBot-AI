@@ -28,11 +28,18 @@ SLO_UNITS: dict[SLOMetric, tuple[SLOUnit, ...]] = {
 
 
 def _slo_condition(slo: SLODefinition) -> Any:
-    """Which traces count for *slo*: the compliant ones, or the errors of an error rate. None: another metric."""
+    """Which traces count for *slo*: the compliant ones, or the errors of an error rate."""
     if slo.metric_type == "latency":
         return PerformanceTrace.duration_ms <= slo.threshold_value * (1000 if slo.threshold_unit == "s" else 1)
-    status_counted = {"availability": "ok", "error_rate": "error"}.get(slo.metric_type)
-    return None if status_counted is None else PerformanceTrace.status == status_counted
+    return PerformanceTrace.status == ("error" if slo.metric_type == "error_rate" else "ok")
+
+
+def _can_be_judged(slo: SLODefinition) -> bool:
+    """Whether the stored threshold says something about its metric; older rows took any unit with any metric.
+
+    The threshold of an availability is not used, so its unit does not matter.
+    """
+    return slo.metric_type == "availability" or slo.threshold_unit in SLO_UNITS.get(slo.metric_type, ())
 
 
 async def _requests_per_minute(db: AsyncSession, node: List[Any], start: datetime, now: datetime) -> float | None:
@@ -52,16 +59,15 @@ async def slo_compliance(db: AsyncSession, slo: SLODefinition) -> float | None:
 
     An error rate and a throughput hold or don't: 100 or 0.
     """
+    if not _can_be_judged(slo):
+        return None
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=slo.window_days)
     node = [PerformanceTrace.source_node_id == slo.node_id] if slo.node_id else []
     if slo.metric_type == "throughput":
         rate = await _requests_per_minute(db, node, start, now)
         return None if rate is None else 100.0 * (rate >= slo.threshold_value)
-    condition = _slo_condition(slo)
-    if condition is None:
-        return None
-    query = select(func.count(PerformanceTrace.id), func.sum(case((condition, 1), else_=0)))
+    query = select(func.count(PerformanceTrace.id), func.sum(case((_slo_condition(slo), 1), else_=0)))
     total, counted = (await db.execute(query.where(PerformanceTrace.created_at >= start, *node))).one()
     if not total:
         return None

@@ -78,6 +78,7 @@ def test_an_npu_that_could_not_be_looked_for_is_neither_there_nor_absent():
 def test_an_npu_figure_nobody_measured_is_no_zero_and_not_the_last_one_either():
     registry, recorder = _recorder()
     names = ("autobot_npu_utilization_percent", "autobot_npu_acceleration_ratio")
+    assert all(math.isnan(registry.get_sample_value(name)) for name in (*names, "autobot_npu_available"))
 
     recorder.update_npu_metrics(utilization=0, acceleration_ratio=4.2)
     assert [registry.get_sample_value(name) for name in names] == [0.0, 4.2]
