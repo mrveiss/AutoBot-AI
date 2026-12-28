@@ -350,12 +350,15 @@ class TestNvidiaSmiDetails:
 
 
 def _accessor_patched(accessor):
-    """Patch the accessor in the globals ``resolve_knowledge_base`` actually reads.
+    """Patch the accessor in the globals the worker's resolver actually reads.
 
     ``patch("worker_node...")`` targets whatever ``sys.modules["worker_node"]`` is NOW; a suite
     that reloads the module leaves ``WorkerNode`` (imported above) bound to the old globals.
     """
-    return patch.dict(WorkerNode.resolve_knowledge_base.__globals__, {"get_knowledge_base_async": accessor})
+    return patch.dict(
+        WorkerNode.resolve_knowledge_base.__globals__["resolve_knowledge_base_async"].__globals__,
+        {"get_knowledge_base_async": accessor},
+    )
 
 
 class TestResolveKnowledgeBase:

@@ -1,40 +1,43 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 """
-API Endpoint Performance Benchmarks
-
-Benchmark tests for AutoBot REST API endpoints measuring
-response times, throughput, and scalability.
+API timing suite: the client side of a request over a mocked transport, serialisation and validation.
 
 Issue #58 - Performance Benchmarking Suite
+Issue #21680 - a name pytest collects and a runner it can import
 Author: mrveiss
 """
 
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.perf_work_budget import assert_within_work_budget, recording_work_units
 from autobot_shared.ssot_config import config
 from constants.api_constants import PATH_API_HEALTH
+from testkit.benchmark_base import BenchmarkRunner, assert_performance
 
-try:
-    # benchmark_base lives in tests/benchmarks/ — only present when the test
-    # suite is on PYTHONPATH (#6666). This module functions both as a pytest
-    # benchmark suite and as an API router import target.
-    from tests.benchmarks.benchmark_base import BenchmarkRunner, assert_performance
-except ImportError as _benchmark_import_error:
-    from autobot_shared.missing_dep import MissingDep as _MissingDep
-
-    BenchmarkRunner = _MissingDep("BenchmarkRunner", _benchmark_import_error)  # type: ignore[assignment, misc]
-    assert_performance = _MissingDep("assert_performance", _benchmark_import_error)  # type: ignore[assignment, misc]
+pytestmark = pytest.mark.performance
 
 logger = get_logger(__name__)
 
+# The budgets are work units (`autobot_shared.perf_work_budget`), not milliseconds (#15055). No run has measured these
+# sites yet, because nothing could start the suite before #21680: each figure is the former millisecond ceiling, one
+# unit for one millisecond. Lower them to what the first runs report, with headroom. A benchmark that never had a
+# ceiling only checks that the operation succeeds: a budget comes from a measurement, never from a guess.
+
 # Build URLs from centralized configuration
 BASE_URL = config.backend_url
+
+
+@pytest.fixture(autouse=True)
+def _record_work_units(record_property):
+    """Every measurement goes to the junit XML, green runs included (#15055)."""
+    with recording_work_units(record_property):
+        yield
 
 
 class TestAPIEndpointBenchmarks:
@@ -53,7 +56,7 @@ class TestAPIEndpointBenchmarks:
             mock.return_value.__aenter__.return_value = client_instance
 
             # Configure mock responses
-            health_response = AsyncMock()
+            health_response = Mock()  # httpx: the request is awaited, `.json()` is not
             health_response.json.return_value = {"status": "healthy", "uptime": 1000}
             health_response.status_code = 200
 
@@ -87,8 +90,8 @@ class TestAPIEndpointBenchmarks:
         logger.info("  Ops/sec: %s", f"{result.ops_per_second:.2f}")
 
         assert result.passed
-        # Health checks should be very fast (< 100ms avg for mock)
-        assert_performance(result, max_avg_ms=100, max_p95_ms=200)
+        assert_performance(result, budget_units=100.0)
+        assert_within_work_budget(result.p95_time_ms, 200.0, f"{result.name} p95")
 
     @pytest.mark.asyncio
     async def test_chat_endpoint_benchmark(self, runner, mock_httpx_client):
@@ -223,8 +226,7 @@ class TestAPIEndpointBenchmarks:
         logger.info("  Ops/sec: %s", f"{result.ops_per_second:.2f}")
 
         assert result.passed
-        # JSON serialization should be very fast
-        assert_performance(result, max_avg_ms=1.0, min_ops_per_second=1000)
+        assert_performance(result, budget_units=1.0)
 
     def test_json_deserialization_benchmark(self, runner):
         """Benchmark JSON deserialization performance"""
@@ -252,7 +254,7 @@ class TestAPIEndpointBenchmarks:
         logger.info("  Ops/sec: %s", f"{result.ops_per_second:.2f}")
 
         assert result.passed
-        assert_performance(result, max_avg_ms=1.0, min_ops_per_second=1000)
+        assert_performance(result, budget_units=1.0)
 
 
 class TestAPIResponseTimeBenchmarks:
@@ -298,8 +300,7 @@ class TestAPIResponseTimeBenchmarks:
         logger.info("  Ops/sec: %s", f"{result.ops_per_second:.2f}")
 
         assert result.passed
-        # Pydantic validation should be fast
-        assert_performance(result, max_avg_ms=0.5, min_ops_per_second=2000)
+        assert_performance(result, budget_units=0.5)
 
     def test_uuid_generation_benchmark(self, runner):
         """Benchmark UUID generation performance"""
@@ -320,9 +321,4 @@ class TestAPIResponseTimeBenchmarks:
         logger.info("  Ops/sec: %s", f"{result.ops_per_second:.2f}")
 
         assert result.passed
-        # UUID generation is very fast
-        assert_performance(result, max_avg_ms=0.1, min_ops_per_second=10000)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v", "--tb=short"])
+        assert_performance(result, budget_units=0.1)
