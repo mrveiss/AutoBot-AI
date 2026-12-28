@@ -69,7 +69,8 @@ def _task_flags() -> list[str]:
 
 def test_the_task_pins_the_index_from_the_role_default() -> None:
     argv = _install_argv()
-    assert _task_flags() == ["--upgrade"]
+    # #23757: forced and without dependencies, so that all four are fetched before any is replaced.
+    assert _task_flags() == ["--upgrade", "--force-reinstall", "--no-deps"]
     assert argv[argv.index("--index-url") + 1] == "{{ backend_torch_cuda_index_url }}"
     group_vars = yaml.safe_load((repo_root() / _GROUP_VARS).read_text(encoding="utf-8"))
     assert "https://download.pytorch.org/whl/cu132" in group_vars["backend_torch_cuda_index_url"]
