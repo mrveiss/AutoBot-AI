@@ -15,7 +15,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.database import EventSeverity, Node, NodeEvent
+from autobot_shared.status_enums import Severity
+from models.database import Node, NodeEvent
 from services.database import get_db
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ async def sync_events(
             event_id=str(uuid.uuid4())[:16],
             node_id=evt.node_id,
             event_type=evt.type,
-            severity=EventSeverity.INFO.value,
+            severity=Severity.INFO.value,
             message=f"Buffered {evt.type} event synced from agent",
             details=evt.data,
         )
