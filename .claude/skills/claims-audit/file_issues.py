@@ -39,11 +39,15 @@ def save_inventory(inventory: Dict, inventory_path: Path) -> None:
         f.write("\n")  # trailing newline
 
 
+class DuplicateSearchFailed(RuntimeError):
+    """The search for an existing issue gave no answer, so nobody knows whether there is one."""
+
+
 def check_duplicate_issue(capability: str, claim: str, repo: str) -> Optional[str]:
     """
     Check if an issue already exists for this claim in *repo*.
 
-    Returns the issue URL if found, None otherwise.
+    Returns the issue URL if found, None if there is none. Raises DuplicateSearchFailed when the search failed.
     """
     # Search GitHub for existing discovery issues matching this capability
     search_query = f"discovery {capability} in:title"
@@ -76,9 +80,8 @@ def check_duplicate_issue(capability: str, claim: str, repo: str) -> Optional[st
                 return issue["url"]
 
         return None
-    except (subprocess.CalledProcessError, Exception) as e:
-        print(f"Warning: Failed to search for duplicates: {e}", file=sys.stderr)  # noqa: print
-        return None
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as e:
+        raise DuplicateSearchFailed(str(e)) from e
 
 
 def create_issue_body(claim_data: Dict) -> str:
@@ -155,7 +158,11 @@ def file_issue(claim_data: Dict, repo: str, dry_run: bool = False) -> Optional[s
     claim_text = claim_data["claim"]
 
     # Check for duplicates first
-    existing_url = check_duplicate_issue(capability, claim_text, repo)
+    try:
+        existing_url = check_duplicate_issue(capability, claim_text, repo)
+    except DuplicateSearchFailed as e:
+        print(f"  ❌ Not filed, the search for duplicates failed: {e}", file=sys.stderr)  # noqa: print
+        return None
     if existing_url:
         print(f"  ⏭️  Skipped (duplicate found): {existing_url}")  # noqa: print
         return existing_url

@@ -5,6 +5,7 @@ Unit tests for file_issues.py
 """
 
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -13,8 +14,10 @@ import pytest
 # Import the module under test. Resolved by pytest.ini's `pythonpath`, not by a
 # sys.path insert here -- see the note beside that entry (#14986).
 from file_issues import (
+    DuplicateSearchFailed,
     check_duplicate_issue,
     create_issue_body,
+    file_issue,
     load_inventory,
     main,
     process_broken_claims,
@@ -127,11 +130,14 @@ class TestCheckDuplicateIssue:
 
     @patch("subprocess.run")
     def test_check_duplicate_command_error(self, mock_run):
-        """Test error handling when gh command fails."""
-        mock_run.side_effect = Exception("Command failed")
+        """A search that failed is not "no duplicate": nothing is filed after it."""
+        mock_run.side_effect = subprocess.CalledProcessError(1, ["gh"])
 
-        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
-        assert result is None
+        with pytest.raises(DuplicateSearchFailed):
+            check_duplicate_issue("Test Capability", "Some claim text", _REPO)
+        claim = {"capability": "Test Capability", "claim": "Some claim text"}
+        assert file_issue(claim, _REPO) is None
+        assert all("create" not in call.args[0] for call in mock_run.call_args_list)
 
 
 class TestCreateIssueBody:

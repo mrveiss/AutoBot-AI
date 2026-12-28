@@ -149,10 +149,19 @@ def test_an_uncovered_literal_prefix_glob_is_flagged() -> None:
 
 @pytest.mark.parametrize(
     "source",
-    ['x = "no-such-name-*.md"', 'x = "no-such-tree-*/a.yml"', 'x = "*/tasks/*.yml"'],
-    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere"],
+    [
+        'x = "no-such-name-*.md"',
+        'x = "no-such-tree-*/a.yml"',
+        'x = "*/tasks/*.yml"',
+        # These name tracked files, but by accident: a regex, and the start of a name a test compares with.
+        'x = ".*"',
+        'x = ".*?"',
+        'x = "rel*"',
+        'x = "vite.config.*"',
+    ],
+    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere", "regex", "lazy-regex", "word", "no-suffix"],
 )
-def test_a_literal_prefix_glob_that_names_nothing_is_not_a_declaration(source: str) -> None:
+def test_a_string_that_only_looks_like_a_literal_prefix_glob_is_not_a_declaration(source: str) -> None:
     assert glob_declarations_in(source) == set()
 
 

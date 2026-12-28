@@ -89,6 +89,12 @@ def _executor_name(func: ast.expr) -> str | None:
     return None
 
 
+def _asks_a_wrapper(node: ast.Call) -> bool:
+    """Whether *node* hands ``ls-files`` to a function outside `subprocess`, such as an own ``_git("ls-files")``."""
+    given = [part for arg in node.args for part in (arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg])]
+    return any(isinstance(part, ast.Constant) and part.value == "ls-files" for part in given)
+
+
 def invokes_ls_files(node: ast.Call) -> bool:
     """Whether *node* is a subprocess invocation of ``git ls-files``.
 
@@ -99,7 +105,7 @@ def invokes_ls_files(node: ast.Call) -> bool:
     is read, rather than fixing the one shape a review happened to report.
     """
     if _executor_name(node.func) not in _EXECUTORS:
-        return False
+        return _asks_a_wrapper(node)
     argv = list(node.args) + [k.value for k in node.keywords if k.arg == "args"]
     # STRUCTURE, not substring: `["printf", "ls-files"]` matched a substring test
     # and is not git at all. The executable must be `git` and `ls-files` must be
@@ -338,6 +344,21 @@ def test_the_detector_reads_the_args_keyword_form() -> None:
     )
     assert call.args == [], "fixture must use the keyword form for this to mean anything"
     assert invokes_ls_files(call)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('_git("ls-files")', True),
+        ('git(root, "ls-files", "-z")', True),
+        ('run_git(["ls-files", "*.py"], cwd=root)', True),
+        ('_git("grep", "ls-files-like")', False),
+        ('subprocess.run(["printf", "ls-files"])', False),
+    ],
+)
+def test_the_detector_sees_a_listing_through_a_files_own_wrapper(source: str, expected: bool) -> None:
+    (call,) = [n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call)]
+    assert invokes_ls_files(call) is expected
 
 
 def test_the_detector_does_not_report_an_unrelated_subprocess() -> None:
