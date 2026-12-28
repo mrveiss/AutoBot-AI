@@ -45,7 +45,10 @@ async def read_last_run() -> Dict[str, Any]:
 
 def _covers(last_run: Dict[str, Any], due: datetime) -> bool:
     """Whether *last_run* is the backup due at *due*, or one that was due later (the hour can be changed)."""
-    return bool(last_run) and datetime.fromisoformat(last_run["due"]) >= due
+    try:
+        return datetime.fromisoformat(last_run["due"]) >= due
+    except (KeyError, TypeError, ValueError):  # no backup yet, or a record that names no moment
+        return False
 
 
 async def _make_and_record(due: datetime, backup: Backup) -> None:
@@ -82,7 +85,7 @@ async def make_daily_backup(
         except Exception as exc:
             logger.warning("The knowledge backup due at %s is not made yet: %s", due.isoformat(), exc)
         await asyncio.sleep(lease.poll_s)
-    logger.error("No worker made the knowledge backup that was due at %s", due.isoformat())
+    logger.error("No worker recorded the knowledge backup that was due at %s within a day", due.isoformat())
 
 
 async def make_up_missed_backup(due: datetime, backup: Backup, lease: LeaderLease | None = None) -> None:

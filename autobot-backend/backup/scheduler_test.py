@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -174,3 +175,35 @@ async def test_the_route_answers_with_the_status_of_the_scheduler(last_run) -> N
     state = SimpleNamespace(backup_scheduler=BackupScheduler())
     answer = await get_backup_status(request=SimpleNamespace(app=SimpleNamespace(state=state)), _=None)
     assert (answer["status"], answer["last_backup_result"]) == ("stopped", {"status": "success"})
+
+
+async def test_a_backup_that_falls_due_while_a_missed_one_is_made_up_is_made(monkeypatch) -> None:
+    """Making one up can last past the hour of the next one, which must not be put off by a day."""
+    clock = [_utc(2026, 12, 31, 1, 50)]
+    made: list[datetime] = []
+    ran = asyncio.Event()
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    async def _make_up(due: datetime, backup) -> None:
+        clock[0] = _utc(2026, 12, 31, 2, 30)
+
+    async def _make(due: datetime, backup) -> None:
+        made.append(due)
+        ran.set()
+        await asyncio.Event().wait()  # one round is enough
+
+    monkeypatch.setattr(module, "datetime", _Clock)
+    monkeypatch.setattr(module.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(module, "make_up_missed_backup", _make_up)
+    monkeypatch.setattr(module, "make_daily_backup", _make)
+    scheduler = BackupScheduler()
+    scheduler._schedule_hour = 2
+    await scheduler.start()
+    await asyncio.wait_for(ran.wait(), timeout=5)
+    await scheduler.stop()
+
+    assert made == [_utc(2026, 12, 31, 2)]

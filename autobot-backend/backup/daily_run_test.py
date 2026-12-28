@@ -220,3 +220,14 @@ async def test_a_system_that_never_made_one_makes_none_when_it_starts(redis) -> 
 
     backup.assert_not_awaited()
     assert await daily_run.read_last_run() == {}
+
+
+@pytest.mark.parametrize("record", ['{"result": {}}', '{"due": null}', '{"due": "yesterday"}', '{"due": "2026-12-28"}'])
+async def test_a_record_that_names_no_moment_does_not_stop_the_backup(redis, record) -> None:
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    await redis.set(daily_run.LAST_RUN_KEY, record)
+
+    await _within(5, daily_run.make_daily_backup(due, backup, _lease("a")))
+
+    backup.assert_awaited_once()
+    assert (await daily_run.read_last_run())["due"] == due.isoformat()
