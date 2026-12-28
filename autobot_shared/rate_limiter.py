@@ -309,7 +309,7 @@ class RateLimiter:
 
             # Lua script for atomic check+record
             # Returns 1 if allowed, 0 if rate limited
-            lua_script = """
+            lua_script = f"""
             local hour_key = KEYS[1]
             local seq_key = KEYS[2]
             local now = tonumber(ARGV[1])
@@ -330,10 +330,10 @@ class RateLimiter:
             -- Record request atomically
             -- Member unique per request: same-tick requests must not collapse (#18617)
             local seq = redis.call('INCR', seq_key)
-            redis.call('EXPIRE', seq_key, 7200)
+            redis.call('EXPIRE', seq_key, {TTL_2_HOURS})
             redis.call('ZADD', hour_key, now, tostring(now) .. ':' .. seq)
             redis.call('ZREMRANGEBYSCORE', hour_key, '-inf', now - 3600)
-            redis.call('EXPIRE', hour_key, 7200)
+            redis.call('EXPIRE', hour_key, {TTL_2_HOURS})
 
             return 1  -- Allowed
             """
