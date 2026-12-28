@@ -5,8 +5,8 @@
 """#24048: nobody asks for the length or the text of a value whose template can print nothing.
 
 A template of control blocks that prints nothing gives ``""`` with older ansible-core versions and ``None`` with
-2.22, where ``| length`` then stops the play. ``| default('', true)`` before it settles both. Names are compared
-over the whole ansible tree, because a fact set in one file is used in others.
+2.22, where ``| length`` then stops the play. ``| default('', true)`` before it settles both; without the ``true``
+it keeps the None. Names are compared over the whole ansible tree, because a fact set in one file is used in others.
 
 Not seen: a value that prints nothing through ``lookup`` or ``include``, and a use inside a ``.j2`` file.
 """
@@ -26,6 +26,8 @@ _JINJA = Environment(  # nosec B701  # templates are parsed here and never rende
 )
 #: Written without braces: the whole string is an expression.
 _BARE = frozenset({"when", "that", "until", "failed_when", "changed_when"})
+#: Directories whose files hold variables at their top level.
+_VARIABLE_DIRS = frozenset({"defaults", "vars", "group_vars", "host_vars"})
 _SETS_NAMES = frozenset({"vars", "set_fact", "ansible.builtin.set_fact"})
 _NEEDS_TEXT = frozenset(
     {"length", "count", "trim", "lower", "upper", "split", "splitlines", "replace", "regex_replace", "regex_search"}
@@ -87,6 +89,19 @@ def _templates(data: object, bare: bool = False) -> Iterator[str]:
             yield from _templates(child, key in _BARE)
 
 
+def _replaces_none(default: nodes.Filter) -> bool:
+    """Whether a ``default`` also stands in for a None, which it does only with a true second argument."""
+    flags = [*default.args[1:2], *(kwarg.value for kwarg in default.kwargs if kwarg.key == "boolean")]
+    return any(isinstance(flag, nodes.Const) and bool(flag.value) for flag in flags)
+
+
+def _behind_defaults(node: nodes.Node | None) -> nodes.Node | None:
+    """What a filter gets: the value behind each ``default`` that would let a None through."""
+    while isinstance(node, nodes.Filter) and node.name in ("default", "d") and not _replaces_none(node):
+        node = node.node
+    return node
+
+
 def _names_taken_as_text(data: object) -> set[str]:
     found = set()
     for template in _templates(data):
@@ -98,16 +113,23 @@ def _names_taken_as_text(data: object) -> set[str]:
             continue
         asked = [node.node for node in tree.find_all(nodes.Filter) if node.name in _NEEDS_TEXT]
         asked += [node.node.node for node in tree.find_all(nodes.Call) if isinstance(node.node, nodes.Getattr)]
-        found |= {node.name for node in asked if isinstance(node, nodes.Name)}
+        found |= {node.name for node in map(_behind_defaults, asked) if isinstance(node, nodes.Name)}
     return found
 
 
+def _with_its_place(path: Path, document: object) -> object:
+    """*document*, with the names of a variable file under ``vars``, where a play would have them."""
+    return {"vars": document} if _VARIABLE_DIRS & set(path.parts[:-1]) else document
+
+
 def _tree() -> list[tuple[str, object]]:
-    paths = sorted(path for path in _ANSIBLE.rglob("*.yml") if "collections" not in path.parts)
+    found = (path.relative_to(_ANSIBLE) for kind in ("*.yml", "*.yaml") for path in _ANSIBLE.rglob(kind))
     return [
-        (path.relative_to(_ANSIBLE).as_posix(), document)
-        for path in paths
-        for document in yaml.load_all(path.read_text(encoding="utf-8"), Loader=_Loader)  # nosec B506  # a SafeLoader
+        (path.as_posix(), _with_its_place(path, document))
+        for path in sorted(path for path in found if "collections" not in path.parts)
+        for document in yaml.load_all(
+            (_ANSIBLE / path).read_text(encoding="utf-8"), Loader=_Loader
+        )  # nosec B506  # a SafeLoader
     ]
 
 
@@ -147,6 +169,9 @@ def test_the_guard_knows_which_template_can_print_nothing(value: str, expected: 
         ({"when": ["other", "sid | trim | length > 0"]}, {"sid"}),
         ({"debug": {"msg": "{{ sid.split(',') }}"}}, {"sid"}),
         ({"when": "sid | default('', true) | length > 0"}, set()),
+        ({"when": "sid | default('', boolean=true) | length > 0"}, set()),
+        ({"when": "sid | default('') | length > 0"}, {"sid"}),
+        ({"when": "sid | d('', false) | trim | length > 0"}, {"sid"}),
         ({"debug": {"msg": "sid | length > 0"}}, set()),
         ({"when": "sid is defined"}, set()),
     ],
@@ -158,3 +183,11 @@ def test_the_guard_sees_a_value_taken_as_text(task: dict, expected: set) -> None
 def test_the_template_of_24048_is_found_in_a_fact_and_in_vars() -> None:
     assert _names_that_can_be_nothing([{"ansible.builtin.set_fact": {"sid": _JOINED}}]) == {"sid"}
     assert _names_that_can_be_nothing([{"block": [{"vars": {"sid": _JOINED}}]}]) == {"sid"}
+
+
+@pytest.mark.parametrize(
+    ("file", "expected"),
+    [("roles/a/defaults/main.yml", {"sid"}), ("group_vars/all.yml", {"sid"}), ("playbooks/vars.yml", set())],
+)
+def test_the_names_of_a_variable_file_are_found(file: str, expected: set) -> None:
+    assert _names_that_can_be_nothing(_with_its_place(Path(file), {"sid": _JOINED})) == expected

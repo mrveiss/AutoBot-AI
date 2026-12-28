@@ -59,6 +59,7 @@
   ansible.builtin.set_fact:
     _service_keys_config: "{{ lookup('file', _latest_keys_file) | from_yaml }}"
   delegate_to: localhost
+  no_log: true  # the fact holds the key of every service (#24048)
 
 - name: "ServiceAuth | Deploy the key file of each service"
   ansible.builtin.template:

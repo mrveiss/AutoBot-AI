@@ -77,6 +77,14 @@ def test_a_host_has_the_services_of_its_groups(tmp_path: Path, groups: tuple, se
     assert _services_of(tmp_path, *groups) == services
 
 
+def _text(data: object) -> str:
+    return yaml.safe_dump(data, width=10_000)
+
+
+def _facts(task: dict) -> dict:
+    return task.get("ansible.builtin.set_fact", {})
+
+
 def _tasks(path: Path) -> list[dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return [task for entry in data for task in entry.get("tasks", [entry])]
@@ -84,9 +92,29 @@ def _tasks(path: Path) -> list[dict]:
 
 @pytest.mark.parametrize("path", [_ROLE / "tasks" / "deploy-keys.yml", _ROTATE], ids=lambda path: path.stem)
 def test_every_task_that_names_a_service_runs_once_for_each(path: Path) -> None:
-    named = [task for task in _tasks(path) if "service_id }}" in yaml.safe_dump(task, width=10_000)]
+    named = [task for task in _tasks(path) if "service_id" in _text(task).replace("service_ids", "")]
     assert len(named) >= 3
     for task in named:
-        assert task.get("loop") == "{{ service_ids }}" or str(task.get("loop", "")).endswith(".results }}"), task[
-            "name"
-        ]
+        loop, variable = str(task.get("loop", "")), task.get("loop_control", {}).get("loop_var")
+        over_services = loop == "{{ service_ids }}" and variable == "service_id"
+        over_results = loop.endswith(".results }}") and f"{variable}.service_id" in _text(task)
+        assert over_services or over_results, task["name"]
+
+
+def test_a_key_file_holds_the_key_of_its_own_service() -> None:
+    (deploy,) = [task for task in _tasks(_ROLE / "tasks" / "deploy-keys.yml") if "ansible.builtin.template" in task]
+    assert deploy["ansible.builtin.template"]["dest"].endswith("/{{ service_id }}.env")
+    assert deploy["vars"]["service_key"] == "{{ _service_keys_config.services[service_id].key }}"
+
+
+def test_the_fact_with_every_key_is_not_logged() -> None:
+    facts = [task for task in _tasks(_ROLE / "tasks" / "deploy-keys.yml") if "_service_keys_config" in _facts(task)]
+    assert [task.get("no_log") for task in facts] == [True]
+
+
+def test_each_play_that_uses_the_services_determines_them_first() -> None:
+    plays = [play for play in yaml.safe_load(_ROTATE.read_text(encoding="utf-8")) if "service_ids" in _text(play)]
+    assert len(plays) == 2
+    for play in plays:
+        first = play["tasks"][0].get("ansible.builtin.include_role", {})
+        assert (first.get("name"), first.get("tasks_from")) == ("service_auth", "service-ids.yml"), play["name"]
