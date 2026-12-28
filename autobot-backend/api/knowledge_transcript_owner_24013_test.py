@@ -28,7 +28,7 @@ async def _staged(_data, _suffix):
 
 
 def _request() -> SimpleNamespace:
-    recording = SimpleNamespace(filename="talk.mp3", read=AsyncMock(return_value=b"sound"))
+    recording = SimpleNamespace(filename="talk.mp3", read=AsyncMock(return_value=b"ID3"))
     return SimpleNamespace(app=None, client=None, form=AsyncMock(return_value={"file": recording}))
 
 
@@ -43,9 +43,13 @@ async def _by_upload(_kb, req):
 
 async def _by_chunks(kb, req):
     params = {"title": "Talk", "category": "audio", "tags": [], "whisper_model": "", "language": None}
-    with patch.object(chunked.uploads, "staged_path", return_value="/staged/talk.mp3"):
+    session = SimpleNamespace(params=params, filename="talk.mp3")
+    with (
+        patch.object(chunked.uploads, "staged_path", return_value="/staged/talk.mp3"),
+        patch("media.audio.container.require_file_matches"),  # the staged file is not on disk here
+    ):
         user = chunked.get_auth_middleware().get_user_from_request(req)
-        return await chunked._hand_to_transcript(kb, req, SimpleNamespace(params=params), user)
+        return await chunked._hand_to_transcript(kb, req, session, user)
 
 
 def _transcription() -> AsyncMock:

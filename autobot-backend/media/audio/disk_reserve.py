@@ -42,6 +42,15 @@ class DecodingStalledError(MediaLimitError):
         super().__init__(self.user_message)
 
 
+class DecodingLimitError(MediaLimitError):
+    """The decoder reached one of its limits on CPU time or output size."""
+
+    user_message = "This recording needs more than the decoder is allowed. Check the file and try again."
+
+    def __init__(self) -> None:
+        super().__init__(self.user_message)
+
+
 @contextlib.contextmanager
 def full_disk_is_a_reserve_error() -> Iterator[None]:
     """A disk that fills up inside the block raises :class:`DiskReserveError`; any other error stays as it is."""

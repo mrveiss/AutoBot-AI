@@ -3211,6 +3211,7 @@
         "checksum": "The file changed or was damaged on the way. Upload it again.",
         "keepsFailing": "The connection keeps failing. Try again to resume where it stopped.",
         "stillProcessing": "The file is uploaded and still being processed. It will appear in the knowledge base when it's done.",
+        "contentMismatch": "The content of this file does not match its type. Check that it is the audio or video file its name says.",
         "failed": "The upload couldn't be completed. Try again to resume it."
       },
       "errorImportUrl": "Failed to import URL content",

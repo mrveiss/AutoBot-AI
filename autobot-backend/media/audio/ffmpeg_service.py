@@ -21,7 +21,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.subprocess_reap import kill_and_reap
-from media.audio.disk_reserve import require_disk_reserve
+from media.audio.container import TAGGED, identify_file
+from media.audio.disk_reserve import DecodingLimitError, require_disk_reserve
+from media.audio.ffmpeg_limits import ended_at_a_limit, limited_process
 
 logger = get_logger(__name__)
 
@@ -128,6 +130,38 @@ async def _communicate_bounded(
         raise
 
 
+def demuxer_for(path: str) -> str | None:
+    """The ``-f`` value for *path*, from its content (#17993).
+
+    A recording stored before the content was checked may match no signature; its extension then decides, as before.
+    """
+    own = Path(path).suffix.lower()
+    found = identify_file(path)
+    if found == TAGGED:
+        found = own if own in (".mp3", ".flac") else ".mp3"
+    return EXTENSION_TO_FORMAT.get(found or own)
+
+
+def _probe_command(file_path: str, *arguments: str) -> list[str]:
+    """An ffprobe that opens only the file, with the demuxer pinned."""
+    pinned = demuxer_for(file_path)
+    command = ["ffprobe", "-v", "error", "-protocol_whitelist", "file", *(["-f", pinned] if pinned else [])]
+    return [*command, *arguments, "-of", "default=noprint_wrappers=1:nokey=1", file_path]
+
+
+def _require_extractable(input_path: str) -> None:
+    """An absolute path to a real file with an allowed extension; else ``ValueError`` or ``FileNotFoundError``."""
+    input_ext = Path(input_path).suffix.lower()
+    if input_ext not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"File extension '{input_ext}' not allowed. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
+    if not os.path.isabs(input_path):
+        raise ValueError(f"Only absolute paths allowed: {input_path}")
+    if not os.path.exists(input_path):
+        raise FileNotFoundError(f"Input file not found: {input_path}")
+    if os.path.islink(input_path):
+        raise ValueError(f"Symlinks not allowed: {input_path}")
+
+
 class FFmpegService:
     """Service for audio extraction and normalization using FFmpeg."""
 
@@ -143,8 +177,7 @@ class FFmpegService:
         self, input_path: str, output_path: str, sample_rate: int, channels: int, max_duration: float | None
     ) -> list[str]:
         """The hardened ffmpeg command that decodes *input_path* to PCM WAV (#9214)."""
-        # Get format for demuxer pinning
-        input_format = EXTENSION_TO_FORMAT.get(Path(input_path).suffix.lower())
+        input_format = demuxer_for(input_path)
 
         # Build FFmpeg command with security hardening
         cmd = [
@@ -183,6 +216,8 @@ class FFmpegService:
             [
                 "-i",
                 input_path,
+                "-map",  # the first audio stream and nothing else (#13615)
+                "0:a:0",
                 "-vn",  # No video
                 "-acodec",
                 "pcm_s16le",  # PCM 16-bit little-endian
@@ -207,13 +242,7 @@ class FFmpegService:
         channels: int = STT_CHANNELS,
         max_duration: Optional[float] = None,
     ) -> str:
-        """Extract and normalize audio to WAV format.
-
-        Security hardening (Issue #9214):
-        - Extension whitelist validation
-        - Protocol whitelist (blocks HLS/HTTP demuxers)
-        - Demuxer pinning with -f flag
-        - Path validation (must be absolute)
+        """Extract and normalize audio to WAV format, in a limited process (#9214, #13615).
 
         Args:
             input_path: Path to input audio/video file
@@ -232,40 +261,26 @@ class FFmpegService:
             ValueError: If file extension is not allowed
             DiskReserveError: If decoding would use up the reserved disk space
         """
-        # Security: Validate extension
-        input_ext = Path(input_path).suffix.lower()
-        if input_ext not in ALLOWED_EXTENSIONS:
-            raise ValueError(f"File extension '{input_ext}' not allowed. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
-
-        # Security: Reject relative paths
-        if not os.path.isabs(input_path):
-            raise ValueError(f"Only absolute paths allowed: {input_path}")
-
-        if not os.path.exists(input_path):
-            raise FileNotFoundError(f"Input file not found: {input_path}")
-
-        # Security: Reject symlinks
-        if os.path.islink(input_path):
-            raise ValueError(f"Symlinks not allowed: {input_path}")
+        _require_extractable(input_path)
 
         # Create output path if not provided
         if output_path is None:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
 
+        output_path = os.path.abspath(output_path)  # ffmpeg runs in a directory of its own
         cmd = self._extract_command(input_path, output_path, sample_rate, channels, max_duration)
         logger.info("Extracting audio: %s → %s", input_path, output_path)
         logger.debug("FFmpeg command: %s", " ".join(cmd))
 
         try:
             require_disk_reserve(os.path.dirname(output_path) or ".")
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await _communicate_bounded(process, output_path)
+            pipe = asyncio.subprocess.PIPE
+            async with limited_process(cmd, input_path, stdout=pipe, stderr=pipe) as process:
+                _stdout, stderr = await _communicate_bounded(process, output_path)
 
+            if ended_at_a_limit(process.returncode):
+                raise DecodingLimitError()
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")
                 logger.error("FFmpeg extraction failed: %s", error_msg)
@@ -291,13 +306,12 @@ class FFmpegService:
         """
         if Path(file_path).suffix.lower() not in ALLOWED_EXTENSIONS or os.path.islink(file_path):
             return None
-        cmd = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries"]
-        cmd += ["stream_disposition=attached_pic", "-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        file_path = os.path.abspath(file_path)
+        cmd = _probe_command(file_path, "-select_streams", "v", "-show_entries", "stream_disposition=attached_pic")
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            stdout, _ = await _communicate_bounded(process)
+            pipe = asyncio.subprocess.PIPE
+            async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
+                stdout, _ = await _communicate_bounded(process)
         except (OSError, asyncio.TimeoutError, RuntimeError) as exc:
             logger.warning("Could not probe for a video stream: %s", type(exc).__name__)
             return None
@@ -310,15 +324,14 @@ class FFmpegService:
 
         Raises ``RuntimeError`` when FFprobe cannot read the file.
         """
-        cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
-        cmd += ["-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        file_path = os.path.abspath(file_path)
+        cmd = _probe_command(file_path, "-show_entries", "format=duration")
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
+            pipe = asyncio.subprocess.PIPE
+            async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
+                stdout, _stderr = await _communicate_bounded(process)
         except OSError as exc:
             raise RuntimeError(f"FFprobe could not run: {exc}") from exc
-        stdout, _stderr = await _communicate_bounded(process)
         if process.returncode != 0:
             raise RuntimeError("FFprobe could not read the file")
         try:
@@ -332,18 +345,18 @@ class FFmpegService:
         A stream copy to the null muxer. It reports into a file beside the input, which the stall watch follows.
         Raises ``RuntimeError`` when FFmpeg cannot read the file.
         """
+        file_path = os.path.abspath(file_path)
         report = f"{file_path}.progress"
         cmd = [self.ffmpeg_path, "-nostdin", "-nostats", "-loglevel", "error", "-protocol_whitelist", "file"]
-        if input_format := EXTENSION_TO_FORMAT.get(Path(file_path).suffix.lower()):
+        if input_format := demuxer_for(file_path):
             cmd += ["-f", input_format]
         cmd += ["-i", file_path, "-vn", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-            )
+            quiet, pipe = asyncio.subprocess.DEVNULL, asyncio.subprocess.PIPE
+            async with limited_process(cmd, file_path, stdout=quiet, stderr=pipe) as process:
+                await _communicate_bounded(process, report)
         except OSError as exc:
             raise RuntimeError(f"FFmpeg could not run: {exc}") from exc
-        await _communicate_bounded(process, report)
         if process.returncode != 0:
             raise RuntimeError("FFmpeg could not read the file")
         return await asyncio.to_thread(_reported_seconds, report)
@@ -372,24 +385,13 @@ class FFmpegService:
         if os.path.islink(file_path):
             raise ValueError(f"Symlinks not allowed: {file_path}")
 
-        cmd = [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            file_path,
-        ]
+        file_path = os.path.abspath(file_path)
+        cmd = _probe_command(file_path, "-show_entries", "format=duration")
 
         try:
-            process = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await _communicate_bounded(process)
+            pipe = asyncio.subprocess.PIPE
+            async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
+                stdout, stderr = await _communicate_bounded(process)
 
             if process.returncode != 0:
                 error_msg = stderr.decode("utf-8", errors="replace")

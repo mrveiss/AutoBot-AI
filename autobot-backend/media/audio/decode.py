@@ -35,6 +35,7 @@ from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from media.audio.container import TAGGED, identify_bytes
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.wav_reader import open_wav
@@ -44,22 +45,6 @@ logger = get_logger(__name__)
 
 #: What the caller is told when bytes cannot be decoded -- never a raw library message.
 UNDECODABLE_MESSAGE = "Unsupported or unreadable audio format"
-
-#: Container magic -> temp-file suffix (must be in the ffmpeg service's allowlist).
-_MAGIC = (
-    (b"\x1a\x45\xdf\xa3", 0, ".webm"),
-    (b"OggS", 0, ".ogg"),
-    (b"fLaC", 0, ".flac"),
-    (b"ID3", 0, ".mp3"),
-    (b"\xff\xfb", 0, ".mp3"),
-    (b"\xff\xfa", 0, ".mp3"),
-    (b"\xff\xf3", 0, ".mp3"),
-    (b"\xff\xf2", 0, ".mp3"),
-    (b"ftyp", 4, ".m4a"),
-)
-
-#: RIFF form type at offset 8 -> suffix.
-_RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 
 #: Opus' lowest rate: a container is only taken for a short clip when it would be one even at this rate. Decoding a
 #: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
@@ -177,14 +162,10 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
-    if data[:4] == b"RF64" and data[8:12] == b"WAVE":
-        return ".wav"
-    if data[:4] == b"RIFF" and data[8:12] in _RIFF_FORMS:
-        return _RIFF_FORMS[data[8:12]]
-    for magic, offset, suffix in _MAGIC:
-        if data[offset : offset + len(magic)] == magic:
-            return suffix
-    raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    found = identify_bytes(data)
+    if found is None:
+        raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+    return ".mp3" if found == TAGGED else found
 
 
 def _to_float(raw: bytes, width: int) -> np.ndarray:

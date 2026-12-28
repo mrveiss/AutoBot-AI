@@ -58,6 +58,7 @@ const REASON_KEYS: Record<string, string> = {
   'upload.checksum_mismatch': 'checksum',
   'upload.keeps_failing': 'keepsFailing',
   'upload.still_processing': 'stillProcessing',
+  'upload.content_mismatch': 'contentMismatch',
 }
 
 const CHUNK_TIMEOUT_MS = 120_000

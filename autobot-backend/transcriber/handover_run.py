@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_constants import SecurityConstants
 from knowledge.write_scope import caller_write_scope
+from media.audio.container import family
 from media.audio.decode import UndecodableAudioError, sniff_suffix
 from media.audio.disk_reserve import require_disk_reserve
 from media.audio.work_dir import decode_work_dir, write_file
@@ -67,10 +68,6 @@ class KbStoredPartly(RuntimeError):
         self.stored, self.total, self.duplicate = stored, total, duplicate
 
 
-#: Suffixes one demuxer reads alike, so the uploader's own name for the container is kept.
-_SAME_CONTAINER = ({".mp4", ".m4a"}, {".webm", ".mkv"})
-
-
 def handover_of(recording: dict) -> dict | None:
     """The note of a handed-over recording; None for one uploaded on the transcriber page.
 
@@ -96,8 +93,8 @@ def stored_suffix(head: bytes, filename: str) -> str:
         found = sniff_suffix(head)
     except UndecodableAudioError:
         found = ""
-    alike = any({own, found} <= pair for pair in _SAME_CONTAINER)
-    if own in SecurityConstants.ALLOWED_AUDIO_EXTENSIONS and (not found or own == found or alike):
+    # names one demuxer reads alike keep the uploader's own
+    if own in SecurityConstants.ALLOWED_AUDIO_EXTENSIONS and (not found or family(own) == family(found)):
         return own
     if not found:
         raise UndecodableAudioError("Unrecognised audio container")

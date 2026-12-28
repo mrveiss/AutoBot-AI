@@ -19,6 +19,7 @@ import aiofiles
 from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
+from media.audio.container import ContainerMismatchError
 from transcriber.handover_run import part_path
 
 logger = get_logger(__name__)
@@ -76,6 +77,13 @@ def _retrieve(task: asyncio.Task) -> None:
         logger.warning("An upload was not completed: %s", type(failure).__name__)
 
 
+async def _checked(check: Callable[[Path], None], part: Path) -> None:
+    try:
+        await asyncio.to_thread(check, part)
+    except ContainerMismatchError as exc:
+        raise HTTPException(415, str(exc)) from exc
+
+
 async def store_upload(
     read: Callable[[int], Awaitable[bytes]],
     dest: Path,
@@ -85,12 +93,14 @@ async def store_upload(
     named: Callable[[str], Awaitable[bool]],
     max_bytes: int,
     chunk_bytes: int,
+    check: Callable[[Path], None] | None = None,
 ) -> int:
     """Stream *read* into *dest* and add its row with *insert*, then *start* it; returns the row's id.
 
     *named* says whether a row names a path; it decides what stays when the insert is cancelled.
 
-    413 over *max_bytes*. Once the bytes are in, all of it runs to its end even when the request is cancelled.
+    413 over *max_bytes*; 415 when *check* refuses the whole file, before it has its name (#17993). Once
+    the bytes are in, all of it runs to its end even when the request is cancelled.
     """
     part, keeping, total = part_path(dest), None, 0
     try:
@@ -103,6 +113,8 @@ async def store_upload(
                     raise HTTPException(413, f"File exceeds maximum upload size of {max_bytes // (1024 * 1024)}MB")
                 await out.write(chunk)
             await out.flush()
+            if check:
+                await _checked(check, part)
             keeping = asyncio.ensure_future(_keep(part, dest, insert, start, named))
             _keeping_tasks.add(keeping)
             keeping.add_done_callback(_keeping_tasks.discard)

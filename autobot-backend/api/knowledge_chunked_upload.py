@@ -172,6 +172,10 @@ async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSessi
     from api.knowledge import _ingest_audio_source
 
     params = session.params
+    # #17993: judged by content; its code (upload.content_mismatch) is what the person polling is told
+    from media.audio.container import require_file_matches  # the media package is not inert (#17138)
+
+    await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
     reply = await _ingest_audio_source(
         req=request,
         kb_to_use=kb,

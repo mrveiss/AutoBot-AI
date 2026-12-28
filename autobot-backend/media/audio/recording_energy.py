@@ -20,9 +20,9 @@ import numpy as np
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.logging_manager import get_logger
-from media.audio.decode import sniff_suffix
+from media.audio.container import TAGGED, family, identify_file
 from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
-from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, EXTENSION_TO_FORMAT, get_ffmpeg_service
+from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, get_ffmpeg_service
 from media.audio.wav_reader import open_wav
 
 logger = get_logger(__name__)
@@ -48,58 +48,23 @@ class AudioEnergy:
         return float(self.levels.max()) if self.levels.size else 0.0
 
 
-#: Containers that are commonly prefixed with an ID3v2 tag.
-_ID3_CARRIERS = frozenset({".mp3", ".flac"})
-
-
-def _id3_length(head: bytes) -> int:
-    """Bytes the ID3v2 tag at the start of *head* occupies: header, synchsafe size, optional footer."""
-    size = 0
-    for byte in head[6:10]:
-        size = (size << 7) | (byte & 0x7F)
-    return 10 + size + (10 if head[5] & 0x10 else 0)
-
-
-def _sniffed(head: bytes) -> str | None:
-    try:
-        return sniff_suffix(head)
-    except ValueError:
-        return None
-
-
-def _content_suffix(path: str, suffix: str) -> str | None:
-    """Suffix of the container the bytes of *path* are, or None to leave *suffix* to decide."""
-    with open(path, "rb") as fh:
-        head = fh.read(16)
-        if head[:3] != b"ID3" or len(head) < 10:
-            return _sniffed(head)
-        fh.seek(_id3_length(head))
-        inner = _sniffed(fh.read(16))
-    if inner:
-        return inner
-    return None if suffix in _ID3_CARRIERS else ".mp3"
-
-
 def _with_matching_suffix(path: str, work_dir: str) -> str:
     """*path*, or a copy named for its content: the content beats a wrong or missing extension."""
     suffix = os.path.splitext(path)[1].lower()
     known = suffix in ALLOWED_EXTENSIONS
-    found = _content_suffix(path, suffix)
+    found = identify_file(path)
+    if found == TAGGED:  # the name decides between the two formats that carry such a tag
+        found = None if suffix in (".mp3", ".flac") else ".mp3"
     if found is None and not known:
         raise ValueError("Unrecognised audio container")
     # One demuxer covers several names (mp4/m4a/mov, webm/mkv), so those keep the caller's own.
-    agrees = found is None or (known and _family(suffix) == _family(found))
+    agrees = found is None or (known and family(suffix) == family(found))
     if agrees and not os.path.islink(path):
         return path
     copy = os.path.join(work_dir, f"source{suffix if agrees else found}")
     require_disk_reserve(work_dir, os.path.getsize(path))
     shutil.copyfile(path, copy)
     return copy
-
-
-def _family(suffix: str) -> str:
-    name = EXTENSION_TO_FORMAT.get(suffix, suffix)
-    return {"m4a": "mp4", "mov": "mp4", "matroska": "webm"}.get(name, name)
 
 
 def measure_wav_levels(wav_path: str) -> AudioEnergy:
