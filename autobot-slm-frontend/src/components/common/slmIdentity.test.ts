@@ -97,14 +97,38 @@ describe('the border of a status pill', () => {
     const rules = [...source('../../assets/styles/main.css').matchAll(/([^{}]*)\{\s*border: var\(--pill-b\);\s*\}/g)]
     expect(rules).toHaveLength(1)
     // The whole selector: one more exception, or a class name less, would leave pills without a border.
-    expect(rules[0][1].trim()).toBe(
-      ":is([class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
-        ".status-badge, .source-badge, .role-badge, .health-badge):not([class*='border'])",
+    expect(rules[0][1].replace(/\s+/g, ' ').trim()).toBe(
+      ":is( [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], " +
+        '.status-badge, .source-badge, .role-badge, .health-badge, ' +
+        ".text-xs.font-medium:not(button):is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg']) " +
+        "):not([class*='border'])",
     )
   })
 
   it('is drawn in Contrast and Mono', () => {
     expect(themeValue('contrast', '--pill-b')).toBe('1.5px solid #000000')
     expect(themeValue('mono', '--pill-b')).toBe('1px solid #D4D4D8')
+  })
+})
+
+describe('what only an outline shows in Contrast', () => {
+  const main = source('../../assets/styles/main.css')
+  const outline = /\.rounded-full(:is\([^{]*?)\s*\{\s*border: 1px solid var\(--stroke\);/.exec(main)?.[1] ?? 'no-rule'
+  const drawn = (classes: string): boolean => {
+    const dot = document.createElement('i')
+    dot.className = classes
+    return dot.matches(`.rounded-full${outline}`)
+  }
+
+  it('is the dot of something that is off: it has the colour of the card', () => {
+    expect(themeValue('contrast', '--dot-idle')).toBe(themeValue('contrast', '--surface'))
+    expect(drawn('w-3 h-3 rounded-full shrink-0 bg-autobot-dot-idle')).toBe(true)
+    expect(drawn('px-1.5 rounded-full bg-autobot-dot-warn')).toBe(false)
+    expect(drawn('h-full rounded-full transition-all bg-autobot-dot-ok')).toBe(false)
+  })
+
+  it('is a secondary button, whose border comes from the theme', () => {
+    expect(main).toMatch(/@utility btn \{\s*border: var\(--bw\) solid var\(--btn-border, transparent\);/)
+    expect(main).toMatch(/@utility btn-secondary \{\s*--btn-border: var\(--border\);/)
   })
 })
