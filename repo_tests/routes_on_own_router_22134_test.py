@@ -10,7 +10,8 @@ because the parent names the child, not because something happened to import the
 first form from coming back.
 
 What this cannot see, stated so that a pass is read correctly: a router reached through a module attribute
-(``parent.router.get``), one handed over as an argument, and a route registered with ``add_api_route``.
+(``parent.router.get``), one handed over as an argument, a borrowed router that was given another local name
+(``mine = router``), and a route registered with ``add_api_route``.
 """
 
 from __future__ import annotations

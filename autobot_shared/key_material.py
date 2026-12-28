@@ -53,15 +53,34 @@ _PGP_PACKET = re.compile(
     rb"(?:[\x04-\x06].{4}|[\x02\x03].{6})[\x01-\x03\x10-\x13\x16\x19-\x1c]",
     re.DOTALL,
 )
+#: A JSON Web Key names its kind, and the member that makes it private: ``d``, ``priv`` or, for a shared key, ``k``.
+#: The quotes may be escaped, as in a key that is itself a JSON string.
+_JWK_KIND = rb'"kty\\*"\s*:\s*\\*"(?:(?P<pair>RSA|EC|OKP|AKP)|(?P<shared>oct))\\*"'
+_JWK = re.compile(rb"(?P<brace>[{}]+)|" + _JWK_KIND + rb'|"(?:(?P<d>d|priv)|(?P<k>k))\\*"\s*:\s*\\*"[A-Za-z0-9_-]{20}')
 #: Java's two keystores and KeePass.
 _KEYSTORES = (b"\xfe\xed\xfe\xed\x00\x00\x00", b"\xce\xce\xce\xce\x00\x00\x00", b"\x03\xd9\xa2\x9a")
+
+
+def _holds_private_jwk(text: bytes) -> bool:
+    """Whether one object names its kind and holds the private member; the parts of two objects do not make a key."""
+    if not re.search(_JWK_KIND, text):
+        return False
+    seen: set[str | None] = set()
+    for part in _JWK.finditer(text):
+        if part.lastgroup == "brace":
+            seen.clear()
+            continue
+        seen.add(part.lastgroup)
+        if seen >= {"pair", "d"} or seen >= {"shared", "k"}:
+            return True
+    return False
 
 
 def is_key_material(head: bytes) -> bool:
     """Whether *head*, the start of a file or all of it, is or holds a private key or a keystore."""
     if head.startswith(_KEYSTORES) or _DER.match(head) or _PGP_PACKET.match(head):
         return True
-    return bool(_OTHER_TEXT.match(head) or _ARMOUR.search(head))
+    return bool(_OTHER_TEXT.match(head) or _ARMOUR.search(head)) or _holds_private_jwk(head)
 
 
 def holds_key_material(path: str | os.PathLike[str]) -> bool:

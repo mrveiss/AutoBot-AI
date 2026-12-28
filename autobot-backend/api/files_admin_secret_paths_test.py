@@ -5,6 +5,7 @@
 """The SLM admin file browser never lists, reads or downloads secret material (#23641, #23684, #23693)."""
 
 import base64
+import json
 import os
 
 import pytest
@@ -201,6 +202,10 @@ def _armoured(kind, body=b"\x00" * 48):
     return f"-----BEGIN PGP {kind} KEY BLOCK-----\n\n{base64.b64encode(body).decode()}\n".encode()
 
 
+def _jwk(kind: str, member: str) -> str:
+    return json.dumps({"kty": kind, "kid": "1", member: "x" * 43})
+
+
 def _key_files():
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(_PEM, _PKCS8, _PLAIN)
@@ -224,6 +229,10 @@ def _key_files():
         "java-jceks-keystore": b"\xce\xce\xce\xce\x00\x00\x00\x02\x00\x00\x00\x01",
         "keepass": b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5\x01\x00\x04\x00",
         "putty": b"PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: none\r\n",
+        "jwk": _jwk("EC", "d").encode(),
+        "jwk-kind-last": f'{{"d": "{"x" * 43}", "kty": "OKP"}}'.encode(),
+        "jwk-shared": _jwk("oct", "k").encode(),
+        "jwk-inside-a-json-string": json.dumps({"key": _jwk("RSA", "d")}).encode(),
         "commercial-ssh": f"---- BEGIN SSH2 ENCRYPTED {'PRIVATE'} KEY ----\nComment: key\n".encode(),
     }
 
@@ -238,6 +247,8 @@ def _public_files():
         "public-der": public.public_bytes(_DER, spki),
         "public-openssh": public.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH),
         "public-pgp": _armoured("PUBLIC"),
+        "public-jwk": _jwk("EC", "x").encode(),
+        "public-jwk-beside-another-object": f'[{_jwk("EC", "x")}, {{"d": "{"x" * 60}"}}]'.encode(),
         "document-that-names-the-header": f"A key starts with -----BEGIN {'PRIVATE'} KEY-----, then its text.".encode(),
         "empty": b"",
     }

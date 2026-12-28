@@ -205,6 +205,20 @@ class FileServerConnector(AbstractConnector):
             return True
         return any(fnmatch.fnmatch(rel_path, pat) for pat in self._exclude_patterns)
 
+    def _leads_to_excluded(self, file_path: Path) -> bool:
+        """Whether *file_path* is a link to a file that is skipped under its own name, or to nothing (#24146)."""
+        if not file_path.is_symlink():
+            return False
+        try:
+            target, base = file_path.resolve(strict=True), self._base_path.resolve()
+        except (OSError, RuntimeError):
+            return True
+        inside = target.is_relative_to(base)
+        # Above the base, or beside it, a folder name such as "build" says nothing (utils.file_categorization).
+        if inside and self._skip_dirs.intersection(target.relative_to(base).parts[:-1]):
+            return True
+        return any(is_secret_file_name(part) for part in (target.relative_to(base) if inside else target).parts)
+
     def _build_source_id(self, file_path: Path) -> str:
         """Derive a stable source_id from the absolute file path."""
         return hashlib.sha256(str(file_path).encode("utf-8")).hexdigest()[:32]
@@ -223,7 +237,7 @@ class FileServerConnector(AbstractConnector):
 
             rel = str(file_path.relative_to(self._base_path))
 
-            if self._matches_exclude(rel):
+            if self._matches_exclude(rel) or self._leads_to_excluded(file_path):
                 continue
             if not self._matches_include(rel):
                 continue

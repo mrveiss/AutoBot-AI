@@ -31,12 +31,12 @@ def _ctx(declared=()) -> SimpleNamespace:
     )
 
 
-async def _held(name: str, declared=(), **world) -> tuple[bool, bool]:
-    """Whether the call is held: ``(by the graph's plan-time gate, by the dispatch seam)``."""
+async def _asked(name: str, declared=(), **world) -> tuple[bool, str | None]:
+    """``(whether the graph plans a card, what the dispatch seam does)``; the second is None when the call runs."""
     with ai_line_world(**world):
         planned = await _tool_call_needs_approval({"name": name, "params": {}}, _ctx(declared))
     message, _ = await arun_guard({"name": name, "params": {}}, _ctx(declared), [], **world)
-    return planned, hold_kind(message) == "held"
+    return planned, hold_kind(message)
 
 
 def _in_the_approval_set():
@@ -45,19 +45,19 @@ def _in_the_approval_set():
 
 @pytest.mark.asyncio
 async def test_a_tool_added_to_the_approval_set_is_held_on_both_paths():
-    assert await _held(TOOL, stored=AiLine.AUTONOMOUS) == (False, False)
+    assert await _asked(TOOL, stored=AiLine.AUTONOMOUS) == (False, None)
     with _in_the_approval_set():
-        assert await _held(TOOL, stored=AiLine.AUTONOMOUS) == (True, True)
+        assert await _asked(TOOL, stored=AiLine.AUTONOMOUS) == (True, "held")
 
 
 @pytest.mark.asyncio
 async def test_a_category_a_work_item_declares_holds_on_both_paths():
     world = {"stored": AiLine.AUTONOMOUS, "slm_relaxed": [CATEGORY]}
     with _in_the_approval_set():
-        assert await _held(TOOL, **world) == (False, False)
-        assert await _held(TOOL, declared=[CATEGORY], **world) == (True, True)
+        assert await _asked(TOOL, **world) == (False, None)
+        assert await _asked(TOOL, declared=[CATEGORY], **world) == (True, "held")
 
 
 @pytest.mark.asyncio
 async def test_a_read_runs_without_a_card_on_both_paths():
-    assert await _held("web_search") == (False, False)
+    assert await _asked("web_search") == (False, None)

@@ -74,7 +74,7 @@ async def test_the_live_instance_is_not_told_a_sync_redis_never_stored() -> None
     """Retries exhausted: the connector still exists, but the status route must not show an unsaved time."""
     store = {"k": json.dumps({"name": "n"})}
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
-    done = SimpleNamespace(completed_at=datetime(2026, 11, 3, tzinfo=timezone.utc), status="success")
+    done = SimpleNamespace(started_at=datetime(2026, 11, 3, tzinfo=timezone.utc), status="success")
     with patch.object(result, "get_redis_client", return_value=_redis(store, conflicts=99)):
         assert await result.record_last_sync(instance, "k", done) is True, "not deleted"
     assert instance.config.last_sync_at is None
@@ -127,10 +127,18 @@ async def test_a_connector_deleted_during_the_sync_gets_no_history_row() -> None
 async def test_the_live_instance_reports_the_new_time() -> None:
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
     with patch.object(result, "get_redis_client", return_value=_redis({"k": json.dumps({"name": "n"})})):
-        assert (
-            await result.record_last_sync(instance, "k", SimpleNamespace(completed_at=_WHEN, status="success")) is True
-        )
+        assert await result.record_last_sync(instance, "k", SimpleNamespace(started_at=_WHEN, status="success")) is True
     assert instance.config.last_sync_at == _WHEN
+
+
+@pytest.mark.asyncio
+async def test_the_next_run_looks_for_changes_since_this_one_began() -> None:
+    """#24146: a file that changed while the run was on its way may have been read before the change."""
+    store = {"k": json.dumps({"name": "n"})}
+    run = SimpleNamespace(started_at=_EARLIER, completed_at=_WHEN, status="success")
+    with patch.object(result, "get_redis_client", return_value=_redis(store)):
+        await result.record_last_sync(SimpleNamespace(config=SimpleNamespace(last_sync_at=None)), "k", run)
+    assert json.loads(store["k"])["last_sync_at"] == _EARLIER.replace(tzinfo=timezone.utc).isoformat()
 
 
 @pytest.mark.asyncio
@@ -139,7 +147,7 @@ async def test_a_run_that_did_not_reach_every_source_does_not_move_the_cursor(st
     """#20556: last_sync_at is the next incremental `since`; moving it past unread sources skips them for good."""
     store = {"k": json.dumps({"name": "n", "last_sync_at": "2026-11-01T00:00:00+00:00"})}
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
-    run = SimpleNamespace(completed_at=_WHEN, status=status)
+    run = SimpleNamespace(started_at=_WHEN, status=status)
     with patch.object(result, "get_redis_client", return_value=_redis(store)):
         assert await result.record_last_sync(instance, "k", run) is True, "the connector still exists"
     assert json.loads(store["k"])["last_sync_at"] == "2026-11-01T00:00:00+00:00"
@@ -148,7 +156,7 @@ async def test_a_run_that_did_not_reach_every_source_does_not_move_the_cursor(st
 
 @pytest.mark.asyncio
 async def test_a_stopped_run_of_a_deleted_connector_still_reads_as_deleted() -> None:
-    run = SimpleNamespace(completed_at=_WHEN, status="failed")
+    run = SimpleNamespace(started_at=_WHEN, status="failed")
     with patch.object(result, "get_redis_client", return_value=_redis({})):
         assert await result.record_last_sync(SimpleNamespace(config=SimpleNamespace()), "k", run) is False
 
@@ -183,8 +191,8 @@ async def test_out_of_order_completion_leaves_the_later_time_everywhere() -> Non
     store = {"k": json.dumps({"name": "n"})}
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
     with patch.object(result, "get_redis_client", return_value=_redis(store)):
-        for completed_at in (_WHEN, _EARLIER):
-            run = SimpleNamespace(completed_at=completed_at, status="success")
+        for started_at in (_WHEN, _EARLIER):
+            run = SimpleNamespace(started_at=started_at, status="success")
             assert await result.record_last_sync(instance, "k", run) is True
     assert json.loads(store["k"])["last_sync_at"] == _WHEN.isoformat()
     assert instance.config.last_sync_at == _WHEN
@@ -197,7 +205,7 @@ async def test_a_run_behind_the_stored_time_leaves_the_live_value_at_the_stored_
     the status route and Redis agree."""
     store = {"k": json.dumps({"name": "n", "last_sync_at": _WHEN.isoformat()})}
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
-    run = SimpleNamespace(completed_at=_EARLIER, status="success")
+    run = SimpleNamespace(started_at=_EARLIER, status="success")
     with patch.object(result, "get_redis_client", return_value=_redis(store)):
         assert await result.record_last_sync(instance, "k", run) is True
     assert json.loads(store["k"])["last_sync_at"] == _WHEN.isoformat()
@@ -212,7 +220,7 @@ async def test_an_equal_stored_time_is_kept_and_reported() -> None:
     redis = _redis(store)
     instance = SimpleNamespace(config=SimpleNamespace(last_sync_at=None))
     with patch.object(result, "get_redis_client", return_value=redis):
-        run = SimpleNamespace(completed_at=_WHEN, status="success")
+        run = SimpleNamespace(started_at=_WHEN, status="success")
         assert await result.record_last_sync(instance, "k", run) is True
     redis.pipeline.return_value.set.assert_not_called()
     assert json.loads(store["k"]) == stored, "a tie rewrote the record"
