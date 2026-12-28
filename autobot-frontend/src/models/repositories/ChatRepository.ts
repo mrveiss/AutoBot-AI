@@ -416,17 +416,13 @@ export class ChatRepository {
     fileOptions?: Record<string, unknown>
   ): Promise<unknown> {
     try {
-      const params: Record<string, string> = {}
-      if (fileAction) {
-        params.file_action = fileAction
-      }
-      if (fileOptions) {
-        params.file_options = JSON.stringify(fileOptions)
-      }
       // Files are moved before the chat is deleted, so allow as long as an upload may take (#24161).
-      const timeout = fileAction?.startsWith('transfer') ? appConfig.getTimeout('upload') : undefined
-      const response = await this.delete(`${getApiBase()}/chat/sessions/${chatId}`, { params, timeout })
-      return response.data || response
+      const moves = fileAction?.startsWith('transfer')
+      return await apiClient.call('delete', '/api/chat/sessions/{session_id}', {
+        path: { session_id: chatId },
+        query: { file_action: fileAction, file_options: fileOptions && JSON.stringify(fileOptions) },
+        timeout: moves ? appConfig.getTimeout('upload') : ChatRepository.REQUEST_TIMEOUT_MS,
+      })
     } catch (error: unknown) {
       logger.error('Failed to delete chat:', error)
       throw error
@@ -607,10 +603,6 @@ export class ChatRepository {
 
   private post<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<ApiResponse<T>> {
     return this._request<T>('POST', url, data, config)
-  }
-
-  private delete<T = unknown>(url: string, config?: RequestConfig): Promise<ApiResponse<T>> {
-    return this._request<T>('DELETE', url, undefined, config)
   }
 
   private put<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<ApiResponse<T>> {

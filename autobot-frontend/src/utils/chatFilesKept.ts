@@ -1,5 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
+import { isHttpError } from '@autobot/ui'
+
 /** The refusal of a chat delete whose files could not all be transferred (#24161). */
 
 export interface ChatFilesKept {
@@ -9,14 +11,15 @@ export interface ChatFilesKept {
   originalsKept: string[]
 }
 
-interface RefusedDelete {
-  response?: { data?: { detail?: { code?: string; files?: string[]; originals_kept?: string[] } } }
+interface KeptDetail {
+  files?: string[]
+  originals_kept?: string[]
 }
 
 /** The files named by a `chat_files_kept` refusal; null for any other error. */
 export function chatFilesKept(error: unknown): ChatFilesKept | null {
-  const detail = (error as RefusedDelete | null)?.response?.data?.detail
-  if (detail?.code !== 'chat_files_kept') return null
+  if (!isHttpError(error) || error.code !== 'chat_files_kept') return null
+  const detail = error.details?.detail as KeptDetail
   return { files: detail.files ?? [], originalsKept: detail.originals_kept ?? [] }
 }
 
