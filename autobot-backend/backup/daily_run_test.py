@@ -10,6 +10,7 @@ Each of a backend's workers made it, in the same second, into the same file.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,6 +23,7 @@ from autobot_shared.logging_once import reset_log_once
 from backup import daily_run
 
 _DONE = {"status": "success", "facts_count": 3}
+_FAILED = {"status": "error", "message": "down"}
 _SOON_MS = 100
 
 
@@ -134,12 +136,42 @@ async def test_a_backup_that_is_cut_off_is_not_recorded_as_a_failed_one(redis) -
     assert await daily_run.read_last_run() == {}
 
 
-async def test_a_failed_backup_is_recorded_and_not_made_again(redis) -> None:
-    due, backup = _now(), AsyncMock(return_value={"status": "error", "message": "down"})
-    for worker in "ab":
-        await _within(5, daily_run.make_daily_backup(due, backup, _lease(worker)))
+async def test_a_failed_backup_is_recorded_and_made_again_by_one_worker(redis, monkeypatch) -> None:
+    """#24142: the day counted as done, and nobody tried again until the next night."""
+    monkeypatch.setattr(daily_run, "RETRY_S", 0.05)
+    known: list[dict] = []
+
+    async def _fails_twice() -> dict:
+        known.append((await daily_run.read_last_run()).get("result"))
+        return _DONE if len(known) == 3 else _FAILED
+
+    due = _now()
+    await _within(5, *(daily_run.make_daily_backup(due, _fails_twice, _lease(name)) for name in "ab"))
+
+    assert known == [None, _FAILED, _FAILED], "the status tells of the failure until a backup is made"
+    assert (await daily_run.read_last_run())["result"] == _DONE
+
+
+@pytest.mark.parametrize(("seconds_ago", "made"), [(0, False), (3600, True)])
+async def test_a_failed_backup_is_made_again_only_after_the_pause(redis, seconds_ago: int, made: bool) -> None:
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    failed_at = (due - timedelta(seconds=seconds_ago)).isoformat()
+    record = {"due": due.isoformat(), "at": failed_at, "result": _FAILED}
+    await redis.set(daily_run.LAST_RUN_KEY, json.dumps(record))
+
+    assert await daily_run._make_and_record(due, backup) is made
+
+    assert backup.await_count == int(made)
+
+
+async def test_a_backup_that_failed_before_a_restart_is_made_up(redis) -> None:
+    due, backup = _now(), AsyncMock(return_value=_DONE)
+    record = {"due": due.isoformat(), "at": (due - timedelta(hours=1)).isoformat(), "result": _FAILED}
+    await redis.set(daily_run.LAST_RUN_KEY, json.dumps(record))
+
+    await _workers_start(due, backup)
+
     backup.assert_awaited_once()
-    assert (await daily_run.read_last_run())["result"]["status"] == "error"
 
 
 async def test_the_recorded_time_is_the_end_of_the_run_whose_result_is_recorded(redis, monkeypatch) -> None:
@@ -160,12 +192,12 @@ async def test_the_recorded_time_is_the_end_of_the_run_whose_result_is_recorded(
     monkeypatch.setattr(daily_run, "datetime", _Clock)
     for day, result in ((28, _DONE), (29, {"status": "error", "message": "disk full"})):
         clock[0] = datetime(2026, 12, day, 2, tzinfo=timezone.utc)
-        await _within(5, daily_run.make_daily_backup(clock[0], _takes_an_hour(result), _lease("a")))
+        await _within(5, daily_run._make_and_record(clock[0], _takes_an_hour(result)))
         last = await daily_run.read_last_run()
         assert (last["at"], last["result"]) == (f"2026-12-{day}T03:00:00+00:00", result)
 
 
-async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_worker(redis, monkeypatch) -> None:
+def _cannot_record(redis, monkeypatch) -> None:
     write = redis.set
 
     async def _set(key, *args, **kwargs):
@@ -174,6 +206,29 @@ async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_wo
         return await write(key, *args, **kwargs)
 
     monkeypatch.setattr(redis, "set", _set)
+
+
+async def test_a_failure_that_cannot_be_recorded_is_followed_by_the_pause_all_the_same(redis, monkeypatch) -> None:
+    _cannot_record(redis, monkeypatch)
+    monkeypatch.setattr(daily_run, "RETRY_S", 0.2)
+    clock, at = asyncio.get_running_loop().time, []
+
+    async def _fails_once() -> dict:
+        at.append(clock())
+        return _FAILED if len(at) == 1 else _DONE
+
+    await _within(5, daily_run.make_daily_backup(_now(), _fails_once, _lease("a")))
+    assert len(at) == 2 and at[1] - at[0] >= 0.15, "the lease is free again after 0.01 s"
+
+
+async def test_the_pause_ends_when_the_next_backup_is_due(redis) -> None:
+    due, backup = _now() - timedelta(days=1) + timedelta(seconds=0.2), AsyncMock(return_value=_FAILED)
+    await _within(5, daily_run.make_daily_backup(due, backup, _lease("a")))
+    backup.assert_awaited_once()
+
+
+async def test_a_backup_that_cannot_be_recorded_is_not_made_again_by_the_same_worker(redis, monkeypatch) -> None:
+    _cannot_record(redis, monkeypatch)
     backup = AsyncMock(return_value=_DONE)
     await _within(5, daily_run.make_daily_backup(_now(), backup, _lease("a")))
     backup.assert_awaited_once()

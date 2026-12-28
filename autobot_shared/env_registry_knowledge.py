@@ -146,6 +146,20 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BACKUP_RETRY_SECONDS",
+        type=int,
+        default=900,
+        description=(
+            "Seconds between a daily knowledge backup that failed and the next attempt to make it "
+            "(autobot-backend/backup/daily_run.py, #24142)."
+        ),
+        component="knowledge",
+        range=(60, 86400),
+    )
+)
+
 # Where the knowledge indexers (and every other regenerable cache) keep their caches (#19553).
 register_env_var(
     EnvVarSpec(
