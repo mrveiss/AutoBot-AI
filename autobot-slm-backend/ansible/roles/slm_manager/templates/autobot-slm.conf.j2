@@ -507,10 +507,13 @@ server {
 {% if autobot_internal_api_key %}
         proxy_set_header X-Internal-API-Key "{{ autobot_internal_api_key }}";
 {% endif %}
+        # #14965: the backend checks the caller's session itself, as it does
+        # for every request through /autobot-api/ below, so the session goes
+        # on in the same header.
+        proxy_set_header Authorization $slm_stream_authorization;
         # #16374 round 2: the backend only needs to know the client offered
         # "bearer" so its own accept() can echo a subprotocol back (RFC 6455
-        # 4.2.2 fails the handshake otherwise) — the token itself never
-        # reaches it.
+        # 4.2.2 fails the handshake otherwise).
         proxy_set_header Sec-WebSocket-Protocol "bearer";
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
