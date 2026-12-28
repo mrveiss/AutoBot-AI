@@ -21,7 +21,8 @@ import logging
 from typing import TYPE_CHECKING, Awaitable, Callable
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException, WebSocket
+from fastapi import HTTPException, WebSocket, WebSocketException
+from starlette.requests import HTTPConnection
 
 from autobot_shared.auth.device_capabilities import DeviceCapability
 from autobot_shared.auth.permissions import Permission, is_admin_role, role_has_permission
@@ -319,7 +320,15 @@ async def enforce_ws_remote_control_auth(
     if device_user is None:
         # No device credential presented — the ordinary path, unchanged.
         return await enforce_ws_authentication(websocket)
+    refusal = await _device_refusal(device_user, required)
+    if refusal is None:
+        return device_user
+    await _close_policy(websocket, refusal)
+    return None
 
+
+async def _device_refusal(device_user: dict, required: "tuple[DeviceCapability, ...]") -> "str | None":
+    """Why this paired device may not open the socket, logged, or ``None`` when it holds every capability."""
     from services.device_capabilities import evaluate_device_capabilities  # noqa: PLC0415
 
     device_id = str(device_user.get("device_id", ""))
@@ -332,15 +341,14 @@ async def enforce_ws_remote_control_auth(
             device_id,
             ",".join(sorted(c.value for c in required)),
         )
-        return device_user
+        return None
 
     logger.warning(
         "Rejected device credential on remote-control surface: device=%s reason=%s",
         device_id,
         decision.describe(),
     )
-    await _close_policy(websocket, f"Device capability denied ({decision.describe()})")
-    return None
+    return f"Device capability denied ({decision.describe()})"
 
 
 def _no_capability_requested(device_id: str) -> "DeviceCapabilityDecision":
@@ -415,20 +423,79 @@ async def enforce_ws_desktop_auth(websocket: WebSocket) -> "dict | None":
     )
     if user is None:
         return None
-    if user.get("device_id"):
-        # A paired device already passed the capability gate above against its
-        # own grant set; the role check below does not apply to it (#15146).
+    refusal = _role_refusal(user, Permission.MCP_DESKTOP_CONTROL)
+    if refusal is None:
         return user
-    if role_has_permission(user.get("role"), Permission.MCP_DESKTOP_CONTROL):
-        return user
+    await _close_policy(websocket, refusal)
+    return None
+
+
+def _role_refusal(user: dict, permission: Permission) -> "str | None":
+    """Why this caller's role may not open the socket, logged, or ``None`` when it holds *permission*.
+
+    A paired device already passed the capability gate against its own grant set; no role check applies to it (#15146).
+    """
+    if user.get("device_id") or role_has_permission(user.get("role"), permission):
+        return None
     logger.warning(
-        "Desktop socket denied: role %r lacks %s (user=%s)",
+        "WebSocket denied: role %r lacks %s (user=%s)",
         user.get("role"),
-        Permission.MCP_DESKTOP_CONTROL.value,
+        permission.value,
         user.get("username") or user.get("user_id"),
     )
-    await _close_policy(websocket, "Desktop access requires the desktop-control permission")
-    return None
+    return f"The {permission.value} permission is required"
+
+
+async def _guard_refusal(
+    websocket: WebSocket, required: "tuple[DeviceCapability, ...]", permission: "Permission | None"
+) -> "str | None":
+    """Why the handshake is refused, or ``None``: the origin, then who calls, then what the caller may do."""
+    try:
+        validate_ws_origin(websocket)
+    except PermissionError as exc:
+        logger.warning("Rejected WebSocket handshake: %s", exc)
+        return "Origin not allowed"
+    device_user = await _resolve_ws_device_credential(websocket)
+    if device_user is not None:
+        return await _device_refusal(device_user, required)
+    user = await _resolve_ws_user(websocket)
+    if user is None:
+        logger.warning("Rejected unauthenticated WebSocket handshake")
+        return "Authentication required"
+    return _role_refusal(user, permission) if permission is not None else None
+
+
+def ws_guard(
+    *required: DeviceCapability, permission: "Permission | None" = None
+) -> "Callable[[HTTPConnection], Awaitable[None]]":
+    """A dependency for ``APIRouter(dependencies=[Depends(...)])`` that guards every WebSocket route on it (#14963).
+
+    A route added later is covered without its author writing a check. A paired device needs every capability in
+    *required* (none named: no device gets in), a user needs *permission* if one is named. The refusal is raised before
+    the handler runs, so before ``accept()``, and an error on the way is a refusal. Checks that need the route's own
+    parameters, such as who owns a session, stay in the route.
+
+    HTTP routes on the same router pass: they carry their own dependency, and this one is no gate for them.
+    """
+
+    async def guard(connection: HTTPConnection) -> None:
+        if not isinstance(connection, WebSocket):
+            return
+        try:
+            refusal = await _guard_refusal(connection, required, permission)
+        except Exception as exc:
+            logger.warning("WebSocket guard error, refusing: %s", describe_failure(exc))
+            refusal = "Authentication required"
+        if refusal is not None:
+            raise WebSocketException(code=1008, reason=refusal)
+
+    return guard
+
+
+require_ws_terminal = ws_guard(DeviceCapability.TERMINAL)
+require_ws_desktop = ws_guard(
+    DeviceCapability.DESKTOP_VIEW, DeviceCapability.DESKTOP_INPUT, permission=Permission.MCP_DESKTOP_CONTROL
+)
 
 
 async def open_authenticated_ws(
