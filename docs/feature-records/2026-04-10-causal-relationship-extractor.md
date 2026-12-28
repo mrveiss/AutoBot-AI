@@ -52,7 +52,7 @@ Core cognifier implementing LLM-guided + NLP fallback extraction.
 Input: PipelineContext(chunks, entities, ...)
   ↓
 Mode Selection (auto/llm/nlp based on chunk count)
-  ├─ LLM Mode (small datasets): 
+  ├─ LLM Mode (small datasets):
   │   ├ Prompt-guided extraction (critical distinction: causality vs correlation)
   │   ├ Confidence thresholding (default min_confidence=0.7)
   │   └ Condition detection
@@ -118,7 +118,7 @@ async def query_causal_path(
 ) -> Dict[str, Any]:
     """
     Find causal paths: "What's the causal chain from X to Y?"
-    
+
     Returns:
     {
         "found": true,

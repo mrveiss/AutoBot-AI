@@ -160,14 +160,14 @@ class _FakeKB:
     def __init__(self, facts):
         self._facts = facts
 
-    async def search(self, query, top_k=20):
+    async def search(self, query, top_k=20, filters=None):
         # Assign descending scores; return RankedResult-shaped fact dicts.
         out = []
         for i, f in enumerate(self._facts):
             out.append({"content": f["content"], "metadata": f["metadata"], "score": 0.9 - 0.3 * i})
         return out[:top_k]
 
-    async def get_all_facts(self):
+    async def get_all_facts(self, **_):
         return self._facts
 
 

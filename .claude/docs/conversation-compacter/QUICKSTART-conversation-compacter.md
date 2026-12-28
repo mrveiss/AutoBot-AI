@@ -17,7 +17,7 @@ Summarize. Preserve: [current task], todos, blockers, file paths.
 ```markdown
 # Summary - 2025-10-22
 ## Context
-PROJECT: AutoBot | ARCH: 5-VM distributed
+PROJECT: AutoBot | ARCH: role-based, any number of machines
 ## Status
 DONE: [achievements] | WIP: [active] | BLOCKED: [none]
 ## Todos

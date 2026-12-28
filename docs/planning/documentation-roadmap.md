@@ -23,7 +23,7 @@ AutoBot's documentation underwent a systematic review to identify gaps that coul
 | 3 | No Disaster Recovery Documentation | Critical | ✅ Complete | [docs/operations/disaster-recovery.md](operations/disaster-recovery.md) |
 | 4 | No Database Schema Documentation | High | ✅ Complete | [docs/architecture/redis-schema.md](architecture/redis-schema.md) |
 | 5 | Missing Scaling Strategy Documentation | High | ✅ Complete | [docs/operations/scaling-strategy.md](operations/scaling-strategy.md) |
-| 6 | No Documentation Versioning | Medium | ✅ Complete | [docs/changelog/CHANGELOG.md](../changelog/CHANGELOG.md) |
+| 6 | No Documentation Versioning | Medium | ✅ Complete | [Documentation history](../feature-records/DOCUMENTATION_HISTORY.md) (closed at 1.4.1) |
 
 ---
 
@@ -37,7 +37,7 @@ Created a formal ADR system with 5 foundational decisions documented:
 
 | ADR | Title | Status |
 |-----|-------|--------|
-| [ADR-001](adr/001-distributed-vm-architecture.md) | Distributed 6-VM Architecture | Accepted |
+| [ADR-001](adr/001-distributed-vm-architecture.md) | Distributed VM architecture (historical) | Superseded by [ADR-010](adr/010-role-separation-count-agnostic-placement.md) |
 | [ADR-002](adr/002-redis-database-separation.md) | Redis Database Separation Strategy | Accepted |
 | [ADR-003](adr/003-npu-integration-strategy.md) | NPU Hardware Acceleration Integration | Accepted |
 | [ADR-004](adr/004-chat-workflow-architecture.md) | Chat Workflow and Message Processing | Accepted |
@@ -143,7 +143,7 @@ Created comprehensive scaling playbooks for every deployment role:
 
 ### 6. Documentation Versioning ✅
 
-**Location**: [docs/changelog/CHANGELOG.md](../changelog/CHANGELOG.md)
+**Location**: [docs/feature-records/DOCUMENTATION_HISTORY.md](../feature-records/DOCUMENTATION_HISTORY.md), closed at version 1.4.1 (#15191)
 
 Implemented a changelog system tracking all documentation changes:
 
