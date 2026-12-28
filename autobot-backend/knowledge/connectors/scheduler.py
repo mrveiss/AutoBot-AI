@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_scan import scan_keys
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.security.failure_description import describe_failure
 from knowledge.connectors.sync_lease import ConnectorSyncBusy, ConnectorSyncUnavailable, connector_sync_lease
 
 logger = get_logger(__name__)
@@ -294,13 +295,29 @@ class ConnectorScheduler:
             except Exception as exc:
                 logger.error("Scheduler loop error for connector %s: %s", connector_id, exc)
 
-    async def _trigger_sync(self, connector_id: str) -> None:
-        """Look up the connector instance and run an incremental sync."""
+    async def _current_instance(self, connector_id: str):
+        """The instance to run, with the connector's current settings; None (logged) when this run is skipped."""
         from knowledge.connectors.registry import ConnectorRegistry
 
-        connector = ConnectorRegistry.get(connector_id)
+        try:
+            connector = await ConnectorRegistry.current(connector_id)
+        except ConnectorSyncBusy:
+            logger.info("Scheduled sync skipped: connector %s is being changed", connector_id)
+            return None
+        except ConnectorSyncUnavailable:
+            logger.warning("Scheduled sync skipped: Redis is unavailable for connector %s", connector_id)
+            return None
+        except Exception as exc:
+            logger.error("Scheduled sync skipped: %s could not be read: %s", connector_id, describe_failure(exc))
+            return None
         if connector is None:
             logger.warning("Scheduled sync: connector %s not in registry - skipping", connector_id)
+        return connector
+
+    async def _trigger_sync(self, connector_id: str) -> None:
+        """Look up the connector instance and run an incremental sync."""
+        connector = await self._current_instance(connector_id)
+        if connector is None:
             return
 
         logger.info("Scheduler triggering sync for connector %s", connector_id)

@@ -30,6 +30,7 @@ import inspect
 import json
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -42,6 +43,8 @@ from api._connector_auth_validation import (
     served_config,
     validated_connector_auth,
 )
+from api._connector_instances import load_or_create_instance as _load_or_create_instance
+from api._connector_instances import rebuild_after_edit, refresh_instance
 from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
 from api._connector_keys import is_config_key as _is_config_key
 from api._connector_keys import record_data
@@ -299,17 +302,6 @@ async def _oauth_full_config(cfg: ConnectorConfig, auth_cls: type, owner_id: str
     return {**cfg.config, token_field: access_token}
 
 
-async def _load_or_create_instance(cfg: ConnectorConfig):
-    """Return existing instance or create+register a new one (Issue #1254)."""
-    existing = ConnectorRegistry.get(cfg.connector_id)
-    if existing is not None:
-        existing.config = cfg
-        return existing
-    instance = await ConnectorRegistry.create(cfg)
-    ConnectorRegistry.add_instance(instance)
-    return instance
-
-
 async def _record_failed_sync(connector_id: str, started_at: datetime, stage: str, reason: str | None = None) -> None:
     """A failed run leaves a history entry, so the panel can say so (#19714). The details stay in the log."""
     entry = {
@@ -373,6 +365,12 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
             "sources_done": sync_result.sources_done,
         }
         await _append_history(connector_id, history_entry)
+
+
+# A scheduled sync brings its instance up to date first; the scheduler cannot import this layer (#24171).
+ConnectorRegistry.set_refresher(
+    partial(refresh_instance, load=_load_connector, merge=_cfg_with_credentials, record_failure=_record_failed_sync)
+)
 
 
 # --- API endpoints ---
@@ -575,7 +573,7 @@ async def _hydrate_all_instances() -> None:
     for cid in ids:
         try:
             cfg = await _load_connector(cid)
-            if cfg is None:
+            if cfg is None or ConnectorRegistry.get(cid) is not None:  # this config has no credential to compare
                 continue
             await _load_or_create_instance(cfg)
         except Exception as exc:  # noqa: BLE001 — isolate bad records per Issue #5055
@@ -616,10 +614,7 @@ async def update_connector(connector_id: str, request: UpdateConnectorRequest):
     _apply_updates(cfg, request)
     await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
 
-    instance = ConnectorRegistry.get(connector_id)
-    if instance is not None:
-        instance.config = cfg
-
+    await rebuild_after_edit(cfg, _cfg_with_credentials)
     await _reschedule(cfg)
     logger.info("Updated connector %s", connector_id)
     return {"connector_id": connector_id, "config": _cfg_to_dict(cfg)}

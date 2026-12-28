@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Type
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Mapping, Type
 
 from redis.exceptions import WatchError
 
@@ -107,6 +107,20 @@ class ConnectorRegistry:
     _connectors: Dict[str, "Type"] = {}
     # connector_id → live instance
     _instances: Dict[str, "object"] = {}
+    # Set by the layer that reads records and credentials; brings one cached instance up to date.
+    _refresher: "Callable[[str], Awaitable[None]] | None" = None
+
+    @classmethod
+    def set_refresher(cls, refresher: "Callable[[str], Awaitable[None]]") -> None:
+        """Register how a cached instance is brought up to date before it runs on its own."""
+        cls._refresher = refresher
+
+    @classmethod
+    async def current(cls, connector_id: str) -> object | None:
+        """The cached instance, brought up to date first; None when this worker has none."""
+        if cls._refresher is not None and connector_id in cls._instances:
+            await cls._refresher(connector_id)
+        return cls.get(connector_id)
 
     @classmethod
     def register(cls, connector_type: str):
