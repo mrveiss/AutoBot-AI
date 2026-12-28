@@ -14,7 +14,7 @@ This guide provides detailed instructions for AutoBot's distributed, role-based 
 
 **Key Location**: `~/.ssh/autobot_key` (4096-bit RSA)
 
-**Configured for all 5 VMs**:
+**Configured on every machine that carries a role**, for example:
 
 - `frontend` (<frontend-ip>)
 - `npu-worker` (<npu-ip>)

@@ -976,7 +976,7 @@ async def get_backup_status(
                 "message": "Backup scheduler not initialized",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
             }
-        status = scheduler.get_status()
+        status = await scheduler.get_status()
         status["timestamp"] = datetime.now(tz=timezone.utc).isoformat()
         return status
     except Exception as e:

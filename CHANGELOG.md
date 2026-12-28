@@ -2,6 +2,8 @@
 
 All notable changes to this project will be documented in this file.
 
+Generated from the commit history at each release: do not edit it. Release notes are written as fragments in `changelog/unreleased/`.
+
 ## [Unreleased]
 
 ### Bug Fixes

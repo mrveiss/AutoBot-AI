@@ -212,10 +212,11 @@ REGISTRY: list[ScheduledJob] = [
         name="BackupScheduler",
         interval_seconds=86400,
         owner_file="backup/scheduler.py",
-        runtime="asyncio_per_worker",
+        runtime="leader_elected",
         description=(
             "Daily knowledge-base backup. Wakes once per day at AUTOBOT_BACKUP_SCHEDULE_HOUR "
-            "(default 02:00 UTC) and calls KnowledgeBase.create_backup(). "
+            "(default 02:00 UTC); the worker that gets the lease (backup/daily_run.py) calls "
+            "KnowledgeBase.create_backup(), and its result is shared with the others (GH#24082). "
             "Implemented in GH#7912."
         ),
         startup_marker="_init_backup_scheduler",
