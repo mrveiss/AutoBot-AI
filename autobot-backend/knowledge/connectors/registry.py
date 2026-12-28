@@ -117,8 +117,8 @@ class ConnectorRegistry:
 
     @classmethod
     async def current(cls, connector_id: str) -> object | None:
-        """The cached instance, brought up to date first; None when this worker has none."""
-        if cls._refresher is not None and connector_id in cls._instances:
+        """The instance, built or brought up to date by the refresher first (#24171); None when there is none."""
+        if cls._refresher is not None:
             await cls._refresher(connector_id)
         return cls.get(connector_id)
 

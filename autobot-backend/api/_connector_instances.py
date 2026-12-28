@@ -38,6 +38,14 @@ async def load_or_create_instance(cfg: ConnectorConfig):
     return instance
 
 
+async def drop_if_deleted(connector_id: str, load: Callable) -> bool:
+    """True, with the instance dropped, when the record went while the instance was being built (#24171)."""
+    if await load(connector_id) is not None:
+        return False
+    ConnectorRegistry.remove_instance(connector_id)
+    return True
+
+
 async def refresh_instance(connector_id: str, load: Callable, merge: Callable, record_failure: Callable) -> None:
     """Bring this worker's instance up to the stored record and credential (before a scheduled sync).
 
@@ -52,6 +60,7 @@ async def refresh_instance(connector_id: str, load: Callable, merge: Callable, r
             return
         stage = "starting the connector"
         await load_or_create_instance(cfg)
+        await drop_if_deleted(connector_id, load)
     except ConnectorChangeRefused as exc:
         raise (exc.__cause__ or exc) from None
     except Exception:

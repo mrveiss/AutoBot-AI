@@ -120,6 +120,26 @@ async def test_a_scheduled_sync_uses_an_edit_made_on_another_worker(redis):
 
 
 @pytest.mark.asyncio
+async def test_a_scheduled_sync_builds_the_instance_this_worker_does_not_have(redis):
+    _seed(redis, _cfg())
+
+    assert await _scheduled_run() == [_OLD]
+
+
+@pytest.mark.asyncio
+async def test_an_instance_built_after_its_record_went_is_not_kept(redis):
+    _seed(redis, _cfg())
+
+    async def merge(cfg, auth_cls):
+        redis.delete("connector:c1")
+        return cfg
+
+    await _refresher(merge=merge)("c1")
+
+    assert ConnectorRegistry.get("c1") is None
+
+
+@pytest.mark.asyncio
 async def test_a_scheduled_sync_is_skipped_while_the_connector_is_changing(redis):
     _seed(redis, _cfg())
     await instances.load_or_create_instance(await mod._load_connector("c1"))

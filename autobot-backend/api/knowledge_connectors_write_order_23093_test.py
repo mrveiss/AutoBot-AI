@@ -308,6 +308,16 @@ async def test_create_with_a_failed_connection_test_stores_and_deletes_nothing(s
 
 
 @pytest.mark.asyncio
+async def test_create_whose_connection_test_raises_keeps_no_instance(secrets, redis):
+    with _create_route() as load, patch.object(mod.ConnectorRegistry, "remove_instance") as remove:
+        load.return_value.test_connection.side_effect = OSError("unreachable")
+        await _refused(_post(), 500)
+
+    remove.assert_called_once()
+    assert _connector_ids(redis) == [] and _active(secrets) == []
+
+
+@pytest.mark.asyncio
 async def test_create_with_a_failed_store_write_leaves_no_connector_and_saving_again_makes_one(secrets, redis):
     with _create_route(), patch.object(mod.ConnectorRegistry, "remove_instance") as remove:
         with patch.object(secrets, "create_secret", side_effect=_disk_full):
@@ -458,7 +468,8 @@ async def test_a_manual_sync_that_finds_the_connector_still_changing_is_recorded
 
 
 @pytest.mark.asyncio
-async def test_a_test_waits_for_a_lease_held_only_for_a_moment(store, redis):
+@pytest.mark.parametrize("call", ["test", "sync"])
+async def test_a_test_or_manual_sync_waits_for_a_lease_held_only_for_a_moment(store, redis, call):
     _seed(redis, _record(await _existing_secret(store)))
     lease = await sync_lease.claim_connector_write("c1")
 
@@ -466,10 +477,11 @@ async def test_a_test_waits_for_a_lease_held_only_for_a_moment(store, redis):
         await asyncio.sleep(0.3)
         await lease.release()
 
+    pressed = mod.test_connector_connection("c1") if call == "test" else mod.trigger_sync("c1", BackgroundTasks())
     with _tested_with(AsyncMock(return_value=True)):
-        answer, _ = await asyncio.gather(mod.test_connector_connection("c1"), give_back())
+        answer, _ = await asyncio.gather(pressed, give_back())
 
-    assert answer == {"connector_id": "c1", "healthy": True}
+    assert answer["connector_id"] == "c1"
 
 
 @pytest.mark.asyncio

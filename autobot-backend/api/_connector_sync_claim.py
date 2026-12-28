@@ -76,20 +76,25 @@ async def write_lease(connector_id: str) -> AsyncIterator[None]:
         yield
 
 
+async def _while_held(attempt: Callable) -> Any:
+    """Run *attempt*, trying again for a moment while somebody else holds the write lease."""
+    deadline = time.monotonic() + _READ_WAIT_S
+    while True:
+        try:
+            return await attempt()
+        except ConnectorChangeRefused as exc:
+            if exc.status_code != 409 or time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(_READ_RETRY_S)
+
+
 async def read_pair(connector_id: str, load: Callable, merge: Callable) -> Any:
     """The connector's record with its credential, both from the same side of any edit; None when there is none.
 
     The write lease covers the two reads only. An OAuth token is resolved after it, since that may call the provider.
     A lease that is held is retried for a moment before the read is refused.
     """
-    deadline = time.monotonic() + _READ_WAIT_S
-    while True:
-        try:
-            return await _read_once(connector_id, load, merge)
-        except ConnectorChangeRefused as exc:
-            if exc.status_code != 409 or time.monotonic() >= deadline:
-                raise
-        await asyncio.sleep(_READ_RETRY_S)
+    return await _while_held(functools.partial(_read_once, connector_id, load, merge))
 
 
 async def _read_once(connector_id: str, load: Callable, merge: Callable) -> Any:
@@ -104,11 +109,15 @@ async def _read_once(connector_id: str, load: Callable, merge: Callable) -> Any:
     return await merge(cfg, auth_cls)
 
 
+async def _pass_write_lease(connector_id: str) -> None:
+    async with write_lease(connector_id):
+        pass
+
+
 async def refuse_while_changing(connector_id: str, lease: LeaderLease) -> None:
     """The Sync button's refusal while the connector is being changed; the sync lease is given back."""
     try:
-        async with write_lease(connector_id):
-            pass
+        await _while_held(functools.partial(_pass_write_lease, connector_id))
     except ConnectorChangeRefused:
         await lease.release()
         raise

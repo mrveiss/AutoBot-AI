@@ -43,6 +43,7 @@ from api._connector_auth_validation import (
     served_config,
     validated_connector_auth,
 )
+from api._connector_instances import drop_if_deleted
 from api._connector_instances import load_or_create_instance as _load_or_create_instance
 from api._connector_instances import rebuild_after_edit, refresh_instance
 from api._connector_keys import _REDIS_KEY_PREFIX, _connector_key, _delete_connector_keys, _history_key
@@ -333,6 +334,8 @@ async def _run_sync_background(connector_id: str, incremental: bool) -> None:
 
     try:
         instance = await _load_or_create_instance(cfg)
+        if await drop_if_deleted(connector_id, _load_connector):
+            return
     except Exception as exc:
         logger.error("Background sync: could not start %s: %s", connector_id, exc, exc_info=True)
         await _record_failed_sync(connector_id, started_at, "starting the connector")
@@ -488,17 +491,15 @@ async def create_connector(
     # For the connection test pass full config with credentials reconstructed.
     test_cfg = pending.with_credentials(cfg) if pending else await _cfg_with_credentials(cfg, auth_cls)
     instance = await _load_or_create_instance(test_cfg)
-    healthy = await instance.test_connection()
-    if not healthy:
-        ConnectorRegistry.remove_instance(connector_id)
-        raise HTTPException(
-            status_code=400,
-            detail="Connection test failed — verify connector config and target availability",
-        )
     try:
+        if not await instance.test_connection():
+            raise HTTPException(
+                status_code=400,
+                detail="Connection test failed — verify connector config and target availability",
+            )
         await save_with_credential(cfg, pending, _save_connector)  # record first (#23093)
     except Exception:
-        ConnectorRegistry.remove_instance(connector_id)  # it was only made for the test above
+        ConnectorRegistry.remove_instance(connector_id)  # it was only made for the test above (#24171)
         raise
     return await _finish_create(cfg, request, background_tasks)
 
@@ -576,6 +577,7 @@ async def _hydrate_all_instances() -> None:
             if cfg is None or ConnectorRegistry.get(cid) is not None:  # this config has no credential to compare
                 continue
             await _load_or_create_instance(cfg)
+            await drop_if_deleted(cid, _load_connector)
         except Exception as exc:  # noqa: BLE001 — isolate bad records per Issue #5055
             logger.warning("Skipping corrupted connector %s: %s", cid, exc)
 
@@ -643,8 +645,8 @@ async def delete_connector(connector_id: str):
 
     scheduler = get_connector_scheduler()
     await scheduler.stop(connector_id)
-    ConnectorRegistry.remove_instance(connector_id)
     await _delete_connector_keys(connector_id)
+    ConnectorRegistry.remove_instance(connector_id)  # after the record, so a build in between is dropped (#24171)
     logger.info("Deleted connector %s", connector_id)
 
 
@@ -660,6 +662,8 @@ async def test_connector_connection(connector_id: str):
     if cfg is None:
         raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
     instance = await _load_or_create_instance(cfg)
+    if await drop_if_deleted(connector_id, _load_connector):
+        raise HTTPException(status_code=404, detail=ERR_CONNECTOR_NOT_FOUND)
     try:
         healthy = await instance.test_connection()
     except Exception as exc:

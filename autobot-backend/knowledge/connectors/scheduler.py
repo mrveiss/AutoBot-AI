@@ -101,6 +101,7 @@ class ConnectorScheduler:
 
     def __init__(self) -> None:
         self._tasks: Dict[str, asyncio.Task] = {}
+        self._intervals: Dict[str, int] = {}  # what each task runs at
         # GH#12835: leader election lives in autobot_shared.leader_lease, shared
         # with skill_distillation_scheduler. Only the key and database are ours.
         self._lease = LeaderLease(key=_LEADER_KEY, database="knowledge", label="Connector scheduler")
@@ -206,7 +207,7 @@ class ConnectorScheduler:
     # ------------------------------------------------------------------
 
     async def _reconcile_schedules(self) -> None:
-        """Sync local asyncio tasks with Redis: start missing ones, cancel orphaned ones."""
+        """Sync local asyncio tasks with Redis: start missing or re-timed ones, cancel orphaned ones."""
         redis = await get_async_redis_client(database="knowledge")
         if redis is None:
             return
@@ -222,7 +223,8 @@ class ConnectorScheduler:
 
             for cid, interval in persisted.items():
                 task = self._tasks.get(cid)
-                if task is None or task.done():
+                # Another worker may have changed the interval of a running task (#24171).
+                if task is None or task.done() or self._intervals.get(cid) != interval:
                     await self._start_local_task(cid, interval)
 
             orphaned = [cid for cid in list(self._tasks) if cid not in persisted]
@@ -243,6 +245,7 @@ class ConnectorScheduler:
             name="connector-scheduler-%s" % connector_id,
         )
         self._tasks[connector_id] = task
+        self._intervals[connector_id] = interval
 
     async def _cancel_local_task(self, connector_id: str) -> None:
         task = self._tasks.pop(connector_id, None)
