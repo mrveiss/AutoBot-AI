@@ -12,7 +12,7 @@
  * the edge of the TTL still waits a full TTL for the action to complete. A rejected, withdrawn or expired approval
  * drops the watch without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a
  * page that never receives the event (navigation, a missed WebSocket). The completion event is not replayed on a
- * reconnect (`PersistStrategy.NONE`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry
+ * reconnect (`PersistStrategy.BOTH`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry
  * loop -- before the watch is forgotten.
  */
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'

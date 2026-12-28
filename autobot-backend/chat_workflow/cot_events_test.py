@@ -448,7 +448,7 @@ class TestSessionScopedPublishing:
                 calls.append((channel, event_type, payload))
 
         fake = types.ModuleType("events.bus")
-        fake.PersistStrategy = types.SimpleNamespace(NONE="none")
+        fake.PersistStrategy = types.SimpleNamespace(BOTH="both")
         fake.get_event_bus = _Bus
         events_pkg = types.ModuleType("events")
         events_pkg.bus = fake

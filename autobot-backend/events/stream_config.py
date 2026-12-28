@@ -12,6 +12,10 @@ from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_int_clamped
 
+#: Approximate MAXLEN of the main Redis stream, which holds the events of all tasks.
+MAIN_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_MAX_LENGTH", 10000, 1, 10_000_000)
+#: Seconds a per-task stream lives after its last event (24 hours by default).
+TASK_STREAM_TTL_SECONDS = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_TTL_SECONDS", 86400, 1, 31_536_000)
 #: Approximate MAXLEN of each per-task Redis stream, mirroring ``max_stream_length`` on the global one.
 TASK_STREAM_MAX_LENGTH = env_int_clamped("AUTOBOT_EVENT_STREAM_TASK_MAX_LENGTH", 1000, 1, 1_000_000)
 #: Seconds an event payload hash (and the deletion-index entry of its id) lives in Redis (7 days by default).
@@ -40,9 +44,9 @@ class EventStreamConfig:
     event_hash_prefix: str = "autobot:events:data:"
 
     # Retention settings
-    max_stream_length: int = 10000  # Maximum events in main stream
+    max_stream_length: int = MAIN_STREAM_MAX_LENGTH  # Approximate maximum events in the main stream
     max_task_stream_length: int = TASK_STREAM_MAX_LENGTH  # Approximate maximum events per task stream (#23256)
-    task_stream_ttl: int = 86400  # 24 hours TTL for task streams
+    task_stream_ttl: int = TASK_STREAM_TTL_SECONDS  # TTL for task streams
     event_data_ttl: int = EVENT_DATA_TTL_SECONDS  # TTL for event data (env-backed)
 
     # Performance
