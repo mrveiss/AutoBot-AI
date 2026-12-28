@@ -237,6 +237,17 @@ describe('useComposerVoice with AutoBot\'s own recognition (#20094)', () => {
     expect(FakeRecognition.last).toBe(browser)
   })
 
+  it('does not open the microphone again when the network is missed only after Stop', () => {
+    browserSpeechChosen.value = true
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    toggleVoiceInput()
+    FakeRecognition.last!.onerror!({ error: 'network' })
+    expect(isVoiceRecording.value).toBe(false)
+    expect(FakeRecorder.last).toBeNull()
+    expect(showToast).toHaveBeenCalledWith('chat.voice.session.transcriptionFailed', 'error')
+  })
+
   it('stops the browser\'s recogniser when the choice is withdrawn', async () => {
     browserSpeechChosen.value = true
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))

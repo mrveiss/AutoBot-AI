@@ -806,7 +806,8 @@ export function useVoiceConversation() {
       _handleBargeIn()
       return
     }
-    if (state.value !== 'idle') return
+    // Realtime has a live connection of its own: a recording beside it would be answered twice (#20094).
+    if (state.value !== 'idle' || mode.value === 'realtime-webrtc') return
     unlockAudio()
     if (mode.value === 'hands-free') {
       _startSpeechDetector()
@@ -818,9 +819,10 @@ export function useVoiceConversation() {
   function stopListening(): void {
     if (_recording) {
       _recording.finish()
-    } else if (_recognition) {
+    } else if (_recognition && mode.value !== 'full-duplex') {
       _recognition.stop()
     } else {
+      _stopRecognition() // silenced, because the end of a full-duplex recogniser starts the next one
       _stopSpeechDetector()
       state.value = 'idle'
     }

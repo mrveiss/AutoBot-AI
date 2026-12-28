@@ -190,6 +190,29 @@ describe('with the user\'s choice', () => {
     expect(voice.state.value).toBe('listening')
   })
 
+  it('full-duplex goes on when the browser ends by itself, and stays stopped after a tap', async () => {
+    setBrowserSpeechChosen(true)
+    const voice = converse('full-duplex')
+    voice.startListening()
+    FakeRecognition.made[0].onend!()
+    await vi.waitFor(() => expect(FakeRecognition.made).toHaveLength(2))
+    expect(voice.state.value).toBe('listening')
+
+    voice.stopListening()
+    await new Promise((resolve) => setTimeout(resolve, 150)) // longer than the restart takes
+    expect(voice.state.value).toBe('idle')
+    expect(FakeRecognition.made).toHaveLength(2)
+  })
+
+  it('realtime starts no recogniser and no recording of its own', () => {
+    setBrowserSpeechChosen(true)
+    const voice = converse('realtime-webrtc')
+    voice.toggleListening()
+    expect(FakeRecognition.made).toHaveLength(0)
+    expect(FakeRecorder.last).toBeNull()
+    expect(voice.state.value).toBe('idle')
+  })
+
   it('goes over to AutoBot\'s own when the browser\'s has no network', async () => {
     setBrowserSpeechChosen(true)
     const voice = converse('walkie-talkie')

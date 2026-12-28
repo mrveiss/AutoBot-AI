@@ -127,9 +127,12 @@ export function useComposerVoice(messageText: Ref<string>) {
       },
       offline: () => {
         if (!current()) return
+        const spoken = stopping
         clear()
         browserSpeechOffline()
-        startVoiceRecording() // goes on with AutoBot's own recognition
+        // Already stopped: the words are lost, and the microphone does not open again without a press.
+        if (spoken) showToast(t('chat.voice.session.transcriptionFailed'), 'error')
+        else startVoiceRecording() // goes on with AutoBot's own recognition
       },
     }
   }
