@@ -110,6 +110,8 @@ const container = ref<HTMLElement | null>(null)
 const graph = shallowRef<ForceGraph3DInstance | null>(null)
 // Issue #3370: ResizeObserver tracks container size changes; disconnected in disposeGraph()
 let resizeObserver: ResizeObserver | null = null
+// A theme or accent change is an attribute on the document element; disconnected in disposeGraph()
+let themeObserver: MutationObserver | null = null
 
 const isEmpty = computed(() => props.entities.length === 0)
 
@@ -185,7 +187,7 @@ function initGraph(): void {
       const sprite = new SpriteText(n.name)
       sprite.color = getCssVar('--text-primary', '#e2e8f0')
       sprite.textHeight = 5
-      sprite.backgroundColor = 'rgba(15, 23, 42, 0.75)'
+      sprite.backgroundColor = getCssVar('--bg-card', '#1e293b')
       sprite.padding = 2
       sprite.borderRadius = 3
       // SpriteText extends THREE.Sprite — position is inherited from Object3D
@@ -220,6 +222,12 @@ function initGraph(): void {
   })
   resizeObserver.observe(container.value)
 
+  // The canvas is painted once, so a new theme has to draw the background, the nodes and their labels again
+  themeObserver = new MutationObserver(() => {
+    graph.value?.backgroundColor(getCssVar('--bg-primary', '#0f172a')).refresh()
+  })
+  themeObserver.observe(document.documentElement, { attributeFilter: ['data-theme', 'data-theme-variant', 'data-accent', 'class'] })
+
   logger.debug('3D graph initialized', { nodes: props.entities.length, links: props.edges.length })
 }
 
@@ -235,6 +243,8 @@ function disposeGraph(): void {
     resizeObserver.disconnect()
     resizeObserver = null
   }
+  themeObserver?.disconnect()
+  themeObserver = null
 
   if (!graph.value) return
 
