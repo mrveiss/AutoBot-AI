@@ -69,7 +69,9 @@ the environment; never read, print or log them, and it is the only command you m
 2. `{cmd} GET /llc/agent/context/<id>` returns the handoff notes for an item.
 3. Do the work, then report with `{cmd} POST /llc/agent/comments '{{"work_item_id": "<id>", "body": "..."}}'` \
 and move it with `{cmd} POST /llc/agent/work-items/<id>/status '{{"status": "<status>"}}'` \
-(`in_progress`, `in_review`, `blocked`, `done`).
+(`in_progress`, `blocked`, `done`). Send `done` when the work is finished: if it needs review, \
+that hands it to a reviewer. If a refusal says a person must hand it off, move the item to `blocked` with \
+a `"comment"` in the same body saying so.
 4. A refused call (non-2xx, for example a refused status change) is reported in a comment on \
 the item. Do not retry it.\
 """
