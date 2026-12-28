@@ -4,12 +4,13 @@
 # Author: mrveiss
 """Every uploaded container is read by a limited process; a bad one fails there and harms nothing (#13615)."""
 
+import asyncio
 import os
 import shutil
 import subprocess  # nosec B404  # builds the test's own input
 import wave
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -34,23 +35,53 @@ def _garbage_mkv(path) -> str:
     return str(path)
 
 
+@pytest.fixture
+def spawned(monkeypatch) -> list[list[str]]:
+    """The argv of every child really started, in order."""
+    seen: list[list[str]] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def record(*argv, **kwargs):
+        seen.append(list(argv))
+        return await spawn(*argv, **kwargs)
+
+    monkeypatch.setattr(ffmpeg_limits.asyncio, "create_subprocess_exec", record)
+    return seen
+
+
+def _assert_confined(argv: list[str]) -> None:
+    """Run what stood in front of the decoder again, around a program that reports its limits and interfaces."""
+    at = next(index for index, part in enumerate(argv) if os.path.basename(part) == "ffmpeg")
+    report = [*argv[:at], "cat", "/proc/self/limits", "/proc/self/net/dev"]
+    if not os.path.exists("/proc/self/limits"):
+        return
+    out = subprocess.run(report, capture_output=True, text=True, check=True, timeout=30).stdout  # nosec B603
+    if shutil.which("prlimit"):
+        space = next(line for line in out.splitlines() if line.startswith("Max address space"))
+        assert str(ffmpeg_limits.limits_for(0)["RLIMIT_AS"]) in space.split()
+    if ffmpeg_limits._probe_network_prefix():
+        assert [line.split(":")[0].strip() for line in out.splitlines() if "|" not in line and ":" in line] == ["lo"]
+
+
 @needs_ffmpeg
 @pytest.mark.asyncio
-async def test_a_valid_mkv_yields_its_audio(tmp_path):
+async def test_a_valid_mkv_yields_its_audio(tmp_path, spawned):
     out = await FFmpegService().extract_audio(_mkv(tmp_path / "talk.mkv"), str(tmp_path / "out.wav"))
     with wave.open(out, "rb") as decoded:
         assert decoded.getnframes() / decoded.getframerate() == pytest.approx(2.0, abs=0.1)
+    _assert_confined(spawned[-1])
 
 
 @needs_ffmpeg
 @pytest.mark.asyncio
-async def test_a_malformed_mkv_fails_and_the_next_file_still_decodes(tmp_path):
+async def test_a_malformed_mkv_fails_and_the_next_file_still_decodes(tmp_path, spawned):
     broken = _garbage_mkv(tmp_path / "broken.mkv")
     service = FFmpegService()
     with pytest.raises(RuntimeError):
         await service.extract_audio(broken, str(tmp_path / "broken.wav"))
     assert not (tmp_path / "broken.wav").exists()
     assert await service.extract_audio(_mkv(tmp_path / "talk.mkv"), str(tmp_path / "out.wav"))
+    _assert_confined(spawned[0])  # the child that read the broken file
 
 
 @needs_ffmpeg
@@ -132,3 +163,21 @@ def test_the_probe_reads_with_the_demuxer_of_the_content(tmp_path):
     source.write_bytes(b"OggS" + bytes(16))
     command = ffmpeg_service._probe_command(str(source), "-show_entries", "format=duration")
     assert command[command.index("-f") + 1] == "ogg"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("required", "refused"), [(True, True), (False, False)])
+async def test_limits_that_cannot_be_set_refuse_the_file_where_they_are_required(
+    tmp_path, monkeypatch, required, refused
+):
+    _spawned(monkeypatch, programs=(), isolated=[])
+    reap = AsyncMock()
+    monkeypatch.setattr(ffmpeg_limits, "_limit_after_start", lambda _pid, _size: False)
+    monkeypatch.setattr(ffmpeg_limits, "kill_and_reap", reap)
+    monkeypatch.setattr(ffmpeg_limits, "_LIMITS_REQUIRED", required)
+    if refused:
+        with pytest.raises(DecodingLimitError):
+            await _run(tmp_path)
+    else:
+        await _run(tmp_path)
+    assert reap.await_count == int(refused)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -58,8 +59,20 @@ async def read_capped_audio(
     data = b"".join(chunks)
     if data:  # an empty body is the route's own 400
         hint = _checked_name(upload, name_from_mime) or ""
-        _require_content(data, upload.filename or "", hint, content_code)
+        await asyncio.to_thread(_require_content, data, upload.filename or "", hint, content_code)
     return data
+
+
+def judged_mime(upload: UploadFile) -> str:
+    """The type a voice upload was accepted as, for the steps that see no file name.
+
+    MP3 alone is judged partly by its name, so that name is what has to travel on.
+    """
+    from media.audio.container import claimed_extension  # noqa: PLC0415 -- not inert
+
+    if claimed_extension(upload.filename or "") == ".mp3":
+        return "audio/mpeg"
+    return upload.content_type or "audio/webm"
 
 
 def _require_content(data: bytes, filename: str, hint: str, code: str | None = None) -> None:

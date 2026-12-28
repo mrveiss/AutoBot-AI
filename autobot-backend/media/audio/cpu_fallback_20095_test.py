@@ -113,7 +113,7 @@ def _a_card(monkeypatch) -> None:
 def test_a_resting_card_takes_no_new_load_and_the_host_still_has_it(monkeypatch):
     _a_card(monkeypatch)
     cpu_fallback._rest()
-    assert cpu_fallback.load_kwargs(pipeline.whisper_device_kwargs) == {}
+    assert cpu_fallback.load_kwargs(pipeline.whisper_device_kwargs) == {"device": "cpu"}, "named, never left to choose"
     assert pipeline.whisper_device_kwargs()["device"] == "cuda", "a rest must not look like a host without a card"
 
 
@@ -141,7 +141,7 @@ def test_the_speech_pipeline_is_built_through_the_fallback(monkeypatch):
 
     monkeypatch.setattr(pipeline, "hf_pipeline", build)
     pipeline.build_speech_pipeline("some/model", "a" * 40)
-    assert asked == ["cuda", None]
+    assert asked == ["cuda", "cpu"]
 
 
 def test_a_language_pipeline_that_cannot_be_moved_is_dropped_from_its_cache(monkeypatch):
@@ -182,7 +182,24 @@ def test_a_piece_of_a_long_recording_gets_the_retry(tmp_path, monkeypatch):
         yield str(tmp_path / "piece.wav"), 0.1
 
     monkeypatch.setattr(chunked_transcription, "turn_slice", turn_slice)
-    monkeypatch.setattr(pipeline, "pcm_for_model", lambda _path: [0.0] * 16000)
+    monkeypatch.setattr(pipeline, "pcm_for_model", lambda _path, **_kw: [0.0] * 16000)
     pipe, started = _pipe(_OOM, {"text": "heard"}), MagicMock()
     text, _rms = chunked_transcription._run_piece(pipe, "a.wav", (0.0, 1.0), "lv", threading.Event(), started)
     assert text == "heard" and pipe.call_count == 2 and started.called
+
+
+@pytest.mark.parametrize("configured", [{}, {"device": "cuda", "torch_dtype": "float16"}])
+def test_every_load_names_its_device(configured):
+    assert cpu_fallback.load_kwargs(lambda: configured)["device"] in ("cpu", "cuda")
+
+
+def test_a_pipeline_that_cannot_be_moved_is_built_afresh_and_the_call_still_runs(monkeypatch):
+    stuck, fresh = _pipe(_OOM), MagicMock(device="cpu", return_value={"text": "heard"})
+    stuck.model.to.side_effect = RuntimeError("CUDA error: unspecified launch failure")
+    rebuild = MagicMock(return_value=fresh)
+    stuck.autobot_rebuild = rebuild
+    monkeypatch.setattr(pipeline, "_whisper_pipeline", stuck)
+    assert _call(stuck).text == "heard"
+    assert pipeline._whisper_pipeline is fresh
+    assert _call(stuck).text == "heard", "a caller still holding the old one is sent to the new one"
+    assert rebuild.call_count == 1 and stuck.call_count == 1

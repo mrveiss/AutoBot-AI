@@ -33,9 +33,11 @@ _GPU_FAILURE = re.compile(
 )
 #: On a pipeline that is off the card: ``(try again after, device, dtype)``.
 _RETURN = "autobot_card_return"
+#: On a pipeline: how to build it again; and, once it was given up, what took its place.
+_REBUILD, _REPLACED = "autobot_rebuild", "autobot_replaced_by"
 
 _rest_until = 0.0
-_discarders: list[Callable[[Any], None]] = []
+_replacers: list[Callable[[Any, Any], None]] = []
 
 
 def resting() -> bool:
@@ -44,13 +46,24 @@ def resting() -> bool:
 
 
 def load_kwargs(device_kwargs: Callable[[], dict]) -> dict:
-    """``pipeline()`` arguments for a load made now: *device_kwargs*, or the processor while the card rests."""
-    return {} if resting() else device_kwargs()
+    """``pipeline()`` arguments for a load made now: *device_kwargs*, or the processor while the card rests.
+
+    The processor is always named: left without a device, the model library may choose the card by itself.
+    """
+    return (None if resting() else device_kwargs()) or {"device": "cpu"}
 
 
-def on_unusable(discard: Callable[[Any], None]) -> None:
-    """Register how a cache forgets a pipeline that could not be moved off the graphics card."""
-    _discarders.append(discard)
+def on_unusable(replace: Callable[[Any, Any], None]) -> None:
+    """Register how a cache swaps a pipeline that could not be moved off the card for a fresh one, or None."""
+    _replacers.append(replace)
+
+
+def load_again(model_id: str, build: Callable[[str, str], Any]) -> Any:
+    """A fresh pipeline for *model_id*, built by *build* and verified as every load is."""
+    from autobot_shared.pinned_model_registry import load_verified
+
+    (pipe,) = load_verified(model_id, lambda revision: build(model_id, revision))
+    return pipe
 
 
 def _out_of_memory(exc: BaseException) -> bool:
@@ -104,31 +117,58 @@ def _to_cpu(pipe: Any) -> None:
         _move(pipe, "cpu", lazy_torch().float32)
     except Exception:
         _rest()  # a card that refuses the move rests
-        for discard in _discarders:
-            discard(pipe)  # the next call loads afresh
         raise
     _free_gpu_memory()
 
 
-def _return_to_card(pipe: Any) -> None:
-    """Move a pipeline that left the card back onto it, once its cool-down is over."""
+def _replace(pipe: Any, failure: Exception) -> Any:
+    """A fresh pipeline on the processor for one that could not be moved there, built once; else *failure*."""
+    rebuild, fresh = getattr(pipe, "__dict__", {}).get(_REBUILD), None
+    logger.error("%s could not be moved to the processor (%s)", _name(pipe), type(failure).__name__)
+    try:
+        fresh = rebuild() if rebuild else None  # the card rests, so this loads on the processor
+    finally:
+        for replace in _replacers:
+            replace(pipe, fresh)  # no cache keeps the unusable one
+    if fresh is None:
+        raise failure
+    setattr(pipe, _REPLACED, fresh)
+    return fresh
+
+
+def _current(pipe: Any) -> Any:
+    """*pipe*, or what took its place: a caller may hold one for a whole recording."""
+    while (fresh := getattr(pipe, "__dict__", {}).get(_REPLACED)) is not None:
+        pipe = fresh
+    return pipe
+
+
+def _return_to_card(pipe: Any) -> Any:
+    """Move a pipeline that left the card back onto it, once its cool-down is over; the pipeline to use."""
     mark = getattr(pipe, "__dict__", {}).get(_RETURN)
     if not mark or resting() or time.monotonic() < mark[0]:
-        return
+        return pipe
     _after, device, dtype = mark
     try:
         _move(pipe, device, dtype)
     except Exception as exc:
         logger.warning("%s stays on the processor, the card refused it: %s", _name(pipe), type(exc).__name__)
-        _to_cpu(pipe)
+        try:
+            _to_cpu(pipe)
+        except Exception as stuck:
+            return _replace(pipe, stuck)
         _come_back(pipe, device, dtype)
-        return
+        return pipe
     delattr(pipe, _RETURN)
     logger.info("%s is back on %s", _name(pipe), device)
+    return pipe
 
 
-def build_with_fallback(build: Callable[[], Any]) -> Any:
-    """*build*, which asks :func:`load_kwargs` for its device; once more on the processor if the card fails."""
+def build_with_fallback(build: Callable[[], Any], rebuild: Callable[[], Any] | None = None) -> Any:
+    """*build*, which asks :func:`load_kwargs` for its device; once more on the processor if the card fails.
+
+    *rebuild*: how to load the same pipeline again, should it later fail to move off the card.
+    """
     try:
         pipe = build()
     except Exception as exc:
@@ -139,18 +179,20 @@ def build_with_fallback(build: Callable[[], Any]) -> Any:
     else:
         if resting():  # loaded on the processor only because the card is resting
             _come_back(pipe, "cuda", lazy_torch().float16)
+        setattr(pipe, _REBUILD, rebuild)
         return pipe
     _free_gpu_memory()  # outside the handler: the traceback held the half-built model
     pipe = build()
     _come_back(pipe, "cuda", lazy_torch().float16)
+    setattr(pipe, _REBUILD, rebuild)
     return pipe
 
 
-def retry_on_cpu(pipe: Any, call: Callable[[], Any], renew: Callable[[], None]) -> Any:
-    """*call*, which runs *pipe*; once more on the processor if the card fails. The caller holds the engine."""
-    _return_to_card(pipe)
+def retry_on_cpu(pipe: Any, call: Callable[[Any], Any], renew: Callable[[], None]) -> Any:
+    """*call* with *pipe*; once more on the processor if the card fails. The caller holds the engine."""
+    pipe = _return_to_card(_current(pipe))
     try:
-        return call()
+        return call(pipe)
     except Exception as exc:
         device = _device(pipe)
         if not device.startswith("cuda") or not is_gpu_failure(exc):
@@ -159,7 +201,11 @@ def retry_on_cpu(pipe: Any, call: Callable[[], Any], renew: Callable[[], None]) 
             _rest()
         logger.error("The card failed (%s); %s runs on the processor for now", type(exc).__name__, _name(pipe))
     dtype = getattr(pipe.model, "dtype", None) or lazy_torch().float16
-    _to_cpu(pipe)
-    _come_back(pipe, device, dtype)
+    try:
+        _to_cpu(pipe)
+    except Exception as stuck:
+        pipe = _replace(pipe, stuck)
+    else:
+        _come_back(pipe, device, dtype)
     renew()  # the processor gets a whole budget of its own
-    return call()
+    return call(pipe)

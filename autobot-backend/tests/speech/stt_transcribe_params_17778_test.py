@@ -57,7 +57,7 @@ class RecordingAsr:
         self.mock.side_effect = self._call
         self._output = {"text": " hello world "} if output is None else output
 
-    def read(self, path: str):
+    def read(self, path: str, **_kw):
         """Stands in for ``pcm_for_model``: records the file the samples would be read from."""
         with open(path, "rb") as fh:
             self.seen.append({"path": path, "suffix": os.path.splitext(path)[1], "payload": fh.read()})

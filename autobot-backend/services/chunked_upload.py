@@ -326,6 +326,17 @@ def cancel_session(session: UploadSession) -> None:
         shutil.rmtree(_directory(session.id))
 
 
+def discard_refused(session: UploadSession) -> None:
+    """Remove the upload whose content the attempt holding *session* refused.
+
+    Only that attempt's own handoff: a done session, or one another attempt has taken, stays.
+    """
+    with _Locked(session.id):
+        current = _load(session.id)
+        if current.state == "handing_off" and current.handoff_started_at == session.handoff_started_at:
+            shutil.rmtree(_directory(session.id))
+
+
 async def remove_listed_session(upload_id: str, record: Callable[[UploadSession], Awaitable[bool]]) -> UploadSession:
     """An admin frees someone else's session, but only one the review list shows, and only once on the record.
 

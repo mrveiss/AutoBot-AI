@@ -33,7 +33,6 @@ _VIDEO_FORMATS = {
     ".mov": "mp4",
     ".webm": "mkv",
     ".avi": "avi",
-    ".wav": "avi",
     ".ogg": "ogv",
     ".ts": "ts",
 }
@@ -123,7 +122,7 @@ class VideoPipeline(BasePipeline):
     def _detect_format(self, raw_bytes: bytes, mime: str) -> str:
         """Detect video format from magic bytes or MIME type."""
         found = identify_bytes(raw_bytes)
-        if found not in _VIDEO_FORMATS:
+        if found is None:  # a known container that is no video, a WAV included, gets no second guess
             found = video_only_suffix(raw_bytes)
         if found in _VIDEO_FORMATS:
             return _VIDEO_FORMATS[found]

@@ -39,6 +39,8 @@ _FAMILIES = {".mp4": "mp4", ".m4a": "mp4", ".mov": "mp4", ".webm": "matroska", "
 _HEAD_BYTES = 16
 #: How far into a file two MPEG audio frames in a row are looked for.
 _FRAME_WINDOW = 256 * 1024
+#: Sync bytes tried inside that window, so a file full of them costs no more than any other.
+_MAX_CANDIDATES = 4096
 #: kbit/s by (MPEG version 1 or not, layer): the index is the header's bit rate field, less one.
 _BITRATES = {
     (True, 2): (32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384),
@@ -80,7 +82,9 @@ def _frame_length(header: bytes) -> int:
 def _two_frames(window: bytes) -> bool:
     """Two consecutive frames of one stream anywhere in *window*: junk rarely holds that by chance."""
     start = window.find(0xFF)
-    while start >= 0:
+    for _ in range(_MAX_CANDIDATES):
+        if start < 0:
+            break
         length = _frame_length(window[start : start + 4])
         following = window[start + length : start + length + 4] if length else b""
         # the next frame has to be of the same stream: same version, layer and sample rate
@@ -154,12 +158,12 @@ def identify_bytes(data: bytes, claimed: str = "", *, lenient: bool = False) -> 
 
 
 def identify_file(path: str | os.PathLike, claimed: str = "", *, lenient: bool = False) -> str | None:
-    """:func:`identify` for the file at *path*; None also when it cannot be read. BLOCKING."""
-    try:
-        with open(path, "rb") as fh:
-            return identify(fh, claimed, lenient=lenient)
-    except OSError:
-        return None
+    """:func:`identify` for the file at *path*. BLOCKING.
+
+    None means the content is no known container. A file that cannot be read raises ``OSError``: it is not judged.
+    """
+    with open(path, "rb") as fh:
+        return identify(fh, claimed, lenient=lenient)
 
 
 def video_only_suffix(data: bytes) -> str | None:

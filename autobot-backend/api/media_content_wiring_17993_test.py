@@ -7,16 +7,15 @@
 import asyncio
 import io
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException, UploadFile
 
-from api import knowledge_chunked_upload
 from api.knowledge_audio import require_audio_content
 from knowledge.connectors import audio_connector
 from media.audio.container import ContainerMismatchError
-from media.audio.upload_limits import read_capped_audio
+from media.audio.upload_limits import judged_mime, read_capped_audio
 from transcriber import handover, upload_security, upload_store
 
 _NOT_AUDIO = b"MZ\x90\x00" + bytes(64)
@@ -48,27 +47,6 @@ async def test_a_coded_route_gets_its_code_with_the_refusal():
     with pytest.raises(HTTPException) as caught:
         await read_capped_audio(_upload(_NOT_AUDIO, "talk.mp3"), content_code="voice.unsupported_audio")
     assert caught.value.detail["code"] == "voice.unsupported_audio"
-
-
-def _session(state: str = "receiving") -> SimpleNamespace:
-    size = len(_NOT_AUDIO)
-    params = {"target": "transcript"}
-    return SimpleNamespace(params=params, received=size, total_size=size, state=state, filename="talk.mp3")
-
-
-@pytest.mark.asyncio
-async def test_a_complete_chunked_upload_that_is_something_else_is_removed_and_refused(tmp_path, monkeypatch):
-    staged, cancel = tmp_path / "data.mp3", MagicMock()
-    await asyncio.to_thread(staged.write_bytes, _NOT_AUDIO)
-    monkeypatch.setattr(knowledge_chunked_upload.uploads, "staged_path", lambda _session: staged)
-    monkeypatch.setattr(knowledge_chunked_upload.uploads, "cancel_session", cancel)
-    session = _session()
-    with pytest.raises(HTTPException) as caught:
-        await knowledge_chunked_upload._refuse_other_content(session)
-    assert caught.value.status_code == 415 and caught.value.detail["claimed"] == "MP3"
-    cancel.assert_called_once_with(session)
-    await knowledge_chunked_upload._refuse_other_content(_session("done"))  # already handed over: left alone
-    assert cancel.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -125,3 +103,10 @@ async def test_a_streamed_upload_that_is_refused_leaves_no_file(tmp_path):
         )
     assert caught.value.status_code == 415 and list(tmp_path.iterdir()) == []
     insert.assert_not_called()
+
+
+def test_an_mp3_accepted_by_its_name_stays_an_mp3_for_the_steps_that_see_no_name():
+    upload = SimpleNamespace(filename="talk.mp3", content_type="application/octet-stream")
+    assert judged_mime(upload) == "audio/mpeg"
+    upload = SimpleNamespace(filename="blob", content_type="audio/webm")
+    assert judged_mime(upload) == "audio/webm"

@@ -1426,7 +1426,7 @@ async def upload_audio_file(
     file_bytes = await file.read()
     if len(file_bytes) > _AUDIO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Audio file exceeds 200 MB limit")
-    ext = require_audio_content(file_bytes, filename)  # #17993: the content, not only the name
+    ext = await asyncio.to_thread(require_audio_content, file_bytes, filename)  # #17993: content, not only name
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")

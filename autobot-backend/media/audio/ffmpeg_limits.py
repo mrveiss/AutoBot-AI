@@ -7,7 +7,7 @@
 It gets a private empty directory, a small environment, limits on CPU time, address space and the size of a file it
 writes, and, where the host lets an unprivileged process make one, a network namespace with no network. The limits are
 set by the ``prlimit`` program before ffmpeg starts; a host without it sets them just after the start, and one without
-either (macOS, Windows) runs ffmpeg without them and logs that.
+either (macOS, Windows) runs ffmpeg without them and logs that. On Linux, where neither works, the file is refused.
 
 There is no limit on total wall-clock time: a recording may be of any length (#23731), so what stops a stuck decoder is
 the no-progress limit of ``ffmpeg_service``. The CPU and output limits grow with the input for the same reason.
@@ -24,18 +24,22 @@ import os
 import shutil
 import signal
 import subprocess  # nosec B404  # fixed argv, no shell
+import sys
 import tempfile
 from typing import AsyncIterator
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from autobot_shared.subprocess_reap import kill_and_reap
 from media.audio.disk_reserve import DecodingLimitError
 from utils.bounded_subprocess import child_env
 
 logger = get_logger(__name__)
 
 _network_prefix: list[str] | None = None
+#: Linux can set the limits, so there a file is not decoded without them. macOS and Windows cannot, and say so.
+_LIMITS_REQUIRED = sys.platform.startswith("linux")
 #: Variables a decoder built outside the system paths may need, on top of what every child gets.
 _EXTRA_ENVIRONMENT = ("LD_LIBRARY_PATH",)
 
@@ -117,30 +121,31 @@ def _limit_prefix(input_bytes: int) -> list[str] | None:
     return [program, *options, "--"]
 
 
-def _limit_after_start(pid: object, input_bytes: int) -> None:
-    """The fallback: set the limits on the process *pid* once it runs. A failure is logged as an error."""
+def _limit_after_start(pid: object, input_bytes: int) -> bool:
+    """The fallback: set the limits on the process *pid* once it runs. False, logged as an error, when it failed."""
     try:
         import resource
 
         for name, value in _enforceable(input_bytes).items():
             resource.prlimit(pid, getattr(resource, name), (value, value))
     except ProcessLookupError:
-        return  # it has already ended
+        return True  # it has already ended
     except (ImportError, AttributeError, OSError, TypeError, ValueError) as exc:
         log_once(
             logger,
             logging.ERROR,
             "ffmpeg-limits-not-applied",
-            "ffmpeg runs WITHOUT resource limits on this host: %s",
+            "The resource limits of ffmpeg cannot be set on this host: %s",
             type(exc).__name__,
         )
-        return
+        return False
     log_once(
         logger,
         logging.WARNING,
         "ffmpeg-limits-late",
         "No prlimit program: the limits of ffmpeg are set just after it starts",
     )
+    return True
 
 
 def _size(path: str) -> int:
@@ -162,6 +167,7 @@ async def limited_process(
         process = await asyncio.create_subprocess_exec(
             *network, *(limited or []), *command, stdout=stdout, stderr=stderr, cwd=own_dir, env=environment
         )
-        if limited is None:
-            _limit_after_start(getattr(process, "pid", None), size)
+        if limited is None and not _limit_after_start(getattr(process, "pid", None), size) and _LIMITS_REQUIRED:
+            await kill_and_reap(process)
+            raise DecodingLimitError("The limits a decoder runs under cannot be set here, so the file was not read.")
         yield process

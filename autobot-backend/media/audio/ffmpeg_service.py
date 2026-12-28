@@ -136,7 +136,10 @@ def demuxer_for(path: str) -> str | None:
     A recording stored before the content was checked may match no signature; its extension then decides, as before.
     """
     own = Path(path).suffix.lower()
-    found = identify_file(path, path)
+    try:
+        found = identify_file(path, path)
+    except OSError:
+        found = None  # nothing is refused here: ffmpeg reports the read error itself
     return EXTENSION_TO_FORMAT.get(found or own)
 
 
@@ -256,8 +259,7 @@ class FFmpegService:
             output_path: Optional output path (creates temp file if not provided)
             sample_rate: Target sample rate in Hz (default: STT_SAMPLE_RATE)
             channels: Number of audio channels (default: 1 for mono)
-            max_duration: Optional ``-t`` cap in seconds on the decoded output (short clips only);
-                ``None`` keeps the whole stream
+            max_duration: ``-t`` cap in seconds on the decoded output, for short clips; ``None`` keeps it all
 
         Returns:
             Path to normalized WAV file
@@ -269,13 +271,14 @@ class FFmpegService:
             DiskReserveError: If decoding would use up the reserved disk space
         """
         _require_extractable(input_path)
-
         if output_path is None:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
 
         output_path = os.path.abspath(output_path)  # ffmpeg runs in a directory of its own
-        cmd = self._extract_command(input_path, output_path, sample_rate, channels, max_duration)
+        cmd = await asyncio.to_thread(
+            self._extract_command, input_path, output_path, sample_rate, channels, max_duration
+        )
         logger.info("Extracting audio: %s → %s", input_path, output_path)
         logger.debug("FFmpeg command: %s", " ".join(cmd))
 
@@ -315,7 +318,9 @@ class FFmpegService:
         if Path(file_path).suffix.lower() not in ALLOWED_EXTENSIONS or os.path.islink(file_path):
             return None
         file_path = os.path.abspath(file_path)
-        cmd = _probe_command(file_path, "-select_streams", "v", "-show_entries", "stream_disposition=attached_pic")
+        cmd = await asyncio.to_thread(
+            _probe_command, file_path, "-select_streams", "v", "-show_entries", "stream_disposition=attached_pic"
+        )
         try:
             pipe = asyncio.subprocess.PIPE
             async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
@@ -335,7 +340,7 @@ class FFmpegService:
         Raises ``RuntimeError`` when FFprobe cannot read the file.
         """
         file_path = os.path.abspath(file_path)
-        cmd = _probe_command(file_path, "-show_entries", "format=duration")
+        cmd = await asyncio.to_thread(_probe_command, file_path, "-show_entries", "format=duration")
         try:
             pipe = asyncio.subprocess.PIPE
             async with limited_process(cmd, file_path, stdout=pipe, stderr=pipe) as process:
@@ -359,7 +364,7 @@ class FFmpegService:
         file_path = os.path.abspath(file_path)
         report = f"{file_path}.progress"
         cmd = [self.ffmpeg_path, "-nostdin", "-nostats", "-loglevel", "error", "-protocol_whitelist", "file"]
-        if input_format := demuxer_for(file_path):
+        if input_format := await asyncio.to_thread(demuxer_for, file_path):
             cmd += ["-f", input_format]
         cmd += ["-i", file_path, "-map", "0:a:0", "-c:a", "copy", "-progress", report, "-f", "null", "-"]
         try:
@@ -398,7 +403,7 @@ class FFmpegService:
             raise ValueError(f"Symlinks not allowed: {file_path}")
 
         file_path = os.path.abspath(file_path)
-        cmd = _probe_command(file_path, "-show_entries", "format=duration")
+        cmd = await asyncio.to_thread(_probe_command, file_path, "-show_entries", "format=duration")
 
         try:
             pipe = asyncio.subprocess.PIPE

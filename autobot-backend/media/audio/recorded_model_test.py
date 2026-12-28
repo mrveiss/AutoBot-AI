@@ -55,7 +55,7 @@ def test_word_times_are_asked_for_on_recordings_only(monkeypatch, recording, ask
         return {"text": " hi", "chunks": [{"text": " hi", "timestamp": (0.0, 0.5)}]}
 
     monkeypatch.setattr(whisper_provider, "get_whisper_pipeline", lambda: model)
-    monkeypatch.setattr(pipeline, "pcm_for_model", lambda _path: np.zeros(16000, dtype=np.float32))
+    monkeypatch.setattr(pipeline, "pcm_for_model", lambda _path, **_kw: np.zeros(16000, dtype=np.float32))
     monkeypatch.setattr(whisper_provider.WhisperProvider, "_is_phantom", staticmethod(lambda *_: False))
     provider = whisper_provider.WhisperProvider(word_times=True)
     with recorded_model.tracking_models() if recording else contextlib.nullcontext():
@@ -112,3 +112,10 @@ def test_the_status_names_the_device_of_every_loaded_model(monkeypatch):
     monkeypatch.setattr(recorded_model, "_loaded", {"lv/model": MagicMock(device="cpu")})
     monkeypatch.setattr(pipeline, "_whisper_pipeline", MagicMock(device="cuda:0"))
     assert recorded_model.loaded_devices() == {"lv/model": "cpu", recorded_model.WHISPER_MODEL: "cuda:0"}
+
+
+@pytest.mark.parametrize(("model", "expected"), [(None, None), (MagicMock(device="cuda:0"), "cuda:0")])
+def test_the_status_names_the_device_of_the_loaded_wav2vec_model(model, expected):
+    from multimodal_processor.processors.voice import VoiceProcessor
+
+    assert VoiceProcessor.wav2vec_device(MagicMock(spec=["wav2vec_model", "device"], wav2vec_model=model)) == expected

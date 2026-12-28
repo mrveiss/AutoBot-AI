@@ -177,7 +177,7 @@ async def queue_if_long(
         if not await is_long_upload(data):
             return None
         user_id = resolve_user_id(user)  # it can refuse, so before anything is written
-        _require_content(data, filename)
+        await asyncio.to_thread(_require_content, data, filename)
         dest = _new_path(request, stored_suffix(data[:HEAD_BYTES], filename))
         await write_file(lambda: _write(dest, data))
     except MediaLimitError as exc:

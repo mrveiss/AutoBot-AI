@@ -57,13 +57,16 @@ _LOCK_POLL_SECONDS = 1.0
 _loaded: dict[str, Any] = {}
 
 
-def _forget(pipe: Any) -> None:
-    """Drop a pipeline that could not be moved off a failed graphics card (#20095)."""
+def _swap(pipe: Any, fresh: Any) -> None:
+    """Replace a pipeline that could not be moved off a failed graphics card, or drop it (#20095)."""
     for model_id in [key for key, value in _loaded.items() if value is pipe]:
-        del _loaded[model_id]
+        if fresh is None:
+            del _loaded[model_id]
+        else:
+            _loaded[model_id] = fresh
 
 
-cpu_fallback.on_unusable(_forget)
+cpu_fallback.on_unusable(_swap)
 
 
 def loaded_devices() -> dict[str, str]:
@@ -98,7 +101,7 @@ def _choice(model_id: str, note: str | None = None) -> ModelChoice:
 
 def free_memory_mb() -> int:
     """Free memory where the model would load: the GPU when the device setting picks it, else the host."""
-    if cpu_fallback.load_kwargs(whisper_device_kwargs).get("device"):
+    if cpu_fallback.load_kwargs(whisper_device_kwargs)["device"] == "cuda":
         return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
     import psutil
 
@@ -204,7 +207,7 @@ def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
 
 def _load_language_model(model: LanguageSpeechModel) -> tuple[Any | None, str | None]:
     """:func:`load_recorded` for a language's own model: from the cache, with its own memory estimate. BLOCKING."""
-    on_gpu = bool(cpu_fallback.load_kwargs(whisper_device_kwargs).get("device"))
+    on_gpu = cpu_fallback.load_kwargs(whisper_device_kwargs)["device"] == "cuda"
     estimate = model.min_free_gpu_mb if on_gpu else model.min_free_host_mb
     needed = env("AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB") or estimate
     return load_recorded(model.model_id, needed, local=True)

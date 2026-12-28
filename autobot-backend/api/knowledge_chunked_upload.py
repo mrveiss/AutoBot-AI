@@ -214,25 +214,32 @@ async def _hand_over(kb, request: Request, session: uploads.UploadSession, user:
 
 
 async def _refuse_other_content(session: uploads.UploadSession) -> None:
-    """A complete transcript upload that is not what its name says is removed and refused with 415 (#17993).
+    """Judge the whole file of a transcript upload, as the attempt that now owns its handoff (#17993).
 
-    It is the refused upload itself: sending the same bytes again cannot succeed.
+    Not what its name says: removed and refused with 415, as sending the same bytes again cannot succeed. A file
+    that could not be read is not judged: the upload is kept for another try and the answer is 503.
     """
     from media.audio.container import ContainerMismatchError, require_file_matches  # not inert (#17138)
 
-    if session.params["target"] != "transcript" or session.received != session.total_size:
-        return
-    if session.state not in ("receiving", "failed"):
+    if session.params["target"] != "transcript":
         return
     try:
         await asyncio.to_thread(require_file_matches, uploads.staged_path(session), session.filename)
     except ContainerMismatchError as exc:
         try:
-            await asyncio.to_thread(uploads.cancel_session, session)
-        except (uploads.UploadSessionNotFound, uploads.UploadRejected, uploads.UploadBusy, OSError) as failure:
+            await asyncio.to_thread(uploads.discard_refused, session)
+        except (uploads.UploadSessionNotFound, uploads.UploadBusy, OSError) as failure:
             logger.warning("A refused upload was not removed: %s", type(failure).__name__)
         detail = {"code": exc.code, "claimed": exc.claimed, "content": exc.content, "message": str(exc)}
         raise HTTPException(status_code=415, detail=detail) from exc
+    except OSError as exc:
+        logger.warning("Upload %s could not be checked: %s", session.id, type(exc).__name__)
+        uploads.record_handoff_failure(session, "upload.handoff_failed")
+        detail = {"code": "upload.handoff_failed", "message": "The upload could not be checked; it was kept"}
+        raise HTTPException(status_code=503, detail=detail) from exc
+    except BaseException:  # a dropped request too: the session must not stay held
+        uploads.record_handoff_failure(session, "upload.handoff_failed")
+        raise
 
 
 @router.post("/{upload_id}/complete", status_code=202)
@@ -250,13 +257,13 @@ async def complete_upload(
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:
         raise HTTPException(status_code=503, detail="Knowledge base not initialized")
-    await _refuse_other_content(session)
     try:
         session = await uploads.begin_handoff(session)
     except uploads.UploadOffsetMismatch as exc:
         raise HTTPException(status_code=409, detail={"received": exc.received}) from exc
     except (uploads.UploadRejected, uploads.UploadBusy) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await _refuse_other_content(session)  # after taking ownership: one attempt judges the complete file
     background.add_task(_hand_over, kb, request, session, user)
     return uploads.describe_upload(session)
 

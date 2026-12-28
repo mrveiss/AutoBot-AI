@@ -453,6 +453,11 @@ class VoiceProcessor(BaseModalProcessor):
         """True when the one pinned Whisper pipeline is loaded or loadable; never loads it (#17778)."""
         return whisper_loadable()
 
+    def wav2vec_device(self) -> str | None:
+        """The device the loaded wav2vec2 model is on, for the status; None when it is not loaded."""
+        model = getattr(self, "wav2vec_model", None)
+        return None if model is None else str(getattr(model, "device", self.device))
+
     def _validate_audio_models_available(self) -> None:
         """Validate that audio models are loaded and available. Issue #620."""
         if not AUDIO_MODELS_AVAILABLE or not self.whisper_available() or self.wav2vec_model is None:

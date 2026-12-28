@@ -756,6 +756,7 @@ class MultiModalProcessor:
                 "whisper_available": self.voice_processor.whisper_available(),
                 "wav2vec_available": getattr(self.voice_processor, "wav2vec_model", None) is not None,
                 "speech_model_devices": loaded_devices(),
+                "wav2vec_device": self.voice_processor.wav2vec_device(),
                 "enabled": self.voice_processor.enabled,
             },
         }

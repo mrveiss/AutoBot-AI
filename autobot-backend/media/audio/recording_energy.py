@@ -52,7 +52,10 @@ def _with_matching_suffix(path: str, work_dir: str) -> str:
     """*path*, or a copy named for its content: the content beats a wrong or missing extension."""
     suffix = os.path.splitext(path)[1].lower()
     known = suffix in ALLOWED_EXTENSIONS
-    found = identify_file(path, path, lenient=True)  # a stored recording: keep what worked before
+    try:
+        found = identify_file(path, path, lenient=True)  # a stored recording: keep what worked before
+    except OSError:
+        found = None  # the step that reads the audio reports it
     if found is None and not known:
         raise ValueError("Unrecognised audio container")
     # One demuxer covers several names (mp4/m4a/mov, webm/mkv), so those keep the caller's own.

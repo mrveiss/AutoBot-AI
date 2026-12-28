@@ -82,6 +82,9 @@ async def _checked(check: Callable[[Path], None], part: Path) -> None:
         await asyncio.to_thread(check, part)
     except ContainerMismatchError as exc:
         raise HTTPException(415, str(exc)) from exc
+    except OSError as exc:  # not judged, so not refused
+        logger.warning("An upload could not be checked: %s", type(exc).__name__)
+        raise HTTPException(503, "The upload could not be checked; please try again") from exc
 
 
 async def store_upload(

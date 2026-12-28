@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
 from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
+from media.audio.speech_input import read_wav
 from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
@@ -206,6 +207,31 @@ async def transcribe_in_pieces(
             logger.info("No speech found between %.1fs and %.1fs", *span)
             _add_gap(gaps, span)
     return PieceTranscript(" ".join(texts), tuple(gaps))
+
+
+def in_pieces(wav_path: str, hear: Callable[[Any], Any]) -> Any:
+    """The transcript of a WAV too long to take whole: *hear* gets one piece's samples at a time. BLOCKING.
+
+    The answer is what *hear* returns, with the texts joined and the chunk times on the recording's clock.
+    """
+    energy = measure_wav_levels(wav_path)
+    texts, chunks, language = [], [], "unknown"
+    for first, last in plan_pieces(energy):
+        if not holds_speech(energy.levels[first:last]):
+            continue
+        start, end = first * energy.window_seconds, last * energy.window_seconds
+        with turn_slice(wav_path, start, end) as (path, _rms):
+            heard = hear(read_wav(path))
+        texts.append(heard.text)
+        chunks.extend(_shifted(chunk, start, end) for chunk in heard.chunks)
+        language = heard.language if language == "unknown" else language
+    return pipeline.WhisperTranscription(" ".join(filter(None, texts)), language, chunks)
+
+
+def _shifted(chunk: dict, start: float, end: float) -> dict:
+    begins, ends = chunk.get("timestamp") or (None, None)
+    times = (start if begins is None else start + begins, end if ends is None else start + ends)
+    return {**chunk, "timestamp": times}
 
 
 async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[PieceTranscript, float]:

@@ -18,6 +18,7 @@ import threading
 import time
 import wave
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable, Iterator
 
 import numpy as np
@@ -196,7 +197,7 @@ def whisper_device() -> str:
     """Where Whisper actually runs: the loaded pipeline's device, else what a load would use."""
     if _whisper_pipeline is not None:
         return str(getattr(_whisper_pipeline, "device", "cpu"))
-    return "cuda" if cpu_fallback.load_kwargs(whisper_device_kwargs).get("device") else "cpu"
+    return cpu_fallback.load_kwargs(whisper_device_kwargs)["device"]
 
 
 def whisper_dependency_failed() -> bool:
@@ -269,22 +270,23 @@ def build_speech_pipeline(model_id: str, revision: str) -> Any:
         kwargs, model = cpu_fallback.load_kwargs(whisper_device_kwargs), model_id  # #20095
         if is_language_speech_model(model_id):
             model = _local_copy(model_id)
-            kwargs = kwargs or {"torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
+            if kwargs["device"] == "cpu":
+                kwargs = {**kwargs, "torch_dtype": "float32"}  # stored as float16, which a CPU computes badly
         return hf_pipeline("automatic-speech-recognition", model=model, revision=revision, **kwargs)
 
-    return cpu_fallback.build_with_fallback(build)
+    return cpu_fallback.build_with_fallback(build, partial(cpu_fallback.load_again, model_id, build_speech_pipeline))
 
 
-def _drop_pipeline(pipe: Any) -> None:
+def _swap_pipeline(pipe: Any, fresh: Any) -> None:
     global _whisper_pipeline  # noqa: PLW0603
     if _whisper_pipeline is pipe:
-        _whisper_pipeline = None
+        _whisper_pipeline = fresh
 
 
-cpu_fallback.on_unusable(_drop_pipeline)
+cpu_fallback.on_unusable(_swap_pipeline)
 
 
-def _on_engine(pipe: Any, seconds: float | None, call: Callable[[], Any]) -> Any:
+def _on_engine(pipe: Any, seconds: float | None, call: Callable[[Any], Any]) -> Any:
     """*call* under the engine lock, retried on the processor when the graphics card fails (#20095)."""
 
     def renew() -> None:
@@ -349,11 +351,11 @@ def _call_pipe(
     *before* runs with the engine held, ahead of the call; what it raises stops it.
     """
 
-    def call() -> Any:
+    def call(model_pipe: Any) -> Any:
         if before:
             before()
         given = dict(inputs) if isinstance(inputs, dict) else inputs  # the pipeline empties the dict it is handed
-        return pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
+        return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
 
     seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
     return _as_transcription(_on_engine(pipe, seconds, call))
@@ -375,11 +377,17 @@ def transcribe_path(
     ``timestamps=True`` returns ``chunks`` with real ``timestamp`` pairs; audio over 30 s is always transcribed
     long-form, which needs them. *words*: one chunk per word (#23662). *before*: see :func:`_call_pipe`.
     """
-    samples = pcm_for_model(path)
+    from media.audio.chunked_transcription import in_pieces  # it imports this module
+
     generate_kwargs = {"language": language} if language else None
-    wanted: bool | str = "word" if words else timestamps or len(samples) / STT_SAMPLE_RATE > SHORT_FORM_SECONDS
-    inputs = {"raw": samples, "sampling_rate": STT_SAMPLE_RATE}
-    return _call_pipe(pipe, inputs, timestamps=wanted, generate_kwargs=generate_kwargs, before=before)
+
+    def hear(samples: Any) -> WhisperTranscription:
+        wanted: bool | str = "word" if words else timestamps or len(samples) / STT_SAMPLE_RATE > SHORT_FORM_SECONDS
+        inputs = {"raw": samples, "sampling_rate": STT_SAMPLE_RATE}
+        return _call_pipe(pipe, inputs, timestamps=wanted, generate_kwargs=generate_kwargs, before=before)
+
+    heard = pcm_for_model(path, long=lambda wav_path: in_pieces(wav_path, hear))
+    return heard if isinstance(heard, WhisperTranscription) else hear(heard)
 
 
 def transcribe_array(
@@ -465,14 +473,14 @@ def transcription_score(pipe: Any, path: str, language: str) -> float | None:
         return None
     torch = lazy_torch()
 
-    def call() -> Any:
-        features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
-        features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
+    def call(current: Any) -> Any:
+        features = current.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+        features = features.to(device=current.model.device, dtype=current.model.dtype)
         with torch.no_grad():
-            out = pipe.model.generate(
+            out = current.model.generate(
                 features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
             )
-            return pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+            return current.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
 
     try:
         scores = _on_engine(pipe, len(clip) / STT_SAMPLE_RATE, call)
@@ -488,10 +496,10 @@ def transcription_score(pipe: Any, path: str, language: str) -> float | None:
 def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     """One decoder step from the start token over *clip*'s features; the logits row it predicts."""
     torch = lazy_torch()
-    model = pipe.model
 
-    def call() -> Any:
-        features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+    def call(current: Any) -> Any:
+        model = current.model
+        features = current.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
         features = features.to(device=model.device, dtype=model.dtype)
         start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
         with torch.no_grad():
@@ -524,12 +532,8 @@ def _leading_clip(path: str, seconds: float) -> np.ndarray | None:
 def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language: str = "") -> WhisperTranscription:
     """Run Whisper over *audio_bytes*. BLOCKING -- call via ``asyncio.to_thread``.
 
-    The one inference path (#17780). ``api/voice.py`` and the since-removed
-    ``AudioPipeline`` each had their own copy of this: same model, same loader, same
-    temp-file-plus-``to_thread`` dance, differing only in the MIME map and the
-    result dict. Exceptions propagate, because the two callers disagree about
-    what a failure means -- one returns empty text, the other an error result --
-    and that decision belongs to them.
+    The one inference path (#17780): one model, one loader. Exceptions propagate, because the callers disagree
+    about what a failure means, one returning empty text and another an error result.
 
     *language* is a BCP-47 hint; empty means auto-detect. A ``language`` entry is
     added to ``generate_kwargs`` only when set, preserving the voice route's

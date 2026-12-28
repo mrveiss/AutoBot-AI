@@ -110,7 +110,7 @@ def test_wav_value_errors_are_never_retried(short_wav):
 
 
 def test_a_container_is_decoded_first_and_its_length_decides_the_form(tmp_path, monkeypatch):
-    monkeypatch.setattr(audio_pipeline, "pcm_for_model", lambda _path: [0.0] * 16_000 * 40)
+    monkeypatch.setattr(audio_pipeline, "pcm_for_model", lambda _path, **_kw: [0.0] * 16_000 * 40)
     pipe = LongFormEnforcingPipe()
     assert audio_pipeline.transcribe_path(pipe, str(tmp_path / "clip.webm")).text == "first second"
     assert pipe.calls == [True]

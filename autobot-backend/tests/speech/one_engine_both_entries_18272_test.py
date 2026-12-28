@@ -63,10 +63,10 @@ def engine(monkeypatch, seen):
     files: list[bytes] = []
     read = audio_pipeline.pcm_for_model
 
-    def _read(path):
+    def _read(path, **kw):
         # The route's temp file is removed afterwards: capture its content now.
         files.append(Path(path).read_bytes())
-        return read(path)
+        return read(path, **kw)
 
     monkeypatch.setattr(audio_pipeline, "pcm_for_model", _read)
 
