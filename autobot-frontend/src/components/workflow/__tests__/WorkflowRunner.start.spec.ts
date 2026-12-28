@@ -60,6 +60,12 @@ describe('WorkflowRunner select and start (#21043)', () => {
     expect(l).not.toContain('Start')
   })
 
+  it('draws a not-started workflow as waiting, with an empty bar (#21142)', () => {
+    const w = mountRunner(SAVED)
+    expect(w.find('.wf-status').classes()).toContain('pending')
+    expect(w.find('.workflow-item .progress-fill').attributes('style')).toContain('width: 0%')
+  })
+
   it('disables Start while a start is in flight', () => {
     const w = mount(WorkflowRunner, {
       props: { workflows: [SAVED], currentWorkflow: SAVED, loading: true, approveStep: async () => true, skipStep: async () => true },

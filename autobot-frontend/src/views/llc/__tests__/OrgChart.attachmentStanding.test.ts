@@ -1,9 +1,9 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 // #20682: the attach and detach routes answer 403 to anyone who is not an owner/admin of the
-// company, so the org chart must not offer them to anyone else. Who may is the members list's
-// server-derived `viewer_can_manage` (it also lets a platform admin with no membership through);
-// until it is known the controls stay hidden.
+// company, so the org chart must not offer them to anyone else. Who may is the viewer's own role in the
+// members response: the routes refuse a platform admin with no membership as well (#21143). Until it is
+// known the controls stay hidden.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -100,9 +100,30 @@ describe('OrgChart attachment controls follow the server owner/admin check (#206
     for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
   })
 
-  it('offers them to a platform admin with no membership, as the server allows (#20682)', async () => {
+  it('hides them from a platform admin with no membership, whom these routes refuse (#21143)', async () => {
     respond(member(null, true))
     const wrapper = await canvasWrapper()
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+  })
+
+  it('hides them while the answer is awaited, and shows them once it says owner (#21143)', async () => {
+    let answer: (v: unknown) => void = () => undefined
+    respond(() => new Promise((resolve) => { answer = resolve }))
+    const wrapper = await canvasWrapper()
+    expect(wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(false)
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    answer(member('owner'))
+    await flushPromises()
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
+  })
+
+  it('brings them back by Retry after a failed answer, without a page reload (#21143)', async () => {
+    let calls = 0
+    respond(() => (++calls === 1 ? Promise.reject(new Error('HTTP 503')) : Promise.resolve(member('owner'))))
+    const wrapper = await canvasWrapper()
+    await wrapper.get('[data-testid="org-standing-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(false)
     for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
   })
 

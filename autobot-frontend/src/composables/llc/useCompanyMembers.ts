@@ -64,6 +64,9 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
   const grantableRoles = ref<string[]>([])
   // The server's verdict on the owner/admin writes (#20542); it comes with the response, rows or none (#21096).
   const viewerCanManage = ref(false)
+  // Owner or admin by membership. Some writes ask for that and refuse a platform admin without one (contacts,
+  // agent controls, role attachments: `require_company_admin`), so `viewerCanManage` says too much for them (#21143).
+  const viewerIsCompanyAdmin = ref(false)
   const standingKnown = ref(false)
   const isLoading = ref(false)
   const errorMessage = ref('')
@@ -92,6 +95,7 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
       members.value = res.members
       grantableRoles.value = res.viewer_grantable_roles
       viewerCanManage.value = res.viewer_can_manage
+      viewerIsCompanyAdmin.value = res.viewer_role === 'owner' || res.viewer_role === 'admin'
       standingKnown.value = true
     } catch (err) {
       logger.error('Failed to load members', err)
@@ -108,6 +112,7 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
     if (!keepRows) members.value = []
     grantableRoles.value = []
     viewerCanManage.value = false
+    viewerIsCompanyAdmin.value = false
     standingKnown.value = false
   }
 
@@ -171,5 +176,5 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
     void load()
   })
 
-  return { members, grantableRoles, viewerCanManage, standingKnown, isLoading, errorMessage, pendingUserId, load, changeRole, removeMember }
+  return { members, grantableRoles, viewerCanManage, viewerIsCompanyAdmin, standingKnown, isLoading, errorMessage, pendingUserId, load, changeRole, removeMember }
 }

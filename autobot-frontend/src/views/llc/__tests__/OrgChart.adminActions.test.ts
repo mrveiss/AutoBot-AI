@@ -4,7 +4,8 @@
 // who is not a company owner/admin: deleting a contact (the shared-directory delete,
 // `require_company_admin`) and pausing/resuming/terminating an agent (`require_board_role`,
 // owner/admin). Creating or editing a contact and hiring an agent have no such check on the server
-// and are deliberately not gated. Who may is the members list's `viewer_can_manage`.
+// and are deliberately not gated. Who may is the viewer's own role in the members response: these routes
+// refuse a platform admin without a membership too (#21143).
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -47,13 +48,16 @@ const AGENT = {
   parent_id: null, children: [],
 }
 
+/** 'platform' is a platform admin without a membership: may manage the company, holds no role in it. */
+const may = (role: string | null) => role === 'owner' || role === 'admin' || role === 'platform'
+
 function respond(viewerRole: string | null | 'fail'): void {
   get.mockImplementation((url: string) => {
     if (url.startsWith('/api/llc/workflows/')) return Promise.resolve([])
     if (url.endsWith('/members')) {
       return viewerRole === 'fail'
         ? Promise.reject(new Error('HTTP 503'))
-        : Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'member' }], viewer_can_manage: viewerRole === 'owner' || viewerRole === 'admin' })
+        : Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'member' }], viewer_role: viewerRole === 'platform' ? null : viewerRole, viewer_can_manage: may(viewerRole) })
     }
     if (url.includes('/org-chart')) return Promise.resolve({ nodes: [AGENT] })
     if (url.includes('/involved')) return Promise.resolve({ with_role: [CONTACT], unassigned: [] })
@@ -90,12 +94,14 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(true)
   })
 
-  it.each(['member', 'lead', 'guest', null, 'fail'])('hides pause and terminate from viewer role %s', async (role) => {
+  it.each(['member', 'lead', 'guest', null, 'platform', 'fail'])('hides pause and terminate from viewer role %s', async (role) => {
     respond(role as string | null)
     const wrapper = await mountChart()
     await openDrawer(wrapper)
     expect(wrapper.findComponent(CanvasNodeSidebar).exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(false)
+    // The state stays readable; the switch that writes it does not answer.
+    expect(wrapper.get('[data-testid="agent-heartbeat-control"] [role="switch"]').attributes('disabled')).toBeDefined()
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(false)
   })
 
@@ -114,7 +120,7 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.find(`[data-testid="org-person-delete-contact:${CONTACT.id}"]`).exists()).toBe(true)
   })
 
-  it.each(['member', 'lead', 'guest', null, 'fail'])('hides contact delete but keeps editing for viewer role %s', async (role) => {
+  it.each(['member', 'lead', 'guest', null, 'platform', 'fail'])('hides contact delete but keeps editing for viewer role %s', async (role) => {
     const wrapper = await peopleList(role as string | null)
     expect(wrapper.text()).toContain('Hedy Lamarr')
     expect(wrapper.findComponent(OrgPeopleList).props('canDeleteContacts')).toBe(false)

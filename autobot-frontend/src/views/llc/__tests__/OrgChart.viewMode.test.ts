@@ -23,7 +23,7 @@ vi.mock('@/plugins/api', () => ({
       String(url).startsWith('/api/llc/workflows/')
         ? Promise.resolve([]) // #21242: the company's workflows, listed on canvas entry
         : String(url).endsWith('/members')
-          ? Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'owner' }], viewer_can_manage: true })
+          ? Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'owner' }], viewer_role: 'owner', viewer_can_manage: true })
           : get(url, ...rest),
     post,
   }),

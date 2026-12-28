@@ -61,7 +61,7 @@ function respond(overrides: Record<string, unknown> = {}): void {
         : Promise.resolve(overrides.companyWorkflows ?? [])
     }
     if (url.endsWith('/members')) {
-      return Promise.resolve({ members: [], viewer_grantable_roles: [], viewer_can_manage: overrides.canManage ?? true })
+      return Promise.resolve({ members: [], viewer_role: overrides.canManage === false ? 'member' : 'owner', viewer_grantable_roles: [], viewer_can_manage: overrides.canManage ?? true })
     }
     if (url.includes('/holders')) return Promise.resolve(overrides.holders ?? [])
     if (url.includes('/permissions')) return Promise.resolve(overrides.permissions ?? [])

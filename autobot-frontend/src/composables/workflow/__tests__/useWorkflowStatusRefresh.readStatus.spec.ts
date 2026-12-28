@@ -57,6 +57,14 @@ describe('readStatus (#21306)', () => {
     expect(h.currentWorkflow.value?.tag).toBe('fresh')
   })
 
+  it('returns but does not display an answer that is no longer wanted (#21142)', async () => {
+    const h = harness(wf('wf-a', 'started'))
+    const read = h.readStatus('wf-a', () => false)
+    h.pending.get('wf-a')!({ success: true, data: { workflow: wf('wf-a', 'before the start') } })
+    expect((await read)?.tag).toBe('before the start')
+    expect(h.currentWorkflow.value?.tag).toBe('started')
+  })
+
   it('a failed read leaves the display untouched and resolves null', async () => {
     const h = harness(wf('wf-b', 'kept'))
     const read = h.readStatus('wf-a')

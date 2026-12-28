@@ -61,7 +61,7 @@ const PEOPLE = [
 function respond(): void {
   get.mockImplementation((url: string) => {
     if (url.startsWith('/api/llc/workflows/')) return Promise.resolve([])
-    if (url.endsWith('/members')) return Promise.resolve({ members: [], viewer_can_manage: false })
+    if (url.endsWith('/members')) return Promise.resolve({ members: [], viewer_role: 'member', viewer_can_manage: false })
     if (url.includes('/org-chart')) return Promise.resolve({ nodes: PEOPLE })
     if (url.includes('/involved')) return Promise.resolve({ with_role: [], unassigned: [] })
     if (url.endsWith('/teams')) return Promise.resolve({ teams: [] })

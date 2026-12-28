@@ -17,6 +17,8 @@ import StepApprovalCard from '@/components/workflow/StepApprovalCard.vue'
 const approvePlan = vi.fn().mockResolvedValue(true)
 const rejectPlan = vi.fn().mockResolvedValue(true)
 const pendingApproval = ref<unknown>(null)
+const loading = ref(false)
+const loadError = ref<string | null>(null)
 const controlWorkflow = vi.fn().mockResolvedValue({ success: true })
 const routeParams = { section: 'natural-language' }
 const currentWorkflow = ref<{ workflow_id: string; steps: Array<Record<string, unknown>> } | null>(null)
@@ -38,10 +40,10 @@ vi.mock('@/composables/useWorkflowBuilder', async () => {
   const { ref: r, computed } = await import('vue')
   return {
     useWorkflowBuilder: () => new Proxy({
-      loading: r(false),
+      loading,
       executingWorkflow: r(false),
       loadingCapabilities: r(false),
-      error: r(null),
+      error: loadError,
       activeWorkflows: r([]),
       completedWorkflows: r([]),
       currentWorkflow,
@@ -179,6 +181,8 @@ describe('WorkflowBuilderView step approval card (#17677)', () => {
     routeParams.section = 'canvas'
     controlWorkflow.mockReset().mockResolvedValue({ success: true })
     currentWorkflow.value = { workflow_id: 'wf-1', steps: [{ ...WAITING }] }
+    loading.value = false
+    loadError.value = null
   })
 
   const card = (w: ReturnType<typeof mountView>) => w.findAllComponents(StepApprovalCard)
@@ -190,6 +194,18 @@ describe('WorkflowBuilderView step approval card (#17677)', () => {
     currentWorkflow.value = { workflow_id: 'wf-1', steps: [{ ...WAITING }] } // a refresh, same status
     await wrapper.vm.$nextTick()
     expect(card(wrapper)).toHaveLength(1)
+  })
+
+  it.each([
+    ['waiting', '', () => {}],
+    ['loading', '.loading-container', () => { loading.value = true }],
+    ['error', '.error-container', () => { loadError.value = 'The lists did not load' }],
+  ] as const)('keeps the cards in their scroll region while the view is %s (#21142)', (_state, shown, enter) => {
+    enter()
+    const wrapper = mountView()
+    if (shown) expect(wrapper.find(shown).exists()).toBe(true)
+    expect(wrapper.get('[data-testid="step-approval-list"]').findAllComponents(StepApprovalCard)).toHaveLength(1)
+    expect(wrapper.text()).toContain('Restart nginx')
   })
 
   it('approves once through controlWorkflow and ignores a second click while deciding', async () => {

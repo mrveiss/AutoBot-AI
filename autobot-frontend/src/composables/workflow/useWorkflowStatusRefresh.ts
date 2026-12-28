@@ -20,6 +20,12 @@ import { refreshIfDisplayed } from '@/composables/useWorkflowSocketNotices';
 type Status<W> = { success: boolean; data?: { workflow: W } | null };
 interface Listed { workflow_id: string; steps?: Array<{ status: string }> }
 
+/** What became of a start. `workflow` is its status as read afterwards, null when that read failed (#21142). */
+export interface StartOutcome<W> {
+  started: boolean;
+  workflow: W | null;
+}
+
 export interface StatusRefreshDeps<W extends Listed> {
   currentWorkflow: Ref<W | null>;
   activeWorkflows: Ref<W[]>;
@@ -46,14 +52,15 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
   /**
    * Read one workflow's status and display it; null when the read failed. The read is returned either way, but
    * it is displayed only while the display is as it was when the read started, or already shows this workflow:
-   * a slow read for A must not replace a workflow B selected meanwhile (#21306).
+   * a slow read for A must not replace a workflow B selected meanwhile (#21306). *wanted* is asked when the answer
+   * is there: a read that something newer has replaced is returned and not displayed (#21142).
    */
-  async function readStatus(workflowId: string): Promise<W | null> {
+  async function readStatus(workflowId: string, wanted: () => boolean = () => true): Promise<W | null> {
     const shownBefore = currentWorkflow.value?.workflow_id;
     const response = await fetchStatus(workflowId);
     if (!response.success || !response.data) return null;
     const shownNow = currentWorkflow.value?.workflow_id;
-    if (shownNow === shownBefore || shownNow === workflowId) currentWorkflow.value = response.data.workflow;
+    if (wanted() && (shownNow === shownBefore || shownNow === workflowId)) currentWorkflow.value = response.data.workflow;
     return response.data.workflow;
   }
 

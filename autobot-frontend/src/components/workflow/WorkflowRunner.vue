@@ -67,14 +67,15 @@
             <button class="btn-notif" @click="showNotifConfig = true" :aria-label="$t('workflow.notifications.title')">
               <Icon name="bell" />
             </button>
-            <BaseButton v-if="!currentWorkflow.started_at" variant="primary" size="sm" :disabled="loading" @click="$emit('start-workflow', currentWorkflow.workflow_id)">
+            <BaseButton v-if="!currentWorkflow.started_at && !startAccepted" variant="primary" size="sm" :disabled="loading" @click="$emit('start-workflow', currentWorkflow.workflow_id)">
               <Icon name="play" /> {{ $t('workflow.runner.start') }}
             </BaseButton>
             <template v-else>
+              <!-- A start that was accepted but not read back can be cancelled; there is nothing to pause yet (#21142). -->
               <BaseButton variant="success" size="sm" v-if="currentWorkflow.is_paused" @click="$emit('resume-workflow', currentWorkflow.workflow_id)">
                 <Icon name="play" /> {{ $t('workflow.runner.resume') }}
               </BaseButton>
-              <BaseButton variant="warning" size="sm" v-else @click="$emit('pause-workflow', currentWorkflow.workflow_id)">
+              <BaseButton variant="warning" size="sm" v-else-if="currentWorkflow.started_at" @click="$emit('pause-workflow', currentWorkflow.workflow_id)">
                 <Icon name="pause" /> {{ $t('workflow.runner.pause') }}
               </BaseButton>
               <BaseButton variant="error" size="sm" @click="$emit('cancel-workflow', currentWorkflow.workflow_id)">
@@ -170,7 +171,7 @@ import type { ActiveWorkflow } from '@/composables/useWorkflowBuilder';
 import WorkflowNotificationConfig from './WorkflowNotificationConfig.vue';
 import StepApprovalCard, { type StepAnswer } from './StepApprovalCard.vue';
 
-const props = defineProps<{ workflows: ActiveWorkflow[]; currentWorkflow: ActiveWorkflow | null; loading: boolean; approveStep: StepAnswer; skipStep: StepAnswer }>();
+const props = defineProps<{ workflows: ActiveWorkflow[]; currentWorkflow: ActiveWorkflow | null; loading: boolean; startAccepted?: boolean; approveStep: StepAnswer; skipStep: StepAnswer }>();
 const emit = defineEmits<{
   (e: 'start-workflow', id: string): void;
   (e: 'pause-workflow', id: string): void;
@@ -198,14 +199,14 @@ function getStatusClass(wf: ActiveWorkflow): string {
   if (wf.is_cancelled) return 'cancelled';
   if (wf.is_paused) return 'paused';
   if (wf.completed_at) return 'completed';
-  return 'running';
+  return wf.started_at ? 'running' : 'pending';
 }
 
 function getStatusIcon(wf: ActiveWorkflow): IconName {
   if (wf.is_cancelled) return 'times';
   if (wf.is_paused) return 'pause';
   if (wf.completed_at) return 'check';
-  return 'spinner';
+  return wf.started_at ? 'spinner' : 'clock';
 }
 
 function formatStatus(status: string): string {
@@ -246,6 +247,7 @@ function formatResult(result: Record<string, unknown>): string {
 .workflow-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2-5); width: 100%; color: inherit; font: inherit; text-align: left; }
 .workflow-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .wf-status { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--text-xs); }
+.wf-status.pending { background: var(--bg-secondary); color: var(--text-secondary); }
 .wf-status.running { background: var(--color-success-bg); color: var(--color-success); }
 .wf-status.paused { background: var(--color-warning-bg); color: var(--color-warning); }
 .wf-status.completed { background: var(--color-info-bg); color: var(--color-info); }

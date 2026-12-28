@@ -98,6 +98,7 @@ import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
 
 const MEMBERS = {
   members: [{ user_id: 'u1', display_name: 'Owner', role: 'owner' }],
+  viewer_role: 'owner',
   viewer_can_manage: true,
   viewer_grantable_roles: [],
 }
@@ -383,7 +384,7 @@ describe('the company layout remounts its routed view on a company switch (#2150
     expect(m.wrapper.text()).not.toContain('Alpha')
     expect(canvasIds(m).filter((id) => id.startsWith('process:') || id.startsWith('tool:'))).toEqual([])
     // The attach forms are mutation controls shown only to a viewer known to manage the company
-    // (`v-if="canManageCompany"`). The new company's members request failed, so the viewer's standing is
+    // (`v-if="viewerIsCompanyAdmin"`). The new company's members request failed, so the viewer's standing is
     // unknown: the view says so and offers no form -- and so no role list, least of all the previous company's.
     expect(m.wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(true)
     expect(m.wrapper.findComponent(OrgProcessAttachForm).exists()).toBe(false)

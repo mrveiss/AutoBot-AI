@@ -88,6 +88,14 @@ describe('useCompanyMembers viewerCanManage (#20542, #21096)', () => {
     expect(api.viewerCanManage.value).toBe(expected)
   })
 
+  it.each([['owner', true], ['admin', true], ['lead', false], ['member', false], [null, false]])(
+    'viewer role %s: company admin %s, whatever a platform admin may manage (#21143)', async (role, expected) => {
+      const api = setup(vi.fn().mockResolvedValue({ ...reply([], true), viewer_role: role }) as unknown as MembersApi['get'])
+      await api.load()
+      expect(api.viewerIsCompanyAdmin.value).toBe(expected)
+      expect(api.viewerCanManage.value).toBe(true)
+    })
+
   it('is true for a platform admin on a company with no member rows', async () => {
     const api = setup(vi.fn().mockResolvedValue(reply([], true, ['owner', 'admin'])) as unknown as MembersApi['get'])
     await api.load()

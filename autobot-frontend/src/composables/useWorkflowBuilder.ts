@@ -23,7 +23,7 @@ import { useWorkflowTemplates } from '@/composables/useWorkflowTemplates';
 import type { WorkflowTemplateDetail } from '@/types/workflowTemplates';
 import { useWebSocket } from '@/composables/useWebSocket';
 import { useStepAnswerState, stepSendResult } from '@/composables/useStepAnswerState';
-import { useWorkflowStatusRefresh } from '@/composables/workflow/useWorkflowStatusRefresh';
+import { useWorkflowStatusRefresh, type StartOutcome } from '@/composables/workflow/useWorkflowStatusRefresh';
 import { useWorkflowListLoaders } from '@/composables/workflow/useWorkflowListLoaders';
 import { useLatestRequest } from '@/composables/useLatestRequest';
 import { refreshIfDisplayed, useWorkflowSocketNotices } from '@/composables/useWorkflowSocketNotices';
@@ -873,7 +873,7 @@ export function useWorkflowBuilder() {
   const invalidateCompanyScope = (): void => { lists.invalidate(); createRequests.invalidate(); };
 
   /** Get workflow status */
-  const getWorkflowStatus = (workflowId: string): Promise<ActiveWorkflow | null> => statusRefresh.readStatus(workflowId);
+  const getWorkflowStatus = statusRefresh.readStatus;
 
   /** Create workflow from template */
   async function createWorkflowFromTemplate(
@@ -933,18 +933,18 @@ export function useWorkflowBuilder() {
   }
 
   /** Start workflow execution */
-  async function startWorkflow(workflowId: string): Promise<boolean> {
+  async function startWorkflow(workflowId: string): Promise<StartOutcome<ActiveWorkflow>> {
     errors.value = [];
     return wrapExecuting(async () => {
       const response = await apiClient.startWorkflow(workflowId);
       if (response.success) {
         logger.info('Workflow started:', workflowId);
-        await getWorkflowStatus(workflowId);
-        return true;
+        const workflow = await getWorkflowStatus(workflowId).catch((err) => { logger.warn('Status after the start is unreadable:', err); return null; });
+        return { started: true, workflow };
       } else {
         errors.value = [...errors.value, response.error || 'Failed to start workflow'];
         logger.error('Workflow start failed:', response.error);
-        return false;
+        return { started: false, workflow: null };
       }
     });
   }

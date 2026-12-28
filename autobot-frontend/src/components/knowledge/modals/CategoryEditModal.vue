@@ -281,7 +281,7 @@ function selectIcon(icon: string): void {
       <!-- Delete Confirmation View -->
       <div v-if="showDeleteConfirm" class="delete-confirm">
         <div class="delete-warning">
-          <Icon name="exclamation-triangle" />
+          <Icon name="exclamation-triangle" size="xl" />
           <h3>{{ $t('knowledge.modals.categoryEdit.deleteConfirmTitle') }}</h3>
           <p>
             {{ $t('knowledge.modals.categoryEdit.deleteConfirmMessage', { name: categoryTitle }) }}
@@ -681,9 +681,8 @@ function selectIcon(icon: string): void {
   margin-bottom: var(--spacing-6);
 }
 
-.delete-warning i.fa-exclamation-triangle {
-  font-size: 2.5rem;
-  color: var(--color-warning);
+.delete-warning > .icon {
+  color: var(--warn-fg);
   margin-bottom: var(--spacing-4);
 }
 

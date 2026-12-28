@@ -26,7 +26,9 @@ import RoleWorkflowsPanel from '../RoleWorkflowsPanel.vue'
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
 const row = (id: string, name: string | null = null) => ({ workflow_id: id, name, kind: 'workflow' })
-const STANDING = (canManage: boolean) => ({ members: [], viewer_grantable_roles: [], viewer_can_manage: canManage })
+const STANDING = (canManage: boolean) => ({
+  members: [], viewer_role: canManage ? 'owner' : 'member', viewer_grantable_roles: [], viewer_can_manage: canManage,
+})
 
 interface Server {
   workflows: unknown[]

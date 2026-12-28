@@ -501,6 +501,7 @@ const formatTime = createDateFormatter({ emptyText: () => t('llc.orgChart.never'
         :company-id="companyId"
         :agent-id="node.id"
         :enabled="node.heartbeat_enabled ?? false"
+        :can-change="canControl"
         @changed="(on: boolean) => emit('heartbeat', node, on)"
       />
       <button

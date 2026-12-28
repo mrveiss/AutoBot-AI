@@ -18,9 +18,9 @@
   one.
 
   Every mutation here is admin-only server-side (llc/services/authz.py). The
-  workflow controls show only when the server's members response says the
-  viewer may manage the company (`viewer_can_manage`, #21241), never from a
-  locally-guessed role; the other panels still answer a refusal with its 403.
+  workflow controls show only when the server's members response gives the
+  viewer an owner or admin role in the company (`viewer_role`, #21143), never
+  from a locally-guessed role; the other panels still answer a refusal with its 403.
 -->
 <template>
   <div class="roles-view">

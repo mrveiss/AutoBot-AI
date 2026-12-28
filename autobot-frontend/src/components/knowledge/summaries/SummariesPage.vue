@@ -1,21 +1,17 @@
 <!-- AutoBot - Knowledge Graph Pipeline (Issue #759) -->
 <template>
   <div class="summaries-page">
-    <!-- View Toggle -->
-    <div class="view-toggle">
-      <button
-        :class="['toggle-btn', { active: view === 'search' }]"
-        @click="view = 'search'"
-      >
-        <Icon name="search" /> {{ $t('knowledge.summaries.page.search') }}
-      </button>
-      <button
-        :class="['toggle-btn', { active: view === 'overview' }]"
-        @click="view = 'overview'"
-      >
-        <Icon name="file-alt" /> {{ $t('knowledge.summaries.page.documentOverview') }}
-      </button>
-    </div>
+    <BaseSegmented
+      class="mx-6 mt-4 self-start"
+      :model-value="view"
+      :options="views"
+      :aria-label="$t('knowledge.summaries.page.viewLabel')"
+      @update:model-value="showView"
+    >
+      <template #option="{ option }">
+        <Icon :name="option.value === 'search' ? 'search' : 'file-alt'" /> {{ option.label }}
+      </template>
+    </BaseSegmented>
 
     <!-- Search View -->
     <SummarySearch
@@ -70,15 +66,30 @@
 // Author: mrveiss
 
 import Icon from '@/components/ui/Icon.vue'
-import { ref } from 'vue'
+import { BaseSegmented, type SegmentedOption } from '@autobot/ui'
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import SummarySearch from './SummarySearch.vue'
 import DocumentOverview from './DocumentOverview.vue'
 import DrillDownViewer from './DrillDownViewer.vue'
 
-const view = ref<'search' | 'overview'>('search')
+type View = 'search' | 'overview'
+
+const { t } = useI18n()
+const view = ref<View>('search')
+const views = computed<SegmentedOption<View>[]>(() => [
+  { value: 'search', label: t('knowledge.summaries.page.search') },
+  { value: 'overview', label: t('knowledge.summaries.page.documentOverview') },
+])
 const documentId = ref('')
 const activeDocId = ref('')
 const drillDownId = ref<string | null>(null)
+
+/** The two views replace an open summary, so a choice also leaves it. */
+function showView(next: View): void {
+  view.value = next
+  drillDownId.value = null
+}
 
 function loadOverview(): void {
   if (documentId.value.trim()) {
@@ -97,45 +108,6 @@ function handleDrillDown(summaryId: string): void {
   flex-direction: column;
   height: 100%;
   overflow-y: auto;
-}
-
-/* View Toggle */
-.view-toggle {
-  display: flex;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-md) var(--spacing-lg) 0;
-  background: var(--bg-secondary);
-  border-radius: var(--radius-lg);
-  margin: var(--spacing-md) var(--spacing-lg) 0;
-  padding: var(--spacing-xs);
-}
-
-.toggle-btn {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md);
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--duration-200);
-}
-
-.toggle-btn:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.toggle-btn.active {
-  background: var(--bg-card);
-  color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
 }
 
 /* Overview Section */

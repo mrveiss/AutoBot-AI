@@ -9,7 +9,8 @@
   agent wakes is decided here. Writes PUT
   /api/llc/companies/{companyId}/controls/agents/{agentId}/heartbeat, which sets
   `heartbeat_enabled`, the column the scheduler reads. The switch shows the
-  server's answer: a refused or failed write puts it back and says why.
+  server's answer: a refused or failed write puts it back and says why. Only an owner or admin of the
+  company may write it, so for anyone else (`canChange` false) the switch is disabled (#21143).
 -->
 <script setup lang="ts">
 import { ref, watch } from 'vue'
@@ -18,7 +19,7 @@ import { BaseSwitch } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ companyId: string; agentId: string; enabled: boolean }>()
+const props = defineProps<{ companyId: string; agentId: string; enabled: boolean; canChange?: boolean }>()
 const emit = defineEmits<{ changed: [enabled: boolean] }>()
 
 const { t } = useI18n()
@@ -60,7 +61,7 @@ async function onChange(next: boolean): Promise<void> {
     <BaseSwitch
       v-model="on"
       :label="t('llc.orgChart.heartbeat.label')"
-      :disabled="saving"
+      :disabled="saving || !canChange"
       size="sm"
       @change="onChange"
     />

@@ -77,9 +77,9 @@ const router = useRouter()
 // below must tolerate that exactly the same way.
 const route = useRoute() as ReturnType<typeof useRoute> | undefined
 const { companyId, resolveCompanyId } = useLlcCompanyContext()
-// #20682/#21001: attach/detach, contact delete and agent pause/terminate 403 for anyone the server does not
-// let manage the company; the members response says who (`viewer_can_manage`), so they stay hidden until it loads.
-const { viewerCanManage: canManageCompany, errorMessage: standingError, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
+// #20682/#21001/#21143: attach/detach, contact delete and the agent controls 403 for anyone who is not an owner or
+// admin by membership, a platform admin included; the members response says who, so they stay hidden until it loads.
+const { viewerIsCompanyAdmin, errorMessage: standingError, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
 
 const tree = ref<OrgNode[]>([])
 const isLoading = ref(false)
@@ -1039,7 +1039,7 @@ onMounted(() => {
       />
     </div>
 
-    <p v-if="standingError" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }}</p>
+    <p v-if="standingError" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }} <button type="button" class="ml-2 underline" data-testid="org-standing-retry" @click="loadViewerStanding">{{ t('llc.orgChart.retry') }}</button></p>
     <div v-if="error && viewMode !== 'planner'" class="rounded-lg bg-autobot-error-bg border border-autobot-error p-4 text-autobot-error text-sm mb-4">
       {{ error }}
       <button class="ml-4 underline" @click="fetchTree">{{ t('llc.orgChart.retry') }}</button>
@@ -1097,7 +1097,7 @@ onMounted(() => {
         :contacts-failed="contactsFailed"
         :saving-contact-id="savingContactId"
         :contact-save-error="contactSaveError"
-        :can-delete-contacts="canManageCompany"
+        :can-delete-contacts="viewerIsCompanyAdmin"
         @select="onPersonSelected"
         @save-contact="onSaveContact"
         @create-contact="onCreateContact"
@@ -1117,7 +1117,7 @@ onMounted(() => {
            canvas mode, independent of the role lens: it is a mutation
            control, not a view filter. -->
       <OrgProcessAttachForm
-        v-if="canManageCompany"
+        v-if="viewerIsCompanyAdmin"
         v-model:role-id="attachRoleId"
         v-model:workflow-id="attachWorkflowId"
         :roles="attachableRoles"
@@ -1152,7 +1152,7 @@ onMounted(() => {
            independent of the role lens, for the same reason the process form
            is: it is a mutation control, not a view filter. -->
       <OrgToolAttachForm
-        v-if="canManageCompany"
+        v-if="viewerIsCompanyAdmin"
         v-model:role-id="attachToolRoleId"
         v-model:tool-name="attachToolName"
         :roles="attachableRoles"
@@ -1319,7 +1319,7 @@ onMounted(() => {
       <WorkflowCanvas
         v-else
         readonly
-        :detachable="canManageCompany"
+        :detachable="viewerIsCompanyAdmin"
         :nodes="lensedCanvasNodes"
         :selected-node-id="selectedNode?.id ?? null"
         :tabs="canvasTabs"
@@ -1352,7 +1352,7 @@ onMounted(() => {
         :node="selectedNode"
         :company-id="companyId ?? ''"
         :terminating="terminating"
-        :can-control="canManageCompany"
+        :can-control="viewerIsCompanyAdmin"
         @pause="toggleAgentPause"
         @terminate="terminateAgent"
         @heartbeat="(n: OrgNode, on: boolean) => { n.heartbeat_enabled = on }"

@@ -106,7 +106,6 @@
           <ChatTabContent
             :active-tab="activeTab"
             :current-session-id="store.currentSessionId"
-            :novnc-url="novncUrl"
             @tool-call-detected="handleToolCallDetected"
             @vision-send-to-chat="handleVisionSendToChat"
           />
@@ -641,44 +640,6 @@ const connectionStatus = computed(() => {
   return baseConnectionStatus.value
 })
 
-// FIXED: Tool URLs - Replace async computed with ref and async loader
-// Issue #715: VNC URL is now dynamically set based on user-selected infrastructure hosts
-// The legacy novncUrl is kept for backwards compatibility but actual VNC connections
-// are handled by HostSelector in ChatTabContent.vue
-const novncUrl = ref('')
-
-// Legacy function - kept for backwards compatibility
-// Issue #715: VNC startup check removed - users now select their own VNC hosts
-// from infrastructure hosts configured in secrets management
-const loadNovncUrl = async () => {
-  // Legacy fallback URL for tools/desktop VNC (not chat VNC)
-  // Chat VNC now uses dynamic host selection via HostSelector component
-  const baseUrl = '/tools/novnc/vnc.html'
-
-  if (!store.currentSessionId) {
-    novncUrl.value = baseUrl + '?autoconnect=true&resize=scale'
-    return
-  }
-
-  // Get session without side effects to prevent reactive loops
-  const session = store.sessions.find(s => s.id === store.currentSessionId)
-
-  if (!session?.desktopSession) {
-    // Return base URL without creating session to prevent reactive side effects
-    novncUrl.value = baseUrl + '?autoconnect=true&resize=scale'
-    return
-  }
-
-  // Use existing desktop session data
-  const params = new URLSearchParams({
-    autoconnect: 'true',
-    resize: 'scale',
-    session: session.desktopSession.id || store.currentSessionId
-  })
-
-  novncUrl.value = `${baseUrl}?${params.toString()}`
-}
-
 // Computed
 const currentSessionTitle = computed(() => {
   const session = store.currentSession
@@ -1138,10 +1099,6 @@ onMounted(async () => {
   // listener/poller that onUnmounted already cleaned up.
   if (isUnmounted) return
 
-  // Load NoVNC URL after initialization
-  await loadNovncUrl()
-  if (isUnmounted) return
-
   // #6773: connection state mirrors appStore.backendStatus (driven by
   // HealthMonitor). Seed once from current store state so initial
   // render reflects the latest known status without an extra fetch.
@@ -1213,12 +1170,10 @@ onDeactivated(() => {
   document.removeEventListener('keydown', handleKeyboardShortcuts)
 })
 
-// Watch for session changes to update NoVNC URL
+// What belongs to the session that was left goes when another one opens
 watch(() => store.currentSessionId, (newSessionId, oldSessionId) => {
   if (newSessionId !== oldSessionId) {
-    // Session changed, reload NoVNC URL
     logger.debug('[ChatInterface] Session changed:', newSessionId)
-    loadNovncUrl()
 
     // Close file panel when switching sessions
     closeAllPanels()

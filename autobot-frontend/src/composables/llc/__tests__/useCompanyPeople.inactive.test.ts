@@ -71,6 +71,42 @@ describe('useCompanyPeople non-envelope members reply (#21096)', () => {
   })
 })
 
+describe('useCompanyPeople keeps what did load (#21143)', () => {
+  const MEMBERS = {
+    members: [{ user_id: 'u1', display_name: 'Ada', role: 'owner' }],
+    viewer_can_manage: true, viewer_role: 'owner', viewer_grantable_roles: [],
+  }
+  const AGENTS = { nodes: [{ node_id: 'n1', name: 'CEO', is_human: false }] }
+
+  function failing(part: '/members' | '/org-chart'): void {
+    get.mockImplementation((url?: string) => {
+      if (String(url).includes(part)) return Promise.reject(new Error('HTTP 503'))
+      return Promise.resolve(String(url).includes('/members') ? MEMBERS : AGENTS)
+    })
+  }
+
+  it('the members and the verdict, when the org chart fails', async () => {
+    failing('/org-chart')
+    const { agents, humans, viewerCanManage, loadFailed, isLoading, load } = useCompanyPeople('c1')
+    await load()
+    expect(humans.value.map((h) => h.name)).toEqual(['Ada'])
+    expect(viewerCanManage.value).toBe(true)
+    expect(agents.value).toEqual([])
+    expect(loadFailed.value).toBe(true)
+    expect(isLoading.value).toBe(false)
+  })
+
+  it('the agents, when the members fail', async () => {
+    failing('/members')
+    const { agents, humans, viewerCanManage, loadFailed, load } = useCompanyPeople('c1')
+    await load()
+    expect(agents.value.map((a) => a.name)).toEqual(['CEO'])
+    expect(humans.value).toEqual([])
+    expect(viewerCanManage.value).toBe(false)
+    expect(loadFailed.value).toBe(true)
+  })
+})
+
 describe('useCompanyPeople keeps the run verdict on each agent (#20507)', () => {
   beforeEach(() => {
     get.mockReset()

@@ -543,7 +543,7 @@
           <WorkflowRunner
             :workflows="activeWorkflows"
             :current-workflow="currentWorkflow"
-            :loading="executingWorkflow"
+            :loading="executingWorkflow" :start-accepted="isStartAccepted(currentWorkflow?.workflow_id)"
             @start-workflow="handleStartWorkflow"
             @pause-workflow="handlePauseWorkflow"
             @resume-workflow="handleResumeWorkflow"
@@ -551,7 +551,7 @@
             :approve-step="handleApproveStep"
             :skip-step="handleSkipStep"
             @select-workflow="selectWorkflow"
-            @refresh="loadActiveWorkflows"
+            @refresh="refreshRunner"
           />
         </section>
 
@@ -807,10 +807,10 @@ const {
   connectWebSocket,
   disconnectWebSocket,
 } = useWorkflowBuilder();
-const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored } = useRunnerSelection({
+const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored, refreshRunner, isStartAccepted, reportStart, rereadUnconfirmed } = useRunnerSelection({
   t, showToast, navigateToRunner: () => navigateTo('runner'),
   activeWorkflows, currentWorkflow, executingWorkflow, startWorkflow, getWorkflowStatus,
-  companyAgrees: () => companyAgrees(), reload: refreshAll,
+  companyAgrees: () => companyAgrees(), reload: refreshAll, loadActive: loadActiveWorkflows,
 });
 const companyAgrees = (): boolean => companyContextAgrees(String(route.params.companyId ?? '')) || (showToast(t('workflow.builder.companySwitching'), 'warning'), false); // #21520: Save/Start wait for the route to follow the sidebar
 
@@ -1126,7 +1126,7 @@ const handleResumeWorkflow = gateOnCompany(() => companyAgrees(), async (id: str
   if (await resumeWorkflow(id)) showToast(t('workflow.builder.resumed'), 'success');
 });
 const handleCancelWorkflow = gateOnCompany(() => companyAgrees(), async (id: string): Promise<void> => {
-  if (await cancelWorkflow(id)) showToast(t('workflow.builder.cancelled'), 'info');
+  if (await cancelWorkflow(id)) { showToast(t('workflow.builder.cancelled'), 'info'); await rereadUnconfirmed(id); }
 });
 
 const { answerWithToast } = useStepAnswerToast();
@@ -1177,8 +1177,7 @@ async function handleReRunWorkflow(workflowId: string): Promise<void> {
   };
   const newId = await createWorkflowFromTemplate(template, `session_${Date.now()}`);
   if (newId) {
-    await startWorkflow(newId);
-    showToast(t('workflow.builder.rerunning', { name: existing.name }), 'success');
+    reportStart(newId, await startWorkflow(newId), t('workflow.builder.rerunning', { name: existing.name }));
     navigateTo('runner');
   } else {
     showToast(t('workflow.builder.rerunFailed'), 'error');

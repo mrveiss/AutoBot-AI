@@ -79,47 +79,52 @@ export function useCompanyPeople(companyId: string) {
   // #15945: an empty list after a failed load is not an empty company; a picker must tell them apart.
   const loadFailed = ref(false)
 
+  async function loadAgents(): Promise<void> {
+    const org = await useApiClient().get<{ nodes: OrgNode[] }>(`/api/llc/companies/${companyId}/org-chart`)
+    const flat: AgentOption[] = []
+    flattenAgents(org?.nodes ?? [], flat)
+    agents.value = flat
+  }
+
+  async function loadMembers(): Promise<void> {
+    const members = await useApiClient().get<MembersResponse>(`/api/llc/companies/${companyId}/members`)
+    // #21096: a reply without the envelope (a legacy array) is a failed load, not an empty company.
+    if (!isMembersEnvelope(members)) throw new Error('members response is not the envelope')
+    // #14939: `display_name` is never null -- `list_members` resolves the whole ladder server-side.
+    // #21096: the verdict is the response's own, so a company with no rows still carries it.
+    const rows = members.members
+    viewerCanManage.value = members.viewer_can_manage === true
+    // `is_active !== false` rather than a truthy test: a server that predates
+    // this field omits it, and treating "absent" as inactive would empty
+    // every picker during a rolling update.
+    humans.value = rows
+      .filter((m) => m.is_active !== false)
+      .map((m) => ({ user_id: m.user_id, name: m.display_name, role: m.role }))
+    inactiveHumans.value = rows
+      .filter((m) => m.is_active === false)
+      .map((m) => ({ user_id: m.user_id, name: m.display_name }))
+  }
+
+  function forgetMembers(): void {
+    humans.value = []
+    inactiveHumans.value = []
+    viewerCanManage.value = false
+  }
+
+  /** The two lists stand alone (#21143): when one request fails, `loadFailed` says so and the other is kept. */
   async function load(): Promise<void> {
-    const api = useApiClient()
     isLoading.value = true
     loadFailed.value = false
-    try {
-      const [org, members] = await Promise.all([
-        api.get<{ nodes: OrgNode[] }>(`/api/llc/companies/${companyId}/org-chart`),
-        api.get<MembersResponse>(`/api/llc/companies/${companyId}/members`),
-      ])
-      // #21096: a reply without the envelope (a legacy array) is a failed load, not an empty company.
-      if (!isMembersEnvelope(members)) throw new Error('members response is not the envelope')
-      const flat: AgentOption[] = []
-      flattenAgents(org?.nodes ?? [], flat)
-      agents.value = flat
-      // #14939: `display_name` is never null -- `list_members` resolves the whole ladder server-side.
-      // #21096: the verdict is the response's own, so a company with no rows still carries it.
-      const rows = members.members
-      viewerCanManage.value = members.viewer_can_manage === true
-      // `is_active !== false` rather than a truthy test: a server that predates
-      // this field omits it, and treating "absent" as inactive would empty
-      // every picker during a rolling update.
-      humans.value = rows
-        .filter((m) => m.is_active !== false)
-        .map((m) => ({
-          user_id: m.user_id,
-          name: m.display_name,
-          role: m.role,
-        }))
-      inactiveHumans.value = rows
-        .filter((m) => m.is_active === false)
-        .map((m) => ({ user_id: m.user_id, name: m.display_name }))
-    } catch (err) {
-      logger.error('Failed to load company people', err)
-      agents.value = []
-      humans.value = []
-      inactiveHumans.value = []
-      viewerCanManage.value = false
+    const failed = (what: string, forget: () => void) => (err: unknown) => {
+      logger.error(`Failed to load company ${what}`, err)
+      forget()
       loadFailed.value = true
-    } finally {
-      isLoading.value = false
     }
+    await Promise.all([
+      loadAgents().catch(failed('agents', () => { agents.value = [] })),
+      loadMembers().catch(failed('members', forgetMembers)),
+    ])
+    isLoading.value = false
   }
 
   return { agents, optionText, humans, inactiveHumans, viewerCanManage, isLoading, loadFailed, load }

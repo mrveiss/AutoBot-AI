@@ -45,7 +45,7 @@ const COMPANY_WORKFLOWS = [
   { workflow_id: 'wf-1', name: 'One', kind: 'workflow' },
   { workflow_id: 'wf-2', name: 'Two', kind: 'workflow' },
 ]
-const MEMBERS = { members: [], viewer_grantable_roles: [], viewer_can_manage: true }
+const MEMBERS = { members: [], viewer_role: 'owner', viewer_grantable_roles: [], viewer_can_manage: true }
 
 function respond(): void {
   get.mockImplementation((url: string) => {

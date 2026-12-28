@@ -30,7 +30,7 @@
         </div>
         <div class="status-summary">
           <span class="active-count">
-            <Icon name="circle" class="pulse" />
+            <Icon name="circle" size="xs" filled class="pulse" />
             <!-- #17514: "0 active" only when statuses were reported; otherwise say they were not -->
             {{ statusReported ? t('visualizations.agentActivity.activeCount', { count: activeAgentCount }) : t('visualizations.agentActivity.statusNotReported') }}
           </span>
@@ -385,9 +385,8 @@ defineExpose({
   color: var(--ok-fg);
 }
 
-.active-count i.pulse {
+.active-count .pulse {
   animation: pulse 2s infinite;
-  font-size: 8px;
 }
 
 @keyframes pulse {

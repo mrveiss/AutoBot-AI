@@ -21,10 +21,9 @@ dead ``i`` rule beside a live one is not counted (121 ``i`` rules sit in such fi
 those apart needs each rule matched against the template's structure, which this textual
 detector does not do. It is a known under-count, not a clean result.
 
-**The pin.** 200 bare ``i`` rules were retargeted to ``.icon``, Icon's root class (#19491).
-The 7 left are ``i.fa-<name>`` rules that pick one icon among several in a container, so
-each needs a class on its ``Icon`` rather than a blanket ``.icon``. The pin is exact, per file and
-selector, and down-only against the base (#19283).
+**The pin.** 200 bare ``i`` rules were retargeted to ``.icon``, Icon's root class, and the last
+7, ``i.fa-<name>`` rules that picked one icon among several, to a class or a child selector
+(#19491). Nothing is pinned any more, so every new one fails.
 """
 
 from __future__ import annotations
@@ -50,15 +49,8 @@ _RULE = re.compile(r"([^{}]+)\{")
 _I_SELECTOR = re.compile(r"(?:^|[\s>+~,])i(?:[.#\[]|(?=\s*[{,:>\s]|$))")
 _FUNCTIONAL_PSEUDO = re.compile(r":(?:not|is|where|has)\([^)]*\)")
 
-# 207 measured on 8731953af6; 7 after the bare-`i` retarget (#19491). Pinned per file and
-# selector, so fixing one rule cannot pay for a new one elsewhere. Delete an entry when it is fixed.
-PINS = {
-    "components/knowledge/EntityExtractor.vue :: .error-notification i.fa-exclamation-circle": 1,
-    "components/knowledge/GraphRAGQuery.vue :: .error-notification i.fa-exclamation-circle": 1,
-    "components/knowledge/KnowledgeGraph.vue :: .error-notification i.fa-exclamation-circle": 1,
-    "components/knowledge/modals/CategoryEditModal.vue :: .delete-warning i.fa-exclamation-triangle": 1,
-    "components/visualizations/AgentActivityVisualization.vue :: .active-count i.pulse": 1,
-}
+# 207 measured on 8731953af6, 0 left (#19491). It stays empty: a new dead rule is fixed, not pinned.
+PINS: dict[str, int] = {}
 
 # Non-vacuity: a moved tree or a broken glob scans nothing and reports the same 0 as a clean one.
 REACH_VUE_FILES = declare(

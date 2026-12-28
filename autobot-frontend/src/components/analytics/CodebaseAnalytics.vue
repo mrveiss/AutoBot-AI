@@ -351,64 +351,7 @@
 
     <!-- Issue #3436: Per-project sub-tab navigation and child route outlet -->
     <div v-if="route.params.sourceId" class="project-sub-tabs-container">
-      <nav class="project-sub-tabs" :aria-label="$t('analytics.codebase.tabs.ariaLabel', 'Project analytics')">
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}`"
-          class="project-sub-tab"
-          :class="{ 'project-sub-tab-active': isOverviewTabActive }"
-          :aria-current="isOverviewTabActive ? 'page' : undefined"
-        >
-          <svg class="sub-tab-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-          </svg>
-          <span>{{ $t('analytics.codebase.tabs.overview', 'Overview') }}</span>
-        </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/code-quality`"
-          class="project-sub-tab"
-          :class="{ 'project-sub-tab-active': isCodeQualityTabActive }"
-          :aria-current="isCodeQualityTabActive ? 'page' : undefined"
-        >
-          <svg class="sub-tab-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span>{{ $t('analytics.codebase.tabs.codeQuality', 'Code Quality') }}</span>
-        </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/code-review`"
-          class="project-sub-tab"
-          :class="{ 'project-sub-tab-active': isCodeReviewTabActive }"
-          :aria-current="isCodeReviewTabActive ? 'page' : undefined"
-        >
-          <svg class="sub-tab-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-          </svg>
-          <span>{{ $t('analytics.codebase.tabs.codeReview', 'Code Review') }}</span>
-        </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/evolution`"
-          class="project-sub-tab"
-          :class="{ 'project-sub-tab-active': isEvolutionTabActive }"
-          :aria-current="isEvolutionTabActive ? 'page' : undefined"
-        >
-          <svg class="sub-tab-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-          </svg>
-          <span>{{ $t('analytics.codebase.tabs.evolution', 'Evolution') }}</span>
-        </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/code-generation`"
-          class="project-sub-tab"
-          :class="{ 'project-sub-tab-active': isCodeGenerationTabActive }"
-          :aria-current="isCodeGenerationTabActive ? 'page' : undefined"
-        >
-          <svg class="sub-tab-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          <span>{{ $t('analytics.codebase.tabs.codeGeneration', 'Code Generation') }}</span>
-        </router-link>
-      </nav>
+      <CodebaseProjectTabs :source-id="String(route.params.sourceId)" :tabs="projectTabs" />
 
       <!-- Child route view renders here when a sub-tab is active -->
       <router-view v-if="!isOverviewTabActive" class="project-sub-tab-view" />
@@ -454,6 +397,7 @@ import { openProjectPage } from '@/composables/analytics/openProjectPage'
 import { clearDuplicateResults } from '@/composables/analytics/duplicatePayload'
 import { useCodeIntelAnalysis } from '@/composables/analytics/useCodeIntelAnalysis'
 import { useAnalyticsDebug } from '@/composables/analytics/useAnalyticsDebug'
+import CodebaseProjectTabs from '@/components/analytics/CodebaseProjectTabs.vue'
 import { useProjectSubTabs } from '@/composables/analytics/useProjectSubTabs'
 import { createLogger } from '@/utils/debugUtils'
 // Issue #1133: Code Source Registry Components
@@ -489,7 +433,7 @@ const route = useRoute()
 const analyticsRouter = useRouter()
 
 // Issue #3436: Sub-tab active-state computed properties
-const { isOverviewTabActive, isCodeQualityTabActive, isCodeReviewTabActive, isEvolutionTabActive, isCodeGenerationTabActive } = useProjectSubTabs(route)
+const { tabs: projectTabs, isOverviewTabActive } = useProjectSubTabs(route)
 
 // Toast notifications
 const { showToast } = useNotificationBus()
@@ -1069,53 +1013,6 @@ onUnmounted(() => {
 .project-sub-tabs-container {
   margin-top: var(--spacing-6);
   border-top: 1px solid var(--border-default);
-}
-
-.project-sub-tabs {
-  display: flex;
-  gap: var(--spacing-0-5);
-  padding: var(--spacing-0) var(--spacing-0) var(--spacing-0) var(--spacing-0);
-  overflow-x: auto;
-  border-bottom: 1px solid var(--border-default);
-  background-color: var(--bg-secondary);
-}
-
-.project-sub-tab {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  padding: var(--spacing-2-5) var(--spacing-4);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-secondary);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  transition: all var(--duration-150) var(--ease-in-out);
-  position: relative;
-  top: var(--spacing-px);
-  white-space: nowrap;
-}
-
-.project-sub-tab:hover {
-  color: var(--text-primary);
-  background-color: var(--bg-tertiary);
-}
-
-.project-sub-tab-active {
-  color: var(--color-info);
-  border-bottom-color: var(--color-info);
-  background-color: transparent;
-}
-
-.project-sub-tab-active:hover {
-  color: var(--color-info);
-  background-color: var(--color-info-bg);
-}
-
-.sub-tab-icon {
-  width: var(--spacing-4);
-  height: var(--spacing-4);
-  flex-shrink: 0;
 }
 
 .project-sub-tab-view {

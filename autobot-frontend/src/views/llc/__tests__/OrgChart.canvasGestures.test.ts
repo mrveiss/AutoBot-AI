@@ -61,6 +61,7 @@ const TOOL_DETACH_URL = '/api/llc/roles/c1/r1/tools/web_search'
 
 const members = (viewerCanManage: boolean) => ({
   members: [{ user_id: 'u1', display_name: 'Ada', role: viewerCanManage ? 'owner' : 'member' }],
+  viewer_role: viewerCanManage ? 'owner' : 'member',
   viewer_can_manage: viewerCanManage,
 })
 

@@ -64,14 +64,14 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     executingWorkflow.value = false
     createWorkflowFromTemplate.mockResolvedValue('wf-new')
     getWorkflowStatus.mockImplementation(async () => { currentWorkflow.value = SAVED; return SAVED })
-    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return true })
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return { started: true, workflow: STARTED } })
   })
 
   it('selects the saved workflow after a canvas save', async () => {
     const w = mount(WorkflowBuilderView, { global: { plugins: [i18n], stubs, mocks: { $route: route } } })
     w.findComponent(WorkflowCanvas).vm.$emit('save-workflow', 'My flow', '')
     await flushPromises()
-    expect(getWorkflowStatus).toHaveBeenCalledWith('wf-new')
+    expect(getWorkflowStatus).toHaveBeenCalledWith('wf-new', expect.any(Function))
     expect(route.params.section).toBe('runner')
     expect(currentWorkflow.value).toEqual(SAVED)
   })
@@ -93,7 +93,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     const w = mount(WorkflowBuilderView, { global: { plugins: [i18n], stubs, mocks: { $route: route } } })
     w.findComponent({ name: 'WorkflowRunner' }).vm.$emit('select-workflow', 'wf-9')
     await flushPromises()
-    expect(getWorkflowStatus).toHaveBeenCalledWith('wf-9')
+    expect(getWorkflowStatus).toHaveBeenCalledWith('wf-9', expect.any(Function))
   })
 
   const runner = () => mount(WorkflowBuilderView, { global: { plugins: [i18n], stubs, mocks: { $route: route } } })
@@ -101,12 +101,25 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
 
   it('a failed start shows the start-failed error and no success toast', async () => {
     route.params.section = 'runner'
-    startWorkflow.mockResolvedValue(false)
+    startWorkflow.mockResolvedValue({ started: false, workflow: null })
     const w = runner()
     w.findComponent({ name: 'WorkflowRunner' }).vm.$emit('start-workflow', 'wf-1')
     await flushPromises()
     expect(toasts('error')).toEqual([en.workflow.builder.startFailed])
     expect(toasts('success')).toEqual([])
+  })
+
+  it('an accepted start whose status cannot be read offers Cancel and no second Start (#21142)', async () => {
+    route.params.section = 'runner'
+    currentWorkflow.value = SAVED
+    startWorkflow.mockResolvedValue({ started: true, workflow: null })
+    const w = runner()
+    const labels = () => w.findComponent({ name: 'WorkflowRunner' }).findAll('button').map((b) => b.text())
+    await w.findAll('button').find((b) => b.text() === 'Start')!.trigger('click')
+    await flushPromises()
+    expect(toasts('warning')).toEqual([en.workflow.builder.startUnconfirmed])
+    expect(labels()).toContain('Cancel')
+    for (const hidden of ['Start', 'Pause', 'Resume']) expect(labels()).not.toContain(hidden)
   })
 
   it('a failed select (status fetch returns null) shows the select-failed error', async () => {
@@ -141,7 +154,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
       executingWorkflow.value = true
       await new Promise((r) => setTimeout(r, 0))
       executingWorkflow.value = false
-      return true
+      return { started: true, workflow: STARTED }
     })
     const w = runner()
     const r = w.findComponent({ name: 'WorkflowRunner' })

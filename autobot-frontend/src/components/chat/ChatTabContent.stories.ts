@@ -17,10 +17,6 @@ const meta = {
       control: 'text',
       description: 'Current chat session ID',
     },
-    novncUrl: {
-      control: 'text',
-      description: 'Legacy noVNC URL (kept for backwards compatibility)',
-    },
   },
 } as Meta<typeof ChatTabContent>;
 
@@ -33,7 +29,6 @@ export const ChatTab: Story = {
   args: {
     activeTab: 'chat',
     currentSessionId: 'session-001',
-    novncUrl: '',
   },
   render: (args: Record<string, unknown>) => ({
     components: { ChatTabContent },
@@ -46,7 +41,6 @@ export const FilesTab: Story = {
   args: {
     activeTab: 'files',
     currentSessionId: 'session-001',
-    novncUrl: '',
   },
   render: (args: Record<string, unknown>) => ({
     components: { ChatTabContent },
@@ -59,7 +53,6 @@ export const TerminalTab: Story = {
   args: {
     activeTab: 'terminal',
     currentSessionId: 'session-001',
-    novncUrl: '',
   },
   render: (args: Record<string, unknown>) => ({
     components: { ChatTabContent },

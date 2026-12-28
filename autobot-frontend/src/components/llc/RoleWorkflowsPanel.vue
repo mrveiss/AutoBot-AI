@@ -7,7 +7,7 @@
   workflows to attach one, and "New workflow" (create, then attach to this role).
 
   Attach and detach are admin writes, so the controls show only when the members response says the
-  viewer may manage the company (`viewer_can_manage`, as on the org chart). The parent owns the role
+  viewer is an owner or admin of the company, as on the org chart (#21143). The parent owns the role
   detail: this announces `changed` after a write and the parent reloads, so what is drawn is what the
   server last returned. Every await re-checks that the company and role it started for are still
   shown before it writes state.
@@ -42,7 +42,7 @@ const api = useApiClient()
 const service = useCompanyWorkflows(() => props.companyId)
 const { workflows, state, pending } = service
 const members = useCompanyMembers(api, () => props.companyId)
-const { viewerCanManage, errorMessage: standingError } = members
+const { viewerIsCompanyAdmin, errorMessage: standingError } = members
 
 const picked = ref('')
 const actionError = ref('')
@@ -125,7 +125,7 @@ function onCreated(_id: string, attachedNow: boolean): void {
       >
         <span>{{ id }}</span>
         <BaseButton
-          v-if="viewerCanManage"
+          v-if="viewerIsCompanyAdmin"
           variant="ghost"
           size="xs"
           :disabled="working"
@@ -152,7 +152,7 @@ function onCreated(_id: string, attachedNow: boolean): void {
       {{ t('llc.workflows.standingUnavailable') }}
     </p>
 
-    <template v-if="viewerCanManage">
+    <template v-if="viewerIsCompanyAdmin">
       <div class="flex flex-wrap items-center gap-2" data-testid="role-workflows-controls">
         <div data-testid="role-workflows-picker" class="min-w-48 flex-1">
           <BaseSelectMenu
@@ -182,7 +182,7 @@ function onCreated(_id: string, attachedNow: boolean): void {
     <BaseAlert v-if="actionError" variant="error" :message="actionError" class="mt-2" data-testid="role-workflows-error" />
 
     <CompanyWorkflowCreateModal
-      v-if="viewerCanManage"
+      v-if="viewerIsCompanyAdmin"
       :model-value="showCreate"
       :company-id="companyId"
       :role-id="roleId"
