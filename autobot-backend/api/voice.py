@@ -498,12 +498,13 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     # module level pulls in a chain that writes a temp file during import. The
     # original code had this import function-local too -- that was a hermeticity
     # boundary, not laziness, and #17780 briefly mistook it for one.
+    from media.audio.disk_reserve import MediaLimitError  # noqa: PLC0415
     from media.audio.pipeline import TranscriptionEngineHung, transcribe_bytes  # noqa: PLC0415
 
     try:
         result = transcribe_bytes(pipe, audio_bytes, mime=mime, language=language)
-    except TranscriptionEngineHung:
-        raise
+    except (TranscriptionEngineHung, MediaLimitError):
+        raise  # each has its own answer in _transcribe_with_whisper
     except Exception as exc:
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc
@@ -573,7 +574,7 @@ async def voice_transcribe_api(
         )
 
     # Function-local: the media package import chain is not inert (see _whisper_sync).
-    from media.audio.upload_limits import read_capped_audio  # noqa: PLC0415
+    from media.audio.upload_limits import judged_mime, read_capped_audio  # noqa: PLC0415
 
     audio_bytes = await read_capped_audio(audio, name_from_mime=audio.content_type or "audio/webm")
     if not audio_bytes:
@@ -585,7 +586,7 @@ async def voice_transcribe_api(
     if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
     try:
-        result = await _transcribe_with_whisper(audio_bytes, audio.content_type or "audio/webm", language)
+        result = await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
