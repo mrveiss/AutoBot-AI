@@ -261,6 +261,18 @@ describe('a failed send while the next message is being written', () => {
     expect(h1.text.value).toBe('') // once
   })
 
+  it('goes to the open draft when its own chat was never made: it is shown nowhere else', async () => {
+    m.store.currentSessionId = null
+    m.store.sessions = [{ id: 'old' }]
+    const h1 = setup(false)
+    m.sendMessage.mockImplementation(async () => {
+      await h1.open('old') // the person opens another chat, and the new one can't be made
+      throw new Error('offline')
+    })
+    await h1.api.sendMessage()
+    expect(h1.text.value).toBe('hello')
+  })
+
   it('returns text and files to the chat the send created', async () => {
     m.store.currentSessionId = null
     m.store.sessions = [{ id: 'old' }]
@@ -268,7 +280,7 @@ describe('a failed send while the next message is being written', () => {
     const file = new File(['a'], 'a.txt')
     h1.files.value = [file]
     m.sendMessage.mockImplementation(async () => {
-      m.store.sessions = [{ id: 'created' }, { id: 'old' }]
+      m.store.sessions = [{ id: 'started-since' }, { id: 'created' }, { id: 'old' }]
       await h1.open('created')
       throw new Error('offline')
     })

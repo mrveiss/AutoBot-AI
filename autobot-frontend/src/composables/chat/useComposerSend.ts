@@ -39,7 +39,8 @@ export interface ComposerSendDeps {
 
 /**
  * The text of a failed send goes back to the chat it was sent from: at once when that chat is open, else when it
- * is opened again. In another chat's draft it would go out to that chat with the next Send.
+ * is opened again. In another chat's draft it would go out to that chat with the next Send. When the chat it was
+ * meant for was never made (no `chat`), no transcript shows it either: it goes to the open draft rather than nowhere.
  */
 function useReturnedText(messageText: Ref<string>, chatKey: () => string) {
   const waiting = new Map<string, string>()
@@ -50,7 +51,7 @@ function useReturnedText(messageText: Ref<string>, chatKey: () => string) {
     waiting.delete(chat)
   })
   return (chat: string, text: string): void => {
-    if (chat === chatKey()) messageText.value = join(text, messageText.value) // ahead of a next draft
+    if (!chat || chat === chatKey()) messageText.value = join(text, messageText.value) // ahead of a next draft
     else waiting.set(chat, join(waiting.get(chat), text))
   }
 }
@@ -109,7 +110,8 @@ export function useComposerSend(deps: ComposerSendDeps) {
     const startedIn = deps.chatKey()
     if (store.currentSession) return () => startedIn
     const known = new Set(store.sessions.map((session) => session.id))
-    return () => store.sessions.find((session) => !known.has(session.id))?.id ?? startedIn
+    // New chats go on top, so the one this send made is the lowest of them: another may have been started since
+    return () => store.sessions.filter((session) => !known.has(session.id)).pop()?.id ?? startedIn
   }
 
   /** True once the turn was dispatched; false when it could not start or failed (the draft is then restored). */
