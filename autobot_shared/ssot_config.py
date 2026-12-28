@@ -913,7 +913,7 @@ class CacheL2Config(RedactedSettings):
         alias="AUTOBOT_KB_DEDUP_THRESHOLD",
         description=(
             "Cosine similarity threshold for KB fact deduplication (0.5-1.0). "
-            "Facts whose nearest ChromaDB neighbour exceeds this score are skipped."
+            "Applies where a caller asks for it: a single fact whose nearest neighbour exceeds this score is skipped."
         ),
     )
 

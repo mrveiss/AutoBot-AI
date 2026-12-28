@@ -12,7 +12,7 @@ ansible/
 │   ├── dynamic/              # Dynamic inventory from Redis
 │   │   ├── generate_inventory.py
 │   │   └── README.md
-│   ├── production.yml        # Static inventory (5 VMs + WSL host)
+│   ├── production.yml        # Static inventory: one entry per role, any of them on one machine
 │   └── group_vars/           # Group-specific variables
 ├── roles/
 │   ├── common/               # Base configuration (all hosts)

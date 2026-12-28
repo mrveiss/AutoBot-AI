@@ -38,7 +38,6 @@ There is no fixed machine count — every role below can be co-located on a sing
 or split onto its own machine, depending on how the deployment is scaled.
 
 - **Main / Control ({{ vm_main }})** - Control Center
-   - WSL2 Ubuntu environment (or equivalent host)
    - Backend FastAPI application (port 8001)
    - Development workspace
    - VNC desktop access (port 6080)

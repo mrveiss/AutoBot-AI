@@ -128,7 +128,7 @@ EXCLUDE_PATTERNS = [
     r".*\.log$",
     r".*/archives/.*",
     r".*/reports/finished/.*",
-    r".*/changelog/.*",
+    r".*/(changelog|feature-records)/.*",
     r".*/_index\.md$",
 ]
 

@@ -354,7 +354,7 @@ def classify_job_payload(
 
 def fetch_job(api: GitHubApi, job_id: int) -> Tuple[Optional[Dict[str, Any]], str]:
     """``GET /actions/jobs/{id}`` — the only endpoint carrying ``steps``."""
-    status, body = api.request("GET", f"/repos/{api.repository}/actions/jobs/{job_id}")
+    status, body = api.get_job(job_id)
     if status == NO_RESPONSE_STATUS:
         return None, f"jobs endpoint unreachable for job {job_id}: {body}"
     if status != 200 or not isinstance(body, dict):

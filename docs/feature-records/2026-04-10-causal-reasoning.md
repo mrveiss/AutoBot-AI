@@ -184,12 +184,12 @@ LLMs now receive guidance to explain WHY in addition to WHAT:
 # When a workflow step fails:
 error = Exception("Database query timeout")
 analysis = await analyzer.analyze_error_causally(
-    error, 
+    error,
     context={"step_id": "load_data"}
 )
 
 # Old output: "Query timed out"
-# New output: "Missing index on (user_id, created_at) → full table scan → 
+# New output: "Missing index on (user_id, created_at) → full table scan →
 #             CPU bottleneck → query exceeds 30s timeout. Confidence: 0.85"
 ```
 
