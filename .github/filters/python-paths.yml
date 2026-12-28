@@ -71,6 +71,7 @@ python:
   - '.github/workflows/release-eligible.yml'
   - '.github/actions/pr-context/**'
   - '.github/filters/satellite-paths.yml'
+  # retired #15361: '.github/filters/satellite-paths-ignore.yml'
   # #19868: proxy_upload_cap_one_home_19868_test.py reads it
   - 'docker/nginx/nginx-common.conf'
   - 'docker/nginx/nginx-locations.conf'
