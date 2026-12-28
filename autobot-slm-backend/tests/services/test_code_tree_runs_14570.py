@@ -261,11 +261,8 @@ async def test_a_run_cancelled_while_it_waits_for_the_checkout_never_starts(
 
 async def _start_through_the_page(infra, monkeypatch, name: str = "restart.yml") -> str:
     """Start a playbook as the page does, with only its secrets and inventory replaced; returns the execution id."""
-    secrets = SimpleNamespace(
-        resolve_deploy_secrets=AsyncMock(return_value={}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
-    )
     inventory = SimpleNamespace(_generate_dynamic_inventory=AsyncMock(return_value=Path("inventory")))
-    monkeypatch.setitem(sys.modules, "services.ansible_secrets", secrets)
+    monkeypatch.setattr(infra, "resolve_deploy_secrets", AsyncMock(return_value={}))
     monkeypatch.setitem(sys.modules, "api.setup_wizard", inventory)
     page = SimpleNamespace(id="p", name="P", playbook_file=name, tags=[], variables={})
     monkeypatch.setattr(infra, "AVAILABLE_PLAYBOOKS", [page])

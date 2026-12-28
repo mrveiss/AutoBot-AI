@@ -432,7 +432,7 @@ class AgentSecretsIntegration:
         """
         # Try chat-scoped first
         if chat_id:
-            secrets = self.secrets_service.list_secrets(  # nosec B106
+            secrets = self.secrets_service.list_secrets(  # nosec B106  # secret_type names a kind of secret
                 scope="chat",
                 chat_id=chat_id,
                 secret_type=SecretType.API_KEY.value,

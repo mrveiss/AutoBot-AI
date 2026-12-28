@@ -113,8 +113,6 @@ autobot-backend/integrations/communication_integration.py::TeamsIntegration._mak
 autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration._make_graph_request::return-dict::f198836b
 autobot-backend/integrations/microsoft365_integration.py::Microsoft365Integration.execute_action::return-dict::f198836b
 autobot-backend/integrations/notion_integration.py::NotionIntegration._notion_request::return-dict::f198836b
-autobot-backend/integrations/project_management_integration.py::AsanaIntegration._asana_request::return-dict::f198836b
-autobot-backend/integrations/project_management_integration.py::JiraIntegration._jira_request::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.check_approval_response::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_agent_status::return-dict::f198836b
 autobot-backend/integrations/slack_integration.py::SlackNotificationIntegration.post_task_completion::return-dict::f198836b
