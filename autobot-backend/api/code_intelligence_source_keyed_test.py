@@ -249,3 +249,29 @@ def test_a_stored_score_that_names_the_source_is_served(tmp_path):
             body = _call(_client(), "get", route, {"source_id": "src-a"}).json()
             assert (body["status"], body["security_score"], body["source_id"]) == ("success", 12, "src-a"), route
     delay.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "method,route", _SCORE_ROUTES[:2] + (("get", "security/score/cached"), ("get", "security/score/status/t"))
+)
+def test_a_score_is_read_and_produced_by_an_admin_only(method, route):
+    """#17768: the stored result of a scan needs the role the scan needs."""
+    from fastapi import HTTPException
+
+    from auth_middleware import check_admin_permission
+
+    def refuse():
+        raise HTTPException(status_code=403, detail="admin only")
+
+    mod, client = _mod(), _client()
+    client.app.dependency_overrides[check_admin_permission] = refuse
+    latest = AsyncMock(return_value={"result": {**_OTHER_SOURCE, "source_id": "src-a"}, "completed_at": None})
+    with (
+        patch.object(mod, "get_latest_task_result", latest),
+        patch.object(mod.run_security_analysis, "delay", MagicMock()) as delay,
+    ):
+        response = _call(client, method, route, {"source_id": "src-a"})
+
+    assert response.status_code == 403 and "security_score" not in response.text
+    latest.assert_not_awaited()
+    delay.assert_not_called()

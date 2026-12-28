@@ -66,7 +66,7 @@ from api.schemas_code import (
 )
 from api.schemas_common import DataResponse
 from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, source_scoped_prefix
-from auth_middleware import check_admin_permission, get_current_user
+from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
@@ -1923,10 +1923,10 @@ async def get_full_evolution_report(
     operation="get_cached_security_score",
     error_code_prefix="CODE_INTELLIGENCE",
 )
-async def get_cached_security_score(
-    source_id: SourceIdQuery,
-):
-    """Return the latest completed security score result (#1540, GH#8436)."""
+async def get_cached_security_score(source_id: SourceIdQuery, admin_check: bool = Depends(check_admin_permission)):
+    """Return the latest completed security score result (#1540, GH#8436).
+
+    Reading a stored result needs the role that producing it needs (#17768)."""
     prefix = f"{_REDIS_PREFIX}source_id:{source_id}:"  # #17758: tagged, no unscoped branch
     cached = await get_latest_task_result(prefix)
     if cached and (cached.get("result") or {}).get("source_id") == source_id:  # else pre-#23164, any checkout's
@@ -1967,8 +1967,8 @@ async def start_security_analysis(
     operation="get_security_score_status",
     error_code_prefix="CODE_INTELLIGENCE",
 )
-async def get_security_score_status(task_id: str, _user: Dict = Depends(get_current_user)):
-    """Get security score analysis task status."""
+async def get_security_score_status(task_id: str, admin_check: bool = Depends(check_admin_permission)):
+    """Get security score analysis task status; a finished task's answer holds the result (#17768)."""
     status = celery_result_to_status(AsyncResult(task_id))
     if status is None:
         raise_not_found("Task", task_id)
