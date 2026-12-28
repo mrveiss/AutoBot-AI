@@ -37,6 +37,7 @@ class TestUpdate:
                 mock_session,
                 str(uuid.uuid4()),
                 acceptance_criteria_done=[True, False, True],
+                company_id=str(uuid.uuid4()),
             )
         assert result is item
         assert item.acceptance_criteria_done == [True, False, True]
@@ -45,7 +46,9 @@ class TestUpdate:
         """All-unchecked (or no criteria) sends an empty list, not None."""
         item = MagicMock()
         with patch.object(service, "get", new=AsyncMock(return_value=item)):
-            await service.update(mock_session, str(uuid.uuid4()), acceptance_criteria_done=[])
+            await service.update(
+                mock_session, str(uuid.uuid4()), acceptance_criteria_done=[], company_id=str(uuid.uuid4())
+            )
         assert item.acceptance_criteria_done == []
 
 

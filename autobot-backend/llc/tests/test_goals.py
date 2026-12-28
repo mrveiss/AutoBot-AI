@@ -336,7 +336,7 @@ async def test_get_ancestors_empty_for_root(svc: GoalService) -> None:
     session = AsyncMock()
 
     with patch.object(svc, "get", new=AsyncMock(return_value=root)):
-        ancestors = await svc.get_ancestors(session, root.id)
+        ancestors = await svc.get_ancestors(session, root.id, company_id="co1")
 
     assert ancestors == []
 
@@ -356,7 +356,7 @@ async def test_get_ancestors_chain(svc: GoalService) -> None:
 
     session = AsyncMock()
     with patch.object(svc, "get", new=_get):
-        ancestors = await svc.get_ancestors(session, objective.id)
+        ancestors = await svc.get_ancestors(session, objective.id, company_id="co1")
 
     assert len(ancestors) == 2
     assert ancestors[0] is vision
@@ -414,7 +414,7 @@ async def test_get_subtree_with_children(svc: GoalService) -> None:
 async def test_get_goal_ancestry_for_work_item_not_found(svc: GoalService) -> None:
     session = AsyncMock()
     with patch.object(svc, "get", new=AsyncMock(return_value=None)):
-        result = await svc.get_goal_ancestry_for_work_item(session, uuid.uuid4())
+        result = await svc.get_goal_ancestry_for_work_item(session, uuid.uuid4(), company_id="co1")
     assert result == []
 
 
@@ -427,7 +427,7 @@ async def test_get_goal_ancestry_for_work_item_root_goal(svc: GoalService) -> No
         return vision if gid == vision.id else None
 
     with patch.object(svc, "get", new=_get):
-        result = await svc.get_goal_ancestry_for_work_item(session, vision.id)
+        result = await svc.get_goal_ancestry_for_work_item(session, vision.id, company_id="co1")
 
     assert len(result) == 1
     assert result[0]["title"] == "Company Vision"
@@ -450,7 +450,7 @@ async def test_get_goal_ancestry_for_work_item_chain(svc: GoalService) -> None:
 
     session = AsyncMock()
     with patch.object(svc, "get", new=_get):
-        result = await svc.get_goal_ancestry_for_work_item(session, objective.id)
+        result = await svc.get_goal_ancestry_for_work_item(session, objective.id, company_id="co1")
 
     assert len(result) == 3
     assert result[0]["title"] == "Vision"
