@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer
 
-from api.files_admin_paths import _admin_roots, _validate_admin_path, _visible_entries
+from api.files_admin_paths import _admin_roots, _validate_admin_path, _visible_items
 from api.schemas_admin_files import AdminFileRootsResponse
 from api.schemas_system import (
     AdminFileListResponse,
@@ -1132,30 +1132,6 @@ async def get_file_stats(request: Request):
 _ADMIN_MAX_READ_BYTES = 1 * 1024 * 1024  # 1 MB cap for inline reads
 
 
-def _entry_to_file_item(entry: Path) -> dict:
-    """Convert a filesystem entry to a FileItem dict (Issue #984)."""
-    try:
-        st = entry.stat()
-        is_dir = entry.is_dir()
-        return {
-            "name": entry.name,
-            "path": str(entry),
-            "type": "directory" if is_dir else "file",
-            "size": 0 if is_dir else st.st_size,
-            "modified": datetime.fromtimestamp(st.st_mtime).isoformat(),
-            "permissions": oct(st.st_mode & 0o777)[2:],
-        }
-    except OSError:
-        return {
-            "name": entry.name,
-            "path": str(entry),
-            "type": "file",
-            "size": 0,
-            "modified": "",
-            "permissions": "",
-        }
-
-
 @router.get("/roots", summary="Browse roots of the SLM admin file browser", response_model=AdminFileRootsResponse)
 async def admin_browse_roots(_: bool = Depends(check_admin_permission)) -> dict:
     """The directories the admin browser may open; the first is where it starts."""
@@ -1182,7 +1158,7 @@ async def admin_list_directory(
     if not target.is_dir():
         raise HTTPException(status_code=400, detail="Path is not a directory")
     try:
-        return {"files": [_entry_to_file_item(e) for e in await asyncio.to_thread(_visible_entries, target)]}
+        return {"files": await asyncio.to_thread(_visible_items, target)}
     except PermissionError:
         raise HTTPException(status_code=403, detail="Permission denied")
 

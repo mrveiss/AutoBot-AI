@@ -11,6 +11,7 @@ secret material. Secrets are reached only through the secrets manager (owner dec
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -110,7 +111,31 @@ def _validate_admin_path(path: str) -> Path:
     return resolved
 
 
-def _visible_entries(directory: Path) -> list[Path]:
-    """The entries of *directory* a listing may show, directories first."""
+def _entry_to_file_item(entry: Path) -> dict:
+    """Convert a filesystem entry to a FileItem dict (Issue #984)."""
+    try:
+        st = entry.stat()
+        is_dir = entry.is_dir()
+        return {
+            "name": entry.name,
+            "path": str(entry),
+            "type": "directory" if is_dir else "file",
+            "size": 0 if is_dir else st.st_size,
+            "modified": datetime.fromtimestamp(st.st_mtime).isoformat(),
+            "permissions": oct(st.st_mode & 0o777)[2:],
+        }
+    except OSError:
+        return {
+            "name": entry.name,
+            "path": str(entry),
+            "type": "file",
+            "size": 0,
+            "modified": "",
+            "permissions": "",
+        }
+
+
+def _visible_items(directory: Path) -> list[dict]:
+    """What a listing of *directory* shows, directories first. It asks the disk for each entry: run it in a thread."""
     entries = (e for e in directory.iterdir() if not _is_secret_path(e, Path(os.path.realpath(e))))
-    return sorted(entries, key=lambda e: (not e.is_dir(), e.name.lower()))
+    return [_entry_to_file_item(e) for e in sorted(entries, key=lambda e: (not e.is_dir(), e.name.lower()))]
