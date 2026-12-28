@@ -207,7 +207,7 @@ export function useComposerVoice(messageText: Ref<string>) {
   // #20094: the user withdrew the browser's engine while it was listening
   watch(browserSpeechChosen, (chosen) => {
     if (!chosen && dictation?.engine === 'browser') abortDictation()
-  })
+  }, { flush: 'sync' }) // at once: a choice given back within the same step would otherwise pass unseen
 
   // Leaving the composer ends capture for good, so no final result is delivered afterwards.
   if (getCurrentScope()) onScopeDispose(abortDictation)

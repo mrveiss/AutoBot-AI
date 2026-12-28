@@ -258,6 +258,16 @@ describe('useComposerVoice with AutoBot\'s own recognition (#20094)', () => {
     expect(showToast).toHaveBeenCalledWith('chat.voice.session.transcriptionFailed', 'error')
   })
 
+  it('stops the browser\'s recogniser even if the choice comes back at once', () => {
+    browserSpeechChosen.value = true
+    const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))
+    toggleVoiceInput()
+    browserSpeechChosen.value = false
+    browserSpeechChosen.value = true
+    expect(FakeRecognition.last!.abort).toHaveBeenCalledTimes(1)
+    expect(isVoiceRecording.value).toBe(false)
+  })
+
   it('stops the browser\'s recogniser when the choice is withdrawn', async () => {
     browserSpeechChosen.value = true
     const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(ref(''))

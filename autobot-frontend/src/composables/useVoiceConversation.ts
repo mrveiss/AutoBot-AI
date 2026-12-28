@@ -757,7 +757,7 @@ watch(browserSpeechChosen, (chosen) => {
   if (chosen || !_recognition) return
   _stopRecognition()
   _resumeAutoListening()
-})
+}, { flush: 'sync' }) // at once: a choice given back within the same step would otherwise pass unseen
 
 // ─── Main composable ────────────────────────────────────
 
