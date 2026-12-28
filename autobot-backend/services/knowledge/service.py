@@ -17,7 +17,6 @@ from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.partial_search import PartialSearch, settle_search, was_degraded, with_partial_note
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
-from knowledge.identical_passages import ALSO_IN
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
 from services.rag_service import RAGService
@@ -265,6 +264,12 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
 
         Creates a clean, numbered list of relevant facts that can be
         prepended to the LLM prompt.
+
+        Args:
+            facts: List of filtered search results
+
+        Returns:
+            Formatted context string for LLM
         """
         # #10652: delegate to the shared builder so the per-fact "[Source N]"
         # labels and grounding instruction stay identical to the compression
@@ -304,8 +309,6 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
                 },
             }
 
-            if also_in := fact.metadata.get(ALSO_IN):
-                citation["also_in"] = also_in
             if fact.rerank_score is not None:
                 citation["metadata"]["rerank_score"] = round(fact.rerank_score, 3)
 

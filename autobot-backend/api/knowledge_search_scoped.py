@@ -114,7 +114,7 @@ async def _build_scoped_search_response(
         ownership_manager=ownership_manager,
         is_admin=is_admin,
     )
-    filtered_results = one_place_per_text(filtered_results, search_request.top_k)
+    filtered_results = one_place_per_text(filtered_results, search_request.top_k, name_copies=True)
 
     logger.info(
         "Scoped search returned %d/%d accessible results",

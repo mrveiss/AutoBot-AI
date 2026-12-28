@@ -14,7 +14,7 @@ from typing import Any, Dict
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.tool_spec import LOCATION_BACKEND, declares_tool
-from knowledge.identical_passages import VISIBILITY_OVERFETCH, also_in_note, one_place_per_text
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 
@@ -53,9 +53,7 @@ class KnowledgeReadToolsMixin:
                     metadata = result.get("metadata", {})
                     filename = metadata.get("filename", "N/A")
                     chunk_index = metadata.get("chunk_index", "N/A")
-                    formatted_results.append(
-                        f"[{filename} - Chunk {chunk_index}]{also_in_note(result)}: {content_preview}"
-                    )
+                    formatted_results.append(f"[{filename} - Chunk {chunk_index}]: " f"{content_preview}")
 
                 result_text = f"Found {len(results)} relevant results:\n" + "\n".join(formatted_results)
             else:
@@ -109,7 +107,7 @@ class KnowledgeReadToolsMixin:
                 for result in results:
                     rid = result.get("id", "N/A")
                     content = result.get("content", "No content")
-                    formatted_results.append(f"Fact {rid}{also_in_note(result)}: {content}")
+                    formatted_results.append(f"Fact {rid}: {content}")
 
                 result_text = "\n".join(formatted_results)
             else:

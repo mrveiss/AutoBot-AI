@@ -45,7 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import PartialSearch, settle_search, with_partial_note
 from constants.threshold_constants import CategoryDefaults
 from knowledge.graph_limits import GRAPH_MAX_OFFSET
-from knowledge.identical_passages import ALSO_IN, VISIBILITY_OVERFETCH, one_place_per_text
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, copies_fact_ids, hit_fact_id, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
 from knowledge.relations import relations_by_direction
 from knowledge.root_read import admin_read_audit
@@ -173,9 +173,8 @@ def _process_fact_results(
         citations.append(
             {
                 "source": "knowledge_base",
-                "id": fact.get("id") or fact.get("fact_id"),
+                "id": hit_fact_id(fact),
                 "category": fact.get("category"),
-                "also_in": (fact.get("metadata") or {}).get(ALSO_IN),
             }
         )
     context_parts.append("\n")
@@ -199,7 +198,7 @@ async def _process_relations_for_citations(
     *user_id* may see it -- a relation is not an access grant.
     """
     ownership_manager = getattr(kb, "ownership_manager", None)
-    for citation in citations[:2]:
+    for citation in citations:
         if total_length >= max_length:
             break
         fact_id = citation.get("id")
@@ -259,8 +258,9 @@ async def _search_facts(
     user_org_id: str | None,
     user_group_ids: List[str],
     is_admin: bool,
-) -> None:
-    """Search facts via KnowledgeBase (#620); only what *user_id* may see is stored (#16665)."""
+) -> list:
+    """Search facts (#620); only what *user_id* may see is stored (#16665). Returns those hits, copies too."""
+    readable: list = []
     try:
         # Issue #13009: exclude quarantined research facts (#12622).
         fact_results = as_search_response(
@@ -277,25 +277,26 @@ async def _search_facts(
             )
             for fact in filtered:
                 fact["source"] = "knowledge_base"
-            result["facts"] = one_place_per_text(filtered, top_k)
+            result["facts"], readable = one_place_per_text(filtered, top_k, name_copies=True), filtered
         result["sources_searched"].append("facts")
     except Exception as e:
         if not isinstance(e, SearchFailedError):
             reraise_http_or_refusal(e)
         _mark_failed(result, "facts", e)
+    return readable
 
 
 async def _search_relations(
-    kb, result: dict, user_id: str, user_org_id: str | None, user_group_ids: List[str], is_admin: bool
+    kb, result: dict, readable: list, user_id: str, user_org_id: str | None, user_group_ids: List[str], is_admin: bool
 ) -> None:
-    """Expand facts with graph relations (#620)."""
+    """Expand facts with graph relations (#620), the folded copies in *readable* too (#24060)."""
     try:
         related_ids: Set[str] = set()
-        fact_ids = [f.get("id") or f.get("fact_id") for f in result["facts"]]
+        top_ids = [hit_fact_id(f) for f in result["facts"][:5]]  # Limit to top 5 to avoid too many queries
 
-        for fact_id in fact_ids[:5]:  # Limit to top 5 to avoid too many queries
+        for seed in copies_fact_ids(top_ids, readable):
             await _expand_fact_relations(
-                kb, fact_id, related_ids, result["related_facts"], user_id, user_org_id, user_group_ids, is_admin
+                kb, seed, related_ids, result["related_facts"], user_id, user_org_id, user_group_ids, is_admin
             )
 
         result["sources_searched"].append("relations")
@@ -347,12 +348,15 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
         }
 
         # Search facts (Issue #620: uses helper)
+        readable: list = []
         if "facts" in body.include_sources and kb is not None:
-            await _search_facts(kb, body.query, body.limit, result, user_id, user_org_id, user_group_ids, is_admin)
+            readable = await _search_facts(
+                kb, body.query, body.limit, result, user_id, user_org_id, user_group_ids, is_admin
+            )
 
         # Expand with relations (Issue #620: uses helper)
         if "relations" in body.include_sources and body.expand_relations and kb is not None:
-            await _search_relations(kb, result, user_id, user_org_id, user_group_ids, is_admin)
+            await _search_relations(kb, result, readable, user_id, user_org_id, user_group_ids, is_admin)
 
         # Search documentation (Issue #620: uses helper)
         if "documentation" in body.include_sources and body.doc_results > 0:
@@ -465,6 +469,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     total_length = 0
 
     partial = PartialSearch()
+    readable: list = []
     # Search facts (Issue #315: use extracted helper)
     if kb is not None:
         try:
@@ -478,6 +483,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
                 user_group_ids=user_group_ids,
                 ownership_manager=getattr(kb, "ownership_manager", None),
             )
+            readable = fact_results["results"]
             total_length = _process_fact_results(
                 fact_results, body.max_context_length, context_parts, citations, total_length
             )
@@ -491,7 +497,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
         try:
             total_length = await _process_relations_for_citations(
                 kb,
-                citations,
+                [{"id": seed} for seed in copies_fact_ids([c["id"] for c in citations[:2]], readable)],
                 body.max_context_length,
                 context_parts,
                 total_length,

@@ -45690,10 +45690,6 @@ export interface components {
             uri?: string | null;
             /** Score */
             score: number;
-            /** Also In */
-            also_in?: {
-                [key: string]: string;
-            }[] | null;
         } & {
             [key: string]: unknown;
         };

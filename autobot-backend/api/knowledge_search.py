@@ -33,7 +33,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.partial_search import settle_search
 from constants.threshold_constants import CategoryDefaults
-from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_in_answer, one_place_per_text
 from knowledge.root_read import admin_read_audit
 from knowledge.schemas import KnowledgeSearchResponse
 from knowledge.search_filters import (
@@ -197,7 +197,7 @@ async def _execute_kb_search(
 
     hits = servable_response(results)
     readable = await _readable_fresh(hits, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
-    return one_place_per_text(readable, search_limit)
+    return one_place_per_text(readable, search_limit, name_copies=True)
 
 
 async def _apply_reranking(query: str, results: list, kb_to_use) -> dict | None:
@@ -385,7 +385,7 @@ async def _search_with_all_queries(
 
     all_results = settle_search(all_results, failure)  # #22373: every query failing is not "no results"
     all_results = await _readable_fresh(all_results, kb_to_use, user_id, user_org_id, user_group_ids, is_admin)
-    return one_place_per_text(all_results, search_limit)
+    return one_place_per_text(all_results, search_limit, name_copies=True)
 
 
 def _convert_results_to_documents(results: List[Metadata], original_query: str) -> List[Metadata]:
@@ -667,11 +667,9 @@ async def _aistack_search(
     # Unified search() handles both enhanced and advanced params (#10666)
     if hasattr(kb_to_use, "search"):
         params = request.to_advanced_params() if request.uses_advanced_features() else request.to_legacy_params()
-        params["limit"] = request.limit * VISIBILITY_OVERFETCH
-        result = await readable_answer(await kb_to_use.search(**params), _filtered)
-        result["results"] = one_place_per_text(result["results"], request.limit)
-        result["total_results"] = len(result["results"])
-        return result
+        params.update(offset=0, limit=(request.offset + request.limit) * VISIBILITY_OVERFETCH)  # page after the fold
+        answer = await readable_answer(await kb_to_use.search(**params), _filtered)
+        return one_place_in_answer(answer, request.offset, request.limit)
 
     # Fallback: basic search with post-filtering
     results = await _execute_kb_search(

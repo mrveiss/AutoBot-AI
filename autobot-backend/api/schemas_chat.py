@@ -185,11 +185,13 @@ class Citation(BaseModel):
     """
 
     id: str = Field(..., description="Unique citation identifier (chunk/doc/graph-node id)")
-    source_type: str = Field(..., description="Origin of this citation: 'doc' | 'chunk' | 'graph'")
+    source_type: str = Field(
+        ...,
+        description="Origin of this citation: 'doc' | 'chunk' | 'graph'",
+    )
     title: str = Field(..., description="Human-readable title or file name")
     uri: str | None = Field(None, description="Relative path or URI for deep-linking")
     score: float = Field(..., ge=0.0, le=1.0, description="Retrieval relevance score (0–1)")
-    also_in: List[Dict[str, str]] | None = Field(None, description="Other documents holding the same text (#24060)")
 
 
 class GroundingStatus(BaseModel):

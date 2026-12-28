@@ -43,9 +43,6 @@
               >{{ citationTitle(citation) }}</a>
               <span v-else>{{ citationTitle(citation) }}</span>
             </div>
-            <div v-if="citation.also_in?.length" class="citation-excerpt" data-testid="citation-also-in">
-              {{ $t('knowledge.searchPanel.alsoIn', { titles: citation.also_in.map((d) => d.title).join(', ') }) }}
-            </div>
             <div
               v-if="citation.type === 'knowledge_base' && citation.content"
               class="citation-excerpt"
@@ -146,7 +143,6 @@ interface Citation {
   model?: string
   url?: string
   step_id?: string
-  also_in?: { id: string; title: string }[] // other documents holding the same text (#24060)
   /** A tool step's `tool`, redacted `args`, `origin` (host, exit code, page, result URLs) and times. */
   metadata?: Record<string, unknown>
 }

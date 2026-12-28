@@ -14,7 +14,7 @@ from api.schemas_chat import Citation
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import resolve_chunk_id
-from knowledge.identical_passages import ALSO_IN, VISIBILITY_OVERFETCH, one_place_per_text
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 
@@ -36,14 +36,7 @@ def _build_citations_from_kb_results(kb_results: List[Dict[str, Any]]) -> List[C
         title = raw_meta.get("title") or (source_path.split("/")[-1] if source_path else f"Source {idx + 1}")
         score = float(result.get("score") or 0.0)
         citations.append(
-            Citation(
-                id=str(chunk_id),
-                source_type="chunk",
-                title=title,
-                uri=source_path or None,
-                score=score,
-                also_in=raw_meta.get(ALSO_IN),
-            )
+            Citation(id=str(chunk_id), source_type="chunk", title=title, uri=source_path or None, score=score)
         )
     return citations
 
