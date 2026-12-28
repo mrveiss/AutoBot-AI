@@ -119,7 +119,7 @@ autobot-backend/protocols/agent_presence_feeds.py	imports-module	3
 autobot-backend/push_notifications/mobile_push.py	env-read-outside-ssot	7
 autobot-backend/security/content_firewall.py	env-read-outside-ssot	2
 autobot-backend/security/session_company.py	imports-api	1
-autobot-backend/services/agent_org_service.py	imports-module	3
+autobot-backend/services/agent_org_service.py	imports-module	2
 autobot-backend/services/agent_registry_service.py	imports-api	1
 autobot-backend/services/agent_terminal/command_executor.py	imports-module	1
 autobot-backend/services/agent_terminal/pty_registration.py	imports-api	1
@@ -209,7 +209,6 @@ autobot-backend/voice_processing/providers/lv/late_provider.py	env-read-outside-
 autobot-backend/voice_processing/providers/lv/tilde_provider.py	env-read-outside-ssot	1
 autobot-backend/voice_processing/providers/selection.py	env-read-outside-ssot	1
 autobot-backend/workers/audit_tasks.py	env-read-outside-ssot	2
-autobot-backend/workers/consolidate_tasks.py	env-read-outside-ssot	1
 autobot_shared/deployment_profile.py	env-read-outside-ssot	2
 autobot_shared/field_encryption.py	env-read-outside-ssot	1
 autobot_shared/integrity_manifest.py	env-read-outside-ssot	1

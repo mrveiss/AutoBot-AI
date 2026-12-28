@@ -31,12 +31,12 @@ from services.knowledge_grounding_models import (
 
 @pytest.fixture
 def mock_knowledge_base():
-    """Create a mock knowledge base exposing ONLY the sync search API (#12839).
+    """Create a mock knowledge base exposing ONLY ``search``, async like ``KnowledgeBase.search`` (#12839).
 
     ClaimClassifier._search_kb prefers ``search_async`` when the KB has it:
 
         if hasattr(self.kb, "search_async"): results = await self.kb.search_async(...)
-        elif hasattr(self.kb, "search"):     results = self.kb.search(...)
+        elif hasattr(self.kb, "search"):     results = await self.kb.search(...)
 
     A bare ``MagicMock()`` auto-creates every attribute, so ``hasattr(kb,
     "search_async")`` was True and the classifier awaited a plain MagicMock —
@@ -47,7 +47,7 @@ def mock_knowledge_base():
     ``spec`` pins the attribute surface so the hasattr probe answers honestly.
     """
     kb = MagicMock(spec=["search"])
-    kb.search = MagicMock(return_value=[])
+    kb.search = AsyncMock(return_value=[])
     return kb
 
 
@@ -393,7 +393,7 @@ class TestIndividualClassification:
         claim_classifier._redis_client = mock_redis
 
         # Mock KB search to return empty (no KB results)
-        claim_classifier.kb.search = MagicMock(return_value=[])
+        claim_classifier.kb.search = AsyncMock(return_value=[])
 
         claim = "The service is running"
         await claim_classifier.classify(claim)

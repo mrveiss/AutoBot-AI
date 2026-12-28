@@ -41,7 +41,7 @@ class NodeReadFailure(str, Enum):
     """Why a node's lifecycle could not be read (#14888). The page has a text for each: an operator acts differently.
 
     The transport causes are the shared node client's. ``HTTP_STATUS`` is any answer but 200; which one is data and
-    is in ``http_status``: 401 means the node refused the key, 404 means it predates #12631.
+    is in ``http_status``: 401 means the node refused the key or the signature, 404 means it predates #12631.
     """
 
     UNREACHABLE = node_proxy.REASON_UNREACHABLE
@@ -96,12 +96,19 @@ class LifecyclePruneCandidate(_Answer):
 class LifecycleReinforcement(_Answer):
     hot: List[LifecycleFactUsage] = Field(default_factory=list)
     cold: List[LifecycleFactUsage] = Field(default_factory=list)
+    # How many facts the two lists were chosen from, and whether the node stopped there although it may hold more.
+    facts_read: _Figure = None
+    scan_limit_reached: Optional[bool] = None
 
 
 class LifecycleDecayConfig(_Answer):
-    """The decay settings as the node resolved them; ``epoch_set`` false means pruning is off altogether."""
+    """The decay settings as the node resolved them.
+
+    ``epoch_set`` false means pruning is off altogether, ``only_reports`` true that a run deletes nothing.
+    """
 
     epoch_set: Optional[bool] = None
+    only_reports: Optional[bool] = None
     quality_floor: _Figure = None
     max_age_days: _Figure = None
     max_per_run: _Figure = None
@@ -179,6 +186,22 @@ async def _fetch_node(base_url: str, limit: int) -> NodeMemoryLifecycle:
     return _node_from(base_url, body)
 
 
+_DECAY_FIGURES = ("quality_floor", "max_age_days", "max_per_run", "scan_limit")
+
+
+def _has_gap(body: dict) -> bool:
+    """Whether a part is missing that every node sends, or a figure that decides about pruning is none.
+
+    Such a part becomes an empty list or no value below, and the page must not take that for an answer.
+    """
+    used, decay = body.get("reinforcement") or {}, body.get("decay") or {}
+    config = decay.get("config") or {}
+    if not {"hot", "cold"} <= used.keys() or not {"last_run", "config", "prune_preview"} <= decay.keys():
+        return True
+    figures = [decay.get("prune_candidates"), *(config.get(name) for name in _DECAY_FIGURES)]
+    return not config or any(value is not None and _finite_or_none(value) is None for value in figures)
+
+
 def _node_from(base_url: str, body: Any) -> NodeMemoryLifecycle:
     """The node's own answer. Which node it is, and that it could be read, is this side's to say."""
     sections = {"reinforcement", "decay"} & set(body) if isinstance(body, dict) else set()
@@ -186,10 +209,10 @@ def _node_from(base_url: str, body: Any) -> NodeMemoryLifecycle:
         logger.warning("memory lifecycle: node returned JSON without a lifecycle section")
         return _unread(base_url, NodeReadFailure.BAD_PAYLOAD)
     ours = {"node": base_url, "error": None, "http_status": None}
-    if len(sections) == 1:
-        ours["degraded"] = True  # the other one is unknown, not empty
     try:
-        return NodeMemoryLifecycle.model_validate({**body, **ours})
+        node = NodeMemoryLifecycle.model_validate({**body, **ours})
     except ValidationError as invalid:
         logger.warning("memory lifecycle: node returned %s fields of another shape", invalid.error_count())
         return _unread(base_url, NodeReadFailure.BAD_PAYLOAD)
+    node.degraded = node.degraded or _has_gap(body)  # what is missing is unknown, not empty
+    return node

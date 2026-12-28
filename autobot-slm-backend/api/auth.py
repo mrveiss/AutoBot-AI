@@ -31,6 +31,7 @@ from api.security import create_audit_log
 from autobot_shared.auth.jwt_core import _peek_alg, decode_jwt_no_verify_exp
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.proxy_utils import get_client_ip
+from autobot_shared.user_management.login_eligibility import login_refusal
 from config import settings
 from models.schemas import (
     MfaChallengeResponse,
@@ -367,7 +368,7 @@ async def refresh_token(
     username = current_user.get("sub")
     user = await auth_service.get_user_by_username(db, username)
 
-    if not user or not user.is_active:
+    if not user or login_refusal(user) is not None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",

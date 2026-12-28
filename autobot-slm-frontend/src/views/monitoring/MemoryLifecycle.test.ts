@@ -31,11 +31,11 @@ function aNode(overrides: Partial<NodeMemoryLifecycle> = {}): NodeMemoryLifecycl
     degraded: false,
     error: null,
     http_status: null,
-    reinforcement: { hot: [fact('hot-fact', 0.91)], cold: [fact('cold-fact', null)] },
+    reinforcement: { hot: [fact('hot-fact', 0.91)], cold: [fact('cold-fact', null)], facts_read: 2, scan_limit_reached: false },
     decay: {
       last_run: null,
       last_run_unavailable: false,
-      config: { epoch_set: true, quality_floor: 0.1, max_age_days: 90, max_per_run: 50, scan_limit: 1000 },
+      config: { epoch_set: true, only_reports: false, quality_floor: 0.1, max_age_days: 90, max_per_run: 50, scan_limit: 1000 },
       prune_candidates: 1,
       prune_preview: [{ fact_id: 'dying-fact', reasons: ['quality 0.01 below floor 0.10', 'never recalled'] }],
     },
@@ -82,7 +82,7 @@ describe('MemoryLifecycle', () => {
 
   it.each([
     [false, true, L.decay.pruningOff],
-    [true, false, L.decay.pruningPossible],
+    [true, false, L.decay.pruningDeletes],
     [null, false, L.notReported],
   ])('says whether pruning is off (epoch_set %s)', async (epoch_set, notice, text) => {
     const node = aNode()
@@ -90,6 +90,27 @@ describe('MemoryLifecycle', () => {
     expect(byId('slm-memory-pruning-off').exists()).toBe(notice)
     expect(byId('slm-memory-prune').exists()).toBe(!notice)
     expect(byId('slm-memory-stat-pruning').text()).toContain(text)
+  })
+
+  it.each([
+    [true, L.prune.modeReports, L.decay.pruningReports, false],
+    [false, L.prune.modeDeletes, L.decay.pruningDeletes, true],
+    [null, L.prune.modeUnknown, L.decay.pruningPossible, true],
+  ])('says whether the nightly run deletes (only_reports %s)', async (only_reports, text, stat, refuses) => {
+    const node = aNode()
+    await show({ ...node, decay: { ...node.decay, prune_candidates: 51, config: { ...node.decay.config, only_reports } } })
+    expect(byId('slm-memory-mode').text()).toContain(text)
+    expect(byId('slm-memory-stat-pruning').text()).toContain(stat)
+    expect(byId('slm-memory-refused').exists()).toBe(refuses)
+  })
+
+  it('says when the lists cover only the first facts that were read', async () => {
+    const node = aNode()
+    await show(node)
+    expect(byId('slm-memory-scan-limit').exists()).toBe(false)
+    wrapper!.unmount()
+    await show({ ...node, reinforcement: { ...node.reinforcement, facts_read: 5000, scan_limit_reached: true } })
+    expect(byId('slm-memory-scan-limit').text()).toContain('5000')
   })
 
   it('tells a prune that never ran from a time that could not be read', async () => {
@@ -110,7 +131,7 @@ describe('MemoryLifecycle', () => {
 
   it('says that a node answered only in part, shows what came and calls the rest unknown, not empty', async () => {
     const node = aNode({ degraded: true })
-    const config = { epoch_set: null, quality_floor: null, max_age_days: null, max_per_run: null, scan_limit: null }
+    const config = { epoch_set: null, only_reports: null, quality_floor: null, max_age_days: null, max_per_run: null, scan_limit: null }
     await show({ ...node, decay: { ...node.decay, config, prune_candidates: null, prune_preview: [] }, reinforcement: { ...node.reinforcement, cold: [] } })
     expect(byId('slm-memory-partial').exists()).toBe(true)
     expect(byId('slm-memory-hot').text()).toContain('hot-fact')

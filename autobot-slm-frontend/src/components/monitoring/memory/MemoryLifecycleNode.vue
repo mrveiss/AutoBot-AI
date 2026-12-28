@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0
 
   MemoryLifecycleNode (#12632): one node's memory. Its most and least used facts, the decay settings
-  and what the next prune would delete. Pure display. The prune table is a preview and says so: nothing
+  and which facts qualify for deletion. Pure display. The prune table is a preview and says so: nothing
   has been deleted. A node that could not be read shows the cause and no tables, never empty ones.
 -->
 <template>
@@ -26,6 +26,7 @@
         </dl>
       </BaseCard>
 
+      <p v-if="node.reinforcement.scan_limit_reached" class="m-0 text-sm text-(--aui-color-text-muted)" data-testid="slm-memory-scan-limit">{{ t(`${NS}.scanLimit`, { count: figure(node.reinforcement.facts_read) }) }}</p>
       <BaseCard v-for="end in ENDS" :key="end" :title="t(`${NS}.${end}.title`)">
         <p class="m-0 mb-3 text-sm text-(--aui-color-text-muted)">{{ t(`${NS}.${end}.note`) }}</p>
         <BaseTable
@@ -36,6 +37,7 @@
 
       <BaseCard v-if="epochSet !== false" :title="t(`${NS}.prune.title`)">
         <BaseAlert variant="info" class="mb-3" data-testid="slm-memory-dry-run" :message="t(`${NS}.prune.dryRun`)" />
+        <BaseAlert :variant="mode === 'Deletes' ? 'warning' : 'info'" class="mb-3" data-testid="slm-memory-mode" :message="t(`${NS}.prune.mode${mode}`)" />
         <BaseAlert v-if="runWouldRefuse" variant="warning" class="mb-3" data-testid="slm-memory-refused" :message="t(`${NS}.prune.refused`, counts)" />
         <p v-if="counts.shown < counts.all" class="m-0 mb-3 text-sm text-(--aui-color-text-muted)" data-testid="slm-memory-part-shown">{{ t(`${NS}.prune.partShown`, counts) }}</p>
         <BaseTable
@@ -65,13 +67,19 @@ const cause = computed(() => causeKey(props.node))
 /** null: the node did not say, so nothing is claimed about pruning. */
 const epochSet = computed(() => props.node.decay.config.epoch_set)
 
+/** Whether the nightly run deletes what qualifies, or only logs it. */
+const mode = computed(() => {
+  const reports = props.node.decay.config.only_reports
+  return reports == null ? 'Unknown' : reports ? 'Reports' : 'Deletes'
+})
+
 const unknown = computed(() => t(`${NS}.notReported`))
 /** An empty part of an answer that came only in part is unknown, not empty. */
 const previewKnown = computed(() => props.node.decay.prune_candidates === 0)
-/** More facts qualify than a run may delete: the node then deletes none of them. */
+/** More facts qualify than a run may delete: a run that deletes then deletes none of them. */
 const runWouldRefuse = computed(() => {
   const { prune_candidates, config } = props.node.decay
-  return prune_candidates != null && config.max_per_run != null && prune_candidates > config.max_per_run
+  return mode.value !== 'Reports' && prune_candidates != null && config.max_per_run != null && prune_candidates > config.max_per_run
 })
 const counts = computed(() => ({
   shown: props.node.decay.prune_preview.length,
@@ -83,7 +91,8 @@ const figure = (value: number | null | undefined, digits?: number): string =>
 
 const pruning = computed(() => {
   if (epochSet.value == null) return unknown.value
-  return t(`${NS}.decay.${epochSet.value ? 'pruningPossible' : 'pruningOff'}`)
+  if (!epochSet.value) return t(`${NS}.decay.pruningOff`)
+  return t(`${NS}.decay.pruning${mode.value === 'Unknown' ? 'Possible' : mode.value}`)
 })
 
 const stats = computed(() => {

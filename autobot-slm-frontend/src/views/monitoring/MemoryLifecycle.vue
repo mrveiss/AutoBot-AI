@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0
 
   MemoryLifecycle -- SLM > Monitoring > Memory, admin only (#12632). What each node's knowledge memory
-  keeps in use, what it lets go cold and what the next prune would delete. Read only; read when the
+  keeps in use, what it lets go cold and which facts qualify for deletion. Read only; read when the
   page opens and on Refresh, because each read goes through the facts of a node.
 -->
 <template>

@@ -4,8 +4,8 @@
 // Author: mrveiss
 
 /**
- * Memory lifecycle API (#12632): which facts are used, which are not, and what the next prune would
- * delete, per node. Read only: `GET /api/memory/lifecycle` on the SLM backend, which asks each node.
+ * Memory lifecycle API (#12632): which facts are used, which are not, and which ones
+ * qualify for deletion, per node. Read only: `GET /api/memory/lifecycle` on the SLM backend, which asks each node.
  *
  * The shapes and the causes are the generated contract's. `CAUSE_KEYS` must name every cause the
  * backend can give: a cause added there is a type error here until it has a text (#14888).

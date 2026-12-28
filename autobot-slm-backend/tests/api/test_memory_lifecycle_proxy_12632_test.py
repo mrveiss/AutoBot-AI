@@ -177,6 +177,26 @@ async def test_a_node_that_leaves_out_a_section_answered_only_in_part(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"reinforcement": {}},
+        {"reinforcement": {"hot": []}},
+        {"decay": {}},
+        {"decay": {**_HEALTHY["decay"], "config": {}}},
+        {"decay": {key: value for key, value in _HEALTHY["decay"].items() if key != "last_run"}},
+        {"decay": {**_HEALTHY["decay"], "prune_candidates": 10**400}},
+        {"decay": {**_HEALTHY["decay"], "config": {"epoch_set": True, "max_per_run": 10**400}}},
+    ],
+)
+async def test_an_answer_with_a_gap_is_not_reported_healthy(monkeypatch, changed):
+    """The page shows "No facts" and "Never completed" for a healthy node, and neither is known here."""
+    _install(monkeypatch, _Response(200, {**_HEALTHY, **changed}))
+    body = await _answer()
+    assert (body["degraded"], body["nodes"][0]["degraded"], body["nodes"][0]["error"]) == (True, True, None)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reported", [None, 0, 250])
 async def test_how_many_facts_qualify_is_passed_on_and_unknown_is_not_zero(monkeypatch, reported):
     payload = {**_HEALTHY, "decay": {**_HEALTHY["decay"], "prune_candidates": reported}}
@@ -212,7 +232,7 @@ async def test_an_unreachable_node_still_has_every_section_key(monkeypatch):
     _install(monkeypatch, httpx.ConnectError("refused"))
     node = (await _answer())["nodes"][0]
 
-    assert node["reinforcement"] == {"hot": [], "cold": []}
+    assert node["reinforcement"] == {"hot": [], "cold": [], "facts_read": None, "scan_limit_reached": None}
     assert set(node["decay"]) >= {"last_run", "config", "prune_preview"}
 
 
