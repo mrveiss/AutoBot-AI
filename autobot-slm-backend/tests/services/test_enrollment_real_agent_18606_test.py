@@ -353,7 +353,7 @@ def test_role_order_contrast() -> None:
 
 def _command(deployment, key: str) -> list[str]:
     svc = deployment.DeploymentService()
-    return svc._build_enrollment_command(Path("p.yml"), "h", "n1", "autobot", 22, "https://slm", key)
+    return svc._build_enrollment_command(Path("p.yml"), Path("i.yml"), "h", "n1", "autobot", 22, "https://slm", key)
 
 
 def test_the_pubkey_travels_as_one_json_extra_var(deployment) -> None:

@@ -1,0 +1,14 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# The services this host runs: none, one or several (#24048). A list on purpose: a text built from control
+# blocks is empty for a host without a service (None with ansible-core 2.22), and joins the names of two.
+---
+- name: "ServiceAuth | Determine the services of this host"
+  ansible.builtin.set_fact:
+    service_ids: >-
+      {{ service_auth_services | dict2items
+         | selectattr('value.group', 'in', group_names)
+         | map(attribute='key') | list }}
