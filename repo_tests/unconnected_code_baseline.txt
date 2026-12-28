@@ -1075,8 +1075,6 @@ route:autobot-backend/api/logs.py:GET /search	#20974
 route:autobot-backend/api/logs.py:GET /sources	#20974
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats	#20970
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}	#20970
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens	#20971
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens	#20971
 route:autobot-backend/api/memory.py:DELETE /relations	#20975
 route:autobot-backend/api/memory.py:GET /graph	#20975
 route:autobot-backend/api/memory.py:GET /search	#20975
