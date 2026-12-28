@@ -1,0 +1,160 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The CUDA torch step of the backend venv (#10288, #15162, #23757), shared by a provision (main.yml) and the
+# builtin update (update-all-nodes.yml, gpu_torch_update: true) so that there is one copy.
+#
+# Nothing is downloaded and the index is not contacted when torch, torchvision, torchaudio and torchcodec are
+# already one fitting build. A failed install puts the venv back as it was. A provision then stops the host; an
+# update reports it in its summary and goes on, because its play runs with any_errors_fatal.
+
+- name: "Backend | Start the GPU torch step with nothing to report"
+  ansible.builtin.set_fact:
+    gpu_torch_error: ""
+    gpu_torch_needed: false
+    backend_venv_imports: true
+
+- name: "Backend | GPU torch"
+  block:
+    # nvidia-smi exits rc != 0 when no GPU is present, which is expected on CPU nodes.
+    - name: "Backend | Detect NVIDIA GPU (#10288, #15162, #19731)"
+      ansible.builtin.include_tasks:
+        file: ../../_shared/tasks/detect_nvidia_gpu.yml
+        apply:
+          tags: [backend, deps]
+      when: backend_has_gpu == "auto"
+      tags: [backend, deps]
+
+    - name: "Backend | Resolve GPU availability (#10288, #15162)"
+      ansible.builtin.set_fact:
+        backend_gpu_available: "{{ (nvidia_smi_probe.rc | default(1)) == 0 and (nvidia_smi_probe.stdout | default('') | trim | length > 0) if backend_has_gpu == 'auto' else (backend_has_gpu | bool) }}"
+
+    - name: "Backend | Find the backend venv for the GPU torch step"
+      ansible.builtin.stat:
+        path: "{{ backend_code_dir }}/venv/bin/python"
+      register: _gpu_torch_venv
+      become: true
+      when: backend_gpu_available | bool
+
+    - name: "Backend | Read the builds of torch and its companions (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ backend_code_dir }}/venv/bin/python"
+          - -c
+          - "{{ lookup('file', 'check_gpu_torch_build.py') }}"
+          - "{{ autobot.base_dir }}/constraints/shared.txt"
+          - "{{ backend_torch_cuda_index_url }}"
+      register: _gpu_torch_before
+      changed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ backend_user }}"
+      when:
+        - backend_gpu_available | bool
+        - _gpu_torch_venv.stat.exists
+
+    # vLLM pins another torch (#19682), installed by a provision after this step: an update must not move it off.
+    - name: "Backend | Decide whether the CUDA torch install is needed (#23757)"
+      ansible.builtin.set_fact:
+        gpu_torch_needed: >-
+          {{ backend_gpu_available | bool and _gpu_torch_venv.stat.exists
+             and not _gpu_torch_before.stdout.startswith('fits')
+             and not (gpu_torch_update | bool
+                      and (backend_vllm_enabled | bool or 'vllm installed' in _gpu_torch_before.stdout)) }}
+
+    - name: "Backend | Install the CUDA torch builds"
+      when: gpu_torch_needed | bool
+      block:
+        - name: "Backend | Unique id for the GPU torch controller temp file (#17242)"
+          ansible.builtin.set_fact:
+            _req_run_id: "{{ 999999999 | random }}"
+          when: _req_run_id is not defined
+
+        # #17243: the manifest sits at the repo root inside code_source, which only the controller has.
+        # Filtered through the canonical script, so its -c include points at the file on the node (#14272).
+        - name: "Backend | Filter requirements-gpu-torch.txt on the controller (#17243)"
+          ansible.builtin.shell:
+            cmd: >-
+              bash {{ code_source_dir | quote }}/scripts/build-filtered-requirements.sh
+              {{ code_source_dir | quote }}/requirements-gpu-torch.txt
+              {{ code_source_dir | quote }}
+              {{ autobot.base_dir | quote }}
+              > /tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt
+          changed_when: false
+          delegate_to: localhost
+          become: false
+
+        - name: "Backend | Stage filtered requirements-gpu-torch.txt onto the target (#17243)"
+          ansible.builtin.copy:
+            src: "/tmp/filtered-requirements-gpu-torch.{{ inventory_hostname }}.{{ _req_run_id }}.txt"
+            dest: "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
+            owner: "{{ backend_user }}"
+            mode: "0644"
+          become: true
+
+        - name: "Backend | Install CUDA torch, keeping the venv if it fails (#23757)"
+          ansible.builtin.include_tasks:
+            file: ../../_shared/tasks/venv_install_with_rollback.yml
+            apply:
+              tags: [backend, deps]
+          vars:
+            venv_path: "{{ backend_code_dir }}/venv"
+            venv_user: "{{ backend_user }}"
+            venv_import_check: import torch
+            venv_install_tasks: "{{ role_path }}/tasks/gpu_torch_install.yml"
+          tags: [backend, deps]
+
+        - name: "Backend | Keep what the CUDA torch install left"
+          ansible.builtin.set_fact:
+            gpu_torch_error: "{{ venv_install_error }}"
+            backend_venv_imports: "{{ venv_imports }}"
+
+        - name: "Backend | Read the builds after the install (#23757)"
+          ansible.builtin.command:
+            argv:
+              - "{{ backend_code_dir }}/venv/bin/python"
+              - -c
+              - "{{ lookup('file', 'check_gpu_torch_build.py') }}"
+              - "{{ autobot.base_dir }}/constraints/shared.txt"
+              - "{{ backend_torch_cuda_index_url }}"
+          register: _gpu_torch_after
+          changed_when: false
+          failed_when: false
+          become: true
+          become_user: "{{ backend_user }}"
+  rescue:
+    - name: "Backend | Keep why the GPU torch step failed"
+      ansible.builtin.set_fact:
+        gpu_torch_error: >-
+          {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('see its output') }}
+
+# A provision stops here, as it always has; the venv is already back as it was.
+- name: "Backend | Stop this host, naming the failed GPU torch step"
+  ansible.builtin.fail:
+    msg: "{{ gpu_torch_error }}"
+  when:
+    - gpu_torch_error | length > 0
+    - not gpu_torch_update | bool
+
+# Read by the update's summary. A host with no GPU has nothing to report.
+- name: "Backend | Note the GPU torch result for the update summary (#23757)"
+  ansible.builtin.set_fact:
+    gpu_torch_report: >-
+      {{ inventory_hostname }}:
+      {% if gpu_torch_error %}FAILED at {{ gpu_torch_error }}
+      {{- '; the venv imports torch' if backend_venv_imports | bool
+      else '; the venv does not import torch, so the backend was not restarted' }}
+      {%- elif not _gpu_torch_venv.stat.exists %}no backend venv; a full run of the backend role creates it
+      {%- elif gpu_torch_needed | bool %}installed, now {{ _gpu_torch_after.stdout | default('unreadable', true) }}
+      {%- elif _gpu_torch_before.stdout.startswith('fits') %}unchanged, {{ _gpu_torch_before.stdout }}
+      {%- else %}left as vLLM pins them, {{ _gpu_torch_before.stdout }}{% endif %}
+  when:
+    - gpu_torch_update | bool
+    - backend_gpu_available | default(false) | bool or gpu_torch_error | length > 0
+
+- name: "Backend | Show the GPU torch result (#23757)"
+  ansible.builtin.debug:
+    var: gpu_torch_report
+  when: gpu_torch_report is defined

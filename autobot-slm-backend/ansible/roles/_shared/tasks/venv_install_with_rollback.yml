@@ -1,0 +1,123 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Runs the tasks in venv_install_tasks against a venv and puts the venv back as it was when anything fails.
+#
+# Takes venv_path, venv_user, venv_import_check (Python code that succeeds on a usable venv) and
+# venv_install_tasks (absolute path of a task file). The venv is first copied with hard links: no download and
+# next to no disk space, and pip replaces files without writing into them. venv_user must be able to write to the
+# venv's parent folder, where the copy is made. venv_import_check should import everything the service needs, not
+# one library of it. A venv that is a symlink is not touched: a copy of the link would keep nothing.
+#
+# Never fails. It sets venv_install_error ('' on success) and venv_imports, and the caller decides what to do.
+# Under any_errors_fatal one unrescued step would stop every host, so everything is inside one block.
+
+- name: "Venv | Start with nothing to report"
+  ansible.builtin.set_fact:
+    venv_install_error: ""
+    venv_imports: true
+
+- name: "Venv | Look at the venv itself"
+  ansible.builtin.stat:
+    path: "{{ venv_path }}"
+  register: _venv_itself
+  become: true
+
+- name: "Venv | Leave a symlinked venv alone"
+  ansible.builtin.set_fact:
+    venv_install_error: >-
+      {{ venv_path }} is a symlink, so it could not be kept and nothing was installed; a full run of the role
+      replaces the link with a venv
+  when: _venv_itself.stat.islnk | default(false)
+
+- name: "Venv | Keep a copy, install, and put the copy back on failure"
+  when: not _venv_itself.stat.islnk | default(false)
+  block:
+    # A copy still there is the one that worked: it goes back before a new one is made over it.
+    - name: "Venv | Put back what an interrupted install left"
+      ansible.builtin.include_tasks: venv_recover_interrupted.yml
+
+    - name: "Venv | Stop when it could not be put back"
+      ansible.builtin.assert:
+        that: venv_recover_error | length == 0
+        fail_msg: "{{ venv_recover_error }}"
+
+    # Copied under another name and then renamed, so that a partial copy is never taken for a whole one.
+    - name: "Venv | Keep a copy of the venv as it is"
+      ansible.builtin.command:
+        argv: [cp, -a, --link, "{{ venv_path }}", "{{ venv_path }}.copying"]
+      become: true
+      become_user: "{{ venv_user }}"
+
+    - name: "Venv | Name the finished copy"
+      ansible.builtin.command:
+        argv: [mv, "{{ venv_path }}.copying", "{{ venv_path }}.previous"]
+      become: true
+      become_user: "{{ venv_user }}"
+
+    - name: "Venv | Install, and put the copy back if anything fails"
+      block:
+        - name: "Venv | Run the install tasks"
+          ansible.builtin.include_tasks: "{{ venv_install_tasks }}"
+      rescue:
+        - name: "Venv | Keep why the install failed"
+          ansible.builtin.set_fact:
+            venv_install_error: >-
+              {{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('see its output') }}
+
+        - name: "Venv | Put the previous venv back"
+          ansible.builtin.include_tasks: venv_put_back.yml
+
+        - name: "Venv | See that the previous venv imports"
+          ansible.builtin.command:
+            argv: ["{{ venv_path }}/bin/python", -c, "{{ venv_import_check }}"]
+          register: _venv_previous
+          changed_when: false
+          failed_when: false
+          become: true
+          become_user: "{{ venv_user }}"
+
+        - name: "Venv | Say whether the venv put back imports"
+          ansible.builtin.set_fact:
+            venv_imports: "{{ _venv_previous.rc | default(1) == 0 }}"
+
+    # Renamed before it is removed, so that a removal cut off midway is not put back by the next run.
+    - name: "Venv | Find the copy that is no longer needed"
+      ansible.builtin.stat:
+        path: "{{ venv_path }}.previous"
+      register: _venv_spent_copy
+      become: true
+
+    - name: "Venv | Set the spent copy aside"
+      ansible.builtin.command:
+        argv: [mv, "{{ venv_path }}.previous", "{{ venv_path }}.discard"]
+      become: true
+      when: _venv_spent_copy.stat.exists
+
+    - name: "Venv | Remove the spent copy"
+      ansible.builtin.file:
+        path: "{{ venv_path }}.discard"
+        state: absent
+      become: true
+  rescue:
+    # Reached when the copy could not be made, or putting it back failed: ask the venv, do not assume.
+    - name: "Venv | Keep why the venv could not be prepared or put back"
+      ansible.builtin.set_fact:
+        venv_install_error: >-
+          {{ venv_install_error ~ ' ' if venv_install_error else '' }}{{ ansible_failed_task.name }}:
+          {{ ansible_failed_result.msg | default('see its output') }}
+
+    - name: "Venv | See what the venv imports after the failure"
+      ansible.builtin.command:
+        argv: ["{{ venv_path }}/bin/python", -c, "{{ venv_import_check }}"]
+      register: _venv_after_failure
+      changed_when: false
+      failed_when: false
+      become: true
+      become_user: "{{ venv_user }}"
+
+    - name: "Venv | Say whether the venv imports"
+      ansible.builtin.set_fact:
+        venv_imports: "{{ _venv_after_failure.rc | default(1) == 0 }}"

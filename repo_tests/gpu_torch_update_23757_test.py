@@ -1,0 +1,216 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""#23757: the builtin update brings an existing GPU node to one CUDA build, and a failed step keeps its venv."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess  # nosec B404  # runs this repository's own script and ansible-playbook
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import ROLE, load, provision_tasks, walk
+
+_ANSIBLE = "autobot-slm-backend/ansible"
+_CHECK = repo_root() / ROLE / "files/check_gpu_torch_build.py"
+_PINS = {"torch": "2.14.1", "torchvision": "0.29.2", "torchaudio": "2.11.1", "torchcodec": "1.0.0"}
+_INDEX = "https://download.example/whl/cu132"
+_PLAYBOOK = shutil.which("ansible-playbook")
+_needs_ansible = pytest.mark.skipif(_PLAYBOOK is None, reason="ansible-playbook not installed")
+
+
+def _answer(tmp_path: Path, versions: dict[str, str], index: str = _INDEX) -> str:
+    """Run the check against packages that exist only as metadata, with no site-packages in reach."""
+    for name, version in versions.items():
+        info = tmp_path / f"{name}-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
+    constraints = tmp_path / "shared.txt"
+    constraints.write_text("".join(f"{n}=={v}  # pin\n" for n, v in _PINS.items()), encoding="utf-8")
+    args = [sys.executable, "-S", str(_CHECK), str(constraints), index]
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    done = subprocess.run(args, check=True, capture_output=True, text=True, env=env)  # nosec B603
+    return done.stdout.strip()
+
+
+def _built(cuda: str) -> dict[str, str]:
+    return {name: f"{version}+{cuda}" for name, version in _PINS.items()}
+
+
+@pytest.mark.parametrize("index", [_INDEX, _INDEX + "/", "https://mirror.example/simple"])
+def test_one_fitting_build_is_left_alone(tmp_path: Path, index: str) -> None:
+    assert _answer(tmp_path, _built("cu132"), index).startswith("fits: ")
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [
+        {**_built("cu132"), "torch": "2.14.1+cu130"},
+        _built("cu130"),
+        {**_built("cu132"), "torchvision": "0.29.2"},
+        {**_built("cu132"), "torch": "2.13.0+cu132"},
+        {name: version for name, version in _built("cu132").items() if name != "torchcodec"},
+    ],
+    ids=["mixed", "another-cuda", "untagged", "pin-moved", "one-missing"],
+)
+def test_anything_else_is_named_as_differing(tmp_path: Path, versions: dict[str, str]) -> None:
+    line = _answer(tmp_path, versions)
+
+    assert line.startswith("differs: ")
+    assert all(f"{name} {versions.get(name, 'not installed')}" in line for name in _PINS)
+
+
+def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:
+    """The update may not know the ``backend_vllm_enabled`` switch; the venv does."""
+    line = _answer(tmp_path, {**_built("cu130"), "vllm": "0.9.0"})
+    decide = next(
+        t for t in walk(load(f"{ROLE}/tasks/gpu_torch.yml")) if t["name"].startswith("Backend | Decide whether")
+    )
+
+    assert line.startswith("differs: ") and line.endswith("; vllm installed")
+    assert "'vllm installed' in _gpu_torch_before.stdout" in decide["ansible.builtin.set_fact"]["gpu_torch_needed"]
+
+
+def _update_tasks() -> list[dict]:
+    plays = load(f"{_ANSIBLE}/playbooks/update-all-nodes.yml")
+    return [task for play in plays for task in walk(play.get("tasks"))]
+
+
+def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
+    tasks = _update_tasks()
+    names = [str(task.get("name", "")) for task in tasks]
+    step = names.index("[PLAY 2] Backend | CUDA torch builds on a GPU node (#23757)")
+    restart = names.index("[PLAY 2] Backend | Restart service")
+
+    include = tasks[step]["ansible.builtin.include_role"]
+    assert (include["name"], include["tasks_from"]) == ("backend", "gpu_torch")
+    assert tasks[step]["vars"]["gpu_torch_update"] is True
+    assert step < restart
+    recover = names.index("[PLAY 2] Backend | Put back a venv an interrupted install left (#23757)")
+    assert recover < names.index("[PLAY 2] Backend | Clear venv husks before pip (#17339)")
+    install = names.index("[PLAY 2] Backend | Install Python dependencies")
+    assert recover < install < step
+    # A venv put back lacks what was installed since its copy; a venv a failed put-back lost takes no pip step.
+    assert "backend_venv_put_back" in str(tasks[install]["when"])
+    for index in (install, step, names.index("[PLAY 2] Backend | Database migration sequence (#10001)")):
+        assert "not backend_venv_lost" in str(tasks[index]["when"])
+    for name in (names[restart], "[PLAY 2] Backend | Restart celery workers so they run the synced code (#13539)"):
+        assert "backend_venv_imports | default(true) | bool" in str(tasks[names.index(name)]["when"])
+    assert any("'gpu_torch_report'" in str(task.get("debug")) for task in tasks)
+
+
+def test_the_step_exists_once_and_restarts_nothing() -> None:
+    main = str(load(f"{ROLE}/tasks/main.yml"))
+    step = provision_tasks("gpu_torch.yml")
+
+    assert "requirements-gpu-torch.txt" not in main and "requirements-gpu-torch.txt" in str(step)
+    assert not [t for t in step if {"notify", "ansible.builtin.systemd", "ansible.builtin.service"} & set(t)]
+
+
+def test_nothing_is_fetched_unless_the_install_is_needed() -> None:
+    top = load(f"{ROLE}/tasks/gpu_torch.yml")
+    block = next(t for t in walk(top) if t["name"] == "Backend | Install the CUDA torch builds")
+
+    assert block["when"] == "gpu_torch_needed | bool"
+    outside = [t for t in walk(top) if t not in list(walk([block]))]
+    assert not any("requirements-gpu-torch" in str(t) for t in outside if "block" not in t)
+
+
+@_needs_ansible
+@pytest.mark.parametrize("fails", [True, False], ids=["install-fails", "install-works"])
+def test_a_failed_install_puts_the_venv_back_and_the_play_goes_on(tmp_path: Path, fails: bool) -> None:
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (venv / "bin/python").chmod(0o755)
+    (venv / "package").write_text("before", encoding="utf-8")
+    # As pip does it: the file is replaced, never written into, so the hard-linked copy keeps the old one.
+    steps = [{"name": "replace", "ansible.builtin.shell": f"rm {venv}/package && echo after > {venv}/package"}]
+    if fails:
+        steps.append({"name": "break", "ansible.builtin.command": "false"})
+    install = tmp_path / "install.yml"
+    install.write_text(yaml.safe_dump(steps), encoding="utf-8")
+    shared = repo_root() / _ANSIBLE / "roles/_shared/tasks/venv_install_with_rollback.yml"
+    said = "SAID={{ venv_install_error | length > 0 }} {{ venv_imports }}"
+    play = [
+        {
+            "hosts": "localhost",
+            "gather_facts": False,
+            "any_errors_fatal": True,
+            "tasks": [
+                {"ansible.builtin.include_tasks": str(shared)},
+                {"ansible.builtin.debug": {"msg": said}},
+            ],
+        }
+    ]
+    file = tmp_path / "play.yml"
+    file.write_text(yaml.safe_dump(play), encoding="utf-8")
+    extra = {
+        "venv_path": str(venv),
+        "venv_user": "nobody",
+        "venv_import_check": "import torch",
+        "venv_install_tasks": str(install),
+        "ansible_become": False,
+    }
+    args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(extra)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert done.returncode == 0, done.stdout[-1500:]
+    assert f"SAID={fails} True" in done.stdout
+    assert (venv / "package").read_text(encoding="utf-8").strip() == ("before" if fails else "after")
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("venv")) == ["venv"]
+
+
+def _venv_at(path: Path, mark: str) -> None:
+    path.mkdir()
+    (path / "package").write_text(mark, encoding="utf-8")
+
+
+@_needs_ansible
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"venv": "half installed", "venv.previous": "before"},
+        {"venv.previous": "before", "venv.discard": "half installed"},
+        {"venv": "before", "venv.discard": "half removed"},
+        {"venv": "before", "venv.copying": "partial"},
+    ],
+    ids=["cut-off-during-install", "cut-off-between-the-moves", "leftover-discard", "partial-copy"],
+)
+def test_every_interrupted_state_ends_with_the_venv_that_worked(tmp_path: Path, state: dict[str, str]) -> None:
+    for name, mark in state.items():
+        _venv_at(tmp_path / name, mark)
+    shared = repo_root() / _ANSIBLE / "roles/_shared/tasks/venv_recover_interrupted.yml"
+    said = "SAID=[{{ venv_recover_error }}] BACK={{ venv_put_back_paths | default([]) | length }}"
+    tasks = [{"ansible.builtin.include_tasks": str(shared)}, {"ansible.builtin.debug": {"msg": said}}]
+    file = tmp_path / "play.yml"
+    file.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": tasks}]), encoding="utf-8")
+    extra = {"venv_path": str(tmp_path / "venv"), "ansible_become": False}
+
+    args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(file), "-e", json.dumps(extra)]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert done.returncode == 0, done.stdout[-1500:]
+    assert f"SAID=[] BACK={int('venv.previous' in state)}" in done.stdout
+    assert (tmp_path / "venv/package").read_text(encoding="utf-8") == "before"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("venv")) == ["venv"]
+
+
+def test_a_provision_clears_the_update_copies_only_once_the_venv_imports() -> None:
+    """A copy left by an interrupted update would otherwise come back over a later, working venv."""
+    shared = repo_root() / _ANSIBLE / "roles/_shared/tasks/venv_clear_copies.yml"
+    look, clear, retire, remove = yaml.safe_load(shared.read_text(encoding="utf-8"))
+    main = (repo_root() / _ANSIBLE / "roles/backend/tasks/main.yml").read_text(encoding="utf-8")
+
+    assert look["failed_when"] is False and look["register"] == "_venv_provisioned"
+    assert {t["when"] for t in (clear, retire, remove)} == {"_venv_provisioned.rc | default(1) == 0"}
+    # .previous is renamed away before anything is removed from it: a half-removed one would be put back.
+    assert clear["loop"] == ["copying", "discard"]
+    assert retire["ansible.builtin.command"]["argv"] == ["mv", "{{ venv_path }}.previous", "{{ venv_path }}.discard"]
+    assert remove["ansible.builtin.file"]["path"] == "{{ venv_path }}.discard"
+    assert main.index("venv_clear_copies.yml") > main.rindex("ansible.builtin.pip:")

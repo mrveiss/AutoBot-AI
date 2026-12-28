@@ -1,0 +1,74 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The CUDA torch install itself, run by gpu_torch.yml inside venv_install_with_rollback.yml.
+
+# pip's temporary folder beside the venv: a CUDA wheel does not fit a small /tmp.
+- name: "Backend | Create pip's temporary folder for CUDA torch"
+  ansible.builtin.file:
+    path: "{{ backend_code_dir }}/.pip-tmp"
+    state: directory
+    owner: "{{ backend_user }}"
+    mode: "0700"
+  become: true
+
+- name: "Backend | Install, and remove pip's temporary folder after"
+  block:
+    # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
+    # timeout(1) on the node, so that no pip is left writing into the venv while it is put back.
+    - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - -k
+          - "30"
+          - "1800"
+          - "{{ backend_code_dir }}/venv/bin/pip"
+          - install
+          # #19805: `==2.14.1` also matches an installed +cpu build, so without --upgrade pip keeps it.
+          - --upgrade
+          - --index-url
+          - "{{ backend_torch_cuda_index_url }}"
+          - -r
+          - "{{ backend_code_dir }}/filtered-requirements-gpu-torch.txt"
+      become: true
+      become_user: "{{ backend_user }}"
+      environment:
+        PIP_DEFAULT_TIMEOUT: "120"
+        TMPDIR: "{{ backend_code_dir }}/.pip-tmp"
+      register: _gpu_torch_install
+      until: _gpu_torch_install is succeeded
+      retries: "{{ backend_torch_install_retries }}"
+      delay: "{{ backend_torch_install_retry_delay }}"
+      changed_when: true
+      ignore_errors: true
+
+    - name: "Backend | Read the free disk space for a failed CUDA torch install"
+      ansible.builtin.command:
+        cmd: "df -h --output=avail {{ backend_code_dir }}"
+      register: _gpu_torch_disk
+      changed_when: false
+      failed_when: false
+      when: _gpu_torch_install is failed
+
+    - name: "Backend | Name the failed CUDA torch install"
+      ansible.builtin.fail:
+        msg: >-
+          Installing CUDA torch failed after {{ backend_torch_install_retries }} retries.
+          Free space for {{ backend_code_dir }}: {{ _gpu_torch_disk.stdout_lines | default([]) | last | default('unknown') }}.
+      when: _gpu_torch_install is failed
+
+    - name: "Backend | Import torch, torchvision and torchaudio from the new builds"
+      ansible.builtin.command:
+        argv: ["{{ backend_code_dir }}/venv/bin/python", -c, "import torch, torchvision, torchaudio"]
+      changed_when: false
+      become: true
+      become_user: "{{ backend_user }}"
+  always:
+    - name: "Backend | Remove pip's temporary folder for CUDA torch"
+      ansible.builtin.file:
+        path: "{{ backend_code_dir }}/.pip-tmp"
+        state: absent
+      become: true

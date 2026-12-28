@@ -14,24 +14,17 @@ from pathlib import Path
 
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests.backend_role_tasks import provision_tasks
 
 _ROLE = "autobot-slm-backend/ansible/roles/backend"
 _GROUP_VARS = "autobot-slm-backend/ansible/inventory/group_vars/all.yml"
 _TASK = "Backend | Install CUDA torch requirements"
 
 
-def _pip_task() -> dict:
-    tasks = yaml.safe_load((repo_root() / _ROLE / "tasks/main.yml").read_text(encoding="utf-8"))
-    found = [t for t in _walk(tasks) if str(t.get("name", "")).startswith(_TASK)]
+def _install_argv() -> list[str]:
+    found = [t for t in provision_tasks() if str(t.get("name", "")).startswith(_TASK)]
     assert len(found) == 1
-    return found[0]["ansible.builtin.pip"]
-
-
-def _walk(tasks: list[dict]):
-    for task in tasks:
-        yield task
-        for key in ("block", "rescue", "always"):
-            yield from _walk(task.get(key) or [])
+    return found[0]["ansible.builtin.command"]["argv"]
 
 
 def _wheel(where: Path, version: str) -> None:
@@ -69,12 +62,15 @@ def _installed_after(tmp_path: Path, flags: list[str], installed: str, offered: 
 
 
 def _task_flags() -> list[str]:
-    """The task's flags, minus --index-url: the test's local directory stands in for the index."""
-    return _pip_task()["extra_args"].split(" --index-url ")[0].split()
+    """The task's flags, without --index-url: the test's local directory stands in for the index."""
+    argv = _install_argv()
+    return argv[argv.index("install") + 1 : argv.index("--index-url")]
 
 
 def test_the_task_pins_the_index_from_the_role_default() -> None:
-    assert _pip_task()["extra_args"] == "--upgrade --index-url {{ backend_torch_cuda_index_url }}"
+    argv = _install_argv()
+    assert _task_flags() == ["--upgrade"]
+    assert argv[argv.index("--index-url") + 1] == "{{ backend_torch_cuda_index_url }}"
     group_vars = yaml.safe_load((repo_root() / _GROUP_VARS).read_text(encoding="utf-8"))
     assert "https://download.pytorch.org/whl/cu132" in group_vars["backend_torch_cuda_index_url"]
 
@@ -98,7 +94,7 @@ def test_a_build_from_the_earlier_index_is_replaced(tmp_path: Path) -> None:
 
 def test_a_failed_install_retries_then_stops_naming_the_room_left() -> None:
     """#20082: `ignore_errors` only defers the failure to the task that names it."""
-    tasks = list(_walk(yaml.safe_load((repo_root() / _ROLE / "tasks/main.yml").read_text(encoding="utf-8"))))
+    tasks = provision_tasks()
     at = next(i for i, t in enumerate(tasks) if str(t.get("name", "")).startswith(_TASK))
     install, disk, stop = tasks[at], tasks[at + 1], tasks[at + 2]
     assert install["until"] == "_gpu_torch_install is succeeded" and install["retries"]
