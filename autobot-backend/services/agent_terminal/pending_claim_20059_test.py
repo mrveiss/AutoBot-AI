@@ -30,6 +30,7 @@ from services.agent_terminal.service import AgentTerminalService
 from services.agent_terminal.session_manager import APPROVAL_PENDING_SESSION_TTL, SessionManager
 from services.agent_terminal.session_state import PERSIST_IF_VERSION_LUA
 from services.command_approval_manager import AgentRole
+from testkit.background_tasks import finish_background_tasks
 
 pytestmark = pytest.mark.asyncio
 
@@ -112,10 +113,8 @@ async def test_a_failed_queue_write_releases_the_slot(redis):
     with pytest.raises(OSError):
         await write_reservation(worker.session, SimpleNamespace(command_id="cmd-1"), queue, redis)
 
-    async def _claim_is_free():
-        return await redis.get(_claim_key(SID)) is None
-
-    await _eventually_async(_claim_is_free)
+    await finish_background_tasks()  # the row is closed and the claim released in the background
+    queue.update_command.assert_awaited_once()
     assert await redis.get(_claim_key(SID)) is None
     assert worker.session.pending_approval is None
 
