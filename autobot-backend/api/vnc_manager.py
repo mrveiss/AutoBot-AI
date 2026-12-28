@@ -65,6 +65,7 @@ from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.temp_files import temporary_file_path
 from constants.network_constants import NetworkConstants
 from constants.threshold_constants import TimingConstants
+from utils.command_utils import execute_command_sync
 
 logger = get_logger(__name__)
 
@@ -112,7 +113,7 @@ def start_vnc_server() -> Dict[str, str]:
         return refusal
 
     try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
+        result = execute_command_sync(
             [
                 VNC_SERVER_PROGRAM,
                 NetworkConstants.DESKTOP_DISPLAY,
@@ -127,21 +128,21 @@ def start_vnc_server() -> Dict[str, str]:
                 "-depth",
                 "24",
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=10,
+            raw_output=True,
         )
-
-        if result.returncode != 0:
-            logger.error("VNC server failed to start (exit %s): %s", result.returncode, safe_log_text(result.stderr))
+        if result.status == "timeout":
+            return {"status": "error", "message": "VNC server start timeout"}
+        if result.error_type:
+            logger.error("Error starting VNC server: %s", result.stderr)
+            return {"status": "error", "message": "Operation failed"}
+        if result.return_code != 0:
+            logger.error("VNC server failed to start (exit %s): %s", result.return_code, safe_log_text(result.stderr))
             return {"status": "error", "message": "VNC server failed to start; the log says why."}
 
         _launch_websockify()
         return {"status": "started", "message": "VNC server started successfully"}
 
-    except subprocess.TimeoutExpired:
-        return {"status": "error", "message": "VNC server start timeout"}
     except Exception as e:
         logger.error("Error starting VNC server: %s", e)
         return {"status": "error", "message": "Operation failed"}
@@ -270,26 +271,24 @@ def _run_xdotool_cmd(args: list[str], timeout: int = 5) -> Dict[str, str]:
                 "message": "Argument contains disallowed characters",
             }
         sanitized.append(s)
-    try:
-        result = subprocess.run(  # nosec B603 B607
-            ["/usr/bin/xdotool"] + sanitized,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=timeout,
-            shell=False,
-            env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
-        )
-        if result.returncode != 0:
-            return {"status": "error", "message": result.stderr or "Command failed"}
-        return {"status": "success", "message": "Action completed"}
-    except subprocess.TimeoutExpired:
+    result = execute_command_sync(
+        ["/usr/bin/xdotool"] + sanitized,
+        timeout=timeout,
+        env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
+        env_replace=True,
+        raw_output=True,
+        redact_errors=True,
+    )
+    if result.status == "timeout":
         return {"status": "error", "message": "Command timeout"}
-    except FileNotFoundError:
+    if result.error_type == "FileNotFoundError":
         return {"status": "error", "message": "xdotool not installed"}
-    except Exception as e:
-        logger.error("Error running xdotool: %s", e)
+    if result.error_type:
+        logger.error("Error running xdotool: %s", result.stderr)
         return {"status": "error", "message": "Internal server error"}
+    if result.return_code != 0:
+        return {"status": "error", "message": result.stderr or "Command failed"}
+    return {"status": "success", "message": "Action completed"}
 
 
 def _muted_result() -> Dict[str, object]:

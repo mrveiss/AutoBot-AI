@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import threading
 import time
 from unittest.mock import AsyncMock, MagicMock
@@ -102,9 +103,9 @@ async def test_a_cancelled_caller_keeps_the_lock_until_the_start_has_ended(deskt
 
 
 def test_what_the_server_program_printed_is_not_in_the_answer(monkeypatch) -> None:
-    failed = MagicMock(returncode=1, stderr="cannot read /home/user/.Xauthority")
+    failed = subprocess.CompletedProcess([], 1, b"", b"cannot read /home/user/.Xauthority")
     monkeypatch.setattr(vnc_manager, "vnc_start_refusal", lambda: None)
-    monkeypatch.setattr(vnc_manager.subprocess, "run", MagicMock(return_value=failed))
+    monkeypatch.setattr(subprocess, "run", MagicMock(return_value=failed))
 
     answer = vnc_manager.start_vnc_server()
 
