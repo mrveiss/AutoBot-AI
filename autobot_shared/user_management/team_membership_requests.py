@@ -10,6 +10,10 @@ errors are re-exported from ``team_service``, where callers import them."""
 import uuid
 from typing import TYPE_CHECKING
 
+from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.models.team import Team, TeamMembership
 
@@ -30,10 +34,15 @@ class MembershipError(TeamServiceError):
     """Raised for membership-related errors."""
 
 
+class PersonNotFoundError(TeamServiceError):
+    """Raised for a person who does not exist, or does not belong to the team's organization (#24089)."""
+
+
 class TeamMembershipRequestMixin:
     """Mixed into ``TeamService``: needs ``VALID_ROLES``, ``get_team`` and ``_get_membership``."""
 
     VALID_ROLES: set[str]
+    session: AsyncSession
 
     if TYPE_CHECKING:
 
@@ -76,6 +85,37 @@ class TeamMembershipRequestMixin:
             raise MembershipError(f"User {user_id} is already a member of team {team_id}")
 
         return team
+
+    async def _require_person_of(self, team: Team, user_id: uuid.UUID) -> None:
+        """Refuse a person of another organization with the same error as an unknown one (#24089).
+
+        A person belongs to the organization that their account names (``User.org_id``). Company OS
+        counts the members of the company instead: its route checks them itself and passes
+        ``person_checked``, because this shared service knows nothing of company memberships.
+        """
+        user_model = inspect(TeamMembership).relationships["user"].mapper.class_  # each backend has its own
+        person = await self.session.get(user_model, user_id)
+        if person is None or person.deleted_at is not None or person.org_id != team.org_id:
+            raise PersonNotFoundError(f"User {user_id} not found in the organization of team {team.id}")
+
+    async def _insert_membership(self, team_id: uuid.UUID, user_id: uuid.UUID, role: str) -> TeamMembership:
+        """Store a new membership; losing a race against the same one is refused like a duplicate (#24089)."""
+        membership = self._create_membership_instance(team_id, user_id, role)
+        self.session.add(membership)
+        try:
+            await self.session.flush()
+        except IntegrityError as exc:
+            raise MembershipError(f"User {user_id} could not be added to team {team_id}") from exc
+        return membership
+
+    async def _membership_in_live_team(self, team_id: uuid.UUID, user_id: uuid.UUID) -> TeamMembership:
+        """The membership, only while its team is live and within the caller's organization (#24089)."""
+        if not await self.get_team(team_id):
+            raise TeamNotFoundError(f"Team {team_id} not found")
+        membership = await self._get_membership(team_id, user_id)
+        if not membership:
+            raise MembershipError(f"User {user_id} is not a member of team {team_id}")
+        return membership
 
     def _create_membership_instance(
         self,
