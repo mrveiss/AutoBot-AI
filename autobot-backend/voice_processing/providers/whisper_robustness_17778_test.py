@@ -109,16 +109,15 @@ def test_wav_value_errors_are_never_retried(short_wav):
     assert pipe.call_count == 1
 
 
-def test_a_container_retries_long_form_once_whatever_the_message(tmp_path):
-    container = tmp_path / "clip.webm"
-    container.write_bytes(b"\x1a\x45\xdf\xa3")
-    pipe = MagicMock(side_effect=[ValueError("anything"), {"text": "ok"}])
-    assert audio_pipeline.transcribe_path(pipe, str(container)).text == "ok"
-    assert [c.kwargs["return_timestamps"] for c in pipe.call_args_list] == [False, True]
+def test_a_container_is_decoded_first_and_its_length_decides_the_form(tmp_path, monkeypatch):
+    monkeypatch.setattr(audio_pipeline, "pcm_for_model", lambda _path, **_kw: [0.0] * 16_000 * 40)
+    pipe = LongFormEnforcingPipe()
+    assert audio_pipeline.transcribe_path(pipe, str(tmp_path / "clip.webm")).text == "first second"
+    assert pipe.calls == [True]
     failing = MagicMock(side_effect=ValueError("something else"))
     with pytest.raises(ValueError, match="something else"):
-        audio_pipeline.transcribe_path(failing, str(container))
-    assert failing.call_count == 2
+        audio_pipeline.transcribe_path(failing, str(tmp_path / "clip.webm"))
+    assert failing.call_count == 1
 
 
 @pytest.mark.asyncio

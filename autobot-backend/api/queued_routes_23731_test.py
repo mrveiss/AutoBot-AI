@@ -45,7 +45,7 @@ def _client() -> TestClient:
 
 
 def _upload(path: str, field: str, data: dict):
-    return _client().post(path, files={field: ("talk.wav", b"RIFF", "audio/wav")}, data=data)
+    return _client().post(path, files={field: ("talk.wav", b"RIFF\x00\x00\x00\x00WAVE", "audio/wav")}, data=data)
 
 
 def test_voice_answers_202_and_passes_the_language_on(handed_over):
@@ -62,7 +62,7 @@ def test_multimodal_answers_202(handed_over):
 @pytest.mark.asyncio
 async def test_a_knowledge_upload_is_handed_over_with_its_entry_and_language(handed_over):
     form = {
-        "file": SimpleNamespace(filename="talk.wav", read=AsyncMock(return_value=b"RIFF")),
+        "file": SimpleNamespace(filename="talk.wav", read=AsyncMock(return_value=b"RIFF\x00\x00\x00\x00WAVE")),
         "title": "Talk",
         "category": "audio",
         "tags": '["a"]',
@@ -74,7 +74,7 @@ async def test_a_knowledge_upload_is_handed_over_with_its_entry_and_language(han
 
     assert (answer.status_code, answer.body) == (202, _ANSWER)
     _request, _user, data, filename, entry, language = handed_over.upload.await_args.args
-    assert (data, filename, language) == (b"RIFF", "talk.wav", "lv")
+    assert (data, filename, language) == (b"RIFF\x00\x00\x00\x00WAVE", "talk.wav", "lv")
     assert (entry.title, entry.category, entry.tags) == ("Talk", "audio", ["a"])
 
 

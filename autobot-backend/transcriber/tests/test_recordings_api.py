@@ -66,7 +66,7 @@ async def client(tmp_path):
 async def test_upload_recording(client, tmp_path):
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
-    audio_bytes = b"RIFF" + b"\x00" * 100
+    audio_bytes = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 96
     r2 = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
         files={"file": ("test.wav", io.BytesIO(audio_bytes), "audio/wav")},
@@ -83,7 +83,7 @@ async def test_list_recordings(client, tmp_path):
     pid = r.json()["id"]
     await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
-        files={"file": ("a.wav", io.BytesIO(b"RIFF" + b"\x00" * 10), "audio/wav")},
+        files={"file": ("a.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 6), "audio/wav")},
     )
     r2 = await client.get(f"/api/transcriber/projects/{pid}/recordings")
     assert r2.status_code == 200
@@ -123,7 +123,7 @@ async def test_upload_recording_with_relative_upload_dir(tmp_path, monkeypatch):
         with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
             r2 = await c.post(
                 f"/api/transcriber/projects/{pid}/recordings",
-                files={"file": ("rel.wav", io.BytesIO(b"RIFF" + b"\x00" * 100), "audio/wav")},
+                files={"file": ("rel.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 96), "audio/wav")},
             )
 
     assert r2.status_code == 202, r2.text
@@ -162,7 +162,7 @@ async def test_failed_insert_unlinks_orphan(client, tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         await client.post(
             f"/api/transcriber/projects/{pid}/recordings",
-            files={"file": ("orphan.wav", io.BytesIO(b"RIFF" + b"\x00" * 10), "audio/wav")},
+            files={"file": ("orphan.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 6), "audio/wav")},
         )
     # No orphan left behind in the upload dir.
     upload_dir = tmp_path / "uploads"
@@ -180,7 +180,7 @@ async def test_upload_recording_rejects_oversized_and_cleans_up(client, tmp_path
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
 
-    oversized = b"RIFF" + b"\x00" * 100  # 104 bytes > 10-byte patched cap
+    oversized = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 92  # 104 bytes > 10-byte patched cap
     r2 = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
         files={"file": ("too_big.wav", io.BytesIO(oversized), "audio/wav")},
@@ -202,7 +202,7 @@ async def test_upload_recording_at_limit_succeeds(client, tmp_path, monkeypatch)
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
 
-    exact = b"RIFF" + b"\x00" * 100  # exactly 104 bytes == patched cap
+    exact = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 92  # exactly 104 bytes == patched cap
     with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
         r2 = await client.post(
             f"/api/transcriber/projects/{pid}/recordings",
@@ -238,7 +238,7 @@ async def test_upload_recording_cancelled_mid_write_cleans_up(tmp_path):
         async def read(self, n):
             self._reads += 1
             if self._reads == 1:
-                return b"RIFF" + b"\x00" * 10
+                return b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 6
             raise asyncio.CancelledError()
 
     request = SimpleNamespace(
@@ -263,7 +263,7 @@ async def test_delete_recording(client, tmp_path):
     pid = r.json()["id"]
     r2 = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
-        files={"file": ("b.wav", io.BytesIO(b"RIFF" + b"\x00" * 10), "audio/wav")},
+        files={"file": ("b.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 6), "audio/wav")},
     )
     rid = r2.json()["id"]
     r3 = await client.delete(f"/api/transcriber/recordings/{rid}")

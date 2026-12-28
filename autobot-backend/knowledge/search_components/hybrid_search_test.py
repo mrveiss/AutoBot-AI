@@ -105,6 +105,15 @@ class TestProvenanceCapture:
         assert (built["A"]["view_count"], built["B"]["view_count"]) == (2, 1)
         assert set(built["A"]["view_contributions"]) == {SEM, KW}
 
+    def test_a_later_view_does_not_change_the_result_of_the_first_one(self):
+        first = {"metadata": {"fact_id": "A"}}
+        second = {"metadata": {"fact_id": "A", "source": "keyword"}}
+        found: dict = {}
+        for results, view in (([first], SEM), ([second], KW)):
+            _searcher().process_rrf_results(results, {}, found, K, view)
+        assert found["A"]["metadata"] == {"fact_id": "A", "source": "keyword"}
+        assert first == {"metadata": {"fact_id": "A"}}
+
     def test_legacy_caller_without_contributions_unchanged(self):
         """Omitting the accumulator must behave exactly as before Issue #17207."""
         searcher = _searcher()
