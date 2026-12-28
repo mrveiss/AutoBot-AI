@@ -95,6 +95,16 @@ function remember(key: string, id: string | null): void {
   }
 }
 
+/** What the person entered for the kept session; a server session never takes over later changes. */
+const fieldsKey = (file: File): string => `${resumeKey(file)}:fields`
+
+/** Give up the session *id* and free what was staged for it. */
+async function discard(id: string): Promise<void> {
+  await apiClient.rawRequest(`${uploadsUrl()}/${id}`, { method: 'DELETE' }).catch((error: unknown) => {
+    logger.warn('Could not cancel the upload; it stays on the review list', error)
+  })
+}
+
 async function refusalFrom(response: Response): Promise<UploadRefused> {
   return new UploadRefused((await httpErrorFrom(response)).code || 'upload.refused')
 }
@@ -110,8 +120,12 @@ function contentRefusal(error: unknown): UploadRefused | null {
 }
 
 async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<UploadState> {
+  const entered = JSON.stringify(fields)
   const known = remembered(resumeKey(file))
-  if (known) {
+  if (known && (remembered(fieldsKey(file)) ?? entered) !== entered) {
+    await discard(known) // resumed, it would silently keep the earlier title, category or tags
+    remember(resumeKey(file), null)
+  } else if (known) {
     try {
       const state: UploadState = await apiClient.get(`${uploadsUrl()}/${known}`)
       // whole on the server but not handed over (#17993): ask for that again, sending nothing
@@ -129,6 +143,7 @@ async function sessionFor(file: File, fields: ChunkedUploadFields): Promise<Uplo
   if (!response.ok) throw await refusalFrom(response)
   const created: UploadState = await response.json()
   remember(resumeKey(file), created.upload_id)
+  remember(fieldsKey(file), entered)
   return created
 }
 
@@ -257,9 +272,7 @@ export function useChunkedUpload(documentAccept = '') {
     const id = remembered(resumeKey(file))
     if (!id) return
     remember(resumeKey(file), null)
-    await apiClient.rawRequest(`${uploadsUrl()}/${id}`, { method: 'DELETE' }).catch((error: unknown) => {
-      logger.warn('Could not cancel the upload; it stays on the review list', error)
-    })
+    await discard(id)
   }
 
   return { loadLimits, uploadInChunks, cancelUpload, isMedia, uploadAccept, maxBytesFor }

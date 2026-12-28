@@ -102,7 +102,11 @@ def _choice(model_id: str, note: str | None = None) -> ModelChoice:
 def free_memory_mb() -> int:
     """Free memory where the model would load: the GPU when the device setting picks it, else the host."""
     if cpu_fallback.load_kwargs(whisper_device_kwargs)["device"] == "cuda":
-        return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
+        try:
+            return int(lazy_torch().cuda.mem_get_info()[0] // 2**20)
+        except RuntimeError as exc:
+            if not cpu_fallback.card_failed(exc):
+                raise
     import psutil
 
     return int(psutil.virtual_memory().available // 2**20)

@@ -82,6 +82,17 @@ def test_a_long_tag_is_skipped_by_seeking_not_by_reading_the_file(tmp_path):
     assert container.identify_file(path) == ".flac"
 
 
+@pytest.mark.parametrize(("name", "content"), [case for case in _ACCEPTED if case[0] == "a.mp3"])
+def test_an_mp3_accepted_by_its_name_is_known_to_a_step_that_sees_no_name(name, content):
+    container.require_bytes_match(content, name)
+    assert sniff_suffix(content) == ".mp3"
+
+
+@pytest.mark.parametrize("content", [_WAV, _TAG + _FRAME], ids=["wav", "mp3"])
+def test_audio_sent_with_a_video_type_is_not_reported_as_that_video(content):
+    assert VideoPipeline()._detect_format(content, "video/x-msvideo") == "unknown"
+
+
 @pytest.mark.parametrize(("content", "video_format"), [(_MP4, "mp4"), (_MKV, "mkv"), (_OGG, "ogv")])
 def test_the_video_pipeline_and_the_decoder_read_the_same_table(monkeypatch, content, video_format):
     assert VideoPipeline()._detect_format(content, "") == video_format

@@ -124,8 +124,8 @@ class VideoPipeline(BasePipeline):
         found = identify_bytes(raw_bytes)
         if found is None:  # a known container that is no video, a WAV included, gets no second guess
             found = video_only_suffix(raw_bytes)
-        if found in _VIDEO_FORMATS:
-            return _VIDEO_FORMATS[found]
+        if found:
+            return _VIDEO_FORMATS.get(found, "unknown")
         # Fall back to MIME type
         if mime in _MIME_TO_FORMAT:
             return _MIME_TO_FORMAT[mime]

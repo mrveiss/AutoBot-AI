@@ -82,7 +82,10 @@ def pcm_for_model(path: str, long: Callable[[str], Any] | None = None) -> Any:
         asyncio.run(
             get_ffmpeg_service().extract_audio(source, wav_path, sample_rate=STT_SAMPLE_RATE, channels=STT_CHANNELS)
         )
-        if (wav_seconds(wav_path) or 0) <= _whole_seconds():
+        seconds = wav_seconds(wav_path)
+        if seconds is None:  # of unknown length, so never taken whole
+            raise UndecodableAudioError(UNDECODABLE_MESSAGE)
+        if seconds <= _whole_seconds():
             return read_wav(wav_path)
         if long is None:
             raise DecodingLimitError("The recording is too long to be taken whole here.")

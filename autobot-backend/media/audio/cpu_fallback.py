@@ -83,6 +83,15 @@ def _rest() -> None:
     _rest_until = time.monotonic() + COOL_DOWN_SECONDS
 
 
+def card_failed(exc: BaseException) -> bool:
+    """True when *exc* is a failure of the card itself, which then rests; for a question asked before a load."""
+    if not is_gpu_failure(exc):
+        return False
+    logger.error("The card does not answer (%s); speech models load on the processor for now", type(exc).__name__)
+    _rest()
+    return True
+
+
 def _device(pipe: Any) -> str:
     return str(getattr(pipe, "device", "cpu"))
 
@@ -169,15 +178,17 @@ def build_with_fallback(build: Callable[[], Any], rebuild: Callable[[], Any] | N
 
     *rebuild*: how to load the same pipeline again, should it later fail to move off the card.
     """
+    rested = resting()  # asked before the load: another one that fails meanwhile must not cost this one its retry
     try:
         pipe = build()
     except Exception as exc:
-        if resting() or not is_gpu_failure(exc):
+        if rested or not is_gpu_failure(exc):
             raise
         logger.error("The card failed to load a speech model (%s); loading on the processor", type(exc).__name__)
         _rest()
     else:
-        if resting():  # loaded on the processor only because the card is resting
+        off_card = not _device(pipe).startswith("cuda")
+        if off_card and (rested or resting()):  # on the processor only because the card is resting
             _come_back(pipe, "cuda", lazy_torch().float16)
         setattr(pipe, _REBUILD, rebuild)
         return pipe

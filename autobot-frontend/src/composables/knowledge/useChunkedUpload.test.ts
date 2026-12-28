@@ -102,6 +102,30 @@ describe('uploadInChunks', () => {
     expect(post).toHaveBeenCalledWith('/api/knowledge_base/uploads/u1/complete', {})
   })
 
+  it.each([
+    ['the same', { target: 'transcript', title: 'Monday' }, []],
+    ['another', { target: 'transcript', title: 'Tuesday' }, ['/api/knowledge_base/uploads/u1']],
+  ] as const)('takes a kept session up again with %s title, or gives it up', async (_which, fields, removed) => {
+    chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
+    const kept = { ...created, received: 10, state: 'failed', error: 'upload.handoff_failed' }
+    get.mockResolvedValueOnce(kept)
+    const upload = useChunkedUpload()
+    await expect(upload.uploadInChunks(file, { target: 'transcript', title: 'Monday' })).rejects.toThrow()
+    rawRequest.mockClear()
+    if (removed.length) {
+      chunkReply.mockResolvedValueOnce({ ok: true, status: 200 }) // the removal
+      chunkReply.mockResolvedValueOnce(ok(4)).mockResolvedValueOnce(ok(8)).mockResolvedValueOnce(ok(10))
+    } else {
+      get.mockResolvedValueOnce(kept)
+    }
+    await upload.uploadInChunks(file, fields)
+    const calls = rawRequest.mock.calls as [string, { method: string; body?: { title?: string } }][]
+    expect(calls.filter(([, options]) => options.method === 'DELETE').map(([url]) => url)).toEqual(removed)
+    expect(calls.filter(([, options]) => options.method === 'POST').map(([, options]) => options.body?.title)).toEqual(
+      removed.length ? ['Tuesday'] : [],
+    )
+  })
+
   it('sends a file again when the kept copy did not match what was sent', async () => {
     sessionStorage.setItem(resumeKey(file), 'u1')
     get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.checksum_mismatch' })

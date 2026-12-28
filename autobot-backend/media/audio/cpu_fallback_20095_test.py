@@ -96,6 +96,40 @@ def test_a_load_that_fails_on_the_card_is_built_once_more():
     assert built == [False, True]
 
 
+def test_a_load_is_retried_although_another_one_started_the_rest_meanwhile():
+    built, loaded = [], MagicMock(device="cpu")
+
+    def build():
+        built.append(1)
+        if len(built) == 1:
+            cpu_fallback._rest()  # another model failed on the card while this one was loading
+            raise _OOM
+        return loaded
+
+    assert cpu_fallback.build_with_fallback(build) is loaded and len(built) == 2
+
+
+@pytest.mark.parametrize(("device", "comes_back"), [("cuda:0", False), ("cpu", True)])
+def test_only_a_load_that_went_to_the_processor_is_marked_to_come_back(device, comes_back):
+    loaded = SimpleNamespace(device=device)
+
+    def build():
+        cpu_fallback._rest()
+        return loaded
+
+    cpu_fallback.build_with_fallback(build)
+    assert hasattr(loaded, cpu_fallback._RETURN) is comes_back
+
+
+def test_a_card_that_does_not_say_what_memory_is_free_leaves_the_load_to_the_processor(monkeypatch):
+    torch = SimpleNamespace(cuda=MagicMock())
+    torch.cuda.mem_get_info.side_effect = RuntimeError("CUDA driver error: unknown error")
+    monkeypatch.setattr(recorded_model, "lazy_torch", lambda: torch)
+    monkeypatch.setattr(recorded_model, "whisper_device_kwargs", lambda: {"device": "cuda"})
+    assert recorded_model.free_memory_mb() > 0, "the host's own memory"
+    assert cpu_fallback.load_kwargs(recorded_model.whisper_device_kwargs) == {"device": "cpu"}
+
+
 def test_a_load_that_fails_its_integrity_check_is_not_built_again():
     build = MagicMock(side_effect=ModelIntegrityError("tampered"))
     with pytest.raises(ModelIntegrityError):

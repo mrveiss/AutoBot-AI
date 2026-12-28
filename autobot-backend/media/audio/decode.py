@@ -167,7 +167,8 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
-    found = identify_bytes(data, lenient=True)  # an upload was judged where it came in
+    found = identify_bytes(data, lenient=True)  # an upload was judged where it came in, an MP3 also by its name
+    found = found or identify_bytes(data, "upload.mp3")
     if found is None:
         raise UndecodableAudioError(UNDECODABLE_MESSAGE)
     return found

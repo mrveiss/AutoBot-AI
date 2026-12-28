@@ -348,6 +348,23 @@ def test_audio_longer_than_the_whole_file_limit_is_heard_piece_by_piece(tmp_path
         speech_input.pcm_for_model(str(tmp_path / "long.wav"))
 
 
+def test_decoded_audio_of_unknown_length_is_not_taken_whole(tmp_path, monkeypatch):
+    class Broken:
+        async def extract_audio(self, _source, target, **_kwargs):
+            with open(target, "wb") as out:
+                out.write(b"no wav")
+
+    monkeypatch.setenv("AUTOBOT_MEDIA_DISK_RESERVE_BYTES", "0")
+    monkeypatch.setattr(speech_input, "get_ffmpeg_service", Broken)
+    read = MagicMock()
+    monkeypatch.setattr(speech_input, "read_wav", read)
+    source = tmp_path / "talk.ogg"
+    source.write_bytes(b"OggS" + b"\x00" * 32)
+    with pytest.raises(UndecodableAudioError):
+        speech_input.pcm_for_model(str(source))
+    read.assert_not_called()
+
+
 def test_an_unreadable_file_is_not_reported_as_unknown_content(tmp_path):
     with pytest.raises(OSError):
         container.identify_file(str(tmp_path / "gone.mp3"))
