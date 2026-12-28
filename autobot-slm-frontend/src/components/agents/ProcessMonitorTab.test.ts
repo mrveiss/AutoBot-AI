@@ -79,6 +79,9 @@ type Vm = {
   fullLog: string | null
   isStreaming: boolean
   error: string | null
+  processes: Array<typeof PROCESS>
+  selectedProcess: typeof PROCESS | null
+  selectProcess: (proc: object) => void
   fetchProcesses: () => Promise<void>
   fetchFullLog: (id: string) => Promise<void>
   signalProcess: (id: string, sig: string) => Promise<void>
@@ -216,6 +219,50 @@ describe('ProcessMonitorTab transport (#13079)', () => {
     expect(vm.fullLog).toBe(output.join(''))
     expect(vm.isStreaming).toBe(false)
     expect(backendClient.get).toHaveBeenCalledTimes(1)
+  })
+
+  const RUNNING = { ...PROCESS, status: 'running', exit_code: null, completed_at: null }
+
+  /** A tab with one running process that is selected and has written a line. */
+  async function watchARunningProcess(): Promise<{ vm: Vm; receive: (data: string) => void }> {
+    FakeWebSocket.instances.length = 0
+    backendClient.get.mockResolvedValue({ processes: [RUNNING] })
+    const { vm } = mountTab()
+    vm.agentId = 'orchestrator'
+    await vm.fetchProcesses()
+    vm.selectProcess(vm.processes[0])
+    const receive = (data: string) => FakeWebSocket.instances[0].onmessage?.({ data } as MessageEvent)
+    receive('last line\n')
+    return { vm, receive }
+  }
+
+  it.each([
+    ['its new row', [PROCESS], 0],
+    ['the status of the end message when the filter leaves it out', [], null],
+  ])('keeps the log and the selection when the process ends, with %s (#24129)', async (_what, listed, exitCode) => {
+    const { vm, receive } = await watchARunningProcess()
+    backendClient.get.mockResolvedValue({ processes: listed })
+
+    receive('{"done":true,"status":"completed"}')
+    await flushPromises()
+
+    expect(vm.fullLog).toBe('last line\n')
+    expect(vm.selectedProcess).toMatchObject({ id: 'p1', status: 'completed', exit_code: exitCode })
+  })
+
+  it('keeps the log of a process that is stopped from the page, and Load clears it (#24129)', async () => {
+    const { vm, receive } = await watchARunningProcess()
+
+    await vm.signalProcess('p1', 'SIGTERM')
+    receive('stopping\n')
+
+    expect(vm.selectedProcess?.id).toBe('p1')
+    expect(vm.fullLog).toBe('last line\nstopping\n')
+
+    await vm.fetchProcesses()
+
+    expect(vm.selectedProcess).toBeNull()
+    expect(vm.fullLog).toBeNull()
   })
 })
 
