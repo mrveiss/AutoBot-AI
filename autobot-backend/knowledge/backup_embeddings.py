@@ -26,6 +26,11 @@ logger = get_logger(__name__)
 EXPORT_BATCH_SIZE = env_int_clamped("AUTOBOT_KB_BACKUP_EMBEDDING_BATCH_SIZE", 500, 1, 5000)
 
 
+def has_embedding(fact: Dict[str, Any]) -> bool:
+    """Whether a backup's *fact* carries a vector a restore can use; an empty one is none (#24142)."""
+    return bool(fact.get("embedding"))
+
+
 async def fetch_backup_embeddings(kb, fact_ids: List[str]) -> Dict[str, Dict[str, Any]]:
     """Each fact's vector and the model its own metadata names, read in batches."""
     space = await current_space(kb)

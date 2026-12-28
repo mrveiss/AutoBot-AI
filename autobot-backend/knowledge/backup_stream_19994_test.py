@@ -173,6 +173,19 @@ async def test_a_backup_says_how_many_facts_have_their_embedding(
     assert [f"{embedded} of them" in line for line in logged] == ([True] if embedded < 5 else [])
 
 
+async def test_an_empty_embedding_counts_as_none_when_written_and_when_checked(tmp_path: Path, monkeypatch):
+    """#24142: the backup counted it, and the check before a restore did not."""
+
+    async def _empty(_fact_ids):
+        return {"f0": _VECTOR, "f1": {"embedding": [], "embedding_model": "m"}}
+
+    kb, path = _KB(), str(tmp_path / "b.json")
+    monkeypatch.setattr(kb, "_fetch_embeddings_from_vector_store", _empty)
+
+    assert await backup_stream.write_backup(kb, path, _doc(2), False) == 1
+    assert kb._build_dry_run_response(await kb._read_backup_file(path))["embeddings_count"] == 1
+
+
 async def test_a_backup_without_embeddings_misses_none(tmp_path: Path, monkeypatch):
     async def _facts(_kb, _actor):
         return _doc(1)["facts"]

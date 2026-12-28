@@ -204,16 +204,23 @@ class LeaderLease:
             await self.release()
 
     async def _renew_until_lost(self) -> None:
-        """Renew until another worker may hold the key: at once when one does, else a TTL after the last answer."""
+        """Renew until another worker may hold the key: at once when one does, else a TTL after the last answer.
+
+        An answer is waited for until then at the latest: a store that stays silent does not raise (#24142).
+        """
         clock = asyncio.get_running_loop().time
+        lifetime = self.ttl_ms / 1000
         renewed_at = clock()
         while True:
             await asyncio.sleep(self.refresh_s)
             asked_at = clock()
-            state = await self.hold_or_refresh()
+            try:
+                state = await asyncio.wait_for(self.hold_or_refresh(), timeout=renewed_at + lifetime - asked_at)
+            except asyncio.TimeoutError:
+                state = None
             if state:
                 renewed_at = asked_at
-            elif state is False or clock() - renewed_at + self.refresh_s >= self.ttl_ms / 1000:
+            elif state is False or clock() - renewed_at + self.refresh_s >= lifetime:
                 logger.error("%s: lost the lease in the middle of its work (%s)", self.label, self.worker_id)
                 return
 
@@ -222,18 +229,21 @@ class LeaderLease:
 
         Best-effort: deletes only when the key still carries this worker's id, in
         one atomic compare-and-delete, so a lease that expired and was retaken --
-        even between a read and a delete -- is never deleted.
+        even between a read and a delete -- is never deleted. After a TTL without an answer the lease has
+        ended by itself, so nothing is waited for any longer.
         """
         if not self._is_leader:
             return
         self._is_leader = False
         try:
-            redis = await self._client()
-            if redis is None:
-                return
-            await delete_if_value(redis, self.key, self.worker_id)
+            await asyncio.wait_for(self._delete_own_key(), timeout=self.ttl_ms / 1000)
         except Exception as exc:
-            logger.warning("Failed to release leader lease %s: %s", self.label, exc)
+            logger.warning("Failed to release leader lease %s: %s", self.label, str(exc) or type(exc).__name__)
+
+    async def _delete_own_key(self) -> None:
+        redis = await self._client()
+        if redis is not None:
+            await delete_if_value(redis, self.key, self.worker_id)
 
 
 async def _call(hook: Hook | None) -> None:
