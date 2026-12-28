@@ -15,6 +15,7 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from autobot_shared.time_utils import now_utc
 from llc.models.enums import MembershipRole
 from services.secrets_principal_resolver import resolve_principal_facts
 from tests.migrations.conftest import requires_postgres, run_alembic
@@ -86,15 +87,16 @@ async def test_unknown_user_has_empty_memberships(session):
     assert facts.granted_permissions == frozenset({"secrets:user:read"})
 
 
-async def test_deactivated_user_reaches_no_vault(session):
-    # A soft-deleted/deactivated user (exists, is_active=False) gets inactive facts → no access,
+@pytest.mark.parametrize("standing", [{"is_active": False}, {"is_active": True, "deleted_at": now_utc()}])
+async def test_an_unusable_account_reaches_no_vault(session, standing):
+    # A deactivated or deleted user (deleted counts also while still marked active) gets inactive facts → no access,
     # even holding admin permission (residual access from a still-valid session is denied). #10346
     from autobot_shared.secrets_vault import VaultKind, VaultRef
     from services.secrets_authz import authorize
     from user_management.models.user import User
 
     dead = uuid.uuid4()
-    session.add(User(id=dead, email="dead@example.com", username="dead", is_active=False))
+    session.add(User(id=dead, email="dead@example.com", username="dead", **standing))
     await session.commit()
 
     facts = await resolve_principal_facts(session, dead, {"admin:access"})
