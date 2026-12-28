@@ -91,20 +91,18 @@ async def test_the_rule_fires_without_an_injected_relation_service(session):  # 
     assert blocked.status == WorkItemStatus.BLOCKED.value, "the refusal did not prevent the write"
 
 
-async def test_the_rule_fires_without_company_id_either(session):  # noqa: ANN001
-    """The second gate. `work_items.py:644` and `board.py:329` pass neither.
+async def test_a_transition_that_names_no_company_fails(session):  # noqa: ANN001
+    """The second gate: two callers passed no `company_id`, and the rule was skipped for them.
 
-    `company_id` was never needed: the company is on the row already loaded, and
-    the old `cid = company_id or str(item.company_id)` fallback proves the author
-    knew — but the guard above it made that line unreachable.
+    Since #15989 the parameter has no default, so that call cannot run, blocked or not.
     """
     company = str(uuid.uuid4())
-    blocker = await _item(session, company, status=WorkItemStatus.READY, title="blocker-2")
     blocked = await _item(session, company, status=WorkItemStatus.BLOCKED, title="blocked-2")
-    await block(session, company, blocker, blocked)
 
-    with pytest.raises(InvalidTransition, match="unresolved blocked_by"):
+    with pytest.raises(TypeError, match="company_id"):
         await WorkItemService().transition_status(session, str(blocked.id), WorkItemStatus.IN_PROGRESS)
+
+    assert blocked.status == WorkItemStatus.BLOCKED.value
 
 
 async def test_a_resolved_blocker_does_not_refuse(session):  # noqa: ANN001
@@ -118,7 +116,9 @@ async def test_a_resolved_blocker_does_not_refuse(session):  # noqa: ANN001
     blocked = await _item(session, company, status=WorkItemStatus.BLOCKED, title="unblocked")
     await block(session, company, blocker, blocked)
 
-    item = await WorkItemService().transition_status(session, str(blocked.id), WorkItemStatus.IN_PROGRESS)
+    item = await WorkItemService().transition_status(
+        session, str(blocked.id), WorkItemStatus.IN_PROGRESS, company_id=str(blocked.company_id)
+    )
 
     assert item.status == WorkItemStatus.IN_PROGRESS
 
@@ -128,7 +128,9 @@ async def test_an_unblocked_item_still_transitions(session):  # noqa: ANN001
     company = str(uuid.uuid4())
     blocked = await _item(session, company, status=WorkItemStatus.BLOCKED, title="no blockers")
 
-    item = await WorkItemService().transition_status(session, str(blocked.id), WorkItemStatus.IN_PROGRESS)
+    item = await WorkItemService().transition_status(
+        session, str(blocked.id), WorkItemStatus.IN_PROGRESS, company_id=str(blocked.company_id)
+    )
 
     assert item.status == WorkItemStatus.IN_PROGRESS
 
@@ -145,7 +147,9 @@ async def test_another_companys_blocker_does_not_refuse(session):  # noqa: ANN00
     blocked = await _item(session, mine, status=WorkItemStatus.BLOCKED, title="my item")
     await block(session, theirs, blocker, blocked)
 
-    item = await WorkItemService().transition_status(session, str(blocked.id), WorkItemStatus.IN_PROGRESS)
+    item = await WorkItemService().transition_status(
+        session, str(blocked.id), WorkItemStatus.IN_PROGRESS, company_id=str(blocked.company_id)
+    )
 
     assert item.status == WorkItemStatus.IN_PROGRESS, "another company's relation refused this company's transition"
 

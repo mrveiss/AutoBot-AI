@@ -38,7 +38,8 @@ All base tokens are defined once, in `src/assets/css/design-tokens.css`; per-the
 | `var(--color-warning)` | `#f59e0b` | Warning states, caution indicators |
 | `var(--color-warning-light)` | `#fbbf24` | Warning tint |
 | `var(--color-warning-dark)` | `#d97706` | Warning pressed |
-| `var(--color-error)` | `#ef4444` | Error states, destructive actions |
+| `var(--color-error)` | `#ef4444` | Fills and borders of error states and destructive actions, never words |
+| `var(--alert-text)` | `#9a3412` | Error words, on every surface and over a red tint (`text-autobot-error`) |
 | `var(--color-error-light)` | `#f87171` | Error tint |
 | `var(--color-error-dark)` | `#dc2626` | Error pressed |
 | `var(--color-info)` | `#3b82f6` | Informational states, neutral indicators |
@@ -119,7 +120,7 @@ background-color: #10b981;
 border-color: #3b82f6;
 
 /* After */
-color: var(--color-error);
+color: var(--alert-text);
 background-color: var(--color-success);
 border-color: var(--color-info);
 ```
@@ -166,6 +167,24 @@ five forms, each caught by exactly one check, so a sixth found later has an obvi
 | raw Tailwind palette class in a template (`bg-red-50`) | `repo_tests/raw_palette_class_ratchet_14580_test.py` (#14580) | whole tree, both apps, shrink-only |
 | `!important` in a component `<style>` | the same file as hex-in-script, `TestTheImportantPopulationOnlyShrinks` (#17567) | whole tree, both apps, shrink-only |
 | a token declared as a base value in two files, or a stylesheet nothing imports | `autobot-frontend/scripts/canonical/rules/ds_duplicate_base_declaration.mjs`, `ds_unloaded_stylesheet.mjs` (#14785, #17613) | whole tree, blocking |
+
+The status red as a text colour is a sixth: it is a design value in a place where it can't be read (3.3:1 to
+3.8:1 on the light surfaces). `ds-error-red-text` (`autobot-frontend/scripts/canonical/rules/ds_error_red_text.mjs`,
+#23967) refuses it in both apps and the kit, and `scripts/check_token_contrast.py` measures the colour that
+replaces it on every surface of every theme. Error words are `text-autobot-error` or `var(--alert-text)`; on a
+status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the control plane's dark bar
+`--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
+`--alert-text`, and the pill's text is the colour of the page. A box with more than the error words in it, and every
+`card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
+with its own surfaces must set `--alert-text`.
+
+Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
+#24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
+the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
+and info words are `--ok-fg`, `--warn-fg` and `--info-fg`, on their own pill or straight on a surface; the contrast
+script measures both in every theme. `ds-analysis-panel-unstyled` (`rules/ds_analysis_panel_unstyled.mjs`, #24015)
+refuses a component under `components/analytics` that uses a class of `analysis-panel-shared.css` without loading it
+or styling the class itself.
 
 A token redefined inside a component's `<style>` is not on this list on purpose: #17567 measured
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
@@ -368,7 +387,7 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. `--slm-bar-alert` is the colour of error words on that bar, where the themes' error colour cannot be read. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 
@@ -413,7 +432,7 @@ entry that is not yet decided says so in a `note` with an issue link, and a deli
 carries a stated `reason`.
 
 The canonical-check harness (`node autobot-frontend/scripts/canonical_check.mjs --all`, also the
-pre-commit hook and the weekly `canonical-audit.yml`, which fails on a `block`) runs two rules, each
+pre-commit hook and the weekly `canonical-audit.yml`, which fails on a `block`) runs, among others, two rules
 derived from the kit's component listing rather than from the registry:
 
 | Violation | Rule | Population frozen in |

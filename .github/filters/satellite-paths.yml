@@ -69,6 +69,8 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/playbooks/remove-role.yml'
   - 'autobot-slm-backend/ansible/requirements.yml'
   - 'repo_tests/remove_role_rejects_hostile_dir_22030_test.py'
+  - 'autobot-slm-backend/ansible/_shared/tasks/keep_redis_address.yml'
+  - 'repo_tests/ansible_keeps_redis_address_in_use_24030_test.py'
   - 'autobot-slm-backend/ansible/playbooks/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/update-all-nodes.yml'
   - 'autobot-slm-backend/ansible/roles/*/tasks/clean.yml'
@@ -296,6 +298,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/secret_redaction_vocabulary.py'
   - 'autobot_shared/secrets_vault.py'
   - 'autobot_shared/security/__init__.py'
+  - 'autobot_shared/security/failure_description.py'
   - 'autobot_shared/security/input_sanitizer.py'
   - 'autobot_shared/security/password_weakness.py'
   - 'autobot_shared/security/path_validator.py'
@@ -354,11 +357,13 @@ slm-migration-gate:
   - 'autobot-slm-backend/migrations/**'
   - 'autobot-slm-backend/models/database.py'
   - 'autobot-slm-backend/user_management/models/**'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: the triggers one migration installs
   - '.github/workflows/slm-migration-gate.yml'
 slm-postgres-copy:
   - 'docker/postgres/**'
   - 'docker-compose.yml'
   - 'repo_tests/slm_postgres_copy_20639_test.py'
+  - 'autobot_shared/audit_chain_guard.py'  # #22004: a guarded database is copied and restored
   - '.github/workflows/slm-postgres-copy.yml'
 ssot-coverage:
   - '**/*.py'

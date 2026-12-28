@@ -20,6 +20,8 @@ accepting a key. Each caller answers it with an explicit 503, never a bare 500.
 import logging
 from typing import Any
 
+from autobot_shared.security.failure_description import describe_failure
+
 logger = logging.getLogger(__name__)
 
 #: What a caller answers when the audit write fails.
@@ -50,7 +52,13 @@ async def audit_key_request(
     try:
         await _write(request, action, allowed, status, presented_key, api_key_id, username, permission, reason)
     except Exception as exc:
-        logger.exception("API-key audit write failed for %s %s (%s)", request.method, request.url.path, action)
+        logger.error(
+            "API-key audit write failed for %s %s (%s): %s",
+            request.method,
+            request.url.path,
+            action,
+            describe_failure(exc),
+        )
         raise AuditUnavailable(action) from exc
 
 

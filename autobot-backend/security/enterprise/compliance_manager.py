@@ -24,6 +24,7 @@ from cryptography.fernet import Fernet
 from autobot_shared.audit_actions import canonical_action, spellings_of
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
 from constants.path_constants import PATH
@@ -234,13 +235,12 @@ class ComplianceManager:
 
     def _get_encryption_key(self) -> bytes | None:
         """Get or generate encryption key for sensitive audit data (thread-safe, Issue #378)"""
-        # One locked, atomic mint shared with the secrets stores (#17855). The
-        # old body built a fresh threading.Lock() per call, which excludes
-        # nothing, and wrote the key non-atomically.
+        # One locked, atomic mint shared with the secrets stores (#17855). The old body built a fresh
+        # threading.Lock() per call, which excludes nothing, and wrote the key non-atomically.
         try:
             return ensure_and_read_shared_key(self.audit_base_path, key_filename=".audit_key")
         except Exception as e:
-            logger.error("Failed to load or generate encryption key: %s", e)
+            logger.error("Failed to load or generate encryption key: %s", describe_failure(e))
             return None
 
     def _load_compliance_requirements(self) -> Dict:
@@ -625,9 +625,9 @@ class ComplianceManager:
                 await f.write(json.dumps(encrypted_event) + "\n")
 
         except OSError as e:
-            logger.error("Failed to write encrypted audit event to %s: %s", storage_path, e)
+            logger.error("Failed to write encrypted audit event to %s: %s", storage_path, describe_failure(e))
         except Exception as e:
-            logger.error("Failed to store encrypted audit event: %s", e)
+            logger.error("Failed to store encrypted audit event: %s", describe_failure(e))
 
     async def _store_plain_event(self, audit_event: Dict, storage_path: Path):
         """Store plain text audit event"""

@@ -295,8 +295,8 @@ export interface ConnectionTestResult {
  */
 export interface ConnectionTestRequest {
   ip_address: string
-  ssh_user: string
-  ssh_port: number
+  ssh_user?: string
+  ssh_port?: number
   auth_method: AuthMethod
   password?: string
   ssh_key?: string

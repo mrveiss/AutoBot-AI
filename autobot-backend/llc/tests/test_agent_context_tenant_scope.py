@@ -17,6 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from llc.api import agent_api
+from llc.tests._own_item_get import own_item_get
 
 _COMPANY_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _COMPANY_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -45,7 +46,7 @@ def _patched_factory():
 def _patch_work_item(item_company_id):  # noqa: ANN001, ANN202
     item = None if item_company_id is None else MagicMock(company_id=item_company_id)
     svc = MagicMock()
-    svc.get = AsyncMock(return_value=item)
+    svc.get = own_item_get(item)
     return (
         patch(f"{_DB}.get_async_session_factory", new=_patched_factory),
         patch("llc.services.accessors.get_work_item_service", return_value=svc),

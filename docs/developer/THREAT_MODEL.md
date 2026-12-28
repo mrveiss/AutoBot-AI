@@ -56,7 +56,7 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 **Canonical enforcement:** every route in
 [`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a
 `Depends` on [`auth_middleware.py`](../../autobot-backend/auth_middleware.py)
-`check_admin_permission` (:890).
+`check_admin_permission` (:886).
 Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-backend/archive_safety.py)
 — `validate_zip_metadata` (:29), `safe_extract` (:60), `MAX_UPLOAD_BYTES` (:21).
 
@@ -90,14 +90,14 @@ response, a log line, an issue, a PR comment — is already redacted.
   [`secret_redaction.py`](../../autobot_shared/secret_redaction.py) (`redact_text` (:330) / `redact_mapping` (:340)) or
   [`security/redaction.py`](../../autobot_shared/security/redaction.py) (`redact_cloud_identifiers` (:67) / `redact_provider_error` (:81)).
   Exception text counts; a boto3 `ClientError` carries the account number in an ARN (#15324).
-- Keys come from SSOT config, never a literal. A default value for an encryption key is a
-  finding even when production overrides it via env var.
+- Keys come from SSOT config, never a literal. A default value for an encryption key is a finding even when production overrides it via env var.
+- A stored audit row is evidence, never edited or deleted by code. In the backend database, once a full verification came out clean, triggers on `audit_logs` refuse UPDATE, DELETE, TRUNCATE and an unchained INSERT, and freeze the anchors ([`audit_chain_guard.py`](../../autobot_shared/audit_chain_guard.py), #22004); the one permitted update is `user_id`/`org_id` going to NULL when their row is deleted. The SLM database has the same triggers, but nothing puts them into effect there yet (#23981). This stops a buggy or injected statement on the rows, not a change of the table (`ALTER TABLE`, `DROP TABLE`). It is not a boundary against a superuser or the role that owns the tables, which can drop a trigger, and the runtime role is most likely one of these until the role split; the keyed hash chain shows such a change afterwards. A diff that disables or drops one of these triggers, or adds an exception to them, is a finding.
 - SLM token revocation fails CLOSED (#16387, owner decision): when the HS256 jti-denylist check
   (`is_jti_revoked` (:114) in [`token_denylist.py`](../../autobot-slm-backend/services/token_denylist.py)) or the password-epoch check can't run because its store (the SLM's own PostgreSQL since #18663) errored,
   `decode_token_async` refuses the token (503 `revocation_check_unavailable`, with `Retry-After`; #18892 — 401 stays for an invalid or revoked token) instead of reading "could not check" as "not revoked" — a Redis outage takes SLM login down, including the backend admin path reached through the proxy (#16374).
 - The RS256 authority-token path fails CLOSED the same way (#16412): [`rs256_denylist.py`](../../autobot-slm-backend/services/rs256_denylist.py)
   `is_rs256_jti_revoked` (:89) raises on a Redis error rather than reporting "not revoked"; its caller
-  [`jwks_verifier.py`](../../autobot-slm-backend/services/jwks_verifier.py) `verify_authority_token` (:249) denies the token (401) at both call sites; the write side stays best-effort.
+  [`jwks_verifier.py`](../../autobot-slm-backend/services/jwks_verifier.py) `verify_authority_token` (:250) denies the token (401) at both call sites; the write side stays best-effort.
 - The shared password-epoch helper fails CLOSED in both services (#16411, #16422, owner decisions): a Redis error, or a non-integer stored
   marker or `iat`, raises `RevocationCheckUnavailable` (a `ConnectionError`), which the SLM denies as above and [`auth_revocation.py`](../../autobot-backend/auth_revocation.py) denies with 401; an `except` reading it as "not revoked" is a fail-open.
 - A device JWT is void once its owner's marker postdates its `iat`, or the owner is deleted (#20446): [`device_owner_revocation.py`](../../autobot-backend/services/device_owner_revocation.py) `reject_if_owner_revoked` resolves the `user_id` claim to a username and calls the shared gate; a store that cannot answer is the shared 503, which `_extract_user_from_device_jwt` lets through rather than turning into a 401. An SLM API key is refused when its owner is inactive or soft-deleted (`_get_user_for_api_key`, same issue); `APIKey.is_valid` judges only the key.

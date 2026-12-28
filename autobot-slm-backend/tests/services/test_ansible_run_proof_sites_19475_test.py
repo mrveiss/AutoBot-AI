@@ -80,6 +80,13 @@ def test_multi_host_check_fails_on_any_bad_recap_line_or_marker_but_needs_no_tar
     assert utils.ansible_run_failure("anything", None, 2) == "anything"
 
 
+@pytest.mark.parametrize("code", [2, -9, None])
+@pytest.mark.parametrize("output", ["", " \n"])
+def test_a_failed_run_that_printed_nothing_is_still_a_failure(utils, code, output) -> None:
+    """The callers test the answer for truth, so an empty output must not read as success (#23989)."""
+    assert str(code) in utils.ansible_run_failure(output, None, code)
+
+
 def test_ansible_config_env_names_the_repo_cfg(utils, tmp_path) -> None:
     expected = {
         "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"),
@@ -236,3 +243,30 @@ def test_an_inventory_level_marker_in_an_early_play_still_fails_a_multi_play_run
     output = "[WARNING]: No inventory was parsed\n" + _recap(_HOST)
     assert utils.ansible_run_failure(output, None, 0)
     assert utils.ansible_run_failure(output, _HOST, 0)
+
+
+# --- what a failed run puts into the log (#23989) -----------------------------------------
+
+
+def _log_text(utils, output: str) -> str:
+    with pytest.raises(utils.AnsibleRunFailed) as failed:
+        utils.require_run_success(output, _HOST, 2, "Enrollment playbook failed")
+    return utils.failure_log_text(failed.value)
+
+
+def test_a_failed_run_logs_the_task_that_failed_and_not_the_banner(utils) -> None:
+    fatal = f'TASK [Install | Agent]\nfatal: [{_HOST}]: FAILED! => {{"changed": false, "msg": "no such package"}}\n'
+    text = _log_text(utils, "PLAY [all]\n" + "ok: [banner]\n" * 200 + fatal)
+    assert "Install | Agent" in text and "no such package" in text and "banner" not in text
+
+
+def test_a_failed_run_masks_a_credential_in_its_output(utils) -> None:
+    value = "hunter2-Correct-Horse"
+    fatal = f'TASK [x]\nfatal: [{_HOST}]: FAILED! => {{"msg": "login refused, password={value}"}}\n'
+    assert value not in _log_text(utils, fatal)
+    padding = "x" * (utils.PLAYBOOK_FAILURE_TAIL_CHARS - len(value) - 1)
+    assert value not in _log_text(utils, f"no task ran, password={value} {padding}")
+
+
+def test_any_other_failure_logs_its_class_and_not_its_text(utils) -> None:
+    assert utils.failure_log_text(RuntimeError("hunter2")) == "RuntimeError"

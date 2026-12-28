@@ -252,3 +252,42 @@ async def test_a_non_admin_cannot_reach_the_backend_through_a_mutating_explicit_
             await route.endpoint(request=request, current_user={"admin": False}, **kwargs)
         assert refused.value.status_code == 403, route.path
     assert forwarded == [], "no non-admin call reached the main backend"
+
+
+# --- #20750: the backend's internal routes also need a signature -------------------
+
+_INTERNAL_PATH = "internal/slm/stale-file-proposals"
+
+
+@pytest.mark.asyncio
+async def test_a_call_to_an_internal_route_is_signed_and_any_other_is_not(monkeypatch) -> None:
+    monkeypatch.setenv("SLM_SERVICE_KEY", "s" * 64)
+    client = _install(monkeypatch, SimpleNamespace(status_code=200))
+    await backend.call_main_backend("POST", _INTERNAL_PATH)
+    await backend.call_main_backend("GET", "memory/lifecycle")
+    signed, plain = (kwargs["headers"] for _method, _url, kwargs in client.calls)
+    assert {"X-Internal-API-Key", "X-Service-ID", "X-Service-Signature", "X-Service-Timestamp"} <= set(signed)
+    assert not [name for name in plain if name.startswith("X-Service-")]
+
+
+@pytest.mark.asyncio
+async def test_without_a_signing_key_an_internal_call_is_refused_and_not_sent(monkeypatch) -> None:
+    for name in ("SLM_SERVICE_KEY", "SLM_SECRETS_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    client = _install(monkeypatch, None)
+    with pytest.raises(backend.MainBackendUnavailable) as unavailable:
+        await backend.call_main_backend("POST", _INTERNAL_PATH, service="Stale file cleanup")
+    assert unavailable.value.status_code == 503
+    assert unavailable.value.reason == backend.node_proxy.REASON_SIGNING_KEY_MISSING
+    assert client.calls == [], "never sent unsigned"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body, reports", [({"authenticated": False}, 0), ({"detail": "x"}, 1)])
+async def test_a_refused_signature_is_not_reported_as_a_refused_internal_key(monkeypatch, body, reports) -> None:
+    monkeypatch.setenv("SLM_SERVICE_KEY", "s" * 64)
+    _install(monkeypatch, SimpleNamespace(status_code=401, json=lambda: body))
+    reported = []
+    monkeypatch.setattr(backend, "_report_in_background", reported.append)
+    await backend.call_main_backend("POST", _INTERNAL_PATH)
+    assert reported == [f"/api/{_INTERNAL_PATH}"] * reports

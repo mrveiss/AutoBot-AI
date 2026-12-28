@@ -1,0 +1,32 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #17852: the base permission ruleset, read by security/permission_ruleset.py.
+# A task file of its own so that update-all-nodes.yml can apply it with
+# `tasks_from`: that update never runs the role's main.yml.
+---
+- name: "Backend | Ensure {{ backend_install_dir | dirname }}/config directory exists (#3873)"
+  ansible.builtin.file:
+    path: "{{ backend_install_dir | dirname }}/config"
+    state: directory
+    mode: "0755"
+    owner: "{{ backend_user }}"
+    group: "{{ backend_group }}"
+  become: true
+
+- name: "Backend | Deploy permission_rules.yaml (#3873, #17852)"
+  ansible.builtin.copy:
+    src: "{{ code_source_dir }}/autobot-infrastructure/shared/config/permission_rules.yaml"
+    dest: "{{ backend_install_dir | dirname }}/config/permission_rules.yaml"
+    # Root owns the file, so the service does not change it by accident. It is no
+    # barrier against that account: it owns this directory and the code that reads it.
+    mode: "0640"
+    owner: root
+    group: "{{ backend_group }}"
+    backup: true  # an edit made on the machine is replaced, not lost; the file holds no secrets
+  become: true
+  # Templated so an update play that restarts explicitly can opt out of the
+  # handler (handlers ignore tags); provisioning keeps the default.
+  notify: "{{ [] if not (backend_permission_rules_notify_restart | default(true) | bool) else ['restart backend'] }}"

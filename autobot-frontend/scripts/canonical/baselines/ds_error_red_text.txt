@@ -1,0 +1,157 @@
+# Frozen baseline for ds-error-red-text (#23967). Shrink-only: lower a count or delete a line in the PR that fixes it; never add one.
+# Boundary: *.vue, *.ts and *.css under both apps and the kit, tests and stories left out. Not covered: a colour set from a script or a style binding, fill/stroke, a red reached through another custom property.
+# Format: repo-relative path[TAB count]. __tests__/ds_error_red_text.test.mjs fails if a count no longer matches.
+autobot-frontend/src/assets/css/components.css	7
+autobot-frontend/src/components/analytics/AdvancedAnalytics.vue	3
+autobot-frontend/src/components/analytics/AgentCostPanel.vue
+autobot-frontend/src/components/analytics/AnalyticsProgressSection.vue	2
+autobot-frontend/src/components/analytics/CodeEvolutionTimeline.vue	3
+autobot-frontend/src/components/analytics/CodeGenerationDashboard.vue	5
+autobot-frontend/src/components/analytics/CodeQualityDashboard.vue	7
+autobot-frontend/src/components/analytics/CodeReviewDashboard.vue
+autobot-frontend/src/components/analytics/CodebaseAnalytics.vue
+autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue	3
+autobot-frontend/src/components/analytics/ConversationFlowDashboard.vue	3
+autobot-frontend/src/components/analytics/LLMPatternDashboard.vue
+autobot-frontend/src/components/analytics/LogPatternDashboard.vue	4
+autobot-frontend/src/components/analytics/PatternAnalysis.vue	5
+autobot-frontend/src/components/analytics/PerformanceAnalysisDashboard.vue
+autobot-frontend/src/components/analytics/PrecommitHookDashboard.vue	2
+autobot-frontend/src/components/analytics/SourceManager.vue	5
+autobot-frontend/src/components/analytics/TechnicalDebtDashboard.vue	5
+autobot-frontend/src/components/analytics/UnwiredTrackerTile.vue
+autobot-frontend/src/components/analytics/code-intelligence/FileScanModal.vue
+autobot-frontend/src/components/analytics/code-intelligence/FindingsTable.vue
+autobot-frontend/src/components/artifact-cells/ChartCell.vue
+autobot-frontend/src/components/artifact-cells/VideoCell.vue
+autobot-frontend/src/components/async/AsyncErrorFallback.vue	2
+autobot-frontend/src/components/audit/AuditLogTable.vue
+autobot-frontend/src/components/auth/LoginForm.vue
+autobot-frontend/src/components/browser/ScrapeTemplatePanel.vue
+autobot-frontend/src/components/charts/BaseChart.vue	2
+autobot-frontend/src/components/charts/FunctionCallGraph.vue	2
+autobot-frontend/src/components/charts/ImportTreeChart.vue
+autobot-frontend/src/components/chat/ChatInterface.vue	3
+autobot-frontend/src/components/chat/ChatMessageRow.vue
+autobot-frontend/src/components/chat/CitationsDisplay.vue
+autobot-frontend/src/components/chat/DocumentationCategoryFilter.vue
+autobot-frontend/src/components/chat/DocumentationResultCard.vue
+autobot-frontend/src/components/chat/DocumentationSearchSidebar.vue
+autobot-frontend/src/components/chat/DocumentationSuggestionChip.vue	2
+autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	2
+autobot-frontend/src/components/chat/MultiModelChat.vue
+autobot-frontend/src/components/chat/PresetFormBody.vue	2
+autobot-frontend/src/components/chat/ReasoningTrace.vue
+autobot-frontend/src/components/chat/VisionAnalysisModal.vue	2
+autobot-frontend/src/components/chat/VisualBrowserPanel.vue
+autobot-frontend/src/components/common/ErrorBoundary.vue	2
+autobot-frontend/src/components/common/PermissionDenied.vue
+autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue
+autobot-frontend/src/components/examples/ThemingPatternExample.vue
+autobot-frontend/src/components/feature-flags/AccessMetrics.vue	2
+autobot-frontend/src/components/feature-flags/EndpointEnforcement.vue	2
+autobot-frontend/src/components/feature-flags/EnforcementModeSelector.vue
+autobot-frontend/src/components/file-browser/SandboxFileBrowser.vue	2
+autobot-frontend/src/components/knowledge/BackupManager.vue
+autobot-frontend/src/components/knowledge/BulkActionsToolbar.vue
+autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue	2
+autobot-frontend/src/components/knowledge/CleanupStatistics.vue
+autobot-frontend/src/components/knowledge/DeduplicationManager.vue	3
+autobot-frontend/src/components/knowledge/DocumentChangeFeed.vue	2
+autobot-frontend/src/components/knowledge/EntityExtractor.vue	2
+autobot-frontend/src/components/knowledge/EntityGraphManager.vue	5
+autobot-frontend/src/components/knowledge/FailedVectorizationsManager.vue	3
+autobot-frontend/src/components/knowledge/GraphRAGQuery.vue	2
+autobot-frontend/src/components/knowledge/KnowledgeGraph.vue	2
+autobot-frontend/src/components/knowledge/KnowledgeHealth.vue	4
+autobot-frontend/src/components/knowledge/KnowledgeHealthTools.vue	3
+autobot-frontend/src/components/knowledge/KnowledgePersistenceDialog.vue	2
+autobot-frontend/src/components/knowledge/KnowledgeResearchPanel.vue	3
+autobot-frontend/src/components/knowledge/KnowledgeSystemDocs.vue
+autobot-frontend/src/components/knowledge/KnowledgeVerificationQueue.vue
+autobot-frontend/src/components/knowledge/QualityScoreBadge.vue
+autobot-frontend/src/components/knowledge/ShareKnowledgeDialog.vue	2
+autobot-frontend/src/components/knowledge/SystemKnowledgeManager.vue
+autobot-frontend/src/components/knowledge/VectorizationProgressModal.vue	3
+autobot-frontend/src/components/knowledge/WebResearchPanel.vue	3
+autobot-frontend/src/components/knowledge/connectors/ConnectorConfigModal.vue	3
+autobot-frontend/src/components/knowledge/connectors/ConnectorHistoryPanel.vue	3
+autobot-frontend/src/components/knowledge/connectors/ConnectorManager.vue	3
+autobot-frontend/src/components/knowledge/connectors/ConnectorStatusCard.vue	2
+autobot-frontend/src/components/knowledge/graph/EntityDetail.vue
+autobot-frontend/src/components/knowledge/graph/KnowledgeGraphExplorer.vue
+autobot-frontend/src/components/knowledge/graph/RelationshipViewer.vue
+autobot-frontend/src/components/knowledge/modals/BulkEditModal.vue	2
+autobot-frontend/src/components/knowledge/modals/CategoryEditModal.vue	2
+autobot-frontend/src/components/knowledge/modals/DocumentExportModal.vue
+autobot-frontend/src/components/knowledge/pipeline/PipelineRunner.vue	3
+autobot-frontend/src/components/knowledge/summaries/DocumentOverview.vue
+autobot-frontend/src/components/knowledge/summaries/DrillDownViewer.vue
+autobot-frontend/src/components/knowledge/summaries/SummarySearch.vue
+autobot-frontend/src/components/llc/HandoffModal.vue
+autobot-frontend/src/components/llc/HireAgentModal.vue
+autobot-frontend/src/components/manpage/IntegrationStatusPanel.vue
+autobot-frontend/src/components/manpage/ManPageManager.vue	3
+autobot-frontend/src/components/manpage/ProgressTrackingPanel.vue
+autobot-frontend/src/components/operations/OperationDetail.vue
+autobot-frontend/src/components/operations/OperationProgress.vue
+autobot-frontend/src/components/operations/OperationsList.vue
+autobot-frontend/src/components/plugins/CapabilityApprovalDialog.vue
+autobot-frontend/src/components/plugins/CapabilityAuditLog.vue
+autobot-frontend/src/components/plugins/MarketplaceSourcesModal.vue
+autobot-frontend/src/components/plugins/PluginInstallModal.vue
+autobot-frontend/src/components/plugins/SchemaForm.vue	3
+autobot-frontend/src/components/profile/DeviceManagementPanel.vue	2
+autobot-frontend/src/components/schedulers/SchedulerToggles.vue
+autobot-frontend/src/components/security/SecretsManager.vue	7
+autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue	2
+autobot-frontend/src/components/settings/ApiKeySetupWizard.vue
+autobot-frontend/src/components/settings/FeatureFlagsSettingsPanel.vue
+autobot-frontend/src/components/settings/ProviderOAuthConnect.vue
+autobot-frontend/src/components/settings/PushNotificationSettingsPanel.vue
+autobot-frontend/src/components/settings/TelegramSettingsPanel.vue
+autobot-frontend/src/components/settings/VoiceSettingsPanel.vue	3
+autobot-frontend/src/components/transcriber/AsrProviderSelector.vue
+autobot-frontend/src/components/ui/CommandPermissionDialog.vue
+autobot-frontend/src/components/ui/HostSelectionDialog.vue
+autobot-frontend/src/components/ui/LoadingBoundary.vue
+autobot-frontend/src/components/ui/MessageStatus.vue
+autobot-frontend/src/components/ui/StatusBadge.vue
+autobot-frontend/src/components/vision/GUIAutomationControls.vue
+autobot-frontend/src/components/vision/MediaGallery.vue
+autobot-frontend/src/components/vision/VideoProcessor.vue	3
+autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue
+autobot-frontend/src/components/workflow/AgentObservabilityPanel.vue	3
+autobot-frontend/src/components/workflow/OrchestrationVisualizer.vue
+autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue
+autobot-frontend/src/components/workflow/WorkflowCanvas.vue	2
+autobot-frontend/src/components/workflow/WorkflowHistory.vue	2
+autobot-frontend/src/components/workflow/WorkflowLiveDashboard.vue	4
+autobot-frontend/src/components/workflow/WorkflowProgressWidget.vue
+autobot-frontend/src/components/workflow/WorkflowRunner.vue	3
+autobot-frontend/src/components/workflow/WorkflowTemplateGallery.vue	2
+autobot-frontend/src/design-system/styles/marketplace-plugins-shared.css
+autobot-frontend/src/design-system/styles/source-modal-shared.css
+autobot-frontend/src/views/AdminMcpServersView.vue
+autobot-frontend/src/views/AdminUsersView.vue	4
+autobot-frontend/src/views/AdvancedControlView.vue	5
+autobot-frontend/src/views/AuditLogsView.vue	2
+autobot-frontend/src/views/BenchmarkView.vue	2
+autobot-frontend/src/views/BrowserAutomationView.vue	4
+autobot-frontend/src/views/BudgetPolicies.vue	5
+autobot-frontend/src/views/BusinessIntelligenceView.vue	2
+autobot-frontend/src/views/DevSpeedupView.vue
+autobot-frontend/src/views/ErrorMonitoringView.vue	2
+autobot-frontend/src/views/EvolutionView.vue	3
+autobot-frontend/src/views/MarketplaceView.vue
+autobot-frontend/src/views/OperationsView.vue
+autobot-frontend/src/views/PluginsView.vue	3
+autobot-frontend/src/views/SettingsView.vue
+autobot-frontend/src/views/UsageView.vue
+autobot-frontend/src/views/WorkflowBuilderView.vue	3
+autobot-frontend/src/views/llc/CompanyCreationWizard.vue	2
+autobot-frontend/src/views/llc/CompanySelectorView.vue
+autobot-frontend/src/views/llc/CostDashboard.vue
+autobot-frontend/src/views/llc/HeartbeatMonitor.vue	2
+autobot-frontend/src/views/llc/ProjectBrowserView.vue	3
+autobot-frontend/src/views/voice/VoiceBundleInfo.vue

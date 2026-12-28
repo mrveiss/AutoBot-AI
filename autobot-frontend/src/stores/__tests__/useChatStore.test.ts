@@ -140,6 +140,24 @@ describe('useChatStore', () => {
     })
   })
 
+  describe('the chat that opens after the open one was deleted (#24031)', () => {
+    const held = (id: string, fields = {}) => ({ id, title: id, messages: [], isActive: false, ...fields })
+
+    it.each([
+      ['another personal chat', [held('ceo', { companyId: 'c1', unlisted: true }), held('b')], 'b', {}, ''],
+      ['none, when only chats of a company are left', [held('ceo', { unlisted: true }), held('c', { companyId: 'c1' })], null, {}, ''],
+      ['a personal one on /chat, also after a chat of a company', [held('c', { companyId: 'c1' }), held('b')], 'b', { companyId: 'c1' }, ''],
+      ["one of the company on that company's page", [held('b'), held('c', { companyId: 'c1' })], 'c', { companyId: 'c1' }, 'c1'],
+    ])('is %s', (_name, others, next, open, page) => {
+      const store = useChatStore()
+      if (page) store.setActiveChatContext({ company_id: page })
+      ;[...others, held('open', open)].forEach((s) => store.importSession(s))
+      store.currentSessionId = 'open'
+      expect(store.deleteSession('open')).toBe(true)
+      expect(store.currentSessionId).toBe(next)
+    })
+  })
+
   describe('syncSessionsWithBackend - MVA-164', () => {
     it('should merge backend sessions when intentionalEmpty is false (default)', () => {
       const store = useChatStore()
@@ -187,6 +205,52 @@ describe('useChatStore', () => {
       // All local sessions should be cleared
       expect(store.sessions).toHaveLength(0)
       expect(store.currentSessionId).toBeNull()
+    })
+
+    it('keeps a chat that the list never holds when the list is empty, and keeps it open (#24031)', () => {
+      const store = useChatStore()
+      store.createNewSession('Local Session')
+      store.importSession({ id: 'ceo', title: 'CEO', messages: [], isActive: false, unlisted: true })
+      store.currentSessionId = 'ceo'
+
+      store.syncSessionsWithBackend([], true)
+
+      expect(store.sessions.map((s) => s.id)).toEqual(['ceo'])
+      expect(store.currentSessionId).toBe('ceo')
+    })
+
+    it('keeps a chat that was started after the backend was asked (#24031)', () => {
+      const store = useChatStore()
+      store.importSession({ id: 'before', title: 'Before', messages: [], isActive: false })
+      const started = store.createNewSession('Started meanwhile')
+
+      store.syncSessionsWithBackend([], true, new Set(['before']))
+
+      expect(store.sessions.map((s) => s.id)).toEqual([started])
+      expect(store.currentSessionId).toBe(started)
+    })
+
+    it('takes the mark from a chat that the list does hold (#24031)', () => {
+      const store = useChatStore()
+      const row = (id: string) => ({ id, title: id, messages: [], isActive: false })
+      store.importSession({ ...row('ordinary'), unlisted: true })
+      store.importSession({ ...row('ceo'), unlisted: true })
+
+      store.syncSessionsWithBackend([row('ordinary')])
+
+      expect(store.sessions.map((s) => [s.id, s.unlisted])).toEqual([['ordinary', false], ['ceo', true]])
+    })
+
+    it('closes the open chat when the list says that it belongs to a company, and leaves a personal one open (#23167)', () => {
+      const store = useChatStore()
+      const row = (id: string, companyId?: string) => ({ id, title: id, messages: [], isActive: false, companyId })
+      const openAfterSync = (id: string) => {
+        store.currentSessionId = id
+        store.syncSessionsWithBackend([row('mine'), row('ceo', 'c1')])
+        return store.currentSessionId
+      }
+
+      expect([openAfterSync('mine'), openAfterSync('ceo')]).toEqual(['mine', null])
     })
 
     it('should not delete local sessions when backend returns different sessions (intentionalEmpty=false)', () => {
