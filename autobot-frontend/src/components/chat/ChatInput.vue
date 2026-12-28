@@ -176,7 +176,7 @@ const messageQueueLength = ref(0) // no producer yet: nothing queues chat messag
 const { enabled: useKnowledge } = useChatKnowledge()
 const { attachedFiles, uploadProgress, hasPendingUploads, isCancellable, cancelUpload, serverFileIds, handleFileSelect, retryUpload, removeFile, clearAllFiles, chatKey, restoreFiles } =
   useComposerUploads()
-const { isVoiceRecording, toggleVoiceInput } = useComposerVoice(messageText)
+const { isVoiceRecording, isTranscribing, toggleVoiceInput } = useComposerVoice(messageText)
 const thinking = useThinkingMode(() => store.currentSessionId)
 const { enabled: thinkingEnabled, budgetTokens: thinkingBudget, toggle: toggleThinking, setBudget: setThinkingBudget } = thinking
 const { selectedModel, pickerModels, overrideFields, fetchModels, error: modelsError } = useChatModelSelection()
@@ -202,6 +202,7 @@ const hiddenActive = computed<string[]>(() => [
 const isDisabled = computed(() => isSending.value || isVoiceRecording.value)
 
 const inputPlaceholder = computed(() => {
+  if (isTranscribing.value) return t('chat.voice.hintTranscribing')
   if (isVoiceRecording.value) return t('voice.listening')
   if (isSending.value) return t('chat.input.sendingMessage')
   if (store.isTyping) return t('chat.input.aiResponding')

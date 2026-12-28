@@ -22,7 +22,7 @@ import { useChatStore } from '@/stores/useChatStore'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
-import { browserLanguageTag, browserRecogniser, browserSpeechChosen, type Recognition } from '@/composables/browserSpeech'
+import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
@@ -80,12 +80,12 @@ const audioLevel = ref(0)
 let _recognition: Recognition | null = null
 let _voiceUnsubscribe: (() => void) | null = null
 let _vadAudioCtx: AudioContext | null = null
+let _vadRun = 0 // counts teardowns, so a microphone that opens after one is closed again
 let _vadNode: AudioWorkletNode | null = null
 let _micStream: MediaStream | null = null
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _sileroVad: any = null
 let _detectorRun = 0 // counts starts and stops of the detector, so a late load can tell it was stopped
-let _browserEngineFailed = false // #1329: the chosen browser engine had no network (airgapped)
 let _recording: UtteranceRecording | null = null // walkie-talkie: from opening the microphone to its end
 // AbortController for transcription requests — aborts in-flight call when new recording starts.
 let _transcribeController: AbortController | null = null
@@ -235,8 +235,11 @@ async function _initVad(): Promise<void> {
     return
   }
 
+  const run = _vadRun
   try {
-    _micStream = await openMicStream()
+    const stream = await openMicStream()
+    if (run !== _vadRun) return stream.getTracks().forEach((t) => t.stop())
+    _micStream = stream
     _vadAudioCtx = new AudioContext()
     await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
 
@@ -263,18 +266,16 @@ async function _initVad(): Promise<void> {
     source.connect(_vadNode)
     logger.debug('VAD AudioWorklet initialized')
   } catch (e) {
+    if (run !== _vadRun) return // torn down while it was set up
     logger.error('VAD init failed:', e)
     // #1311: distinguish mic-denied from other init failures
     const err = e instanceof Error ? e : new Error(String(e))
-    if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('fullDuplex')
-    } else {
-      errorMessage.value = _say('fullDuplexInitFailed')
-    }
+    errorMessage.value = isMicRefusal(err) ? _getMicContextError('fullDuplex') : _say('fullDuplexInitFailed')
   }
 }
 
 function _teardownVad(): void {
+  _vadRun++
   if (_vadNode) {
     _vadNode.disconnect()
     _vadNode = null
@@ -347,7 +348,7 @@ function _startListeningInternal(): void {
   if (state.value === 'listening') return
   if (!isActive.value) return
 
-  const recogniser = _browserEngineFailed ? null : browserRecogniser()
+  const recogniser = browserRecogniser()
   if (recogniser) _startBrowserRecognition(recogniser)
   else if (mode.value === 'full-duplex') void _startSpeechDetector()
   else _startRecording()
@@ -404,10 +405,9 @@ function _startBrowserRecognition(recogniser: Recognition): void {
         state.value = 'idle'
       }
     } else if (isActive.value && state.value === 'listening') {
+      state.value = 'idle' // the restart below waits for it
       setTimeout(() => {
-        if (isActive.value && state.value === 'idle') {
-          _startListeningInternal()
-        }
+        if (state.value === 'idle' && mode.value === 'full-duplex') _startListeningInternal()
       }, 100)
     }
     _recognition = null
@@ -420,8 +420,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
       errorMessage.value = _say('micDenied')
     } else if (event.error === 'network') {
       // #1329: the browser's engine needs internet, AutoBot's own does not
-      logger.warn("The browser's speech engine has no network, using AutoBot's own")
-      _browserEngineFailed = true
+      browserSpeechOffline()
       recogniser.onend = null // its end would reset the turn that starts here
       _sendWs({ type: 'stop_listening' })
       state.value = 'idle'
@@ -430,7 +429,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
     } else if (event.error === 'no-speech') {
       if (mode.value === 'full-duplex' && isActive.value) {
         state.value = 'idle'
-        setTimeout(() => _startListeningInternal(), 200)
+        setTimeout(() => { if (mode.value === 'full-duplex') _startListeningInternal() }, 200)
         return
       }
     } else if (event.error !== 'aborted') {
@@ -607,6 +606,8 @@ async function _startSpeechDetector(): Promise<void> {
     const detector = await MicVAD.new({
       baseAssetPath: '/',
       onnxWASMBasePath: '/',
+      getStream: openMicStream, // with the microphone processing the user chose (#23312)
+      resumeStream: openMicStream,
       positiveSpeechThreshold: 0.8,
       minSpeechMs: 150,
       // #12505: derive from the single silence-tolerance knob (was a
@@ -690,7 +691,6 @@ export function _resetForTests(): void {
   _micStream = null
   _sileroVad = null
   _detectorRun++
-  _browserEngineFailed = false
   _recording = null
   _transcribeController = null
   _ttsCooldownTimer = null

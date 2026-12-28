@@ -7,11 +7,13 @@
  * draft. AutoBot's own recognition is used, and the browser's only when the user has chosen it (#20094), which
  * then also shows the words while they are spoken. Voice conversation is a separate stack (`useVoiceConversation`).
  */
-import { getCurrentScope, onScopeDispose, ref, type Ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
-import { browserLanguageTag, browserRecogniser, type Recognition, type SpeechResultEvent } from '@/composables/browserSpeech'
+import {
+  browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition, type SpeechResultEvent,
+} from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, recordUtterance, transcribeSpeech } from '@/composables/localSpeech'
 import { canOpenMic } from '@/composables/micCapture'
 import { usePreferences } from '@/composables/usePreferences'
@@ -21,13 +23,18 @@ const logger = createLogger('useComposerVoice')
 /** What a running dictation reports, whichever engine it uses. */
 interface DictationEvents {
   started: () => void
+  /** Recorded; the words are being worked out. */
+  transcribing: () => void
   heard: (text: string) => void
   ended: () => void
   /** It ended without a transcript; the message says why, when there is something to say. */
   failed: (messageKey: string | null, tone?: 'info' | 'error') => void
+  /** The browser's recogniser has no network. */
+  offline: () => void
 }
 
 interface Dictation {
+  engine: 'browser' | 'local'
   start: () => void
   /** End the utterance; a final transcript may still arrive before `ended`. */
   stop: () => void
@@ -47,9 +54,10 @@ function browserDictation(rec: Recognition, language: string, on: DictationEvent
   rec.onend = on.ended
   rec.onerror = (event) => {
     logger.error('Voice recognition error:', event.error)
+    if (event.error === 'network') return on.offline()
     on.failed(event.error === 'not-allowed' ? 'chat.input.micDenied' : null)
   }
-  return { start: () => rec.start(), stop: () => rec.stop(), abort: () => rec.abort() }
+  return { engine: 'browser', start: () => rec.start(), stop: () => rec.stop(), abort: () => rec.abort() }
 }
 
 function localDictation(language: string, on: DictationEvents): Dictation {
@@ -57,6 +65,7 @@ function localDictation(language: string, on: DictationEvents): Dictation {
 
   async function transcribe(audio: Blob | null): Promise<void> {
     if (!audio) return on.ended()
+    on.transcribing()
     try {
       const { text, notice } = await transcribeSpeech(audio, language, request.signal)
       if (notice) return on.failed(notice.messageKey, notice.tone)
@@ -70,6 +79,7 @@ function localDictation(language: string, on: DictationEvents): Dictation {
 
   let recording: ReturnType<typeof recordUtterance> | null = null
   return {
+    engine: 'local',
     start: () => {
       recording = recordUtterance({
         started: on.started,
@@ -91,12 +101,14 @@ function localDictation(language: string, on: DictationEvents): Dictation {
 export function useComposerVoice(messageText: Ref<string>) {
   const { t } = useI18n()
   const { showToast } = useToast()
-  const isVoiceRecording = ref(false)
+  const isVoiceRecording = ref(false) // until the words are there: sending waits for them
+  const isTranscribing = ref(false)
   let dictation: Dictation | null = null // internal, not reactive
   let stopping = false // stop() was asked for and the end has not come yet
 
   function clear(): void {
     isVoiceRecording.value = false
+    isTranscribing.value = false
     dictation = null
     stopping = false
   }
@@ -105,12 +117,19 @@ export function useComposerVoice(messageText: Ref<string>) {
   function eventsFor(current: () => boolean): DictationEvents {
     return {
       started: () => { if (current()) isVoiceRecording.value = true },
+      transcribing: () => { if (current()) isTranscribing.value = true },
       heard: (text) => { if (current()) messageText.value = text },
       ended: () => { if (current()) clear() },
       failed: (messageKey, tone = 'error') => {
         if (!current()) return
         clear()
         if (messageKey) showToast(t(messageKey), tone)
+      },
+      offline: () => {
+        if (!current()) return
+        clear()
+        browserSpeechOffline()
+        startVoiceRecording() // goes on with AutoBot's own recognition
       },
     }
   }
@@ -162,13 +181,24 @@ export function useComposerVoice(messageText: Ref<string>) {
   // A dictation exists from start() until its end, which is wider than `isVoiceRecording` (false until the
   // microphone is open): a toggle in that gap stops, it never starts a second one; a toggle after stop() aborts.
   const toggleVoiceInput = (): void => {
-    if (stopping) abortDictation() // it did not end after stop(): give the composer back
-    else if (dictation) stopVoiceRecording()
-    else startVoiceRecording()
+    if (stopping) {
+      // The composer is given back at once; words still being worked out are lost, so that is said.
+      if (isTranscribing.value) showToast(t('chat.input.dictationCancelled'), 'info')
+      abortDictation()
+    } else if (dictation) {
+      stopVoiceRecording()
+    } else {
+      startVoiceRecording()
+    }
   }
+
+  // #20094: the user withdrew the browser's engine while it was listening
+  watch(browserSpeechChosen, (chosen) => {
+    if (!chosen && dictation?.engine === 'browser') abortDictation()
+  })
 
   // Leaving the composer ends capture for good, so no final result is delivered afterwards.
   if (getCurrentScope()) onScopeDispose(abortDictation)
 
-  return { isVoiceRecording, toggleVoiceInput }
+  return { isVoiceRecording, isTranscribing, toggleVoiceInput }
 }

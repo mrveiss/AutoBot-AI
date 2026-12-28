@@ -4,7 +4,7 @@
 // Author: mrveiss
 /** No voice mode starts the browser's recogniser unless the user has chosen it (#20094). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { ref } from 'vue'
 
 const m = vi.hoisted(() => ({
   sendMessage: vi.fn(),
@@ -86,7 +86,7 @@ function converse(mode: ConversationMode) {
 beforeEach(() => {
   useVoiceConversation().cleanup()
   _resetForTests()
-  browserSpeechChosen.value = false
+  setBrowserSpeechChosen(false) // also forgets an earlier 'no network'
   FakeRecognition.made = []
   win.SpeechRecognition = FakeRecognition
   win.webkitSpeechRecognition = FakeRecognition
@@ -132,27 +132,40 @@ describe('without the user\'s choice', () => {
     expect(FakeRecognition.made).toHaveLength(0)
   })
 
-  it('a second tap while the browser asks for the microphone starts no second recording', async () => {
+  it('a second tap while the browser asks for the microphone opens it only once', async () => {
+    const open = vi.spyOn(navigator.mediaDevices, 'getUserMedia')
     const voice = converse('walkie-talkie')
     voice.startListening()
     voice.startListening()
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
-    const only = FakeRecorder.last
-    await nextTick()
-    expect(FakeRecorder.last).toBe(only)
+    expect(open).toHaveBeenCalledTimes(1)
   })
 
-  it('drops the words of a conversation closed before they came', async () => {
+  it('a late answer does not disturb the mode chosen after it was asked for', async () => {
     let answer: (response: Response) => void = () => undefined
     vi.mocked(apiClient.callRaw).mockImplementation(() => new Promise((resolve) => { answer = resolve }))
     const voice = converse('walkie-talkie')
     voice.startListening()
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     voice.stopListening()
-    voice.deactivate()
+    voice.setMode('hands-free')
+    await vi.waitFor(() => expect(m.speechEnd).not.toBeNull())
     answer(heard('late'))
     await new Promise((resolve) => setTimeout(resolve))
     expect(m.sendMessage).not.toHaveBeenCalled()
+    expect(voice.state.value).toBe('listening')
+  })
+
+  it('closes a full-duplex microphone that opened after the conversation was closed', async () => {
+    const track = installMicrophone()
+    const voice = useVoiceConversation()
+    voice.micAccessAvailable.value = true
+    voice.mode.value = 'full-duplex'
+    const opening = voice.activate()
+    voice.deactivate()
+    await opening
+    expect(track.stop).toHaveBeenCalled()
+    expect(m.speechEnd).toBeNull()
   })
 
   it('closes a detector that finished loading after the conversation was closed', async () => {

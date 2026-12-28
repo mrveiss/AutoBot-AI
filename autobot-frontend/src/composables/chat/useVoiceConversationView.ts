@@ -9,6 +9,7 @@
  */
 import { computed, type ComputedRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { browserSpeechChosen } from '@/composables/browserSpeech'
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { ConversationState, useVoiceConversation } from '@/composables/useVoiceConversation'
 

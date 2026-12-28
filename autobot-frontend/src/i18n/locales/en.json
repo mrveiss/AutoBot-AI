@@ -443,6 +443,7 @@
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
+      "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",
       "voiceUnsupported": "Voice input requires Chrome, Edge, or Safari 15+. Transcription is not available in this browser.",
       "micDenied": "Microphone access was denied. Please allow microphone access in your browser settings.",
       "uploadsInProgress": "Uploads in progress",

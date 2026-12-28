@@ -35,8 +35,17 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   })
 }
 
+let offline = false // #1329: the recogniser reported no network (airgapped)
+
+/** The recogniser had no network: AutoBot's own is used until the page reloads or the user chooses again. */
+export function browserSpeechOffline(): void {
+  logger.warn("The browser's speech engine has no network, using AutoBot's own")
+  offline = true
+}
+
 /** Persist the user's choice. */
 export function setBrowserSpeechChosen(on: boolean): void {
+  offline = false
   browserSpeechChosen.value = on
   try {
     localStorage.setItem(STORAGE_KEY, on ? 'on' : 'off')
@@ -62,9 +71,9 @@ export interface Recognition {
 }
 type RecognitionCtor = new () => Recognition
 
-/** A new browser recogniser, or null when the user has not chosen it or the browser has none. */
+/** A new browser recogniser, or null when the user has not chosen it, or it is absent or without network. */
 export function browserRecogniser(): Recognition | null {
-  if (!browserSpeechChosen.value) return null
+  if (!browserSpeechChosen.value || offline) return null
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor }
   const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
   return Ctor ? new Ctor() : null
