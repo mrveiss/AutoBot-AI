@@ -299,11 +299,11 @@ onUnmounted(() => {
   flex: none;
   min-width: 3.5rem;
   text-align: center;
-  padding: 0.125rem 0.5rem;
+  padding: 3px 0.5rem;
   font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.05em;
   border: var(--bw) solid var(--border);
   border-radius: 5px;
   background: var(--surface2);

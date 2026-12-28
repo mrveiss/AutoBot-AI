@@ -122,20 +122,34 @@ function tint(colour: string, ground: string, share: number): string {
 
 describe('the words of an alert and a badge are readable on their own tint (#24016)', () => {
   const STATUSES = ['success', 'warning', 'error', 'info']
+  /** The declarations of the rules whose selector ends in *selector*. */
+  const rule = (name: string, selector: string): string =>
+    [...SOURCES[`../${name}.vue`].matchAll(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('')
+  /** The share of the status colour in the background of the rule. */
+  const share = (name: string, selector: string): number =>
+    Number(/background-color:\s*color-mix\(in srgb, var\(--aui-\w+-color\) (\d+)%/.exec(rule(name, selector))?.[1]) / 100
 
-  it.each(['BaseAlert', 'BaseBadge'])('%s takes them from the readable status colours', (name) => {
-    const part = name === 'BaseAlert' ? 'alert' : 'badge'
-    const source = SOURCES[`../${name}.vue`]
-    for (const status of STATUSES) expect(source).toContain(`--aui-${part}-text: var(--aui-color-${status}-text);`)
-    expect(source).toContain(`color: var(--aui-${part}-text);`)
+  it.each(STATUSES)('%s takes them from its own readable colour', (status) => {
+    // the error rule of the alert is shared with the critical one, which ends its selector
+    const alert = status === 'error' ? '.aui-alert--critical' : `.aui-alert--${status}`
+    expect(rule('BaseAlert', alert)).toContain(`--aui-alert-text: var(--aui-color-${status}-text);`)
+    expect(rule('BaseBadge', `.aui-badge--${status}`)).toContain(`--aui-badge-text: var(--aui-color-${status}-text);`)
+  })
+
+  it('uses them for the words', () => {
+    expect(rule('BaseAlert', '.aui-alert')).toContain('\n  color: var(--aui-alert-text);')
+    expect(rule('BaseBadge', '.aui-badge--subtle')).toContain('\n  color: var(--aui-badge-text);')
+    expect(rule('BaseBadge', '.aui-badge--outline')).toContain('\n  color: var(--aui-badge-text);')
   })
 
   describe.each(CASES)('$app, $theme', ({ app, attributes }) => {
     const resolve = tokenResolver(app, attributes)
     it.each(STATUSES)('%s', (status) => {
-      const [fill, words, surface] = [`--aui-color-${status}`, `--aui-color-${status}-text`, '--aui-color-surface'].map(resolve)
-      for (const share of [0.12, 0.15]) {
-        expect(contrast(words, tint(fill, surface, share)), `${share}`).toBeGreaterThanOrEqual(4.5)
+      const [fill, words] = [`--aui-color-${status}`, `--aui-color-${status}-text`].map(resolve)
+      for (const part of [share('BaseAlert', '.aui-alert'), share('BaseBadge', '.aui-badge--subtle')]) {
+        for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+          expect(contrast(words, tint(fill, resolve(surface), part)), `${part} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+        }
       }
     })
   })

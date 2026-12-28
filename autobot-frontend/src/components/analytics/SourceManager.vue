@@ -22,7 +22,7 @@
               <Icon name="clock" />
               {{ queueLength }} {{ $t('analytics.sources.queued') }}
             </span>
-            <BaseButton variant="primary" size="sm" @click="$emit('open-add-source')">
+            <BaseButton :variant="sources.length ? 'primary' : 'secondary'" size="sm" @click="$emit('open-add-source')">
               <Icon name="plus" />
               {{ $t('analytics.sources.addSource') }}
             </BaseButton>

@@ -190,9 +190,9 @@ onBeforeUnmount(clearTimer)
   --aui-alert-color: var(--aui-color-error);
   --aui-alert-text: var(--aui-color-error-text);
 }
-/* Critical is the more severe error: darker text. */
+/* Critical is the more severe error: its words are closer to the plain text colour. */
 .aui-alert--critical {
-  color: color-mix(in srgb, var(--aui-alert-color) 45%, var(--aui-color-text));
+  color: color-mix(in srgb, var(--aui-alert-text) 45%, var(--aui-color-text));
 }
 
 .aui-alert--bordered {
