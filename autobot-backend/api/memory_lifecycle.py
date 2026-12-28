@@ -23,7 +23,7 @@ one that says which half it could not read.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, Query
 
@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
+from knowledge.prune_mode import FACTS_PRUNE_ONLY_REPORTS
 
 logger = get_logger(__name__)
 
@@ -53,26 +54,29 @@ def _slim(fact: Dict[str, Any]) -> Dict[str, Any]:
     return {key: fact.get(key) for key in _USAGE_FIELDS}
 
 
-async def _reinforcement_section(limit: int) -> Dict[str, List[Dict[str, Any]]]:
+async def _reinforcement_section(limit: int) -> Dict[str, Any]:
     """Hottest and coldest facts by effective score.
 
     Both ends matter: the hot list shows reinforcement is happening at all, and the
     cold list is what decay will eventually reach. Showing only one would leave the
     other invisible, which is how this area got dark in the first place.
+
+    ``facts_read`` says how many facts were ranked, and ``scan_limit_reached`` that there may be more.
     """
     from knowledge import get_knowledge_base
     from memory import essential_story
 
     kb = await get_knowledge_base()
     facts = await kb.list_facts_with_usage()
+    read = {"facts_read": len(facts), "scan_limit_reached": len(facts) >= kb.prune_config_snapshot()["scan_limit"]}
     if not facts:
-        return {"hot": [], "cold": []}
+        return {"hot": [], "cold": [], **read}
 
     now = datetime.now(tz=timezone.utc)
     max_access = max((int(f.get("access_count") or 0) for f in facts), default=0)
     scored = [{**_slim(f), "effective_score": essential_story._effective_score(f, now, max_access)} for f in facts]
     scored.sort(key=lambda f: f["effective_score"], reverse=True)
-    return {"hot": scored[:limit], "cold": list(reversed(scored[-limit:]))}
+    return {"hot": scored[:limit], "cold": list(reversed(scored[-limit:])), **read}
 
 
 async def _decay_section(limit: int) -> Dict[str, Any]:
@@ -82,7 +86,7 @@ async def _decay_section(limit: int) -> Dict[str, Any]:
     kb = await get_knowledge_base()
     section: Dict[str, Any] = {
         "last_run": None,
-        "config": kb.prune_config_snapshot(),
+        "config": {**kb.prune_config_snapshot(), "only_reports": FACTS_PRUNE_ONLY_REPORTS},
         "prune_preview": [],
     }
 
@@ -107,6 +111,8 @@ async def _decay_section(limit: int) -> Dict[str, Any]:
         if client is not None:
             raw = await client.get(_LAST_RUN_KEY)
             section["last_run"] = decode_redis_value(raw)
+        else:
+            section["last_run_unavailable"] = True
     except Exception:
         logger.exception("memory lifecycle: last-run lookup failed")
         section["last_run_unavailable"] = True
@@ -114,6 +120,8 @@ async def _decay_section(limit: int) -> Dict[str, Any]:
     preview = await kb.consolidate_facts(dry_run=True)
     section["prune_preview"] = (preview.get("candidate_details") or [])[:_MAX_PRUNE_PREVIEW]
     section["epoch_unset"] = bool(preview.get("epoch_unset"))
+    # All that qualify, which the preview may show in part; None when the scan failed: unknown is not zero (#12632).
+    section["prune_candidates"] = None if preview.get("scan_failed") else preview.get("candidates")
     return section
 
 
@@ -128,7 +136,7 @@ async def get_memory_lifecycle(
 ) -> Dict[str, Any]:
     """Read-only view of the memory lifecycle. Never mutates, never 500s."""
     degraded = False
-    reinforcement: Dict[str, List[Dict[str, Any]]] = {"hot": [], "cold": []}
+    reinforcement: Dict[str, Any] = {"hot": [], "cold": []}
     decay: Dict[str, Any] = {"last_run": None, "config": {}, "prune_preview": []}
 
     # The two sections degrade independently. One store being unreachable must not

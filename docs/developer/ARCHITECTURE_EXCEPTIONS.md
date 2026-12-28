@@ -76,21 +76,21 @@ require direct FAISS C++ bindings by design.
 
 ---
 
-## `knowledge/rag_benchmarks.py` — EphemeralClient in Test Fixtures
+## `knowledge/rag_retrieval_precision_test.py` — EphemeralClient in a Test
 
-**File:** `autobot-backend/knowledge/rag_benchmarks.py`
+**File:** `autobot-backend/knowledge/rag_retrieval_precision_test.py`
 
 **Pattern bypassed:** Direct `chromadb.EphemeralClient()` instead of `InMemoryClient`
 from `knowledge.backends`.
 
 **Status:** Intentional test exception.
 
-**Rationale:** `TestRealKBBenchmarks._ensure_collection()` (line 883) intentionally uses
+**Rationale:** the child interpreter this test starts intentionally uses
 `chromadb.EphemeralClient()` to exercise ChromaDB's hnswlib HNSW path. `InMemoryClient`
 uses a pure-Python brute-force search that cannot replicate the HNSW recall characteristics
 this benchmark measures. A swap to `InMemoryClient` would make the test meaningless.
 
-**Grep check:** `grep -rn "EphemeralClient" autobot-backend/` should return only this file.
+**Also:** `POST /rag/benchmark/run` (`api/knowledge_rag.py`) opens one for the same reason.
 
 ---
 

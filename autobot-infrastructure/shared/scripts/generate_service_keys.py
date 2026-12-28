@@ -154,7 +154,7 @@ def _generate_all_keys(auth_manager):
             "description": service["description"],
             "generated_at": datetime.now().isoformat(),
         }
-        logger.info("  %s: %s***", service_id, key[:8])
+        logger.info("  %s: done", service_id)
     return generated_keys
 
 

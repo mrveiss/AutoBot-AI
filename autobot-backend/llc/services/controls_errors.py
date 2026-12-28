@@ -11,6 +11,14 @@ class AgentNotFoundError(Exception):
     pass
 
 
+class AgentNotResumableError(PublicMessageMixin, Exception):
+    """Resuming a terminated agent: a termination is final, so nothing is written (#24127)."""
+
+    def __init__(self, agent_id: str, status: str) -> None:
+        super().__init__(f"Agent {agent_id} is {status}; it cannot be resumed")
+        self.status = status
+
+
 class AgentNotSchedulableError(PublicMessageMixin, Exception):
     """Enabling a heartbeat on an agent whose status means it must never run (#15907)."""
 

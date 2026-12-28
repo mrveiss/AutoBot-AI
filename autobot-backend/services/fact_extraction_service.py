@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 
 from agents.knowledge_extraction_agent import KnowledgeExtractionAgent
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from config.manager import get_config_manager as _get_config_manager
 from models.atomic_fact import AtomicFact, FactExtractionResult, FactType, TemporalType
 from utils.entity_resolver import entity_resolver
@@ -26,7 +27,7 @@ logger = get_llm_logger("fact_extraction_service")
 config_manager = _get_config_manager()
 
 
-class FactExtractionService:
+class FactExtractionService(AsyncRedisAttributeMixin):
     """
     Service for managing atomic fact extraction and storage.
 
@@ -55,13 +56,6 @@ class FactExtractionService:
         self.enable_temporal_invalidation = setting("fact_extraction.enable_temporal_invalidation", True)
 
         logger.info("Fact Extraction Service initialized")
-
-    async def _ensure_redis(self) -> None:
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def _apply_fact_processing(self, extraction_result) -> None:
         """Apply deduplication and entity resolution to extracted facts (Issue #398: extracted).

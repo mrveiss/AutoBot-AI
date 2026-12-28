@@ -137,7 +137,7 @@ onMounted(refresh)
   background: rgba(239, 68, 68, 0.15);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: 0.375rem;
-  color: var(--color-error-light);
+  color: var(--alert-text);
   font-size: 0.85rem;
 }
 
@@ -146,7 +146,7 @@ onMounted(refresh)
   background: none;
   border: none;
   cursor: pointer;
-  color: var(--color-error-light);
+  color: var(--alert-text);
   padding: 0;
   line-height: 1;
 }
