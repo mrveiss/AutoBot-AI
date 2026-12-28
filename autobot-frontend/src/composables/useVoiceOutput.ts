@@ -14,16 +14,17 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import {
-  NOTICE_COOLDOWN,
   hasVoicesAvailable,
   notifyNoVoices,
   notifySpeechUnavailable,
+  notifyTapToEnableAudio,
 } from '@/composables/voiceOutputNotices'
 import {
   SPEECH_UNAVAILABLE_CODE,
   forgetSentences,
   forgetSocketAudio,
   handleSentenceError,
+  inArrivalOrder,
   nextSentenceId,
   sentenceEnded,
   sentenceSent,
@@ -31,12 +32,11 @@ import {
   sentencesAwaited,
   socketAudio,
   socketAudioScheduled,
+  wantsAudio,
 } from '@/composables/voiceSocketSentences'
 import { usePreferences } from '@/composables/usePreferences'
-import { useToast } from '@autobot/ui'
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
-import i18n from '@/i18n'
 
 const logger = createLogger('useVoiceOutput')
 
@@ -340,17 +340,6 @@ function _armGestureUnlock(): void {
   }
 }
 
-// #12503: suppress repeat "tap to enable audio" hints within a short window so
-// a burst of tts_audio chunks against a suspended context surfaces it once.
-let _tapHintNotifiedAt = 0
-function _notifyTapToEnableAudio(): void {
-  const now = Date.now()
-  if (now - _tapHintNotifiedAt < NOTICE_COOLDOWN) return
-  _tapHintNotifiedAt = now
-  logger.warn('AudioContext suspended at playback — awaiting user gesture to unlock')
-  useToast().showToast(i18n.global.t('voice.tapToEnableAudio'), 'info')
-}
-
 /** Call from a user-gesture handler to unlock audio for the session. */
 function unlockAudio(): void {
   const ctx = _getOrCreateContext()
@@ -401,7 +390,7 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
     // and onended would never fire, hanging this promise and sticking the
     // indicator. Re-arm a gesture listener, hint the user, and return quietly.
     _armGestureUnlock()
-    _notifyTapToEnableAudio()
+    notifyTapToEnableAudio()
     isSpeaking.value = false
     return
   }
@@ -501,7 +490,7 @@ function _releasePending(): void {
     // re-armed here, so a still-suspended context cannot spin.
     _preroll.restore(buffers)
     _armGestureUnlock()
-    _notifyTapToEnableAudio()
+    notifyTapToEnableAudio()
     if (_activeChunkCount <= 0) isSpeaking.value = false
     return
   }
@@ -584,6 +573,24 @@ function _endUtterance(): void {
   _preroll.endRateWindow()
 }
 
+/** Resume if need be, then decode; null when the browser still blocks sound. */
+async function _decodeForTimeline(ctx: AudioContext, arrayBuffer: ArrayBuffer): Promise<AudioBuffer | null> {
+  if (ctx.state === 'suspended') {
+    // A resume() from the WS onmessage handler is not a user gesture; try once,
+    // then bail if the context stays suspended (#12503).
+    await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
+  }
+  if (ctx.state === 'suspended') {
+    // Autoplay policy still blocks playback — no audio will be heard. Re-arm a
+    // one-time gesture listener + surface a hint, and DON'T set isSpeaking so the
+    // indicator can't stick with no sound (#12503).
+    _armGestureUnlock()
+    notifyTapToEnableAudio()
+    return null
+  }
+  return ctx.decodeAudioData(arrayBuffer.slice(0))
+}
+
 /**
  * Schedule an audio chunk for gapless playback on the AudioContext timeline (#1527).
  * Instead of awaiting each chunk sequentially (which causes gaps during decode),
@@ -597,21 +604,9 @@ async function _scheduleGaplessChunk(arrayBuffer: ArrayBuffer): Promise<void> {
   const seq = _utteranceSeq
   const stopSeq = _stopSeq
   const ctx = _getOrCreateContext()
-  if (ctx.state === 'suspended') {
-    // A resume() from the WS onmessage handler is not a user gesture; try once,
-    // then bail if the context stays suspended (#12503).
-    await ctx.resume().catch((e) => logger.warn('AudioContext resume failed:', e))
-  }
-  if (ctx.state === 'suspended') {
-    // Autoplay policy still blocks playback — no audio will be heard. Re-arm a
-    // one-time gesture listener + surface a hint, and DON'T set isSpeaking so the
-    // indicator can't stick with no sound (#12503).
-    _armGestureUnlock()
-    _notifyTapToEnableAudio()
-    return
-  }
-
-  const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0))
+  // #13766: decodes overlap, but chunks go on the timeline in the order they arrived.
+  const audioBuffer = await inArrivalOrder(_decodeForTimeline(ctx, arrayBuffer))
+  if (!audioBuffer) return
 
   if (stopSeq !== _stopSeq) {
     // A stop / barge-in landed while this chunk was decoding. It belongs to a
@@ -755,7 +750,7 @@ function _connectTtsWs(): Promise<WebSocket> {
         // #12460: the utterance's text sizes its pre-roll before any audio exists.
         _beginUtterance(typeof msg.text === 'string' ? msg.text : '')
         sentenceStarted(msg.sentence_id)
-      } else if (msg.type === 'tts_audio' && msg.data) {
+      } else if (msg.type === 'tts_audio' && msg.data && wantsAudio(msg.sentence_id)) {
         socketAudio(_playAudioChunkFromBase64(msg.data))
       } else if (msg.type === 'tts_end') {
         // #12460: the backend sends tts_end even on a mid-stream failure, so this
@@ -907,6 +902,19 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<bo
   return false
 }
 
+/** Say *text* over HTTP; a failure is never left unsaid (#13299). False once it was stopped. */
+async function _sayOverHttp(text: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    if ((await _synthesizeAndPlay(text, signal)) && !signal.aborted) notifySpeechUnavailable()
+  } catch (e) {
+    if (signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return false // stopped
+    logger.error('speak() error:', e)
+    notifySpeechUnavailable() // broke off midway
+    isSpeaking.value = false
+  }
+  return true
+}
+
 /**
  * Drain the fallback queue, playing one sentence at a time to completion (#12502).
  * Never aborts the in-flight utterance itself, so a burst of enqueued sentences
@@ -921,17 +929,8 @@ async function _drainSpeakQueue(): Promise<void> {
       const next = _speakQueue.shift() as string
       _speakController = new AbortController()
       const { signal } = _speakController
-      try {
-        await socketAudioScheduled(signal) // never ahead of a sentence whose audio is still being decoded
-        if (signal.aborted) break // stopped while waiting
-        // #13299: this path is the second attempt, so a failure here is never left unsaid.
-        if ((await _synthesizeAndPlay(next, signal)) && !signal.aborted) notifySpeechUnavailable()
-      } catch (e) {
-        if (signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) break // stopped
-        logger.error('queued speak() error:', e)
-        notifySpeechUnavailable() // broke off midway
-        isSpeaking.value = false
-      }
+      await socketAudioScheduled(signal) // never ahead of a sentence whose audio is still being decoded
+      if (signal.aborted || !(await _sayOverHttp(next, signal))) break // stopped
     }
   } finally {
     if (stopSeq === _stopSeq) _speakDraining = false
@@ -979,21 +978,15 @@ export function useVoiceOutput() {
     // Without the holding check the stop is skipped, and _beginUtterance's
     // release then speaks the superseded audio first — the #12502 failure.
     if (isSpeaking.value || _preroll.holding) _stopCurrentAudio()
+    const stopSeq = _stopSeq // a stop from here on means this is not to be said
 
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable()) || stopSeq !== _stopSeq) return
 
     _speakController?.abort()
     _speakController = new AbortController()
-
-    try {
-      await _synthesizeAndPlay(text, _speakController.signal)
-    } catch (e) {
-      if (e instanceof DOMException && (e as DOMException).name === 'AbortError') return
-      logger.error('speak() error:', e)
-      isSpeaking.value = false
-    }
+    await _sayOverHttp(text, _speakController.signal)
   }
 
   /** Queue a base64-encoded WAV chunk for sequential playback (#1031). */
@@ -1008,11 +1001,13 @@ export function useVoiceOutput() {
 
   async function speakStreaming(text: string): Promise<void> {
     if (!text.trim()) return
+    const stopSeq = _stopSeq
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable())) return
+    if (!(await hasVoicesAvailable()) || stopSeq !== _stopSeq) return
     try {
       const ws = await _connectTtsWs()
+      if (stopSeq !== _stopSeq) return
       const { effectiveVoiceId } = useVoiceProfiles()
       const { language: prefLang } = usePreferences()
       const language = prefLang.value || ''
@@ -1028,6 +1023,7 @@ export function useVoiceOutput() {
       }))
       sentenceSent(id, text)
     } catch {
+      if (stopSeq !== _stopSeq) return
       // #12502: enqueue for sequential playback — calling speak() per sentence
       // aborted the in-flight utterance, so only the last sentence was heard.
       logger.warn('TTS WS unavailable, falling back to queued HTTP synthesis')
@@ -1057,9 +1053,11 @@ export function useVoiceOutput() {
 
   /** Send a frame on the shared voice WS, lazy-connecting if needed (#6788). */
   async function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
+    const stopSeq = _stopSeq
     try {
       const ws = await _connectTtsWs()
       const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text : ''
+      if (reply && stopSeq !== _stopSeq) return // a stopped reply; other frames still go
       if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
       const id = nextSentenceId()
       ws.send(JSON.stringify(reply ? { ...payload, sentence_id: id } : payload))

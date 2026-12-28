@@ -247,6 +247,13 @@ def test_streaming_placeholders_are_replaced_by_true_sizes_and_marked(placeholde
     assert _is_marked_and_unchanged(mark_wav_synthetic(streamed), original)
 
 
+def test_a_zero_data_size_before_all_the_audio_is_a_placeholder_when_the_file_size_is_right(make_wav) -> None:
+    original = make_wav(frames=240)
+    unsized = _with_size(original, original.index(b"data") + 4, 0)
+
+    assert _is_marked_and_unchanged(mark_wav_synthetic(unsized), original)
+
+
 def test_a_wav_whose_chunks_do_not_add_up_is_not_sent(make_wav, post) -> None:
     broken = make_wav(frames=240) + b"trailing"
 

@@ -311,3 +311,42 @@ class TestSentenceIdIsEchoed:
 
         assert ws.sent[0]["sentence_id"] == "2"
         assert "sentence_id" not in ws.sent[1]
+
+
+class TestSpeakReplacesSpeak:
+    @pytest.mark.asyncio
+    async def test_nothing_of_the_first_reply_follows_the_start_of_the_second(self):
+        from api.voice_stream import _handle_ws_message
+
+        release = asyncio.Event()
+
+        class _HeldClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    yield text.encode()
+                    if text == "first":
+                        await release.wait()
+                        yield b"late"
+
+                return _gen()
+
+        ws, state = _FakeWebSocket(), ["idle"]
+
+        async def set_state(new_state):
+            state[0] = new_state
+
+        ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
+        with (
+            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
+            patch("api.voice_stream.resolve_voice_id", return_value=""),
+        ):
+            first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
+            await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)
+            ctx["tts_task"] = first
+            second = await _handle_ws_message({"type": "speak", "text": "second", "sentence_id": "2"}, ws, ctx)
+            release.set()
+            await second
+            await asyncio.wait({first})
+
+        ids = [m["sentence_id"] for m in ws.sent]
+        assert ids[ids.index("2") :] == ["2", "2", "2"]

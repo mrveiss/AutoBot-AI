@@ -15,6 +15,7 @@ export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
 let _awaited: { id: string; text: string }[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
+let _lastDecoded: Promise<unknown> = Promise.resolve()
 
 const _at = (id: unknown): number => _awaited.findIndex((sentence) => sentence.id === id)
 
@@ -31,9 +32,22 @@ export function sentenceStarted(id: unknown): void {
   if (at > 0) _awaited.splice(0, at) // the server dropped the ones before it
 }
 
+/** An end without an id (an older server) settles the oldest one: answers come in the order asked. */
 export function sentenceEnded(id: unknown): void {
-  const at = _at(id)
+  const at = id === undefined ? 0 : _at(id)
   if (at >= 0) _awaited.splice(at, 1)
+}
+
+/** Whether audio carrying *id* is still waited for. Without an id (an older server) it cannot be told: play it. */
+export function wantsAudio(id: unknown): boolean {
+  return id === undefined || _at(id) >= 0
+}
+
+/** *decoding*, resolved no sooner than every one handed in before it has settled. */
+export function inArrivalOrder<T>(decoding: Promise<T>): Promise<T> {
+  const turn = Promise.allSettled([_lastDecoded, decoding]).then(() => decoding)
+  _lastDecoded = turn
+  return turn
 }
 
 /** A stop, a new reply, speech switched off or a closed socket: nothing sent before is waited for. */
@@ -53,6 +67,7 @@ export function socketAudio(chunk: Promise<unknown>): void {
 /** After a stop: chunks still decoding are dropped, and one blocked by the browser may never finish. */
 export function forgetSocketAudio(): void {
   _audioScheduled = Promise.resolve()
+  _lastDecoded = Promise.resolve()
 }
 
 /** Resolves once every socket chunk received so far is on the timeline or dropped, or *signal* aborts. */
@@ -66,6 +81,10 @@ export function handleSentenceError(
   msg: { code?: unknown; sentence_id?: unknown; audio_sent?: unknown },
   sayAgain: (text: string) => void,
 ): void {
+  if (msg.sentence_id === undefined && msg.code === 'sentence_queue_full') {
+    _awaited.pop() // an older server's refusal: of the newest one, and no end follows it
+    return
+  }
   const at = _at(msg.sentence_id)
   if (at < 0) return
   if (msg.code === 'sentence_queue_full') {

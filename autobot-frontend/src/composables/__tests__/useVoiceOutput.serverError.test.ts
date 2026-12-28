@@ -15,6 +15,7 @@ vi.mock('@/composables/voiceOutputNotices', () => ({
   hasVoicesAvailable: vi.fn().mockResolvedValue(true),
   notifyNoVoices: vi.fn(),
   notifySpeechUnavailable: mockUnavailable,
+  notifyTapToEnableAudio: vi.fn(),
 }))
 vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({ voices: ref([{ id: 'v1' }]), effectiveVoiceId: ref('v1') }),
@@ -38,6 +39,14 @@ vi.mock('@/utils/debugUtils', () => ({
 
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useVoiceOutput } from '../useVoiceOutput'
+import {
+  forgetSentences,
+  handleSentenceError,
+  nextSentenceId,
+  sentenceEnded,
+  sentenceSent,
+  sentencesAwaited,
+} from '../voiceSocketSentences'
 
 class FakeWebSocket {
   static OPEN = 1
@@ -92,7 +101,7 @@ class FakeAudioContext {
   // While the browser blocks sound, resume() does not settle
   resume = () => (audio.state === 'running' ? Promise.resolve() : new Promise<void>(() => {}))
   decodeAudioData = () => audio.decode()
-  createBufferSource = () => ({ connect() {}, start: audio.started, stop() {}, onended: null })
+  createBufferSource = () => ({ buffer: null as unknown, connect() {}, start: audio.started, stop() {}, onended: null })
   createGain = () => ({ gain: { value: 1 }, connect() {} })
 }
 
@@ -245,5 +254,82 @@ describe('useVoiceOutput — a sentence the server could not speak (#13299)', ()
     await speakStreaming('retried')
     fails('retried', false)
     await vi.waitFor(() => expect(saidOverHttp()).toEqual(['retried']))
+  })
+})
+
+describe('useVoiceOutput — what a stop, a late answer and a slow decode leave behind (#13766)', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  beforeEach(() => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  it('drops audio that arrives after its sentence was stopped', async () => {
+    await useVoiceOutput().speakStreaming('stopped')
+    const id = idOf('stopped')
+    useVoiceOutput().stopSpeaking()
+
+    serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: id })
+    await tick()
+
+    expect(audio.started).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['speakStreaming', () => useVoiceOutput().speakStreaming('before')],
+    ['speak', () => useVoiceOutput().speak('before', true)],
+    ['sendVoiceFrame', () => useVoiceOutput().sendVoiceFrame({ type: 'speak', text: 'before' })],
+  ])('says nothing that %s was asked before a stop', async (_name, ask) => {
+    const asked = ask()
+    useVoiceOutput().stopSpeaking()
+    await asked
+
+    expect(idOf('before')).toBeUndefined()
+    expect(saidOverHttp()).toEqual([])
+  })
+
+  it('puts two chunks on the timeline in the order they arrived, and passes one that cannot be decoded', async () => {
+    const decodes: { done: (duration: number) => void; fail: () => void }[] = []
+    audio.decode = () =>
+      new Promise((resolve, reject) =>
+        decodes.push({ done: (duration) => resolve({ duration }), fail: () => reject(new Error('bad chunk')) }),
+      )
+    await useVoiceOutput().speakStreaming('ordered')
+    const id = idOf('ordered')
+    for (let i = 0; i < 3; i++) serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: id })
+
+    decodes[2].done(3)
+    decodes[1].done(2)
+    await tick()
+    expect(audio.started).not.toHaveBeenCalled()
+    decodes[0].fail()
+
+    await vi.waitFor(() => expect(audio.started).toHaveBeenCalledTimes(2))
+    const played = audio.started.mock.contexts.map((source) => (source as { buffer: { duration: number } }).buffer)
+    expect(played.map((buffer) => buffer.duration)).toEqual([2, 3])
+  })
+
+  it('says so when a one-off speak() is answered with an error', async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+
+    await useVoiceOutput().speak('one off', true)
+
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles the oldest sentence on an end without an id, and the newest on such a refusal', () => {
+    forgetSentences()
+    sentenceSent(nextSentenceId(), 'one')
+    sentenceSent(nextSentenceId(), 'two')
+
+    handleSentenceError({ code: 'sentence_queue_full' }, vi.fn())
+    sentenceEnded(undefined)
+
+    expect(sentencesAwaited()).toBe(false)
   })
 })

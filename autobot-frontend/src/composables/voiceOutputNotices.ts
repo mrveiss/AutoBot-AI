@@ -28,6 +28,7 @@ let _noVoicesNotifiedAt = 0
 let _unavailableNotifiedAt = 0
 let _voiceListFailures = 0
 let _voiceListFailedAt = 0
+let _tapHintNotifiedAt = 0
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
@@ -47,6 +48,15 @@ export function notifySpeechUnavailable(): void {
   _unavailableNotifiedAt = now
   logger.warn('TTS service cannot be reached')
   useToast().showToast(i18n.global.t('voice.speechUnavailable'), 'warning')
+}
+
+/** #12503: the browser blocks sound until a gesture; a burst of chunks says so once. */
+export function notifyTapToEnableAudio(): void {
+  const now = Date.now()
+  if (now - _tapHintNotifiedAt < NOTICE_COOLDOWN) return
+  _tapHintNotifiedAt = now
+  logger.warn('AudioContext suspended at playback — awaiting user gesture to unlock')
+  useToast().showToast(i18n.global.t('voice.tapToEnableAudio'), 'info')
 }
 
 /** One aborted or failed request shows nothing (#11802); a list that keeps failing is said (#24149). */

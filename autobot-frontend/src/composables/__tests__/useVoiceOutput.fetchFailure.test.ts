@@ -155,7 +155,8 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
     await speaking
 
     expect(newer).toEqual({ ok: true })
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 
   it('stays quiet after a failure, then a successful retry with voices', async () => {
@@ -170,6 +171,7 @@ describe('useVoiceOutput — voice-list fetch outcome (#11802)', () => {
     await useVoiceOutput().speak('second', true)
 
     expect(useVoiceProfiles().voices.value).toHaveLength(1)
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 })

@@ -38,18 +38,28 @@ def mark_synthetic(target: MutableMapping[str, str]) -> MutableMapping[str, str]
     return target
 
 
-def _sized_chunks(data: bytes, streamed: bool) -> bytes | None:
+def _starts_chunk(data: bytes, at: int) -> bool:
+    """Whether a chunk can begin at *at*: a printable ASCII id and a size that fits the rest of the file."""
+    if at + 8 > len(data) or not all(32 <= byte < 127 for byte in data[at : at + 4]):
+        return False
+    return struct.unpack_from("<I", data, at + 4)[0] <= len(data) - at - 8
+
+
+def _sized_chunks(data: bytes, declared: int) -> bytes | None:
     """*data*'s chunks with their true sizes; ``None`` when they do not add up to exactly the whole file.
 
-    A ``data`` size left as a streaming placeholder (all ones, or zero when the file's own size is one too) is
-    given the rest of the file, which is complete in memory.
+    A ``data`` size left as a streaming placeholder is given the rest of the file, which is complete in memory.
+    All ones is one. Zero is one when the file's own size (*declared*) is a placeholder too, or is right and no
+    chunk follows, so that all the rest is that chunk's audio.
     """
+    streamed, whole = declared in (0, _ALL_ONES), declared == len(data) - 8
     chunks = bytearray(data[12:])
     at = 12
     while at + 8 <= len(data):
         size = struct.unpack_from("<I", data, at + 4)[0]
         rest = len(data) - at - 8
-        if data[at : at + 4] == b"data" and (size == _ALL_ONES or (size == 0 and streamed)):
+        unsized = size == 0 and (streamed or (whole and not _starts_chunk(data, at + 8)))
+        if data[at : at + 4] == b"data" and (size == _ALL_ONES or unsized):
             size = rest
             struct.pack_into("<I", chunks, at - 8, size)
         if size > rest:
@@ -71,7 +81,7 @@ def mark_wav_synthetic(data: bytes) -> bytes:
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         return data
     declared = struct.unpack_from("<I", data, 4)[0]
-    chunks = _sized_chunks(data, declared in (0, _ALL_ONES))
+    chunks = _sized_chunks(data, declared)
     has_audio = b"data" in data[12:]
     if chunks is None or not (has_audio or declared == len(data) - 8):
         if has_audio:

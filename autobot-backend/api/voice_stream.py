@@ -211,13 +211,18 @@ async def _cancel_active_tts(
 ) -> None:
     """Cancel any active TTS task for barge-in interruption (#1031)."""
     cancel_event.set()
-    if tts_task and not tts_task.done():
-        tts_task.cancel()
+    await _stop_task(tts_task)
+    cancel_event.clear()
+
+
+async def _stop_task(task: asyncio.Task | None) -> None:
+    """Cancel *task* if it is still running, and wait until it has stopped."""
+    if task and not task.done():
+        task.cancel()
         try:
-            await tts_task
+            await task
         except asyncio.CancelledError:
             pass
-    cancel_event.clear()
 
 
 async def _start_tts_stream(
@@ -330,9 +335,12 @@ async def _handle_ws_message(
 
     elif msg_type == "speak":
         language = msg.get("language", "")
+        text = msg.get("text", "").strip()
+        if text:  # it replaces a "speak" still streaming; the sentence queue goes on
+            await _stop_task(tts_task)
         result = await _start_tts_stream(
             ws,
-            msg.get("text", "").strip(),
+            text,
             ctx["cancel_tts"],
             ctx["set_state"],
             ctx["get_state"],

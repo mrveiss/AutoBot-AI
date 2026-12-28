@@ -115,7 +115,8 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     await speak('hello', true)
 
     expect(fetchWithAuth).toHaveBeenCalled()
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 
   // #24149: a service that cannot be reached and a deployment without voices are told apart.
@@ -130,9 +131,9 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
 
   // #19866: a 404 naming one unknown voice is not a deployment without voices.
   it.each([
-    ['{"detail":{"code":"voice.not_found"}}', 0],
-    ['{"detail":"Not Found"}', 1],
-  ])('speak() on a 404 warns unless it is one unknown voice (%s)', async (body, toasts) => {
+    ['{"detail":{"code":"voice.not_found"}}', 'Speech is not available'],
+    ['{"detail":"Not Found"}', 'Text-to-speech is not available'],
+  ])('speak() on a 404 says no voices unless it is one unknown voice (%s)', async (body, notice) => {
     voicesRef.value = [{ id: 'v1' }]
     ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: false,
@@ -143,7 +144,8 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     const { speak } = useVoiceOutput()
     await speak('hello', true)
 
-    expect(mockShowToast).toHaveBeenCalledTimes(toasts)
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining(notice), 'warning')
   })
 })
 
@@ -182,7 +184,8 @@ describe('useVoiceOutput — concurrent voice checks (#11802)', () => {
     await Promise.all(inFlight)
 
     expect(mockFetchVoices).toHaveBeenCalledTimes(1)
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 
   it('does not claim "no voices" when fetchVoices reports a failed outcome', async () => {
