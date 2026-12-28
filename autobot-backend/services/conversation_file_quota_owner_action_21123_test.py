@@ -25,7 +25,7 @@ from services.approval_execution import action_needs_elevated_approver, is_serve
 from services.approval_gate_service import ApprovalGateService
 from services.kb_cleanup_proposals import BLOCKING_STATUSES
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
-from testkit.fake_approval_session import ApprovalClaimSession
+from testkit.fake_approval_session import ApprovalClaimSession, apply_update_claim
 from testkit.fake_result import FakeResult
 
 pytestmark = pytest.mark.asyncio
@@ -33,16 +33,21 @@ pytestmark = pytest.mark.asyncio
 _UNREADABLE = object()
 
 
-class _Session(ApprovalClaimSession):
-    """Also answers the question which requests of one requester stand already."""
+def _session() -> ApprovalClaimSession:
+    """Answers the approval gate, and the question which requests of one requester stand already."""
 
-    async def execute(self, statement, params=None, **kw):
+    def _answer(statement):
         columns = [c.key for c in statement.selected_columns] if getattr(statement, "is_select", False) else []
         if columns != ["context"]:
-            return await super().execute(statement, params, **kw)
+            return apply_update_claim(session, statement)
         asked_for = statement.compile().params["requested_by_agent_1"]
-        standing = [a for a in _requests(self) if a.requested_by_agent == asked_for and a.status in BLOCKING_STATUSES]
+        standing = [
+            a for a in _requests(session) if a.requested_by_agent == asked_for and a.status in BLOCKING_STATUSES
+        ]
         return FakeResult([a.context for a in standing])
+
+    session = ApprovalClaimSession(default_result=_answer)
+    return session
 
 
 def _requests(session) -> list[Approval]:
@@ -67,7 +72,7 @@ async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
     manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
     manager._initialize_schema()
     manager._invalidate_session_cache = AsyncMock()
-    session = _Session()
+    session = _session()
     seen = SimpleNamespace(manager=manager, session=session, chain=approval_chain, audit=[], audit_ok=True)
     seen.owners = {"s-a": "alice", "s-b": "bob", "s-c": None, "s-d": _UNREADABLE}
 
