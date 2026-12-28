@@ -19,7 +19,7 @@ def _sql_exhausted(**row) -> bool:
         "CREATE TABLE b (budget_mode TEXT, budget_limit REAL, budget_spent REAL, token_limit INT, tokens_spent INT)"
     )
     db.execute("INSERT INTO b VALUES (:budget_mode, :budget_limit, :budget_spent, :token_limit, :tokens_spent)", row)
-    return bool(db.execute(f"SELECT {BUDGET_EXHAUSTED_SQL} FROM b").fetchone()[0])  # nosec B608 -- module constant
+    return bool(db.execute(f"SELECT {BUDGET_EXHAUSTED_SQL} FROM b").fetchone()[0])  # nosec B608  # module constant
 
 
 @pytest.mark.parametrize("spent", [0, _LIMIT - 1, _LIMIT, _LIMIT + 1])

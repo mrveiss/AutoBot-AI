@@ -2484,6 +2484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/monitoring/app-logs/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_app_log_services_api_monitoring_app_logs_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/monitoring/dashboard": {
         parameters: {
             query?: never;
@@ -3119,6 +3135,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reboot_node_api_nodes__node_id__reboot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{node_id}/redis-command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_node_redis_command_api_nodes__node_id__redis_command_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6222,10 +6254,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** AppLogServicesResponse */
+        AppLogServicesResponse: {
+            /** Node Id */
+            node_id: string;
+            /** Services */
+            services: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** AppLogsResponse */
         AppLogsResponse: {
             /** Entries */
             entries: components["schemas"]["AppLogEntry"][];
+            /** Log Available */
+            log_available: boolean;
             /** Node Id */
             node_id: string;
             /** Page */
@@ -8036,6 +8079,11 @@ export interface components {
         };
         /** HealthResponse */
         HealthResponse: {
+            /**
+             * Autobot Users Database
+             * @default unknown
+             */
+            autobot_users_database: string;
             /** Database */
             database: string;
             /**
@@ -8058,6 +8106,11 @@ export interface components {
             nodes_total: number;
             /** Redis */
             redis: string;
+            /**
+             * Slm Users Database
+             * @default unknown
+             */
+            slm_users_database: string;
             /** Status */
             status: string;
             /** Uptime Seconds */
@@ -9267,6 +9320,28 @@ export interface components {
              * @default []
              */
             skipped: string[];
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NodeRedisCommandRequest */
+        NodeRedisCommandRequest: {
+            /** Command */
+            command: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** NodeRedisCommandResponse */
+        NodeRedisCommandResponse: {
+            /** Exit Code */
+            exit_code: number;
+            /** Node Id */
+            node_id: string;
+            /** Stderr */
+            stderr: string;
+            /** Stdout */
+            stdout: string;
             /** Success */
             success: boolean;
         } & {
@@ -18331,7 +18406,6 @@ export interface operations {
                 q?: string | null;
                 page?: number;
                 per_page?: number;
-                mcp_instance?: string | null;
             };
             header?: never;
             path?: never;
@@ -18345,6 +18419,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppLogsResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_log_services_api_monitoring_app_logs_services_get: {
+        parameters: {
+            query: {
+                node_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLogServicesResponse"];
                 };
             };
             422: {
@@ -19842,6 +19945,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_node_redis_command_api_nodes__node_id__redis_command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRedisCommandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRedisCommandResponse"];
                 };
             };
             422: {

@@ -52,7 +52,7 @@ const nodeOptions = computed(() =>
 )
 
 // Service types
-const serviceTypes = ['redis', 'chromadb', 'sqlite']
+const serviceTypes = ['redis', 'chromadb', 'sqlite', 'secrets']
 
 onMounted(async () => {
   await Promise.all([fetchBackups(), fleetStore.fetchNodes()])
@@ -80,6 +80,8 @@ async function handleCreateBackup(): Promise<void> {
     showCreateBackupDialog.value = false
     newBackup.value = { node_id: '', service_type: 'redis' }
     await fetchBackups()
+  } catch (e) {
+    showToast(`${t('backupsView.createFailed')}: ${errorText(e)}`, 'error')
   } finally {
     isCreatingBackup.value = false
   }
@@ -129,7 +131,7 @@ function getBackupStatusClass(state: string): string {
     case 'failed':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -186,7 +188,7 @@ function getNodeHostname(nodeId: string): string {
         <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr v-for="backup in backups" :key="backup.backup_id">
             <td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-autobot-text-primary">
-              {{ backup.backup_id.slice(0, 8) }}...
+              {{ backup.backup_id }}
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-primary">
               {{ getNodeHostname(backup.node_id) }}
@@ -210,6 +212,7 @@ function getNodeHostname(nodeId: string): string {
               <span :class="['px-2 py-1 text-xs font-medium rounded-full', getBackupStatusClass(backup.status)]">
                 {{ backup.status }}
               </span>
+              <p v-if="backup.error" class="mt-1 max-w-xs whitespace-normal text-xs text-autobot-text-secondary">{{ backup.error }}</p>
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
               {{ formatFleetDateTime(backup.started_at, '-') }}

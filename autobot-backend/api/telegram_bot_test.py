@@ -15,10 +15,14 @@ These verify the inbound path is actually reachable and dispatched:
 """
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
+from api import telegram_bot
 from initialization.router_registry.integration_routers import INTEGRATION_ROUTER_CONFIGS
+from services import telegram_bot_service as tbs
 
 
 class TestRouterRegistration:
@@ -37,8 +41,6 @@ class TestRouterRegistration:
         assert "api.telegram_bot" not in module_paths
 
     def test_telegram_router_exposes_routes(self):
-        from api import telegram_bot
-
         assert hasattr(telegram_bot, "router")
         paths = {route.path for route in telegram_bot.router.routes}
         assert "/telegram/webhook" in paths
@@ -178,3 +180,141 @@ class TestCaptionlessMediaRouting:
 
         assert captured["message"].content == "[document attachment]"
         assert captured.get("sent") is True
+
+
+class _NotJson(Exception):
+    """As the HTTP client's error for an answer that is no JSON: it has the HTTP status of the answer."""
+
+    status = 200
+
+
+class TestConfigurationIsAllOrNothing:
+    """#24100: Telegram agrees first, then all settings are stored in one step."""
+
+    BEFORE = {tbs.TELEGRAM_BOT_TOKEN_KEY: "sealed-before", tbs.TELEGRAM_INGEST_MODE_KEY: "polling"}
+    HOOK = "https://hook.example.com/api/telegram/webhook"
+
+    @pytest.fixture
+    def telegram(self, monkeypatch):
+        """Telegram accepts everything; ``calls`` is what it was asked and what was stored, in order."""
+        calls: list = []
+        stored = dict(self.BEFORE)
+
+        def _asked(name, answer=None):
+            async def _call(*_args):
+                calls.append(name)
+                return answer
+
+            return AsyncMock(side_effect=_call)
+
+        async def _mset(values):
+            calls.append("stored")
+            stored.update(values)
+
+        service = SimpleNamespace(get_me=_asked("getMe", {"id": 42}), set_webhook=_asked("setWebhook"))
+        redis = SimpleNamespace(mset=AsyncMock(side_effect=_mset))
+        monkeypatch.setattr(telegram_bot, "TelegramBotService", lambda **_kwargs: service)
+        monkeypatch.setattr(telegram_bot, "delete_webhook", _asked("deleteWebhook"))
+        monkeypatch.setattr(tbs, "get_redis_client", AsyncMock(return_value=redis))
+        monkeypatch.setattr(tbs, "seal_tagged", lambda value, context: f"sealed {value}")
+        return SimpleNamespace(service=service, redis=redis, stored=stored, calls=calls)
+
+    async def _configure(self, **settings):
+        return await telegram_bot.configure_telegram_bot(telegram_bot.TelegramBotConfigRequest(**settings))
+
+    async def _refused(self, **settings) -> HTTPException:
+        with pytest.raises(HTTPException) as refused:
+            await self._configure(bot_token="new", **settings)
+        return refused.value
+
+    @pytest.mark.asyncio
+    async def test_a_webhook_is_set_and_then_everything_is_stored(self, telegram):
+        answer = await self._configure(bot_token="new", webhook_url=self.HOOK)
+
+        url, secret = telegram.service.set_webhook.await_args.args
+        assert telegram.calls == ["getMe", "setWebhook", "stored"]
+        assert url == answer.webhook_url == self.HOOK and answer.ingest_mode == "webhook"
+        assert telegram.stored == {
+            tbs.TELEGRAM_BOT_TOKEN_KEY: "sealed new",
+            tbs.TELEGRAM_BOT_ID_KEY: "42",
+            tbs.TELEGRAM_INGEST_MODE_KEY: "webhook",
+            tbs.TELEGRAM_WEBHOOK_SECRET_KEY: f"sealed {secret}",
+        }
+
+    @pytest.mark.asyncio
+    async def test_selecting_polling_deletes_the_webhook(self, telegram):
+        answer = await self._configure(bot_token="new", ingest_mode="polling")
+
+        assert telegram.calls == ["getMe", "deleteWebhook", "stored"]
+        assert answer.webhook_url is None and telegram.stored[tbs.TELEGRAM_INGEST_MODE_KEY] == "polling"
+        assert tbs.TELEGRAM_WEBHOOK_SECRET_KEY not in telegram.stored
+
+    @pytest.mark.asyncio
+    async def test_no_verdict_on_the_token_is_a_503_and_stores_nothing(self, telegram):
+        """#23989: an outage says nothing about the token, so it is not reported as a wrong one."""
+        telegram.service.get_me.side_effect = telegram_bot.TelegramRequestFailed(503)
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert answer.status_code == 503 and "could not check" in answer.detail
+        assert telegram.stored == self.BEFORE and telegram.calls == []
+
+    @pytest.mark.asyncio
+    async def test_a_wrong_token_is_called_invalid(self, telegram):
+        telegram.service.get_me = AsyncMock(return_value=None)
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert answer.status_code == 400 and "Invalid" in answer.detail
+        assert telegram.stored == self.BEFORE and telegram.calls == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("failure", "code", "detail"),
+        [
+            (telegram_bot.TelegramRequestFailed(400), 400, telegram_bot._REFUSED),
+            (telegram_bot.TelegramRequestFailed(429), 503, telegram_bot._REFUSED),
+            (telegram_bot.TelegramRequestFailed(502), 503, telegram_bot._NO_ANSWER),
+            (telegram_bot.TelegramRequestFailed(), 503, telegram_bot._NO_ANSWER),
+            (TimeoutError(), 503, telegram_bot._NO_ANSWER),
+            (_NotJson("https://api.telegram.org/botnew/setWebhook"), 503, telegram_bot._NO_ANSWER),
+        ],
+    )
+    @pytest.mark.parametrize("mode", ["webhook", "polling"])
+    async def test_a_change_telegram_did_not_make_stores_nothing(self, telegram, mode, failure, code, detail):
+        step = telegram.service.set_webhook if mode == "webhook" else telegram_bot.delete_webhook
+        step.side_effect = failure
+        answer = await self._refused(ingest_mode=mode, webhook_url=self.HOOK if mode == "webhook" else None)
+
+        assert (answer.status_code, answer.detail) == (code, detail)
+        assert answer.__cause__ is None and answer.__suppress_context__, "the cause can quote the address"
+        assert telegram.stored == self.BEFORE
+
+    @pytest.mark.asyncio
+    async def test_settings_that_cannot_be_stored_are_reported_as_such(self, telegram):
+        telegram.redis.mset.side_effect = ConnectionError("down")
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_STORED)
+        assert telegram.stored == self.BEFORE
+
+    @pytest.mark.asyncio
+    async def test_settings_whose_storing_is_not_confirmed_are_not_called_unsaved(self, telegram):
+        """The store can have saved them before its answer was lost."""
+
+        async def _saved_but_no_answer(values):
+            telegram.stored.update(values)
+            raise ConnectionError("lost")
+
+        telegram.redis.mset.side_effect = _saved_but_no_answer
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert telegram.stored != self.BEFORE
+        assert "not known whether" in answer.detail and "save again" in answer.detail
+
+    @pytest.mark.asyncio
+    async def test_settings_that_cannot_be_encrypted_leave_telegram_as_it_is(self, telegram, monkeypatch):
+        monkeypatch.setattr(tbs, "seal_tagged", MagicMock(side_effect=ValueError("no key")))
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_ENCRYPTED)
+        assert telegram.calls == ["getMe"]
+        assert telegram.stored == self.BEFORE

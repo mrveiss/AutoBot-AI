@@ -464,6 +464,8 @@ async def _register_task(task_id: str, source_id: str | None) -> None:
     async with _tasks_lock:
         state = _create_initial_task_state_bound()
         state["source_id"] = source_id
+        if started_at := (await load_task_from_redis(task_id) or {}).get("started_at"):
+            state["started_at"] = started_at  # #18764: the supervisor's first save is the run's start
         indexing_tasks[task_id] = state
         await _save_task_to_redis_bound(task_id)
 

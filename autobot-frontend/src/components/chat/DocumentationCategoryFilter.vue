@@ -271,7 +271,7 @@ const selectDocumentation = () => {
 }
 
 .error-state {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .retry-btn {

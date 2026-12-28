@@ -60,7 +60,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ci_red_cause import first_failing_step  # noqa: E402
-from github_api import WatchdogApiError, WatchdogError, build_api  # noqa: E402
+from github_api import WatchdogApiError, WatchdogError, build_api, workflow_path, workflow_runs_path  # noqa: E402
 from issue_api import IssueApiError, IssueClient, list_issues  # noqa: E402
 from scheduled_failure_issues import (  # noqa: E402
     ISSUE_LABELS,
@@ -267,8 +267,7 @@ class SweepClient(IssueClient):
         params = {"event": query.event, "status": "completed", "per_page": RUNS_PER_QUERY}
         if query.branch:
             params["branch"] = query.branch
-        path = f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(file)}/runs?{urllib.parse.urlencode(params)}"
-        status, body = self.api.request("GET", path, None)
+        status, body = self.api.request("GET", workflow_runs_path(self.repo, file, **params), None)
         if status == 404:
             return []
         if status != 200 or not isinstance(body, dict):
@@ -314,8 +313,7 @@ class SweepClient(IssueClient):
 
     def workflow_age_days(self, file: str, now: Optional[datetime] = None) -> int:
         """Whole days since GitHub registered the workflow (``created_at``); 0 when not on the default branch."""
-        path = f"/repos/{self.repo}/actions/workflows/{urllib.parse.quote(file)}"
-        status, body = self.api.request("GET", path, None)
+        status, body = self.api.request("GET", workflow_path(self.repo, file), None)
         if status == 404:
             return 0
         if status != 200 or not isinstance(body, dict) or not body.get("created_at"):

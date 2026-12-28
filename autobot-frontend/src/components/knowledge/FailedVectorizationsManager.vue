@@ -169,7 +169,7 @@ onMounted(() => {
 .manager-header h3 {
   margin: var(--spacing-0);
   font-size: var(--text-xl);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -199,7 +199,7 @@ onMounted(() => {
 }
 
 .error-state {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .failed-jobs-list {
@@ -257,7 +257,7 @@ onMounted(() => {
   border-radius: var(--radius-md);
   margin-bottom: var(--spacing-4);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .job-error .icon {

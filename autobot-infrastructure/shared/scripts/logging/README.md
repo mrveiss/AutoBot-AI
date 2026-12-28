@@ -288,7 +288,7 @@ find logs/autobot-centralized/ -name "*.log" -printf "%s %p\n" | sort -rn | head
 ## 📈 Benefits Over Existing System
 
 ### Before Enhancement
-- ❌ Manual log collection across 5 VMs
+- ❌ Manual log collection on each machine
 - ❌ No real-time GPU regression detection
 - ❌ Scattered logs with no correlation
 - ❌ Limited performance analysis capabilities
@@ -309,7 +309,7 @@ find logs/autobot-centralized/ -name "*.log" -printf "%s %p\n" | sort -rn | head
 This enhanced centralized logging system is specifically designed to address:
 
 1. **Current GPU Performance Issues** (17% → 4-21% fluctuations)
-2. **Distributed VM Log Management** (5 VMs + main machine)
+2. **Distributed VM Log Management** (every machine that carries a role)
 3. **Real-Time Performance Monitoring**
 4. **Cross-System Correlation Analysis**
 5. **Automated Alert Generation**

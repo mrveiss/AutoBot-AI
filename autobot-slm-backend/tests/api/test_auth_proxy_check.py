@@ -25,9 +25,9 @@ loaded for REAL, with REAL fastapi + fastapi.security -- unlike
 tests/api/test_auth_logout.py, which stubs fastapi wholesale and therefore
 never exercises an HTTPException-raising path (a MagicMock "HTTPException"
 is not a real raisable exception; see that file's docstring). Only the
-heavy, unrelated dependencies (config, models.schemas, sqlalchemy,
-user_management.models.user) are stubbed -- exactly the ones services/auth.py
-never calls at runtime for the paths under test, only type-hints.
+heavy, unrelated dependencies are stubbed, by the shared loader in
+_real_auth_import.py -- exactly the ones services/auth.py never calls at
+runtime for the paths under test, only type-hints.
 
 api/auth.py's own proxy_check endpoint function is exercised separately,
 under an *identity*-decorator fastapi stub (mirrors
@@ -40,7 +40,6 @@ That block snapshots and restores sys.modules around the exec so nothing
 leaks into later test files (#11478/#11794/#14535).
 """
 
-import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,14 +49,10 @@ import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 
-# ---------------------------------------------------------------------------
-# Path setup
-# ---------------------------------------------------------------------------
-_BACKEND = Path(__file__).parent.parent.parent
-_ROOT = _BACKEND.parent
-sys.path.insert(0, str(_BACKEND))
-sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _real_auth_import import load_real_auth  # noqa: E402
 
+_BACKEND = Path(__file__).resolve().parents[2]
 _SECRET_KEY = "test-proxy-check-secret-key-32chars"  # pragma: allowlist secret
 _EXPIRE_MINUTES = 30
 
@@ -65,56 +60,11 @@ _EXPIRE_MINUTES = 30
 # Real-load services/auth.py with REAL fastapi/fastapi.security.
 #
 # Unlike test_auth_logout.py's bootstrap, "fastapi" and "fastapi.security"
-# are deliberately NOT in this stub set: get_current_user/require_permission
+# are deliberately NOT stubbed by the loader: get_current_user/require_permission
 # must raise genuine, catchable fastapi.HTTPException instances with real
 # status_code ints for this module's assertions to mean anything.
 # ---------------------------------------------------------------------------
-_PRE_BOOTSTRAP_MODULES = dict(sys.modules)
-
-_STUB_MODULE_NAMES = (
-    "models.schemas",
-    "models",
-    "models.database",
-    "user_management",
-    "user_management.models",
-    "user_management.models.user",
-    "sqlalchemy",
-    "sqlalchemy.ext",
-    "sqlalchemy.ext.asyncio",
-    "sqlalchemy.orm",
-)
-_REAL_LOADED_MODULE_NAMES = ("services.token_denylist", "services.auth")
-_BOOTSTRAP_MANAGED_MODULES = frozenset(("config", *_STUB_MODULE_NAMES, *_REAL_LOADED_MODULE_NAMES))
-
-_cfg_mod = MagicMock()
-_cfg_mod.settings = MagicMock()
-_cfg_mod.settings.secret_key = _SECRET_KEY
-_cfg_mod.settings.access_token_expire_minutes = _EXPIRE_MINUTES
-sys.modules["config"] = _cfg_mod
-
-for _mod_name in _STUB_MODULE_NAMES:
-    sys.modules[_mod_name] = MagicMock()
-
-_DENYLIST_PY = _BACKEND / "services" / "token_denylist.py"
-_dl_spec = importlib.util.spec_from_file_location("services.token_denylist", _DENYLIST_PY)
-_dl_mod = importlib.util.module_from_spec(_dl_spec)  # type: ignore[arg-type]
-_dl_spec.loader.exec_module(_dl_mod)  # type: ignore[union-attr]
-sys.modules["services.token_denylist"] = _dl_mod  # type: ignore[assignment]
-
-_AUTH_PY = _BACKEND / "services" / "auth.py"
-_auth_spec = importlib.util.spec_from_file_location("services.auth", _AUTH_PY)
-_auth_mod = importlib.util.module_from_spec(_auth_spec)  # type: ignore[arg-type]
-_auth_spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-sys.modules["services.auth"] = _auth_mod  # type: ignore[assignment]
-
-for _k in list(sys.modules):
-    if _k not in _BOOTSTRAP_MANAGED_MODULES:
-        continue
-    if _k not in _PRE_BOOTSTRAP_MODULES:
-        del sys.modules[_k]
-    elif sys.modules[_k] is not _PRE_BOOTSTRAP_MODULES[_k]:
-        sys.modules[_k] = _PRE_BOOTSTRAP_MODULES[_k]
-del _PRE_BOOTSTRAP_MODULES
+_auth_mod = load_real_auth(_SECRET_KEY, _EXPIRE_MINUTES)
 
 get_current_user = _auth_mod.get_current_user
 require_permission = _auth_mod.require_permission

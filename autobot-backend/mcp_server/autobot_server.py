@@ -55,6 +55,7 @@ from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import filter_non_private_results, is_non_private, non_private_where
@@ -381,7 +382,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
         Token format: ``<secret>:<scope1>,<scope2>`` — the secret portion is
         the Redis lookup key under ``mcp:token:by_secret:{secret}``.  On a
-        successful lookup ``last_used`` is updated in-place.
+        successful lookup ``last_used`` is updated in-place; a token removed meanwhile is refused (#24080).
 
         This method is called as a fallback when ``_validate_token()`` rejects
         the token (i.e. the secret does not match the static env-var secret).
@@ -410,12 +411,11 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
             if not scopes:
                 return None
 
-            # Update last_used timestamp
             record["last_used"] = time.time()
-            await redis.set(key, json.dumps(record, ensure_ascii=False))
-            return scopes
+            kept = await redis.set(key, json.dumps(record, ensure_ascii=False), xx=True)
+            return scopes if kept else None
         except Exception as exc:
-            logger.warning("_validate_redis_token: unexpected error: %s", exc)
+            logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None
 
     @staticmethod

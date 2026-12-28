@@ -138,7 +138,6 @@ route:autobot-backend/api/a2a_trust.py:POST /trust/grant	#10603
 route:autobot-backend/api/adapters.py:GET /{adapter_type}/models	#10603
 route:autobot-backend/api/adapters.py:GET /{adapter_type}/test	#10603
 route:autobot-backend/api/adapters.py:POST /ollama/pull	#10603
-route:autobot-backend/api/admin_oauth_bundle_strip.py:POST /oauth-bundle-strip/requests	#10603
 route:autobot-backend/api/admin_orphan_storage.py:POST /orphan-storage/deletion-requests	#10603
 route:autobot-backend/api/admin_retention_policies.py:DELETE /retention-policies/{policy_type}	#10603
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies/{policy_type}	#10603
@@ -784,7 +783,6 @@ route:autobot-backend/api/a2a.py:GET /tasks	#20970
 route:autobot-backend/api/a2a.py:POST /tasks	#20970
 route:autobot-backend/api/adapters.py:DELETE /agent/{agent_id}/override	#20970
 route:autobot-backend/api/adapters.py:POST /agent/{agent_id}/override	#20970
-route:autobot-backend/api/admin_oauth_bundle_strip.py:GET /oauth-bundle-strip	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies	#20971
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-settings	#20971
 route:autobot-backend/api/admin_retention_policies.py:POST /retention-policies	#20971
@@ -1075,8 +1073,6 @@ route:autobot-backend/api/logs.py:GET /search	#20974
 route:autobot-backend/api/logs.py:GET /sources	#20974
 route:autobot-backend/api/mcp_registry.py:GET /cache/stats	#20970
 route:autobot-backend/api/mcp_registry.py:GET /tools/{bridge_name}/{tool_name}	#20970
-route:autobot-backend/api/mcp_token_admin.py:GET /tokens	#20971
-route:autobot-backend/api/mcp_token_admin.py:POST /tokens	#20971
 route:autobot-backend/api/memory.py:DELETE /relations	#20975
 route:autobot-backend/api/memory.py:GET /graph	#20975
 route:autobot-backend/api/memory.py:GET /search	#20975

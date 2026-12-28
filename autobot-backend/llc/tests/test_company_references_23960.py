@@ -168,7 +168,9 @@ async def test_a_changed_item_takes_its_own_sprint_and_goal(factory) -> None:  #
     item = _item("a")
     await _add(factory, item)
     async with factory() as session:
-        await WorkItemService().update(session, str(item.id), sprint_id=str(SPRINT), goal_id=str(GOAL))
+        await WorkItemService().update(
+            session, str(item.id), sprint_id=str(SPRINT), goal_id=str(GOAL), company_id=str(OURS)
+        )
         await session.commit()
 
     (changed,) = await _rows(factory, LLCWorkItem)

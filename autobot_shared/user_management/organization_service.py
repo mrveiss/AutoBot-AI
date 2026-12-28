@@ -25,7 +25,6 @@ Business logic for organization (tenant) management operations.
 Used in multi_company and provider deployment modes.
 """
 
-import asyncio
 import uuid
 from typing import ClassVar, List
 
@@ -39,6 +38,7 @@ from autobot_shared.slug import url_slug
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.models.audit import (
     AuditResourceType,
     IdentityAuditAction,
@@ -366,9 +366,7 @@ class OrganizationService(BaseService):
         result = await self.session.execute(
             select(func.count())
             .select_from(self.user_model)
-            .where(self.user_model.org_id == org_id)
-            .where(self.user_model.is_active.is_(True))
-            .where(self.user_model.deleted_at.is_(None))
+            .where(self.user_model.org_id == org_id, *usable_account_criteria(self.user_model))
         )
         return result.scalar() or 0
 
@@ -422,12 +420,10 @@ class OrganizationService(BaseService):
         if not org:
             raise OrganizationNotFoundError(f"Organization {org_id} not found")
 
-        # Issue #619: Parallelize independent async operations
-        user_count, team_count, can_add = await asyncio.gather(
-            self.get_user_count(org_id),
-            self.get_team_count(org_id),
-            self.can_add_user(org_id),
-        )
+        # One after the other: a session cannot run two queries at the same time (#24086).
+        user_count = await self.get_user_count(org_id)
+        team_count = await self.get_team_count(org_id)
+        can_add = await self.can_add_user(org_id)
 
         return {
             "organization_id": str(org_id),

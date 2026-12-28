@@ -6,13 +6,15 @@
 
 The handoff runs after the response, because transcribing a long video outlasts any proxy timeout; the
 client polls the session. A failed handoff keeps the file, so it can be completed again. So can one whose
-worker went away, once it has sat for the session TTL; until then it's taken to be still running.
+worker went away: a running handoff renews its session, and one not renewed for the session TTL is taken as lost.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+from functools import partial
+from typing import Callable
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 
@@ -39,7 +41,11 @@ def _refusal(status: int, code: str, exc: Exception) -> HTTPException:
 
 
 def _owner(request: Request) -> str:
-    user = get_auth_middleware().get_user_from_request(request) or {}
+    return _owner_id(get_auth_middleware().get_user_from_request(request))
+
+
+def _owner_id(user: dict | None) -> str:
+    user = user or {}
     owner = user.get("user_id") or user.get("username")
     if not owner:
         raise HTTPException(status_code=403, detail="The upload cannot be attributed to a person")
@@ -47,8 +53,12 @@ def _owner(request: Request) -> str:
 
 
 def _session(upload_id: str, request: Request) -> uploads.UploadSession:
+    return _session_of(upload_id, _owner(request))
+
+
+def _session_of(upload_id: str, owner: str) -> uploads.UploadSession:
     try:
-        return uploads.get_upload_session(upload_id, _owner(request))
+        return uploads.get_upload_session(upload_id, owner)
     except uploads.UploadSessionNotFound as exc:
         raise HTTPException(status_code=404, detail="No such upload") from exc
 
@@ -157,22 +167,31 @@ async def put_chunk(
     return uploads.describe_upload(session)
 
 
-async def _hand_to_document(kb, request: Request, session: uploads.UploadSession) -> dict:
+async def _hand_to_document(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> dict:
     from api.knowledge import ingest_uploaded_document
 
     params = session.params
     content = await asyncio.to_thread(uploads.staged_path(session).read_bytes)
     reply = await ingest_uploaded_document(
-        kb, request, session.filename, content, params["title"], params["category"], params["tags"]
+        kb,
+        request,
+        session.filename,
+        content,
+        params["title"],
+        params["category"],
+        params["tags"],
+        user=user,
+        whole=True,  # a part is a failure here: the staged file goes after a success
     )
     return {"document_id": reply.document_id, "word_count": reply.word_count}
 
 
-async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
+async def _hand_to_transcript(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> dict:
     from api.knowledge import _ingest_audio_source
 
     params = session.params
     reply = await _ingest_audio_source(
+        req=request,
         kb_to_use=kb,
         source=os.fspath(uploads.staged_path(session)),
         title=params["title"],
@@ -180,6 +199,7 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
         tags=params["tags"],
         whisper_model=params["whisper_model"],
         language=params["language"],
+        user=user,
     )
     result = {"document_id": reply.document_id, "word_count": reply.word_count}
     if reply.no_speech:  # the staged file goes after this: the person has to be told now
@@ -189,7 +209,7 @@ async def _hand_to_transcript(kb, session: uploads.UploadSession) -> dict:
 
 def _failure_code(exc: Exception) -> str:
     """Stored and shown to the person, so it's a code, never an exception's text."""
-    code = getattr(exc, "code", None)
+    code = getattr(exc, "code", None) or getattr(exc, "detail_code", None)  # the latter: an UploadRejection
     if code is not None:
         return str(getattr(code, "value", code))
     if isinstance(exc, uploads.UploadRejected):
@@ -197,18 +217,39 @@ def _failure_code(exc: Exception) -> str:
     return "upload.handoff_failed"
 
 
-async def _hand_over(kb, request: Request, session: uploads.UploadSession) -> None:
+async def _keep_renewed(session: uploads.UploadSession) -> None:
+    """Until cancelled: this handoff is still running, however long it takes (#24053)."""
+    while True:
+        await asyncio.sleep(uploads.SESSION_TTL_S / 4)
+        try:
+            if not await asyncio.to_thread(uploads.renew_handoff, session):
+                return
+        except Exception as exc:  # tried again long before the session counts as lost
+            logger.warning("Upload %s: its handoff could not be renewed: %s", session.id, type(exc).__name__)
+
+
+async def _hand_over(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> None:
+    renewal = asyncio.create_task(_keep_renewed(session), name="upload-handoff-renewal")
+    try:
+        record = await _handed_over(kb, request, session, user)
+    finally:
+        renewal.cancel()
+    if not await asyncio.to_thread(record):
+        logger.warning("Upload %s: another handoff took over, so this one's result is not recorded", session.id)
+
+
+async def _handed_over(kb, request: Request, session: uploads.UploadSession, user: dict | None) -> Callable[[], bool]:
+    """Hand the file over; how to record the way it went."""
     try:
         await asyncio.to_thread(uploads.verify_checksum, session)
         if session.params["target"] == "document":
-            result = await _hand_to_document(kb, request, session)
+            result = await _hand_to_document(kb, request, session, user)
         else:
-            result = await _hand_to_transcript(kb, session)
+            result = await _hand_to_transcript(kb, request, session, user)
     except Exception as exc:  # recorded for the person polling; the file stays for another try
         logger.exception("Upload %s could not be handed over", session.id)
-        uploads.record_handoff_failure(session, _failure_code(exc))
-        return
-    uploads.record_handoff(session, result)
+        return partial(uploads.record_handoff_failure, session, _failure_code(exc))
+    return partial(uploads.record_handoff, session, result)
 
 
 @router.post("/{upload_id}/complete", status_code=202)
@@ -221,7 +262,8 @@ async def complete_upload(
     """Every byte is here: check it, and hand it to the knowledge base. Poll the session for the result."""
     from api.knowledge import get_or_create_knowledge_base
 
-    session = _session(upload_id, request)
+    user = get_auth_middleware().get_user_from_request(request)  # once: the sign-in may end before the handoff
+    session = await asyncio.to_thread(_session_of, upload_id, _owner_id(user))
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:
         raise HTTPException(status_code=503, detail="Knowledge base not initialized")
@@ -231,7 +273,7 @@ async def complete_upload(
         raise HTTPException(status_code=409, detail={"received": exc.received}) from exc
     except (uploads.UploadRejected, uploads.UploadBusy) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    background.add_task(_hand_over, kb, request, session)
+    background.add_task(_hand_over, kb, request, session, user)
     return uploads.describe_upload(session)
 
 
