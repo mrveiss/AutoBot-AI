@@ -38,6 +38,7 @@ from autobot_shared.slug import url_slug
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.audit_rows import audit_row
 from autobot_shared.user_management.base_service import BaseService, TenantContext
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.models.audit import (
     AuditResourceType,
     IdentityAuditAction,
@@ -365,9 +366,7 @@ class OrganizationService(BaseService):
         result = await self.session.execute(
             select(func.count())
             .select_from(self.user_model)
-            .where(self.user_model.org_id == org_id)
-            .where(self.user_model.is_active.is_(True))
-            .where(self.user_model.deleted_at.is_(None))
+            .where(self.user_model.org_id == org_id, *usable_account_criteria(self.user_model))
         )
         return result.scalar() or 0
 

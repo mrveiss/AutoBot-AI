@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.user_service_errors import SessionReassignError, SessionStoreWriteError
 from chat_history.file_io import run_in_chat_io_executor
 from chat_history.session_listing import _extract_chat_id_from_filename
@@ -124,8 +125,7 @@ async def admin_fallback(db: AsyncSession, user_id: uuid.UUID) -> Optional[uuid.
     """The earliest-created active platform admin other than *user_id*, or None."""
     stmt = (
         select(User.id)
-        .where(User.id != user_id, User.deleted_at.is_(None))
-        .filter_by(is_active=True, is_platform_admin=True)
+        .where(User.id != user_id, User.is_platform_admin.is_(True), *usable_account_criteria(User))
         .order_by(User.created_at, User.id)
         .limit(1)
     )
