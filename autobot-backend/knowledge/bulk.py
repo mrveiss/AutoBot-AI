@@ -160,7 +160,7 @@ class BulkOperationsMixin:
         audit_actor: str,
     ) -> List[Dict[str, Any]]:
         """Get and filter facts for export; both reads keep quarantined facts and audit it (#19163, #24169)."""
-        if fact_ids:
+        if fact_ids is not None:  # an empty choice is none, not all
             chosen = await self._get_facts_by_ids(fact_ids)
             facts = await apply_quarantine(chosen, True, audit_actor, surface="kb.export_facts")
         else:

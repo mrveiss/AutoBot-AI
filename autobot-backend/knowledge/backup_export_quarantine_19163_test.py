@@ -87,7 +87,7 @@ async def test_export_facts_keeps_the_marker_even_when_metadata_is_dropped(inclu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("chosen, held", [(["good", "held"], ["held"]), (["good"], [])])
+@pytest.mark.parametrize("chosen, held", [(["good", "held"], ["held"]), (["good"], []), ([], [])])
 async def test_an_export_of_chosen_facts_keeps_the_marker_and_audits_once(chosen, held):
     """#24169: the facts are read one by one there, so ``get_all_facts`` does not write the entry for them."""
     kb = _KB()
