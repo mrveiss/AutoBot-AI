@@ -83,7 +83,7 @@ describe('man-page titles at each call site (#21037)', () => {
     const results = await repository.searchKnowledge({ query: 'gettext' })
     const panel = mount(KBSearchResultPanel, {
       props: { results, query: 'gettext', loading: false, repository },
-      global: { plugins: [i18n()], stubs: { Icon: true } },
+      global: { plugins: [i18n()], stubs: { Icon: true, KnowledgeShareAction: true } },
     })
     expect(panel.find('.result-title').text()).toBe(SHOWN)
   })

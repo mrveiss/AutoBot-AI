@@ -1,543 +1,230 @@
+<!--
+  Copyright 2025-2026 mrveiss
+  SPDX-License-Identifier: Apache-2.0
+
+  ShareKnowledgeDialog — who a knowledge entry is shared with (#679, #18906). Each add and remove
+  is sent at once. People are found by search; the teams offered are the person's own.
+-->
 <template>
   <BaseModal
     :close-label="t('ui.modal.closeDialog')"
     :model-value="isOpen"
-    :title="$t('knowledge.share.title', { name: factTitle })"
+    :title="t('knowledge.share.title', { name: factTitle })"
     size="md"
-    @close="closeDialog"
+    scrollable
+    @close="emit('close')"
   >
-    <template #title>
-      <span class="modal-title-inner">
-        <Icon name="share-alt" /> {{ $t('knowledge.share.title', { name: factTitle }) }}
-      </span>
-    </template>
+    <div class="flex flex-col gap-4">
+      <BaseAlert v-if="error" variant="error">{{ error }}</BaseAlert>
 
-        <!-- Search for users/groups -->
-        <div class="search-section">
-          <label for="share-search">{{ $t('knowledge.share.shareWith') }}</label>
-          <div class="search-input-wrapper">
-            <Icon name="search" class="search-icon" />
-            <input
-              id="share-search"
-              v-model="searchQuery"
-              type="text"
-              :placeholder="$t('knowledge.share.searchPlaceholder')"
-              class="search-input"
-              @input="handleSearch"
-            />
-          </div>
-        </div>
+      <BaseInput
+        :model-value="searchQuery"
+        :label="t('knowledge.share.shareWith')"
+        :placeholder="t('knowledge.share.searchPlaceholder')"
+        @update:model-value="search"
+      />
 
-        <!-- Search results -->
-        <div
-          v-if="searching || searchError || searchResults.length > 0 || showNoResults"
-          class="search-results"
-        >
-          <div v-if="searching" class="search-status">
-            <Icon name="spinner" class="animate-spin" />
-            {{ $t('knowledge.share.searching') }}
-          </div>
-          <div v-else-if="searchError" class="search-status search-status--error">
-            <Icon name="exclamation-circle" />
-            {{ searchError }}
-          </div>
-          <div v-else-if="showNoResults" class="search-status">
-            {{ $t('knowledge.share.noResults') }}
-          </div>
-          <div
-            v-for="result in searchResults"
-            v-else
-            :key="`${result.type}-${result.id}`"
-            class="search-result-item"
-            @click="addEntity(result)"
-          >
-            <Icon :name="result.type === 'user' ? 'user' : 'users'" />
-            <span class="result-name">{{ result.name }}</span>
-            <span class="result-type">{{ result.type === 'user' ? $t('knowledge.share.user') : $t('knowledge.share.team') }}</span>
-          </div>
-        </div>
+      <BaseAlert v-if="searchError" variant="error">{{ searchError }}</BaseAlert>
+      <div role="status" class="text-sm text-[var(--muted)]">
+        <p v-if="searching" class="m-0">{{ t('knowledge.share.searching') }}</p>
+        <template v-else-if="searched">
+          <p v-if="capped" class="m-0">{{ t('knowledge.share.moreResults', { count: USER_SEARCH_LIMIT }) }}</p>
+          <p v-else-if="candidates.length === 0" class="m-0">{{ t('knowledge.share.noResults') }}</p>
+          <span v-if="candidates.length" class="sr-only">
+            {{ t('knowledge.share.resultCount', { count: candidates.length }) }}
+          </span>
+        </template>
+      </div>
+      <ul v-if="candidates.length" class="m-0 flex list-none flex-col gap-1 p-0">
+        <li v-for="user in candidates" :key="user.id">
+          <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add" @click="add(user.id)">
+            <Icon name="user" aria-hidden="true" />{{ user.name }}
+          </BaseButton>
+        </li>
+      </ul>
 
-        <!-- Current access list -->
-        <div class="current-access">
-          <h4>{{ $t('knowledge.share.currentAccess') }}</h4>
-          <div v-if="currentAccess.length === 0" class="empty-state">
-            {{ $t('knowledge.share.noAccess') }}
-          </div>
-          <div v-else class="access-list">
-            <div
-              v-for="access in currentAccess"
-              :key="`${access.type}-${access.id}`"
-              class="access-item"
+      <section v-if="teamCandidates.length">
+        <h4 class="mb-2 mt-0 text-[var(--text)]">{{ t('knowledge.share.yourTeams') }}</h4>
+        <ul class="m-0 flex list-none flex-col gap-1 p-0">
+          <li v-for="team in teamCandidates" :key="team.id">
+            <BaseButton variant="ghost" size="sm" :disabled="loading" data-testid="share-add-team" @click="addTeam(team.id)">
+              <Icon name="users" aria-hidden="true" />{{ team.name }}
+            </BaseButton>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h4 class="mb-2 mt-0 text-[var(--text)]">{{ t('knowledge.share.currentAccess') }}</h4>
+        <p v-if="audience" class="m-0 text-sm text-[var(--muted)]" data-testid="share-audience">{{ audience }}</p>
+        <ul v-if="shares.length" class="m-0 flex list-none flex-col gap-1 p-0">
+          <li v-for="share in shares" :key="`${share.type}-${share.id}`" class="flex items-center gap-2 text-[var(--text)]">
+            <Icon :name="share.type === 'user' ? 'user' : 'users'" aria-hidden="true" />
+            <span class="flex-1">{{ share.name }}</span>
+            <span class="text-xs text-[var(--muted)]">
+              {{ share.type === 'user' ? t('knowledge.share.user') : t('knowledge.share.team') }}
+            </span>
+            <BaseButton
+              variant="ghost"
+              size="sm"
+              :disabled="loading"
+              :aria-label="t('knowledge.share.removeAccess', { name: share.name })"
+              data-testid="share-remove"
+              @click="remove(share)"
             >
-              <div class="access-info">
-                <Icon :name="access.type === 'user' ? 'user' : 'users'" />
-                <span class="access-name">{{ access.name }}</span>
-                <span class="access-type">{{ access.type === 'user' ? $t('knowledge.share.user') : $t('knowledge.share.team') }}</span>
-              </div>
-              <div class="access-controls">
-                <select
-                  v-model="access.permission"
-                  class="permission-select"
-                  @change="handlePermissionChange(access)"
-                >
-                  <option value="read">{{ $t('knowledge.share.read') }}</option>
-                  <option value="write">{{ $t('knowledge.share.write') }}</option>
-                  <option value="admin">{{ $t('knowledge.share.admin') }}</option>
-                </select>
-                <button
-                  class="remove-button"
-                  @click="removeEntity(access)"
-                  :aria-label="$t('knowledge.share.removeAccess')"
-                >
-                  <Icon name="trash-alt" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-    <template #actions>
-        <BaseButton variant="secondary" @click="closeDialog">
-          {{ $t('knowledge.share.cancel') }}
-        </BaseButton>
-        <BaseButton
-          @click="saveChanges"
-          :disabled="saving || !hasChanges"
-        >
-          <Icon name="spinner" class="animate-spin" />
-          <Icon name="save" />
-          {{ saving ? $t('knowledge.share.saving') : $t('knowledge.share.saveChanges') }}
-        </BaseButton>
-    </template>
+              <Icon name="trash-alt" aria-hidden="true" />
+            </BaseButton>
+          </li>
+        </ul>
+      </section>
+    </div>
   </BaseModal>
 </template>
 
 <script setup lang="ts">
-import Icon from '@/components/ui/Icon.vue'
-import { BaseModal, BaseButton } from '@autobot/ui'
-import { ref, computed, watch } from 'vue'
-import { displayNameOf } from '@/utils/displayName'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, isHttpError } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { useKnowledgeCollaboration } from '@/composables/useKnowledgeCollaboration'
+import type { AccessInfo } from '@/composables/useKnowledgeCollaboration'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
-const { t } = useI18n()
-const { confirm } = useConfirmDialog()
-const logger = createLogger('ShareKnowledgeDialog')
-
-/**
- * Share Knowledge Dialog Component
- *
- * Issue #679: Dialog for sharing knowledge with users and groups.
- * Issue #2072: Replaced mock user search data with real API call.
- * Issue #3984: Fetch user/group names from API instead of displaying IDs.
- */
-
-// Types
-interface ShareEntity {
+interface Named {
   id: string
   name: string
-  type: 'user' | 'group'
-  permission?: 'read' | 'write' | 'admin'
 }
+type Share = Named & { type: 'user' | 'group' }
 
-interface Props {
-  isOpen: boolean
-  factId: string
-  factTitle: string
-  currentUsers?: string[]
-  currentGroups?: string[]
-}
+/** The server-side cap on one user search. */
+const USER_SEARCH_LIMIT = 50
+/** Access levels the server's read check grants to every signed-in user, whatever the visibility. */
+const OPEN_ACCESS_LEVELS = ['general', 'autobot']
 
-const props = withDefaults(defineProps<Props>(), {
-  currentUsers: () => [],
-  currentGroups: () => [],
-})
+const props = defineProps<{ isOpen: boolean; factId: string; factTitle: string }>()
+const emit = defineEmits<{ close: [] }>()
 
-// Emits
-const emit = defineEmits<{
-  'close': []
-  'save': [users: string[], groups: string[], permissions: Record<string, string>]
-}>()
+const { t } = useI18n()
+const logger = createLogger('ShareKnowledgeDialog')
+const { shareKnowledge, unshareKnowledge, getAccessInfo, loading, error } = useKnowledgeCollaboration()
 
-// State
+const access = ref<AccessInfo | null>(null)
+const names = ref<Record<string, string>>({})
 const searchQuery = ref('')
-const searchResults = ref<ShareEntity[]>([])
-const currentAccess = ref<ShareEntity[]>([])
-const saving = ref(false)
-const originalAccess = ref<ShareEntity[]>([])
+const found = ref<Named[]>([])
 const searching = ref(false)
 const searchError = ref<string | null>(null)
-const showNoResults = ref(false)
+const searched = ref(false)
+const capped = ref(false)
+const myTeams = ref<Named[]>([])
 
-// Cache for user/group lookups to avoid repeated API calls
-const entityCache = new Map<string, ShareEntity>()
-
-// Computed
-const hasChanges = computed(() => {
-  return JSON.stringify(currentAccess.value) !== JSON.stringify(originalAccess.value)
+const shares = computed<Share[]>(() => {
+  const named = (type: Share['type']) => (id: string) => ({ id, type, name: names.value[id] || id })
+  return [
+    ...(access.value?.shared_with ?? []).map(named('user')),
+    ...(access.value?.group_ids ?? []).map(named('group')),
+  ]
 })
-
-// Methods
-const fetchEntityName = async (id: string, type: 'user' | 'group'): Promise<string> => {
-  const cacheKey = `${type}:${id}`
-
-  // Check cache first
-  if (entityCache.has(cacheKey)) {
-    return entityCache.get(cacheKey)?.name || id
-  }
-
-  try {
-    let displayName = id
-    if (type === 'user') {
-      const userData = await apiClient.call('get', '/api/user-management/users/{user_id}', { path: { user_id: id } })
-      if (userData) {
-        // #14939: the shared ladder -- no email rung, which put addresses where names go.
-        displayName = displayNameOf(userData, id)
-      }
-    } else {
-      const groupData = await apiClient.call('get', '/api/user-management/teams/{team_id}', { path: { team_id: id } })
-      if (groupData) {
-        displayName = groupData.name || id
-      }
-    }
-
-    // Cache the result
-    entityCache.set(cacheKey, { id, name: displayName, type })
-    return displayName
-  } catch (err) {
-    logger.warn(`Failed to fetch ${type} details for ${id}: %o`, err)
-    return id
-  }
-}
-
-const initializeAccessList = async () => {
-  const accessList: ShareEntity[] = []
-
-  // Add users with fetched names
-  for (const userId of props.currentUsers) {
-    const name = await fetchEntityName(userId, 'user')
-    accessList.push({
-      id: userId,
-      name,
-      type: 'user',
-      permission: 'read',
-    })
-  }
-
-  // Add groups with fetched names
-  for (const groupId of props.currentGroups) {
-    const name = await fetchEntityName(groupId, 'group')
-    accessList.push({
-      id: groupId,
-      name,
-      type: 'group',
-      permission: 'read',
-    })
-  }
-
-  currentAccess.value = accessList
-  originalAccess.value = JSON.parse(JSON.stringify(accessList))
-}
-
-// Initialize access list from props. Declared AFTER initializeAccessList: `immediate`
-// runs the callback during setup, and a dialog mounted open used to reach the const
-// before its initialisation (ReferenceError, #18694).
-watch(
-  () => [props.currentUsers, props.currentGroups, props.isOpen],
-  () => {
-    if (props.isOpen) {
-      initializeAccessList()
-    }
-  },
-  { immediate: true }
+const candidates = computed(() =>
+  found.value.filter((user) => user.id !== access.value?.owner_id && !access.value?.shared_with.includes(user.id)),
 )
 
-const handleSearch = async () => {
-  const query = searchQuery.value
-  if (query.length < 2) {
-    searchResults.value = []
-    searchError.value = null
-    showNoResults.value = false
-    return
+const teamCandidates = computed(() =>
+  access.value ? myTeams.value.filter((team) => !access.value?.group_ids.includes(team.id)) : [],
+)
+/** Who reads the entry beyond the shares listed below it, or that nobody else does. */
+const audience = computed(() => {
+  const visibility = access.value?.visibility
+  if (!visibility) return null
+  if (OPEN_ACCESS_LEVELS.includes(access.value?.access_level ?? '')) return t('knowledge.share.everyoneReads')
+  if (visibility === 'organization') return t('knowledge.share.organisationReads')
+  if (visibility === 'public' || visibility === 'system') return t('knowledge.share.everyoneReads')
+  return shares.value.length ? null : t('knowledge.share.noAccess')
+})
+
+/** The user search answers 400 to a caller who belongs to no organisation. */
+function searchFailure(err: unknown): string {
+  const noOrganisation = isHttpError(err) && err.status === 400
+  return t(noOrganisation ? 'knowledge.share.noOrganisation' : 'knowledge.share.searchError')
+}
+
+async function searchUsers(query: string) {
+  return (await apiClient.call('get', '/api/user-management/users/search', {
+    query: { q: query, limit: USER_SEARCH_LIMIT },
+  })) as { users: Named[]; available: boolean; message?: string }
+}
+
+function remember(entries: Named[]): void {
+  for (const entry of entries) names.value[entry.id] = entry.name
+}
+
+// Names come from the two lists an ordinary user may read: the organisation's users and their
+// own teams. An id that is in neither stays on screen as the id.
+async function loadNames(): Promise<void> {
+  const [users, teams] = await Promise.allSettled([
+    searchUsers(''),
+    apiClient.call('get', '/api/user-management/teams/my-teams'),
+  ])
+  if (users.status === 'fulfilled') remember(users.value.users)
+  else {
+    logger.warn('User names could not be read: %o', users.reason)
+    searchError.value = searchFailure(users.reason)
   }
+  if (teams.status === 'fulfilled') {
+    myTeams.value = teams.value as Named[]
+    remember(myTeams.value)
+  } else logger.warn('Teams could not be read: %o', teams.reason)
+}
 
-  searching.value = true
-  searchError.value = null
-  showNoResults.value = false
-  searchResults.value = []
-
+/** Run one change or read; the composable holds the message of a failure and the dialog shows it. */
+async function attempt(action: () => Promise<unknown>): Promise<void> {
   try {
-    const response = (await apiClient.call('get', '/api/user-management/users/search', {
-      query: { q: query, limit: 10 },
-    })) as { users: ShareEntity[]; available: boolean; message?: string }
-
-    if (!response.available) {
-      searchError.value = response.message || t('knowledge.share.searchUnavailable')
-      logger.debug('User search not available: %s', response.message)
-      return
-    }
-
-    searchResults.value = response.users
-    showNoResults.value = response.users.length === 0
+    await action()
+    access.value = await getAccessInfo(props.factId)
   } catch (err) {
-    logger.error('User search failed: %o', err)
-    searchError.value = t('knowledge.share.searchError')
-  } finally {
-    searching.value = false
+    logger.warn('Sharing request failed: %o', err)
   }
 }
 
-const addEntity = (entity: ShareEntity) => {
-  // Check if already in list
-  const exists = currentAccess.value.some(
-    (a) => a.id === entity.id && a.type === entity.type
-  )
+const add = (userId: string) => attempt(() => shareKnowledge(props.factId, { user_ids: [userId] }))
+const addTeam = (teamId: string) => attempt(() => shareKnowledge(props.factId, { group_ids: [teamId] }))
+const remove = (share: Share) => attempt(() => unshareKnowledge(props.factId, share.id, share.type))
 
-  if (!exists) {
-    currentAccess.value.push({
-      ...entity,
-      permission: 'read',
-    })
-  }
-
-  // Clear search
-  searchQuery.value = ''
-  searchResults.value = []
+async function search(query: string): Promise<void> {
+  searchQuery.value = query
+  found.value = []
   searchError.value = null
-  showNoResults.value = false
-}
-
-const removeEntity = (entity: ShareEntity) => {
-  currentAccess.value = currentAccess.value.filter(
-    (a) => !(a.id === entity.id && a.type === entity.type)
-  )
-}
-
-const handlePermissionChange = (_entity: ShareEntity) => {
-  // Permission changes are already bound via v-model
-  // Permissions are updated automatically via v-model binding
-}
-
-const saveChanges = async () => {
-  saving.value = true
-
+  searched.value = false
+  capped.value = false
+  searching.value = query.length >= 2
+  if (!searching.value) return
   try {
-    const users = currentAccess.value
-      .filter((a) => a.type === 'user')
-      .map((a) => a.id)
-
-    const groups = currentAccess.value
-      .filter((a) => a.type === 'group')
-      .map((a) => a.id)
-
-    const permissions: Record<string, string> = {}
-    currentAccess.value.forEach((a) => {
-      permissions[`${a.type}:${a.id}`] = a.permission || 'read'
-    })
-
-    emit('save', users, groups, permissions)
-
-    // Update original to match current (changes saved)
-    originalAccess.value = JSON.parse(JSON.stringify(currentAccess.value))
-  } finally {
-    saving.value = false
-  }
-}
-
-const closeDialog = async () => {
-  if (hasChanges.value) {
-    if (!(await confirm({ title: t('common.confirm'), message: t('knowledge.share.unsavedConfirm') }))) {
-      return
+    const response = await searchUsers(query)
+    if (query !== searchQuery.value) return
+    if (!response.available) searchError.value = response.message || t('knowledge.share.searchUnavailable')
+    else {
+      found.value = response.users
+      searched.value = true
+      // The route returns no total: a full page means there may be more.
+      capped.value = response.users.length >= USER_SEARCH_LIMIT
+      remember(response.users)
     }
+  } catch (err) {
+    if (query !== searchQuery.value) return
+    logger.error('User search failed: %o', err)
+    searchError.value = searchFailure(err)
   }
-  emit('close')
+  searching.value = false
 }
+
+// `immediate`: the dialog is mounted already open.
+watch(
+  () => props.factId,
+  () => {
+    void attempt(async () => {})
+    void loadNames()
+  },
+  { immediate: true },
+)
 </script>
-
-<style scoped>
-.modal-title-inner {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.search-section {
-  margin-bottom: var(--spacing-6);
-}
-
-.search-section label {
-  display: block;
-  margin-bottom: var(--spacing-2);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.search-input-wrapper {
-  position: relative;
-}
-
-.search-icon {
-  position: absolute;
-  left: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-muted);
-}
-
-.search-input {
-  width: 100%;
-  padding: var(--spacing-2) var(--spacing-3) var(--spacing-2) var(--spacing-10);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  background-color: var(--bg-secondary);
-  color: var(--text-primary);
-}
-
-.search-input:focus {
-  outline: none;
-  border-color: var(--color-electric-500);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
-}
-.search-input:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.search-results {
-  margin-bottom: var(--spacing-6);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  max-height: 200px;
-  overflow-y: auto;
-}
-
-.search-status {
-  padding: var(--spacing-3);
-  text-align: center;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-}
-
-.search-status--error {
-  color: var(--alert-text);
-}
-
-.search-result-item {
-  padding: var(--spacing-3);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  cursor: pointer;
-  transition: background-color var(--duration-200);
-}
-
-.search-result-item:hover {
-  background-color: var(--bg-secondary);
-}
-
-.search-result-item .icon {
-  color: var(--text-muted);
-}
-
-.result-name {
-  flex: 1;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.result-type {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  text-transform: uppercase;
-}
-
-.current-access h4 {
-  margin: var(--spacing-0) var(--spacing-0) var(--spacing-4) var(--spacing-0);
-  font-size: var(--text-base);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.empty-state {
-  padding: var(--spacing-8);
-  text-align: center;
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-.access-list {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-}
-
-.access-item {
-  padding: var(--spacing-3);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.access-item:last-child {
-  border-bottom: none;
-}
-
-.access-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  flex: 1;
-}
-
-.access-info .icon {
-  color: var(--text-muted);
-}
-
-.access-name {
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.access-type {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  text-transform: uppercase;
-}
-
-.access-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.permission-select {
-  padding: var(--spacing-1) var(--spacing-2);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-default);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  background-color: var(--bg-secondary);
-  color: var(--text-primary);
-}
-
-.remove-button {
-  background: none;
-  border: none;
-  padding: var(--spacing-2);
-  cursor: pointer;
-  color: var(--alert-text);
-  border-radius: var(--radius-default);
-  transition: background-color var(--duration-200);
-}
-
-.remove-button:hover {
-  background-color: var(--color-error-bg);
-}
-</style>

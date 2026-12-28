@@ -74,6 +74,11 @@
     </form>
 
     <template #actions>
+      <KnowledgeShareAction
+        v-if="mode === 'view' && entry"
+        :fact-id="entry.id"
+        :fact-title="formatManPageTitle(entry.title, entry.metadata?.factType, $t) || $t('knowledge.entries.untitled')"
+      />
       <BaseButton v-if="mode === 'view'" variant="outline" @click="emit('export')">
         <Icon name="download" aria-hidden="true" />{{ $t('knowledge.entries.exportBtn') }}
       </BaseButton>
@@ -94,6 +99,7 @@
 import { computed, reactive, watch } from 'vue'
 import { BaseAlert, BaseBadge, BaseButton, BaseFormField, BaseInput, BaseModal, BaseSelectMenu } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import KnowledgeShareAction from './KnowledgeShareAction.vue'
 import type { KnowledgeCategory, KnowledgeDocument } from '@/stores/useKnowledgeStore'
 import type { EntryEdit } from '@/composables/knowledge/useKnowledgeEntryDialog'
 import { formatDateTime, formatManPageTitle } from '@/utils/formatHelpers'

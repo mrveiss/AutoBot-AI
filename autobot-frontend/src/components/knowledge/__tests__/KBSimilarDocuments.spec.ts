@@ -75,7 +75,7 @@ describe('KBSearchDocViewer similar documents (#18751)', () => {
         loading: false,
         repository: { getSimilarDocuments: get } as never,
       },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], stubs: { KnowledgeShareAction: true } },
     })
     await flushPromises()
     expect(get).toHaveBeenCalledWith('doc-1', 5)

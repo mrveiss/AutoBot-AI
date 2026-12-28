@@ -14,7 +14,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts
 frontend:autobot-frontend/src/composables/useFakeProgress.ts
 frontend:autobot-frontend/src/composables/useHostInventory.ts
-frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts
 frontend:autobot-frontend/src/composables/useLocalStorage.ts
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts
 frontend:autobot-frontend/src/composables/useSessionSync.ts

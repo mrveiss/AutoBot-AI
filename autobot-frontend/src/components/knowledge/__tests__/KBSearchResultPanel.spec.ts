@@ -24,7 +24,7 @@ const mountPanel = (props: Record<string, unknown> = {}) => {
   const repository = { getDocument: vi.fn().mockResolvedValue({ content: 'the full alpha document' }) }
   const w = mount(KBSearchResultPanel, {
     props: { results: RESULTS as never, query: 'alpha', loading: false, repository: repository as never, ...props },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], stubs: { KnowledgeShareAction: true } },
   })
   return { w, repository }
 }
@@ -103,7 +103,7 @@ describe('KBSearchResultPanel', () => {
       }
       const w = mount(KBSearchResultPanel, {
         props: { results: RESULTS as never, query: 'alpha', loading: false, repository: repository as never },
-        global: { plugins: [i18n] },
+        global: { plugins: [i18n], stubs: { KnowledgeShareAction: true } },
       })
       return { w, repository }
     }

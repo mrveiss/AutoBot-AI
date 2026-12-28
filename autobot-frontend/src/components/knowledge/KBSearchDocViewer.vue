@@ -4,7 +4,7 @@
 
   KBSearchDocViewer — the read-only document pane of the search results (#3296, split out of
   KBSearchResultPanel in #18244): the selected hit's title and meta, its full text with the
-  query terms marked, Copy, and the documents most similar to it (KBSimilarDocuments, #18751).
+  query terms marked, Copy, Share (#18906), and the documents most similar to it (KBSimilarDocuments, #18751).
 -->
 <template>
   <div class="flex min-h-0 min-w-0 flex-col" role="complementary" :aria-label="$t('knowledge.searchPanel.viewerLabel')">
@@ -46,6 +46,7 @@
         <BaseButton variant="outline" size="sm" :disabled="!content" @click="copyContent">
           <Icon name="copy" aria-hidden="true" /> {{ $t('knowledge.searchPanel.copy') }}
         </BaseButton>
+        <KnowledgeShareAction v-if="result.document?.id" :fact-id="result.document.id" :fact-title="title" />
         <span v-if="copied" class="copy-success inline-flex items-center gap-1 text-sm text-[var(--ok-fg)]" role="status"><Icon name="check" aria-hidden="true" /> {{ $t('knowledge.searchPanel.copied') }}</span>
       </footer>
     </template>
@@ -58,6 +59,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseBadge, BaseButton, BaseSpinner } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import KBSimilarDocuments from './KBSimilarDocuments.vue'
+import KnowledgeShareAction from './KnowledgeShareAction.vue'
 import type { KnowledgeRepository } from '@/models/repositories'
 import type { SearchResult } from '@/stores/useKnowledgeStore'
 import { createLogger } from '@/utils/debugUtils'

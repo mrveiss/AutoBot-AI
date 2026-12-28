@@ -12,8 +12,6 @@ const meta = {
     isOpen: { control: 'boolean' },
     factId: { control: 'text' },
     factTitle: { control: 'text' },
-    currentUsers: { control: 'object' },
-    currentGroups: { control: 'object' },
   },
 } as Meta<typeof ShareKnowledgeDialog>
 
@@ -26,18 +24,6 @@ export const Open: Story = {
     isOpen: true,
     factId: 'fact-abc123',
     factTitle: 'AutoBot Configuration Guide',
-    currentUsers: [],
-    currentGroups: [],
-  },
-}
-
-export const WithExistingAccess: Story = {
-  args: {
-    isOpen: true,
-    factId: 'fact-abc123',
-    factTitle: 'Network Setup Documentation',
-    currentUsers: ['user-1', 'user-2'],
-    currentGroups: ['group-engineering'],
   },
 }
 
@@ -46,7 +32,5 @@ export const Closed: Story = {
     isOpen: false,
     factId: 'fact-abc123',
     factTitle: 'AutoBot Configuration Guide',
-    currentUsers: [],
-    currentGroups: [],
   },
 }

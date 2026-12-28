@@ -23,7 +23,10 @@ async function renderEntry(content: string): Promise<HTMLElement> {
       categories: [],
       canSave: true,
     },
-    global: { plugins: [createI18n({ legacy: false, locale: 'en', missingWarn: false, messages: { en: {} } })] },
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'en', missingWarn: false, messages: { en: {} } })],
+      stubs: { KnowledgeShareAction: true }, // the share button reads the server and the user store
+    },
   })
   await nextTick()
   await nextTick()
