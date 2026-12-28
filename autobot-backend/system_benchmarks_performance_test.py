@@ -50,7 +50,8 @@ pytestmark = pytest.mark.performance
 # A BUDGET THAT HOLDS ONLY IN ONE STATE NAMES IT (#15409): the last argument is printed on a breach. #15342 re-based the
 # budget above because its first figure, 316 units, was measured while the CLIP load failed early (#15054); the load
 # that works took about 1500, and nothing had become slower. Named here: the `process` budgets (mocks), the config file
-# (loader) and the two startups (a first instance). The others time plain Python on values the test has just set.
+# (loader) and the two startups (a first instance). The others time plain Python on the configuration this process has
+# already loaded, or on values the test has just set.
 
 
 @pytest.fixture(autouse=True)
@@ -390,7 +391,7 @@ class TestSystemPerformanceBenchmarks:
         # junit report carries a number for it.
         assert isinstance(memory_manager, MemoryManager), "MemoryManager() returned no instance to time"
         assert_within_work_budget(
-            memory_startup_time, 1.0, "Memory manager startup", "a first instance has opened the shared store (#15055)"
+            memory_startup_time, 1.0, "Memory manager startup", "a first instance was made just before (#15055)"
         )
 
     def test_configuration_file_loading_performance(self):

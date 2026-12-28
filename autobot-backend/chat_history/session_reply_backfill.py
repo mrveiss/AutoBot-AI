@@ -37,7 +37,8 @@ change. ``repair_session`` is an unlocked read-modify-write over
 ``chat_mgr.load_session``/``save_session`` — run it only against a session
 with no concurrent writer (e.g. no active chat) or a late write can be lost.
 
-Run by a person, for named sessions::
+Run by a person, for named sessions, in the backend's directory with its environment (the one its service has,
+with the directory above ``autobot_shared`` on ``PYTHONPATH``)::
 
     python -m chat_history.session_reply_backfill --session-id <id> [--session-id <id> ...]
 """
