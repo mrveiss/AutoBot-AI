@@ -1127,9 +1127,8 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         from media.document.extraction import render_plain
         from media.document.ingest_text import with_tables_on_pages
 
-        extracted = with_tables_on_pages(extracted)
-        plain_text, _spans = render_plain(extracted.pages)
-        return plain_text, extracted
+        plain_text, _spans = render_plain(with_tables_on_pages(extracted).pages)
+        return plain_text, extracted  # as read: the table text must not count as a page's own (#13884)
 
     if ext == ".docx":
         from media.document.ingest_text import render_text_and_tables
@@ -1223,7 +1222,8 @@ async def ingest_uploaded_document(
     # Issue #5064: sanitize against prompt injection; #13708: also the redact_content chokepoint,
     # since this endpoint's own extraction path skips content_extraction.py's redacted wrappers.
     # Cleaned page by page for a paginated document, so page_spans index the text that is finally stored (#18407).
-    content, page_metadata = clean_upload_text(
+    content, page_metadata = await asyncio.to_thread(
+        clean_upload_text,
         content,
         extracted_doc,
         lambda text: redact_content(_sanitize_document(text, source="file_upload").sanitized_text),

@@ -228,6 +228,10 @@ class OcrResult:
         return any(text.strip() for text in self.pages.values())
 
 
+#: The language tesseract reads when a call names none, as every call here does.
+_DEFAULT_LANGUAGE = "eng"
+
+
 class OcrUnavailableError(RuntimeError):
     """Raised only by :func:`require_ocr`; the normal path degrades instead."""
 
@@ -242,22 +246,25 @@ def ocr_availability() -> Tuple[bool, str]:
     """
     try:
         import pytesseract
-    except ImportError:
-        return False, "pytesseract is not installed"
+    except (ImportError, OSError):  # OSError: a system library it needs cannot be loaded
+        return False, "pytesseract is not installed or cannot be loaded"
 
     _apply_tesseract_cmd(pytesseract)
 
     try:
         import pypdfium2  # noqa: F401
-    except ImportError:
-        return False, "pypdfium2 is not installed, so PDF pages cannot be rasterized"
+    except (ImportError, OSError):
+        return False, "pypdfium2 is not installed or cannot be loaded, so PDF pages cannot be rasterized"
 
     try:
         pytesseract.get_tesseract_version()
-    except Exception as exc:
+        languages = pytesseract.get_languages()
+    except (Exception, SystemExit) as exc:  # SystemExit: pytesseract's answer to a version it cannot read
         logger.info("tesseract did not answer: %s", exc)
         return False, f"the tesseract binary is not usable ({type(exc).__name__})"
 
+    if _DEFAULT_LANGUAGE not in languages:
+        return False, f"tesseract has no language data for {_DEFAULT_LANGUAGE!r}"
     return True, ""
 
 

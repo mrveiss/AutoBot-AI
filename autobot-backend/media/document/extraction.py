@@ -258,12 +258,14 @@ class ExtractedDocument:
 
         Distinct from :attr:`has_usable_text_layer`: a DOCX whose content is
         entirely a table has no text layer at all and is still a complete,
-        successful extraction — its data lives in ``tables`` (#13884). PDF
-        table extraction is implemented as of #14232; :attr:`tables_attempted`
-        still reports whether it ran, rather than leaving callers to infer it
-        from an empty list (#13895).
+        successful extraction — its data lives in ``tables`` (#13884).
+        On a page, a box with one filled cell is no table: it is what a stamp
+        in a frame looks like, and a blank form grid has none (#15370).
         """
-        return self.has_usable_text_layer or bool(self.tables)
+        if self.has_usable_text_layer:
+            return True
+        filled = (sum(bool(cell.strip()) for row in table for cell in row) for table in self.tables)
+        return max(filled, default=0) >= (2 if self.pages else 1)
 
 
 def render_pages(pages: Sequence[PageText], marker: str = PAGE_MARKER_TEMPLATE) -> str:

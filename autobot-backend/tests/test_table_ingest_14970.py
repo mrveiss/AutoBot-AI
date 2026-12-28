@@ -279,6 +279,35 @@ def test_the_upload_still_refuses_a_docx_whose_table_is_blank():
     assert not _has_usable_content(*_extract_file_content("blank.docx", _docx_with_only_a_table(" ")))
 
 
+@pytest.mark.parametrize(
+    "table, usable",
+    [
+        ([["", " "], ["", ""]], False),  # a blank form on a scan
+        ([["Page 1 of 3"]], False),  # a stamp in a frame
+        ([["Widget", "5"]], True),
+    ],
+)
+def test_a_stamped_scan_needs_a_table_with_data_to_be_accepted(table, usable):
+    """The stamps make the text non-empty, so the text alone cannot refuse the scan (#13884)."""
+    from api.knowledge import _has_usable_content
+
+    pages = tuple(PageText(number, f"ABC-{number}") for number in (1, 2, 3))
+    scan = ExtractedDocument(format="pdf", text="", pages=pages, page_count=3, tables=(table,), table_pages=(1,))
+    content, _spans = render_plain(with_tables_on_pages(scan).pages)
+    assert content.strip() and _has_usable_content(content, scan) is usable
+
+
+def test_the_upload_judges_a_pdf_by_its_own_text(monkeypatch):
+    """Table text added to a page would count twice, and its heading too, and lift a scan over the limit."""
+    import api.knowledge as uploads
+
+    scan = _paged((1, [["ab"]]))
+    monkeypatch.setattr(uploads, "_extract_pdf_document", lambda *_args: scan)
+    monkeypatch.setattr(uploads, "verified_upload_extension", lambda *_args: ".pdf")
+    content, extracted = uploads._extract_file_content("scan.pdf", b"")
+    assert extracted == scan and TABLE_SECTION_MARKER in content
+
+
 def test_the_upload_stores_a_pdf_table_with_its_page():
     from api.knowledge import _extract_file_content, _has_usable_content
     from knowledge.upload_pages import clean_upload_text

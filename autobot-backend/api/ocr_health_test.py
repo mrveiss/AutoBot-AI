@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import sys
+import threading
 import types
 
 import pytest
@@ -38,16 +39,51 @@ def test_each_state_has_its_probe_status(monkeypatch, enabled, available, expect
     assert _PROGRAM not in health.model_dump_json()
 
 
-def test_a_program_that_fails_is_named_by_its_error_class_only(monkeypatch) -> None:
+def test_requests_during_a_look_that_hangs_start_no_second_one(monkeypatch) -> None:
+    begun, go_on = [], threading.Event()
+
+    def slow_report() -> dict:
+        begun.append(True)
+        go_on.wait(30)
+        return _report(True)
+
+    async def ask() -> str:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(probe_module.probe_ocr(), timeout=0.1)  # as the health answer does
+        second = asyncio.ensure_future(probe_module.probe_ocr())
+        await asyncio.wait({second}, timeout=0.1)
+        go_on.set()
+        return (await second).status
+
+    monkeypatch.setattr(probe_module, "ocr_enabled", lambda: True)
+    monkeypatch.setattr(probe_module, "ocr_environment_report", slow_report)
+    assert asyncio.run(ask()) == "ok"
+    assert len(begun) == 1
+
+
+@pytest.mark.parametrize("error", [PermissionError, SystemExit])
+def test_a_program_that_fails_is_named_by_its_error_class_only(monkeypatch, error) -> None:
     def version() -> str:
-        raise PermissionError(f"cannot start {_PROGRAM}")
+        raise error(f"cannot start {_PROGRAM}")
 
     fake = types.SimpleNamespace(get_tesseract_version=version, pytesseract=types.SimpleNamespace())
     monkeypatch.setitem(sys.modules, "pytesseract", fake)
     monkeypatch.setitem(sys.modules, "pypdfium2", types.ModuleType("pypdfium2"))
     available, reason = ocr.ocr_availability()
     assert available is False
-    assert "PermissionError" in reason and _PROGRAM not in reason
+    assert error.__name__ in reason and _PROGRAM not in reason
+
+
+@pytest.mark.parametrize(("languages", "expected"), [(["eng", "osd"], True), (["osd"], False)])
+def test_a_program_without_its_language_data_cannot_read(monkeypatch, languages, expected) -> None:
+    fake = types.SimpleNamespace(
+        get_tesseract_version=lambda: "5.0", get_languages=lambda: languages, pytesseract=types.SimpleNamespace()
+    )
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    monkeypatch.setitem(sys.modules, "pypdfium2", types.ModuleType("pypdfium2"))
+    available, reason = ocr.ocr_availability()
+    assert available is expected
+    assert ("language data" in reason) is not expected
 
 
 def test_the_running_application_registers_the_probe() -> None:

@@ -46,13 +46,15 @@ def clean_upload_text(
     ``page_spans`` are offsets into the stored string, so they must be computed *after* cleaning:
     redaction and sanitising change lengths, and spans taken beforehand drift. A paginated PDF is
     therefore cleaned page by page and re-rendered, which fixes the final text and its spans together.
+    Its tables join their pages first (#15370), so they are cleaned and cited like the rest.
     """
     if extracted is None or extracted.format != "pdf" or not extracted.pages:
         return clean(content), page_provenance_metadata(extracted)
 
     from media.document.extraction import PageText, render_plain
+    from media.document.ingest_text import with_tables_on_pages
 
-    pages = [PageText(number=p.number, text=clean(p.text)) for p in extracted.pages]
+    pages = [PageText(number=p.number, text=clean(p.text)) for p in with_tables_on_pages(extracted).pages]
     text, _spans = render_plain(pages)
     metadata = page_provenance_metadata(dataclasses.replace(extracted, pages=tuple(pages)))
     if metadata:
