@@ -127,7 +127,7 @@ class BackupScheduler:
             return result
         except Exception as exc:
             logger.error("BackupScheduler: backup failed: %s", exc)
-            return {"status": "error", "message": str(exc)}
+            return {"status": "error", "message": "The backup failed. The backend log has the cause."}
 
 
 def _next_run(now: datetime, target_hour: int) -> datetime:

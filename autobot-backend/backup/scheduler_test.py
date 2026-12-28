@@ -162,10 +162,11 @@ async def test_a_backup_that_raises_is_a_failed_one(monkeypatch) -> None:
     import knowledge._composed as composed
 
     async def _no_knowledge_base():
-        raise RuntimeError("down")
+        raise RuntimeError("the store is down")
 
     monkeypatch.setattr(composed, "get_knowledge_base", _no_knowledge_base)
-    assert (await BackupScheduler()._run_backup())["status"] == "error"
+    result = await BackupScheduler()._run_backup()
+    assert result["status"] == "error" and "store" not in result["message"], "the status route shows this message"
 
 
 async def test_the_route_answers_with_the_status_of_the_scheduler(last_run) -> None:
