@@ -18,7 +18,7 @@ and an unattended run refuses (``CommandRunPolicy.refuse_approval``). What stays
 import itertools
 import os
 import re
-from typing import FrozenSet, Iterator, List, NamedTuple
+from typing import FrozenSet, Iterator, List, NamedTuple, Optional
 
 from security.docker_unwrap import SHELL_BINARIES, command_args, first_word_in, strip_docker_quoting
 
@@ -75,6 +75,10 @@ _LINE_END = frozenset({"|", "||", "&&", ";", "&", "|&"})
 _REDIRECT_RE = re.compile(r"^(?P<fd>\d*|&|\{[A-Za-z_]\w*\})(?P<op><<<|<<|>>|<|>)(?P<target>.*)$")
 _DQ_ESCAPES = frozenset({'"', "\\", "$", "`"})  # what a backslash escapes inside double quotes
 _OPERATOR_ONLY_TARGETS = frozenset({"", "|", "&"})  # ``>| f`` and ``>& f``: the file is the next word
+# Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
+SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
+# fish runs the value of -C/--init-command as code before anything else (bash's -C is noclobber, a bool).
+FISH_CODE_OPTS = frozenset({"-C", "--init-command"})
 
 
 def _family(base: str) -> _Family:
@@ -177,6 +181,142 @@ def _runs_operand_file(words: List[str], fam: _Family, literal: FrozenSet[str] =
     return False
 
 
+STDIN_PATHS = frozenset({"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"})
+
+
+class Invocation(NamedTuple):
+    """Where one command takes its program from: the single reading of its words (#23300)."""
+
+    program: str  # "stdin", "inline", "module" or "file"
+    word: Optional[str]  # the code (inline) or the script named (file)
+    replaced: bool  # a redirection puts a file or text on standard input, in place of a pipe
+    text: Optional[str]  # the word ``<`` or ``<<<`` puts there
+
+
+def option_values(tok: str, value_opts: FrozenSet[str]) -> int:
+    """Separate value words the shell option ``tok`` takes: one per ``o``/``O`` in a short bundle."""
+    if tok in value_opts:
+        return 1
+    if tok.startswith(("-", "+")) and not tok.startswith("--"):
+        return sum(1 for char in tok[1:] if char in "oO")
+    return 0
+
+
+def split_redirections(
+    words: List[str], literal: FrozenSet[str] = frozenset()
+) -> tuple[List[str], List[str], bool, Optional[str]]:
+    """``(other words, redirection words, stdin replaced, what ``<``/``<<<`` feeds it)``, wherever they stand.
+
+    The last redirection of standard input decides. A duplicated or closed descriptor (``<&3``) or
+    ``< /dev/stdin`` may still be the pipe, so neither replaces it. ``literal``: words the line quoted.
+    """
+    rest: List[str] = []
+    moved: List[str] = []
+    replaced, text, i = False, None, 0
+    while i < len(words):
+        tok, nxt = words[i], words[i + 1] if i + 1 < len(words) else None
+        op, fd, used = ("", "", 0) if tok in literal else redirection(tok, nxt)
+        if not used:
+            rest.append(tok)
+            i += 1
+            continue
+        moved.extend(words[i : i + used])
+        if op.startswith("<") and fd in ("", "0"):
+            target = tok.partition(op)[2].lstrip(">") or nxt
+            replaced = op != "<&" and not (op == "<" and target in STDIN_PATHS)
+            text = target if op in ("<", "<<<") else None
+        i += used
+    return rest, moved, replaced, text
+
+
+def _operand(word: Optional[str]) -> tuple[str, Optional[str]]:
+    return ("stdin", None) if word is None or word in STDIN_PATHS else ("file", word)
+
+
+def _read_shell(args: List[str], fish: bool) -> tuple[str, Optional[str]]:
+    """A shell's ``(program, word)``: ``-c`` wins over ``-s``, and its string is the first operand."""
+    value_opts = SHELL_VALUE_OPTS | (FISH_CODE_OPTS if fish else frozenset())
+    code, stdin_mode, i = False, False, 0
+    while i < len(args):
+        tok = args[i]
+        if fish and tok.startswith("--command="):
+            return "inline", tok.partition("=")[2]
+        if tok == "--" or (tok == "-" and code):
+            i += 1
+            break
+        if tok == "-":
+            return "stdin", None
+        if not tok.startswith(("-", "+")):
+            break
+        short = not tok.startswith("--")
+        code = code or (short and tok[0] == "-" and "c" in tok[1:]) or (fish and tok == "--command")
+        stdin_mode = stdin_mode or (short and "s" in tok[1:])
+        i += 1 + option_values(tok, value_opts)
+    operand = args[i] if i < len(args) else None
+    if code:
+        return "inline", operand
+    return ("stdin", None) if stdin_mode else _operand(operand)
+
+
+def _inline_code(tok: str, fam: _Family, following: Optional[str]) -> Optional[str]:
+    """The code of an inline option: attached to it (``-cCODE``, ``--eval=CODE``) or the next word."""
+    if tok.startswith("--"):
+        return tok if "=" in tok else following
+    rest = tok[next(n for n, char in enumerate(tok) if n and char in fam.inline) + 1 :]
+    return rest if rest and not set(rest) <= set(fam.inline) else following
+
+
+def _read_interpreter(args: List[str], fam: _Family) -> tuple[str, Optional[str]]:
+    """``(program, word)`` of an interpreter other than a shell."""
+    i = 0
+    while i < len(args):
+        tok, following = args[i], args[i + 1] if i + 1 < len(args) else None
+        if tok == "--":
+            return _operand(following)
+        if tok in STDIN_PATHS:
+            return "stdin", None
+        if _is_option(tok, fam):
+            inline, takes_next = _read_option(tok, fam)
+            if inline:
+                return "inline", _inline_code(tok, fam, following)
+            if fam.modules and tok.startswith("-m"):
+                return "module", None
+            i += 2 if takes_next else 1
+        elif tok in fam.subcommands:
+            i += 1
+        elif tok in fam.inline_subcommands:
+            return "inline", following
+        else:
+            return "file", tok
+    return "stdin", None
+
+
+def read_invocation(words: List[str], literal: FrozenSet[str] = frozenset()) -> Invocation:
+    """How the interpreter at ``words[0]`` is given its program, redirections anywhere among its words."""
+    rest, _moved, replaced, text = split_redirections(words, literal)
+    base = _interpreter_base(rest[0]) if rest else ""
+    if base in SHELL_BINARIES:
+        program, word = _read_shell(rest[1:], base == "fish")
+    else:
+        program, word = _read_interpreter(rest[1:], _family(base))
+    return Invocation(program, word, replaced, text)
+
+
+def interpreter_reads_stdin(words: List[str], literal: FrozenSet[str] = frozenset()) -> bool:
+    """True when the interpreter at ``words[0]`` takes its program from a standard input left as it was."""
+    found = read_invocation(words, literal)
+    return found.program == "stdin" and not found.replaced
+
+
+def program_source(words: List[str], literal: FrozenSet[str] = frozenset()) -> Optional[str]:
+    """The word the interpreter at ``words[0]`` takes its program from, or None (#23300).
+
+    Inline code, the script operand, or what ``<`` / ``<<<`` puts on its stdin. Later words are data.
+    """
+    found = read_invocation(words, literal)
+    return found.text if found.program == "stdin" else found.word
+
+
 def _interpreter_base(word: str) -> str:
     """Basename of the interpreter ``word`` names; a head the wrapper walk left glued to more text (``node;foo``)
     resolves to its first interpreter word, so ``_family`` only ever sees a name of ``INTERPRETERS``."""
@@ -188,7 +328,7 @@ def _interpreter_base(word: str) -> str:
     return os.path.basename(match.group()) if match else base
 
 
-def _raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
+def raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
     """``(value, per-character "was quoted or escaped")`` per shell word of the raw line, split as ``shlex`` does."""
     cur: List[tuple[str, bool]] = []
     quote, started, i = "", False, 0
@@ -218,14 +358,14 @@ def _raw_words(command: str) -> Iterator[tuple[str, List[bool]]]:
         yield "".join(c for c, _ in cur), [q for _, q in cur]
 
 
-def _quoted_redirect_words(command: str) -> FrozenSet[str]:
+def quoted_redirect_words(command: str) -> FrozenSet[str]:
     """Redirect-looking words whose operator characters the line quoted or escaped (``'>job.py'``, ``">"job.py``).
 
     Only the fd prefix and operator count: in ``>"out.txt"`` the ``>`` is bare, so it is a redirection, while in
     ``">"out.txt`` it is a file name. Quoting is read from the raw words, not searched as a substring.
     """
     found = set()
-    for word, flags in _raw_words(command):
+    for word, flags in raw_words(command):
         match = _REDIRECT_RE.match(word)
         if match and any(flags[: match.end("op")]):
             found.add(word)
@@ -241,6 +381,6 @@ def script_file_findings(tokens: List[str], unquoted_separators: bool = True, co
     ends = _LINE_END if unquoted_separators else frozenset()
     words = [strip_docker_quoting(t) for t in itertools.takewhile(lambda t: t not in ends, head)]
     base = _interpreter_base(words[0])
-    if _runs_operand_file(words, _family(base), _quoted_redirect_words(command)):
+    if _runs_operand_file(words, _family(base), quoted_redirect_words(command)):
         return [f"{base} runs a file that was not inspected"]
     return []
