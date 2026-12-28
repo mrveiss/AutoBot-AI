@@ -16,6 +16,7 @@ Write guard (GH#8598): Verifies that a sub-company agent does not write
 to a parent company's project collection via ``assert_not_writing_to_ancestor_kb()``.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -83,6 +84,19 @@ def _contained_storage_path(raw: str, product_id: object, company_id: object) ->
         return None
 
 
+def _read_product_file(raw: str, product_id: Any, company_id: Any) -> Optional[str]:
+    """The text of the file *raw* names, ``None`` if it is refused; checked and read in one go, for a thread (#24064).
+
+    ``open``, by that name: the #17302 tests watch it to see what is read.
+    """
+    contained = _contained_storage_path(raw, product_id, company_id)
+    if contained is None:
+        return None
+    # `contained`, never `raw`: the validated string is the string used (#17302).
+    with open(contained, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
 def _split_text(text: str) -> List[str]:
     """Split text into overlapping chunks of ~_CHUNK_SIZE characters."""
     if len(text) <= _CHUNK_SIZE:
@@ -136,7 +150,8 @@ class ArtifactIngestor:
             True if indexed successfully; False if skipped (binary/no project/not this company's).
 
         Raises:
-            HTTPException: If requester's company is a child of the project's company (GH#8598).
+            HTTPException: If requester's company is a child of the project's company (GH#8598), or
+                the companies cannot be verified (#24059).
         """
         from sqlalchemy import select
 
@@ -286,14 +301,9 @@ class ArtifactIngestor:
                     product.id,
                 )
                 return None
-            contained = _contained_storage_path(product.storage_path, product.id, product.company_id)
-            if contained is None:
-                return None
             try:
-                # `contained`, never `product.storage_path`: the validated
-                # string is the string used (#17302).
-                with open(contained, encoding="utf-8", errors="replace") as fh:
-                    return fh.read()
+                # In a thread: a large file on slow storage held up every user of the backend (#24064).
+                return await asyncio.to_thread(_read_product_file, product.storage_path, product.id, product.company_id)
             except Exception as exc:
                 # Type, not the exception object: an OSError stringifies with
                 # the filename, so `logger.exception` would put the

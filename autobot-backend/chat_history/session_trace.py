@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Mapping, Tuple
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.secret_redaction import redact_content, redact_nested, redact_text
+from autobot_shared.ssot_constants import CategoryDefaults
 from chat_history.message_schema import message_type
 
 UNKNOWN = "unknown"
@@ -159,7 +160,7 @@ def _record(turn: Dict[str, Any], message: Dict[str, Any], states: Mapping[Appro
     """Fold one stored assistant/system entry into *turn*."""
     meta = _meta(message)
     call = _tool_call(message, states)
-    is_reply = message.get("sender") == "assistant" and meta.get("message_type") == "llm_response"
+    is_reply = message.get("sender") == CategoryDefaults.ROLE_ASSISTANT and meta.get("message_type") == "llm_response"
     if call is None and not is_reply:
         return
     entry = _iteration(turn, _iteration_of(message))
@@ -189,7 +190,7 @@ def project_session_trace(
     for message in messages:
         if not isinstance(message, dict):
             continue
-        if message.get("sender") == "user":
+        if message.get("sender") == CategoryDefaults.ROLE_USER:
             turns.append(_new_turn(len(turns) + 1, message))
             continue
         if not turns:
