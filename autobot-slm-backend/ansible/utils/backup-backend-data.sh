@@ -42,15 +42,17 @@ _backend_setting() {
     esac
 }
 
-# Prints the SQLite files below the backend folder $1, one relative path a line, without the entries $2... of that
-# folder. They are told by their first bytes, not by their names. Fails when the folder cannot be read.
-_remote_sqlite_files() {
+# Looks through the backend folder $1 without its entries $2... and prints a line for each file that needs care:
+# "database PATH" for a SQLite file, told by its first bytes and not by its name, and "link PATH" for a link that
+# leaves the folder. Fails when the folder cannot be read.
+_remote_special_files() {
     local arguments
     printf -v arguments ' %q' "$@"
     ssh "autobot@$BACKEND_HOST" "python3 -$arguments" <<'PY'
 import os, sys
 
 root, left_out = sys.argv[1], set(sys.argv[2:])
+inside = os.path.join(os.path.realpath(root), "")
 
 
 def stop_at_the_root(error):
@@ -58,12 +60,20 @@ def stop_at_the_root(error):
         raise error
 
 
+def say(kind, path):
+    sys.stdout.buffer.write(kind + b" " + os.fsencode(os.path.relpath(path, root)) + b"\n")
+
+
 for folder, folders, files in os.walk(root, onerror=stop_at_the_root):
     if folder == root:
         folders[:] = [name for name in folders if name not in left_out]
         files = [name for name in files if name not in left_out]
-    for path in (os.path.join(folder, name) for name in files):
-        if os.path.islink(path) or not os.path.isfile(path):
+    for path in (os.path.join(folder, name) for name in folders + files):
+        if os.path.islink(path):
+            if not os.path.realpath(path).startswith(inside):
+                say(b"link", path)
+            continue
+        if not os.path.isfile(path):
             continue
         try:
             with open(path, "rb") as head:
@@ -71,7 +81,7 @@ for folder, folders, files in os.walk(root, onerror=stop_at_the_root):
         except OSError:
             continue  # rsync copies or reports it
         if is_database:
-            sys.stdout.buffer.write(os.fsencode(os.path.relpath(path, root)) + b"\n")
+            say(b"database", path)
 PY
 }
 
@@ -153,11 +163,11 @@ _copy_backend_files() {
 
 # Copies the backend's data folder $1 into the local folder $2.
 _backup_backend_folder() {
-    local source="$1" target="$2" databases name failed=0
+    local source="$1" target="$2" special kind name failed=0
     local -a left_out=("${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}") excludes=()
     # On one machine the models are in this folder too, and backup_models copies them.
     [[ "$BACKEND_HOST" != "$AIML_HOST" ]] || left_out+=(models)
-    if ! databases=$(_remote_sqlite_files "$source" "${left_out[@]}" "${_BACKEND_USER_FILES[@]}"); then
+    if ! special=$(_remote_special_files "$source" "${left_out[@]}" "${_BACKEND_USER_FILES[@]}"); then
         log "ERROR" "❌ The backend's data folder $source was not found or cannot be read"
         return 1
     fi
@@ -166,11 +176,23 @@ _backup_backend_folder() {
         excludes+=("--exclude=/$name")
     done
     # The databases first: every file they list is then already on disk when the files are copied.
-    while IFS= read -r name; do
-        [[ -n "$name" ]] || continue
-        backup_backend_database "$source/$name" "$target/$name" || failed=1
-        excludes+=("--exclude=/$name" "--exclude=/$name-wal" "--exclude=/$name-shm" "--exclude=/$name-journal")
-    done <<<"$databases"
+    while IFS=' ' read -r kind name; do
+        case "$kind" in
+            "") ;;
+            database)
+                backup_backend_database "$source/$name" "$target/$name" || failed=1
+                excludes+=("--exclude=/$name" "--exclude=/$name-wal" "--exclude=/$name-shm" "--exclude=/$name-journal")
+                ;;
+            link)
+                log "ERROR" "❌ $source/$name is a link to another place; what it points to is not in this backup"
+                failed=1
+                ;;
+            *)
+                log "ERROR" "❌ Unexpected answer from the backend while its data folder was read: $kind $name"
+                failed=1
+                ;;
+        esac
+    done <<<"$special"
     _copy_backend_files "$source" "$target" "${excludes[@]}" || failed=1
     return "$failed"
 }

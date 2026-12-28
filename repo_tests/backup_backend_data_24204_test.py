@@ -182,6 +182,44 @@ def test_a_data_folder_that_is_not_there_fails_the_backup(tmp_path: Path) -> Non
     assert "was not found" in result.stdout and "backup completed" not in result.stdout
 
 
+def test_a_link_out_of_the_data_folder_fails_the_backup_and_one_inside_does_not(tmp_path: Path) -> None:
+    """Only the link itself is copied, so a store moved to another disk would be missing without a word."""
+    data, out = tmp_path / "state", tmp_path / "backup"
+    (data / "themes").mkdir(parents=True)
+    (tmp_path / "disk").mkdir()
+    (data / "current").symlink_to(data / "themes")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+    assert _run(tmp_path, "backup_backend_data", out).returncode == 0
+
+    (data / "chromadb").symlink_to(tmp_path / "disk")
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "chromadb is a link to another place" in result.stdout
+
+
+def test_an_unexpected_line_from_the_backend_fails_the_backup(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    data.mkdir()
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", out, prelude="_remote_special_files() { echo Welcome to the node; }")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Unexpected answer" in result.stdout
+
+
+def test_a_database_whose_name_looks_like_an_address_is_copied(tmp_path: Path) -> None:
+    data, out = tmp_path / "state", tmp_path / "backup"
+    _database(data / "a %20?b#c.db", "row")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}")
+
+    result = _run(tmp_path, "backup_backend_data", out)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rows(out / "backend" / "a %20?b#c.db") == [("row",)]
+
+
 def test_settings_that_cannot_be_read_fail_the_backup_and_the_default_folder_is_still_copied(tmp_path: Path) -> None:
     data, out = tmp_path / "default", tmp_path / "backup"
     data.mkdir()
