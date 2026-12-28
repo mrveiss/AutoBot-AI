@@ -518,13 +518,13 @@ async function onResolve(errorId: string): Promise<void> {
 /* Health / severity colouring */
 .em-health-excellent .em-card-status,
 .em-health-healthy .em-card-status { color: var(--color-success); }
-.em-health-warning .em-card-status  { color: var(--color-warning); }
-.em-health-degraded .em-card-status { color: var(--color-warning); }
+.em-health-warning .em-card-status  { color: var(--warn-fg); }
+.em-health-degraded .em-card-status { color: var(--warn-fg); }
 .em-health-critical .em-card-status { color: var(--alert-text); }
 
 .em-sev-critical { border-color: var(--color-error); }
 .em-sev-critical .em-card-value { color: var(--alert-text); }
-.em-sev-high .em-card-value { color: var(--color-warning); }
+.em-sev-high .em-card-value { color: var(--warn-fg); }
 
 /* Metrics summary strip */
 .em-summary-strip {
