@@ -253,6 +253,29 @@ def test_a_failed_step_asks_the_venv_before_it_counts_as_importing(tmp_path: Pat
     assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts)
 
 
+@_needs_ansible
+@pytest.mark.parametrize(
+    ("before", "counted"),
+    [
+        ("differs: torch 2.14.1+cu130; torch does not import (OSError: x)", True),
+        ("differs: torch 2.14.1+cu130; torchvision does not import (OSError: x); vllm installed", True),
+        ("differs: torch not installed, torchvision not installed", True),
+        ("fits: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", False),
+        ("differs: torch 2.14.1+cu130; vllm installed", False),
+    ],
+    ids=["torch", "vision", "no-torch", "codec-alone", "imports"],
+)
+def test_a_failed_import_the_check_found_counts_also_where_nothing_is_installed(
+    tmp_path: Path, before: str, counted: bool
+) -> None:
+    step = next(
+        t for t in walk(load(f"{ROLE}/tasks/gpu_torch.yml")) if t["name"].startswith("Backend | Count a build that")
+    )
+
+    assert step["ansible.builtin.set_fact"] == {"backend_venv_imports": False}
+    assert _holds(tmp_path, step["when"], {"_gpu_torch_before": {"stdout": before}}) is counted
+
+
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:
     """The update may not know the ``backend_vllm_enabled`` switch; the venv does."""
     line = _answer(tmp_path, {**_built("cu130"), "vllm": "0.9.0"})
