@@ -1942,7 +1942,7 @@
     # Code: the role's code_only file. Packages: its packages_update file, the same tasks a new install
     # runs (#19930). Never the full role: the account, the venv and the model download stay provisioning.
     # become is not inherited here (no play-level become), and the worker's folder belongs to its own
-    # account (#12872), so `apply` hands privilege to the included tasks.
+    # account (#12872), so `apply` hands privilege on: ansible rejects `become` on the include itself.
     - name: "[PLAY 2] TTS | Put back a venv an interrupted update left (#19930)"
       ansible.builtin.include_role:
         name: tts-worker
@@ -1957,7 +1957,6 @@
       ansible.builtin.include_role:
         name: tts-worker
         tasks_from: code_only
-        # `become` is NOT a valid keyword on include_role: ansible rejects the whole playbook.
         apply:
           become: true
           tags: [tts, tts-worker, deploy]
