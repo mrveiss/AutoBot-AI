@@ -78,7 +78,7 @@ async def test_the_listing_never_returns_an_email() -> None:
 async def test_the_rewrite_needs_the_internal_key_and_writes_nothing_without_it() -> None:
     session = _session()
     with patch.object(route, "verify_internal_api_key", return_value=False), pytest.raises(HTTPException) as refused:
-        await route.rewrite_legacy_emails(_body(_FIX_A), session, None)
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, _session(), None)
     assert refused.value.status_code == 403
     session.execute.assert_not_awaited()
 
@@ -93,7 +93,7 @@ async def test_the_rewrite_revalidates_refuses_collisions_and_sets_only_email() 
         patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
         patch.object(route, "create_audit_log", audit),
     ):
-        result = await route.rewrite_legacy_emails(_body(_FIX_A, _COLLIDE, stale), session, "key")
+        result = await route.rewrite_legacy_emails(_body(_FIX_A, _COLLIDE, stale), session, _session(), "key")
     updates = [c.args[0] for c in session.execute.await_args_list if isinstance(c.args[0], _Update)]
     assert len(updates) == 1
     params = updates[0].compile().params
@@ -115,7 +115,7 @@ async def test_a_failed_write_rolls_back_and_is_audited() -> None:
         patch.object(route, "create_audit_log", audit),
         pytest.raises(HTTPException) as failed,
     ):
-        await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, _session(), "key")
     assert failed.value.status_code == 500
     session.rollback.assert_awaited()
     assert [c.kwargs["extra_data"]["result"] for c in audit.await_args_list] == ["attempted", "failed"]
@@ -132,7 +132,7 @@ async def test_an_unverified_approval_is_refused_audited_and_writes_nothing() ->
         patch.object(route, "create_audit_log", audit),
         pytest.raises(HTTPException) as refused,
     ):
-        await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+        await route.rewrite_legacy_emails(_body(_FIX_A), session, _session(), "key")
     assert refused.value.status_code == 403
     scan.assert_not_awaited()
     session.execute.assert_not_awaited()
@@ -158,5 +158,5 @@ async def test_a_row_changed_since_the_scan_is_not_rewritten_nor_counted() -> No
         patch.object(route, "scan_users", AsyncMock(return_value=_scan())),
         patch.object(route, "create_audit_log", audit),
     ):
-        result = await route.rewrite_legacy_emails(_body(_FIX_A), session, "key")
+        result = await route.rewrite_legacy_emails(_body(_FIX_A), session, _session(), "key")
     assert (result.listed, result.rewritten, result.skipped) == (1, 0, 1)

@@ -9,7 +9,9 @@ delete knowledge-base data only after a human approved a proposal. They share wh
 keep only what differs (the scope check, the delete itself, the detail fields):
 
 * :func:`require_approved` -- the approval is an approved proposal of this action;
-* :func:`pending_approval` -- the pending proposal of an action, optionally narrowed to one scope;
+* :func:`pending_approval` -- the pending proposal of an action, optionally narrowed to one scope, or also one that
+  was sent back for a revision;
+* :func:`the_only_proposer` -- before that question, so that two requests at the same moment raise one proposal;
 * :func:`write_audit` -- one durable entry, resource ``knowledge_base``;
 * :func:`refuse_more_than_approved` -- delete nothing when more is in scope now than the approver saw;
 * :func:`run_audited_delete` -- the paper trail around a delete, through ``services.audit.outcome`` (#22130): the
@@ -27,7 +29,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus
@@ -53,18 +55,37 @@ def require_approved(approval: "Approval", action: str, what: str) -> None:
 
 
 async def pending_approval(
-    session: "AsyncSession", action: str, same_scope: Callable[[dict], bool] | None = None
+    session: "AsyncSession",
+    action: str,
+    same_scope: Callable[[dict], bool] | None = None,
+    *,
+    or_sent_back: bool = False,
 ) -> "Approval | None":
-    """The pending proposal of *action* (row-locked); with *same_scope*, the first one it accepts."""
+    """The pending proposal of *action* (row-locked); with *same_scope*, the first one it accepts.
+
+    With *or_sent_back*, one that was sent back for a revision counts too: it can still be approved, and a resubmit
+    makes it pending again. It is for a caller that refuses a second proposal. A caller that reuses the pending one
+    must not ask for it: refreshing its plan would not put it back before the approver.
+    """
+    undecided = [ApprovalStatus.PENDING.value] + ([ApprovalStatus.REVISION_REQUESTED.value] if or_sent_back else [])
     query = (
         select(Approval)
-        .where(Approval.status == ApprovalStatus.PENDING.value, Approval.context["action"].astext == action)
+        .where(Approval.status.in_(undecided), Approval.context["action"].astext == action)
         .with_for_update()
     )
     scalars = (await session.execute(query)).scalars()
     if same_scope is None:
         return scalars.first()
     return next((a for a in scalars.all() if same_scope(a.context or {})), None)
+
+
+async def the_only_proposer(session: "AsyncSession", name: str) -> None:
+    """Wait until no other transaction proposes under *name*, and keep the others waiting until this one ends.
+
+    Without it, two requests at the same moment both see no pending proposal and both raise one. *name* is the
+    action, or the action with its scope.
+    """
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))").bindparams(name=name))
 
 
 async def write_audit(
