@@ -1932,6 +1932,7 @@ async def get_synthesis_log(
         le=200,
         description="Max log entries to return (newest first)",
     ),
+    admin_check: bool = Depends(check_admin_permission),
 ):
     """Return recent synthesis provenance log entries from Redis stream.
 

@@ -126,7 +126,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/api/knowledge.py", "get_knowledge_categories"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge.py", "get_knowledge_entries"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge.py", "get_man_pages_summary"): _SCOPED_ADMIN_ROUTER,
-    ("autobot-backend/api/knowledge.py", "search_man_pages"): _SCOPED_ADMIN_ROUTER,
     (
         "autobot-backend/api/knowledge_categories.py",
         "get_facts_in_category",
@@ -159,7 +158,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "get_shared_facts",
     ): "SCOPED: the fact ids come from the caller's own ownership index (#688)",
     ("autobot-backend/api/knowledge_relations.py", "get_fact_relations"): _SCOPED_ADMIN_ROUTER,
-    ("autobot-backend/api/knowledge_relations.py", "hybrid_search"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge_relations.py", "traverse_relations"): _SCOPED_ADMIN_ROUTER,
     (
         "autobot-backend/api/knowledge_search_aggregator.py",

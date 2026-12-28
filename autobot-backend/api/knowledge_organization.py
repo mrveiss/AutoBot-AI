@@ -12,6 +12,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
     KnowledgeOrganizationCleanupResponse,
     KnowledgeOrganizationPolicyResponse,
@@ -233,6 +234,7 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
     try:
         # Get all organization facts
         fact_ids = await kb.ownership_manager.get_organization_facts(organization_id=str(org_id))
+        fact_ids = await readable_fact_ids(kb, fact_ids, current_user)  # #16654: count what the caller may read
 
         # Analyze facts
         analysis = await _analyze_organization_facts(kb, fact_ids)
@@ -258,6 +260,8 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
             top_contributors=top_contributors,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error retrieving organization stats: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")

@@ -223,8 +223,8 @@ MIN_READS_FOUND = 40
 #: classified _SCOPED_ADMIN_ROUTER: ``get_knowledge_categories``, ``get_knowledge_entries``, ``get_detailed_stats``,
 #: ``get_man_pages_summary``. A measured widening, not new debt.
 #: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
-#: Then 73 (#22384, _set_mark, NOT_USER_FACING); 71 (#16654: the GPU search and claim classifier filter).
-UNFILTERED_READ_CEILING = 71
+#: Then 73 (#22384, _set_mark, NOT_USER_FACING); 71 (#16654: the GPU search and claim classifier filter); 69 (man-page, hybrid).
+UNFILTERED_READ_CEILING = 69
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
