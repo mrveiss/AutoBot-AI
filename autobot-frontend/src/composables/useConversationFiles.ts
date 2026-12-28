@@ -34,7 +34,7 @@ const getFileIcon = (mimeType: string): IconName => getFileIconNameByMimeType(mi
 
 /** The address of the current conversation's files, resolved on every call. */
 const filesAddress = (currentSessionId: () => string) => (): string =>
-    `${getApiBase()}/conversation-files/conversation/${currentSessionId()}`
+  `${getApiBase()}/conversation-files/conversation/${currentSessionId()}`
 
 /**
  * Composable for conversation file management operations

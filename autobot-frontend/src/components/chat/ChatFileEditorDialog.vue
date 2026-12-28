@@ -7,7 +7,8 @@
   and optional content and is disabled until the name is non-empty; `mode="edit"` shows the file name as the title
   and edits its content. Submitting emits the draft; closing emits nothing but `update:open`. The caller owns
   what a save does, so a draft can be dropped when the conversation changes (#21337), and a refused save keeps
-  the dialog open with the draft and the reason in `error` (#24258).
+  the dialog open with the draft and the reason in `error` (#24258). While `saving`, the draft is locked and
+  cannot be submitted again.
 -->
 <template>
   <BaseModal
@@ -25,6 +26,7 @@
       class="mb-2"
       :aria-label="$t('chat.filePanel.filenamePlaceholder')"
       :placeholder="$t('chat.filePanel.filenamePlaceholder')"
+      :readonly="saving"
       data-testid="editor-name"
       @keyup.enter="submit"
     />
@@ -32,13 +34,14 @@
       v-model="draft"
       class="w-full min-h-48 p-2 text-xs font-mono border border-[var(--aui-color-border)] rounded-md bg-[var(--aui-color-surface)] text-[var(--aui-color-text)] resize-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--aui-color-focus-ring)]"
       rows="8"
+      :readonly="saving"
       :aria-label="mode === 'create' ? $t('chat.filePanel.contentPlaceholder') : $t('chat.filePanel.editFileTitle', { name: filename })"
       :placeholder="mode === 'create' ? $t('chat.filePanel.contentPlaceholder') : undefined"
       data-testid="editor-content"
     ></textarea>
     <template #actions>
       <BaseButton variant="ghost" size="sm" data-testid="editor-cancel" @click="emit('update:open', false)">{{ $t('common.cancel') }}</BaseButton>
-      <BaseButton variant="primary" size="sm" :disabled="!canSubmit" data-testid="editor-submit" @click="submit">
+      <BaseButton variant="primary" size="sm" :disabled="!canSubmit" :aria-busy="saving || undefined" data-testid="editor-submit" @click="submit">
         {{ mode === 'create' ? $t('common.create') : $t('common.save') }}
       </BaseButton>
     </template>
@@ -59,8 +62,10 @@ const props = withDefaults(
     content?: string
     /** Why the last save was refused */
     error?: string
+    /** A save of this draft is on its way */
+    saving?: boolean
   }>(),
-  { filename: '', content: '', error: '' },
+  { filename: '', content: '', error: '', saving: false },
 )
 const emit = defineEmits<{
   'update:open': [open: boolean]
@@ -79,7 +84,8 @@ watch(() => props.open, (isOpen) => {
 }, { immediate: true })
 
 function submit(): void {
-  if (!canSubmit.value) return
+  // Not disabled while saving: that would take the focus off the button (#24258).
+  if (!canSubmit.value || props.saving) return
   emit('submit', { name: name.value.trim(), content: draft.value })
 }
 </script>

@@ -83,6 +83,21 @@ describe('ChatFilePanel drafts (#24258)', () => {
     wrapper.unmount()
   })
 
+  it('a second Create while the first is on its way sends nothing and locks the draft', async () => {
+    const wrapper = await mountPanel()
+    let done: (v: unknown) => void = () => {}
+    post.mockImplementationOnce(() => new Promise((r) => { done = r }))
+    await openCreate(wrapper, 'a.txt')
+    await submit()
+    await submit()
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(field('editor-content')?.hasAttribute('readonly')).toBe(true)
+    done({ success: true })
+    await flushPromises()
+    expect(nameInput()).toBeNull()
+    wrapper.unmount()
+  })
+
   it('a refused edit keeps the dialog with the edited text and the reason', async () => {
     const wrapper = await mountPanel()
     wrapper.findComponent(ChatFilePanelItem).vm.$emit('edit')

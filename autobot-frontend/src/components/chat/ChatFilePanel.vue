@@ -89,6 +89,7 @@
       :open="showCreateDialog"
       mode="create"
       :error="createRefusal"
+      :saving="creating"
       @update:open="closeCreate"
       @submit="handleCreateFile"
     />
@@ -98,6 +99,7 @@
       :filename="editingFileName"
       :content="editingContent"
       :error="editRefusal"
+      :saving="savingEdit"
       @update:open="closeEdit"
       @submit="handleSaveEdit"
     />
@@ -162,24 +164,28 @@ async function handleBulkDelete(): Promise<void> {
 function useDraftSave(close: () => void) {
   const request = useLatestRequest()
   const refusal = ref('')
+  const saving = ref(false)
   const drop = (): void => {
     request.invalidate()
     refusal.value = ''
+    saving.value = false
   }
   const save = async (send: () => Promise<boolean>): Promise<void> => {
     const token = request.begin()
     refusal.value = ''
+    saving.value = true
     const saved = await send()
     if (!request.isCurrent(token)) return
+    saving.value = false
     if (saved) return close()
     refusal.value = error.value ?? ''
     clearError()
   }
-  return { refusal, drop, save }
+  return { refusal, saving, drop, save }
 }
 
-const { refusal: createRefusal, drop: dropCreateSave, save: saveNewFile } = useDraftSave(closeCreate)
-const { refusal: editRefusal, drop: dropEditSave, save: saveEditedFile } = useDraftSave(closeEdit)
+const { refusal: createRefusal, saving: creating, drop: dropCreateSave, save: saveNewFile } = useDraftSave(closeCreate)
+const { refusal: editRefusal, saving: savingEdit, drop: dropEditSave, save: saveEditedFile } = useDraftSave(closeEdit)
 
 function closeCreate(): void {
   showCreateDialog.value = false
