@@ -47,6 +47,7 @@ _node_run, _deployment, _blue_green, _reconciler = _load()
 _db = REAL_MODULES["models.database"]
 with real_modules_swapped():
     from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
@@ -145,6 +146,18 @@ async def test_undoing_a_deployment_keeps_a_role_that_was_assigned_meanwhile(fle
     assert await fleet.roles("one") == ["backend", "npu-worker"]
 
 
+async def test_undoing_a_deployment_keeps_a_role_that_the_node_had_before_it(fleet) -> None:
+    await fleet.add(_node_row("one", "redis"), _deployment_row("d1", "redis", "frontend"))
+    service = _deployment.DeploymentService()
+    service._execute_ansible_playbook = AsyncMock(return_value="ok")
+    await service._run_deployment("d1")
+    assert await fleet.roles("one") == ["frontend", "redis"]
+
+    async with fleet.session() as db:
+        await service.rollback_deployment(db, "d1")
+    assert await fleet.roles("one") == ["redis"]
+
+
 async def test_the_automatic_rollback_keeps_a_role_that_was_assigned_meanwhile(fleet) -> None:
     await fleet.add(_node_row("one", "backend", "frontend"), _deployment_row("d1", "frontend", status="completed"))
     async with fleet.session() as db:
@@ -155,6 +168,18 @@ async def test_the_automatic_rollback_keeps_a_role_that_was_assigned_meanwhile(f
         assert await service._perform_auto_rollback(db, deployment, node) is True
 
     assert await fleet.roles("one") == ["backend", "npu-worker"]
+
+
+async def test_the_roles_are_read_under_a_row_lock(fleet) -> None:
+    """SQLite has no row locks, so the statement itself is read here, as PostgreSQL gets it."""
+    statements: list[str] = []
+
+    async def execute(statement):
+        statements.append(str(statement.compile(dialect=postgresql.dialect())))
+        return types.SimpleNamespace(scalar_one_or_none=lambda: _node_row("one", "redis"))
+
+    await _node_run.change_declared_roles(types.SimpleNamespace(execute=execute), "one", add=["frontend"])
+    assert len(statements) == 1 and statements[0].rstrip().endswith("FOR UPDATE")
 
 
 async def test_no_role_moves_to_a_node_that_is_gone(fleet) -> None:
@@ -243,6 +268,59 @@ async def test_a_purge_keeps_a_role_that_was_assigned_meanwhile(fleet) -> None:
     assert await fleet.roles("blue") == ["backend", "npu-worker"]
 
 
+async def test_the_clean_up_leaves_a_role_that_was_assigned_anew(fleet) -> None:
+    row = _blue_green_row(borrowed_roles=["frontend", "ai-stack"])
+    await fleet.add(_node_row("blue"), _node_row("green", "redis", "frontend"), row)
+
+    async with _blue_green_run(fleet) as (service, db, deployment):
+        service._stop_role_services = AsyncMock(return_value=[])
+        service._execute_purge_playbook = AsyncMock(return_value=True)
+        await service._rollback_cleanup_green(db, deployment)
+        assert service._stop_role_services.await_args.args[1] == ["ai-stack"]
+        assert service._execute_purge_playbook.await_args.args[-1] == ["ai-stack"]
+
+    assert await fleet.roles("green") == ["frontend", "redis"]
+
+
+async def test_a_clean_up_that_fails_is_named_on_the_deployment(fleet) -> None:
+    await fleet.add(_node_row("blue"), _node_row("green", "redis"), _blue_green_row(error="the health check failed"))
+
+    async with _blue_green_run(fleet) as (service, db, deployment):
+        service._stop_role_services = AsyncMock(return_value=[])
+        service._execute_purge_playbook = AsyncMock(return_value=False)
+        await service._rollback_cleanup_green(db, deployment)
+
+    async with fleet.session() as db:
+        error = (await db.execute(select(_db.BlueGreenDeployment.error))).scalar_one()
+    assert "the health check failed" in error and "frontend left installed on node green" in error
+
+
+async def test_a_manual_rollback_during_the_deployment_runs_once(fleet) -> None:
+    await fleet.add(_node_row("blue", "frontend"), _node_row("green"), _blue_green_row(borrowed_roles=[]))
+    started, undone = asyncio.Event(), []
+    service = _blue_green.BlueGreenService()
+
+    async def deploy(*_args) -> bool:
+        started.set()
+        await asyncio.Event().wait()  # until the rollback cancels it
+
+    async def undo(bg_deployment_id: str) -> None:
+        undone.append(bg_deployment_id)
+
+    service._deploy_roles_to_node, service._execute_rollback = deploy, undo
+    service._broadcast_deployment_event = AsyncMock()
+    run = asyncio.create_task(service._execute_deployment("bg"))
+    service._running_deployments["bg"] = run
+    async with asyncio.timeout(10):
+        await started.wait()
+        async with fleet.session() as db:
+            assert (await service.rollback(db, "bg"))[0] is True
+        assert run.done(), "the rollback must not start beside the run that it undoes"
+        await service._running_deployments["bg"]
+
+    assert undone == ["bg"]
+
+
 async def test_a_role_that_green_has_already_is_not_borrowed(fleet) -> None:
     """A rollback stops and purges the borrowed roles, so one of green's own must not be among them.
 
@@ -323,6 +401,24 @@ async def test_two_deployments_to_one_node_run_one_after_the_other(fleet, monkey
         ("end", second),
     ]
     assert await fleet.roles("one") == ["backend", "frontend", "redis"]
+
+
+async def test_a_run_that_waits_holds_no_database_connection(fleet) -> None:
+    await fleet.add(_node_row("one"))
+    async with fleet.session() as db, fleet.session() as other:
+        node, same = await _node(db, "one"), await _node(other, "one")
+
+        async def second() -> None:
+            async with _node_run.node_turn(other, same):
+                pass
+
+        async with _node_run.node_turn(db, node):
+            assert other.in_transaction()
+            task = asyncio.create_task(second())
+            done, _waiting = await asyncio.wait({task}, timeout=0.3)
+            assert not done and not other.in_transaction()
+        async with asyncio.timeout(5):
+            await task
 
 
 async def test_runs_on_two_nodes_do_not_wait_for_each_other(fleet) -> None:

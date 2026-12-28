@@ -57,7 +57,7 @@ from services.node_health_status import (
     strip_reserved,
 )
 from services.node_reachability import ping_all
-from services.node_run import change_declared_roles
+from services.node_run import change_declared_roles, roles_brought_by
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
 from services.remediation_pass import (
     NodeSelection,
@@ -1610,7 +1610,7 @@ class ReconcilerService:
         Returns True if successful, False otherwise.
         """
         try:
-            await change_declared_roles(db, node.node_id, remove=deployment.roles)
+            await change_declared_roles(db, node.node_id, remove=roles_brought_by(deployment))
 
             # Mark deployment as rolled back
             deployment.status = DeploymentStatus.ROLLED_BACK.value

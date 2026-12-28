@@ -37,7 +37,7 @@ from models.schemas import BlueGreenCreate, BlueGreenResponse, EligibleNodeRespo
 from services.ansible_utils import run_single_host_playbook
 from services.deploy_inventory import role_deploy_inventory
 from services.manifest_units import released_role_units, released_units_by_role
-from services.node_run import change_declared_roles, move_declared_roles, node_turn
+from services.node_run import change_declared_roles, move_declared_roles, node_turn, start_afresh
 from services.purge_playbook import purge_playbook_text
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_options
@@ -294,9 +294,12 @@ class BlueGreenService:
         return eligible
 
     async def purge_roles(
-        self, db: AsyncSession, node_id: str, roles: List[str], force: bool = False
+        self, db: AsyncSession, node_id: str, roles: List[str], force: bool = False, *, released: bool = False
     ) -> Tuple[bool, str, List[str]]:
-        """Purge specified roles from a node (clean slate)."""
+        """Purge specified roles from a node (clean slate).
+
+        *released*: they have left the node already, so one it has now was assigned to it anew and stays.
+        """
         node = await self._get_node(db, node_id)
         if not node:
             return False, "Node not found", []
@@ -307,6 +310,8 @@ class BlueGreenService:
         logger.info("Purging roles %s from node %s", roles, node_id)
 
         async with node_turn(db, node):
+            if released and not (roles := [role for role in roles if role not in (node.roles or ())]):
+                return True, "Nothing to purge", []
             stopped_services = await self._stop_role_services(node, roles)
             success = await self._execute_purge_playbook(
                 node.ip_address,
@@ -320,6 +325,23 @@ class BlueGreenService:
             await change_declared_roles(db, node_id, remove=roles)
             await db.commit()
         return True, f"Purged roles: {roles}", stopped_services
+
+    async def _purge_released(
+        self, db: AsyncSession, deployment: BlueGreenDeployment, node_id: str, roles: List[str]
+    ) -> None:
+        """Purge roles that have left the node; when that fails, the deployment says so (#24076)."""
+        done, message, _stopped = await self.purge_roles(db, node_id, roles, released=True)
+        if not done:
+            left = f"{message}: {', '.join(roles)} left installed on node {node_id}"
+            deployment.error = f"{deployment.error}; {left}" if deployment.error else left
+            await db.commit()
+
+    async def _purge_blue_if_asked(self, db: AsyncSession, deployment: BlueGreenDeployment) -> None:
+        """The optional last step of a deployment: purge the moved roles from the blue node."""
+        if deployment.purge_on_complete:
+            deployment.current_step = "Purging roles from blue node"
+            await db.commit()
+            await self._purge_released(db, deployment, deployment.blue_node_id, deployment.blue_roles)
 
     async def complete_monitoring(self, db: AsyncSession, bg_deployment_id: str) -> Tuple[bool, str]:
         """Complete a deployment that is in monitoring phase (manual completion).
@@ -337,11 +359,7 @@ class BlueGreenService:
         # Stop monitoring task
         await self.stop_monitoring(bg_deployment_id)
 
-        # Optional: Purge roles from blue node
-        if deployment.purge_on_complete:
-            deployment.current_step = "Purging roles from blue node"
-            await db.commit()
-            await self.purge_roles(db, deployment.blue_node_id, deployment.blue_roles)
+        await self._purge_blue_if_asked(db, deployment)
 
         deployment.status = BlueGreenStatus.COMPLETED.value
         deployment.progress_percent = 100
@@ -468,16 +486,11 @@ class BlueGreenService:
         return released_role_units(role, set(node.roles or []) - set(released))
 
     async def _cancel_deployment_tasks(self, bg_deployment_id: str) -> None:
-        """Cancel any running deployment or monitoring tasks."""
-        if bg_deployment_id in self._running_deployments:
-            self._running_deployments[bg_deployment_id].cancel()
-
-        if bg_deployment_id in self._monitoring_tasks:
-            self._monitoring_tasks[bg_deployment_id].cancel()
-            try:
-                await self._monitoring_tasks[bg_deployment_id]
-            except asyncio.CancelledError:
-                pass
+        """Cancel any running deployment or monitoring tasks, and wait until they have ended."""
+        for tasks in (self._running_deployments, self._monitoring_tasks):
+            if task := tasks.get(bg_deployment_id):
+                task.cancel()
+                await asyncio.wait({task})
 
     # =========================================================================
     # Deployment Execution - Phase Methods
@@ -515,6 +528,9 @@ class BlueGreenService:
                 await self._phase_activate_and_monitor(db, deployment, bg_deployment_id)
 
             except asyncio.CancelledError:
+                await start_afresh(db, deployment)
+                if deployment.status == BlueGreenStatus.ROLLING_BACK.value:
+                    return  # rollback() cancelled this run and undoes it itself
                 deployment.status = BlueGreenStatus.ROLLING_BACK.value
                 deployment.error = "Deployment cancelled"
                 await db.commit()
@@ -677,10 +693,7 @@ class BlueGreenService:
         bg_deployment_id: str,
     ) -> None:
         """Complete deployment after all phases."""
-        if deployment.purge_on_complete:
-            deployment.current_step = "Purging roles from blue node"
-            await db.commit()
-            await self.purge_roles(db, deployment.blue_node_id, deployment.blue_roles)
+        await self._purge_blue_if_asked(db, deployment)
 
         deployment.status = BlueGreenStatus.COMPLETED.value
         deployment.progress_percent = 100
@@ -705,6 +718,7 @@ class BlueGreenService:
     ) -> None:
         """Handle deployment error with optional auto-rollback."""
         logger.error("Blue-green deployment failed: %s - %s", bg_deployment_id, error)
+        await start_afresh(db, deployment)
         deployment.error = str(error)
         await db.commit()
 
@@ -737,6 +751,7 @@ class BlueGreenService:
 
             except Exception as e:
                 logger.error("Rollback failed for %s: %s", bg_deployment_id, e)
+                await start_afresh(db, deployment)
                 deployment.status = BlueGreenStatus.FAILED.value
                 deployment.error = f"Rollback failed: {e}"
                 deployment.completed_at = datetime.now(timezone.utc)
@@ -765,7 +780,7 @@ class BlueGreenService:
     async def _rollback_cleanup_green(self, db: AsyncSession, deployment: BlueGreenDeployment) -> None:
         """Purge borrowed roles from green node during rollback."""
         if deployment.borrowed_roles:
-            await self.purge_roles(db, deployment.green_node_id, deployment.borrowed_roles)
+            await self._purge_released(db, deployment, deployment.green_node_id, deployment.borrowed_roles)
 
     async def _rollback_complete(
         self,
@@ -985,11 +1000,7 @@ class BlueGreenService:
             if deployment.status != BlueGreenStatus.MONITORING.value:
                 return
 
-            # Optional: Purge roles from blue node
-            if deployment.purge_on_complete:
-                deployment.current_step = "Purging roles from blue node"
-                await complete_db.commit()
-                await self.purge_roles(complete_db, deployment.blue_node_id, deployment.blue_roles)
+            await self._purge_blue_if_asked(complete_db, deployment)
 
             deployment.status = BlueGreenStatus.COMPLETED.value
             deployment.progress_percent = 100

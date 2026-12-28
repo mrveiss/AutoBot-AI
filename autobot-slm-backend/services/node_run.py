@@ -19,9 +19,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from models.database import Node
+from models.database import Base, Deployment, Node
 
 logger = get_logger(__name__)
+
+# Where a deployment records, in its ``extra_data``, which roles the node got through it.
+BROUGHT_ROLES = "brought_roles"
 
 # A lock lives as long as a run holds it or waits for it. The SLM is one process, so its own memory is enough.
 _locks: WeakValueDictionary[tuple[asyncio.AbstractEventLoop, str], asyncio.Lock] = WeakValueDictionary()
@@ -37,6 +40,7 @@ async def node_turn(db: AsyncSession, node: Node | None) -> AsyncIterator[None]:
     """
     if node is None:
         raise RuntimeError("the node is gone")
+    await db.commit()  # a run that waits must not keep a database connection from the one it waits for
     lock = _locks.setdefault((asyncio.get_running_loop(), node.node_id), asyncio.Lock())
     if lock.locked():
         logger.info("A run on node %s waits for the one before it", node.node_id)
@@ -68,10 +72,32 @@ def _change(node: Node, *, add: Iterable[str] | None = None, remove: Iterable[st
 
 async def change_declared_roles(
     db: AsyncSession, node_id: str, *, add: Iterable[str] | None = None, remove: Iterable[str] | None = None
-) -> None:
-    """Add and remove these roles; every other role stays as it is stored. The caller commits."""
-    nodes = await _stored_nodes(db, node_id)
-    _change(nodes[node_id], add=add, remove=remove)
+) -> list[str]:
+    """Add and remove these roles; every other role stays as it is stored. The caller commits.
+
+    Returns the roles that the node did not have before.
+    """
+    node = (await _stored_nodes(db, node_id))[node_id]
+    before = set(node.roles or ())
+    _change(node, add=add, remove=remove)
+    return [role for role in node.roles if role not in before]
+
+
+def roles_brought_by(deployment: Deployment) -> list[str]:
+    """The roles to take away when *deployment* is undone: not one that the node had before it.
+
+    A deployment from before this was recorded names only what it was asked for.
+    """
+    return (deployment.extra_data or {}).get(BROUGHT_ROLES, deployment.roles or [])
+
+
+async def start_afresh(db: AsyncSession, record: Base) -> None:
+    """After an error: drop what was not committed, and read *record* again so that the error can be stored on it.
+
+    Without this a database error would refuse the commit that is to record it.
+    """
+    await db.rollback()
+    await db.refresh(record)
 
 
 async def move_declared_roles(
