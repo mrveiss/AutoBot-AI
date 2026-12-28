@@ -55,6 +55,9 @@ rollup for every probe registered via `api.system_health.register_health_probe`.
   existing callers (`SystemRepository.ts`, monitoring exporters) keep working.
 - `probes` is the structured per-component view: each entry is a
   `ComponentHealth` with `latency_ms`, optional `detail`, and optional `data`.
+- `users_database` (#23431) says whether the database with the user accounts answers. `data.pool` holds the
+  connection pool's `size`, `in_use` and `overflow`; a failure is named by its class only. A deployment mode without
+  that database reports `not_applicable`.
 - The top-level `status` is degraded if any probe is degraded, down if any
   probe is down, otherwise healthy.
 

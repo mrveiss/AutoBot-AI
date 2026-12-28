@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on the repo's own playbook
+import subprocess  # nosec B404  # runs ansible-playbook on the repo's own playbook
 from pathlib import Path
 
 import pytest

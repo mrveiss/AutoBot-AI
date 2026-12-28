@@ -363,7 +363,7 @@ class TestFallback:
         assert results[0].text == "cpu_result"
 
     @pytest.mark.asyncio
-    async def test_returns_empty_on_total_failure(self):
+    async def test_total_failure_raises_instead_of_returning_nothing(self):
         npu_backend = MagicMock()
         npu_backend.search = AsyncMock(side_effect=RuntimeError("NPU failed"))
         cpu_backend = MagicMock()
@@ -373,10 +373,8 @@ class TestFallback:
         engine._npu = npu_backend
         engine._cpu = cpu_backend
 
-        with patch.object(vse, "_npu_enabled", return_value=True):
-            results = await engine.search("query")
-
-        assert results == []
+        with patch.object(vse, "_npu_enabled", return_value=True), pytest.raises(vse.SearchFailedError):
+            await engine.search("query")
 
 
 # ---------------------------------------------------------------------------

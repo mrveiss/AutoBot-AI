@@ -35,6 +35,7 @@ from config import settings
 from models.database import BlueGreenDeployment, BlueGreenStatus, Node, NodeStatus
 from models.schemas import BlueGreenCreate, BlueGreenResponse, EligibleNodeResponse
 from services.ansible_utils import run_single_host_playbook
+from services.deploy_inventory import role_deploy_inventory
 from services.manifest_units import released_role_units, released_units_by_role
 from services.purge_playbook import purge_playbook_text
 
@@ -571,9 +572,7 @@ class BlueGreenService:
         await db.commit()
 
         green_node = await self._get_node(db, deployment.green_node_id)
-        success = await self._deploy_roles_to_node(green_node, deployment.blue_roles)
-
-        if not success:
+        if not await self._deploy_roles_to_node(green_node, deployment.blue_roles):
             raise RuntimeError("Failed to deploy roles to green node")
 
         deployment.borrowed_roles = deployment.blue_roles
@@ -777,7 +776,8 @@ class BlueGreenService:
 
         # Restore services on blue node
         blue_node = await self._get_node(db, deployment.blue_node_id)
-        await self._deploy_roles_to_node(blue_node, deployment.blue_roles)
+        if not await self._deploy_roles_to_node(blue_node, deployment.blue_roles):
+            raise RuntimeError("the roles could not be deployed to the blue node; the green node keeps them, stopped")
 
         # Restore node roles
         blue_node.roles = list(set(blue_node.roles or []) | set(deployment.blue_roles))
@@ -1056,17 +1056,17 @@ class BlueGreenService:
                 return False
 
             self._validate_roles(roles)
-            roles_str = ",".join(roles)
-
-            failure = await run_single_host_playbook(
-                self.ansible_dir,
-                playbook_path,
-                node.ip_address,
-                effective_ssh_user(node.ssh_user),
-                effective_ssh_port(node.ssh_port),
-                extra_vars=(f"target_roles={shlex.quote(roles_str)}", f"target_host={node.ip_address}"),
-                timeout=600.0,
-            )
+            async with role_deploy_inventory(node, roles, self.ansible_dir) as inventory:
+                failure = await run_single_host_playbook(
+                    self.ansible_dir,
+                    playbook_path,
+                    node.ip_address,
+                    effective_ssh_user(node.ssh_user),
+                    effective_ssh_port(node.ssh_port),
+                    extra_vars=(f"target_roles={shlex.quote(','.join(roles))}", f"target_host={node.ip_address}"),
+                    inventory=inventory,
+                    timeout=600.0,
+                )
             if failure:
                 logger.error("Ansible deployment failed: %s", failure)
                 return False

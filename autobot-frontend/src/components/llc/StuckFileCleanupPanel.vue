@@ -8,19 +8,28 @@
         <BaseButton size="sm" @click="load">{{ $t('common.retry') }}</BaseButton>
       </template>
     </BaseAlert>
+    <BaseAlert v-if="reloadNeeded" variant="warning" class="mb-3" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
     <section v-if="pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
       <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
       <ul>
-        <li v-for="item in pending" :key="item.id" class="flex items-center gap-3 py-1">
+        <li v-for="item in pending" :id="`removal-card-${item.id}`" :key="item.id" data-approval-card tabindex="-1" class="flex flex-wrap items-center gap-3 py-1">
+          <ApprovalChangedNotice v-if="versions.changed(item)" class="w-full" :fields="versions.changedFields(item)" @read="details.read(item)" />
           <span class="font-mono">{{ item.title }}</span>
           <span class="flex-1 text-secondary">{{ item.description }}</span>
-          <BaseButton size="sm" :disabled="deciding.has(item.id)" @click="decide(item.id, 'approve')">
+          <BaseButton size="sm" :disabled="deciding.has(item.id) || versions.changed(item) || !details.wasOpened(item.id)" :aria-describedby="details.wasOpened(item.id) ? undefined : `removal-reason-${item.id}`" @click="decide(item.id, 'approve')">
             {{ $t('llc.approvals.removals.approve') }}
           </BaseButton>
-          <BaseButton size="sm" :disabled="deciding.has(item.id)" @click="decide(item.id, 'reject')">
+          <BaseButton size="sm" :disabled="deciding.has(item.id) || versions.changed(item)" @click="decide(item.id, 'reject')">
             {{ $t('llc.approvals.removals.reject') }}
           </BaseButton>
+          <ApprovalDetails
+            class="w-full"
+            :open="details.isOpen(item)"
+            :content="{ approval_type: item.approval_type, risk_tier: item.risk_tier, context: item.context }"
+            @toggle="details.toggle(item.id)"
+          />
+          <p v-if="!details.wasOpened(item.id)" :id="`removal-reason-${item.id}`" class="w-full text-sm text-secondary">{{ $t('approvals.details.openToApprove') }}</p>
         </li>
       </ul>
     </section>
@@ -47,17 +56,22 @@
  * Admin-only. Deleted conversation files wait for a person: the pending destructive-action proposals
  * (non-company approvals, `GET /api/approval-gates/pending`) are approved or rejected here through the
  * existing approval-gate routes, and a file stuck after repeated refusals can be proposed again (#20234).
+ * A decision names the version of the proposal that was read (#23882).
  */
 import { BaseAlert, BaseButton, formatBytes, isHttpError } from '@autobot/ui'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
+import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import { useApiClient } from '@/plugins/api'
+import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
+import type { PendingApproval } from '@/stores/useApprovalGatesStore'
+import { readDecisionFailure, versionBody } from '@/utils/approvalVersion'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
 
 interface StuckFile { file_id: string; file_size: number; failed_attempts: number; last_reason: string }
 interface CleanupStatus { stuck_cleanup_files: number; stuck_cleanup_bytes: number; stuck_cleanup: StuckFile[] }
-interface Proposal { id: string; title: string; description?: string; approval_type: string }
 
 const logger = createLogger('StuckFileCleanupPanel')
 const api = useApiClient()
@@ -66,9 +80,14 @@ const { showToast } = useNotificationBus()
 const isAdmin = ref(false)
 const loadFailed = ref(false)
 const status = ref<CleanupStatus | null>(null)
-const pending = ref<Proposal[]>([])
+const pending = ref<PendingApproval[]>([])
 const resetting = ref(new Set<string>())
 const deciding = ref(new Set<string>())
+
+const versions = useApprovalVersions(() => pending.value)
+// Every row here is destructive, so each is approved only after its details were opened.
+const details = useApprovalDetails(versions)
+const { needReload, reloadNeeded } = useReloadNotice(() => pending.value)
 
 /** 401/403 mean the caller is not an admin: the panel hides. Any other failure is shown with a Retry. */
 function isNotAdmin(err: unknown): boolean {
@@ -92,7 +111,7 @@ async function load() {
     return
   }
   try {
-    const rows: Proposal[] = await api.get('/api/approval-gates/pending')
+    const rows: PendingApproval[] = await api.get('/api/approval-gates/pending')
     pending.value = rows.filter((row) => row.approval_type === 'destructive_action')
   } catch (err) {
     if (isNotAdmin(err)) {
@@ -114,14 +133,26 @@ function track(set: typeof resetting, id: string, on: boolean) {
 async function decide(id: string, verb: 'approve' | 'reject') {
   track(deciding, id, true)
   try {
-    await api.post(`/api/approval-gates/${id}/${verb}`, {})
+    await api.post(`/api/approval-gates/${id}/${verb}`, versionBody(versions.versionOf(id)))
     await load()
   } catch (err) {
     logger.error('Decision failed', err)
-    showToast(t('llc.approvals.removals.decideError'), 'error')
+    await onRefusal(id, err)
   } finally {
     track(deciding, id, false)
   }
+}
+
+async function onRefusal(id: string, err: unknown) {
+  const failure = readDecisionFailure<PendingApproval>(err)
+  if (failure.outcome === 'changed') {
+    pending.value = pending.value.map((row) => (row.id === id ? failure.current : row))
+    await focusCard(`removal-card-${id}`)
+  } else if (failure.outcome === 'reload') needReload(id)
+  else if (failure.outcome === 'settled') {
+    showToast(t('approvals.version.settled'), 'warning')
+    await load()
+  } else showToast(t('llc.approvals.removals.decideError'), 'error')
 }
 
 async function reset(fileId: string) {

@@ -468,7 +468,7 @@ async def _guard_refusal(
 def ws_guard(
     *required: DeviceCapability, permission: "Permission | None" = None
 ) -> "Callable[[HTTPConnection], Awaitable[None]]":
-    """A dependency for ``APIRouter(dependencies=[Depends(...)])`` that guards every WebSocket route on it (#14963).
+    """A router dependency that guards every WebSocket route of the router (#14963).
 
     A route added later is covered without its author writing a check. A paired device needs every capability in
     *required* (none named: no device gets in), a user needs *permission* if one is named. The refusal is raised before

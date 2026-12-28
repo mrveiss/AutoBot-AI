@@ -378,13 +378,11 @@ class KnowledgeMultiSourceSearchResponse(BaseModel):
     documentation: List[Any]
     sources_searched: List[str]
     total_results: int
+    sources_failed: List[str] = []  # sources whose search failed (#22373)
 
 
 class KnowledgeMultiSourceStatsResponse(BaseModel):
-    """Response for GET /multi-source/stats.
-
-    Sections are populated dynamically — extra fields allowed.
-    """
+    """Response for GET /multi-source/stats; sections are dynamic, extra fields allowed."""
 
     model_config = {"extra": "allow"}
 

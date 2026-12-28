@@ -7,6 +7,7 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import CompanyDashboardWidget from '../CompanyDashboardWidget.vue'
 import type { CompanyWidgetType } from '@/composables/dashboard/companyOsDashboard'
+import en from '@/i18n/locales/en.json'
 import type { CompanyDashboardData } from '@/views/llc/companyDashboardTypes'
 
 const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })
@@ -27,6 +28,35 @@ describe('CompanyDashboardWidget', () => {
     const wrapper = render('company-approvals', { approvals: [approval] })
     await wrapper.find('button').trigger('click')
     expect(wrapper.emitted('approve')).toEqual([['a1']])
+  })
+
+  it.each([
+    ['a destructive type', { type: 'project_disposal' }, []],
+    ['a request that runs an action', { type: 'strategy', payload: { action: 'wipe' } }, []],
+    ['a hire', { type: 'hire' }, []],
+    ['a budget override', { type: 'budget_override' }, []],
+    ['a sprint close', { type: 'sprint_close' }, []],
+    ['a request that changed', { type: 'strategy' }, ['a1']],
+  ])('sends %s to the inbox instead of approving it here (#23882)', async (_name, extra, changedIds) => {
+    const approval = { id: 'a1', title: 'T', requested_by: 'ceo', created_at: '', issue_id: null, ...extra }
+    const wrapper = mount(CompanyDashboardWidget, {
+      props: { type: 'company-approvals', data: { ...EMPTY, approvals: [approval] }, changedIds },
+      global: { plugins: [i18n] },
+    })
+    await wrapper.find('button').trigger('click')
+    expect(wrapper.emitted('review')).toHaveLength(1)
+    expect(wrapper.emitted('approve')).toBeUndefined()
+  })
+
+  it('shows the verified requester id beside the name a request gave itself', () => {
+    const approval = { id: 'a1', title: 'T', requested_by: 'user:42', requested_label: 'console', created_at: '', issue_id: null }
+    const wrapper = mount(CompanyDashboardWidget, {
+      props: { type: 'company-approvals', data: { ...EMPTY, approvals: [approval] } },
+      global: {
+        plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })],
+      },
+    })
+    expect(wrapper.text()).toContain('user:42 (calls itself: console)')
   })
 
   it('colours a budget bar from tokens by how much is spent', () => {
