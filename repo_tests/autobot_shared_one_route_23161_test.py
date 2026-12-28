@@ -85,9 +85,6 @@ _IMPORTS_ALLOWED = {
     ("autobot_shared/circuit_breaker_shim_identity_18554_test.py", "circuit_breaker"): (
         "imports the backend shim to prove it is the shared objects"
     ),
-    ("autobot_shared/circuit_state_convergence_test.py", "circuit_breaker"): (
-        "imports the backend shim to prove one CircuitState class"
-    ),
 }
 
 

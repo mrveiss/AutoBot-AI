@@ -16,19 +16,24 @@ import pytest
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
 
 # The slm-backend conftest stubs ``user_management.services`` (so ``import admin_bootstrap`` hands back a MagicMock)
-# and makes ``user_management.models`` a non-package (so the file's ``from user_management.models.role import Role``
-# cannot resolve). Exec the real file, unregistered, with a Role stand-in bound only for that exec: these tests drive
-# the commit, not the SQL, and the session double ignores the statement. Nothing leaks into other test modules.
+# and ``sqlalchemy`` (so the real shared Role model cannot be built). Exec the real file, unregistered, with a Role
+# stand-in bound only for that exec: these tests drive the commit, not the SQL, and the session double ignores the
+# statement. Nothing leaks into other test modules.
 _spec = importlib.util.spec_from_file_location(
     "admin_bootstrap_under_test", Path(__file__).resolve().parents[2] / "user_management/services/admin_bootstrap.py"
 )
 bootstrap = importlib.util.module_from_spec(_spec)  # type: ignore[arg-type]
 # Set then pop that one key: a whole-dict restore would also drop modules first imported during the exec.
-sys.modules["user_management.models.role"] = SimpleNamespace(Role=MagicMock(name="Role"))
+_ROLE = "autobot_shared.user_management.models.role"
+_previous_role = sys.modules.get(_ROLE)
+sys.modules[_ROLE] = SimpleNamespace(Role=MagicMock(name="Role"))
 try:
     _spec.loader.exec_module(bootstrap)  # type: ignore[union-attr]
 finally:
-    sys.modules.pop("user_management.models.role", None)
+    if _previous_role is None:
+        sys.modules.pop(_ROLE, None)
+    else:  # the real model must stay registered: a second load would declare its table twice
+        sys.modules[_ROLE] = _previous_role
 
 
 def _session(role_ids: list[uuid.UUID]) -> SimpleNamespace:

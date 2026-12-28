@@ -32,10 +32,10 @@ from typing import Any, Dict, Optional, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.logging_manager import get_logger
 
 from ..models.enums import UNDISPATCHABLE_AGENT_STATUSES, HeartbeatInvocationSource
-from ..services.after_commit import defer_until_commit
 from .dispatch_gate import as_uuid, resolve_agent
 from .run_status import active_run
 

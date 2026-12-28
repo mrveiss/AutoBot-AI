@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 import torch
 
+from computer_vision import ComputerVisionSystem
 from computer_vision.types import ScreenState
-from computer_vision_system import ComputerVisionSystem
 from config.manager import ConfigManager as ConfigManager
 from memory.enums import MemoryCategory
 from multimodal_processor import (

@@ -22,11 +22,10 @@ _SLM_ROOT = Path(__file__).resolve().parents[2]
 slm_users, autobot_users = import_modules_with_real_orm(
     ("api.slm_users", "api.autobot_users"),
     path_loaded={
-        "user_management.schemas.user": _SLM_ROOT / "user_management/schemas/user.py",
         "user_management.services.autobot_database_user_service": _SLM_ROOT
         / "user_management/services/autobot_database_user_service.py",
     },
-)[2:]
+)[1:]
 
 _ROUTES = [
     (slm_users, "update_slm_user", "UserService"),

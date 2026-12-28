@@ -23,7 +23,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
 from autobot_shared.user_management import sso_account_policy as account_policy
 from autobot_shared.user_management.email_normalization import email_matches, normalize_email
-from user_management.models.role import Role
+from autobot_shared.user_management.models.role import Role
 from user_management.models.sso import SSOProvider, SSOProviderType, UserSSOLink
 from user_management.models.user import User
 from user_management.schemas.sso import SSOProviderCreate, SSOProviderUpdate

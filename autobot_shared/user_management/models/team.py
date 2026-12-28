@@ -22,7 +22,7 @@ from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.models.base import Base, TenantMixin
 
 if TYPE_CHECKING:
-    from user_management.models.api_key import APIKey
+    from autobot_shared.user_management.models.api_key import APIKey
     from user_management.models.organization import Organization
     from user_management.models.user import User
 

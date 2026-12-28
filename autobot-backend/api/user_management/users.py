@@ -556,7 +556,7 @@ async def set_user_role(
 
 def _user_to_response(user) -> UserResponse:
     """Convert User model to UserResponse schema."""
-    from user_management.schemas.user import RoleResponse
+    from autobot_shared.user_management.schemas.user import RoleResponse
 
     roles = []
     if hasattr(user, "roles") and user.roles:

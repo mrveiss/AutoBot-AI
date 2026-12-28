@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_slm_admin import slm_admin_username
+from autobot_shared.user_management.models.role import Role
 from autobot_shared.user_management.user_service_errors import DuplicateUserError
-from user_management.models.role import Role
 from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 

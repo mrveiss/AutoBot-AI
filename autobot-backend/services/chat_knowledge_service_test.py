@@ -15,7 +15,7 @@ import pytest
 
 from advanced_rag_optimizer import RAGMetrics, RankedResult
 from knowledge.search_filters import SYSTEM_SCOPE
-from services.chat_knowledge_service import (
+from services.knowledge import (
     ChatKnowledgeService,
     ConversationContextEnhancer,
     QueryKnowledgeIntent,

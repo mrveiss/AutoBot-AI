@@ -53,7 +53,7 @@ def get_documentation_searcher():
             return _documentation_searcher
 
         try:
-            from services.chat_knowledge_service import DocumentationSearcher
+            from services.knowledge import DocumentationSearcher
 
             _documentation_searcher = DocumentationSearcher()
             if _documentation_searcher.initialize():

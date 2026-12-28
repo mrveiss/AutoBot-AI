@@ -3,14 +3,14 @@
 ## 1-Minute Overview
 
 **What**: Service layer for adding RAG knowledge to chat prompts
-**Where**: `src/services/chat_knowledge_service.py`
+**Where**: `autobot-backend/services/knowledge/service.py`
 **Purpose**: Retrieve relevant facts from knowledge base and format for LLM
 
 ## Basic Usage
 
 ```python
 # Initialize
-from src.services.chat_knowledge_service import ChatKnowledgeService
+from services.knowledge import ChatKnowledgeService
 from backend.services.rag_service import RAGService
 
 rag_service = RAGService(knowledge_base)
@@ -109,7 +109,7 @@ top_k=10, score_threshold=0.5
 pytest tests/unit/test_chat_knowledge_service.py -v
 
 # Import test
-python3 -c "from src.services.chat_knowledge_service import ChatKnowledgeService"
+python3 -c "from services.knowledge import ChatKnowledgeService"
 ```
 
 ## Integration Checklist
@@ -129,7 +129,7 @@ python3 -c "from src.services.chat_knowledge_service import ChatKnowledgeService
 
 ## Files
 
-- Implementation: `src/services/chat_knowledge_service.py`
+- Implementation: `autobot-backend/services/knowledge/service.py`
 - Tests: `tests/unit/test_chat_knowledge_service.py`
 - Full Guide: `docs/developer/CHAT_KNOWLEDGE_SERVICE_INTEGRATION.md`
 - Deliverables: `docs/phase1-rag-integration-deliverables.md`

@@ -30,12 +30,12 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared.after_commit import after_commit_tasks
 from llc.models.activity import ActorType
 from llc.models.enums import ActivityEventType, AssigneeType, WorkItemStatus, WorkItemType
 from llc.services import activity_log as activity_log_module
 from llc.services.activity_log import LLCActivityLogService
 from llc.services.actor import ActivityRecordError, audit
-from llc.services.after_commit import after_commit_tasks
 from llc.services.handoff import HandoffService
 from llc.tests import _e2e_harness as harness
 from testkit.fake_async_session import FakeAsyncSession

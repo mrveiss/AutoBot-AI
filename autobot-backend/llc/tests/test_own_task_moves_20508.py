@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared import after_commit
 from llc.models.enums import WorkItemStatus, WorkItemType
-from llc.services import after_commit
 from llc.services.work_item_gated_done import DoneGate
 from llc.services.work_item_service import InvalidTransition, WorkItemService
 from testkit.fake_async_session import FakeAsyncSession

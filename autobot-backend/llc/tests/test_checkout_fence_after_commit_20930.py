@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.orm import Session
 
+from autobot_shared import after_commit
 from llc.models.enums import WorkItemStatus
-from llc.services import after_commit
 from llc.services import work_item_own_task as own_task
 from llc.services.work_item_service import CheckoutConflict, WorkItemService
 from testkit.fake_async_session import FakeAsyncSession

@@ -22,7 +22,7 @@ from chat_workflow.llm_handler import LLMHandlerMixin
 from context_window_manager import ContextWindowManager
 from knowledge.search_filters import SYSTEM_SCOPE
 from security.prompt_injection_detector import InjectionRisk
-from services.chat_knowledge_service import ChatKnowledgeService
+from services.knowledge import ChatKnowledgeService
 from services.knowledge.grounding import CITATION_INSTRUCTION, build_grounded_context, keep_cited_sources
 from services.knowledge.rag_firewall import QUARANTINE_MESSAGE, quarantine_citations
 

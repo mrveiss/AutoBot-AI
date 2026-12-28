@@ -44,11 +44,11 @@ from autobot_shared.user_management.revocation_outcome import (
     MEMBERSHIP_REMOVAL_INCOMPLETE_MESSAGE,
     commit_or_503,
 )
+from autobot_shared.user_management.team_service import DuplicateTeamError, MembershipError, TeamNotFoundError
 from llc.deps import SESSION_DEP, assert_company_access
 from llc.models.membership import LLCCompanyMembership
 from llc.services.authz import NotAuthorisedError, require_company_admin_unless_platform
 from user_management.services import TeamService, TenantContext
-from user_management.services.team_service import DuplicateTeamError, MembershipError, TeamNotFoundError
 
 router = APIRouter(prefix="/companies", tags=["llc-companies"])
 

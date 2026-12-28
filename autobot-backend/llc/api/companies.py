@@ -1433,7 +1433,7 @@ async def get_company_teams(
     """
     from sqlalchemy import select  # noqa: PLC0415
 
-    from user_management.models.team import Team, TeamMembership  # noqa: PLC0415
+    from autobot_shared.user_management.models.team import Team, TeamMembership  # noqa: PLC0415
 
     assert_company_access(ctx, company_id)
 

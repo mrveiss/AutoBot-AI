@@ -34,7 +34,6 @@ module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
 module:autobot-backend/code_analysis/src/security_analyzer.py	#10603
 module:autobot-backend/code_intelligence/co_change.py	#10603
-module:autobot-backend/code_intelligence/security_analyzer.py	#10603
 module:autobot-backend/error_handler.py	#10603
 module:autobot-backend/initialization/ai_stack_init.py	#10603
 module:autobot-backend/initialization/background_tasks.py	#10603

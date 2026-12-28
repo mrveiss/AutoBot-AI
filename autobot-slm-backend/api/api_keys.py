@@ -26,9 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.security.redaction import safe_log_text
+from autobot_shared.user_management.models.api_key import API_KEY_SCOPES
 from services.auth import get_current_user
 from user_management.database import get_slm_db
-from user_management.models.api_key import API_KEY_SCOPES
 from user_management.models.user import User
 from user_management.schemas.api_key import (
     APIKeyCreate,

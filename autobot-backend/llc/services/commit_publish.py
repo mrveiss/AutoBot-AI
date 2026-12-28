@@ -11,10 +11,9 @@ from typing import Any, Dict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.after_commit import AfterCommitCallback, defer_until_commit
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-
-from .after_commit import AfterCommitCallback, defer_until_commit
 
 logger = get_logger(__name__)
 

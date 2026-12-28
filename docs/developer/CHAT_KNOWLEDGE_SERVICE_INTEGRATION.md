@@ -27,7 +27,7 @@ User Query → ChatWorkflowManager → ChatKnowledgeService → RAGService → K
 ```python
 # In chat_workflow_manager.py
 
-from src.services.chat_knowledge_service import ChatKnowledgeService
+from services.knowledge import ChatKnowledgeService
 from backend.services.rag_service import RAGService
 
 # Initialize in __init__ method
@@ -269,7 +269,7 @@ pytest tests/unit/test_chat_knowledge_service.py --cov=src.services.chat_knowled
 
 ```python
 # Manual integration test
-from src.services.chat_knowledge_service import ChatKnowledgeService
+from services.knowledge import ChatKnowledgeService
 from backend.services.rag_service import RAGService
 
 # Initialize with real knowledge base

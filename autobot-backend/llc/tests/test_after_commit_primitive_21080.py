@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from llc.services.after_commit import after_commit_tasks, defer_until_commit
+from autobot_shared.after_commit import after_commit_tasks, defer_until_commit
 from testkit.fake_async_session import FakeAsyncSession
 
 

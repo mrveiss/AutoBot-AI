@@ -47,12 +47,12 @@ from autobot_shared.user_management.revocation_outcome import (
     commit_or_503,
 )
 from autobot_shared.user_management.team_membership_requests import PersonNotFoundError
-from user_management.services import TeamService, TenantContext
-from user_management.services.team_service import (
+from autobot_shared.user_management.team_service import (
     DuplicateTeamError,
     MembershipError,
     TeamNotFoundError,
 )
+from user_management.services import TeamService, TenantContext
 
 router = APIRouter(prefix="/teams", tags=["Teams"])
 logger = get_logger(__name__)

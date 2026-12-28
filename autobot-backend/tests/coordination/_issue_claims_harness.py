@@ -56,12 +56,12 @@ def _compile_jsonb_as_json_on_sqlite(element, compiler, **kw):  # noqa: ANN001
 
 
 def _tables():
+    from autobot_shared.user_management.models.team import TeamMembership
     from llc.models.membership import LLCCompanyMembership
     from models.secret import Secret
     from models.secret_dependency import SecretDependency
     from models.secret_grant import SecretGrant
     from user_management.models.role import Role, UserRole
-    from user_management.models.team import TeamMembership
     from user_management.models.user import User
 
     models = (User, Role, UserRole, TeamMembership, LLCCompanyMembership, Secret, SecretGrant, SecretDependency)

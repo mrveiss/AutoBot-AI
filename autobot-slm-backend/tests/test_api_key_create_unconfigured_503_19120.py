@@ -51,7 +51,7 @@ def test_create_without_pepper_is_503_without_internals(monkeypatch):
     fakes = {
         "services.auth": SimpleNamespace(get_current_user=lambda: None),
         "user_management.database": SimpleNamespace(get_slm_db=lambda: None),
-        "user_management.models.api_key": SimpleNamespace(API_KEY_SCOPES={}),
+        "autobot_shared.user_management.models.api_key": SimpleNamespace(API_KEY_SCOPES={}),
         "user_management.models.user": star("User"),
         "user_management.schemas.api_key": star(
             "APIKeyCreate",

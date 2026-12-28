@@ -45,7 +45,7 @@
     create_admin: false
     # admin_username: unset → the SLM_ADMIN_USERNAME SSOT name (default "admin", #22425)
 
-    # System permissions matching autobot-slm-backend/user_management/models/role.py
+    # System permissions matching autobot_shared/user_management/models/role.py
     system_permissions:
       # User management
       - { name: "users:read", resource: "users", action: "read", description: "View users" }
@@ -80,7 +80,7 @@
       - { name: "audit:read", resource: "audit", action: "read", description: "View audit logs" }
       - { name: "audit:write", resource: "audit", action: "write", description: "Manage audit logs (cleanup)" }
 
-    # System roles matching autobot-slm-backend/user_management/models/role.py
+    # System roles matching autobot_shared/user_management/models/role.py
     system_roles:
       admin:
         description: "Full administrative access"
@@ -212,10 +212,8 @@
           # The SLM service's own package paths come from the PYTHONPATH the task sets (the unit's value):
           # `user_management` is the SLM backend's package, `autobot_shared` sits under the base dir.
           from user_management.database import close_engines, get_slm_session_maker
-          from user_management.models.role import (
-              Permission, Role, RolePermission,
-              SYSTEM_PERMISSIONS, SYSTEM_ROLES
-          )
+          from user_management.models import Permission, Role, RolePermission
+          from autobot_shared.user_management.models.role import SYSTEM_PERMISSIONS, SYSTEM_ROLES
           from user_management.services.admin_bootstrap import admin_role_ids, create_admin_user
           from autobot_shared.ssot_slm_admin import slm_admin_username
           from autobot_shared.user_management.user_service_errors import ReservedUsernameError
@@ -484,7 +482,7 @@
           import asyncio
           from sqlalchemy import select, func
           from user_management.database import close_engines, get_slm_session_maker
-          from user_management.models.role import Permission
+          from user_management.models import Permission
 
           async def count():
               async with get_slm_session_maker()() as session:
@@ -512,7 +510,7 @@
           import asyncio
           from sqlalchemy import select, func
           from user_management.database import close_engines, get_slm_session_maker
-          from user_management.models.role import Role
+          from user_management.models import Role
 
           async def count():
               async with get_slm_session_maker()() as session:

@@ -79,9 +79,10 @@ _sso_stub = MagicMock()
 _sso_stub.SSOProviderType = _SSOProviderType
 sys.modules[_MODELS_SSO] = _sso_stub
 
+sys.modules["autobot_shared.user_management.models.role"] = MagicMock()  # undone by the restore below
+
 for _mod in [
     "user_management.services.sso_secrets",
-    "user_management.models.role",
     "user_management.services.user_service",
 ]:
     if _mod not in sys.modules:

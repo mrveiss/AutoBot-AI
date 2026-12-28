@@ -6,7 +6,7 @@
 Local pytest configuration for code_intelligence tests.
 
 Issue #9856: The top-level conftest stubs code_intelligence and
-code_intelligence.security_analyzer as MagicMocks to avoid importing the
+code_intelligence.security as MagicMocks to avoid importing the
 heavy code_intelligence/__init__.py chain. That stub must be replaced with
 the real modular package for security_analyzer_test.py to exercise actual
 detection logic.
@@ -93,16 +93,12 @@ def _load_real_submodule(leaf: str) -> None:
     _stubs.real_load(f"code_intelligence.{leaf}", _ci_dir / f"{leaf}.py", reuse_if_loaded=False)
 
 
-# Replace the stub for the shim module with the real one.
-_load_real_submodule("security_analyzer")
-
 # Replace the code_intelligence.performance_analyzer stub with the real module
 # (#12362). The top-level conftest stubs it as a MagicMock (heavy __init__
-# chain avoidance) alongside security_analyzer/bug_predictor, but — unlike
-# those two — it was never real-loaded here, so every standalone test in
+# chain avoidance) alongside bug_predictor, but — unlike
+# bug_predictor — it was never real-loaded here, so every standalone test in
 # performance_analyzer_test.py silently exercised MagicMock attributes
-# instead of the real PerformanceAnalyzer. Mirrors the security_analyzer
-# real-load above.
+# instead of the real PerformanceAnalyzer.
 _load_real_submodule("performance_analyzer")
 
 # Replace the code_intelligence.bug_predictor stub with the real module (#12421).
@@ -114,7 +110,6 @@ _load_real_submodule("performance_analyzer")
 # #12114). Real-load here (after __path__ is repaired above) so bug_predictor.py's
 # `from code_intelligence.analytics_infrastructure import SemanticAnalysisMixin`
 # resolves the real (import-light) module and BugPredictor inherits the mixin.
-# Mirrors the security_analyzer real-load above.
 _load_real_submodule("bug_predictor")
 
 # code_intelligence.code_generation real package (#13111) — the former llm_code_generator.py was a

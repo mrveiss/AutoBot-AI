@@ -137,8 +137,8 @@ def _check_tablename_collisions() -> None:
     # Import after path is set up so this function is safe to call early in lifespan.
     import user_management.models  # noqa: F401 — registers all UM models with UMBase
     from autobot_shared.tablename_validator import check_tablename_collisions
+    from autobot_shared.user_management.models.base import Base as UMBase
     from models.database import Base as SLMBase
-    from user_management.models.base import Base as UMBase
 
     check_tablename_collisions(SLMBase.metadata, UMBase.metadata)
 
@@ -153,8 +153,8 @@ async def _init_user_management_tables() -> None:
     try:
         # Import all models so they register with the Base metadata
         import user_management.models  # noqa: F401  (registers all UM models)
+        from autobot_shared.user_management.models.base import Base as UMBase
         from user_management.database import prepare_slm_users_database, verify_autobot_users_database
-        from user_management.models.base import Base as UMBase
 
         await prepare_slm_users_database(UMBase.metadata)
         fire_and_forget(verify_autobot_users_database(), name="verify-autobot-users-database")

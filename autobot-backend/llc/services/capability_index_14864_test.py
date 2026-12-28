@@ -20,12 +20,12 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared.after_commit import after_commit_tasks
 from llc.kb import capability_indexer
 from llc.kb.capability_indexer import AgentCapabilityIndexer
 from llc.models.activity import ActorType
 from llc.models.enums import ActivityEventType
 from llc.services import agent_hire_service, capability_index, company_ceo
-from llc.services.after_commit import after_commit_tasks
 from llc.services.agent_hire_service import HirePayload, insert_hired_agent
 from llc.services.capability_index import index_after_commit
 from llc.services.company_ceo import CompanyCEOService

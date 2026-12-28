@@ -19,13 +19,13 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import QueryDefaults
 
 from ..models.activity import ActorType, LLCActivityLog
 from ..models.enums import ActivityEventType
 from .actor import ActivityRecordError, require_actor_id
-from .after_commit import defer_until_commit
 
 logger = logging.getLogger(__name__)
 

@@ -16,13 +16,13 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from autobot_shared.user_management.models.api_key import APIKey
 from services import slm_vault
 from services.api_key_pepper import (
     HMAC_PEPPER_KEY,
     SECRETS_PAGE_PATH,
     resolve_hmac_api_key_secret,
 )
-from user_management.models.api_key import APIKey
 from user_management.services.base_service import BaseService
 
 logger = logging.getLogger(__name__)

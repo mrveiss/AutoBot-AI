@@ -27,12 +27,12 @@ from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared import after_commit
 from llc.api.github_webhooks import router as webhook_router
 from llc.deps import get_session
 from llc.models.enums import MembershipRole, WorkItemPriority, WorkItemStatus, WorkItemType
 from llc.models.membership import LLCCompanyMembership
 from llc.models.work_item import LLCWorkItem, LLCWorkItemComment
-from llc.services import after_commit
 from llc.services.handoff import HandoffNotAllowed, HandoffService
 from llc.tests import _e2e_harness as harness
 

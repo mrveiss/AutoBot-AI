@@ -17,7 +17,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from llc.services import after_commit
+from autobot_shared import after_commit
 from llc.services.handoff import HandoffService
 from llc.tests import _e2e_harness as harness
 from testkit.fake_async_session import FakeAsyncSession

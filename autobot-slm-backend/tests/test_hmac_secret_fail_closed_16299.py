@@ -136,7 +136,7 @@ def svc(monkeypatch):
             retrieve_secret=store.retrieve_secret,
             mirror_secret_to_vault=store.mirror_secret_to_vault,
         ),
-        "user_management.models.api_key": SimpleNamespace(APIKey=object),
+        "autobot_shared.user_management.models.api_key": SimpleNamespace(APIKey=object),
         "user_management.services.base_service": SimpleNamespace(BaseService=object),
     }
     for name, mod in fakes.items():

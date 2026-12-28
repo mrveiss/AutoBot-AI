@@ -26,6 +26,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from api.user_management.dependencies import get_current_user, require_org_context
+from autobot_shared import after_commit
 from llc.api import work_items as work_items_api
 from llc.deps import get_session
 from llc.models.activity import LLCActivityLog
@@ -33,7 +34,6 @@ from llc.models.enums import MembershipRole, WorkItemPriority, WorkItemStatus, W
 from llc.models.membership import LLCCompanyMembership
 from llc.models.review_gate import LLCReviewGatePolicy
 from llc.models.work_item import LLCWorkItem
-from llc.services import after_commit
 from llc.services.activity_log import LLCActivityLogService
 from llc.services.handoff import HandoffService
 from llc.services.work_item_own_task import InvalidTransition, release_agent_fence

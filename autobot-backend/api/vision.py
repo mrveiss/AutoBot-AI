@@ -17,7 +17,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import peek_module_slot
-from computer_vision_system import ElementType, InteractionType, ScreenAnalyzer
+from computer_vision import ElementType, InteractionType, ScreenAnalyzer
 
 router = APIRouter(tags=["vision", "gui-automation"])
 logger = get_logger(__name__)

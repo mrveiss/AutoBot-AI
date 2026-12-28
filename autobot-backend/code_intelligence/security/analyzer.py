@@ -15,8 +15,8 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from code_intelligence.shared.analysis_base import SIMILARITY_MEDIUM, BaseCodeAnalyzer
+from utils.line_index import LineIndex
 
-from ..shared.line_index import LineIndex
 from .ast_visitor import SecurityASTVisitor
 from .constants import (
     OWASP_MAPPING,

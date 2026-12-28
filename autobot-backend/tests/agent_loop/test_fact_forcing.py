@@ -13,18 +13,19 @@ Acceptance criteria:
   - Off by default; enabled by config or AUTOBOT_FACT_FORCING=1.
 """
 
+import asyncio
 import os
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from agent_loop.fact_forcing import (
+from agent_loop.loop import AgentLoop
+from agent_loop.types import AgentLoopConfig
+from autobot_shared.fact_forcing_guard import (
     fact_forcing_env_enabled,
     first_uninvestigated_edit,
     record_investigations,
 )
-from agent_loop.loop import AgentLoop
-from agent_loop.types import AgentLoopConfig
 
 
 def _make_loop(fact_forcing: bool = True) -> AgentLoop:
@@ -98,7 +99,7 @@ class TestLoopIntegration:
     @pytest.mark.asyncio
     async def test_edit_existing_uninvestigated_is_blocked(self, tmp_path) -> None:
         target = tmp_path / "mod.py"
-        target.write_text("x = 1\n", encoding="utf-8")
+        await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
         loop = _make_loop(fact_forcing=True)
         loop._check_tool_call_repetition = MagicMock(return_value=None)
         loop._check_approvals = AsyncMock(return_value={})
@@ -114,7 +115,7 @@ class TestLoopIntegration:
     @pytest.mark.asyncio
     async def test_read_then_edit_same_batch_is_allowed(self, tmp_path) -> None:
         target = tmp_path / "mod.py"
-        target.write_text("x = 1\n", encoding="utf-8")
+        await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
         loop = _make_loop(fact_forcing=True)
         loop._check_tool_call_repetition = MagicMock(return_value=None)
         loop._check_approvals = AsyncMock(return_value={"edit_file": {"error": "stop"}})
@@ -132,7 +133,7 @@ class TestLoopIntegration:
     @pytest.mark.asyncio
     async def test_edit_after_prior_read_is_allowed(self, tmp_path) -> None:
         target = tmp_path / "mod.py"
-        target.write_text("x = 1\n", encoding="utf-8")
+        await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
         loop = _make_loop(fact_forcing=True)
         loop._check_tool_call_repetition = MagicMock(return_value=None)
         loop._check_approvals = AsyncMock(return_value={"edit_file": {"error": "stop"}})
@@ -161,7 +162,7 @@ class TestLoopIntegration:
     @pytest.mark.asyncio
     async def test_disabled_by_default_allows_edit(self, tmp_path) -> None:
         target = tmp_path / "mod.py"
-        target.write_text("x = 1\n", encoding="utf-8")
+        await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
         loop = _make_loop(fact_forcing=False)
         loop._check_tool_call_repetition = MagicMock(return_value=None)
         loop._check_approvals = AsyncMock(return_value={"edit_file": {"error": "stop"}})
@@ -175,7 +176,7 @@ class TestLoopIntegration:
     async def test_env_enables_when_config_off(self, tmp_path, monkeypatch) -> None:
         monkeypatch.setenv("AUTOBOT_FACT_FORCING", "1")
         target = tmp_path / "mod.py"
-        target.write_text("x = 1\n", encoding="utf-8")
+        await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
         loop = _make_loop(fact_forcing=False)
         loop._check_tool_call_repetition = MagicMock(return_value=None)
         loop._check_approvals = AsyncMock(return_value={})

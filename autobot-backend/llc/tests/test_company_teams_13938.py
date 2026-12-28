@@ -24,6 +24,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from autobot_shared.user_management.models.team import Team, TeamMembership
+
 # Importing the harness registers the SQLite compile shims for
 # postgresql.JSONB / postgresql.UUID (module-level side effect).
 from llc.tests import _e2e_harness as harness
@@ -33,7 +35,6 @@ from llc.tests.test_org_chart_enrichment import (  # noqa: F401 — pytest fixtu
     session_factory,
 )
 from user_management.models.base import Base
-from user_management.models.team import Team, TeamMembership
 
 # canonical: ignore py-adhoc-db-engine (test-local engine, in-memory only)
 _SQLITE_MEMORY_URL = "sqlite+aiosqlite:///:memory:"

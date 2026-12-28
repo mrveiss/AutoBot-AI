@@ -24,11 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_vault import VAULT_ADMIN_PERMISSION, VAULT_PERMISSION_PREFIX
 from autobot_shared.user_management.login_eligibility import login_refusal
+from autobot_shared.user_management.models.team import TeamMembership
 from llc.models.enums import MembershipRole
 from llc.models.membership import LLCCompanyMembership
 from services.secrets_authz import PrincipalFacts
 from user_management.models.role import Role, UserRole
-from user_management.models.team import TeamMembership
 from user_management.models.user import User
 
 #: Permission name that marks an instance administrator (grants system vault + any user vault).

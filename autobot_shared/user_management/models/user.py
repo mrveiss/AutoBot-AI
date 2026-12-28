@@ -51,12 +51,12 @@ from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.models.base import Base
 
 if TYPE_CHECKING:
-    from user_management.models.api_key import APIKey
-    from user_management.models.mfa import UserMFA
+    from autobot_shared.user_management.models.api_key import APIKey
+    from autobot_shared.user_management.models.mfa import UserMFA
+    from autobot_shared.user_management.models.role import UserRole
+    from autobot_shared.user_management.models.sso import UserSSOLink
+    from autobot_shared.user_management.models.team import TeamMembership
     from user_management.models.organization import Organization
-    from user_management.models.role import UserRole
-    from user_management.models.sso import UserSSOLink
-    from user_management.models.team import TeamMembership
 
 
 def resolve_display_name(

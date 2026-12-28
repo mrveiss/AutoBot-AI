@@ -192,7 +192,7 @@ class BaseAgent:
 
 ### **Multi-Modal Integration**
 
-#### **Computer Vision System (`src/computer_vision_system.py`)**
+#### **Computer Vision System (`autobot-backend/computer_vision/system.py`)**
 - **Purpose**: Screen analysis and UI understanding
 - **Capabilities**:
   - UI element detection and classification

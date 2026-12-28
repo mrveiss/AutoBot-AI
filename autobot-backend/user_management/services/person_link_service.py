@@ -21,12 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared import node_proxy
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.email_normalization import email_matches
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
 from user_management.models.person_link import PersonLink
-from user_management.services.base_service import TenantContext
 from user_management.services.seed import find_admin_role_id
 from user_management.services.user_service import UserService
 

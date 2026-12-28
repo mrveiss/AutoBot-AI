@@ -17,13 +17,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from agent_loop.config_protection import (
+from agent_loop.loop import AgentLoop
+from agent_loop.types import AgentLoopConfig
+from autobot_shared.config_guard import (
     config_edits_allowed,
     is_protected_config,
     protected_config_write,
 )
-from agent_loop.loop import AgentLoop
-from agent_loop.types import AgentLoopConfig
 
 
 def _make_loop() -> AgentLoop:

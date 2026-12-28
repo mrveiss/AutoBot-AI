@@ -46,7 +46,7 @@ async def _members_of(session, ref) -> list[str]:
     if ref.kind == VaultKind.USER:
         return [str(_as_uuid(ref.id) or ref.id)]  # one spelling of an id, as the membership tables give it
     if ref.kind == VaultKind.TEAM:
-        from user_management.models.team import TeamMembership
+        from autobot_shared.user_management.models.team import TeamMembership
 
         tid = _as_uuid(ref.id)
         if tid is None:

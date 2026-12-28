@@ -21,9 +21,9 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.password_weakness import check_guessable
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_value import declared_default
+from autobot_shared.user_management.base_service import TenantContext
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import Role, User
-from user_management.services.base_service import TenantContext
 from user_management.services.user_service import UserService
 
 logger = get_logger(__name__)

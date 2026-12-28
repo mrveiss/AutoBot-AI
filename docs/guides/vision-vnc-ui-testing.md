@@ -125,7 +125,6 @@ see [Section 5](#5-playwright-integration).
 |-----------|------|
 | Vision API | `autobot-backend/api/vision.py` |
 | Computer Vision Package | `autobot-backend/computer_vision/` |
-| CV Facade (compat) | `autobot-backend/computer_vision_system.py` |
 | VNC Manager API | `autobot-backend/api/vnc_manager.py` |
 | VNC Proxy | `autobot-backend/api/vnc_proxy.py` |
 | VNC MCP Bridge | `autobot-backend/api/vnc_mcp.py` |
@@ -168,9 +167,7 @@ autobot-backend/computer_vision/
     system.py                # ComputerVisionSystem (coordinator)
 ```
 
-The backward-compatibility facade at `autobot-backend/computer_vision_system.py`
-re-exports everything from the new package. New code should import directly from
-`computer_vision`:
+Import from `computer_vision`:
 
 ```python
 from computer_vision import ScreenAnalyzer, ElementType, InteractionType

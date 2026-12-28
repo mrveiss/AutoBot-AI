@@ -321,7 +321,7 @@ class ChatWorkflowManager(
         """Initialize knowledge service for RAG (Issue #249)."""
         try:
             from knowledge_factory import get_knowledge_base_async
-            from services.chat_knowledge_service import ChatKnowledgeService
+            from services.knowledge import ChatKnowledgeService
             from services.rag_service import RAGService
 
             kb = await get_knowledge_base_async()
@@ -349,7 +349,7 @@ class ChatWorkflowManager(
             logger.warning("set_knowledge_base called with None -- RAG stays disabled")
             return
         try:
-            from services.chat_knowledge_service import ChatKnowledgeService
+            from services.knowledge import ChatKnowledgeService
             from services.rag_service import RAGService
 
             rag_service = RAGService(kb)

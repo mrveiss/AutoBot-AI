@@ -22,7 +22,7 @@ import textwrap
 import pytest
 
 from autobot_shared.fake_credentials import openai_api_key
-from code_intelligence.security_analyzer import (
+from code_intelligence.security import (
     SecurityAnalyzer,
     SecuritySeverity,
     VulnerabilityType,

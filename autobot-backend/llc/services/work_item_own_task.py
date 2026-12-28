@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value, delete_if_value
@@ -23,7 +24,6 @@ from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 from ..exceptions import PublicMessageMixin
 from ..models.enums import AssigneeType, WorkItemStatus
 from ..models.work_item import LLCWorkItem
-from .after_commit import defer_until_commit
 from .company_os.errors import CompanyOsError, CompanyOsNotFound
 
 logger = get_logger(__name__)

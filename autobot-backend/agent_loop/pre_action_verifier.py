@@ -8,8 +8,7 @@ Adversarial pre-action verifier (#10547).
 The decision surface now lives in the dependency-free
 ``autobot_shared.pre_action_verifier_guard`` (#14031) so the production
 tool-dispatch seam (``chat_workflow/tool_handler.py``) can call it directly,
-the same way ``agent_loop/fact_forcing.py`` re-exports
-``autobot_shared.fact_forcing_guard`` (GH#11178). This module re-exports the
+the same way it uses ``autobot_shared.fact_forcing_guard`` (GH#11178). This module re-exports the
 loop-facing surface so ``AgentLoop`` and its tests keep working unchanged.
 
 Module-level scalar constants (``HARD_BLOCK``, the ``THRESHOLD_*`` values,

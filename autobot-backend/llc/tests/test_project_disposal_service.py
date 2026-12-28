@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.orm import Session
 
-from llc.services.after_commit import after_commit_tasks
+from autobot_shared.after_commit import after_commit_tasks
 from llc.services.project_disposal import commit_and_drain, dispose
 
 

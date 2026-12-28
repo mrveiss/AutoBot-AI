@@ -23,16 +23,16 @@ from autobot_shared.user_management.revocation_outcome import (
     commit_or_503,
     reset_password_or_refuse,
 )
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
-from services.auth import require_permission
-from user_management.database import get_autobot_db
-from user_management.schemas.user import (
+from autobot_shared.user_management.schemas.user import (
     PasswordChange,
     UserCreate,
     UserListResponse,
     UserResponse,
     UserUpdate,
 )
+from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
+from services.auth import require_permission
+from user_management.database import get_autobot_db
 from user_management.services import TenantContext
 from user_management.services.autobot_database_user_service import AutobotDatabaseUserService
 

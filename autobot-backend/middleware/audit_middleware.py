@@ -42,9 +42,9 @@ from starlette.types import ASGIApp
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import ANONYMOUS_ACTOR
+from autobot_shared.proxy_utils import get_client_ip
 from constants.api_constants import PATH_API_HEALTH
 from middleware.audit_actor import audit_actor_for, credential_kind, error_reason
-from middleware.proxy_utils import get_client_ip
 from services.audit_logger import AuditResult, get_audit_logger
 
 logger = get_logger(__name__)

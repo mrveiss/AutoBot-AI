@@ -16,7 +16,7 @@ import pytest
 
 from advanced_rag_optimizer import RAGMetrics, RankedResult
 from knowledge.search_filters import SYSTEM_SCOPE
-from services.chat_knowledge_service import ChatKnowledgeService
+from services.knowledge import ChatKnowledgeService
 
 # mock_rag_service: services/conftest.py
 

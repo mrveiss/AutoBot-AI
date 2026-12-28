@@ -62,13 +62,13 @@ from autobot_shared.auth import resolve_auth_type, validate_config_against_schem
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import REFUSAL_TEXT
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.status_enums import SecretType
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.connectors.credential_store import ConnectorCredentialStore, get_credential_store
-from middleware.proxy_utils import get_client_ip
 from security.secrets_store_reader import load_secrets_json, secret_log_ref
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
 from services.json_secrets_read import load_imported_json_secret

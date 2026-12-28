@@ -9,7 +9,7 @@ file (relative vs absolute, or through a symlink) must credit the read and NOT
 block the edit. Previously `_norm` used `os.path.normpath` and mismatched.
 """
 
-from agent_loop.fact_forcing import first_uninvestigated_edit, record_investigations
+from autobot_shared.fact_forcing_guard import first_uninvestigated_edit, record_investigations
 
 
 def test_relative_read_then_absolute_edit_is_credited(tmp_path, monkeypatch) -> None:

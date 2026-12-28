@@ -19,7 +19,7 @@ from fastapi import Request
 from auth_middleware import get_auth_middleware
 from auth_revocation import resolve_human_user_via
 from autobot_shared.logging_manager import get_logger
-from middleware.proxy_utils import get_client_ip
+from autobot_shared.proxy_utils import get_client_ip
 from security.secrets_store_reader import secret_log_ref
 from services.audit.outcome import (
     ATTEMPTED,

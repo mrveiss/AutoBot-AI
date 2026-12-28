@@ -42,10 +42,9 @@ _MODELS_SSO = "user_management.models.sso"
 if _MODELS_SSO not in sys.modules:
     sys.modules[_MODELS_SSO] = MagicMock()
 
-# sso_service.py imports Role from user_management.models.role; stub it.
-_MODELS_ROLE = "user_management.models.role"
-if _MODELS_ROLE not in sys.modules:
-    sys.modules[_MODELS_ROLE] = MagicMock()
+# sso_service.py imports Role from autobot_shared.user_management.models.role; stub it.
+_MODELS_ROLE = "autobot_shared.user_management.models.role"
+sys.modules[_MODELS_ROLE] = MagicMock()  # undone by the restore below
 
 # sso_service.py imports SSOSecretsManager from sso_secrets; stub it so the
 # module loads without the real SQLAlchemy/encryption stack.

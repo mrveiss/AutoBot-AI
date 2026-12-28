@@ -17,10 +17,10 @@ from pathlib import Path
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.after_commit import defer_until_commit
 from llc.models.sprint import LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
 from llc.services.accessors import get_attachment_service
-from llc.services.after_commit import defer_until_commit
 from llc.services.code_source_removal import drain_source_removals, enqueue_source_removal
 from llc.services.delete_guard import lock_row, release_project_boards, release_sprints
 
