@@ -173,6 +173,7 @@ _FIRST_PARTY_ROOTS = ("api", "models", "services")
 # (``DuplicateUserError``, ``TenantContext``, ``LastPlatformAdminError``); a rebuilt copy splits identity (#21018).
 USER_SERVICE_BASE_LAYER = (
     "autobot_shared.user_management.email_normalization",
+    "autobot_shared.user_management.user_limit",
     "autobot_shared.user_management.user_service_base",
     "autobot_shared.user_management.user_service_access",
     "autobot_shared.user_management.user_service_lifecycle",
