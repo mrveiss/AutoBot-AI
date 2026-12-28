@@ -202,11 +202,33 @@ def _found_without_reason() -> Counter[str]:
     return found
 
 
+def _line_texts(entries: Counter[str]) -> Counter[str]:
+    return Counter(entry.partition(": ")[2] for entry in entries.elements())
+
+
+def _beyond(entries: list[str], moved: Counter[str]) -> list[str]:
+    """*entries* without the ones whose line only *moved* to another file."""
+    left = Counter(moved)
+    kept = []
+    for entry in entries:
+        text = entry.partition(": ")[2]
+        if left[text]:
+            left[text] -= 1
+        else:
+            kept.append(entry)
+    return kept
+
+
 def compare_with_baseline(found: Counter[str], listed: Counter[str]) -> list[str]:
-    """One message per suppression that is not listed, and per listed one that is gone."""
-    new = [f"{entry}\n    {_NO_REASON_HINT}" for entry in sorted((found - listed).elements())]
-    stale = [f"{entry}\n    {_STALE_HINT}" for entry in sorted((listed - found).elements())]
-    return new + stale
+    """One message per suppression that is not listed, and per listed one that is gone.
+
+    A listed line that turns up in another file was moved. That is neither, so moving code needs no edit here.
+    """
+    new, stale = sorted((found - listed).elements()), sorted((listed - found).elements())
+    moved = _line_texts(Counter(new)) & _line_texts(Counter(stale))
+    return [f"{entry}\n    {_NO_REASON_HINT}" for entry in _beyond(new, moved)] + [
+        f"{entry}\n    {_STALE_HINT}" for entry in _beyond(stale, moved)
+    ]
 
 
 def find_without_reason() -> list[str]:

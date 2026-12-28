@@ -173,6 +173,15 @@ def test_a_new_suppression_and_a_stale_entry_both_fail() -> None:
     assert checker.compare_with_baseline(Counter({old: 1}), Counter({old: 1})) == []
 
 
+def test_a_line_that_moved_to_another_file_is_neither_new_nor_stale() -> None:
+    listed = Counter({"a.py: x()": 1})
+    assert checker.compare_with_baseline(Counter({"b.py: x()": 1}), listed) == []
+    copied = checker.compare_with_baseline(Counter({"a.py: x()": 1, "b.py: x()": 1}), listed)
+    assert [p.splitlines()[0] for p in copied] == ["b.py: x()"], "a copy is new"
+    twice = checker.compare_with_baseline(Counter({"b.py: x()": 1, "c.py: x()": 1}), listed)
+    assert len(twice) == 1, "one entry covers one line"
+
+
 def test_a_second_equal_line_is_not_covered_by_one_entry() -> None:
     """Otherwise a justified line's entry could be spent on a copy of it."""
     entry = "a.py: x()"
