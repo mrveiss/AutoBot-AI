@@ -32,7 +32,7 @@ theme fails the run, so a new theme cannot opt out of the gate by omission.
 
 Error words (``--alert-text``, the status pill, the SLM's dark bar) are held to
 4.5:1 on every surface of every theme, also over a tint of the status red (#23967);
-the good, warning and info words on their pill and on every surface (#24014).
+the good, warning and info words also on their pill, and plain and quiet text on every surface (#24014).
 See ``TEXT_THEMES``.
 
 Usage:
@@ -495,9 +495,9 @@ def _error_text_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str,
 
 
 def _status_word_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str, str | None]]:
-    """The same for the words of the good, warning and info pills: on the pill, and straight on each surface."""
+    """Plain and quiet text on each surface; the words of the other pills on their pill and on each surface."""
     grounds = {name: resolve_colour(name, decls) for name in ERROR_SURFACES}
-    pairs = []
+    pairs = [(text, resolve_colour(text, decls), *ground) for text in _BODY_TEXT_TOKENS for ground in grounds.items()]
     for status in STATUS_WORDS:
         text, pill = f"--{status}-fg", f"--{status}-bg"
         own = {pill: resolve_colour(pill, decls), **grounds}
@@ -506,7 +506,7 @@ def _status_word_pairs(decls: Dict[str, str]) -> List[Tuple[str, str | None, str
 
 
 def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA_NORMAL) -> Tuple[List[str], List[str]]:
-    """Return ``(report_lines, failure_lines)`` for error and status words on every surface of every theme."""
+    """Return ``(report_lines, failure_lines)`` for every word colour on every surface of every theme."""
     lines: List[str] = []
     failures: List[str] = []
     cache: Dict[Path, List] = {}
@@ -520,8 +520,7 @@ def check_error_text(themes: List[ThemeSpec] = TEXT_THEMES, required: float = AA
         failures += [f"{theme.name}: {pair} = {ratio:.2f}:1 < {required}" for ratio, pair in ratios if ratio < required]
         if ratios:
             lines.append(
-                f"[contrast] -- error and status words: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)"
-                % min(ratios)
+                f"[contrast] -- words on surfaces: {theme.name}: {len(ratios)} pairs, lowest %.2f:1 (%s)" % min(ratios)
             )
     return lines, failures
 

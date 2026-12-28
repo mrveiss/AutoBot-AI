@@ -30,6 +30,7 @@ from api.node_ssh_helpers import (  # noqa: F401  # used by test-connection belo
 )
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.install_paths import safe_relative_dir
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import communicate_or_kill
@@ -299,7 +300,7 @@ def _prepare_extra_data(node_data: NodeCreate) -> dict:
             extra_data["ssh_password"] = encrypt_data(node_data.ssh_password)
             extra_data["ssh_password_encrypted"] = True
         except Exception as e:
-            logger.error("Failed to encrypt SSH password: %s", e)
+            logger.error("Failed to encrypt SSH password: %s", describe_failure(e))
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to securely store credentials",
@@ -1688,7 +1689,7 @@ async def _prepare_node_extra_data(node_data: NodeCreate) -> dict | None:
                 "ssh_password_encrypted": True,  # nosec B105  # boolean flag, not a password; actual password value is
             }
         except Exception as e:
-            logger.error("Failed to encrypt SSH password: %s", e)
+            logger.error("Failed to encrypt SSH password: %s", describe_failure(e))
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to securely store credentials",
@@ -2266,7 +2267,7 @@ async def test_connection(
     except FileNotFoundError as e:
         return _handle_file_not_found_error(e)
     except Exception as e:
-        logger.exception("Connection test error: %s", e)
+        logger.error("Connection test error: %s", describe_failure(e))
         return ConnectionTestResponse(
             success=False,
             message="Connection test failed",
@@ -2411,12 +2412,8 @@ async def renew_node_certificate(
         )
 
     except Exception as e:
-        logger.exception("Certificate renewal failed for node %s: %s", node_id, e)
-        return CertificateActionResponse(
-            action="renew",
-            success=False,
-            message="Certificate renewal failed",
-        )
+        logger.error("Certificate renewal failed for node %s: %s", node_id, describe_failure(e))
+        return CertificateActionResponse(action="renew", success=False, message="Certificate renewal failed")
 
 
 @router.post("/{node_id}/certificate/deploy", response_model=CertificateActionResponse)
@@ -2469,7 +2466,7 @@ async def deploy_node_certificate(
         )
 
     except Exception as e:
-        logger.exception("Certificate deployment failed for node %s: %s", node_id, e)
+        logger.error("Certificate deployment failed for node %s: %s", node_id, describe_failure(e))
         return CertificateActionResponse(
             action="deploy",
             success=False,

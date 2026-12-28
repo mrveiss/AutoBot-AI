@@ -40,6 +40,7 @@ from api.schemas_system import (
     FileViewResponse,
 )
 from auth_middleware import check_admin_permission, get_auth_middleware
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
@@ -413,17 +414,16 @@ async def _write_upload_file(target_file: Path, content: bytes, overwrite: bool)
     Raises:
         HTTPException: If file exists without overwrite or write fails
     """
-    # Issue #358: Check if file exists in thread to avoid blocking
-    file_exists = await run_in_file_executor(target_file.exists)
-    if file_exists and not overwrite:
+    # "x" refuses in the open itself, so two uploads at once cannot both find the name free.
+    opening = aiofiles.open(target_file, "wb") if overwrite else aiofiles.open(target_file, "xb")
+    try:
+        async with opening as f:
+            await f.write(content)
+    except FileExistsError:
         raise HTTPException(
             status_code=409,
             detail="File already exists. Use overwrite=true to replace it.",
         )
-
-    try:
-        async with aiofiles.open(target_file, "wb") as f:
-            await f.write(content)
     except OSError as e:
         logger.error("Failed to write uploaded file %s: %s", target_file, e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -582,14 +582,13 @@ async def upload_file(
     # Write file (Issue #281: uses helper)
     await _write_upload_file(target_file, content, overwrite)
 
-    # #14406: the file is now on disk at a real path, which is what
-    # DocumentAnalysisSkill needs and what makes it the honest emission point
-    # for the `document_uploaded` trigger it declares.
-    await _emit_document_uploaded(target_file)
+    # #14406: the file is now on disk, which is what the skills on this trigger need. #14490: in the
+    # background, so that the uploader does not wait for a document's extraction.
+    fire_and_forget(_emit_document_uploaded(target_file), name="document-uploaded-trigger")
 
     # Get file info for response
     relative_path = str(target_file.relative_to(root))
-    file_info = get_file_info(target_file, relative_path)
+    file_info = await run_in_file_executor(get_file_info, target_file, relative_path)
 
     # Audit logging (Issue #281: uses helper)
     _log_upload_audit(request, security_layer, user_data, file, relative_path, len(content), overwrite)

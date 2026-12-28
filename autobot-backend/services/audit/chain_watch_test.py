@@ -21,7 +21,7 @@ import pytest_asyncio
 
 from autobot_shared import audit_chain as chain
 from autobot_shared.monitoring.metrics import audit as audit_metrics
-from services.audit import audit, chain_head, chain_watch, integrity
+from services.audit import audit, chain_head, chain_watch, db_guard, integrity
 from services.audit.integrity import IntegrityReport
 
 KEY = b"k" * 32
@@ -105,6 +105,8 @@ def table(monkeypatch, redis) -> Table:
         monkeypatch.setattr(integrity, read, getattr(fake, read))
     monkeypatch.setattr(integrity, "_hash_of", lambda _session, seq: fake.hash_at(seq))
     monkeypatch.setattr(chain_watch, "_last_report", None)
+    monkeypatch.setattr(db_guard, "ensure_on", AsyncMock(return_value=False))
+    monkeypatch.setattr(db_guard, "check", AsyncMock())
     fake.append(5)
     return fake
 
@@ -308,8 +310,10 @@ async def test_a_rebuilt_mark_is_not_counted_as_a_success(table, events) -> None
     assert (await chain_head.read_state()).last_ok == {}
     await chain_watch.verify_scheduled()
     assert set((await chain_head.read_state()).last_ok) == {chain_head.SCOPE_NEW_ROWS}
+    db_guard.ensure_on.assert_not_awaited()  # #22004: neither run may switch the database guard on
     await chain_watch.verify_scheduled(full=True)
     assert set((await chain_head.read_state()).last_ok) == {chain_head.SCOPE_NEW_ROWS, chain_head.SCOPE_FULL}
+    db_guard.ensure_on.assert_awaited_once()
 
 
 @pytest.mark.asyncio

@@ -15,8 +15,10 @@ These verify the inbound path is actually reachable and dispatched:
 """
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from initialization.router_registry.integration_routers import INTEGRATION_ROUTER_CONFIGS
 
@@ -178,3 +180,21 @@ class TestCaptionlessMediaRouting:
 
         assert captured["message"].content == "[document attachment]"
         assert captured.get("sent") is True
+
+
+class TestTokenCheckWithoutAnswer:
+    @pytest.mark.asyncio
+    async def test_no_answer_from_telegram_is_a_503_and_saves_nothing(self, monkeypatch):
+        """#23989: an outage says nothing about the token, so it is not reported as a wrong one."""
+        from api import telegram_bot
+
+        saved = AsyncMock()
+        service = SimpleNamespace(get_me=AsyncMock(side_effect=telegram_bot.TelegramRequestFailed(503)))
+        monkeypatch.setattr(telegram_bot, "TelegramBotService", lambda **_kwargs: service)
+        monkeypatch.setattr(telegram_bot, "save_telegram_bot_token", saved)
+
+        with pytest.raises(HTTPException) as refused:
+            await telegram_bot.configure_telegram_bot(telegram_bot.TelegramBotConfigRequest(bot_token="t"))
+
+        assert refused.value.status_code == 503 and "could not check" in refused.value.detail
+        saved.assert_not_awaited()

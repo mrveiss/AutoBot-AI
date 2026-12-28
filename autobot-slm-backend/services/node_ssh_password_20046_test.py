@@ -25,6 +25,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 _KEY = "k" * 40  # pragma: allowlist secret
+_SIGNING_KEY = "s" * 64  # pragma: allowlist secret
 _SECRET = "hunter2-fake"  # pragma: allowlist secret
 
 
@@ -41,6 +42,7 @@ _load("models.schemas_node_ssh_password", "models/schemas_node_ssh_password.py")
 route = _load("node_ssh_password_internal_under_20046_test", "api/node_ssh_password_internal.py")
 csrf = _load("security_headers_under_20046_test", "middleware/security_headers.py")  # the REAL CSRF guard
 ssh = sys.modules["services.node_ssh_password"]  # the very module the route imported, so patches reach both
+approvals = _load("slm_approval_client_under_20046_test", "services/slm_approval_client.py")
 assert not isinstance(ssh.delete_stored_password, MagicMock), "services.node_ssh_password is a stub"
 for _name in [n for n in sys.modules if n not in _BEFORE]:
     del sys.modules[_name]
@@ -82,6 +84,7 @@ class _Client:
 def _configure(monkeypatch, client: _Client, probe: bool = True) -> None:
     monkeypatch.setattr(ssh, "key_auth_and_sudo_work", AsyncMock(return_value=probe))
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    monkeypatch.setenv("SLM_SERVICE_KEY", _SIGNING_KEY)
     monkeypatch.setattr(ssh.node_proxy, "resolve_node_url", lambda fallback="": "https://backend.invalid")
     monkeypatch.setattr(ssh.node_proxy, "node_client", lambda **_: client)
 
@@ -100,7 +103,8 @@ async def test_a_node_with_a_stored_password_proposes_by_name_never_by_value(mon
     kwargs = client.post.await_args.kwargs
     assert kwargs["json"] == {"action": "slm_node_ssh_password_delete", "node_id": "node-a"}
     assert kwargs["headers"]["X-Internal-API-Key"] == _KEY
-    assert _SECRET not in str(client.post.await_args)
+    assert kwargs["headers"]["X-Service-ID"] == "slm-backend" and kwargs["headers"]["X-Service-Signature"]
+    assert _SECRET not in str(client.post.await_args) and _SIGNING_KEY not in str(client.post.await_args)
 
 
 @pytest.mark.parametrize("extra", [None, {}, {"ssh_password": ""}, {"other": 1}])
@@ -135,10 +139,13 @@ async def test_a_backend_refusal_is_logged_not_raised(monkeypatch, caplog) -> No
     assert "HTTP 403" in caplog.text
 
 
-async def test_an_unset_key_proposes_nothing_and_says_so(monkeypatch, caplog) -> None:
+@pytest.mark.parametrize("unset", ["AUTOBOT_INTERNAL_API_KEY", "SLM_SERVICE_KEY"])
+async def test_an_unset_key_proposes_nothing_and_says_so(monkeypatch, caplog, unset) -> None:
+    """#20750: without the signing key the proposal is refused here, never sent unsigned."""
+    monkeypatch.delenv("SLM_SECRETS_FILE", raising=False)
     client = _Client(_ok())
     _configure(monkeypatch, client)
-    monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY")
+    monkeypatch.delenv(unset)
     with caplog.at_level("WARNING"):
         assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
     client.post.assert_not_awaited()
@@ -206,6 +213,7 @@ class _Backend:
 def world(monkeypatch):
     """A node with a stored password, a passing probe, an approving backend, and a recording audit."""
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    monkeypatch.setenv("SLM_SERVICE_KEY", _SIGNING_KEY)
     backend = _Backend()
     audit = AsyncMock()
     monkeypatch.setitem(sys.modules, "api.security", SimpleNamespace(create_audit_log=audit))
@@ -500,13 +508,33 @@ async def test_a_refused_backend_address_never_raises_out_of_the_proposal(_egres
     _egress_checked.side_effect = EgressBlockedError("refused")
     monkeypatch.setattr(ssh, "key_auth_and_sudo_work", AsyncMock(return_value=True))
     monkeypatch.setattr(ssh.node_proxy, "resolve_node_url", lambda _url: "https://backend.invalid")
-    monkeypatch.setattr(ssh.node_proxy, "internal_api_key", lambda: _KEY)
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    monkeypatch.setenv("SLM_SERVICE_KEY", _SIGNING_KEY)
     client = _Client()
     monkeypatch.setattr(ssh.node_proxy, "node_client", lambda: client)
     with patch.object(ssh.logger, "error") as error:
         assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
     client.post.assert_not_called()
     assert "egress policy" in str(error.call_args)
+
+
+async def test_a_signing_key_that_goes_missing_before_the_request_is_a_plain_refusal(
+    _egress_checked, monkeypatch, caplog
+) -> None:
+    """#20750: the key can go between the check and the signing; no caller sees the bare exception, nothing is sent."""
+    client = _Client(_ok())
+    _configure(monkeypatch, client)
+    monkeypatch.setattr(approvals, "assert_egress_policy", _egress_checked)
+    monkeypatch.setattr(ssh.node_proxy, "signed_internal_headers", MagicMock(side_effect=ssh.SigningKeyMissing()))
+    with caplog.at_level("ERROR"):
+        assert await ssh.propose_password_deletion(_node({"ssh_password": _SECRET})) is False
+    assert "signing key" in caplog.text
+    with pytest.raises(ssh.DeletionRefused) as deletion:
+        await ssh._claim_approval(_APPROVAL, "node-a")
+    with pytest.raises(approvals.ApprovalRefused) as approval:
+        await approvals.post_to_queue("/api/internal/x", {})
+    assert (deletion.value.status_code, approval.value.status_code) == (503, 503)
+    client.post.assert_not_awaited()
 
 
 # --- through the REAL CSRF middleware (#20046): the backend's DELETE carries only the internal key ---

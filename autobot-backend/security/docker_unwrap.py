@@ -46,6 +46,15 @@ _VALUE_FLAGS = {
     # flock -c / --command STRING is rewritten into ``sh -c STRING`` by ``_flock_command`` (either side of FILE).
     "flock": frozenset({"-w", "--timeout", "-E", "--conflict-exit-code", "-c", "--command"}),
     "busybox": frozenset(),  # ``busybox <applet> ...``: the applet is the command word
+    "builtin": frozenset(),
+    "pkexec": frozenset({"--user"}),
+    "runuser": frozenset("-u -g -G -s -w --user --group --supp-group --shell --whitelist-environment".split()),
+    "systemd-run": frozenset(
+        "-u -p -E -M -H --unit --property --setenv --description --slice --uid --gid --nice --machine --host "
+        "--on-active --on-calendar --working-directory".split()
+    ),
+    "unshare": frozenset("-S -G -R -w --setuid --setgid --root --wd --map-user --map-group --propagation".split()),
+    "strace": frozenset("-e -o -p -s -u -E -P -a -b -I -O -S -X".split()),
 }
 # Leading positionals the wrapper consumes before the command (timeout DURATION, chroot NEWROOT, flock FILE).
 _POSITIONALS = {"timeout": 1, "chroot": 1, "flock": 1}
@@ -68,10 +77,22 @@ _BOOL_FLAGS = {
     "stdbuf": frozenset(),
     "flock": frozenset("-s -e -x -n -u -o --shared --exclusive --nonblock --nb --unlock --close --no-fork".split()),
     "busybox": frozenset(),
+    "builtin": frozenset(),
+    "pkexec": frozenset({"--disable-internal-agent"}),
+    "runuser": frozenset("-l -m -p -f -P --login --preserve-environment --fast --pty".split()),
+    "systemd-run": frozenset(
+        "-t -P -G -q -d -S -r --user --system --scope --pty --pipe --wait --collect --no-block --quiet "
+        "--same-dir --shell --remain-after-exit".split()
+    ),
+    "unshare": frozenset(
+        "-m -u -i -n -p -U -C -T -f -r -c --mount --uts --ipc --net --pid --user --cgroup --time --fork "
+        "--map-root-user --mount-proc --kill-child".split()
+    ),
+    "strace": frozenset("-f -F -c -C -d -h -i -k -n -q -r -t -T -v -V -w -x -y -z -Z -D".split()),
 }
 WRAPPERS = frozenset(_VALUE_FLAGS)
 _ASSIGN_WRAPPERS = frozenset({"sudo", "env"})
-_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")  # also ``X+=`` and ``a[0]=``
 _MAX_DEPTH = 32
 _WORD_RE = re.compile(r"[A-Za-z0-9_./-]+")
 # flock: ``-c STRING`` / ``-xc STRING`` / ``-cSTRING`` / ``--command STRING`` / ``--command=STRING``.
@@ -223,7 +244,7 @@ def find_binary(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional
     return None
 
 
-def _skip_assignments(toks: List[str]) -> List[str]:
+def skip_assignments(toks: List[str]) -> List[str]:
     """Drop leading ``NAME=value`` tokens (shell assignments before the command)."""
     k = 0
     while k < len(toks) and _ASSIGN_RE.match(strip_docker_quoting(toks[k])):
@@ -232,14 +253,14 @@ def _skip_assignments(toks: List[str]) -> List[str]:
 
 
 def _head_base(toks: List[str]) -> str:
-    toks = _skip_assignments(toks)
+    toks = skip_assignments(toks)
     return os.path.basename(strip_docker_quoting(toks[0])) if toks else ""
 
 
 def _scan(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[str]]:
     """Iterative wrapper walk, capped at ``_MAX_DEPTH`` hops (then fail closed)."""
     for _ in range(_MAX_DEPTH):
-        toks = _skip_assignments(toks)
+        toks = skip_assignments(toks)
         if not toks:
             return None
         base = os.path.basename(strip_docker_quoting(toks[0]))
@@ -257,6 +278,58 @@ def _scan(toks: List[str], names: frozenset = DOCKER_BINARIES) -> Optional[List[
             return find_binary(rest, names)  # unparseable -S payload: fail closed
         toks = rest
     return find_binary(toks, names)
+
+
+def _only_asks(toks: List[str]) -> bool:
+    """True for ``command -v|-V`` and ``sudo -l``: they report on a command and run nothing."""
+    base = os.path.basename(strip_docker_quoting(toks[0]))
+    asking = {"command": "vV", "sudo": "l"}.get(base)
+    j = 1
+    while asking and j < len(toks):
+        tok = strip_docker_quoting(toks[j])
+        if tok == "--" or not tok.startswith("-"):
+            return False
+        if base == "sudo" and len(tok) > 3 and "--list".startswith(tok):
+            return True
+        if not tok.startswith("--"):
+            for char in tok[1:]:
+                if char in asking:
+                    return True
+                if "-" + char in _VALUE_FLAGS[base]:
+                    break  # the rest of the word is that option's value
+        step = _wrapper_flag(base, tok, toks[j + 1] if j + 1 < len(toks) else None)
+        if step is None:
+            return False
+        j += step[0]
+    return False
+
+
+def _hands_on_a_string(toks: List[str]) -> bool:
+    """True for ``runuser ... -c STRING``: like ``su -c``, the string is the command, not the user name."""
+    words = [strip_docker_quoting(t) for t in toks]
+    return os.path.basename(words[0]) == "runuser" and any(w == "-c" or w.startswith("--command") for w in words[1:])
+
+
+def unwrapped_command(tokens: List[str]) -> Optional[List[str]]:
+    """The command behind the wrappers and assignments; None when a wrapper cannot be read (#23920).
+
+    A wrapper with only options (``sudo -i``), or one that only reports, is itself the command.
+    """
+    toks = list(tokens)
+    for _ in range(_MAX_DEPTH):
+        toks = skip_assignments(toks)
+        if (
+            not toks
+            or os.path.basename(strip_docker_quoting(toks[0])) not in WRAPPERS
+            or _only_asks(toks)
+            or _hands_on_a_string(toks)
+        ):
+            return toks
+        rest, _from_split = _after_wrapper(toks)
+        if not rest:
+            return toks if all(t.startswith("-") for t in toks[1:]) else None
+        toks = rest
+    return None
 
 
 def docker_args(tokens: List[str]) -> Optional[List[str]]:

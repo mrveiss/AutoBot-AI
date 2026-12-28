@@ -32,6 +32,8 @@ def test_table_entries_are_the_ones_the_owner_decided():
     assert {
         "sudo", "env", "exec", "command", "nice", "timeout", "nohup", "setsid", "doas", "chroot",
         "ionice", "stdbuf", "flock", "busybox",
+        # Added for #23920; a longer table only makes this check stricter.
+        "builtin", "pkexec", "runuser", "strace", "systemd-run", "unshare",
     } == WRAPPERS  # fmt: skip
     assert SHELL_BINARIES == {"sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh"}
     assert OPAQUE_WRAPPERS == {"xargs", "parallel", "watch", "eval"}
