@@ -26,6 +26,7 @@ from autobot_shared.secret_redaction import redact_url_credentials
 from knowledge.ownership import VisibilityLevel
 from knowledge_sync_replacement import record_fact_removal
 from services.approval_execution import register_post_approval_action, verified_decider
+from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 from services.kb_approved_delete import the_only_proposer
 from services.kb_cleanup_proposals import (
@@ -113,7 +114,10 @@ async def _raise_request(session: "AsyncSession", sources: dict[str, str]) -> st
 
     approval_id = uuid.uuid4()
     await record_cleanup_proposed(
-        approval_id, _SERVICE_USER, operation="knowledge.key_removal_proposed", resource=_RESOURCE
+        approval_id,
+        _SERVICE_USER,
+        operation=AuditAction.KNOWLEDGE_STORED_KEY_REMOVAL_PROPOSED.value,
+        resource=_RESOURCE,
     )
     proposal = cleanup_proposal(
         _SERVICE_USER,
@@ -190,7 +194,7 @@ async def execute_key_removal(approval: "Approval", session: "AsyncSession") -> 
     await record_cleanup_outcome(
         approval,
         session,
-        operation="knowledge.key_removal",
+        operation=AuditAction.KNOWLEDGE_STORED_KEY_REMOVAL.value,
         done=not stayed,
         resource=_RESOURCE,
         summary=f"Removal of stored private keys ({removed} of {len(fact_ids)} entries gone)",
@@ -203,7 +207,7 @@ async def record_key_removal_refusal(approval: "Approval", _session: "AsyncSessi
     """The durable audit entry of a request that ended without a yes; the entries stay as they are."""
     details = {"approval_id": str(approval.id), "decision": approval.status}
     written = await audit_log(
-        "knowledge.key_removal",
+        AuditAction.KNOWLEDGE_STORED_KEY_REMOVAL.value,
         result="denied",
         user_id=approval.decided_by_user,
         resource=_RESOURCE,

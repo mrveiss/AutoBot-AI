@@ -18,7 +18,7 @@ from models.approval import Approval
 from services import approval_execution, connector_key_proposals
 from services.approval_gate_service import ApprovalGateService
 from services.kb_cleanup_proposals import BLOCKING_STATUSES
-from testkit.fake_approval_session import ApprovalClaimSession
+from testkit.fake_approval_session import ApprovalClaimSession, apply_update_claim
 from testkit.fake_result import FakeResult
 
 _ARMOUR = "-----{} PRIVATE " + "KEY-----"
@@ -49,15 +49,17 @@ def _facts() -> dict[str, dict]:
     }
 
 
-class _Session(ApprovalClaimSession):
-    """Also answers the question which proposals stand already."""
+def _session() -> ApprovalClaimSession:
+    """Answers the approval gate, and the question which proposals stand already."""
 
-    async def execute(self, statement, params=None, **kw):
+    def _answer(statement):
         columns = [c.key for c in statement.selected_columns] if getattr(statement, "is_select", False) else []
         if columns != ["context"]:
-            return await super().execute(statement, params, **kw)
-        self.statements.append(statement)
-        return FakeResult([a.context for a in _approvals(self) if a.status in BLOCKING_STATUSES])
+            return apply_update_claim(session, statement)
+        return FakeResult([a.context for a in _approvals(session) if a.status in BLOCKING_STATUSES])
+
+    session = ApprovalClaimSession(default_result=_answer)
+    return session
 
 
 def _approvals(session) -> list[Approval]:
@@ -67,7 +69,7 @@ def _approvals(session) -> list[Approval]:
 @pytest.fixture
 def world(monkeypatch):
     """The real proposer, gate and executor over an in-memory store; every audit entry lands in ``audited``."""
-    session, facts, audited = _Session(), _facts(), []
+    session, facts, audited = _session(), _facts(), []
     seen = SimpleNamespace(session=session, facts=facts, audited=audited, audit_ok=True)
 
     async def _delete(fact_id):
