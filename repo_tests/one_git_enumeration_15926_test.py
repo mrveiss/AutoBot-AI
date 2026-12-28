@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import tempfile
 from collections import Counter
@@ -89,13 +90,38 @@ def _executor_name(func: ast.expr) -> str | None:
     return None
 
 
-def _asks_a_wrapper(node: ast.Call) -> bool:
-    """Whether *node* hands ``ls-files`` to a function outside `subprocess`, such as an own ``_git("ls-files")``."""
-    given = [part for arg in node.args for part in (arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg])]
-    return any(isinstance(part, ast.Constant) and part.value == "ls-files" for part in given)
+#: A function named for git: `git`, `_git`, `run_git`. One of any other name counts in the file that defines it.
+_GIT_NAME = re.compile(r"(?:^|_)git(?:_|$)")
 
 
-def invokes_ls_files(node: ast.Call) -> bool:
+def _words(arg: ast.expr) -> list[object]:
+    """The constants of *arg*: of its elements for a list or tuple, else its own."""
+    parts = arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg]
+    return [part.value for part in parts if isinstance(part, ast.Constant)]
+
+
+def _git_wrappers(tree: ast.AST) -> frozenset[str]:
+    """The functions of *tree* that build a ``["git", ...]`` command themselves, whatever they are called."""
+    return frozenset(
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(isinstance(part, (ast.List, ast.Tuple)) and _words(part)[:1] == ["git"] for part in ast.walk(fn))
+    )
+
+
+def _asks_a_wrapper(node: ast.Call, wrappers: frozenset[str]) -> bool:
+    """Whether *node* hands ``ls-files``, by position or by keyword, to a function that runs git (``_git("ls-files")``).
+
+    Not any function: ``print("ls-files")`` and ``Path("ls-files")`` start nothing.
+    """
+    name = _executor_name(node.func) or ""
+    if name not in wrappers and not _GIT_NAME.search(name):
+        return False
+    return any("ls-files" in _words(arg) for arg in [*node.args, *(k.value for k in node.keywords)])
+
+
+def invokes_ls_files(node: ast.Call, wrappers: frozenset[str] = frozenset()) -> bool:
     """Whether *node* is a subprocess invocation of ``git ls-files``.
 
     `subprocess.run(args=[...])` is the same call as the positional form.
@@ -104,8 +130,8 @@ def invokes_ls_files(node: ast.Call) -> bool:
     instances is the argument for reading the keyword wherever positional argv
     is read, rather than fixing the one shape a review happened to report.
     """
-    if _executor_name(node.func) not in _EXECUTORS:
-        return _asks_a_wrapper(node)
+    if _executor_name(node.func) not in _EXECUTORS and _asks_a_wrapper(node, wrappers):
+        return True
     argv = list(node.args) + [k.value for k in node.keywords if k.arg == "args"]
     # STRUCTURE, not substring: `["printf", "ls-files"]` matched a substring test
     # and is not git at all. The executable must be `git` and `ls-files` must be
@@ -126,11 +152,12 @@ def invokes_ls_files(node: ast.Call) -> bool:
 def _invocation_sites(tree: ast.AST, rel: str) -> list[str]:
     """Keep repeated calls visible, including calls inside nested functions."""
     sites: list[str] = []
+    wrappers = _git_wrappers(tree)
 
     def visit(node: ast.AST, owner: str) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             owner = node.name
-        if isinstance(node, ast.Call) and invokes_ls_files(node):
+        if isinstance(node, ast.Call) and invokes_ls_files(node, wrappers):
             sites.append(f"{rel}::{owner}")
         for child in ast.iter_child_nodes(node):
             visit(child, owner)
@@ -352,6 +379,11 @@ def test_the_detector_reads_the_args_keyword_form() -> None:
         ('_git("ls-files")', True),
         ('git(root, "ls-files", "-z")', True),
         ('run_git(["ls-files", "*.py"], cwd=root)', True),
+        ('run_git(args=["ls-files", "*.py"], cwd=root)', True),
+        ('_run(["git", "ls-files"])', True),
+        ('print("ls-files")', False),
+        ('Path("ls-files")', False),
+        ('digit("ls-files")', False),
         ('_git("grep", "ls-files-like")', False),
         ('subprocess.run(["printf", "ls-files"])', False),
     ],
@@ -359,6 +391,14 @@ def test_the_detector_reads_the_args_keyword_form() -> None:
 def test_the_detector_sees_a_listing_through_a_files_own_wrapper(source: str, expected: bool) -> None:
     (call,) = [n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call)]
     assert invokes_ls_files(call) is expected
+
+
+def test_a_wrapper_of_any_name_is_seen_in_the_file_that_defines_it() -> None:
+    call = '\n\ndef scan():\n    listing(["ls-files"])\n'
+    runs_git = 'def listing(args):\n    return subprocess.check_output(["git", *args])\n' + call
+    runs_other = 'def listing(args):\n    return subprocess.check_output(["echo", *args])\n' + call
+    assert _invocation_sites(parse_cache.parse(runs_git), "a.py") == ["a.py::scan"]
+    assert _invocation_sites(parse_cache.parse(runs_other), "a.py") == []
 
 
 def test_the_detector_does_not_report_an_unrelated_subprocess() -> None:
@@ -540,8 +580,7 @@ def test_the_call_execution_apis_are_covered(source: str) -> None:
 def test_a_name_merely_containing_an_executor_word_is_not_matched() -> None:
     """Exact attribute match, not substring — the flaw already found in the argv test.
 
-    Asked of the name, not of `invokes_ls_files`: that one reports any function handed
-    `ls-files`, because it may be a file's own wrapper around git.
+    Asked of the name; `invokes_ls_files` also reports a file's own wrapper around git.
     """
     for source in ('recall(["git", "ls-files"])', 'my.caller(["git", "ls-files"])'):
         node = next(n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call))

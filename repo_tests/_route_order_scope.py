@@ -108,9 +108,12 @@ def _lambda_mounts(node: ast.AST, param: str) -> bool:
 
 
 def _method_mounts(cls: ast.AST, param: str) -> List[int]:
-    """Lines of the defs in a class body that mount on the *param* of the scope around the class (#23578)."""
+    """Lines of the defs in a class body that mount on the *param* of the scope around the class (#23578).
+
+    Only the def's body counts: its defaults and decorators run around it, where `app_mount_calls` follows them.
+    """
     methods = (n for n in scope_nodes(cls) if isinstance(n, FUNCS))
-    return [n.lineno for n in methods if not rebinds(n, param) and _mounts_on(n, param)]
+    return [n.lineno for n in methods if not rebinds(n, param) and any(_mounts_on(part, param) for part in n.body)]
 
 
 def unfollowed_mounts(fn: ast.AST, param: str, defs: Dict[str, ast.AST]) -> List[int]:

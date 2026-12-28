@@ -33,7 +33,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
-from autobot_shared.ast_own_scope import scope_nodes
+from autobot_shared.ast_own_scope import enclosing_parts, scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -116,16 +116,19 @@ def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, set[str], set[s
     """Every call with the names that are a router and the names that are the app where it stands.
 
     A parameter or a local name counts inside its own function only, so an ``app`` that is the FastAPI app in one
-    function says nothing about an ``app`` in another one (#23578). A decorator stands outside its function.
+    function says nothing about an ``app`` in another one (#23578). A def's decorators and defaults stand outside it.
     """
     stack = [(tree, _bound(tree))]
     while stack:
         node, names = stack.pop()
         if isinstance(node, ast.Call):
             yield node, names["APIRouter"], names["FastAPI"]
-        within = _inside(node, names) if isinstance(node, _DEFS) else names
-        outside = node.decorator_list if isinstance(node, _DEFS) else ()
-        stack.extend((child, names if child in outside else within) for child in ast.iter_child_nodes(node))
+        if isinstance(node, _DEFS):
+            within = _inside(node, names)
+            stack.extend((part, names) for part in enclosing_parts(node))
+            stack.extend((statement, within) for statement in node.body)
+        else:
+            stack.extend((child, names) for child in ast.iter_child_nodes(node))
 
 
 def _decorator_calls(tree: ast.AST) -> frozenset[int]:
@@ -222,6 +225,8 @@ _PLANTED = (
     ),
     # A parameter of the handler itself does not hide the router its decorator names.
     ('r = APIRouter()\n@r.get("/api/x")\ndef f(r): ...\n', ["/api/x"]),
+    # Nor does it hide the one a default is computed from.
+    ('r = APIRouter()\ndef mount(r=r.add_api_route("/api/x", f)): ...\n', ["/api/x"]),
     # Nor does one of an outer function, when the inner one has a parameter of that name.
     (
         'def a(app: FastAPI):\n    def mount(app: APIRouter):\n        app.include_router(sub, prefix="/api")\n',
@@ -255,6 +260,8 @@ _CLEAN = (
     # FastAPI(...) is the app itself: ``/api/health`` there is a root route, not a doubled one.
     'app = FastAPI()\n@app.get("/api/health")\nasync def f(): ...\n',
     'import fastapi\nsrv = fastapi.FastAPI()\n@srv.get("/api/health")\nasync def f(): ...\n',
+    # The app a default is computed from, although the parameter is a router.
+    'app = FastAPI()\ndef mount(app: APIRouter = app.include_router(sub, prefix="/api")): ...\n',
     # The app of the function around it, and the function's own app over a router of that name.
     'def make():\n    app = FastAPI()\n    def add():\n        app.include_router(sub, prefix="/api")\n',
     'app = APIRouter()\n\ndef make():\n    app = FastAPI()\n    @app.get("/api/health")\n    def f(): ...\n',

@@ -59,7 +59,9 @@ _DELEGATION = (
     re.compile(r"autobot-slm-frontend/templates/build-publish-slm-frontend\.sh"),
     re.compile(r"\bstaged_frontend_publish\("),
     re.compile(r"\bimport services\.slm_frontend_build\b"),
-    re.compile(r"from services\.slm_frontend_build import|from services import [^\n]*\bslm_frontend_build\b"),
+    re.compile(
+        r"from services\.slm_frontend_build import|from services import (?:\([^)]*|[^\n(]*)\bslm_frontend_build\b"
+    ),
 )
 
 #: Files that hand the publish to an implementation instead of doing it (#15904). One line per file, on purpose: a new
@@ -182,7 +184,7 @@ def _kinds(text: str, rel: str) -> Set[str]:
     )
     if not any(pattern.search(text) for _kind, group in patterns for pattern in group):
         return set()  # the cheap answer for nearly every file; leaving comments out can only remove matches
-    code = code_text(text, name=rel)
+    code = code_text(text, name=rel, strip_trailing=True)
     return {kind for kind, group in patterns if any(pattern.search(code) for pattern in group)}
 
 
@@ -263,6 +265,7 @@ def test_a_file_that_builds_without_publishing_says_why() -> None:
         ("new.py", "from services.slm_frontend_build import build_slm_frontend", "delegator"),
         ("new.py", "import services.slm_frontend_build as publisher", "delegator"),
         ("new.py", "from services import slm_frontend_build", "delegator"),
+        ("new.py", "from services import (  # why\n    other,\n    slm_frontend_build,\n)", "delegator"),
         ("new.py", 'cmd = staged_frontend_publish(base, "autobot-slm-frontend")', "delegator"),
         ("new.sh", "npm run build:slm", "build"),
     ],
@@ -270,7 +273,8 @@ def test_a_file_that_builds_without_publishing_says_why() -> None:
 def test_the_sweep_reads_code_and_not_comments(rel: str, line: str, kind: str) -> None:
     """Planted: each spelling is found as code, and the same words in a comment prove nothing."""
     assert _kinds(f"{line}\n", rel) == {kind}
-    assert _kinds(f"# {line}\n", rel) == set()
+    for comment in ("# {}", "true  # {}"):
+        assert _kinds("".join(f"{comment.format(part)}\n" for part in line.split("\n")), rel) == set()
 
 
 #: The one override value the user-frontend path uses (#15603). Anything

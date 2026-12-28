@@ -131,8 +131,8 @@ _LINE_START_CLOSING = re.compile(
 # those three verbs would only move the problem to a fourth. Instead any verb-like word that starts a line or a
 # sentence in front of an issue number is quoted back when the number is linked by no recognised keyword.
 _UNKNOWN_VERB = re.compile(
-    rf"(?:^{_MARKDOWN_LEAD}{_LIST_LEAD}|[.;:!?][*_]*[ \t]+)(?P<text>[A-Za-z]+(?:[ \t]+(?:to|of|on|for|with))?:?[ \t]+"
-    rf"(?P<run>#\d+(?:{_SEP_RE}#\d+)*))",
+    rf"(?:^{_MARKDOWN_LEAD}{_LIST_LEAD}|[.;:!?][*_]*[ \t]+[*_]*)"
+    rf"(?P<text>[A-Za-z]+(?:[ \t]+(?:to|of|on|for|with))?:?[ \t]+(?P<run>#\d+(?:{_SEP_RE}#\d+)*))",
     re.IGNORECASE | re.MULTILINE,
 )
 # A reference inside a fenced block or inline code is an EXAMPLE, not a link.

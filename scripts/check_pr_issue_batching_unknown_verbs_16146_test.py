@@ -58,6 +58,11 @@ def test_a_counted_or_incidental_number_is_not_reported(body: str) -> None:
     assert "Not counted" not in check(body)[1]
 
 
+@pytest.mark.parametrize("second", ["Enables #2", "**Enables #2**", "_Enables #2_"])
+def test_a_second_sentence_may_carry_emphasis(second: str) -> None:
+    assert uncounted_references(f"Closes #1. {second}.\n") == ["Enables #2"]
+
+
 def test_a_verb_nobody_listed_is_named_as_well() -> None:
     """The vocabulary is not widened: an unknown verb still links nothing, and any of them is quoted."""
     body = "Closes #1\n- **Unblocks: #44**\n"

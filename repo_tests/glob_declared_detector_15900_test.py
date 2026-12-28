@@ -13,6 +13,7 @@ fixtures are test data, so the sweep skips this file (``_SELF_AND_ITS_RECORD``).
 from __future__ import annotations
 
 import pytest
+from repo_tests import _glob_prefix_reads
 from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
 from repo_tests._python_filter_match import _filter_patterns
 from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB, _is_path_like, glob_declarations_in
@@ -32,6 +33,7 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         'x = "*Jenkinsfile"',
         'x = "requirements*.txt"',
         'x = "requirements*/*.txt"',
+        'x = "vite.config.*"',
     ],
     ids=[
         "root-suffix",
@@ -45,6 +47,7 @@ from repo_tests.glob_declared_reads_15900_test import _NAMED_GLOB, _QUOTED_GLOB,
         "jenkinsfile",
         "literal-prefix",
         "glob-first-segment",
+        "any-suffix",
     ],
 )
 def test_the_detector_accepts_every_supported_glob_form(declaration: str) -> None:
@@ -139,6 +142,19 @@ def test_a_literal_prefix_glob_is_judged_by_the_files_it_names() -> None:
         assert reads_uncovered(glob, ["requirements-ci/agent.txt"])
 
 
+def test_a_glob_with_a_slash_is_matched_below_every_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guard walks `requirements*/*.txt` with `rglob`, so a nested file it reads must be covered as well."""
+    nested = "worker/requirements-extra/custom.txt"
+    monkeypatch.setattr(_glob_prefix_reads, "_tracked", lambda: ("requirements-ci/agent.txt", nested))
+    prefix_glob_files.cache_clear()
+    try:
+        assert prefix_glob_files("requirements*/*.txt") == ("requirements-ci/agent.txt", nested)
+        assert reads_uncovered("requirements*/*.txt", ["requirements-ci/*.txt"])
+        assert not reads_uncovered("requirements*/*.txt", ["requirements-ci/*.txt", "worker/**"])
+    finally:
+        prefix_glob_files.cache_clear()
+
+
 def test_an_uncovered_literal_prefix_glob_is_flagged() -> None:
     """The alert rules: their guard did not run when only they changed, and nothing said so (#22763)."""
     without = [p for p in _filter_patterns() if "alerts-" not in p]
@@ -157,9 +173,8 @@ def test_an_uncovered_literal_prefix_glob_is_flagged() -> None:
         'x = ".*"',
         'x = ".*?"',
         'x = "rel*"',
-        'x = "vite.config.*"',
     ],
-    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere", "regex", "lazy-regex", "word", "no-suffix"],
+    ids=["names-no-file", "names-no-directory", "walked-from-elsewhere", "regex", "lazy-regex", "word"],
 )
 def test_a_string_that_only_looks_like_a_literal_prefix_glob_is_not_a_declaration(source: str) -> None:
     assert glob_declarations_in(source) == set()

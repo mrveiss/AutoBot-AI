@@ -74,6 +74,14 @@ def _make_tracked_tree(root: Path, tracked: list[str], untracked: tuple[str, ...
     _make_tree(root, list(untracked))
 
 
+def test_a_tracked_name_comes_back_unchanged(tmp_path: Path) -> None:
+    """git quotes such names in its line-based output, so a caller got a path that does not exist (#15926)."""
+    names = ["back\\slash.py", "caf\u00e9.py", 'quo"te.py', "tab\there.py", "with space.py"]
+    _make_tracked_tree(tmp_path, names)
+    assert sorted(helpers.tracked_paths(tmp_path, "*.py")) == sorted(names)
+    assert sorted(helpers.tracked_modes(tmp_path)) == sorted(("100644", name) for name in names)
+
+
 # ---------------------------------------------------------------------------
 # Exclusion set — the load-bearing invariant
 # ---------------------------------------------------------------------------

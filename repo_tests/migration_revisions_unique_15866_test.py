@@ -75,6 +75,12 @@ def _ids(root: Path, blobs: dict[str, str]) -> dict[str, str]:
     return {path: revision_of(_git(root, "show", meta.split()[2]) or "") or "" for path, meta in blobs.items()}
 
 
+def _renames(root: Path, old: str, new: str) -> list[tuple[str, str]]:
+    """``(before, after)`` for each migration that *new* holds under another name than *old*, as a merge sees it."""
+    listing = _git(root, "diff", "--find-renames", "--diff-filter=R", "--name-status", old, new, "--", _MIGRATIONS)
+    return [(before, after) for _, before, after in (line.split("\t") for line in (listing or "").splitlines())]
+
+
 def merged_with_main(here: dict[str, str], root: Path, main: str = _MAIN) -> dict[str, str] | None:
     """``{path: id}`` as a merge of ``main`` would leave it, from the ids *here*; None if history is short.
 
@@ -88,8 +94,11 @@ def merged_with_main(here: dict[str, str], root: Path, main: str = _MAIN) -> dic
     assert on_main, f"{main} lists no migration: the path is wrong"
     old, new = _ids(root, dict(at_fork.items() - on_main.items())), _ids(root, dict(on_main.items() - at_fork.items()))
     merged = dict(here)
+    for was, now in _renames(root, fork.strip(), main):
+        if was in merged and was in old and now in new and now not in merged:  # what this branch did to it moves along
+            merged[now], old[now] = merged.pop(was), old.pop(was)
     for path in old.keys() | new.keys():
-        before, theirs, ours = old.get(path), new.get(path), here.get(path)
+        before, theirs, ours = old.get(path), new.get(path), merged.get(path)
         if theirs in (before, ours):
             continue
         if ours == before:
@@ -147,9 +156,20 @@ def _commit(root: Path, **ids: str | None) -> None:
         ({"m2": "1_2"}, {"a": "1_2"}, {"1_2": ["a", "m2"]}),  # main gave an old file the id
         ({"a": "1_2"}, {"t2": "1_2"}, {"1_2": ["a", "t2"]}),  # this branch did
         ({"m2": "1_2"}, {"a": None, "renamed": "1_1"}, {}),
+        ({"a": "1_2", "m1": "1_1"}, {"a": None, "renamed": "1_1"}, {}),  # the merge renumbers the renamed file
+        ({"a": "1_2"}, {"a": None, "renamed": "1_1", "t2": "1_2"}, {"1_2": ["renamed", "t2"]}),
         ({"a": "1_2", "m1": "1_3"}, {"a": "1_3"}, {"1_3": ["a on main", "m1"]}),  # both did
     ],
-    ids=["taken", "free", "renumbered-there", "renumbered-here", "renamed-there", "renumbered-by-both"],
+    ids=[
+        "taken",
+        "free",
+        "renumbered-there",
+        "renumbered-here",
+        "renamed-there",
+        "renamed-there-renumbered-here",
+        "renamed-there-and-taken",
+        "renumbered-by-both",
+    ],
 )
 def test_what_main_did_since_the_fork_counts(tmp_path: Path, mine: dict, theirs: dict, shared: dict) -> None:
     """Real history. Neither tree alone has two files with one id."""

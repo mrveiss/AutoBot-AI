@@ -232,12 +232,11 @@ def _ls_files(repo_root: Path, git_args: Sequence[str], described: str) -> List[
     """The one ``git ls-files`` call: cwd-anchored, scrubbed env, never empty.
 
     Raises :class:`GitEnumerationFailed` on a non-zero exit and
-    :class:`EmptyEnumeration` on an empty listing. Lines come back with
-    backslashes normalised to ``/``; ``-s`` lines keep their ``mode sha stage\t``
-    prefix for the caller to split.
+    :class:`EmptyEnumeration` on an empty listing. Names come back unchanged;
+    ``-s`` entries keep their ``mode sha stage\t`` prefix for the caller to split.
     """
     result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "-c", "core.quotepath=off", "ls-files", *git_args],  # a name with é comes back as it is
+        ["git", "ls-files", "-z", *git_args],  # NUL-separated: every name comes back as it is, never quoted
         cwd=str(repo_root),
         capture_output=True,
         text=True,
@@ -247,13 +246,13 @@ def _ls_files(repo_root: Path, git_args: Sequence[str], described: str) -> List[
     )
     if result.returncode != 0:
         raise GitEnumerationFailed(f"git ls-files {described} failed in {repo_root}: {result.stderr.strip()}")
-    lines = [line.replace("\\", "/") for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
+    entries = [entry for entry in result.stdout.split("\0") if entry]
+    if not entries:
         raise EmptyEnumeration(
             f"git ls-files {described} listed nothing in {repo_root} — refusing to "
             "report an empty enumeration as a clean tree."
         )
-    return lines
+    return entries
 
 
 def enforce_reach(reached: int, floor: int, *, hook: str, full_repo: bool, unit: str = "file(s)") -> int:

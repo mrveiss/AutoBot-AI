@@ -76,6 +76,12 @@ def test_a_method_that_mounts_on_the_app_is_reported_and_one_that_does_not_is_no
     assert paths == ["/api/a/{x}"] and not unresolved
 
 
+def test_a_mount_in_the_default_of_a_method_is_followed_and_not_reported_too(tmp_path):
+    header = "class C:\n    def go(self, result=app.include_router(rb, prefix='/api')):\n        return result\n\n"
+    paths, unresolved = _run(tmp_path, _IMPORTS + header + "app.include_router(ra, prefix='/api')\n")
+    assert paths == ["/api/b/{x}", "/api/a/{x}"] and not unresolved
+
+
 def test_a_lambda_with_no_mount_in_main_reports_nothing(tmp_path):
     main = _IMPORTS + "key = lambda x: x\napp.include_router(ra, prefix='/api')\n"
     paths, unresolved = _run(tmp_path, main)
