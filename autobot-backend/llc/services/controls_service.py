@@ -27,7 +27,11 @@ from ..models.enums import ActivityEventType, LLCAgentStatus
 from .activity_log import LLCActivityLogService
 from .capability_index import remove_after_commit
 from .company import CompanyNotFoundError
-from .controls_errors import AgentNotFoundError, AgentNotSchedulableError  # noqa: F401 -- re-exported
+from .controls_errors import (  # noqa: F401 -- re-exported
+    AgentNotFoundError,
+    AgentNotResumableError,
+    AgentNotSchedulableError,
+)
 from .controls_heartbeat import NEVER_SCHEDULED_STATUSES, HeartbeatControlsMixin  # noqa: F401 -- re-exported
 
 logger = logging.getLogger(__name__)
@@ -206,7 +210,7 @@ class ControlsService(HeartbeatControlsMixin):
         agent_id: str,
         actor_user_id: str,
     ) -> dict:
-        """Clear agent pause, re-enable heartbeat."""
+        """Clear agent pause, re-enable heartbeat; a terminated agent raises :class:`AgentNotResumableError`."""
         row = await self._get_agent_row(session, company_id, agent_id)
         if row is None:
             raise AgentNotFoundError(agent_id)
@@ -218,19 +222,9 @@ class ControlsService(HeartbeatControlsMixin):
             else LLCAgentStatus.AVAILABLE.value
         )
 
-        await session.execute(
-            text(
-                "UPDATE agent_org_nodes"
-                " SET status = :status, pause_reason = NULL, paused_at = NULL,"
-                " pre_pause_status = NULL"
-                " WHERE company_id = :company_id AND agent_id = :agent_id"
-            ),
-            {
-                "status": restore_status,
-                "company_id": company_id,
-                "agent_id": agent_id,
-            },
-        )
+        if not await self._resume_row(session, company_id, agent_id, restore_status):
+            stopped = await self._require_agent_row(session, company_id, agent_id)
+            raise AgentNotResumableError(agent_id, stopped["status"])
 
         await self._activity_log.record(
             session=session,
@@ -247,6 +241,26 @@ class ControlsService(HeartbeatControlsMixin):
         await self._del_redis_flag(_AGENT_PAUSED_KEY.format(agent_id=agent_id))
 
         return {"agent_id": agent_id, "status": restore_status}
+
+    async def _resume_row(self, session: AsyncSession, company_id: str, agent_id: str, status: str) -> bool:
+        """Give the row *status* unless it is terminated, in ONE statement: a concurrent terminate stays (#24127)."""
+        result = await session.execute(
+            text(
+                "UPDATE agent_org_nodes"
+                " SET status = :status, pause_reason = NULL, paused_at = NULL,"
+                " pre_pause_status = NULL"
+                " WHERE company_id = :company_id AND agent_id = :agent_id"
+                " AND status <> :terminated"
+                " RETURNING id"
+            ),
+            {
+                "status": status,
+                "terminated": LLCAgentStatus.TERMINATED.value,
+                "company_id": company_id,
+                "agent_id": agent_id,
+            },
+        )
+        return result.fetchone() is not None
 
     async def terminate_agent(
         self,
@@ -361,10 +375,13 @@ class ControlsService(HeartbeatControlsMixin):
         if sprint is None:
             raise SprintNotFoundError(sprint_id)
 
-        agent_ids = await self._paused_agents_in_sprint(session, company_id, sprint_id)
-
-        for agent_id in agent_ids:
-            await self.resume_agent(session, company_id, str(agent_id), actor_user_id)
+        resumed = 0
+        for agent_id in await self._paused_agents_in_sprint(session, company_id, sprint_id):
+            try:
+                await self.resume_agent(session, company_id, str(agent_id), actor_user_id)
+                resumed += 1
+            except AgentNotResumableError:
+                logger.info("Sprint %s resume skipped terminated agent %s", sprint_id, agent_id)
 
         await self._activity_log.record(
             session=session,
@@ -374,10 +391,10 @@ class ControlsService(HeartbeatControlsMixin):
             event_type=ActivityEventType.CONTROL_SPRINT_RESUMED,
             entity_type="sprint",
             entity_id=sprint_id,
-            after={"agents_resumed": len(agent_ids)},
+            after={"agents_resumed": resumed},
         )
 
-        return {"sprint_id": sprint_id, "agents_resumed": len(agent_ids)}
+        return {"sprint_id": sprint_id, "agents_resumed": resumed}
 
     # ------------------------------------------------------------------
     # Company-wide controls

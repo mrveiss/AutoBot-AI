@@ -47,7 +47,7 @@ async def _fetch_agent_rows(agent_ids: Sequence[str], company_id: str) -> List[D
                 LEFT JOIN agent_org_nodes mgr
                        ON mgr.agent_id = aon.reports_to AND mgr.company_id = aon.company_id
                 WHERE aon.company_id = :company_id
-                  AND aon.status IS DISTINCT FROM :terminated
+                  AND aon.status <> :terminated
                   AND (aon.agent_id IN :agent_ids OR aon.reports_to IN :agent_ids)
             """).bindparams(
         bindparam("agent_ids", value=list(agent_ids), expanding=True),

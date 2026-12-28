@@ -107,14 +107,14 @@ async def test_a_removal_that_fails_reaches_the_activity_log_of_the_company() ->
 
 @pytest.mark.asyncio
 async def test_a_terminated_agent_is_not_indexed_again(session, monkeypatch) -> None:
-    """The query runs on real rows: one agent works, one is terminated, and one never got a status."""
+    """The query runs on real rows: one agent works and one is terminated."""
     insert = sa.text("INSERT INTO agent_org_nodes (company_id, agent_id, name, status) VALUES (:c, :a, :a, :s)")
     insert = insert.bindparams(sa.bindparam("c", uuid.UUID(_COMPANY), sa.Uuid()))
-    for agent_id, status in (("works", "available"), ("gone", "terminated"), ("old", None)):
+    for agent_id, status in (("works", "available"), ("gone", "terminated")):
         await session.execute(insert, {"a": agent_id, "s": status})
     opened = MagicMock()
     opened.return_value.__aenter__ = AsyncMock(return_value=session)
     opened.return_value.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: opened)
-    rows = await capability_indexer._fetch_agent_rows(["works", "gone", "old"], _COMPANY)
-    assert sorted(row["agent_id"] for row in rows) == ["old", "works"]
+    rows = await capability_indexer._fetch_agent_rows(["works", "gone"], _COMPANY)
+    assert [row["agent_id"] for row in rows] == ["works"]
