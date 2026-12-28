@@ -49,7 +49,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/charts/ImportTreeChart.vue": 1353,  # #19906: 1365 -> 1353
     "autobot-frontend/src/components/chat/ChatInterface.vue": 1456,
     "autobot-frontend/src/components/chat/DocumentationSearchSidebar.vue": 766,
-    "autobot-frontend/src/components/chat/VisionAnalysisModal.vue": 610,  # #18225: 693 -> 610
     "autobot-frontend/src/components/desktop/DesktopInterface.vue": 891,
     "autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue": 1229,
     "autobot-frontend/src/components/examples/ThemingPatternExample.vue": 603,
@@ -79,7 +78,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/vision/GUIAutomationControls.vue": 698,
     "autobot-frontend/src/components/vision/MediaGallery.vue": 711,
     "autobot-frontend/src/components/vision/ScreenCaptureViewer.vue": 826,
-    "autobot-frontend/src/components/vision/VideoProcessor.vue": 863,
+    "autobot-frontend/src/components/vision/VideoProcessor.vue": 779,
     "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 909,
     "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1874,
     "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1014,  # #16744: 1020 -> 1019
@@ -130,7 +129,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/VisionAutomationView.vue": 848,
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826
-    "autobot-frontend/src/views/llc/CompanyPortabilityView.vue": 755,
+    "autobot-frontend/src/views/llc/CompanyPortabilityView.vue": 687,
     "autobot-frontend/src/views/llc/CostDashboard.vue": 1001,  # #20123: 1015 -> 1012; #22824: 1007
     "autobot-frontend/src/views/llc/GanttTimelineView.vue": 815,
     "autobot-frontend/src/views/llc/HeartbeatMonitor.vue": 763,

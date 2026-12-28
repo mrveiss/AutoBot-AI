@@ -39,7 +39,7 @@ const byId = (w: VueWrapper, id: string) => w.find(`[data-testid="${id}"]`)
 
 /** Puts a file in the hidden input and fires its change, as the browser's picker does. */
 async function pick(w: VueWrapper, file: File): Promise<void> {
-  const input = byId(w, 'slm-themes-file')
+  const input = w.get('[data-testid="slm-themes-drop"] input[type="file"]')
   Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
   await input.trigger('change')
   await flushPromises()

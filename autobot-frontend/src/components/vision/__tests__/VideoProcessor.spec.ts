@@ -30,7 +30,7 @@ async function mountWithVideo() {
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   const wrapper = mount(VideoProcessor, { global: { plugins: [i18n], stubs: { Icon: true } } })
   const file = new File(['x'], 'clip.mp4', { type: 'video/mp4' })
-  await wrapper.find('.drop-zone').trigger('drop', { dataTransfer: { files: [file] } })
+  await wrapper.get('[data-slot="drop-zone"]').trigger('drop', { dataTransfer: { types: ['Files'], files: [file] } })
   ;(wrapper.vm as unknown as { videoDuration: number }).videoDuration = 6 // frames at 0s, 2s, 4s
   await flushPromises()
   return wrapper

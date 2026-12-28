@@ -40,6 +40,7 @@ vi.mock('@autobot/ui', async () => ({
     props: ['items', 'label', 'modelValue'],
     template: '<div><div v-for="item in items" :key="item.value"><slot :name="`panel-${item.value}`" /></div></div>',
   },
+  BaseDropZone: { name: 'BaseDropZone', props: ['title', 'error'], emits: ['files', 'refused'], template: '<div>{{ error }}</div>' },
   EmptyState: { props: ['title', 'description'], template: '<div><p>{{ title }}</p></div>' },
 }))
 
@@ -78,6 +79,20 @@ describe('VisionCaptureView (#20644)', () => {
     await flushPromises()
     expect(processImage).toHaveBeenCalledWith(expect.any(File), 'analysis', undefined)
     expect(wrapper.get('[data-testid="vision-result"]').text()).toContain('A cat on a sofa')
+  })
+
+  it('takes a file, and says why it did not take another one', async () => {
+    const wrapper = mountView()
+    const zone = wrapper.getComponent({ name: 'BaseDropZone' })
+    zone.vm.$emit('refused', [{ file: new File(['x'], 'notes.txt'), reason: 'type' }])
+    await flushPromises()
+    expect(zone.text()).toBe(en.chat.vision.invalidImageFile)
+    expect(wrapper.find('[data-testid="vision-analyze"]').exists()).toBe(false)
+
+    zone.vm.$emit('files', [png()])
+    await flushPromises()
+    expect(zone.text()).toBe('')
+    expect(wrapper.find('[data-testid="vision-analyze"]').exists()).toBe(true)
   })
 
   it('captures a shared screen', async () => {

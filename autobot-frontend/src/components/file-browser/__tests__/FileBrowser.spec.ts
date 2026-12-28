@@ -66,7 +66,7 @@ describe('FileBrowser (#22349)', () => {
 
   it('Upload file in the header opens the file picker of the upload input', async () => {
     const wrapper = mountBrowser()
-    const input = wrapper.get('[data-testid="file-upload-input"]').element as HTMLInputElement
+    const input = wrapper.get('input[type="file"]').element as HTMLInputElement
     const click = vi.spyOn(input, 'click')
     await wrapper.get(`button[aria-label="${en.fileBrowser.header.uploadFile}"]`).trigger('click')
     expect(click).toHaveBeenCalledTimes(1)
@@ -92,7 +92,7 @@ describe('FileBrowser (#22349)', () => {
     const wrapper = mountBrowser()
     await wrapper.get(`button[aria-label="${en.fileBrowser.header.newFolder}"]`).trigger('click')
     expect(actions.createNewFolder).toHaveBeenCalledWith()
-    const picked = { length: 1 } as unknown as FileList
+    const picked = [new File(['x'], 'a.txt')]
     wrapper.findComponent({ name: 'FileUpload' }).vm.$emit('files-selected', picked)
     expect(actions.uploadFiles).toHaveBeenCalledWith(picked)
     wrapper.findComponent({ name: 'FileBrowserHeader' }).vm.$emit('navigate-to-path', '/docs')

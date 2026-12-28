@@ -12,28 +12,19 @@
     </template>
 
     <div class="flex flex-col gap-3">
-      <div
-        class="file-drop-zone flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed bg-[var(--surface2)] p-6 text-center text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-        :class="[dropZoneTone, { dragging: files.isDragging.value, 'has-files': files.selectedFiles.value.length > 0 }]"
-        role="button"
-        tabindex="0"
-        @drop="files.onDrop"
-        @dragover.prevent="files.onDragOver"
-        @dragenter.prevent="files.onDragEnter"
-        @dragleave="files.onDragLeave"
-        @click="files.fileInput.value?.click()"
-        @keydown.enter.prevent="files.fileInput.value?.click()"
+      <BaseDropZone
+        :title="$t('knowledge.upload.dragAndDrop')"
+        :active-title="$t('knowledge.upload.dropToAdd')"
+        :hint="$t('knowledge.upload.supportedFormatsList', { formats: formatList })"
+        :browse-label="$t('knowledge.upload.browse')"
+        :accept="files.uploadAccept.value"
+        :refusal-text="files.refusalText"
+        data-testid="knowledge-drop-zone"
+        @files="files.addFiles"
+        @refused="files.showRefused"
       >
-        <input :ref="files.fileInput" type="file" multiple hidden :accept="files.uploadAccept.value" @change="files.onFileSelect" />
-        <Icon :name="files.dropZoneIcon.value" aria-hidden="true" />
-        <p class="m-0">
-          <template v-if="files.isDragging.value">
-            {{ files.dragValid.value ? $t('knowledge.upload.dropToAdd') : $t('knowledge.upload.invalidFileType') }}
-          </template>
-          <template v-else>{{ $t('knowledge.upload.dragAndDrop') }} <span class="text-[var(--accent)] underline">{{ $t('knowledge.upload.browse') }}</span></template>
-        </p>
-        <p v-if="!files.isDragging.value" class="m-0 text-xs">{{ $t('knowledge.upload.supportedFormats') }}</p>
-      </div>
+        <template #icon><Icon :name="files.selectedFiles.value.length > 0 ? 'plus' : 'cloud-upload-alt'" /></template>
+      </BaseDropZone>
 
       <div v-if="files.selectedFiles.value.length > 0" class="selected-files flex flex-col gap-3">
         <div class="flex items-center justify-between">
@@ -80,7 +71,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { BaseBadge, BaseButton, BaseCard, BaseInput, BaseSelectMenu } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseCard, BaseDropZone, BaseInput, BaseSelectMenu } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
 import { useKnowledgeUploadFiles } from '@/composables/knowledge/useKnowledgeUploadFiles'
@@ -97,11 +88,7 @@ const category = computed({
   get: () => files.fileEntry.category || undefined,
   set: (value) => { files.fileEntry.category = value ?? '' },
 })
-// The drop zone's border says whether what is being dragged can be added.
-const dropZoneTone = computed(() => {
-  if (!files.isDragging.value) return 'border-[var(--border)]'
-  return files.dragValid.value ? 'border-[var(--accent)]' : 'border-[var(--bad-fg)]'
-})
+const formatList = computed(() => files.uploadAccept.value.split(',').join(', '))
 const categoryOptions = computed(() => store.categories.map((c) => ({ value: c.name, label: c.name })))
 
 onMounted(files.onMount)

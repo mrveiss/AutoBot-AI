@@ -3173,6 +3173,7 @@
       "previewTruncated": "Preview truncated",
       "removeFileTitle": "Remove file title",
       "supportedFormats": "Supported formats",
+      "supportedFormatsList": "Supported formats: {formats}",
       "tags": "Tags",
       "tagsForAll": "Tags for all",
       "textEntry": "Text entry",
@@ -6766,6 +6767,12 @@
       "accentIndigoDescription": "Deep Blue — Trust & Stability",
       "accentRedDescription": "Crimson — Bold & Urgent"
     },
+    "fileDrop": {
+      "browse": "Browse files",
+      "browseOne": "Choose a file",
+      "oneOnly": "Only one file can be taken at a time, so \"{name}\" was left out",
+      "remove": "Remove {name}"
+    },
     "toastContainer": {
       "notifications": "Notifications",
       "dismissNotification": "Dismiss notification"
@@ -7149,6 +7156,7 @@
         "gitTab": "From Git",
         "zipHint": "Upload a .zip archive containing plugin.json and plugin code.",
         "zipPickFile": "Click to choose a .zip file or drop it here",
+        "zipOnly": "Only a .zip archive can be installed",
         "gitHint": "Enter the URL of a Git repository containing a plugin.json at its root.",
         "gitUrlLabel": "Repository URL",
         "gitRefLabel": "Branch or tag",
@@ -8431,6 +8439,7 @@
       "noStructure": "No directory structure available"
     },
     "upload": {
+      "dropTitle": "Drop files to upload them to this folder",
       "dragAndDrop": "Drag & drop or click:",
       "selectFiles": "Select files to upload",
       "selectDirectory": "Select a directory to upload",
@@ -11977,6 +11986,7 @@
       "screen": "Screen"
     },
     "chooseFile": "Choose an image file",
+    "dropTitle": "Drop an image here",
     "capture": {
       "camera": "Take a photo",
       "screen": "Capture a screen"

@@ -29,11 +29,18 @@
 
     <template v-else>
       <BaseCard :title="t(`${NS}.installTitle`)" data-testid="slm-themes-install">
-        <p class="m-0 mb-3 text-(--aui-color-text-muted)">{{ t(`${NS}.installHint`) }}</p>
-        <input ref="fileInput" type="file" accept=".zip" class="hidden" data-testid="slm-themes-file" @change="onFile" />
-        <BaseButton variant="primary" :loading="installing" data-testid="slm-themes-choose" @click="chooseFile">
-          {{ t(`${NS}.${installing ? 'installing' : 'chooseFile'}`) }}
-        </BaseButton>
+        <BaseDropZone
+          :title="t(`${NS}.dropTitle`)"
+          :hint="t(`${NS}.installHint`)"
+          :browse-label="t(`${NS}.${installing ? 'installing' : 'chooseFile'}`)"
+          accept=".zip"
+          :multiple="false"
+          :disabled="installing"
+          :refusal-text="refusalText"
+          data-testid="slm-themes-drop"
+          @files="install($event[0])"
+          @refused="notice = { variant: 'error', text: refusalText($event[0]) }"
+        />
       </BaseCard>
 
       <EmptyState v-if="rows.length === 0" :title="t(`${NS}.emptyTitle`)" :description="t(`${NS}.emptyBody`)" data-testid="slm-themes-empty" />
@@ -59,16 +66,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { isHttpError, BaseAlert, BaseButton, BaseCard, BaseModal, BaseSpinner, BaseTable, EmptyState, type BaseTableColumn } from '@autobot/ui'
+import { isHttpError, BaseAlert, BaseButton, BaseCard, BaseDropZone, BaseModal, BaseSpinner, BaseTable, EmptyState, type BaseTableColumn, type FileRefusal } from '@autobot/ui'
 import { autobotApiErrorMessage } from '@/composables/autobotApiError'
 import { isMainAppUnavailable, useThemesApi, UPLOAD_TOO_LARGE_STATUS, type InstalledTheme } from '@/composables/useThemesApi'
 
 type LoadState = 'loading' | 'ready' | 'error' | 'unavailable'
-type FileInputRef = HTMLInputElement | null
 interface Notice { variant: 'success' | 'error'; text: string }
 
 const NS = 'settings.admin.themeManager'
-const ZIP_NAME = /\.zip$/i
 const FORBIDDEN_STATUSES = [401, 403]
 const { t } = useI18n()
 const api = useThemesApi()
@@ -78,7 +83,6 @@ const errorText = ref('')
 const themes = ref([] as InstalledTheme[])
 const loaded = ref(false)
 const notice = ref(null as Notice | null)
-const fileInput = ref<FileInputRef>(null)
 const installing = ref(false)
 const confirmOpen = ref(false)
 const pendingId = ref('')
@@ -115,6 +119,9 @@ async function load(): Promise<void> {
   state.value = 'ready'
 }
 
+const refusalText = ({ file, reason }: FileRefusal): string =>
+  reason === 'count' ? t(`${NS}.oneOnly`, { name: file.name }) : t(`${NS}.notZip`)
+
 /** The reason a write failed, in words: the proxy's size cap, a non-admin session, the main app down, else the backend's own detail. */
 function failureText(e: unknown, fallback: string): string {
   if (isHttpError(e) && e.status === UPLOAD_TOO_LARGE_STATUS) return t(`${NS}.tooLarge`)
@@ -123,20 +130,8 @@ function failureText(e: unknown, fallback: string): string {
   return autobotApiErrorMessage(e, fallback)
 }
 
-function chooseFile(): void {
-  fileInput.value?.click()
-}
-
-async function onFile(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file || installing.value) return
+async function install(file: File): Promise<void> {
   notice.value = null
-  if (!ZIP_NAME.test(file.name)) {
-    notice.value = { variant: 'error', text: t(`${NS}.notZip`) }
-    return
-  }
   installing.value = true
   try {
     const installed = await api.install(file)

@@ -1,12 +1,13 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The file half of the Knowledge upload screen (#747, #18244): the picked files, drag and drop,
+ * The file half of the Knowledge upload screen (#747, #18244): the files of the drop zone, their
  * previews, and the parallel upload with one progress line per file. Small files go through the
  * controller; media and files over the single-shot limit use the resumable route (#19713).
  */
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { FileRefusal } from '@autobot/ui'
 import { useKnowledgeController } from '@/models/controllers'
 import { parseTags } from '@/utils/tagHelpers'
 import { resetFormFields } from '@/utils/formHelpers'
@@ -17,7 +18,7 @@ import { useKnowledgeUploadLimit } from '@/composables/knowledge/useKnowledgeUpl
 import { useChunkedUpload } from '@/composables/knowledge/useChunkedUpload'
 import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 import {
-  detectCategory, generateFileId, getFileExtension, isPreviewableFile, isValidFileType, readFileAsText,
+  detectCategory, generateFileId, getFileExtension, isPreviewableFile, readFileAsText,
 } from '@/composables/knowledge/knowledgeUploadFileUtils'
 
 const logger = createLogger('useKnowledgeUploadFiles')
@@ -49,57 +50,12 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
 
   const fileEntry = reactive({ category: '', tagsInput: '' })
   const selectedFiles = ref<UploadFileItem[]>([])
-  const fileInput = ref<HTMLInputElement | null>(null)
-  const isDragging = ref(false)
-  const dragValid = ref(true)
-  const dragCounter = ref(0)
 
   /** A completed file stays listed only to show its missing ranges; it is not sent again. */
   const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
   const waitingCount = computed(() => waitingFiles().length)
 
   const hasAutoCategories = computed(() => waitingFiles().some((f) => f.suggestedCategory !== null))
-  const dropZoneIcon = computed(() => {
-    if (isDragging.value) return dragValid.value ? 'download' : 'ban'
-    return selectedFiles.value.length > 0 ? 'plus' : 'cloud-upload-alt'
-  })
-
-  // ---- drag and drop ----
-  const onDragOver = (event: DragEvent) => {
-    event.preventDefault()
-    if (event.dataTransfer) event.dataTransfer.dropEffect = dragValid.value ? 'copy' : 'none'
-  }
-
-  function onDragEnter(event: DragEvent): void {
-    event.preventDefault()
-    dragCounter.value++
-    isDragging.value = true
-    const items = event.dataTransfer?.items
-    if (items) dragValid.value = Array.from(items).every((item) => item.kind === 'file' && isValidFileType(item.type))
-  }
-
-  function onDragLeave(event: DragEvent): void {
-    event.preventDefault()
-    dragCounter.value--
-    if (dragCounter.value === 0) {
-      isDragging.value = false
-      dragValid.value = true
-    }
-  }
-
-  function onDrop(event: DragEvent): void {
-    event.preventDefault()
-    isDragging.value = false
-    dragCounter.value = 0
-    dragValid.value = true
-    void addFiles(Array.from(event.dataTransfer?.files || []))
-  }
-
-  function onFileSelect(event: Event): void {
-    const target = event.target as HTMLInputElement
-    void addFiles(Array.from(target.files || []))
-    target.value = '' // the same file can be picked again
-  }
 
   // ---- the picked files ----
   function rejectionOf(file: File): string | null {
@@ -138,6 +94,10 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     }
   }
 
+  /** The drop zone refuses by type only; how large a file may be depends on its kind, which `rejectionOf` knows. */
+  const refusalText = ({ file }: FileRefusal): string => t('knowledge.upload.errorUnsupportedFormat', { name: file.name })
+  const showRefused = (refusals: FileRefusal[]): void => feedback.showError(refusals.map(refusalText).join(' '))
+
   async function loadFilePreview(item: UploadFileItem): Promise<void> {
     try {
       const content = await readFileAsText(item.file)
@@ -160,7 +120,6 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   function clearAllFiles(): void {
     selectedFiles.value = []
     collapseAll()
-    if (fileInput.value) fileInput.value.value = ''
   }
 
   function toggleFilePreview(fileId: string): void {
@@ -239,9 +198,9 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   }
 
   return {
-    fileEntry, selectedFiles, waitingCount, fileInput, isDragging, dragValid, hasAutoCategories, dropZoneIcon,
+    fileEntry, selectedFiles, waitingCount, hasAutoCategories,
     uploadAccept: chunked.uploadAccept, isFileExpanded: isExpanded,
-    onDragOver, onDragEnter, onDragLeave, onDrop, onFileSelect,
+    addFiles, refusalText, showRefused,
     removeFile, clearAllFiles, toggleFilePreview, uploadFiles, onMount,
   }
 }

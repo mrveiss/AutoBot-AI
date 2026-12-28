@@ -117,7 +117,6 @@ const WAIVED_FILES = new Map([
   ["autobot-frontend/src/views/llc/ApprovalsInbox.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/views/llc/BacklogView.vue", { count: 5, pr: "#19907" }],
   ["autobot-frontend/src/views/llc/CompanyCreationWizard.vue", { count: 1, pr: "#19907" }],
-  ["autobot-frontend/src/views/llc/CompanyPortabilityView.vue", { count: 1, pr: "#19907" }],
   ["autobot-frontend/src/views/llc/CompanySecretsView.vue", { count: 5, pr: "#19907" }],
   ["autobot-frontend/src/views/llc/CompanySelectorView.vue", { count: 3, pr: "#19907" }],
   ["autobot-frontend/src/views/llc/CostDashboard.vue", { count: 10, pr: "#19907" }],

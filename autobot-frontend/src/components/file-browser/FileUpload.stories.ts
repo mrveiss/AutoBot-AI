@@ -19,43 +19,18 @@ export default meta;
 // #7273: relaxed to StoryObj<Record<string, unknown>> for render-only stories that don't match component props
 type Story = StoryObj<Record<string, unknown>>;
 
-export const Default: Story = {};
-
-export const InlineUsage: Story = {
+export const AroundAList: Story = {
   render: () => ({
     components: { FileUpload },
     template: `
-      <div style="padding: 16px; background: #f9f9f9; border-radius: 8px;">
-        <p style="margin-bottom: 8px; font-size: 14px; color: #666;">Inline file upload:</p>
-        <FileUpload @files-selected="onFilesSelected" />
-      </div>
+      <FileUpload @files-selected="onFilesSelected">
+        <p style="padding: 48px 16px; text-align: center;">Drag a file from the desktop over this list.</p>
+      </FileUpload>
     `,
     methods: {
-      onFilesSelected(files: FileList) {
-        logger.info('Files selected:', Array.from(files).map(f => f.name));
+      onFilesSelected(files: File[]) {
+        logger.info('Files selected:', files.map(f => f.name));
       },
     },
-  }),
-};
-
-export const FullWidth: Story = {
-  render: () => ({
-    components: { FileUpload },
-    template: `
-      <div style="width: 100%; max-width: 600px;">
-        <FileUpload @files-selected="() => {}" />
-      </div>
-    `,
-  }),
-};
-
-export const Compact: Story = {
-  render: () => ({
-    components: { FileUpload },
-    template: `
-      <div style="width: 300px;">
-        <FileUpload @files-selected="() => {}" />
-      </div>
-    `,
   }),
 };

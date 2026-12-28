@@ -57,32 +57,24 @@
         <h3 class="card-title">{{ t('llc.portability.importTitle') }}</h3>
         <p class="card-desc">{{ t('llc.portability.importDesc') }}</p>
 
-        <!-- File drop zone -->
-        <div
-          class="drop-zone"
-          :class="{ 'drop-zone--over': isDragOver, 'drop-zone--loaded': !!importFile }"
-          @dragover.prevent="isDragOver = true"
-          @dragleave="onDragLeave"
-          @drop.prevent="onDrop"
-          @click="fileInputRef?.click()"
+        <BaseDropZone
+          class="mb-4"
+          :variant="importFile ? 'overlay' : 'panel'"
+          :title="t('llc.portability.dropZoneLabel')"
+          :browse-label="t('ui.fileDrop.browseOne')"
+          accept=".json"
+          :multiple="false"
+          :refusal-text="refusalText"
+          @files="loadFile($event[0])"
+          @refused="showToast(refusalText($event[0]), 'error')"
         >
-          <input
-            ref="fileInputRef"
-            type="file"
-            accept=".json,application/json"
-            class="file-input-hidden"
-            @change="onFileChange"
-          />
-          <template v-if="importFile">
-            <span class="drop-zone-icon">📄</span>
-            <span class="drop-zone-label">{{ importFile.name }}</span>
-            <BaseButton variant="outline" size="xs" @click.stop="clearFile">✕ {{ t('llc.portability.clearFile') }}</BaseButton>
-          </template>
-          <template v-else>
-            <span class="drop-zone-icon">📁</span>
-            <span class="drop-zone-label">{{ t('llc.portability.dropZoneLabel') }}</span>
-          </template>
-        </div>
+          <template #icon><Icon name="cloud-upload-alt" /></template>
+          <div v-if="importFile" class="flex flex-wrap items-center gap-3 rounded-lg border border-autobot-border p-4" data-testid="import-file">
+            <Icon name="file" />
+            <span class="min-w-0 flex-1 break-all text-sm">{{ importFile.name }}</span>
+            <BaseButton variant="outline" size="xs" @click="clearFile">{{ t('llc.portability.clearFile') }}</BaseButton>
+          </div>
+        </BaseDropZone>
 
         <!-- Preview button -->
         <div class="import-actions">
@@ -199,15 +191,18 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BaseTable, type BaseTableColumn, BaseButton, detailText, saveBlob } from '@autobot/ui'
+import { BaseTable, type BaseTableColumn, BaseButton, BaseDropZone, detailText, saveBlob } from '@autobot/ui'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { getApiBase } from '@/config/ssot-config'
+import Icon from '@/components/ui/Icon.vue'
+import { useFileRefusalText } from '@/composables/useFileRefusalText'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('CompanyPortabilityView')
 const { showToast } = useNotificationBus()
 const { t } = useI18n()
+const refusalText = useFileRefusalText(() => t('llc.portability.toastOnlyJson'))
 const route = useRoute()
 
 // ── props ────────────────────────────────────────────────────────────────────
@@ -222,9 +217,7 @@ const exportingTemplate = ref(false)
 const exportingSnapshot = ref(false)
 
 // Import
-const fileInputRef = ref<HTMLInputElement | null>(null)
 const importFile = ref<File | null>(null)
-const isDragOver = ref(false)
 const loadingPreview = ref(false)
 const importPreview = ref<ImportPreview | null>(null)
 
@@ -340,28 +333,7 @@ async function exportSnapshot(): Promise<void> {
 }
 
 // ── file handling ─────────────────────────────────────────────────────────────
-function onDrop(e: DragEvent): void {
-  isDragOver.value = false
-  const file = e.dataTransfer?.files?.[0]
-  if (file) loadFile(file)
-}
-
-// GH#8562: guard against dragleave firing on child elements (flicker fix)
-function onDragLeave(e: DragEvent): void {
-  if ((e.currentTarget as Element).contains(e.relatedTarget as Node)) return
-  isDragOver.value = false
-}
-
-function onFileChange(e: Event): void {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (file) loadFile(file)
-}
-
 function loadFile(file: File): void {
-  if (!file.name.endsWith('.json') || file.type !== 'application/json') {
-    showToast(t('llc.portability.toastOnlyJson'), 'error')
-    return
-  }
   importFile.value = file
   importPreview.value = null
   previewPayload.value = null
@@ -377,7 +349,6 @@ function clearFile(): void {
   importResult.value = null
   secretMapping.value = Object.create(null)
   secretPlaceholders.value = []
-  if (fileInputRef.value) fileInputRef.value.value = ''
 }
 
 // ── preview ───────────────────────────────────────────────────────────────────
@@ -561,45 +532,6 @@ async function executeImport(): Promise<void> {
   color: var(--color-primary);
   text-decoration: underline;
   cursor: pointer;
-}
-
-/* Drop zone */
-.drop-zone {
-  border: 2px dashed var(--border-default);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-xl) var(--spacing-md);
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-xs);
-  margin-bottom: var(--spacing-md);
-}
-
-.drop-zone:hover,
-.drop-zone--over {
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg, rgba(99, 102, 241, 0.05));
-}
-
-.drop-zone--loaded {
-  border-color: var(--color-success);
-  background: var(--color-success-bg, rgba(22, 163, 74, 0.05));
-}
-
-.file-input-hidden {
-  display: none;
-}
-
-.drop-zone-icon {
-  font-size: 2rem;
-}
-
-.drop-zone-label {
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
 }
 
 /* Import actions */

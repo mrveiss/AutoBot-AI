@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseButton, BaseModal, httpErrorText, isHttpError, saveTextFile } from '@autobot/ui'
+import { BaseButton, BaseDropZone, BaseModal, httpErrorText, isHttpError, saveTextFile } from '@autobot/ui'
 /**
  * VisionAnalysisModal — Modal dialog for image analysis from the chat input.
  *
@@ -16,11 +16,13 @@ import { formatFileSize } from '@/utils/formatHelpers'
 import { ref, computed, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
+import { useFileRefusalText } from '@/composables/useFileRefusalText'
 import { processImage } from '@/composables/useVisionApi'
 import type { ProcessingIntent, MultiModalResponse } from '@/types/visionMultimodal'
 
 const { t } = useI18n()
 const logger = createLogger('VisionAnalysisModal')
+const refusalText = useFileRefusalText(() => t('chat.vision.invalidImageFile'))
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -33,10 +35,8 @@ const emit = defineEmits<{
 }>()
 
 // File state
-const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
 const previewUrl = ref<string | null>(null)
-const isDragging = ref(false)
 
 // Options
 const selectedIntent = ref<ProcessingIntent>('analysis')
@@ -55,26 +55,6 @@ const intentLabels = computed<Record<string, string>>(() => ({
   content_generation: t('chat.vision.intentContentGeneration'),
 }))
 
-function triggerFileInput(): void {
-  fileInput.value?.click()
-}
-
-function handleFileSelect(event: Event): void {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (file) selectFile(file)
-}
-
-function handleDrop(event: DragEvent): void {
-  isDragging.value = false
-  const file = event.dataTransfer?.files?.[0]
-  if (file && file.type.startsWith('image/')) {
-    selectFile(file)
-  } else {
-    error.value = t('chat.vision.invalidImageFile')
-  }
-}
-
 function selectFile(file: File): void {
   selectedFile.value = file
   analysisResult.value = null
@@ -91,7 +71,6 @@ function clearFile(): void {
     previewUrl.value = null
   }
   analysisResult.value = null
-  if (fileInput.value) fileInput.value.value = ''
 }
 
 async function analyzeImage(): Promise<void> {
@@ -149,37 +128,29 @@ onUnmounted(() => {
       <!-- Body -->
       <div class="modal-body">
         <!-- Upload Zone -->
-        <div
-          class="drop-zone"
-          :class="{ dragging: isDragging, 'has-file': selectedFile }"
-          @dragover.prevent="isDragging = true"
-          @dragleave.prevent="isDragging = false"
-          @drop.prevent="handleDrop"
-          @click="triggerFileInput"
+        <BaseDropZone
+          :variant="selectedFile ? 'overlay' : 'panel'"
+          :title="$t('chat.vision.dropPrompt')"
+          :hint="$t('chat.vision.formats')"
+          :browse-label="$t('ui.fileDrop.browseOne')"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          :multiple="false"
+          :refusal-text="refusalText"
+          @files="selectFile($event[0])"
+          @refused="error = refusalText($event[0])"
         >
-          <input
-            ref="fileInput"
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            @change="handleFileSelect"
-            hidden
-          />
-          <div v-if="!selectedFile" class="drop-placeholder">
-            <Icon name="cloud-upload-alt" />
-            <p>{{ $t('chat.vision.dropPrompt') }}</p>
-            <span class="formats">{{ $t('chat.vision.formats') }}</span>
-          </div>
-          <div v-else-if="previewUrl" class="file-preview">
+          <template #icon><Icon name="cloud-upload-alt" /></template>
+          <div v-if="selectedFile && previewUrl" class="file-preview">
             <img :src="previewUrl" :alt="$t('chat.vision.preview')" class="preview-image" loading="lazy" />
             <div class="file-info">
               <span class="filename">{{ selectedFile.name }}</span>
               <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
             </div>
-            <button @click.stop="clearFile" class="btn-clear">
+            <button type="button" @click="clearFile" class="btn-clear" :aria-label="$t('ui.fileDrop.remove', { name: selectedFile.name })">
               <Icon name="times" />
             </button>
           </div>
-        </div>
+        </BaseDropZone>
 
         <!-- Options -->
         <div class="options-row">
@@ -325,57 +296,13 @@ onUnmounted(() => {
 }
 
 /* Drop zone */
-.drop-zone {
-  border: 2px dashed var(--border-default);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-8);
-  text-align: center;
-  cursor: pointer;
-  transition: all var(--duration-200);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.drop-zone:hover,
-.drop-zone.dragging {
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg, rgba(59, 130, 246, 0.05));
-}
-
-.drop-zone.has-file {
-  border-style: solid;
-  padding: var(--spacing-4);
-}
-
-.drop-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-2);
-  color: var(--text-muted);
-}
-
-.drop-placeholder .icon {
-  width: var(--text-4xl);
-  height: var(--text-4xl);
-}
-
-.drop-placeholder p {
-  margin: var(--spacing-0);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.formats {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
 .file-preview {
   display: flex;
   align-items: center;
   gap: var(--spacing-3-5);
+  padding: var(--spacing-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
   width: 100%;
 }
 

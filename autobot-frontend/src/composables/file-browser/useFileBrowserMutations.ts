@@ -17,7 +17,7 @@ export function uploadFailureText(outcome: UploadOutcome, fallback: string): str
   return outcome ? outcome.failed.map(f => `${f.name}: ${f.reason}`).join('; ') : fallback
 }
 
-export function logUploaded(outcome: NonNullable<UploadOutcome>, fileList: FileList, path: string, log: FileLog): void {
+export function logUploaded(outcome: NonNullable<UploadOutcome>, fileList: ArrayLike<File>, path: string, log: FileLog): void {
   const stored = Array.from(fileList).filter(f => outcome.uploaded.includes(f.name))
   log('upload', path, {
     fileNames: outcome.uploaded.join(', '), fileCount: stored.length,
@@ -28,7 +28,7 @@ export function logUploaded(outcome: NonNullable<UploadOutcome>, fileList: FileL
 function useUpload(browser: FileBrowser, log: FileLog, where: Where) {
   const { t } = useI18n()
   const { showToast } = useToast()
-  const { execute } = useAsyncHandler(async (fileList: FileList) => {
+  const { execute } = useAsyncHandler(async (fileList: ArrayLike<File>) => {
     const destination = where.currentPath.value
     const outcome = await browser.uploadFiles(fileList, destination)
     await where.refreshFiles()

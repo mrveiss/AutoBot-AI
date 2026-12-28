@@ -175,7 +175,7 @@ export function useFileBrowser() {
   // selection of N files is N requests. Each file is judged by the route's own validation; a refused
   // file is reported with the server's reason and never stops the others (#22015).
   const { execute: uploadFiles, loading: isUploadingFiles } = useAsyncHandler(
-    async (fileList: FileList, path: string, overwrite = false): Promise<UploadOutcome> => {
+    async (fileList: ArrayLike<File>, path: string, overwrite = false): Promise<UploadOutcome> => {
       const outcome: UploadOutcome = { uploaded: [], failed: [] }
       for (const file of Array.from(fileList)) {
         const reason = await uploadOne(file, path, overwrite)

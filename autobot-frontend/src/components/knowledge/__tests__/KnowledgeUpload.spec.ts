@@ -186,6 +186,8 @@ function mountKnowledgeUpload(
   return wrapper
 }
 
+const DROP_ZONE = '[data-testid="knowledge-drop-zone"]'
+
 // ── File utilities ────────────────────────────────────────────────────────────
 
 /** Creates a File object filled with zero-bytes of the given size. */
@@ -239,7 +241,7 @@ describe('KnowledgeUpload — file upload section', () => {
   it('renders the drop zone in idle state', () => {
     const wrapper = mountKnowledgeUpload(controllerMock, progressMock)
 
-    expect(wrapper.find('.file-drop-zone').exists()).toBe(true)
+    expect(wrapper.find(DROP_ZONE).exists()).toBe(true)
     expect(wrapper.find('.selected-files').exists()).toBe(false)
     expect(wrapper.find('.batch-options').exists()).toBe(false)
   })
@@ -480,34 +482,29 @@ describe('KnowledgeUpload — file upload section', () => {
 
   // ── Drag and drop ────────────────────────────────────────────────────────
 
-  it('adds "dragging" class to the drop zone during dragenter', async () => {
+  it('says that the files can be dropped while they are over the zone', async () => {
     const wrapper = mountKnowledgeUpload(controllerMock, progressMock)
+    const zone = wrapper.get(DROP_ZONE)
 
-    await wrapper.find('.file-drop-zone').trigger('dragenter', {
-      dataTransfer: { items: [] }
-    })
+    await zone.trigger('dragenter', { dataTransfer: { types: ['Files'] } })
+    expect(zone.text()).toContain('knowledge.upload.dropToAdd')
 
-    expect(wrapper.find('.file-drop-zone.dragging').exists()).toBe(true)
+    await zone.trigger('dragleave', { dataTransfer: { types: ['Files'] } })
+    expect(zone.text()).not.toContain('knowledge.upload.dropToAdd')
   })
 
-  it('removes "dragging" class after dragleave when counter reaches zero', async () => {
+  it('adds a valid file dropped onto the zone and names the one it refuses', async () => {
     const wrapper = mountKnowledgeUpload(controllerMock, progressMock)
 
-    const dropZone = wrapper.find('.file-drop-zone')
-    await dropZone.trigger('dragenter', { dataTransfer: { items: [] } })
-    await dropZone.trigger('dragleave')
-
-    expect(wrapper.find('.file-drop-zone.dragging').exists()).toBe(false)
-  })
-
-  it('adds a valid file dropped onto the drop zone', async () => {
-    const wrapper = mountKnowledgeUpload(controllerMock, progressMock)
-
-    await wrapper.find('.file-drop-zone').trigger('drop', {
-      dataTransfer: { files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })] }
+    await wrapper.get(DROP_ZONE).trigger('drop', {
+      dataTransfer: {
+        types: ['Files'],
+        files: [new File(['MZ'], 'program.exe'), new File(['hello'], 'notes.txt', { type: 'text/plain' })],
+      },
     })
     await nextTick()
 
-    expect(wrapper.find('.selected-files').exists()).toBe(true)
+    expect(wrapper.findAll('.file-item')).toHaveLength(1)
+    expect(wrapper.find('.base-alert').attributes('data-variant')).toBe('error')
   })
 })

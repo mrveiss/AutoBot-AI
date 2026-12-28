@@ -29,7 +29,6 @@ const feedback = {
 } as unknown as UploadFeedback
 
 const talk = () => new File(['x'], 'talk.mp3')
-const pick = (files: File[]) => ({ target: { files, value: '' } }) as unknown as Event
 
 describe('useKnowledgeUploadFiles and a recording with gaps', () => {
   beforeEach(() => {
@@ -38,7 +37,7 @@ describe('useKnowledgeUploadFiles and a recording with gaps', () => {
 
   async function uploaded() {
     const files = useKnowledgeUploadFiles(feedback, '.mp3')
-    files.onFileSelect(pick([talk()]))
+    void files.addFiles([talk()])
     await files.uploadFiles()
     return files
   }
@@ -55,24 +54,24 @@ describe('useKnowledgeUploadFiles and a recording with gaps', () => {
     uploadInChunks.mockReset()
     uploadInChunks.mockResolvedValueOnce({ result: {} }).mockResolvedValueOnce({ result: { no_speech: '12:30-13:00' } })
     const files = useKnowledgeUploadFiles(feedback, '.mp3')
-    files.onFileSelect(pick([new File(['x'], 'whole.mp3'), talk()]))
+    void files.addFiles([new File(['x'], 'whole.mp3'), talk()])
     await files.uploadFiles()
     expect(files.selectedFiles.value.map((f) => f.file.name)).toEqual(['talk.mp3'])
   })
 
   it('replaces the kept row when the same file is picked again', async () => {
     const files = await uploaded()
-    files.onFileSelect(pick([talk()]))
+    void files.addFiles([talk()])
     expect(files.selectedFiles.value.map((f) => f.status)).toEqual(['pending'])
     expect(files.waitingCount.value).toBe(1)
   })
 
   it('offers no automatic categories for a suggestion that only the kept file has', async () => {
     const files = useKnowledgeUploadFiles(feedback, '.mp3')
-    files.onFileSelect(pick([new File(['x'], 'guide.mp3')]))
+    void files.addFiles([new File(['x'], 'guide.mp3')])
     expect(files.hasAutoCategories.value).toBe(true)
     await files.uploadFiles()
-    files.onFileSelect(pick([talk()]))
+    void files.addFiles([talk()])
     expect(files.selectedFiles.value.map((f) => f.status)).toEqual(['completed', 'pending'])
     expect(files.hasAutoCategories.value).toBe(false)
   })

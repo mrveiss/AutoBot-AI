@@ -29,39 +29,40 @@
           />
         </div>
 
-        <div class="files-panel">
-          <div class="files-header">
-            <h3><Icon name="files" /> {{ $t('fileBrowser.browser.contentsOf', { path: selectedPath || '/' }) }}</h3>
-            <FileUpload ref="fileUploadRef" class="file-upload-inline" @files-selected="uploadFiles" />
-            <div class="file-actions-inline">
-              <BaseButton variant="outline" size="sm" :aria-label="$t('fileBrowser.browser.refreshAriaLabel')" data-testid="refresh-files" @click="refreshFiles">
-                <Icon name="sync-alt" /> {{ $t('fileBrowser.browser.refresh') }}
-              </BaseButton>
-              <BaseButton
-                variant="outline"
-                size="sm"
-                class="adv"
-                :aria-label="$t('fileBrowser.browser.toggleViewAriaLabel')"
-                data-testid="toggle-view"
-                @click="toggleView"
-              >
-                <Icon :name="viewMode === 'tree' ? 'list' : 'folder'" />
-                {{ viewMode === 'tree' ? $t('fileBrowser.browser.listView') : $t('fileBrowser.browser.treeView') }}
-              </BaseButton>
+        <FileUpload ref="fileUploadRef" class="flex min-w-0 flex-1" @files-selected="uploadFiles">
+          <div class="files-panel">
+            <div class="files-header">
+              <h3><Icon name="files" /> {{ $t('fileBrowser.browser.contentsOf', { path: selectedPath || '/' }) }}</h3>
+              <div class="file-actions-inline">
+                <BaseButton variant="outline" size="sm" :aria-label="$t('fileBrowser.browser.refreshAriaLabel')" data-testid="refresh-files" @click="refreshFiles">
+                  <Icon name="sync-alt" /> {{ $t('fileBrowser.browser.refresh') }}
+                </BaseButton>
+                <BaseButton
+                  variant="outline"
+                  size="sm"
+                  class="adv"
+                  :aria-label="$t('fileBrowser.browser.toggleViewAriaLabel')"
+                  data-testid="toggle-view"
+                  @click="toggleView"
+                >
+                  <Icon :name="viewMode === 'tree' ? 'list' : 'folder'" />
+                  {{ viewMode === 'tree' ? $t('fileBrowser.browser.listView') : $t('fileBrowser.browser.treeView') }}
+                </BaseButton>
+              </div>
             </div>
+            <FileListTable
+              :files="sortedFiles"
+              :sort-field="sortField"
+              :sort-order="sortOrder"
+              :current-path="currentPath"
+              @sort="sortBy"
+              @navigate="navigateToPath"
+              @view-file="viewFile"
+              @rename-file="renameFile"
+              @delete-file="deleteFile"
+            />
           </div>
-          <FileListTable
-            :files="sortedFiles"
-            :sort-field="sortField"
-            :sort-order="sortOrder"
-            :current-path="currentPath"
-            @sort="sortBy"
-            @navigate="navigateToPath"
-            @view-file="viewFile"
-            @rename-file="renameFile"
-            @delete-file="deleteFile"
-          />
-        </div>
+        </FileUpload>
       </div>
     </div>
   </div>
@@ -142,10 +143,6 @@ onMounted(() => {
   font-size: var(--aui-text-lg);
   font-weight: var(--aui-font-weight-semibold);
   color: var(--aui-color-text);
-}
-.file-upload-inline {
-  flex: 1;
-  min-width: 0;
 }
 .file-actions-inline {
   display: flex;

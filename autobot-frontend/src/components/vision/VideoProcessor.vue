@@ -2,32 +2,19 @@
   <div class="video-processor">
     <!-- Upload Section -->
     <div class="upload-section">
-      <div
-        class="drop-zone"
-        :class="{ dragging: isDragging, 'has-file': selectedFile }"
-        @dragover.prevent="isDragging = true"
-        @dragleave.prevent="isDragging = false"
-        @drop.prevent="handleDrop"
-        @click="triggerFileInput"
+      <BaseDropZone
+        :variant="selectedFile ? 'overlay' : 'panel'"
+        :title="t('vision.videoProcessor.dropTitle')"
+        :hint="t('vision.videoProcessor.supportedFormats')"
+        :browse-label="t('ui.fileDrop.browseOne')"
+        accept="video/mp4,video/webm,video/ogg,video/avi,video/x-msvideo,.avi"
+        :multiple="false"
+        :refusal-text="refusalText"
+        @files="selectFile($event[0])"
+        @refused="error = refusalText($event[0])"
       >
-        <input
-          ref="fileInput"
-          type="file"
-          accept="video/mp4,video/webm,video/ogg,video/avi"
-          @change="handleFileSelect"
-          hidden
-        />
-
-        <div v-if="!selectedFile" class="drop-placeholder">
-          <Icon name="video" />
-          <p>{{ t('vision.videoProcessor.dropTitle') }}</p>
-          <span>{{ t('vision.videoProcessor.dropOrClick') }}</span>
-          <div class="supported-formats">
-            {{ t('vision.videoProcessor.supportedFormats') }}
-          </div>
-        </div>
-
-        <div v-else-if="previewUrl" class="file-preview">
+        <template #icon><Icon name="video" /></template>
+        <div v-if="selectedFile && previewUrl" class="file-preview">
           <video
             ref="videoPreview"
             :src="previewUrl"
@@ -39,11 +26,11 @@
             <span class="filesize">{{ formatFileSize(selectedFile.size, { units: ['B', 'KB', 'MB'], decimals: 1, keepTrailingZeros: true, integerBase: true }) }}</span>
             <span class="duration" v-if="videoDuration">{{ formatDuration(videoDuration, { style: 'clock', rounding: 'floor' }) }}</span>
           </div>
-          <button @click.stop="clearFile" class="btn-clear">
+          <button type="button" @click="clearFile" class="btn-clear" :aria-label="t('ui.fileDrop.remove', { name: selectedFile.name })">
             <Icon name="times" />
           </button>
         </div>
-      </div>
+      </BaseDropZone>
     </div>
 
     <!-- Processing Options -->
@@ -191,12 +178,13 @@
 </template>
 
 <script setup lang="ts">
-import { httpErrorText, saveTextFile } from '@autobot/ui'
+import { BaseDropZone, httpErrorText, saveTextFile } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { formatFileSize, formatDuration } from '@/utils/formatHelpers'
 import { ref, computed, onUnmounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createLogger } from '@/utils/debugUtils';
+import { useFileRefusalText } from '@/composables/useFileRefusalText';
 import { useNotificationBus } from '@/composables/useNotificationBus';
 import { useThumbnailWorker } from '@/composables/useThumbnailWorker';
 import { processImage } from '@/composables/useVisionApi';
@@ -227,11 +215,10 @@ const emit = defineEmits<{
 }>();
 
 // State
-const fileInput = ref<HTMLInputElement | null>(null);
+const refusalText = useFileRefusalText(() => t('vision.videoProcessor.errorInvalidFile'));
 const videoPreview = ref<HTMLVideoElement | null>(null);
 const selectedFile = ref<File | null>(null);
 const previewUrl = ref<string | null>(null);
-const isDragging = ref(false);
 const videoDuration = ref(0);
 
 // Processing options
@@ -259,28 +246,6 @@ const progressPercent = computed(() => {
 });
 
 // Methods
-const triggerFileInput = () => {
-  fileInput.value?.click();
-};
-
-const handleFileSelect = (event: Event) => {
-  const target = event.target as HTMLInputElement;
-  const file = target.files?.[0];
-  if (file) {
-    selectFile(file);
-  }
-};
-
-const handleDrop = (event: DragEvent) => {
-  isDragging.value = false;
-  const file = event.dataTransfer?.files?.[0];
-  if (file && file.type.startsWith('video/')) {
-    selectFile(file);
-  } else {
-    error.value = t('vision.videoProcessor.errorInvalidFile');
-  }
-};
-
 const selectFile = (file: File) => {
   selectedFile.value = file;
   frameResults.value = [];
@@ -311,9 +276,6 @@ const clearFile = () => {
   frameResults.value = [];
   selectedFrame.value = null;
   videoDuration.value = 0;
-  if (fileInput.value) {
-    fileInput.value.value = '';
-  }
 };
 
 const processVideo = async () => {
@@ -491,59 +453,13 @@ onUnmounted(() => {
   padding: var(--spacing-6);
 }
 
-.drop-zone {
-  border: 2px dashed var(--border-default);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-10);
-  text-align: center;
-  cursor: pointer;
-  transition: all var(--duration-200);
-  min-height: 200px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.drop-zone:hover,
-.drop-zone.dragging {
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg);
-}
-
-.drop-zone.has-file {
-  border-style: solid;
-  padding: var(--spacing-5);
-}
-
-.drop-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-3);
-  color: var(--text-tertiary);
-}
-
-.drop-placeholder .icon {
-  width: var(--text-5xl); height: var(--text-5xl);
-  color: var(--text-muted);
-}
-
-.drop-placeholder p {
-  margin: var(--spacing-0);
-  font-size: var(--text-base);
-  color: var(--text-secondary);
-}
-
-.supported-formats {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  margin-top: var(--spacing-2);
-}
-
 .file-preview {
   display: flex;
   align-items: center;
   gap: var(--spacing-4);
+  padding: var(--spacing-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
   width: 100%;
 }
 

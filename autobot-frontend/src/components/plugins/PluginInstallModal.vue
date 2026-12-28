@@ -31,34 +31,19 @@
       <!-- ZIP tab -->
       <div v-if="activeTab === 'zip'" v-bind="panelAttrs('zip')" class="tab-pane">
         <p class="hint">{{ $t('views.plugins.install.zipHint') }}</p>
-        <label class="file-drop" :class="{ 'has-file': zipFile }">
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            class="file-input"
-            @change="onFileChange"
-          />
-          <svg
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            class="drop-icon"
-            aria-hidden="true"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.5"
-              d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-            />
-          </svg>
-          <span v-if="!zipFile" class="drop-label">
-            {{ $t('views.plugins.install.zipPickFile') }}
-          </span>
-          <span v-else class="drop-label">
-            {{ zipFile.name }}
-          </span>
-        </label>
+        <BaseDropZone
+          :title="zipFile?.name ?? $t('views.plugins.install.zipPickFile')"
+          :browse-label="$t('ui.fileDrop.browseOne')"
+          accept=".zip"
+          :multiple="false"
+          :disabled="busy"
+          :refusal-text="refusalText"
+          data-testid="plugin-zip"
+          @files="takeZip($event[0])"
+          @refused="error = refusalText($event[0])"
+        >
+          <template #icon><Icon :name="zipFile ? 'file' : 'cloud-upload-alt'" /></template>
+        </BaseDropZone>
       </div>
 
       <!-- Git tab -->
@@ -113,7 +98,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseButton, BaseDropZone, BaseModal } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { useFileRefusalText } from '@/composables/useFileRefusalText'
 import { usePlugins } from '@/composables/usePlugins'
 import { useTabs } from '@/composables/useTabs'
 
@@ -125,6 +112,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { installFromZip, installFromGit, error: composableError } = usePlugins()
+const refusalText = useFileRefusalText(() => t('views.plugins.install.zipOnly'))
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 
 const PLUGIN_TAB_IDS = ['zip', 'git'] as const
@@ -157,9 +145,8 @@ watch(
   },
 )
 
-function onFileChange(event: Event) {
-  const target = event.target as HTMLInputElement
-  zipFile.value = target.files?.[0] ?? null
+function takeZip(file: File) {
+  zipFile.value = file
   error.value = null
 }
 
@@ -234,45 +221,6 @@ onUnmounted(() => {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-secondary);
-}
-
-.file-drop {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-sm);
-  border: 1.5px dashed var(--border-default);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-xl);
-  cursor: pointer;
-  transition: border-color var(--duration-150), background var(--duration-150);
-}
-
-.file-drop:hover,
-.file-drop.has-file {
-  border-color: var(--color-info);
-  background: var(--bg-tertiary);
-}
-
-.file-input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.drop-icon {
-  width: 32px;
-  height: 32px;
-  color: var(--text-tertiary);
-}
-
-.drop-label {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  text-align: center;
 }
 
 .form-field {

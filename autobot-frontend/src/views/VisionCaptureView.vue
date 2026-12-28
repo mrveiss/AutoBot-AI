@@ -14,8 +14,17 @@
     <BaseCard :title="t('visionCapture.sourceTitle')">
       <BaseTabs v-model="source" :items="sourceTabs" :label="t('visionCapture.sourceLabel')">
         <template #panel-upload>
-          <input ref="fileInput" type="file" accept="image/*" hidden data-testid="vision-file" @change="onFile" />
-          <BaseButton @click="fileInput?.click()">{{ t('visionCapture.chooseFile') }}</BaseButton>
+          <BaseDropZone
+            :title="t('visionCapture.dropTitle')"
+            :browse-label="t('visionCapture.chooseFile')"
+            accept="image/*"
+            :multiple="false"
+            :refusal-text="refusalText"
+            :error="refused"
+            data-testid="vision-drop"
+            @files="take($event[0])"
+            @refused="refused = refusalText($event[0])"
+          />
         </template>
         <template #panel-camera>
           <CaptureSourcePanel source="camera" :busy="screen.capturing.value" @capture="screen.capture" />
@@ -69,16 +78,18 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  BaseAlert, BaseButton, BaseCard, BaseInput, BaseSelectMenu, BaseTabs, EmptyState, PageHeader, formatDateTime,
+  BaseAlert, BaseButton, BaseCard, BaseDropZone, BaseInput, BaseSelectMenu, BaseTabs, EmptyState, PageHeader, formatDateTime,
   ownValue,
 } from '@autobot/ui'
 import ImageAnalysisResult from '@/components/vision/ImageAnalysisResult.vue'
 import CaptureSourcePanel from '@/components/vision/CaptureSourcePanel.vue'
+import { useFileRefusalText } from '@/composables/useFileRefusalText'
 import { useVisionCaptureScreen } from '@/composables/useVisionCaptureScreen'
 
 const { t } = useI18n()
 const screen = useVisionCaptureScreen()
-const fileInput = ref<HTMLInputElement | null>(null)
+const refusalText = useFileRefusalText(() => t('chat.vision.invalidImageFile'))
+const refused = ref('')
 const source = ref('upload')
 
 const CAPTURE_SOURCES = ['camera', 'screen'] as const
@@ -100,9 +111,8 @@ function intentLabel(intent: string): string {
   return key ? t(key) : intent
 }
 
-function onFile(event: Event): void {
-  const input = event.target as HTMLInputElement
-  screen.choose(input.files?.[0] ?? null)
-  input.value = ''
+function take(file: File): void {
+  refused.value = ''
+  screen.choose(file)
 }
 </script>

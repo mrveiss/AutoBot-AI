@@ -3385,6 +3385,8 @@
         "installedOk": "Installed {name} {version}.",
         "installFailed": "The theme could not be installed.",
         "notZip": "Choose a .zip theme package.",
+        "oneOnly": "One package is installed at a time, so \"{name}\" was left out.",
+        "dropTitle": "Drop a theme package here",
         "tooLarge": "The package is larger than the SLM proxy accepts, so it was refused before the main app saw it.",
         "adminOnly": "Only an administrator can change themes.",
         "col": {
