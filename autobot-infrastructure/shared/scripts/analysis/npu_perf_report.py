@@ -269,7 +269,7 @@ def save_results(
 def _log_hardware_summary(results: Dict[str, Any]):
     """Log hardware configuration section of summary.
 
-    Helper for print_summary (#825).
+    Helper for print_perf_summary (#825).
     """
     hardware = results.get("hardware_baseline", {})
     cpu_info = hardware.get("cpu_info", {})
@@ -290,7 +290,7 @@ def _log_hardware_summary(results: Dict[str, Any]):
 def _log_npu_and_comparison_summary(results: Dict[str, Any]):
     """Log NPU status and performance comparison summary.
 
-    Helper for print_summary (#825).
+    Helper for print_perf_summary (#825).
     """
     npu_worker = results.get("npu_worker_tests", {})
     logger.info("\nNPU WORKER STATUS:")
@@ -341,7 +341,7 @@ def _log_npu_and_comparison_summary(results: Dict[str, Any]):
         )
 
 
-def print_summary(results: Dict[str, Any]):
+def print_perf_summary(results: Dict[str, Any]):
     """Print a summary of benchmark results."""
     logger.info("\n" + "=" * 80)
     logger.info("NPU SEMANTIC SEARCH PERFORMANCE BENCHMARK RESULTS")

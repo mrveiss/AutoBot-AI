@@ -30,7 +30,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
 
 # Siblings of this script, found because a script's own directory is on its path.
 from npu_perf_http import NPUHttpProbes
-from npu_perf_report import _analyze_performance_comparison, _generate_recommendations, print_summary, save_results
+from npu_perf_report import _analyze_performance_comparison, _generate_recommendations, print_perf_summary, save_results
 
 from ai_hardware_accelerator import HardwareDevice
 
@@ -418,7 +418,7 @@ async def main():
     measurement = NPUPerformanceMeasurement()
 
     results = await measurement.run_comprehensive_benchmark()
-    print_summary(results)
+    print_perf_summary(results)
 
     results_file = save_results(results)
     if results_file:
