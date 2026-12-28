@@ -47,6 +47,8 @@ import re
 
 from repo_tests._unconnected_common import Tree, is_production
 
+from tools.lint._parse_cache import parse
+
 _TABLE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`]?(\w+)[\"`]?\s*\(", re.IGNORECASE)
 _ORM_RE = re.compile(r"(?:__tablename__\s*=|\bTable\(\s*)\s*[\"'](\w+)[\"']")
 #: Tables a framework reads on its own; no application code names them.
@@ -142,7 +144,7 @@ def _called_here(call: ast.Call) -> str | None:
 
 def _keys_read_by_script(source: str, constants: dict[str, str]) -> set[str]:
     """The keys handed as first argument to a helper of the same file that runs a reading Lua script."""
-    nodes = list(ast.walk(ast.parse(source)))
+    nodes = list(ast.walk(parse(source)))
     scripts = {
         target.id
         for node in nodes
