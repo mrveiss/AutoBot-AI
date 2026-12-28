@@ -121,6 +121,33 @@ def refuse_credential_loss(before: Dict[str, Any], after: Dict[str, Any], sectio
         )
 
 
+def _dropped(before: Dict[str, Any], after: Dict[str, Any], path: KeyPath) -> Iterator[KeyPath]:
+    """The path of every mapping with keys in *before* that *after* holds as something else."""
+    for key, value in before.items():
+        if not isinstance(value, dict) or not value or key not in after:
+            continue
+        here = (*path, str(key))
+        if isinstance(after[key], dict):
+            yield from _dropped(value, after[key], here)
+        else:
+            yield here
+
+
+def refuse_dropped_mappings(before: Dict[str, Any], after: Dict[str, Any], section: str = "") -> None:
+    """Raise when *after* puts ``null`` or a single value where *before* holds keys: they would go unasked (#23908).
+
+    A key removed by name is absent from *after*, so it is not refused here.
+    """
+    prefix = (section,) if section else ()
+    dropped = sorted(".".join(path) for path in _dropped(before, after, prefix))
+    if dropped:
+        named = ", ".join(f"'{path}'" for path in dropped)
+        raise ConfigRemovalRefused(
+            f"This would drop the settings stored under {named}, so nothing was saved. "
+            "Keys are only removed by name, with 'remove' on the backend settings."
+        )
+
+
 def state_after_save(before: Any, submitted: Dict[str, Any], remove: Iterable[KeyPath] = ()) -> Dict[str, Any]:
     """What a merged save of *submitted* leaves of *before*: the revision must not read a left-out key as removed."""
     after = deep_merge(deepcopy(before or {}), submitted)

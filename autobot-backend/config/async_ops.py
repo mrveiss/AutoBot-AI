@@ -27,7 +27,12 @@ from config.loader import (
     deep_merge,
     require_loadable,
 )
-from config.settings_merge import apply_changes, leaf_paths, replace_chosen
+from config.settings_merge import (
+    apply_changes,
+    leaf_paths,
+    refuse_settings_credential_loss,
+    replace_chosen,
+)
 from config.sync_ops import reload_if_repaired
 
 logger = logging.getLogger(__name__)
@@ -192,8 +197,8 @@ class AsyncOperationsMixin:
             logger.error("Failed to serialize config for %s: %s", file_path, e)
             raise
 
-    @staticmethod
     def _replace_file_locked(
+        self,
         file_path: Path,
         data: Dict[str, Any],
         view: Dict[str, Any] | None,
@@ -220,7 +225,9 @@ class AsyncOperationsMixin:
                 )
             if view is not None:
                 data = held
-            if replaced:  # a mapping set by name drops the keys left out of it: never a stored credential (#23908)
+            if file_path == self.settings_file:  # no save or set-by-name loses a stored credential (#23908)
+                refuse_settings_credential_loss(self.base_config_file, before, data)
+            else:
                 refuse_credential_loss(before, data)
             if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
                 write_atomically(file_path, yaml.dump(data, default_flow_style=False))

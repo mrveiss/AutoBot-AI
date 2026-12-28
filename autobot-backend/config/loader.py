@@ -91,6 +91,18 @@ def config_layer_failures() -> Dict[str, str]:
     return dict(_LAYER_FAILURES)
 
 
+def unshared(node: Any) -> Any:
+    """A copy of *node* in which no two keys hold the same object: YAML aliases are written out apart.
+
+    A shared mapping changed or removed at one key would silently change the other, and ``deepcopy`` keeps sharing.
+    """
+    if isinstance(node, dict):
+        return {key: unshared(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [unshared(item) for item in node]
+    return node
+
+
 def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     """Load base configuration from YAML file and merge with defaults.
 
@@ -108,6 +120,8 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     try:
         with open(config_file, "r", encoding="utf-8") as f:
             yaml_config = yaml.safe_load(f) or {}
+        _validate_depth(yaml_config, MAX_CONFIG_DEPTH, 0)  # an alias to itself must not reach the copy
+        yaml_config = unshared(yaml_config)
         logger.info("Base configuration loaded from %s", config_file)
         # Merge YAML config on top of defaults (YAML overrides defaults)
         merged = deep_merge(defaults, yaml_config)
@@ -186,6 +200,7 @@ def require_loadable(path: Path) -> Dict[str, Any]:
         if not isinstance(data, dict):
             raise ValueError(f"the top level is a {type(data).__name__}, not a mapping")
         _validate_depth(data, MAX_CONFIG_DEPTH, 0)
+        data = unshared(data)
     except FileNotFoundError:
         return {}
     except Exception as e:

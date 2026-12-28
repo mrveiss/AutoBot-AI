@@ -48,6 +48,7 @@ logger = get_logger(__name__)
 
 _LISTED_OPERATION = "env_secret_copy_removal.listed"
 _NOT_RECORDED = "The check could not be audit-logged, so it was not answered"
+_OTHER_COPIES = "Another request proposed a different set of copies; check the list and ask again"
 
 router = APIRouter(prefix="/env-secret-copies", dependencies=[Depends(check_admin_permission)])
 
@@ -134,7 +135,7 @@ async def _withdraw_if_outdated(service: ApprovalGateService, user: dict, copies
 async def propose_env_secret_copy_removal(
     current_user: dict = Depends(get_current_user), session: AsyncSession = Depends(get_db_session)
 ) -> CopyRemovalRequestResponse:
-    """Propose the removal: a request, not a change. An open proposal for the same copies is returned; 409 if none."""
+    """Propose removal: a request, not a change. Reuses an open proposal for the same copies; 409 if none, or other."""
     copies = await _find_and_record(current_user)
     if not copies:
         raise HTTPException(status.HTTP_409_CONFLICT, "No stored setting duplicates an environment-supplied secret")
@@ -149,4 +150,6 @@ async def propose_env_secret_copy_removal(
         current_user=current_user,
         resource=RESOURCE,
     )
+    if (approval.context or {}).get("copies") != _context_copies(copies):  # a concurrent request won with others
+        raise HTTPException(status.HTTP_409_CONFLICT, _OTHER_COPIES)
     return CopyRemovalRequestResponse(approval_id=str(approval.id), status=approval.status, action=ACTION)

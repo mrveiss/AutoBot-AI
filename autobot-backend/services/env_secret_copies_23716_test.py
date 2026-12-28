@@ -137,7 +137,7 @@ def test_an_unloadable_second_file_stops_the_removal_before_anything_is_written(
 
 
 def _fail_the_second_write(monkeypatch) -> None:
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(env_secret_copies, "save_changes", fail)
@@ -216,7 +216,7 @@ def proposals(monkeypatch):
 
         async def create_approval(self, **kwargs):
             store.created.append(kwargs)
-            return SimpleNamespace(id=kwargs["approval_id"], status="pending")
+            return SimpleNamespace(id=kwargs["approval_id"], status="pending", context=kwargs["context"])
 
         async def withdraw(self, approval_id, by):
             store.withdrawn.append(approval_id)
@@ -342,3 +342,40 @@ def test_an_older_value_that_appears_after_the_proposal_stops_the_removal(files)
     assert _IN_JSON in proposed
     assert remove_copies(proposed) == []
     assert _stored(files) == (_OLDER, _JSON)
+
+
+def test_a_removal_does_not_reach_a_key_that_shares_a_yaml_alias(files):
+    shared = f"memory:\n  redis: &shared\n    password: {_SECRET}\nother: *shared\n"
+    (files / "config.yaml").write_text(shared, encoding="utf-8")
+
+    assert remove_copies({_IN_YAML}) == [_IN_YAML]
+    assert _stored(files)[0] == {"memory": {"redis": {}}, "other": {"password": _SECRET}}
+
+
+def test_a_write_that_would_change_an_unapproved_key_is_not_made(files, monkeypatch):
+    monkeypatch.setattr(env_secret_copies, "file_with_changes", lambda *_args: {})
+    before = (files / "config.yaml").read_bytes()
+
+    with pytest.raises(RuntimeError, match="approved keys"):
+        remove_copies({_IN_YAML})
+
+    assert (files / "config.yaml").read_bytes() == before
+
+
+def test_a_failed_reload_after_a_write_says_what_was_removed(files, monkeypatch):
+    monkeypatch.setattr(env_secret_copies.config_manager, "reload", MagicMock(side_effect=ValueError("bad")))
+
+    with pytest.raises(PartialRemoval) as partial:
+        remove_copies({_IN_YAML})
+
+    assert partial.value.removed == [_IN_YAML] and partial.value.reason == "reload_failed"
+
+
+async def test_a_proposal_that_lost_to_other_copies_is_409(files, proposals, monkeypatch):
+    winner = SimpleNamespace(id=uuid.uuid4(), status="pending", context={"copies": []})
+    monkeypatch.setattr(api, "create_proposal_once", AsyncMock(return_value=winner))
+
+    with pytest.raises(HTTPException) as refused:
+        await _propose()
+
+    assert refused.value.status_code == 409

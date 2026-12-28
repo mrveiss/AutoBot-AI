@@ -52,11 +52,12 @@ class EnvSecretCopy:
 
 
 class PartialRemoval(RuntimeError):
-    """A removal that stopped after changing something. ``removed`` names what is already gone."""
+    """A removal that failed after changing something. ``removed`` names what is already gone, ``reason`` why."""
 
-    def __init__(self, removed: List[EnvSecretCopy]) -> None:
-        super().__init__("the removal stopped part way; the audit row names what was already removed")
+    def __init__(self, removed: List[EnvSecretCopy], reason: str = "partial") -> None:
+        super().__init__("the removal did not finish cleanly; the audit row names what was already removed")
         self.removed = removed
+        self.reason = reason
 
 
 def _supplied_secrets(model: BaseModel) -> Iterator[str]:
@@ -167,10 +168,13 @@ def find_copies() -> List[EnvSecretCopy]:
 def _write(file: Path, data: Dict[str, Any], paths: List[KeyPath]) -> None:
     """Write *file* without *paths*, through the config merge writers. Call under the lock."""
     pruned = _without(data, paths)
+    content = file_with_changes(file, data, pruned, set())
+    kept = {path: value for path, value in _leaves(data) if path not in paths}
+    if dict(_leaves(content)) != kept:
+        raise RuntimeError(f"writing {file.name} would change more than the approved keys; it was not written")
     if file == config_manager.settings_file:
-        save_changes(file, data, pruned, set())
+        save_changes(file, data, pruned, set(), approved_removal=True)
     else:
-        content = file_with_changes(file, data, pruned, set())
         write_atomically(file, yaml.dump(content, default_flow_style=False, indent=2))
 
 
@@ -192,15 +196,30 @@ def _remove_locked(approved: Set[EnvSecretCopy]) -> List[EnvSecretCopy]:
     return sorted(removed)
 
 
+def _reload(removed: List[EnvSecretCopy]) -> None:
+    """Drop what memory holds. A failure after a write says what the files no longer hold."""
+    try:
+        try:
+            config_manager.reload()
+        finally:
+            ConfigService.clear_cache()
+    except Exception as exc:
+        if removed:
+            raise PartialRemoval(removed, "reload_failed") from exc
+        raise
+
+
 def remove_copies(approved: Set[EnvSecretCopy]) -> List[EnvSecretCopy]:
     """Remove the *approved* copies that are still copies; returns what was removed."""
     yaml_file, settings_file = _config_files()
+    removed: List[EnvSecretCopy] = []
     # The order every config writer takes them in: write lock, YAML file lock, settings file lock
     with CONFIG_WRITE_LOCK, exclusive_file_lock(yaml_file), exclusive_file_lock(settings_file):
         try:
-            return _remove_locked(approved)
+            removed = _remove_locked(approved)
+        except PartialRemoval as exc:
+            removed = exc.removed
+            raise
         finally:  # whatever happened, memory must not keep what the files no longer hold
-            try:
-                config_manager.reload()
-            finally:
-                ConfigService.clear_cache()
+            _reload(removed)
+    return removed

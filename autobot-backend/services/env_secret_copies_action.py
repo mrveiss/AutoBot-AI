@@ -65,7 +65,7 @@ async def _remove(attempt, approved: Set[EnvSecretCopy], approval_id: str) -> Li
     try:
         return await finish_through_cancel(task, name="env secret copy removal")
     except PartialRemoval as exc:
-        await record_control_outcome(attempt, FAILED, "partial", _details(approval_id, exc.removed))
+        await record_control_outcome(attempt, FAILED, exc.reason, _details(approval_id, exc.removed))
         raise
     except Exception as exc:
         await record_control_outcome(attempt, FAILED, type(exc).__name__, _details(approval_id, []))

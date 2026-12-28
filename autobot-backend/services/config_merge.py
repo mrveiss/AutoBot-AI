@@ -13,14 +13,15 @@ import yaml
 from autobot_shared.generated_file_output import exclusive_file_lock
 from config import config_manager
 from config.config_masks import restore_masks
-from config.config_removal import KeyPath, delete_path, refuse_credential_loss, refuse_unknown_paths
-from config.loader import deep_merge, require_loadable
-from config.settings_merge import (
-    apply_changes,
-    edited_only,
-    merge_into_settings_file,
-    refuse_settings_credential_loss,
+from config.config_removal import (
+    KeyPath,
+    delete_path,
+    refuse_credential_loss,
+    refuse_dropped_mappings,
+    refuse_unknown_paths,
 )
+from config.loader import deep_merge, require_loadable, unshared
+from config.settings_merge import apply_changes, edited_only, merge_into_settings_file
 
 
 def _load_persisted_raw() -> Dict[str, Any]:
@@ -31,7 +32,7 @@ def _load_persisted_raw() -> Dict[str, Any]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if raw is not None and not isinstance(raw, dict):
         raise ValueError(f"Persisted config at {path.name} is not a mapping ({type(raw).__name__}); refusing to merge")
-    return raw or {}
+    return unshared(raw or {})  # an edit at one key must not reach another through a YAML alias
 
 
 def read_fresh(service: Any, read: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
@@ -90,6 +91,7 @@ def with_section_edits(
     for path in remove:
         delete_path(held, path)
     refuse_credential_loss(before, held, section)
+    refuse_dropped_mappings(before, held, section)
     content[section] = held
     return content
 
@@ -118,8 +120,9 @@ def merge_sync_into_settings(path: Path, changes: Dict[str, Any], service: Any) 
         edits = edited_only(restore_masks(changes, view), view)
         with exclusive_file_lock(path):  # re-entrant: the merge below takes it again
             held = require_loadable(path)
-            refuse_settings_credential_loss(config_manager.base_config_file, held, deep_merge(held, edits))
-            merge_into_settings_file(path, edits)
+            base = require_loadable(config_manager.base_config_file)  # the drop is judged in effect, over config.yaml
+            refuse_dropped_mappings(deep_merge(base, held), deep_merge(base, deep_merge(held, edits)))
+            merge_into_settings_file(path, edits, base_file=config_manager.base_config_file)
 
 
 def merge_into_persisted(incoming: Dict[str, Any]) -> Dict[str, Any]:
@@ -137,4 +140,5 @@ def merged_keeping_credentials(incoming: Dict[str, Any]) -> Dict[str, Any]:
     held = merge_into_persisted({})
     merged = merge_into_persisted(incoming)
     refuse_credential_loss(held, merged)
+    refuse_dropped_mappings(held, merged)
     return merged

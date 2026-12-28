@@ -52,6 +52,7 @@ HTTP_PROTOCOL = "http"
 REDIS_HOST_IP = _ssot.vm.redis if _ssot else NetworkConstants.REDIS_VM_IP
 from config import config_manager
 from config.loader import require_loadable
+from config.settings_merge import refuse_yaml_credential_loss
 from config.sync_ops import reload_if_repaired
 
 logger = get_logger(__name__)
@@ -590,5 +591,5 @@ class ConfigService:
         config_file_path = config_manager.base_config_file  # same dynamic path resolution as the config manager
         # Issue #481: thread lock for in-process writers; the sidecar file lock for other processes
         with ConfigService._config_write_lock, exclusive_file_lock(config_file_path):
-            require_loadable(config_file_path)  # memory must not replace a broken file (#23738)
+            refuse_yaml_credential_loss(config_file_path, filtered_config)  # also refuses a broken file (#23738)
             write_atomically(config_file_path, yaml.dump(filtered_config, default_flow_style=False))
