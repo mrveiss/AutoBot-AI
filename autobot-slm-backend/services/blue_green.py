@@ -350,24 +350,22 @@ class BlueGreenService:
         """Complete a deployment that is in monitoring phase (manual completion).
 
         Stops the monitoring task and marks deployment as completed.
-        Called from API layer to move logic out of route handler.
+        Called from API layer. It is completed before the purge, so that no rollback starts meanwhile.
         """
-        deployment = await self._get_deployment(db, bg_deployment_id)
+        deployment = await self._get_deployment(db, bg_deployment_id, lock=True)
         if not deployment:
             return False, "Deployment not found"
 
         if deployment.status != BlueGreenStatus.MONITORING.value:
             return False, f"Cannot complete monitoring in status: {deployment.status}"
 
-        # Stop monitoring task
-        await self.stop_monitoring(bg_deployment_id)
-
-        await self._purge_blue_if_asked(db, deployment)
-
         deployment.status = BlueGreenStatus.COMPLETED.value
         deployment.progress_percent = 100
-        deployment.current_step = "Deployment completed (monitoring stopped manually)"
         deployment.completed_at = datetime.now(timezone.utc)
+        await db.commit()
+        await self.stop_monitoring(bg_deployment_id)
+        await self._purge_blue_if_asked(db, deployment)
+        deployment.current_step = "Deployment completed (monitoring stopped manually)"
         await db.commit()
 
         logger.info("Monitoring stopped for deployment: %s", bg_deployment_id)

@@ -475,7 +475,7 @@ class DeploymentService:
 
         Returns: (success, message)
         """
-        result = await db.execute(select(Node).where(Node.node_id == node_id))
+        result = await db.execute(select(Node).where(Node.node_id == node_id).with_for_update())
         node = result.scalar_one_or_none()
 
         if not node:

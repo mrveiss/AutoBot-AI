@@ -115,8 +115,9 @@ async def _roles_another_run_needs(db: AsyncSession, node_id: str, run: Deployme
     plain, moved = Deployment, BlueGreenDeployment
     waiting = plain.status.in_([DeploymentStatus.PENDING.value, DeploymentStatus.IN_PROGRESS.value])
     done_later = (plain.status == DeploymentStatus.COMPLETED.value) & (plain.completed_at > run.created_at)
-    others = select(plain).where(plain.node_id == node_id, or_(waiting, done_later))
-    needed = {role for other in (await db.execute(others)).scalars() if other is not run for role in other.roles or ()}
+    others = select(plain.deployment_id, plain.roles).where(plain.node_id == node_id, or_(waiting, done_later))
+    own = getattr(run, "deployment_id", None)
+    needed = {role for other, roles in await db.execute(others) if other != own for role in roles or ()}
     not_older = or_(moved.completed_at.is_(None), moved.completed_at > run.created_at)
     others = select(moved).where(
         moved.green_node_id == node_id, moved.status != BlueGreenStatus.ROLLED_BACK.value, not_older
@@ -132,9 +133,11 @@ async def roles_to_undo(db: AsyncSession, run: Deployment | BlueGreenDeployment)
     """The roles to take away when *run* is undone: only what it certainly brought.
 
     Not one that the node had before it, one that a later run needs, or one that a person assigned since. A deployment
-    from before this was recorded names only what it was asked for.
+    from before this was recorded names only what it was asked for. Both nodes of a blue-green deployment are locked
+    first, so that what a person assigns meanwhile is either seen here or comes after the caller's commit.
     """
     if isinstance(run, BlueGreenDeployment):
+        await _stored_nodes(db, run.blue_node_id, run.green_node_id)
         node_id, brought = run.green_node_id, run.borrowed_roles
     else:
         node_id, brought = run.node_id, (run.extra_data or {}).get(BROUGHT_ROLES, run.roles)

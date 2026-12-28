@@ -71,6 +71,44 @@ async def test_a_blue_green_rollback_neither_stops_nor_purges_what_a_person_assi
     assert all("ai-stack" not in call.args[1] for call in service._stop_role_services.await_args_list)
 
 
+async def test_a_role_that_a_person_assigns_while_blue_is_restored_stays(fleet, monkeypatch) -> None:
+    """The assignment is stored at the last moment before the nodes are locked."""
+    await fleet.store(node_row("blue"), node_row("green", "frontend"), blue_green_row())
+    service, lock_nodes, calls = blue_green.BlueGreenService(), node_run._stored_nodes, []
+
+    async def assigned_before_the_lock(db, *node_ids):
+        calls.append(node_ids)
+        if len(calls) == 2:  # the first one is for the stop on green, the second one for the move
+            await fleet.store(_assigned("green", "frontend", "manual", 5))
+        return await lock_nodes(db, *node_ids)
+
+    monkeypatch.setattr(node_run, "_stored_nodes", assigned_before_the_lock)
+    service._deploy_roles_to_node = AsyncMock(return_value=True)
+    service._stop_role_services = AsyncMock(return_value=[])
+    service._execute_purge_playbook = AsyncMock(return_value=True)
+    service._broadcast_deployment_event = AsyncMock()
+    await service._execute_rollback("bg")
+
+    assert (await fleet.roles("blue"), await fleet.roles("green")) == (["frontend"], ["frontend"])
+    service._execute_purge_playbook.assert_not_awaited()
+
+
+async def test_no_rollback_starts_while_a_completed_deployment_is_purged(fleet) -> None:
+    row = blue_green_row(status=db_models.BlueGreenStatus.MONITORING.value, purge_on_complete=True)
+    await fleet.store(node_row("blue", "frontend"), node_row("green", "frontend"), row)
+    service, answers = blue_green.BlueGreenService(), []
+
+    async def purge(*_args) -> None:
+        async with fleet.session() as other:
+            answers.append(await service.rollback(other, "bg"))
+
+    service._purge_released = purge
+    async with fleet.session() as db:
+        done, _message = await service.complete_monitoring(db, "bg")
+    assert done is True
+    assert answers == [(False, "Cannot rollback in status: completed")]
+
+
 async def test_the_automatic_rollback_does_not_name_a_role_that_was_gone_already(fleet) -> None:
     row = deployment_row("d1", "frontend", "redis", status="completed")
     await fleet.store(node_row("one", "redis"), row)
