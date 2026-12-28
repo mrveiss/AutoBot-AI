@@ -33,8 +33,7 @@ sys.exit(int(sys.argv[2]))
 
 
 @pytest.fixture(autouse=True)
-def real_children_and_plain_paths(monkeypatch, tmp_path):
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _REAL_SUBPROCESS_EXEC)
+def nothing_in_use_and_plain_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(_tree_copies, "_IN_USE", [])
     monkeypatch.setattr(_tree_copies, "get_release_component_dir", lambda component: tmp_path / component)
 
@@ -44,11 +43,16 @@ _HANG_GUARD = 30
 
 
 def _run(coro):
-    return asyncio.run(asyncio.wait_for(coro, _HANG_GUARD), loop_factory=asyncio.new_event_loop)
+    """Run *coro* with real children, unless the test has a stand-in: conftest.py blocks them after every fixture."""
+    spawn = asyncio.create_subprocess_exec
+    if getattr(spawn, "__name__", "") == "_blocked_subprocess_exec":
+        spawn = _REAL_SUBPROCESS_EXEC
+    with patch.object(asyncio, "create_subprocess_exec", spawn):
+        return asyncio.run(asyncio.wait_for(coro, _HANG_GUARD), loop_factory=asyncio.new_event_loop)
 
 
-async def _restart(components, restarts_us: bool, steps: list) -> None:
-    async with _tree_copies.restart_window(components, restarts_us, steps):
+async def _restart(components, restarts_us: bool, steps: list, units=()) -> None:
+    async with _tree_copies.restart_window(components, restarts_us, steps, units):
         pass
 
 
@@ -235,8 +239,8 @@ def test_every_component_restart_goes_through_the_wait(monkeypatch):
     order: list[str] = []
 
     @contextlib.asynccontextmanager
-    async def window(components, restarts_us, steps):
-        order.append(f"wait:{sorted(set(components))}:{restarts_us}")
+    async def window(components, restarts_us, steps, units):
+        order.append(f"wait:{sorted(set(components))}:{restarts_us}:{units}")
         yield
         order.append("over")
 
@@ -251,7 +255,7 @@ def test_every_component_restart_goes_through_the_wait(monkeypatch):
         patch.object(code_sync, "record_backend_start", AsyncMock()),
     ):
         _run(code_sync._restart_component_services("autobot_shared", [], services=["unit-a"]))
-    assert order == ["wait:['autobot-backend', 'autobot_shared']:False", "restart", "over"]
+    assert order == ["wait:['autobot-backend', 'autobot_shared']:False:['unit-a']", "restart", "over"]
 
 
 def test_a_copy_that_cannot_start_does_not_keep_the_directory(tmp_path):
@@ -381,15 +385,14 @@ def test_only_a_second_action_on_the_same_unit_is_refused(tmp_path, monkeypatch)
         with guard("here", "restart", ["unit-b"]):  # both run from the shared library
             assert _tree_copies.copy_in_progress(tmp_path / "autobot-npu-worker")
         for action, unit in (("start", "unit-a.service"), ("restart", "own-unit")):
-            with (
-                pytest.raises(_Refused, match="the restart of unit-a is still running"),
-                guard("here", action, [unit]),
-            ):
+            refused = pytest.raises(_Refused, match="the restart of unit-a is still running")
+            with refused, guard("here", action, [unit]):
                 raise AssertionError(f"{action} of {unit} was allowed")
         assert _tree_copies.copy_in_progress(tmp_path / "autobot-backend")
 
     async def during_a_deploys_restart():
-        async with _tree_copies.restart_window(["autobot-backend"], False, []):
+        components = ["autobot-backend", "autobot_shared"]  # as the real caller names them
+        async with _tree_copies.restart_window(components, False, [], ["unit-a"]):
             with guard("here", "restart", ["unit-b"]):
                 pass
             with pytest.raises(_Refused), guard("here", "restart", ["unit-a"]):
@@ -397,6 +400,21 @@ def test_only_a_second_action_on_the_same_unit_is_refused(tmp_path, monkeypatch)
 
     _run(during_a_deploys_restart())
     assert _tree_copies._IN_USE == []
+
+
+@pytest.mark.parametrize(("unit", "waits"), [("unit-a", True), ("unit-b", False)])
+def test_a_deploys_restart_waits_for_an_asked_for_one_of_the_same_unit(tmp_path, monkeypatch, unit, waits):
+    guard, steps = _action_guard(monkeypatch), []
+
+    async def scenario():
+        with guard("here", "restart", [unit]):
+            restart = asyncio.ensure_future(_restart(["autobot-backend"], False, steps, ["unit-a"]))
+            while not (steps or restart.done()):
+                await asyncio.sleep(0)
+        await restart
+
+    _run(scenario())
+    assert steps[:1] == (["waiting for the restart of unit-a, which is still running"] if waits else [])
 
 
 def test_a_snapshot_is_taken_while_a_service_restarts_but_not_while_we_do(tmp_path, monkeypatch):
@@ -418,7 +436,7 @@ def test_a_job_without_a_snapshot_says_so_and_why(monkeypatch):
     assert _tree_copies.snapshot_gap("other", "/a/snapshot") == [] == _tree_copies.snapshot_gap("other", None)
 
 
-def test_a_second_full_update_is_refused_at_once_and_leaves_the_plan_of_the_first(monkeypatch):
+def test_a_second_full_update_is_refused_and_clears_only_a_plan_of_its_own(monkeypatch):
     forget, said = AsyncMock(), []
     monkeypatch.setattr(code_sync, "_clear_resume_plan", forget)
     monkeypatch.setattr(code_sync, "_colocated_node_ids", AsyncMock(return_value=["n"]))
@@ -426,11 +444,13 @@ def test_a_second_full_update_is_refused_at_once_and_leaves_the_plan_of_the_firs
 
     async def scenario():
         async with _tree_copies.full_update_window():
-            await code_sync._ansible_self_update("n", said.append)
+            await code_sync._ansible_self_update("n")
+            forget.assert_not_awaited()
+            await code_sync._ansible_self_update("n", said.append)  # from update-all, which wrote the plan itself
 
     _run(scenario())
     assert "the full update of this machine has not ended" in said[0]
-    forget.assert_not_awaited()
+    forget.assert_awaited_once()
 
 
 def test_the_full_update_does_not_start_over_a_copy_that_cannot_be_ended(tmp_path, monkeypatch):
@@ -463,9 +483,8 @@ def test_a_restart_goes_on_when_the_copy_it_waits_for_could_not_be_started(tmp_p
 
     async def scenario():
         with patch.object(asyncio, "create_subprocess_exec", spawn):
-            copy = asyncio.ensure_future(
-                _tree_copies.copy_tree(["x"], tmp_path / "autobot-backend", "rsync", timeout=1)
-            )
+            copying = _tree_copies.copy_tree(["x"], tmp_path / "autobot-backend", "rsync", timeout=1)
+            copy = asyncio.ensure_future(copying)
             await started.wait()
             restart = asyncio.ensure_future(_restart(["autobot-backend"], False, steps))
             while not steps:

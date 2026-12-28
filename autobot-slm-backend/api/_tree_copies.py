@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import os
 from typing import (
+    AbstractSet,
     AsyncIterator,
     Awaitable,
     Callable,
@@ -120,7 +121,7 @@ class CopyInProgress(RuntimeError):
 class _Use:
     """One use of some directories: what it is, whether it writes or only reads them, whether it has ended.
 
-    *trees* are real paths, or ``_EVERY_TREE``. *restarts* names the units or components that a restart is about.
+    *trees* are real paths, or ``_EVERY_TREE``. *restarts* names the units that a restart is about.
     """
 
     def __init__(
@@ -254,16 +255,24 @@ def _how_it_ended(use: _Use) -> str:
     return "ended; files copied completely" if returncode == 0 else f"failed (rc={returncode}); {NOT_COMPLETE}"
 
 
-async def end_running_copies(trees: Iterable[object] | None, steps: List[str], only_writers: bool = False) -> None:
+def _blocks_restart(use: _Use, units: AbstractSet[str]) -> bool:
+    """Whether *units* may not start while *use* runs: it writes, it is about to end us, or it restarts one of them."""
+    return use.writes or _EVERY_TREE in use.trees or not use.restarts.isdisjoint(units)
+
+
+async def end_running_copies(
+    trees: Iterable[object] | None, steps: List[str], units: AbstractSet[str] | None = None
+) -> None:
     """Return when nothing uses any of *trees* (None: any directory), and note in *steps* how each use ended.
 
-    With *only_writers*, snapshots and restarts are not waited for.
-
-    One that outlasts the wait and cannot be stopped is named in *steps* and keeps its directory.
+    With *units*, only what a restart of these units must not meet is waited for. One that outlasts the wait and
+    cannot be stopped is named in *steps* and keeps its directory.
     """
     wanted = [_EVERY_TREE] if trees is None else [_key(tree) for tree in trees]
     stuck: List[_Use] = []
-    while waiting_for := [use for use in _uses_of(wanted) if use not in stuck and (use.writes or not only_writers)]:
+    while waiting_for := [
+        use for use in _uses_of(wanted) if use not in stuck and (units is None or _blocks_restart(use, units))
+    ]:
         use = waiting_for[0]
         steps.append(f"waiting for {use.what}, which is still running")
         try:
@@ -310,16 +319,19 @@ async def full_update_window() -> AsyncIterator[None]:
 
 
 @contextlib.asynccontextmanager
-async def restart_window(components: Iterable[str], restarts_us: bool, steps: List[str]) -> AsyncIterator[None]:
+async def restart_window(
+    components: Iterable[str], restarts_us: bool, steps: List[str], units: Iterable[str] = ()
+) -> AsyncIterator[None]:
     """Wait for the copies a restart must not meet, and let no new one start while the block restarts (#23746).
 
-    *components* are those whose services restart; each also runs from the shared library. Restarting ourselves
+    *components* are those whose services, *units*, restart; each also runs from the shared library. It waits for a
+    restart of one of them that somebody asked for, too. Restarting ourselves
     (*restarts_us*) would end everything that runs, whatever it uses, so it waits for all of it.
     """
-    components = set(components)
+    names = {unit.removesuffix(".service") for unit in units}
     trees = [_key(get_release_component_dir(component)) for component in {*components, "autobot_shared"}]
-    await end_running_copies(None if restarts_us else trees, steps, only_writers=not restarts_us)
-    with _taken([_EVERY_TREE] if restarts_us else trees, "a restart of its services", components):
+    await end_running_copies(None if restarts_us else trees, steps, None if restarts_us else names)
+    with _taken([_EVERY_TREE] if restarts_us else trees, "a restart of its services", names):
         yield  # no await since the wait ended, so nothing came between
 
 
@@ -346,11 +358,7 @@ def refuse_actions_during_copies(units_of: Mapping[str, Sequence[str]], own_unit
             yield
             return
         trees = [_EVERY_TREE] if ends_us else [_key(get_release_component_dir(name)) for name in components]
-        in_the_way = [
-            use
-            for use in _uses_of(trees)
-            if ends_us or use.writes or _EVERY_TREE in use.trees or not use.restarts.isdisjoint(names | components)
-        ]
+        in_the_way = [use for use in _uses_of(trees) if ends_us or _blocks_restart(use, names)]
         if in_the_way:
             raise ServiceActionRefused(
                 f"not done now: {in_the_way[0].what} is still running; try again when it has ended"

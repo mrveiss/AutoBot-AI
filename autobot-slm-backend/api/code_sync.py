@@ -2283,7 +2283,7 @@ async def _restart_component_services(component: str, steps: List[str], services
     if component in _SELF_KILLING_COMPONENTS:
         _restart_pending = True  # #11437: this chain restarts autobot-slm-backend itself; reject new resolve jobs
     try:
-        async with restart_window([component, *run_from], _SELF_SERVICE_NAME in services, steps):
+        async with restart_window([component, *run_from], _SELF_SERVICE_NAME in services, steps, services):
             await record_backend_start(services)  # #17421: the new backend reads the old one's start time
             await _restart_units(services, steps)
     finally:
@@ -3218,7 +3218,7 @@ async def _ansible_self_update(node_id: str, on_failure: Optional[Callable[[str]
         failure = f"Ansible full-machine update error: {exc}"
     if failure is not None:
         logger.error("Ansible full-machine update failed for %s: %s", node_id, failure)
-        if not full_update_running():  # another run still needs its plan (#23746)
+        if on_failure is not None or not full_update_running():  # else the plan is that of the other run (#23746)
             await _clear_resume_plan()
         if on_failure is not None:
             on_failure(failure)
